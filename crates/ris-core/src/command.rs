@@ -437,60 +437,10 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             goal,
             move_on,
             branch,
-        } => {
-            if state.open_phase().is_some() {
-                return Err(Refusal::PhaseAlreadyOpen);
-            }
-            let phase = state.next_phase_id();
-            let mut opened = Effect::new(Structure::PhaseOpened { phase }).with("goal", goal);
-            if let Some(branch) = branch {
-                opened = opened.with("branch", branch);
-            }
-            let mut effects = vec![opened];
-            if *move_on {
-                let next = PhaseId(phase.0.saturating_add(1));
-                effects.extend(state.tagged(phase).map(|i| {
-                    Effect::new(Structure::ItemScoped {
-                        item: i.id,
-                        phase: Some(next),
-                    })
-                }));
-            }
-            Ok(effects)
-        }
+        } => phase_open(state, goal, *move_on, branch.as_ref()),
 
-        Command::PhaseClose | Command::PhaseCloseMerged { .. } => {
-            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
-            // The report covers the log up to and including this close;
-            // the close's own hash is not known until sealed, so the
-            // report is taken over the head before it. Verification
-            // recomputes it the same way.
-            let report = report_hash(&state.last_report, &state.head);
-            let mut effects = vec![Effect::new(Structure::PhaseClosed { phase, report })];
-            // After the close, so the report covers the phase as it
-            // stood: what has not merged goes back to the backlog.
-            effects.extend(
-                state
-                    .tagged(phase)
-                    .filter(|i| !matches!(i.state, ItemState::Merged { .. }))
-                    .map(|i| {
-                        Effect::new(Structure::ItemScoped {
-                            item: i.id,
-                            phase: None,
-                        })
-                    }),
-            );
-            // Last, so the close is the first event either way and the
-            // report is taken over the same head.
-            if let Command::PhaseCloseMerged { first, last } = command {
-                effects.push(Effect::new(Structure::PhaseMerged {
-                    phase,
-                    first: first.clone(),
-                    last: last.clone(),
-                }));
-            }
-            Ok(effects)
-        }
+        Command::PhaseClose => phase_close(state, None),
+        Command::PhaseCloseMerged { first, last } => phase_close(state, Some((first, last))),
 
         Command::PhaseReview { by, tip } => {
             if *by != Actor::Person {
@@ -508,68 +458,9 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             checks,
             depends_on,
             tag,
-        } => {
-            let open = state.open_phase().map(|p| p.id);
-            let to = match tag {
-                Tag::Open => open,
-                Tag::None => None,
-                Tag::Phase(p) if state.takes_items(*p) => Some(*p),
-                Tag::Phase(p) => return Err(Refusal::PhaseIsClosed(*p)),
-            };
-            for d in depends_on {
-                let dep = state.items.get(d).ok_or(Refusal::UnknownItem(*d))?;
-                // A retired item never merges: depending on it would wait
-                // for ever.
-                if let ItemState::Retired { .. } = state.items[&state.current(dep.id)].state {
-                    return Err(Refusal::DependsOnRetired(*d));
-                }
-            }
-            let item = state.next_item_id();
-            // Added where the log stands, in the open phase or in none,
-            // which is what a phase's tally counts by; a tag for
-            // anywhere else is its own event.
-            let mut effects = vec![
-                Effect::new(Structure::ItemAdded {
-                    item,
-                    phase: open,
-                    checks: checks.clone(),
-                    depends_on: depends_on.clone(),
-                })
-                .with("goal", goal),
-            ];
-            if to != open {
-                effects.push(Effect::new(Structure::ItemScoped { item, phase: to }));
-            }
-            Ok(effects)
-        }
+        } => item_add(state, goal, checks, depends_on, tag),
 
-        Command::Claim { item, agent } => {
-            if state.paused.contains(agent) {
-                return Err(Refusal::SeatPaused(agent.clone()));
-            }
-            item_move(state, *item, kind)?;
-            let i = &state.items[item];
-            // An agent works the open phase's items only; the person
-            // brings a backlog item in first.
-            let open = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
-            if Some(open) != i.phase {
-                return Err(Refusal::NotInOpenPhase {
-                    item: *item,
-                    phase: i.phase,
-                });
-            }
-            let waiting_on = state.unlanded_dependencies(i);
-            if !waiting_on.is_empty() {
-                return Err(Refusal::DependenciesOpen {
-                    item: *item,
-                    waiting_on,
-                });
-            }
-            Ok(vec![Effect::new(Structure::ItemClaimed {
-                item: *item,
-                agent: agent.clone(),
-            })])
-        }
+        Command::Claim { item, agent } => claim(state, kind, *item, agent),
 
         Command::DecisionRaise {
             by,
@@ -579,48 +470,19 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             options,
             recommended,
             rationale,
-        } => {
-            if options.len() < 2 || *recommended >= options.len() {
-                return Err(Refusal::MalformedDecision);
-            }
-            if let Some(item) = about {
-                item_move(state, *item, kind)?;
-                require_claimant(state, *item, by)?;
-            }
-            let decision = state.next_decision_id();
-            let mut raised = Effect::new(Structure::DecisionRaised {
-                decision,
-                class: *class,
-                by: by.clone(),
+        } => decision_raise(
+            state,
+            kind,
+            Raise {
+                by,
                 about: *about,
-                options: options.len(),
+                class: *class,
+                question,
+                options,
                 recommended: *recommended,
-            })
-            .with("question", question);
-            for (n, o) in options.iter().enumerate() {
-                raised = raised.with(&format!("option.{n}"), o);
-            }
-            let mut effects = vec![raised];
-            match class {
-                DecisionClass::Mechanical => effects.push(
-                    Effect::new(Structure::DecisionTaken {
-                        decision,
-                        by: by.clone(),
-                        chosen: *recommended,
-                    })
-                    .with("rationale", rationale),
-                ),
-                DecisionClass::Substantive => {
-                    if let Some(item) = about {
-                        effects.push(Effect::new(Structure::ItemBlocked {
-                            item: *item,
-                            on: vec![Blocker::Decision(decision)],
-                        }));
-                    }
-                }
-            }
-            Ok(effects)
-        }
+                rationale,
+            },
+        ),
 
         Command::Explain {
             decision,
@@ -629,95 +491,25 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             pros,
             cons,
             why,
-        } => {
-            decision_move(state, *decision, kind)?;
-            let d = &state.decisions[decision];
-            if *by != Actor::Person && *by != d.by {
-                return Err(Refusal::NotTheRaiser(*decision));
-            }
-            for (n, _) in pros.iter().chain(cons) {
-                if *n >= d.options {
-                    return Err(Refusal::NoSuchOption {
-                        decision: *decision,
-                        chosen: *n,
-                        options: d.options,
-                    });
-                }
-            }
-            let count =
-                |list: &[(usize, Text)], n: usize| list.iter().filter(|(o, _)| *o == n).count();
-            let pro_counts: Vec<usize> = (0..d.options).map(|n| count(pros, n)).collect();
-            let con_counts: Vec<usize> = (0..d.options).map(|n| count(cons, n)).collect();
-            let thin = summary.as_str().trim().is_empty()
-                || why.as_str().trim().is_empty()
-                || (0..d.options).any(|n| pro_counts[n] + con_counts[n] == 0);
-            if thin {
-                return Err(Refusal::ThinExplanation(*decision));
-            }
-            let mut effect = Effect::new(Structure::DecisionExplained {
-                decision: *decision,
-                by: by.clone(),
-                pros: pro_counts,
-                cons: con_counts,
-            })
-            .with("summary", summary)
-            .with("why", why);
-            for (label, list) in [("pro", pros), ("con", cons)] {
-                for n in 0..d.options {
-                    for (k, (_, text)) in list.iter().filter(|(o, _)| *o == n).enumerate() {
-                        effect = effect.with(&format!("option.{n}.{label}.{k}"), text);
-                    }
-                }
-            }
-            Ok(vec![effect])
-        }
+        } => explain(
+            state,
+            kind,
+            *decision,
+            by,
+            Case {
+                summary,
+                pros,
+                cons,
+                why,
+            },
+        ),
 
         Command::Decide {
             decision,
             by,
             chosen,
             rationale,
-        } => {
-            decision_move(state, *decision, kind)?;
-            let d = &state.decisions[decision];
-            if d.class == DecisionClass::Substantive && *by != Actor::Person {
-                return Err(Refusal::SubstantiveIsForThePerson(*decision));
-            }
-            let taken = match chosen {
-                Choice::Option(n) => {
-                    if *n >= d.options {
-                        return Err(Refusal::NoSuchOption {
-                            decision: *decision,
-                            chosen: *n,
-                            options: d.options,
-                        });
-                    }
-                    Effect::new(Structure::DecisionTaken {
-                        decision: *decision,
-                        by: by.clone(),
-                        chosen: *n,
-                    })
-                }
-                // One past the offered options; the answer's text rides on
-                // this event as `other`.
-                Choice::Other(answer) => Effect::new(Structure::DecisionTaken {
-                    decision: *decision,
-                    by: by.clone(),
-                    chosen: d.options,
-                })
-                .with("other", answer),
-            };
-            let mut effects = vec![taken.with("rationale", rationale)];
-            // Items blocked only on this decision come back to Ready.
-            for i in state.items.values() {
-                if let ItemState::Blocked { on } = &i.state
-                    && on.iter().all(|b| *b == Blocker::Decision(*decision))
-                {
-                    effects.push(Effect::new(Structure::ItemReady { item: i.id }));
-                }
-            }
-            Ok(effects)
-        }
+        } => decide(state, kind, *decision, by, chosen, rationale),
 
         Command::CheckRan {
             item,
@@ -754,26 +546,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
-        Command::Audit { item, by } => {
-            if state.paused.contains(by) {
-                return Err(Refusal::SeatPaused(by.clone()));
-            }
-            item_move(state, *item, kind)?;
-            let i = &state.items[item];
-            if i.author.as_ref() == Some(by) {
-                return Err(Refusal::AuditOwnWork(*item));
-            }
-            if i.audited_by.contains(by) {
-                return Err(Refusal::AlreadyAudited {
-                    item: *item,
-                    by: by.clone(),
-                });
-            }
-            Ok(vec![Effect::new(Structure::ItemAudited {
-                item: *item,
-                by: by.clone(),
-            })])
-        }
+        Command::Audit { item, by } => audit(state, kind, *item, by),
 
         Command::Release { item, by } => {
             item_move(state, *item, kind)?;
@@ -788,26 +561,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             actor,
             runner,
             model,
-        } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::SeatControlIsForThePerson);
-            }
-            if state.paused.contains(seat) {
-                return Err(Refusal::SeatPaused(seat.clone()));
-            }
-            if let Some(at) = state.running.get(seat) {
-                return Err(Refusal::AlreadyRunning {
-                    seat: seat.clone(),
-                    since: *at,
-                });
-            }
-            let mut e =
-                Effect::new(Structure::RunStarted { seat: seat.clone() }).with("runner", runner);
-            if let Some(m) = model {
-                e = e.with("model", m);
-            }
-            Ok(vec![e])
-        }
+        } => run_start(state, seat, actor, runner, model.as_ref()),
 
         Command::RunStop {
             seat,
@@ -835,21 +589,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             level,
             path,
             why,
-        } => {
-            if state.paused.contains(by) {
-                return Err(Refusal::SeatPaused(by.clone()));
-            }
-            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
-            Ok(vec![
-                Effect::new(Structure::RiskJudged {
-                    phase,
-                    seat: by.clone(),
-                    level: *level,
-                })
-                .with("path", path)
-                .with("why", why),
-            ])
-        }
+        } => judge_risk(state, by, *level, path, why),
 
         Command::RaiseAction {
             by,
@@ -857,49 +597,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             done_when,
             blocks,
             informs,
-        } => {
-            if *by != Actor::Person {
-                return Err(Refusal::RaiseActionIsForThePerson);
-            }
-            if what.as_str().trim().is_empty() || done_when.as_str().trim().is_empty() {
-                return Err(Refusal::MalformedAction);
-            }
-            let mut effects = Vec::new();
-            for item in blocks {
-                item_move(state, *item, kind)?;
-            }
-            for item in informs {
-                let i = state.items.get(item).ok_or(Refusal::UnknownItem(*item))?;
-                if matches!(
-                    i.state,
-                    ItemState::Merged { .. }
-                        | ItemState::Superseded { .. }
-                        | ItemState::Retired { .. }
-                ) {
-                    return Err(Refusal::SettledItem(*item));
-                }
-            }
-            let action = state.next_action_id();
-            effects.push(
-                Effect::new(Structure::ActionRaised {
-                    action,
-                    by: by.clone(),
-                    blocks: blocks.clone(),
-                    informs: informs.clone(),
-                })
-                .with("what", what)
-                .with("done_when", done_when),
-            );
-            for item in blocks {
-                let mut on = match &state.items[item].state {
-                    ItemState::Blocked { on } => on.clone(),
-                    _ => Vec::new(),
-                };
-                on.push(Blocker::Action(action));
-                effects.push(Effect::new(Structure::ItemBlocked { item: *item, on }));
-            }
-            Ok(effects)
-        }
+        } => raise_action(state, kind, by, what, done_when, blocks, informs),
 
         Command::SetActionCheck { action, by, check } => {
             action_move(state, *action, kind)?;
@@ -919,51 +617,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             by,
             evidence,
             note,
-        } => {
-            let a = state
-                .actions
-                .get(action)
-                .ok_or(Refusal::UnknownAction(*action))?;
-            let k = match a.state {
-                ActionState::Open => ActionStateKind::Open,
-                ActionState::Done { .. } => ActionStateKind::Done,
-            };
-            transitions::lookup(transitions::ACTION, k, kind).ok_or(
-                Refusal::IllegalActionTransition {
-                    action: *action,
-                    state: if k == ActionStateKind::Open {
-                        "open"
-                    } else {
-                        "done"
-                    },
-                    command: kind,
-                },
-            )?;
-            if *by != Actor::Person {
-                return Err(Refusal::ActionIsForThePerson(*action));
-            }
-            let note = note.as_ref().filter(|n| !n.as_str().trim().is_empty());
-            if evidence.is_empty() && note.is_none() {
-                return Err(Refusal::ActionNeedsResult(*action));
-            }
-            let mut done = Effect::new(Structure::ActionDone {
-                action: *action,
-                evidence: evidence.clone(),
-            });
-            if let Some(n) = note {
-                done = done.with("note", n);
-            }
-            let mut effects = vec![done];
-            // Items blocked only on this action come back to Ready.
-            for i in state.items.values() {
-                if let ItemState::Blocked { on } = &i.state
-                    && on.iter().all(|b| *b == Blocker::Action(*action))
-                {
-                    effects.push(Effect::new(Structure::ItemReady { item: i.id }));
-                }
-            }
-            Ok(effects)
-        }
+        } => action_done(state, kind, *action, by, evidence, note.as_ref()),
 
         Command::Pause { seats, actor } | Command::Resume { seats, actor } => {
             if *actor != Actor::Person {
@@ -982,80 +636,13 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 .collect())
         }
 
-        Command::Supersede { item, by, actor } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::SupersedeIsForThePerson(*item));
-            }
-            item_move(state, *item, kind)?;
-            let replacement = state.items.get(by).ok_or(Refusal::UnknownItem(*by))?;
-            if by == item
-                || matches!(replacement.state, ItemState::Superseded { .. })
-                || state.would_wait_on_itself(*item, *by)
-            {
-                return Err(Refusal::NotAReplacement {
-                    item: *item,
-                    by: *by,
-                });
-            }
-            Ok(vec![Effect::new(Structure::ItemSuperseded {
-                item: *item,
-                by: *by,
-            })])
-        }
+        Command::Supersede { item, by, actor } => supersede(state, kind, *item, *by, actor),
 
         Command::Retire {
             items,
             reason,
             actor,
-        } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::RetireIsForThePerson);
-            }
-            if reason.as_str().trim().is_empty() {
-                return Err(Refusal::RetireNeedsReason);
-            }
-            // Each item once, in the order named.
-            let mut named = Vec::new();
-            for item in items {
-                if !named.contains(item) {
-                    named.push(*item);
-                }
-            }
-            if named.is_empty() {
-                return Err(Refusal::NothingToRetire);
-            }
-            for item in &named {
-                item_move(state, *item, kind)?;
-            }
-            // An item still in the work that waits on one named here would
-            // wait for ever: refuse, unless it is named too.
-            for item in &named {
-                let waiting: Vec<ItemId> = state
-                    .items
-                    .values()
-                    .filter(|w| {
-                        !named.contains(&w.id)
-                            && !matches!(
-                                w.state,
-                                ItemState::Merged { .. }
-                                    | ItemState::Superseded { .. }
-                                    | ItemState::Retired { .. }
-                            )
-                            && w.depends_on.iter().any(|d| state.current(*d) == *item)
-                    })
-                    .map(|w| w.id)
-                    .collect();
-                if !waiting.is_empty() {
-                    return Err(Refusal::RetireWaitedOn {
-                        item: *item,
-                        waiting,
-                    });
-                }
-            }
-            Ok(vec![
-                Effect::new(Structure::ItemsRetired { items: named }).with("reason", reason),
-            ])
-        }
+        } => retire(state, kind, items, reason, actor),
 
         Command::BringIn { item, actor } => {
             if *actor != Actor::Person {
@@ -1072,29 +659,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
-        Command::Tag { item, phase, actor } => {
-            item_move(state, *item, kind)?;
-            if let Some(p) = phase
-                && !state.takes_items(*p)
-            {
-                return Err(Refusal::PhaseIsClosed(*p));
-            }
-            let from = state.items[item].phase;
-            if from == *phase {
-                return Err(Refusal::AlreadyTagged {
-                    item: *item,
-                    phase: *phase,
-                });
-            }
-            let open = state.open_phase().map(|p| p.id);
-            if *actor != Actor::Person && open.is_some() && (from == open || *phase == open) {
-                return Err(Refusal::ScopeIsForThePerson(*item));
-            }
-            Ok(vec![Effect::new(Structure::ItemScoped {
-                item: *item,
-                phase: *phase,
-            })])
-        }
+        Command::Tag { item, phase, actor } => tag(state, kind, *item, *phase, actor),
 
         Command::MessageSend {
             from,
@@ -1102,27 +667,592 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             kind: message_kind,
             about,
             body,
-        } => {
-            if *from == Actor::Agent(to.clone()) {
-                return Err(Refusal::MessageToSelf);
-            }
-            if let Some(item) = about
-                && !state.items.contains_key(item)
-            {
-                return Err(Refusal::UnknownItem(*item));
-            }
-            Ok(vec![
-                Effect::new(Structure::MessageSent {
-                    message: state.next_message_id(),
-                    from: from.clone(),
-                    to: to.clone(),
-                    kind: *message_kind,
-                    about: *about,
+        } => message_send(state, from, to, *message_kind, *about, body),
+    }
+}
+
+fn phase_open(
+    state: &State,
+    goal: &Text,
+    move_on: bool,
+    branch: Option<&Text>,
+) -> Result<Vec<Effect>, Refusal> {
+    if state.open_phase().is_some() {
+        return Err(Refusal::PhaseAlreadyOpen);
+    }
+    let phase = state.next_phase_id();
+    let mut opened = Effect::new(Structure::PhaseOpened { phase }).with("goal", goal);
+    if let Some(branch) = branch {
+        opened = opened.with("branch", branch);
+    }
+    let mut effects = vec![opened];
+    if move_on {
+        let next = PhaseId(phase.0.saturating_add(1));
+        effects.extend(state.tagged(phase).map(|i| {
+            Effect::new(Structure::ItemScoped {
+                item: i.id,
+                phase: Some(next),
+            })
+        }));
+    }
+    Ok(effects)
+}
+
+/// Close the open phase; `merged` is where its work is on the main
+/// line, when the closing merge was made elsewhere.
+fn phase_close(
+    state: &State,
+    merged: Option<(&CommitHash, &CommitHash)>,
+) -> Result<Vec<Effect>, Refusal> {
+    let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    // The report covers the log up to and including this close; the
+    // close's own hash is not known until sealed, so the report is taken
+    // over the head before it. Verification recomputes it the same way.
+    let report = report_hash(&state.last_report, &state.head);
+    let mut effects = vec![Effect::new(Structure::PhaseClosed { phase, report })];
+    // After the close, so the report covers the phase as it stood: what
+    // has not merged goes back to the backlog.
+    effects.extend(
+        state
+            .tagged(phase)
+            .filter(|i| !matches!(i.state, ItemState::Merged { .. }))
+            .map(|i| {
+                Effect::new(Structure::ItemScoped {
+                    item: i.id,
+                    phase: None,
                 })
-                .with("body", body),
-            ])
+            }),
+    );
+    // Last, so the close is the first event either way and the report is
+    // taken over the same head.
+    if let Some((first, last)) = merged {
+        effects.push(Effect::new(Structure::PhaseMerged {
+            phase,
+            first: first.clone(),
+            last: last.clone(),
+        }));
+    }
+    Ok(effects)
+}
+
+fn item_add(
+    state: &State,
+    goal: &Text,
+    checks: &[CheckId],
+    depends_on: &[ItemId],
+    tag: &Tag,
+) -> Result<Vec<Effect>, Refusal> {
+    let open = state.open_phase().map(|p| p.id);
+    let to = match tag {
+        Tag::Open => open,
+        Tag::None => None,
+        Tag::Phase(p) if state.takes_items(*p) => Some(*p),
+        Tag::Phase(p) => return Err(Refusal::PhaseIsClosed(*p)),
+    };
+    for d in depends_on {
+        let dep = state.items.get(d).ok_or(Refusal::UnknownItem(*d))?;
+        // A retired item never merges: depending on it would wait for ever.
+        if let ItemState::Retired { .. } = state.items[&state.current(dep.id)].state {
+            return Err(Refusal::DependsOnRetired(*d));
         }
     }
+    let item = state.next_item_id();
+    // Added where the log stands, in the open phase or in none, which is
+    // what a phase's tally counts by; a tag for anywhere else is its own
+    // event.
+    let mut effects = vec![
+        Effect::new(Structure::ItemAdded {
+            item,
+            phase: open,
+            checks: checks.to_vec(),
+            depends_on: depends_on.to_vec(),
+        })
+        .with("goal", goal),
+    ];
+    if to != open {
+        effects.push(Effect::new(Structure::ItemScoped { item, phase: to }));
+    }
+    Ok(effects)
+}
+
+fn claim(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    agent: &AgentName,
+) -> Result<Vec<Effect>, Refusal> {
+    if state.paused.contains(agent) {
+        return Err(Refusal::SeatPaused(agent.clone()));
+    }
+    item_move(state, item, kind)?;
+    let i = &state.items[&item];
+    // An agent works the open phase's items only; the person brings a
+    // backlog item in first.
+    let open = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    if Some(open) != i.phase {
+        return Err(Refusal::NotInOpenPhase {
+            item,
+            phase: i.phase,
+        });
+    }
+    let waiting_on = state.unlanded_dependencies(i);
+    if !waiting_on.is_empty() {
+        return Err(Refusal::DependenciesOpen { item, waiting_on });
+    }
+    Ok(vec![Effect::new(Structure::ItemClaimed {
+        item,
+        agent: agent.clone(),
+    })])
+}
+
+/// A decision as raised: the fields of [`Command::DecisionRaise`].
+struct Raise<'a> {
+    by: &'a Actor,
+    about: Option<ItemId>,
+    class: DecisionClass,
+    question: &'a Text,
+    options: &'a [Text],
+    recommended: usize,
+    rationale: &'a Text,
+}
+
+fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effect>, Refusal> {
+    if r.options.len() < 2 || r.recommended >= r.options.len() {
+        return Err(Refusal::MalformedDecision);
+    }
+    if let Some(item) = r.about {
+        item_move(state, item, kind)?;
+        require_claimant(state, item, r.by)?;
+    }
+    let decision = state.next_decision_id();
+    let mut raised = Effect::new(Structure::DecisionRaised {
+        decision,
+        class: r.class,
+        by: r.by.clone(),
+        about: r.about,
+        options: r.options.len(),
+        recommended: r.recommended,
+    })
+    .with("question", r.question);
+    for (n, o) in r.options.iter().enumerate() {
+        raised = raised.with(&format!("option.{n}"), o);
+    }
+    let mut effects = vec![raised];
+    match r.class {
+        DecisionClass::Mechanical => effects.push(
+            Effect::new(Structure::DecisionTaken {
+                decision,
+                by: r.by.clone(),
+                chosen: r.recommended,
+            })
+            .with("rationale", r.rationale),
+        ),
+        DecisionClass::Substantive => {
+            if let Some(item) = r.about {
+                effects.push(Effect::new(Structure::ItemBlocked {
+                    item,
+                    on: vec![Blocker::Decision(decision)],
+                }));
+            }
+        }
+    }
+    Ok(effects)
+}
+
+/// The case for a decision: the text fields of [`Command::Explain`].
+struct Case<'a> {
+    summary: &'a Text,
+    pros: &'a [(usize, Text)],
+    cons: &'a [(usize, Text)],
+    why: &'a Text,
+}
+
+fn explain(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+    case: Case,
+) -> Result<Vec<Effect>, Refusal> {
+    decision_move(state, decision, kind)?;
+    let d = &state.decisions[&decision];
+    if *by != Actor::Person && *by != d.by {
+        return Err(Refusal::NotTheRaiser(decision));
+    }
+    for (n, _) in case.pros.iter().chain(case.cons) {
+        if *n >= d.options {
+            return Err(Refusal::NoSuchOption {
+                decision,
+                chosen: *n,
+                options: d.options,
+            });
+        }
+    }
+    let count = |list: &[(usize, Text)], n: usize| list.iter().filter(|(o, _)| *o == n).count();
+    let pro_counts: Vec<usize> = (0..d.options).map(|n| count(case.pros, n)).collect();
+    let con_counts: Vec<usize> = (0..d.options).map(|n| count(case.cons, n)).collect();
+    let thin = case.summary.as_str().trim().is_empty()
+        || case.why.as_str().trim().is_empty()
+        || (0..d.options).any(|n| pro_counts[n] + con_counts[n] == 0);
+    if thin {
+        return Err(Refusal::ThinExplanation(decision));
+    }
+    let mut effect = Effect::new(Structure::DecisionExplained {
+        decision,
+        by: by.clone(),
+        pros: pro_counts,
+        cons: con_counts,
+    })
+    .with("summary", case.summary)
+    .with("why", case.why);
+    for (label, list) in [("pro", case.pros), ("con", case.cons)] {
+        for n in 0..d.options {
+            for (k, (_, text)) in list.iter().filter(|(o, _)| *o == n).enumerate() {
+                effect = effect.with(&format!("option.{n}.{label}.{k}"), text);
+            }
+        }
+    }
+    Ok(vec![effect])
+}
+
+fn decide(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+    chosen: &Choice,
+    rationale: &Text,
+) -> Result<Vec<Effect>, Refusal> {
+    decision_move(state, decision, kind)?;
+    let d = &state.decisions[&decision];
+    if d.class == DecisionClass::Substantive && *by != Actor::Person {
+        return Err(Refusal::SubstantiveIsForThePerson(decision));
+    }
+    let taken = match chosen {
+        Choice::Option(n) => {
+            if *n >= d.options {
+                return Err(Refusal::NoSuchOption {
+                    decision,
+                    chosen: *n,
+                    options: d.options,
+                });
+            }
+            Effect::new(Structure::DecisionTaken {
+                decision,
+                by: by.clone(),
+                chosen: *n,
+            })
+        }
+        // One past the offered options; the answer's text rides on this
+        // event as `other`.
+        Choice::Other(answer) => Effect::new(Structure::DecisionTaken {
+            decision,
+            by: by.clone(),
+            chosen: d.options,
+        })
+        .with("other", answer),
+    };
+    let mut effects = vec![taken.with("rationale", rationale)];
+    // Items blocked only on this decision come back to Ready.
+    effects.extend(unblocked_by(state, Blocker::Decision(decision)));
+    Ok(effects)
+}
+
+/// The items blocked on nothing but `blocker`, moved back to Ready.
+fn unblocked_by(state: &State, blocker: Blocker) -> impl Iterator<Item = Effect> + '_ {
+    state.items.values().filter_map(move |i| match &i.state {
+        ItemState::Blocked { on } if on.iter().all(|b| *b == blocker) => {
+            Some(Effect::new(Structure::ItemReady { item: i.id }))
+        }
+        _ => None,
+    })
+}
+
+fn audit(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    by: &AgentName,
+) -> Result<Vec<Effect>, Refusal> {
+    if state.paused.contains(by) {
+        return Err(Refusal::SeatPaused(by.clone()));
+    }
+    item_move(state, item, kind)?;
+    let i = &state.items[&item];
+    if i.author.as_ref() == Some(by) {
+        return Err(Refusal::AuditOwnWork(item));
+    }
+    if i.audited_by.contains(by) {
+        return Err(Refusal::AlreadyAudited {
+            item,
+            by: by.clone(),
+        });
+    }
+    Ok(vec![Effect::new(Structure::ItemAudited {
+        item,
+        by: by.clone(),
+    })])
+}
+
+fn run_start(
+    state: &State,
+    seat: &AgentName,
+    actor: &Actor,
+    runner: &Text,
+    model: Option<&Text>,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::SeatControlIsForThePerson);
+    }
+    if state.paused.contains(seat) {
+        return Err(Refusal::SeatPaused(seat.clone()));
+    }
+    if let Some(at) = state.running.get(seat) {
+        return Err(Refusal::AlreadyRunning {
+            seat: seat.clone(),
+            since: *at,
+        });
+    }
+    let mut e = Effect::new(Structure::RunStarted { seat: seat.clone() }).with("runner", runner);
+    if let Some(m) = model {
+        e = e.with("model", m);
+    }
+    Ok(vec![e])
+}
+
+fn judge_risk(
+    state: &State,
+    by: &AgentName,
+    level: RiskLevel,
+    path: &Text,
+    why: &Text,
+) -> Result<Vec<Effect>, Refusal> {
+    if state.paused.contains(by) {
+        return Err(Refusal::SeatPaused(by.clone()));
+    }
+    let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    Ok(vec![
+        Effect::new(Structure::RiskJudged {
+            phase,
+            seat: by.clone(),
+            level,
+        })
+        .with("path", path)
+        .with("why", why),
+    ])
+}
+
+fn raise_action(
+    state: &State,
+    kind: CommandKind,
+    by: &Actor,
+    what: &Text,
+    done_when: &Text,
+    blocks: &[ItemId],
+    informs: &[ItemId],
+) -> Result<Vec<Effect>, Refusal> {
+    if *by != Actor::Person {
+        return Err(Refusal::RaiseActionIsForThePerson);
+    }
+    if what.as_str().trim().is_empty() || done_when.as_str().trim().is_empty() {
+        return Err(Refusal::MalformedAction);
+    }
+    for item in blocks {
+        item_move(state, *item, kind)?;
+    }
+    for item in informs {
+        let i = state.items.get(item).ok_or(Refusal::UnknownItem(*item))?;
+        if matches!(
+            i.state,
+            ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
+        ) {
+            return Err(Refusal::SettledItem(*item));
+        }
+    }
+    let action = state.next_action_id();
+    let mut effects = vec![
+        Effect::new(Structure::ActionRaised {
+            action,
+            by: by.clone(),
+            blocks: blocks.to_vec(),
+            informs: informs.to_vec(),
+        })
+        .with("what", what)
+        .with("done_when", done_when),
+    ];
+    for item in blocks {
+        let mut on = match &state.items[item].state {
+            ItemState::Blocked { on } => on.clone(),
+            _ => Vec::new(),
+        };
+        on.push(Blocker::Action(action));
+        effects.push(Effect::new(Structure::ItemBlocked { item: *item, on }));
+    }
+    Ok(effects)
+}
+
+fn action_done(
+    state: &State,
+    kind: CommandKind,
+    action: ActionId,
+    by: &Actor,
+    evidence: &[EvidenceId],
+    note: Option<&Text>,
+) -> Result<Vec<Effect>, Refusal> {
+    action_move(state, action, kind)?;
+    if *by != Actor::Person {
+        return Err(Refusal::ActionIsForThePerson(action));
+    }
+    let note = note.filter(|n| !n.as_str().trim().is_empty());
+    if evidence.is_empty() && note.is_none() {
+        return Err(Refusal::ActionNeedsResult(action));
+    }
+    let mut done = Effect::new(Structure::ActionDone {
+        action,
+        evidence: evidence.to_vec(),
+    });
+    if let Some(n) = note {
+        done = done.with("note", n);
+    }
+    let mut effects = vec![done];
+    // Items blocked only on this action come back to Ready.
+    effects.extend(unblocked_by(state, Blocker::Action(action)));
+    Ok(effects)
+}
+
+fn supersede(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    by: ItemId,
+    actor: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::SupersedeIsForThePerson(item));
+    }
+    item_move(state, item, kind)?;
+    let replacement = state.items.get(&by).ok_or(Refusal::UnknownItem(by))?;
+    if by == item
+        || matches!(replacement.state, ItemState::Superseded { .. })
+        || state.would_wait_on_itself(item, by)
+    {
+        return Err(Refusal::NotAReplacement { item, by });
+    }
+    Ok(vec![Effect::new(Structure::ItemSuperseded { item, by })])
+}
+
+fn retire(
+    state: &State,
+    kind: CommandKind,
+    items: &[ItemId],
+    reason: &Text,
+    actor: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::RetireIsForThePerson);
+    }
+    if reason.as_str().trim().is_empty() {
+        return Err(Refusal::RetireNeedsReason);
+    }
+    // Each item once, in the order named.
+    let mut named = Vec::new();
+    for item in items {
+        if !named.contains(item) {
+            named.push(*item);
+        }
+    }
+    if named.is_empty() {
+        return Err(Refusal::NothingToRetire);
+    }
+    for item in &named {
+        item_move(state, *item, kind)?;
+    }
+    // An item still in the work that waits on one named here would wait
+    // for ever: refuse, unless it is named too.
+    for item in &named {
+        let waiting = waiting_on_retired(state, *item, &named);
+        if !waiting.is_empty() {
+            return Err(Refusal::RetireWaitedOn {
+                item: *item,
+                waiting,
+            });
+        }
+    }
+    Ok(vec![
+        Effect::new(Structure::ItemsRetired { items: named }).with("reason", reason),
+    ])
+}
+
+/// The items still in the work, other than those `named`, that depend
+/// on `item`.
+fn waiting_on_retired(state: &State, item: ItemId, named: &[ItemId]) -> Vec<ItemId> {
+    state
+        .items
+        .values()
+        .filter(|w| {
+            !named.contains(&w.id)
+                && !matches!(
+                    w.state,
+                    ItemState::Merged { .. }
+                        | ItemState::Superseded { .. }
+                        | ItemState::Retired { .. }
+                )
+                && w.depends_on.iter().any(|d| state.current(*d) == item)
+        })
+        .map(|w| w.id)
+        .collect()
+}
+
+fn tag(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    phase: Option<PhaseId>,
+    actor: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    item_move(state, item, kind)?;
+    if let Some(p) = phase
+        && !state.takes_items(p)
+    {
+        return Err(Refusal::PhaseIsClosed(p));
+    }
+    let from = state.items[&item].phase;
+    if from == phase {
+        return Err(Refusal::AlreadyTagged { item, phase });
+    }
+    let open = state.open_phase().map(|p| p.id);
+    if *actor != Actor::Person && open.is_some() && (from == open || phase == open) {
+        return Err(Refusal::ScopeIsForThePerson(item));
+    }
+    Ok(vec![Effect::new(Structure::ItemScoped { item, phase })])
+}
+
+fn message_send(
+    state: &State,
+    from: &Actor,
+    to: &AgentName,
+    kind: MessageKind,
+    about: Option<ItemId>,
+    body: &Text,
+) -> Result<Vec<Effect>, Refusal> {
+    if *from == Actor::Agent(to.clone()) {
+        return Err(Refusal::MessageToSelf);
+    }
+    if let Some(item) = about
+        && !state.items.contains_key(&item)
+    {
+        return Err(Refusal::UnknownItem(item));
+    }
+    Ok(vec![
+        Effect::new(Structure::MessageSent {
+            message: state.next_message_id(),
+            from: from.clone(),
+            to: to.clone(),
+            kind,
+            about,
+        })
+        .with("body", body),
+    ])
 }
 
 /// Only the agent holding a claimed item may act on it as its author.

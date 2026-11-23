@@ -365,26 +365,7 @@ impl State {
                 phase,
                 checks,
                 depends_on,
-            } => {
-                self.items.insert(
-                    *item,
-                    Item {
-                        id: *item,
-                        phase: *phase,
-                        added_in: *phase,
-                        at: seq,
-                        checks: checks.clone(),
-                        depends_on: depends_on.clone(),
-                        check_runs: Vec::new(),
-                        author: None,
-                        audited_by: Vec::new(),
-                        state: ItemState::Ready,
-                    },
-                );
-                for d in depends_on {
-                    self.index.dependents.entry(*d).or_default().push(*item);
-                }
-            }
+            } => self.item_added(seq, *item, *phase, checks, depends_on),
             Structure::ItemScoped { item, phase } => {
                 // The phase may be one not opened yet: a tag is a plan.
                 self.item_mut(seq, *item)?.phase = *phase;
@@ -410,77 +391,18 @@ impl State {
                     evidence: evidence.clone(),
                 };
             }
-            Structure::ItemMerged { item, commit } => {
-                let i = self.item_mut(seq, *item)?;
-                // The phase's work moved on: a review before this no
-                // longer covers it.
-                if let Some(phase) = i.phase {
-                    self.reviews.remove(&phase);
-                }
-                let i = self.item_mut(seq, *item)?;
-                let evidence = match &i.state {
-                    ItemState::Done { evidence } => evidence.clone(),
-                    _ => Vec::new(),
-                };
-                i.state = ItemState::Merged {
-                    evidence,
-                    commit: commit.clone(),
-                };
-            }
+            Structure::ItemMerged { item, commit } => self.item_merged(seq, *item, commit)?,
             Structure::ActionRaised {
                 action,
                 by,
                 blocks,
                 informs,
-            } => {
-                self.actions.insert(
-                    *action,
-                    crate::primitives::Action {
-                        id: *action,
-                        by: by.clone(),
-                        at: seq,
-                        blocks: blocks.clone(),
-                        informs: informs.clone(),
-                        check: None,
-                        state: crate::primitives::ActionState::Open,
-                    },
-                );
-                for i in blocks.iter().chain(informs) {
-                    self.index
-                        .actions_about
-                        .entry(*i)
-                        .or_default()
-                        .push(*action);
-                }
-            }
+            } => self.action_raised(seq, *action, by, blocks, informs),
             Structure::ActionCheckSet { action } => {
-                self.actions
-                    .get_mut(action)
-                    .ok_or(FoldError::UnknownAction {
-                        seq,
-                        action: *action,
-                    })?
-                    .check = Some(seq);
+                self.action_mut(seq, *action)?.check = Some(seq);
             }
             Structure::ActionDone { action, evidence } => {
-                let a = self
-                    .actions
-                    .get_mut(action)
-                    .ok_or(FoldError::UnknownAction {
-                        seq,
-                        action: *action,
-                    })?;
-                a.state = crate::primitives::ActionState::Done {
-                    at: seq,
-                    evidence: evidence.clone(),
-                };
-                // Clear it from any item blocked on it; the move back to
-                // Ready is its own event, emitted by apply.
-                for i in self.items.values_mut() {
-                    if let ItemState::Blocked { on } = &mut i.state {
-                        on.retain(|b| *b != Blocker::Action(*action));
-                    }
-                }
+                self.action_done(seq, *action, evidence)?;
             }
             Structure::RunStarted { seat } => {
                 self.running.insert(seat.clone(), seq);
@@ -544,27 +466,18 @@ impl State {
                 options,
                 recommended,
             } => {
-                self.decisions.insert(
-                    *decision,
-                    Decision {
-                        id: *decision,
-                        class: *class,
-                        by: by.clone(),
-                        at: seq,
-                        options: *options,
-                        recommended: *recommended,
-                        about: *about,
-                        state: DecisionState::Open,
-                        explained: None,
-                    },
-                );
-                if let Some(a) = about {
-                    self.index
-                        .decisions_about
-                        .entry(*a)
-                        .or_default()
-                        .push(*decision);
-                }
+                let raised = Decision {
+                    id: *decision,
+                    class: *class,
+                    by: by.clone(),
+                    at: seq,
+                    options: *options,
+                    recommended: *recommended,
+                    about: *about,
+                    state: DecisionState::Open,
+                    explained: None,
+                };
+                self.decision_raised(raised);
             }
             Structure::DecisionExplained {
                 decision,
@@ -572,45 +485,19 @@ impl State {
                 pros,
                 cons,
             } => {
-                let d = self
-                    .decisions
-                    .get_mut(decision)
-                    .ok_or(FoldError::UnknownDecision {
-                        seq,
-                        decision: *decision,
-                    })?;
-                d.explained = Some(crate::primitives::Explanation {
-                    at: seq,
-                    by: by.clone(),
-                    pros: pros.clone(),
-                    cons: cons.clone(),
-                });
+                self.decision_mut(seq, *decision)?.explained =
+                    Some(crate::primitives::Explanation {
+                        at: seq,
+                        by: by.clone(),
+                        pros: pros.clone(),
+                        cons: cons.clone(),
+                    });
             }
             Structure::DecisionTaken {
                 decision,
                 by,
                 chosen,
-            } => {
-                let d = self
-                    .decisions
-                    .get_mut(decision)
-                    .ok_or(FoldError::UnknownDecision {
-                        seq,
-                        decision: *decision,
-                    })?;
-                d.state = DecisionState::Taken {
-                    by: by.clone(),
-                    chosen: *chosen,
-                    at: seq,
-                };
-                // Clear this decision from any item blocked on it. The
-                // move back to Ready is its own event, emitted by apply.
-                for i in self.items.values_mut() {
-                    if let ItemState::Blocked { on } = &mut i.state {
-                        on.retain(|b| *b != Blocker::Decision(*decision));
-                    }
-                }
-            }
+            } => self.decision_taken(seq, *decision, by, *chosen)?,
             Structure::CheckRan {
                 item,
                 check,
@@ -646,9 +533,153 @@ impl State {
         Ok(())
     }
 
+    fn item_added(
+        &mut self,
+        seq: u64,
+        item: ItemId,
+        phase: Option<PhaseId>,
+        checks: &[crate::ids::CheckId],
+        depends_on: &[ItemId],
+    ) {
+        self.items.insert(
+            item,
+            Item {
+                id: item,
+                phase,
+                added_in: phase,
+                at: seq,
+                checks: checks.to_vec(),
+                depends_on: depends_on.to_vec(),
+                check_runs: Vec::new(),
+                author: None,
+                audited_by: Vec::new(),
+                state: ItemState::Ready,
+            },
+        );
+        for d in depends_on {
+            self.index.dependents.entry(*d).or_default().push(item);
+        }
+    }
+
+    fn item_merged(
+        &mut self,
+        seq: u64,
+        item: ItemId,
+        commit: &crate::ids::CommitHash,
+    ) -> Result<(), FoldError> {
+        // The phase's work moved on: a review before this no longer
+        // covers it.
+        if let Some(phase) = self.item_mut(seq, item)?.phase {
+            self.reviews.remove(&phase);
+        }
+        let i = self.item_mut(seq, item)?;
+        let evidence = match &i.state {
+            ItemState::Done { evidence } => evidence.clone(),
+            _ => Vec::new(),
+        };
+        i.state = ItemState::Merged {
+            evidence,
+            commit: commit.clone(),
+        };
+        Ok(())
+    }
+
+    fn action_raised(
+        &mut self,
+        seq: u64,
+        action: crate::ids::ActionId,
+        by: &crate::ids::Actor,
+        blocks: &[ItemId],
+        informs: &[ItemId],
+    ) {
+        self.actions.insert(
+            action,
+            crate::primitives::Action {
+                id: action,
+                by: by.clone(),
+                at: seq,
+                blocks: blocks.to_vec(),
+                informs: informs.to_vec(),
+                check: None,
+                state: crate::primitives::ActionState::Open,
+            },
+        );
+        for i in blocks.iter().chain(informs) {
+            self.index.actions_about.entry(*i).or_default().push(action);
+        }
+    }
+
+    fn action_done(
+        &mut self,
+        seq: u64,
+        action: crate::ids::ActionId,
+        evidence: &[crate::ids::EvidenceId],
+    ) -> Result<(), FoldError> {
+        self.action_mut(seq, action)?.state = crate::primitives::ActionState::Done {
+            at: seq,
+            evidence: evidence.to_vec(),
+        };
+        // The move back to Ready is its own event, emitted by apply.
+        self.clear_blocker(Blocker::Action(action));
+        Ok(())
+    }
+
+    fn decision_raised(&mut self, decision: Decision) {
+        if let Some(a) = decision.about {
+            self.index
+                .decisions_about
+                .entry(a)
+                .or_default()
+                .push(decision.id);
+        }
+        self.decisions.insert(decision.id, decision);
+    }
+
+    fn decision_taken(
+        &mut self,
+        seq: u64,
+        decision: DecisionId,
+        by: &crate::ids::Actor,
+        chosen: usize,
+    ) -> Result<(), FoldError> {
+        self.decision_mut(seq, decision)?.state = DecisionState::Taken {
+            by: by.clone(),
+            chosen,
+            at: seq,
+        };
+        // The move back to Ready is its own event, emitted by apply.
+        self.clear_blocker(Blocker::Decision(decision));
+        Ok(())
+    }
+
+    /// Clear `blocker` from every item blocked on it.
+    fn clear_blocker(&mut self, blocker: Blocker) {
+        for i in self.items.values_mut() {
+            if let ItemState::Blocked { on } = &mut i.state {
+                on.retain(|b| *b != blocker);
+            }
+        }
+    }
+
     fn item_mut(&mut self, seq: u64, item: ItemId) -> Result<&mut Item, FoldError> {
         self.items
             .get_mut(&item)
             .ok_or(FoldError::UnknownItem { seq, item })
+    }
+
+    fn decision_mut(&mut self, seq: u64, decision: DecisionId) -> Result<&mut Decision, FoldError> {
+        self.decisions
+            .get_mut(&decision)
+            .ok_or(FoldError::UnknownDecision { seq, decision })
+    }
+
+    fn action_mut(
+        &mut self,
+        seq: u64,
+        action: crate::ids::ActionId,
+    ) -> Result<&mut crate::primitives::Action, FoldError> {
+        self.actions
+            .get_mut(&action)
+            .ok_or(FoldError::UnknownAction { seq, action })
     }
 }
