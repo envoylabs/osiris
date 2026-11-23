@@ -1,0 +1,655 @@
+//! `ris phase open`, `review` and `close`, and the phase's branch: made
+//! at the open, merged into the main line at the close.
+
+use std::path::Path;
+
+use ris::checks;
+use ris::project::{CliError, Loaded, Project};
+use ris::render::{self, Output};
+use ris::schema;
+use ris_core::command::Command;
+use ris_core::ids::{Actor, ItemId, PhaseId};
+
+use super::git::{git, require_git_identity};
+use super::setup::preflight;
+
+/// The goal of the item every phase gets for its docs (`docs_item`).
+const DOCS_GOAL: &str = "Docs describe the system as built: the README, the quickstart, the \
+    JSON contract, the agents' rules and the design's status match this phase's work";
+
+/// `ris phase open`: open the next phase on its branch, with the items
+/// tagged for it (or with their tags moved on), its docs item, and what
+/// the seats would lack to run its checks.
+pub(crate) fn open(
+    p: &mut Project,
+    goal: &str,
+    move_on: bool,
+    given: Option<&str>,
+) -> Result<Output, CliError> {
+    let goal = p.text("goal", goal)?;
+    let command = Command::PhaseOpen {
+        goal,
+        move_on,
+        // Recorded with the opening, so whatever reads the
+        // phase's branch reads this name.
+        branch: given.map(|name| p.text("branch", name)).transpose()?,
+    };
+    // Refusals first, so a refused open creates no branch.
+    let l = p.load()?;
+    ris_core::apply(&l.state, &command)?;
+    if p.config.denylist.is_empty() && !p.config.confirm_empty_denylist {
+        return Err(CliError::Config(
+            "the denylist in .osiris/config.toml is empty; text is scanned as it is \
+             written and the log cannot be redacted, so fill it before work starts\n  \
+             next: add your name, the client's and product names, your home directory; \
+             or set confirm_empty_denylist = true if empty is deliberate"
+                .into(),
+        ));
+    }
+    if let Some(name) = given {
+        refuse_branch_name(p, name)?;
+    }
+    let branch = open_phase_branch(p, l.state.next_phase_id(), given)?;
+    // What was tagged for the phase, read before it opens:
+    // it opens with them, or their tags move on.
+    let tagged: Vec<ItemId> = l
+        .state
+        .tagged(l.state.next_phase_id())
+        .map(|i| i.id)
+        .collect();
+    let (l, _) = p.run(&command)?;
+    let phase = l.state.open_phase().expect("just opened").id;
+    let mut text = match &branch {
+        Some(b) => format!("opened {phase} on branch {b}"),
+        None => format!("opened {phase}"),
+    };
+    text.push_str(&said_of_tagged(&l, phase, &tagged, move_on));
+    let (brought_in, moved_on) = if move_on {
+        (Vec::new(), tagged)
+    } else {
+        (tagged, Vec::new())
+    };
+    let docs = add_docs_item(p)?;
+    if let Some(id) = docs {
+        text.push_str(&format!(
+            "\n  {id} brings the docs up to date; close waits for it"
+        ));
+    }
+    // Said now, so the configuration is fixed before `ris
+    // up`, which refuses to start seats until it is.
+    let missing = preflight(p);
+    if !missing.is_empty() {
+        text.push('\n');
+        text.push_str(&ris::preflight::render(&missing));
+    }
+    Ok(Output::of(
+        text,
+        &schema::PhaseOpened {
+            phase,
+            branch,
+            docs_item: docs,
+            preflight: missing,
+            brought_in,
+            moved_on,
+        },
+    ))
+}
+
+/// What the open says of the items that were tagged for `phase`: that
+/// they are in it, or moved on to the next, and each with its goal.
+/// Nothing when none was tagged.
+fn said_of_tagged(l: &Loaded, phase: PhaseId, tagged: &[ItemId], move_on: bool) -> String {
+    if tagged.is_empty() {
+        return String::new();
+    }
+    let mut text = if move_on {
+        format!(
+            "\n  {} item(s) tagged for it moved on to {}:",
+            tagged.len(),
+            PhaseId(phase.0.saturating_add(1))
+        )
+    } else {
+        format!("\n  {} item(s) tagged for it are in it:", tagged.len())
+    };
+    for id in tagged {
+        text.push_str(&format!(
+            "\n    {id} {}",
+            l.text(l.state.items[id].at, "goal")
+        ));
+    }
+    text
+}
+
+/// The standing rule: every phase ends with the docs describing what
+/// it built. Adds the item that holds the close to it, where the
+/// project has `docs_item` on, and returns it.
+fn add_docs_item(p: &mut Project) -> Result<Option<ItemId>, CliError> {
+    if !p.config.docs_item {
+        return Ok(None);
+    }
+    let (l, _) = p.run(&Command::ItemAdd {
+        goal: p.text("goal", DOCS_GOAL)?,
+        checks: p.checks.for_item(None),
+        depends_on: Vec::new(),
+        tag: ris_core::command::Tag::Open,
+    })?;
+    Ok(Some(*l.state.items.keys().last().expect("just added")))
+}
+
+/// `ris phase review`: the phase's state as `ris summary` gives it,
+/// printed first, then the walk of the open decisions and the change
+/// set, and the review recorded at the tip.
+pub(crate) fn review(p: &mut Project, actor: &Actor, json: bool) -> Result<Output, CliError> {
+    let state = if json {
+        String::new()
+    } else {
+        super::view::summary_with(p, actor, false, Vec::new())?.text
+    };
+    ris::review::run(p, actor, &state, !json, &mut std::io::stdout())
+}
+
+/// `ris phase close`: refuse unless the docs item is merged and the
+/// phase reviewed at its tip (or closed `unreviewed`), put the phase's
+/// work on the main line or find it there, and record the close.
+pub(crate) fn close(
+    p: &mut Project,
+    unreviewed: bool,
+    merged_at: Option<&str>,
+) -> Result<Output, CliError> {
+    let l = p.load()?;
+    let phase = l
+        .state
+        .open_phase()
+        .ok_or(CliError::Refused(ris_core::Refusal::NoOpenPhase))?;
+    let (phase_id, goal) = (phase.id, l.text(phase.at, "goal").to_owned());
+    // Facts become final here: check the derived index
+    // against a scan before anything is written.
+    l.state
+        .check_index()
+        .map_err(|e| CliError::Other(e.to_string()))?;
+    require_docs_merged(&l, phase_id)?;
+    // The person read the change set at this tip, or chose
+    // to close without.
+    if !unreviewed
+        && let Some(why) = ris::review::unreviewed(&l, phase_id, ris::review::tip(p, &l).as_ref())
+    {
+        return Err(CliError::Other(why));
+    }
+    let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
+    let (l, events) = p.run(&match &closing.on_main {
+        Some(on) => Command::PhaseCloseMerged {
+            first: ris_core::ids::CommitHash(on.first.clone()),
+            last: ris_core::ids::CommitHash(on.last.clone()),
+        },
+        None => Command::PhaseClose,
+    })?;
+    let closing = drop_merged_branch(p, closing);
+    // The close, then one event for each item it untagged.
+    let closed = events.first().expect("close emits its event first");
+    let report = match &closed.structure {
+        ris_core::event::Structure::PhaseClosed { report, .. } => *report,
+        _ => unreachable!(),
+    };
+    let untagged = events
+        .iter()
+        .filter(|e| matches!(e.structure, ris_core::event::Structure::ItemScoped { .. }))
+        .count();
+    let left = if untagged > 0 {
+        format!(
+            "\n{untagged} item(s) not merged have no phase now: tag one for a phase with `ris item phase <item> <P-n>`"
+        )
+    } else {
+        String::new()
+    };
+    let (text, phase) = render::report_data(&l);
+    Ok(Output::of(
+        format!(
+            "{text}\n{closing}{left}\n{phase_id}'s change set stays readable: `ris map {phase_id}`, or `ris map {phase_id} --html <file>`"
+        ),
+        &schema::PhaseClosed {
+            report,
+            phase,
+            closing_merge: closing,
+        },
+    ))
+}
+
+/// The docs item, if this phase has one, is merged (or superseded, or
+/// retired by the person) before the phase closes.
+fn require_docs_merged(l: &Loaded, phase: PhaseId) -> Result<(), CliError> {
+    let unmerged = l.state.items.values().find(|i| {
+        i.phase == Some(phase)
+            && l.text(i.at, "goal") == DOCS_GOAL
+            && !matches!(
+                i.state,
+                ris_core::primitives::ItemState::Merged { .. }
+                    | ris_core::primitives::ItemState::Superseded { .. }
+                    | ris_core::primitives::ItemState::Retired { .. }
+            )
+    });
+    match unmerged {
+        Some(docs) => Err(CliError::Other(format!(
+            "refused: {} (the docs) is not merged, so the docs may not describe what this phase built\n  \
+             next: bring them up to date and merge {}, or supersede or retire it",
+            docs.id, docs.id
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// What became of a phase's branch at its close.
+struct Closing {
+    /// A line saying what happened.
+    line: String,
+    /// Where the phase's work is on the main line, when a merge made
+    /// elsewhere put it there.
+    on_main: Option<ris::onmain::OnMain>,
+    /// The phase's branch, to remove once the close is recorded.
+    drop: Option<String>,
+}
+
+/// The phase's work put on the main line, or found there. Left to the
+/// git server (`merge_on_close = false`), the closing merge is looked
+/// for on the main line; otherwise it is made here, and `merged_at`,
+/// which names a merge made elsewhere, is refused.
+fn closing_of(
+    p: &mut Project,
+    l: &Loaded,
+    phase: PhaseId,
+    goal: &str,
+    merged_at: Option<&str>,
+) -> Result<Closing, CliError> {
+    let named = l.phase_branch(&l.state.phases[&phase]);
+    let elsewhere = !p.config.merge_on_close && git(&p.root, &["rev-parse", "--git-dir"]).is_ok();
+    if elsewhere {
+        let opened = l.state.phases[&phase].at;
+        let merged: Vec<String> = l
+            .log
+            .iter()
+            .filter(|e| e.seq > opened)
+            .filter_map(|e| match &e.structure {
+                ris_core::event::Structure::ItemMerged { commit, .. } => Some(commit.0.clone()),
+                _ => None,
+            })
+            .collect();
+        merged_elsewhere(p, phase, named, merged_at, &merged)
+    } else if merged_at.is_some() {
+        Err(CliError::Other(format!(
+            "refused: --merged-at names a merge made elsewhere, and this project's \
+             closing merge is made here (merge_on_close = true)\n  \
+             next: `ris phase close` merges {named} into {}",
+            p.config.main_line
+        )))
+    } else {
+        Ok(Closing {
+            line: closing_merge(p, phase, goal, named)?,
+            on_main: None,
+            drop: None,
+        })
+    }
+}
+
+/// The work is on the main line and the close recorded: the branch a
+/// merge elsewhere left behind goes, as the closing merge made here
+/// removes its own. Returns the closing's line, saying so.
+fn drop_merged_branch(p: &Project, closing: Closing) -> String {
+    let mut line = closing.line;
+    if let Some(branch) = &closing.drop {
+        line.push_str(&match git(&p.root, &["branch", "--quiet", "-D", branch]) {
+            Ok(_) => format!("; {branch} deleted"),
+            Err(_) => format!(
+                "; {branch} is left in place: it could not be deleted (a branch checked out is not)"
+            ),
+        });
+    }
+    line
+}
+
+/// The close of a phase whose closing merge is left to the git server
+/// (`merge_on_close = false`): look for the work of the phase's branch,
+/// `named`, on the local main line as it stands, and refuse when it is
+/// not there, so the phase stays open to take whatever the server's
+/// build or review still asks for. `merged_at` is the commit the person
+/// names as carrying the work, for a merge this cannot recognise;
+/// `merged` is the commits of the phase's merged items, oldest first.
+/// Nothing is fetched, pushed or merged here.
+fn merged_elsewhere(
+    p: &Project,
+    phase: PhaseId,
+    named: String,
+    merged_at: Option<&str>,
+    merged: &[String],
+) -> Result<Closing, CliError> {
+    use ris::onmain::Found;
+    let main = p.config.main_line.clone();
+    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
+    let made = p.config.phase_branches
+        && git(
+            &p.root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{named}"),
+            ],
+        )
+        .is_ok();
+    let at = |on: &ris::onmain::OnMain| {
+        format!(
+            "closing merge: made elsewhere; {phase}'s work is on {main} {}",
+            on.said()
+        )
+    };
+    if let Some(name) = merged_at {
+        let on = ris::onmain::named(&p.root, &main, name).map_err(|why| {
+            CliError::Other(format!(
+                "refused: {why}, so {phase} stays open\n  \
+                 next: name the commit on {main} that carries {phase}'s work; \
+                 `git log --first-parent {main}` lists them"
+            ))
+        })?;
+        return Ok(Closing {
+            line: at(&on),
+            on_main: Some(on),
+            drop: made.then_some(named),
+        });
+    }
+    // The phase's branch; with phase branches off, whatever the main
+    // checkout is on stands in for it.
+    let branch = if made {
+        named
+    } else if p.config.phase_branches {
+        return Err(CliError::Other(format!(
+            "refused: {phase}'s branch {named} is not in this repository, so its work cannot be \
+             looked for on {main}, and {phase} stays open\n  \
+             next: `ris phase close --merged-at <commit>` names the commit on {main} that carries it"
+        )));
+    } else if here == main {
+        return Ok(Closing {
+            line: format!("closing merge: none needed; the phase's work is already on {main}"),
+            on_main: None,
+            drop: None,
+        });
+    } else if here == "HEAD" {
+        return Err(CliError::Other(format!(
+            "the main worktree is detached; check out {main} there"
+        )));
+    } else {
+        here
+    };
+    match ris::onmain::find(&p.root, &main, &branch, merged).map_err(CliError::Other)? {
+        Found::At(on) => Ok(Closing {
+            line: at(&on),
+            on_main: Some(on),
+            drop: made.then_some(branch),
+        }),
+        Found::NoWork => Ok(Closing {
+            line: format!("closing merge: none needed; {branch} holds no work that {main} lacks"),
+            on_main: None,
+            drop: made.then_some(branch),
+        }),
+        Found::Missing => Err(CliError::Other(format!(
+            "refused: {branch}'s work is not on {main} in this repository, so {phase} stays open \
+             (merge_on_close = false leaves the merge to the git server)\n  \
+             next: push {branch}, have it merged into {main} on the server, pull {main}, \
+             then `ris phase close` again\n  \
+             next: for a merge this does not recognise (one resolved by hand on the server), \
+             `ris phase close --merged-at <commit>` names the commit on {main} that carries the work"
+        ))),
+    }
+}
+
+/// The closing merge: the phase branch into the main line, `--no-ff`,
+/// in the main worktree, with every check run on the merged result
+/// before the phase closes. When the phase's work is already on the
+/// main line there is nothing to merge. On a conflict or a failing
+/// check the merge is undone (it was never pushed) and the phase stays
+/// open. `named` is the phase's branch by name. Returns a line saying
+/// what happened.
+fn closing_merge(
+    p: &mut Project,
+    phase: PhaseId,
+    goal: &str,
+    named: String,
+) -> Result<String, CliError> {
+    let _lock = ris_store_sqlite::MergeLock::acquire(
+        &p.root.join(ris::project::DIR).join("merge.lock"),
+        std::time::Duration::from_secs(30 * 60),
+    )?;
+    if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
+        return Ok("closing merge: none; the project is not a git repository".to_owned());
+    }
+    let main = p.config.main_line.clone();
+    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
+    // The phase's branch, checked out nowhere since D-43; without one,
+    // whatever the main checkout is on (phase branches off, or a layout
+    // from before).
+    let made = p.config.phase_branches
+        && git(
+            &p.root,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{named}"),
+            ],
+        )
+        .is_ok();
+    let branch = if made { named } else { here.clone() };
+    if branch == main {
+        return Ok(format!(
+            "closing merge: none needed; the phase's work is already on {main}"
+        ));
+    }
+    if here == "HEAD" {
+        return Err(CliError::Other(format!(
+            "the main worktree is detached; check out {main} there"
+        )));
+    }
+    let dirty = git(&p.root, &["status", "--porcelain", "--untracked-files=no"])
+        .map_err(CliError::Other)?;
+    if !dirty.is_empty() {
+        return Err(CliError::Other(format!(
+            "the main worktree has uncommitted changes; commit or stash them before closing\n  \
+             next: the phase stays open until {branch} can merge into {main}"
+        )));
+    }
+    require_git_identity(
+        &p.root,
+        &format!("the closing merge of {branch} into {main}"),
+    )?;
+    let switched = here != main;
+    if switched {
+        git(&p.root, &["switch", "--quiet", &main])
+            .map_err(|e| CliError::Other(format!("cannot switch to the main line {main}: {e}")))?;
+    }
+    let back = |p: &Project| {
+        if switched {
+            let _ = git(&p.root, &["switch", "--quiet", &here]);
+        }
+    };
+    // Where the main line stands before the merge. The merge commit is
+    // amended when a rules file is rendered into it, so the way back
+    // is to this commit by name.
+    let before = git(&p.root, &["rev-parse", "HEAD"]).map_err(CliError::Other)?;
+    let undo = |p: &Project| {
+        let _ = git(&p.root, &["merge", "--abort"]);
+        let _ = git(&p.root, &["reset", "--quiet", "--hard", &before]);
+        back(p);
+    };
+    let message = format!("chore: close {phase}: {goal}");
+    if let Err(e) = git(
+        &p.root,
+        &["merge", "--quiet", "--no-ff", "-m", &message, &branch],
+    ) {
+        let _ = git(&p.root, &["merge", "--abort"]);
+        back(p);
+        return Err(CliError::Other(format!(
+            "refused: {branch} conflicts with {main}, which moved during the phase ({})\n  \
+             next: merge {main} into {branch}, resolve, merge that as an item, and close again",
+            e.lines().next().unwrap_or("merge failed")
+        )));
+    }
+    // A rendered rules file is rendered again into the merge, so a
+    // change the phase made to the rules or to the project's part
+    // reaches the file the seats read with no step of its own, and the
+    // main line never takes a rules file that is not current.
+    let rendered = match render_rules_into_merge(&p.root) {
+        Ok(rendered) => rendered,
+        Err(e) => {
+            undo(p);
+            return Err(CliError::Other(format!(
+                "refused: the rules file could not be rendered into the closing merge ({e}); \
+                 the merge was undone and the phase stays open"
+            )));
+        }
+    };
+    // The full checks on the merged result, in the main worktree.
+    let mut failed = Vec::new();
+    let names: Vec<String> = p.checks.checks.keys().cloned().collect();
+    for name in &names {
+        let check = p.checks.checks[name].clone();
+        let (passed, _) = checks::run_check_quietly(&p.root, &check)?;
+        if !passed {
+            failed.push(name.clone());
+        }
+    }
+    if !failed.is_empty() {
+        undo(p);
+        return Err(CliError::Other(format!(
+            "refused: {branch} merged into {main} fails {}; the merge was undone and the phase stays open\n  \
+             next: `ris check` after merging {main} into {branch} shows the failure",
+            failed.join(", ")
+        )));
+    }
+    let head = git(&p.root, &["rev-parse", "HEAD"]).map_err(CliError::Other)?;
+    // A phase branch the harness made is deleted once merged; `-d`
+    // refuses if it were somehow not merged.
+    let deleted = made && git(&p.root, &["branch", "--quiet", "-d", &branch]).is_ok();
+    Ok(format!(
+        "closing merge: {branch} into {main} at {head}; the main worktree is now on {main}{}{}",
+        if deleted {
+            format!("; {branch} deleted")
+        } else {
+            String::new()
+        },
+        rendered
+            .iter()
+            .map(|(to, source)| format!(
+                "\nclosing merge: rendered {to} from the rules and {source}, which the phase changed; the merge carries it"
+            ))
+            .collect::<String>()
+    ))
+}
+
+/// Render again each rendered rules file in the merged tree at `root`,
+/// and amend the merge commit with those that changed. Returns each
+/// file that changed, with its source.
+fn render_rules_into_merge(root: &Path) -> Result<Vec<(String, String)>, String> {
+    let rendered = ris::rules_file::rerender(root).map_err(|e| e.to_string())?;
+    if rendered.is_empty() {
+        return Ok(rendered);
+    }
+    let mut add = vec!["add", "--"];
+    add.extend(rendered.iter().map(|(to, _)| to.as_str()));
+    git(root, &add)?;
+    git(root, &["commit", "--quiet", "--amend", "--no-edit"])?;
+    Ok(rendered)
+}
+
+/// Why the phase's branch cannot take the name `given` (`ris phase open
+/// --branch`), or nothing when it can. Nothing is created here, so a
+/// refusal leaves the repository as it was.
+fn refuse_branch_name(p: &Project, given: &str) -> Result<(), CliError> {
+    let refused =
+        |why: String, next: &str| Err(CliError::Other(format!("refused: {why}\n  next: {next}")));
+    if !p.config.phase_branches {
+        return refused(
+            "phase branches are off (phase_branches = false), so the phase has no branch to name"
+                .to_owned(),
+            "open the phase without --branch, or set phase_branches = true in .osiris/config.toml",
+        );
+    }
+    if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
+        return refused(
+            "the project is not a git repository, so the phase has no branch to name".to_owned(),
+            "open the phase without --branch",
+        );
+    }
+    // Asked of git, whose rules they are; a name that starts with a
+    // dash would be read as an option, here and by whoever uses it.
+    if given.starts_with('-') || git(&p.root, &["check-ref-format", "--branch", given]).is_err() {
+        return refused(
+            format!("`{given}` is not a valid branch name"),
+            "give a name git takes, such as feature/the-work (`git check-ref-format --branch <name>` says)",
+        );
+    }
+    let main = &p.config.main_line;
+    if given == main {
+        return refused(
+            format!(
+                "`{given}` is the main line, which the phase's branch is made from and merged into"
+            ),
+            "give the phase's branch a name of its own",
+        );
+    }
+    if git(
+        &p.root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{given}"),
+        ],
+    )
+    .is_ok()
+    {
+        return refused(
+            format!(
+                "the branch `{given}` already exists, and a phase's branch is made new from {main}"
+            ),
+            "give a name no branch has, or delete that branch first",
+        );
+    }
+    Ok(())
+}
+
+/// With phase branches on, create the phase's branch from the main
+/// line: under the name `given`, or as `phase/P-n`. It is
+/// checked out nowhere: seats work in their own worktrees and merges move
+/// it by a ref update (D-43), and the main checkout stays where it is. Returns the branch, or `None` when
+/// branches are off or the project is not a git repository.
+fn open_phase_branch(
+    p: &Project,
+    phase: PhaseId,
+    given: Option<&str>,
+) -> Result<Option<String>, CliError> {
+    if !p.config.phase_branches || git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
+        return Ok(None);
+    }
+    let main = &p.config.main_line;
+    let name = match given {
+        Some(name) => name.to_owned(),
+        None => ris::project::default_phase_branch(phase),
+    };
+    if git(
+        &p.root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{main}"),
+        ],
+    )
+    .is_err()
+    {
+        return Err(CliError::Other(format!(
+            "the main line `{main}` has no commits yet, so there is nothing to branch from\n  \
+             next: commit on {main} first, set main_line in .osiris/config.toml, \
+             or set phase_branches = false"
+        )));
+    }
+    git(&p.root, &["branch", &name, main])
+        .map_err(|e| CliError::Other(format!("could not create {name} from {main}: {e}")))?;
+    Ok(Some(name))
+}

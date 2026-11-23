@@ -1,0 +1,184 @@
+//! Person actions: `ris action raise`, `done` and `check`, and the
+//! checks that close an action by themselves.
+
+use std::path::PathBuf;
+
+use ris::checks;
+use ris::project::{CliError, Project};
+use ris::render::Output;
+use ris::schema;
+use ris_core::command::Command;
+use ris_core::ids::{ActionId, Actor, ItemId};
+
+use super::id_list;
+
+/// `ris action raise`: something only the person can do, linked to the
+/// items it blocks or informs, with a check that closes it if one is
+/// given.
+pub(crate) fn raise(
+    p: &mut Project,
+    actor: &Actor,
+    what: &str,
+    done_when: &str,
+    blocks: &[ItemId],
+    informs: &[ItemId],
+    check: Option<&str>,
+) -> Result<Output, CliError> {
+    // An action is the person's own to-do; the core refuses an
+    // agent too, but refusing here first scans no text for it.
+    if *actor != Actor::Person {
+        return Err(CliError::Refused(
+            ris_core::Refusal::RaiseActionIsForThePerson,
+        ));
+    }
+    let check = check.map(|c| p.text("check", c)).transpose()?;
+    let (l, events) = p.run(&Command::RaiseAction {
+        by: actor.clone(),
+        what: p.text("what", what)?,
+        done_when: p.text("done_when", done_when)?,
+        blocks: blocks.to_vec(),
+        informs: informs.to_vec(),
+    })?;
+    let id = *l.state.actions.keys().last().expect("just raised");
+    if let Some(check) = check {
+        p.run(&Command::SetActionCheck {
+            action: id,
+            by: actor.clone(),
+            check,
+        })?;
+    }
+    let blocked: Vec<String> = events
+        .iter()
+        .filter_map(|e| match &e.structure {
+            ris_core::event::Structure::ItemBlocked { item, .. } => Some(item.to_string()),
+            _ => None,
+        })
+        .collect();
+    let mut text = format!("{id} raised for the person");
+    if !blocked.is_empty() {
+        text.push_str(&format!(
+            "; {} set aside until it is done",
+            blocked.join(", ")
+        ));
+    }
+    Ok(Output::of(
+        text,
+        &schema::ActionRaised {
+            action: id,
+            blocked,
+        },
+    ))
+}
+
+/// `ris action done`: record a person action done, with evidence or a
+/// note.
+pub(crate) fn done(
+    p: &mut Project,
+    actor: &Actor,
+    action: ActionId,
+    evidence: &[PathBuf],
+    note: Option<&str>,
+) -> Result<Output, CliError> {
+    let note = note.map(|n| p.text("note", n)).transpose()?;
+    let mut ids = Vec::new();
+    for file in evidence {
+        ids.push(p.evidence.put_file(file)?);
+    }
+    let (_, events) = p.run(&Command::ActionDone {
+        action,
+        by: actor.clone(),
+        evidence: ids,
+        note,
+    })?;
+    let ready: Vec<ItemId> = events
+        .iter()
+        .filter_map(|e| match &e.structure {
+            ris_core::event::Structure::ItemReady { item } => Some(*item),
+            _ => None,
+        })
+        .collect();
+    let mut text = format!("{action} done");
+    if !ready.is_empty() {
+        text.push_str(&format!("; ready again: {}", id_list(&ready)));
+    }
+    Ok(Output::of(text, &schema::ActionDone { action, ready }))
+}
+
+/// `ris action check`: give an open action a check, and run it.
+pub(crate) fn check(
+    p: &mut Project,
+    actor: &Actor,
+    action: ActionId,
+    command: &str,
+) -> Result<Output, CliError> {
+    p.run(&Command::SetActionCheck {
+        action,
+        by: actor.clone(),
+        check: p.text("check", command)?,
+    })?;
+    let closed = close_checked(p, actor)?;
+    Ok(Output::of(
+        if closed.is_empty() {
+            format!("{action} has a check now")
+        } else {
+            closed.join("\n")
+        },
+        &schema::ActionChecked {
+            action,
+            checks: closed,
+        },
+    ))
+}
+
+/// Run the checks of open person actions, for the person only: their
+/// commands are the person's, run with the person's access. A passing
+/// check records the action done with its output as evidence; one that
+/// fails changes nothing. What happened, one line per action.
+pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<String>, CliError> {
+    if *actor != Actor::Person {
+        return Ok(Vec::new());
+    }
+    let l = p.load()?;
+    let open: Vec<(ActionId, String)> = l
+        .state
+        .actions
+        .values()
+        .filter(|a| a.state == ris_core::primitives::ActionState::Open)
+        .filter_map(|a| a.check.map(|at| (a.id, l.text(at, "check").to_owned())))
+        .collect();
+    let mut lines = Vec::new();
+    let limit = std::time::Duration::from_secs(p.config.action_check_seconds);
+    for (id, check) in open {
+        let (passed, output) = match checks::run_limited(&p.root, &check, limit)? {
+            checks::Limited::Finished(passed, output) => (passed, output),
+            checks::Limited::TimedOut { kill_fault } => {
+                let mut line = format!(
+                    "{id}: its check ran past {}s, so it does not pass yet",
+                    limit.as_secs()
+                );
+                if let Some(fault) = kill_fault {
+                    line.push_str(&format!(
+                        "\n  what it started may still be running: stopping it failed ({fault})"
+                    ));
+                }
+                lines.push(line);
+                continue;
+            }
+        };
+        if passed {
+            let mut bytes = format!("$ {check}\n").into_bytes();
+            bytes.extend(&output);
+            let evidence = p.evidence.put(&bytes)?;
+            p.run(&Command::ActionDone {
+                action: id,
+                by: Actor::Person,
+                evidence: vec![evidence],
+                note: Some(p.text("note", "closed by its check")?),
+            })?;
+            lines.push(format!("{id} closed itself: its check passed"));
+        } else {
+            lines.push(format!("{id}: its check does not pass yet"));
+        }
+    }
+    Ok(lines)
+}
