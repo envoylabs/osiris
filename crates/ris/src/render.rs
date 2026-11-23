@@ -215,6 +215,54 @@ fn ahead_of_the_person(l: &Loaded) -> Vec<(ris_core::ids::ItemId, ris_core::ids:
     out
 }
 
+/// A decision's class, as a word.
+fn class_name(class: DecisionClass) -> &'static str {
+    match class {
+        DecisionClass::Mechanical => "mechanical",
+        DecisionClass::Substantive => "substantive",
+    }
+}
+
+/// Whether a phase is open or closed, as a word.
+fn phase_state_name(state: &PhaseState) -> &'static str {
+    match state {
+        PhaseState::Open => "open",
+        PhaseState::Closed { .. } => "closed",
+    }
+}
+
+/// A phase's own line: its id, whether it is open, and its goal.
+fn phase_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
+    format!(
+        "{} {}: {}\n",
+        phase.id,
+        phase_state_name(&phase.state),
+        l.text(phase.at, "goal")
+    )
+}
+
+/// Items counted by the state shown for each, in the order of the
+/// state's words: `2 merged, 1 ready`. Empty for no items.
+fn state_counts<'a>(l: &Loaded, items: impl IntoIterator<Item = &'a Item>) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for i in items {
+        *counts.entry(shown_state(l, i)).or_insert(0usize) += 1;
+    }
+    counts
+        .iter()
+        .map(|(k, v)| format!("{v} {k}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The values, each as it displays, separated by a comma and a space.
+fn comma_list<T: ToString>(v: &[T]) -> String {
+    v.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A person action in full, for the inbox and `ris show`.
 fn action_block(l: &Loaded, a: &Action) -> String {
     let mut s = format!(
@@ -224,17 +272,11 @@ fn action_block(l: &Loaded, a: &Action) -> String {
         a.by,
         l.text(a.at, "done_when")
     );
-    let ids = |v: &[ris_core::ids::ItemId]| {
-        v.iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     if !a.blocks.is_empty() {
-        s.push_str(&format!("     blocks: {}\n", ids(&a.blocks)));
+        s.push_str(&format!("     blocks: {}\n", comma_list(&a.blocks)));
     }
     if !a.informs.is_empty() {
-        s.push_str(&format!("     informs: {}\n", ids(&a.informs)));
+        s.push_str(&format!("     informs: {}\n", comma_list(&a.informs)));
     }
     if let Some(at) = a.check {
         s.push_str(&format!(
@@ -253,14 +295,7 @@ fn action_block(l: &Loaded, a: &Action) -> String {
                 s.push_str(&format!(": {n}"));
             }
             if !evidence.is_empty() {
-                s.push_str(&format!(
-                    " (evidence {})",
-                    evidence
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
+                s.push_str(&format!(" (evidence {})", comma_list(evidence)));
             }
             s.push('\n');
         }
@@ -361,10 +396,7 @@ pub fn eli5(l: &Loaded, d: &Decision) -> Output {
 /// `ris decide` shows before its prompt. Without an explanation, the
 /// decision and a line saying none is recorded.
 pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
-    let class = match d.class {
-        DecisionClass::Mechanical => "mechanical",
-        DecisionClass::Substantive => "substantive",
-    };
+    let class = class_name(d.class);
     let mut s = format!("{} [{class}] {}\n", d.id, l.text(d.at, "question"));
     if let Some(i) = d.about {
         s.push_str(&format!("about {i}; raised by {}\n", d.by));
@@ -439,10 +471,7 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
     let mut s = format!(
         "{} [{}] {}{}\n",
         d.id,
-        match d.class {
-            DecisionClass::Mechanical => "mechanical",
-            DecisionClass::Substantive => "substantive",
-        },
+        class_name(d.class),
         l.text(d.at, "question"),
         d.about
             .map(|i| format!("  (about {i})"))
@@ -723,27 +752,11 @@ fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
         .values()
         .filter(|d| scope.decision(l, d))
         .partition(|d| d.class == DecisionClass::Substantive);
-    let mut s = format!(
-        "{} {}: {}\n",
-        phase.id,
-        match phase.state {
-            PhaseState::Open => "open",
-            PhaseState::Closed { .. } => "closed",
-        },
-        l.text(phase.at, "goal")
-    );
+    let mut s = phase_line(l, phase);
     s.push_str(&branch_line(l, phase));
-    let mut counts = std::collections::BTreeMap::new();
-    for i in &items {
-        *counts.entry(shown_state(l, i)).or_insert(0usize) += 1;
-    }
     s.push_str(&format!(
         "items: {}\n",
-        counts
-            .iter()
-            .map(|(k, v)| format!("{v} {k}"))
-            .collect::<Vec<_>>()
-            .join(", ")
+        state_counts(l, items.iter().copied())
     ));
     for i in &items {
         s.push_str(&format!("  {}\n", item_line(l, i)));
@@ -861,10 +874,7 @@ fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
             phase: schema::PhaseHead {
                 id: phase.id,
                 goal: l.text(phase.at, "goal").to_owned(),
-                state: match phase.state {
-                    PhaseState::Open => "open",
-                    PhaseState::Closed { .. } => "closed",
-                },
+                state: phase_state_name(&phase.state),
                 branch: l.branch_given(phase).map(str::to_owned),
             },
             items: items.iter().map(|i| item_json(l, i)).collect(),
@@ -1015,8 +1025,10 @@ pub fn show(l: &Loaded, id: &str) -> Result<Output, String> {
             .decisions
             .get(&decision)
             .ok_or_else(|| format!("no decision {decision}"))?;
-        let mut data = decision_json(l, d);
-        data.raised_at_event = Some(d.at);
+        let data = schema::Decision {
+            raised_at_event: Some(d.at),
+            ..decision_json(l, d)
+        };
         return Ok(Output::of(
             decision_block(l, d).trim_end(),
             &schema::Show::Decision(Box::new(data)),
@@ -1045,15 +1057,7 @@ pub fn show(l: &Loaded, id: &str) -> Result<Output, String> {
             .values()
             .filter(|i| i.phase == Some(phase))
             .collect();
-        let mut s = format!(
-            "{} {}: {}\n",
-            p.id,
-            match p.state {
-                PhaseState::Open => "open",
-                PhaseState::Closed { .. } => "closed",
-            },
-            l.text(p.at, "goal")
-        );
+        let mut s = phase_line(l, p);
         for i in &items {
             s.push_str(&format!("  {}\n", item_line(l, i)));
         }
@@ -1065,10 +1069,7 @@ pub fn show(l: &Loaded, id: &str) -> Result<Output, String> {
             &schema::Show::Phase(schema::Phase {
                 id: p.id,
                 goal: l.text(p.at, "goal").to_owned(),
-                state: match p.state {
-                    PhaseState::Open => "open",
-                    PhaseState::Closed { .. } => "closed",
-                },
+                state: phase_state_name(&p.state),
                 items: items.iter().map(|i| item_json(l, i)).collect(),
             }),
         ));
@@ -1114,33 +1115,18 @@ fn show_item(l: &Loaded, i: &Item) -> Output {
         if i.checks.is_empty() {
             "none".to_owned()
         } else {
-            i.checks
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
+            comma_list(&i.checks)
         }
     ));
     if !i.depends_on.is_empty() {
         let waiting = l.state.unlanded_dependencies(i);
         s.push_str(&format!(
             "  depends on: {}{}\n",
-            i.depends_on
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", "),
+            comma_list(&i.depends_on),
             if waiting.is_empty() {
                 " (all merged)".to_owned()
             } else {
-                format!(
-                    " (waiting on {})",
-                    waiting
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
+                format!(" (waiting on {})", comma_list(&waiting))
             }
         ));
     }
@@ -1158,14 +1144,7 @@ fn show_item(l: &Loaded, i: &Item) -> Output {
                 .join(", ")
         )),
         ItemState::Done { evidence } | ItemState::Merged { evidence, .. } => {
-            s.push_str(&format!(
-                "  evidence: {}\n",
-                evidence
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            s.push_str(&format!("  evidence: {}\n", comma_list(evidence)));
             if let ItemState::Merged { commit, .. } = &i.state {
                 s.push_str(&format!("  commit: {commit}\n"));
             }
@@ -1177,14 +1156,7 @@ fn show_item(l: &Loaded, i: &Item) -> Output {
         ItemState::Ready => {}
     }
     if !i.audited_by.is_empty() {
-        s.push_str(&format!(
-            "  audited by: {}\n",
-            i.audited_by
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+        s.push_str(&format!("  audited by: {}\n", comma_list(&i.audited_by)));
     }
     let decisions: Vec<&Decision> = l
         .state
@@ -1432,10 +1404,7 @@ pub fn summary(
             rdy_text
         )
     } else if let Some(phase) = l.state.open_phase() {
-        let mut counts = std::collections::BTreeMap::new();
-        for i in l.state.items.values().filter(|i| scope.item(i)) {
-            *counts.entry(shown_state(l, i)).or_insert(0usize) += 1;
-        }
+        let counts = state_counts(l, l.state.items.values().filter(|i| scope.item(i)));
         let mut s = String::new();
         if let Some(state) = &state {
             s.push_str(&format!("{}\n", state.line));
@@ -1452,14 +1421,7 @@ pub fn summary(
         ));
         s.push_str(&branch_line(l, phase));
         if !counts.is_empty() {
-            s.push_str(&format!(
-                "items: {}\n",
-                counts
-                    .iter()
-                    .map(|(k, v)| format!("{v} {k}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            s.push_str(&format!("items: {counts}\n"));
         }
         s.push_str(&format!("\n{}\n", graph.draw(l)));
         let open = l
@@ -1540,13 +1502,12 @@ pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
     let text = if queue.is_empty() {
         "nothing to review".to_owned()
     } else {
-        let mut s = queue
+        queue
             .iter()
             .map(|i| item_line(l, i))
             .collect::<Vec<_>>()
-            .join("\n");
-        s.push_str("\n--\nreview: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n \"...\"; then ris audit I-n");
-        s
+            .join("\n")
+            + "\n--\nreview: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n \"...\"; then ris audit I-n"
     };
     Output::of(
         text,

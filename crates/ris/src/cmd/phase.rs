@@ -10,7 +10,7 @@ use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId, PhaseId};
 
-use super::git::{git, require_git_identity};
+use super::git::{branch_exists, git, require_git_identity};
 use super::setup::preflight;
 
 /// The goal of the item every phase gets for its docs (`docs_item`).
@@ -323,17 +323,7 @@ fn merged_elsewhere(
     use ris::onmain::Found;
     let main = p.config.main_line.clone();
     let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
-    let made = p.config.phase_branches
-        && git(
-            &p.root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{named}"),
-            ],
-        )
-        .is_ok();
+    let made = p.config.phase_branches && branch_exists(&p.root, &named);
     let at = |on: &ris::onmain::OnMain| {
         format!(
             "closing merge: made elsewhere; {phase}'s work is on {main} {}",
@@ -412,10 +402,7 @@ fn closing_merge(
     goal: &str,
     named: String,
 ) -> Result<String, CliError> {
-    let _lock = ris_store_sqlite::MergeLock::acquire(
-        &p.root.join(ris::project::DIR).join("merge.lock"),
-        std::time::Duration::from_secs(30 * 60),
-    )?;
+    let _lock = super::merge::merge_lock(p)?;
     if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
         return Ok("closing merge: none; the project is not a git repository".to_owned());
     }
@@ -424,17 +411,7 @@ fn closing_merge(
     // The phase's branch, checked out nowhere since D-43; without one,
     // whatever the main checkout is on (phase branches off, or a layout
     // from before).
-    let made = p.config.phase_branches
-        && git(
-            &p.root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{named}"),
-            ],
-        )
-        .is_ok();
+    let made = p.config.phase_branches && branch_exists(&p.root, &named);
     let Some(branch) = branch_to_merge(&main, &here, named, made)? else {
         return Ok(format!(
             "closing merge: none needed; the phase's work is already on {main}"
@@ -628,17 +605,7 @@ fn refuse_branch_name(p: &Project, given: &str) -> Result<(), CliError> {
             "give the phase's branch a name of its own",
         );
     }
-    if git(
-        &p.root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{given}"),
-        ],
-    )
-    .is_ok()
-    {
+    if branch_exists(&p.root, given) {
         return refused(
             format!(
                 "the branch `{given}` already exists, and a phase's branch is made new from {main}"
@@ -667,17 +634,7 @@ fn open_phase_branch(
         Some(name) => name.to_owned(),
         None => ris::project::default_phase_branch(phase),
     };
-    if git(
-        &p.root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{main}"),
-        ],
-    )
-    .is_err()
-    {
+    if !branch_exists(&p.root, main) {
         return Err(CliError::Other(format!(
             "the main line `{main}` has no commits yet, so there is nothing to branch from\n  \
              next: commit on {main} first, set main_line in .osiris/config.toml, \

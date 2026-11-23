@@ -21,7 +21,6 @@ pub(crate) fn check(p: &Project, names: &[String]) -> Result<Output, CliError> {
         names.to_vec()
     };
     let mut lines = Vec::new();
-    let mut failed = false;
     let mut results = Vec::new();
     for name in &names {
         let check = p.checks.checks.get(name).cloned().ok_or_else(|| {
@@ -31,7 +30,6 @@ pub(crate) fn check(p: &Project, names: &[String]) -> Result<Output, CliError> {
         if passed {
             lines.push(format!("{name}: {}", ris::style::passed("passed")));
         } else {
-            failed = true;
             lines.push(format!("{name}: {}", ris::style::failed("FAILED")));
             let tail: Vec<&str> = output.lines().rev().take(20).collect();
             for l in tail.into_iter().rev() {
@@ -43,7 +41,7 @@ pub(crate) fn check(p: &Project, names: &[String]) -> Result<Output, CliError> {
             passed,
         });
     }
-    if failed {
+    if results.iter().any(|r| !r.passed) {
         return Err(CliError::CheckFailed { lines });
     }
     Ok(Output::of(

@@ -20,6 +20,34 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Whether the repository of `dir` has a branch of this name.
+pub(crate) fn branch_exists(dir: &Path, name: &str) -> bool {
+    git(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{name}"),
+        ],
+    )
+    .is_ok()
+}
+
+/// The rules files (`RULES_FILES`, from the top of the tree) that
+/// differ between `from` and `to`, one to a line as git names them.
+pub(crate) fn rules_changed(dir: &Path, from: &str, to: &str) -> Result<String, String> {
+    let specs: Vec<String> = ris::runner::RULES_FILES
+        .iter()
+        .map(|f| format!(":(top){f}"))
+        .collect();
+    let args: Vec<&str> = ["diff", "--name-only", from, to, "--"]
+        .into_iter()
+        .chain(specs.iter().map(String::as_str))
+        .collect();
+    git(dir, &args)
+}
+
 /// Refuse, before git is asked to commit in `dir`, when git has no
 /// identity to commit with there. `git var GIT_COMMITTER_IDENT` fails
 /// exactly when a commit would, so the person is told what is missing

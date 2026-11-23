@@ -11,7 +11,7 @@ use ris_core::command::Command;
 use ris_core::ids::{CommitHash, ItemId};
 
 use super::check::vet_and_check;
-use super::git::{git, require_git_identity, same_dir};
+use super::git::{git, require_git_identity, rules_changed, same_dir};
 use super::setup::shown_beside;
 
 /// `ris merge`: from the main checkout (width one) the commit is
@@ -194,20 +194,12 @@ pub(crate) fn rebase_outlook(dir: &Path, onto: &str) -> RebaseOutlook {
         return RebaseOutlook::Unknown;
     };
     match out.status.code() {
-        Some(0) => {
-            let mut args = vec!["diff", "--name-only", "HEAD", tree, "--"];
-            let specs: Vec<String> = ris::runner::RULES_FILES
-                .iter()
-                .map(|f| format!(":(top){f}"))
-                .collect();
-            args.extend(specs.iter().map(String::as_str));
-            match git(dir, &args) {
-                Ok(names) => RebaseOutlook::Clean {
-                    rules: names.lines().map(str::to_owned).collect(),
-                },
-                Err(_) => RebaseOutlook::Unknown,
-            }
-        }
+        Some(0) => match rules_changed(dir, "HEAD", tree) {
+            Ok(names) => RebaseOutlook::Clean {
+                rules: names.lines().map(str::to_owned).collect(),
+            },
+            Err(_) => RebaseOutlook::Unknown,
+        },
         Some(1) => RebaseOutlook::Conflict(
             lines
                 .take_while(|l| !l.is_empty())
@@ -249,10 +241,7 @@ fn merge_from_worktree(
     item: ItemId,
     author: &str,
 ) -> Result<(String, Vec<String>), CliError> {
-    let _lock = ris_store_sqlite::MergeLock::acquire(
-        &p.root.join(ris::project::DIR).join("merge.lock"),
-        std::time::Duration::from_secs(30 * 60),
-    )?;
+    let _lock = merge_lock(p)?;
     let l = p.load()?;
     let phase = landing_branch(p, &l)?;
     let old =
@@ -291,6 +280,16 @@ fn merge_from_worktree(
     let lines = vet_and_check(p, item, author, &commit)?;
     move_phase_branch(p, item, &phase, &commit, &old)?;
     Ok((commit, lines))
+}
+
+/// The lock every merge onto a branch the seats share is made under,
+/// an item's or a phase's closing one, so one moves it at a time. Held
+/// until dropped; waited for, for up to half an hour.
+pub(crate) fn merge_lock(p: &Project) -> Result<ris_store_sqlite::MergeLock, CliError> {
+    Ok(ris_store_sqlite::MergeLock::acquire(
+        &p.root.join(ris::project::DIR).join("merge.lock"),
+        std::time::Duration::from_secs(30 * 60),
+    )?)
 }
 
 /// The branch a merge from a worktree lands on: the phase's branch,

@@ -85,10 +85,12 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
         ));
     }
     let question = p.text("question", &d.question)?;
-    let mut options = Vec::new();
-    for (n, o) in d.options.iter().enumerate() {
-        options.push(p.text(&format!("option.{n}"), o)?);
-    }
+    let options = d
+        .options
+        .iter()
+        .enumerate()
+        .map(|(n, o)| p.text(&format!("option.{n}"), o))
+        .collect::<Result<Vec<_>, _>>()?;
     let rationale = p.text("rationale", &d.rationale)?;
     let (l, _) = p.run(&Command::DecisionRaise {
         by: actor.clone(),

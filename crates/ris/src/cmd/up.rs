@@ -13,7 +13,7 @@ use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::MessageKind;
 
 use super::action::close_checked;
-use super::git::{git, git_identity_missing};
+use super::git::{git, git_identity_missing, rules_changed};
 use super::merge::{RebaseOutlook, rebase_outlook};
 use super::seat::{clear_gone_runs, names_in_log, settle_starts};
 use super::setup::{make_worktree, preflight, shown_beside};
@@ -392,13 +392,7 @@ fn only_settled(
 /// changed none.
 fn rules_changed_since_fork(dir: &Path, phase: &str) -> Option<String> {
     let fork = git(dir, &["merge-base", "HEAD", phase]).ok()?;
-    let mut args = vec!["diff", "--name-only", &fork, phase, "--"];
-    let specs: Vec<String> = ris::runner::RULES_FILES
-        .iter()
-        .map(|f| format!(":(top){f}"))
-        .collect();
-    args.extend(specs.iter().map(String::as_str));
-    let names = git(dir, &args).ok()?;
+    let names = rules_changed(dir, &fork, phase).ok()?;
     (!names.is_empty()).then(|| names.lines().collect::<Vec<_>>().join(", "))
 }
 

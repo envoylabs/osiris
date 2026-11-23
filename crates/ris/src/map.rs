@@ -827,21 +827,20 @@ impl Graph {
             .flatten()
             .map(callee)
             .collect();
-        let mut steps: BTreeSet<Step> = BTreeSet::new();
-        steps.extend(
-            self.calls
-                .get(&at)
-                .into_iter()
-                .flatten()
-                .filter_map(|i| step("triggers", i)),
-        );
-        steps.extend(
-            self.callers
-                .get(&at)
-                .into_iter()
-                .flatten()
-                .filter_map(|i| step("feeds", i)),
-        );
+        let steps: BTreeSet<Step> = self
+            .calls
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .filter_map(|i| step("triggers", i))
+            .chain(
+                self.callers
+                    .get(&at)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|i| step("feeds", i)),
+            )
+            .collect();
         (
             calls.into_iter().collect(),
             steps.into_iter().collect(),
@@ -1097,8 +1096,11 @@ pub fn document(
         scans.extend(language.scan(tree));
     }
     // The tip's files, then what the phase deleted.
-    let mut names: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-    names.extend(diff.keys().map(String::as_str));
+    let names: BTreeSet<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .chain(diff.keys().map(String::as_str))
+        .collect();
     let mut tests = crate::schema::MapTests::default();
     for path in names.iter().filter(|p| on_map(p) && is_test(p)) {
         tests.files += 1;

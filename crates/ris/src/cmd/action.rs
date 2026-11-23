@@ -80,10 +80,10 @@ pub(crate) fn done(
     note: Option<&str>,
 ) -> Result<Output, CliError> {
     let note = note.map(|n| p.text("note", n)).transpose()?;
-    let mut ids = Vec::new();
-    for file in evidence {
-        ids.push(p.evidence.put_file(file)?);
-    }
+    let ids = evidence
+        .iter()
+        .map(|file| p.evidence.put_file(file))
+        .collect::<Result<Vec<_>, _>>()?;
     let (_, events) = p.run(&Command::ActionDone {
         action,
         by: actor.clone(),

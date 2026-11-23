@@ -7,7 +7,7 @@ use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
 
-use super::git::git;
+use super::git::{branch_exists, git};
 
 /// `ris init`: create `.osiris/` in `cwd`, and say what to set next.
 pub(crate) fn init(cwd: &Path, local: bool) -> Result<Output, CliError> {
@@ -78,16 +78,7 @@ pub(crate) fn make_worktree(p: &Project, seat: &str) -> Result<PathBuf, CliError
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let has_branch = git(
-        &p.root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{seat}"),
-        ],
-    )
-    .is_ok();
+    let has_branch = branch_exists(&p.root, seat);
     let target = path.to_string_lossy().into_owned();
     // A new seat branch starts from the phase's work, not from whatever
     // the main checkout is on.
