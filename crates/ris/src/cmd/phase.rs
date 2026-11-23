@@ -435,17 +435,11 @@ fn closing_merge(
             ],
         )
         .is_ok();
-    let branch = if made { named } else { here.clone() };
-    if branch == main {
+    let Some(branch) = branch_to_merge(&main, &here, named, made)? else {
         return Ok(format!(
             "closing merge: none needed; the phase's work is already on {main}"
         ));
-    }
-    if here == "HEAD" {
-        return Err(CliError::Other(format!(
-            "the main worktree is detached; check out {main} there"
-        )));
-    }
+    };
     let dirty = git(&p.root, &["status", "--porcelain", "--untracked-files=no"])
         .map_err(CliError::Other)?;
     if !dirty.is_empty() {
@@ -504,16 +498,7 @@ fn closing_merge(
             )));
         }
     };
-    // The full checks on the merged result, in the main worktree.
-    let mut failed = Vec::new();
-    let names: Vec<String> = p.checks.checks.keys().cloned().collect();
-    for name in &names {
-        let check = p.checks.checks[name].clone();
-        let (passed, _) = checks::run_check_quietly(&p.root, &check)?;
-        if !passed {
-            failed.push(name.clone());
-        }
-    }
+    let failed = failing_checks(p)?;
     if !failed.is_empty() {
         undo(p);
         return Err(CliError::Other(format!(
@@ -526,7 +511,44 @@ fn closing_merge(
     // A phase branch the harness made is deleted once merged; `-d`
     // refuses if it were somehow not merged.
     let deleted = made && git(&p.root, &["branch", "--quiet", "-d", &branch]).is_ok();
-    Ok(format!(
+    Ok(merged_line(&branch, &main, &head, deleted, &rendered))
+}
+
+/// The branch the closing merge merges into `main`, worked out from
+/// where things stand: the phase's branch `named` when the harness
+/// `made` it, or else whatever the main checkout is on (`here`). `None`
+/// when that is the main line itself, so the phase's work is already
+/// there; refused when the main checkout is detached, since there is
+/// then no branch to merge into.
+fn branch_to_merge(
+    main: &str,
+    here: &str,
+    named: String,
+    made: bool,
+) -> Result<Option<String>, CliError> {
+    let branch = if made { named } else { here.to_owned() };
+    if branch == main {
+        return Ok(None);
+    }
+    if here == "HEAD" {
+        return Err(CliError::Other(format!(
+            "the main worktree is detached; check out {main} there"
+        )));
+    }
+    Ok(Some(branch))
+}
+
+/// What the closing merge says once made: the merge of `branch` into
+/// `main` at `head`, that the branch was `deleted`, and each rules file
+/// `rendered` into the merge, with its source.
+fn merged_line(
+    branch: &str,
+    main: &str,
+    head: &str,
+    deleted: bool,
+    rendered: &[(String, String)],
+) -> String {
+    format!(
         "closing merge: {branch} into {main} at {head}; the main worktree is now on {main}{}{}",
         if deleted {
             format!("; {branch} deleted")
@@ -539,7 +561,20 @@ fn closing_merge(
                 "\nclosing merge: rendered {to} from the rules and {source}, which the phase changed; the merge carries it"
             ))
             .collect::<String>()
-    ))
+    )
+}
+
+/// The full checks on the merged result, in the main worktree: the
+/// names of those that fail.
+fn failing_checks(p: &Project) -> Result<Vec<String>, CliError> {
+    let mut failed = Vec::new();
+    for (name, check) in &p.checks.checks {
+        let (passed, _) = checks::run_check_quietly(&p.root, check)?;
+        if !passed {
+            failed.push(name.clone());
+        }
+    }
+    Ok(failed)
 }
 
 /// Render again each rendered rules file in the merged tree at `root`,
@@ -653,3 +688,7 @@ fn open_phase_branch(
         .map_err(|e| CliError::Other(format!("could not create {name} from {main}: {e}")))?;
     Ok(Some(name))
 }
+
+#[cfg(test)]
+#[path = "tests/phase.rs"]
+mod tests;

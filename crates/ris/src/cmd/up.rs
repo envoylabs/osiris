@@ -2,9 +2,10 @@
 //! configuration, and brought down without losing work.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use ris::project::{CliError, Project};
+use ris::config::{AgentConfig, Role};
+use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
@@ -29,16 +30,7 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
             ris_core::Refusal::SeatControlIsForThePerson,
         ));
     }
-    for n in named {
-        if !p.config.agents.contains_key(n) {
-            return Err(CliError::UnknownAgent(n.clone()));
-        }
-    }
-    let seats: Vec<String> = if named.is_empty() {
-        p.config.agents.keys().cloned().collect()
-    } else {
-        named.to_vec()
-    };
+    let seats = seats_named(&p.config.agents, named)?;
     // Before any seat starts: can the writing seats run the checks?
     // A seat that cannot would find out mid-item, unattended.
     if seats
@@ -55,65 +47,13 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .filter(|c| c.contains("closed itself"))
         .collect();
     let l = p.load()?;
-    // D-43: the phase branch is checked out nowhere. A main checkout
-    // still on it, from the layout before, goes back to the main line
-    // when that loses nothing.
-    if let Some(phase) = ris::status::phase_branch(p, &l)
-        && git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
-            .ok()
-            .as_deref()
-            == Some(&phase)
-    {
-        let main = p.config.main_line.clone();
-        let dirty = git(&p.root, &["status", "--porcelain", "--untracked-files=no"])
-            .map_err(CliError::Other)?;
-        if dirty.is_empty() && git(&p.root, &["switch", "--quiet", &main]).is_ok() {
-            changed.push(format!(
-                "main checkout: on {main}; {phase} is checked out nowhere and moves only by merges"
-            ));
-        } else {
-            changed.push(format!(
-                "main checkout: left on {phase}, which has uncommitted changes; \
-                 seats' merges move it there until it is on {main}"
-            ));
-        }
-    }
-    // Every writing seat works in its own worktree: a builder always,
-    // and the lead too with phase branches on, since the main checkout
-    // then holds no phase work.
-    let places = ris::status::seats(p, &l);
-    for seat in &seats {
-        let role = p.config.agents[seat].role;
-        let place = places
-            .iter()
-            .find(|s| &s.seat == seat)
-            .filter(|s| s.branch.as_deref() == Some(seat.as_str()));
-        let writes = role == ris::config::Role::Builder
-            || (role == ris::config::Role::Lead && p.config.phase_branches);
-        if writes && place.and_then(|s| s.worktree.as_ref()).is_none() {
-            let path = make_worktree(p, seat)?;
-            changed.push(format!("{seat}: worktree at {}", shown_beside(p, &path)));
-        }
-    }
+    changed.extend(leave_phase_branch(p, &l)?);
+    changed.extend(make_worktrees(p, &l, &seats)?);
     // An attended seat has its worktree and nothing more: the person
     // running it decides when it moves, pauses and runs.
     let (seats, attended): (Vec<String>, Vec<String>) =
         seats.into_iter().partition(|s| p.config.agents[s].start);
-    let name = |s: &String| AgentName(s.clone());
-    let paused: Vec<AgentName> = seats
-        .iter()
-        .map(name)
-        .filter(|s| l.state.paused.contains(s))
-        .collect();
-    if !paused.is_empty() {
-        p.run(&Command::Resume {
-            seats: paused.clone(),
-            actor: actor.clone(),
-        })?;
-        for s in &paused {
-            changed.push(format!("{s}: resumed"));
-        }
-    }
+    changed.extend(resume_paused(p, actor, &l, &seats)?);
     // A run the log holds whose process is gone is cleared, so the seat
     // is started again below rather than counted as running for good.
     let cleared = clear_gone_runs(p, actor, &l, &seats)?;
@@ -124,17 +64,161 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
     // After the cleared runs, so a seat whose process is gone does not
     // count as running when its worktree is brought up.
     changed.extend(bring_up_to_phase(p, &l, &seats));
+    changed.extend(settle_starts(start_stopped(p, &l, &seats)?));
+    let retired: Vec<String> = names_in_log(&l.state)
+        .into_iter()
+        .filter(|n| !p.config.agents.contains_key(n))
+        .collect();
+    Ok(Output::of(
+        said(&changed, &retired, &attended),
+        &schema::Up {
+            changed,
+            not_in_file: retired,
+            attended,
+        },
+    ))
+}
+
+/// The seats a command is for: those `named`, each of which must be a
+/// seat in the configuration, or every seat there when none is named.
+fn seats_named(
+    agents: &BTreeMap<String, AgentConfig>,
+    named: &[String],
+) -> Result<Vec<String>, CliError> {
+    for n in named {
+        if !agents.contains_key(n) {
+            return Err(CliError::UnknownAgent(n.clone()));
+        }
+    }
+    Ok(if named.is_empty() {
+        agents.keys().cloned().collect()
+    } else {
+        named.to_vec()
+    })
+}
+
+/// Whether a seat of `role` works in a worktree of its own: a builder
+/// always, and the lead too with phase branches on, since the main
+/// checkout then holds no phase work.
+fn works_in_a_worktree(role: Role, phase_branches: bool) -> bool {
+    role == Role::Builder || (role == Role::Lead && phase_branches)
+}
+
+/// What `ris up` says: each thing it `changed`, or that there was
+/// nothing to do; then the seats the log holds that the file does not
+/// (`retired`), and the `attended` ones, all of which it left alone.
+fn said(changed: &[String], retired: &[String], attended: &[String]) -> String {
+    let mut text = if changed.is_empty() {
+        "nothing to do: the harness matches .osiris/config.toml".to_owned()
+    } else {
+        changed.join("\n")
+    };
+    if !retired.is_empty() {
+        text.push_str(&format!(
+            "\nin the log but not in the file, left alone: {}",
+            retired.join(", ")
+        ));
+    }
+    if !attended.is_empty() {
+        text.push_str(&format!(
+            "\nattended (start = false), left alone: {}",
+            attended.join(", ")
+        ));
+    }
+    text
+}
+
+/// D-43: the phase branch is checked out nowhere. A main checkout
+/// still on it, from the layout before, goes back to the main line
+/// when that loses nothing. The line saying what was done, when the
+/// main checkout was on the phase branch.
+fn leave_phase_branch(p: &Project, l: &Loaded) -> Result<Option<String>, CliError> {
+    let Some(phase) = ris::status::phase_branch(p, l) else {
+        return Ok(None);
+    };
+    if git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .ok()
+        .as_deref()
+        != Some(&phase)
+    {
+        return Ok(None);
+    }
+    let main = p.config.main_line.clone();
+    let dirty = git(&p.root, &["status", "--porcelain", "--untracked-files=no"])
+        .map_err(CliError::Other)?;
+    Ok(Some(
+        if dirty.is_empty() && git(&p.root, &["switch", "--quiet", &main]).is_ok() {
+            format!(
+                "main checkout: on {main}; {phase} is checked out nowhere and moves only by merges"
+            )
+        } else {
+            format!(
+                "main checkout: left on {phase}, which has uncommitted changes; \
+                 seats' merges move it there until it is on {main}"
+            )
+        },
+    ))
+}
+
+/// Make the worktree of each of `seats` that works in one
+/// ([`works_in_a_worktree`]) and has none on its own branch. One line
+/// per worktree made.
+fn make_worktrees(p: &Project, l: &Loaded, seats: &[String]) -> Result<Vec<String>, CliError> {
+    let places = ris::status::seats(p, l);
+    let mut made = Vec::new();
+    for seat in seats {
+        let place = places
+            .iter()
+            .find(|s| &s.seat == seat)
+            .filter(|s| s.branch.as_deref() == Some(seat.as_str()));
+        let writes = works_in_a_worktree(p.config.agents[seat].role, p.config.phase_branches);
+        if writes && place.and_then(|s| s.worktree.as_ref()).is_none() {
+            let path = make_worktree(p, seat)?;
+            made.push(format!("{seat}: worktree at {}", shown_beside(p, &path)));
+        }
+    }
+    Ok(made)
+}
+
+/// Resume each of `seats` that is paused. One line per seat resumed.
+fn resume_paused(
+    p: &mut Project,
+    actor: &Actor,
+    l: &Loaded,
+    seats: &[String],
+) -> Result<Vec<String>, CliError> {
+    let paused: Vec<AgentName> = seats
+        .iter()
+        .map(|s| AgentName(s.clone()))
+        .filter(|s| l.state.paused.contains(s))
+        .collect();
+    if !paused.is_empty() {
+        p.run(&Command::Resume {
+            seats: paused.clone(),
+            actor: actor.clone(),
+        })?;
+    }
+    Ok(paused.iter().map(|s| format!("{s}: resumed")).collect())
+}
+
+/// Start the agent of each of `seats` that is not running: `ris seat
+/// start`, in the background, in its own process group, so it outlives
+/// this command and the terminal's interrupt does not reach it; it
+/// records its own start and stop. What it prints goes to a file, read
+/// by [`settle_starts`] if it fails early. Each seat started, with its
+/// process and that file.
+fn start_stopped(
+    p: &Project,
+    l: &Loaded,
+    seats: &[String],
+) -> Result<Vec<(String, std::process::Child, PathBuf)>, CliError> {
+    use std::os::unix::process::CommandExt;
     let exe = std::env::current_exe()?;
     let mut starting = Vec::new();
-    for seat in &seats {
-        if l.state.running.contains_key(&name(seat)) {
+    for seat in seats {
+        if l.state.running.contains_key(&AgentName(seat.clone())) {
             continue;
         }
-        // In the background, in its own process group, so it outlives
-        // this command and the terminal's interrupt does not reach it;
-        // it records its own start and stop. What it prints goes to a
-        // file, read below if it fails early.
-        use std::os::unix::process::CommandExt;
         let out_file = p
             .root
             .join(ris::project::DIR)
@@ -155,36 +239,7 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
             .spawn()?;
         starting.push((seat.clone(), child, out_file));
     }
-    changed.extend(settle_starts(starting));
-    let retired: Vec<String> = names_in_log(&l.state)
-        .into_iter()
-        .filter(|n| !p.config.agents.contains_key(n))
-        .collect();
-    let mut text = if changed.is_empty() {
-        "nothing to do: the harness matches .osiris/config.toml".to_owned()
-    } else {
-        changed.join("\n")
-    };
-    if !retired.is_empty() {
-        text.push_str(&format!(
-            "\nin the log but not in the file, left alone: {}",
-            retired.join(", ")
-        ));
-    }
-    if !attended.is_empty() {
-        text.push_str(&format!(
-            "\nattended (start = false), left alone: {}",
-            attended.join(", ")
-        ));
-    }
-    Ok(Output::of(
-        text,
-        &schema::Up {
-            changed,
-            not_in_file: retired,
-            attended,
-        },
-    ))
+    Ok(starting)
 }
 
 /// Bring each named writing seat's worktree that is behind the phase
@@ -521,16 +576,10 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
             ris_core::Refusal::SeatControlIsForThePerson,
         ));
     }
-    for n in named {
-        if !p.config.agents.contains_key(n) {
-            return Err(CliError::UnknownAgent(n.clone()));
-        }
-    }
-    let seats: Vec<AgentName> = if named.is_empty() {
-        p.config.agents.keys().cloned().map(AgentName).collect()
-    } else {
-        named.iter().cloned().map(AgentName).collect()
-    };
+    let seats: Vec<AgentName> = seats_named(&p.config.agents, named)?
+        .into_iter()
+        .map(AgentName)
+        .collect();
     let (seats, attended): (Vec<AgentName>, Vec<AgentName>) =
         seats.into_iter().partition(|s| p.config.agents[&s.0].start);
     let attended: Vec<String> = attended.into_iter().map(|s| s.0).collect();
@@ -578,3 +627,7 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
         &schema::Down { changed, attended },
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/up.rs"]
+mod tests;

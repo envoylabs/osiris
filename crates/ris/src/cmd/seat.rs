@@ -1,8 +1,9 @@
 //! Seats and their runs: `ris seat add`, `start`, `stopped`, `pause`,
 //! `resume` and `fault`, and whether a seat's run is alive.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use ris::config::{AgentConfig, ChecksConfig, RunnerConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
@@ -199,28 +200,18 @@ pub(crate) fn start(
         let own = abs(&dir, "--git-dir").filter(|g| *g != common);
         ris::runner::GitDirs { common, own }
     });
-    let mut write: Vec<String> = ris::runner::writable(&p.root, cfg.role, git_dirs.as_ref())
-        .iter()
-        .map(|w| w.display().to_string())
-        .collect();
-    write.extend(p.config.runner.write.iter().cloned());
-    let extra = p
-        .config
-        .runner
-        .allow
-        .get(&cfg.role.to_string())
-        .cloned()
-        .unwrap_or_default();
-    let allow = ris::runner::allowlist(cfg.role, &p.checks, &extra);
-    let mut protected = ris::runner::protected(&p.root, &p.rules_path(), &dir);
-    if let Some(g) = &git_dirs {
-        protected.extend(ris::runner::git_protected(g, &dir));
-    }
-    let deny = ris::runner::deny_edits(&protected);
-    let protected: Vec<String> = protected.iter().map(|w| w.display().to_string()).collect();
-    let settings = ris::runner::sandbox_settings(&write, &protected, &p.config.runner.network);
-    let prompt = ris::runner::prompt(seat, cfg.role);
-    let args = ris::runner::claude_args(&prompt, &allow, &deny, &settings, cfg.model.as_deref());
+    let args = agent_args(
+        seat,
+        &cfg,
+        &p.config.runner,
+        &p.checks,
+        &Places {
+            root: &p.root,
+            rules: &p.rules_path(),
+            dir: &dir,
+            git: git_dirs.as_ref(),
+        },
+    );
 
     let name = AgentName(seat.to_owned());
     let (l, _) = p.run(&Command::RunStart {
@@ -282,6 +273,51 @@ pub(crate) fn start(
             log: shown_log.clone(),
         },
     ))
+}
+
+/// Where a seat's agent runs and what stands around it: the main
+/// checkout (`root`), the rules file in force, the seat's own directory
+/// and, in a git repository, its git directories.
+struct Places<'a> {
+    root: &'a Path,
+    rules: &'a Path,
+    dir: &'a Path,
+    git: Option<&'a ris::runner::GitDirs>,
+}
+
+/// The arguments a seat's agent tool is started with, worked out from
+/// the configuration and the `places` alone: its prompt, the commands
+/// its role and the project's checks allow it (with the project's own
+/// additions for the role), the edits it is denied, its sandbox (where
+/// it may write, with the project's additions, what it may never write,
+/// and the hosts it may reach), and its model.
+fn agent_args(
+    seat: &str,
+    cfg: &AgentConfig,
+    runner: &RunnerConfig,
+    checks: &ChecksConfig,
+    places: &Places,
+) -> Vec<String> {
+    let mut write: Vec<String> = ris::runner::writable(places.root, cfg.role, places.git)
+        .iter()
+        .map(|w| w.display().to_string())
+        .collect();
+    write.extend(runner.write.iter().cloned());
+    let extra = runner
+        .allow
+        .get(&cfg.role.to_string())
+        .cloned()
+        .unwrap_or_default();
+    let allow = ris::runner::allowlist(cfg.role, checks, &extra);
+    let mut protected = ris::runner::protected(places.root, places.rules, places.dir);
+    if let Some(g) = places.git {
+        protected.extend(ris::runner::git_protected(g, places.dir));
+    }
+    let deny = ris::runner::deny_edits(&protected);
+    let protected: Vec<String> = protected.iter().map(|w| w.display().to_string()).collect();
+    let settings = ris::runner::sandbox_settings(&write, &protected, &runner.network);
+    let prompt = ris::runner::prompt(seat, cfg.role);
+    ris::runner::claude_args(&prompt, &allow, &deny, &settings, cfg.model.as_deref())
 }
 
 /// How long `ris up` watches the seats it started before saying they
@@ -376,3 +412,7 @@ pub(crate) fn clear_gone_runs(
     }
     Ok(lines)
 }
+
+#[cfg(test)]
+#[path = "tests/seat.rs"]
+mod tests;

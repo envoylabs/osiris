@@ -254,20 +254,7 @@ fn merge_from_worktree(
         std::time::Duration::from_secs(30 * 60),
     )?;
     let l = p.load()?;
-    let phase = match ris::status::phase_branch(p, &l) {
-        Some(b) => b,
-        None => {
-            let here =
-                git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
-            if here == "HEAD" {
-                return Err(CliError::Other(
-                    "the main worktree is detached; check out the branch merges land on there"
-                        .into(),
-                ));
-            }
-            here
-        }
-    };
+    let phase = landing_branch(p, &l)?;
     let old =
         git(&p.root, &["rev-parse", &format!("refs/heads/{phase}")]).map_err(CliError::Other)?;
     // What the rebase would meet is found before it starts, so a merge
@@ -275,34 +262,19 @@ fn merge_from_worktree(
     // already on top of the phase branch has nothing to rebase.
     if git(&p.work, &["merge-base", "--is-ancestor", &phase, "HEAD"]).is_err() {
         require_git_identity(&p.work, &format!("the rebase onto {phase}"))?;
-        match rebase_outlook(&p.work, &phase) {
-            RebaseOutlook::Conflict(files) => {
-                return Err(CliError::Other(format!(
-                    "refused: {item} conflicts with work merged to {phase} before it (in {})\n  \
-                     next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris merge {item}` again",
-                    files.join(", ")
-                )));
-            }
-            RebaseOutlook::Clean { rules } => {
-                let top = git(&p.work, &["rev-parse", "--show-toplevel"])
+        // The top of the worktree, asked for only if a rules file is
+        // tried.
+        let top = std::cell::OnceCell::new();
+        let writable = |file: &str| {
+            let top = top.get_or_init(|| {
+                git(&p.work, &["rev-parse", "--show-toplevel"])
                     .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|_| p.work.clone());
-                let locked: Vec<String> = rules
-                    .into_iter()
-                    .filter(|f| !can_write(&top.join(f)))
-                    .collect();
-                if !locked.is_empty() {
-                    return Err(CliError::Other(format!(
-                        "refused: {phase} changed {} since your branch left it, and this seat \
-                         cannot write a rules file, so it cannot rebase onto {phase}\n  \
-                         next: stop and say so; the person's `ris up {author}` brings your branch \
-                         up to {phase}, and then `ris merge {item}` goes through",
-                        locked.join(", ")
-                    )));
-                }
-            }
-            RebaseOutlook::Unknown => {}
-        }
+                    .unwrap_or_else(|_| p.work.clone())
+            });
+            can_write(&top.join(file))
+        };
+        let outlook = rebase_outlook(&p.work, &phase);
+        refuse_rebase(item, author, &phase, outlook, &writable)?;
     }
     if let Err(e) = git(&p.work, &["rebase", "--quiet", &phase]) {
         let _ = git(&p.work, &["rebase", "--abort"]);
@@ -314,27 +286,93 @@ fn merge_from_worktree(
     }
     let count = git(&p.work, &["rev-list", "--count", &format!("{phase}..HEAD")])
         .map_err(CliError::Other)?;
-    match count.as_str() {
-        "1" => {}
-        "0" => {
-            return Err(CliError::Other(format!(
-                "nothing to merge: your branch has no commit beyond {phase}\n  next: commit the item first"
-            )));
-        }
-        n => {
-            return Err(CliError::Other(format!(
-                "your branch has {n} commits beyond {phase}; an item merges as one\n  \
-                 next: squash them (`git reset --soft {phase}` then commit with the trailers)"
-            )));
-        }
-    }
+    one_commit_beyond(&count, &phase)?;
     let commit = checks::git_head(&p.work)?;
     let lines = vet_and_check(p, item, author, &commit)?;
-    match ris::status::checked_out(&p.root, &phase) {
+    move_phase_branch(p, item, &phase, &commit, &old)?;
+    Ok((commit, lines))
+}
+
+/// The branch a merge from a worktree lands on: the phase's branch,
+/// or with none whatever the main checkout is on, which must then be a
+/// branch.
+fn landing_branch(p: &Project, l: &Loaded) -> Result<String, CliError> {
+    if let Some(phase) = ris::status::phase_branch(p, l) {
+        return Ok(phase);
+    }
+    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
+    if here == "HEAD" {
+        return Err(CliError::Other(
+            "the main worktree is detached; check out the branch merges land on there".into(),
+        ));
+    }
+    Ok(here)
+}
+
+/// Whether a rebase of `item`'s branch onto `phase` is started, worked
+/// out from what it would meet (`outlook`): refused on a conflict, and
+/// refused when it would rewrite a rules file that `writable` says this
+/// seat cannot write, as a seat's sandbox does not let it (`author`'s
+/// `ris up` is then what brings the branch up). Where git could not
+/// say, the rebase itself is the test.
+fn refuse_rebase(
+    item: ItemId,
+    author: &str,
+    phase: &str,
+    outlook: RebaseOutlook,
+    writable: &dyn Fn(&str) -> bool,
+) -> Result<(), CliError> {
+    match outlook {
+        RebaseOutlook::Conflict(files) => Err(CliError::Other(format!(
+            "refused: {item} conflicts with work merged to {phase} before it (in {})\n  \
+             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris merge {item}` again",
+            files.join(", ")
+        ))),
+        RebaseOutlook::Clean { rules } => {
+            let locked: Vec<String> = rules.into_iter().filter(|f| !writable(f)).collect();
+            if locked.is_empty() {
+                return Ok(());
+            }
+            Err(CliError::Other(format!(
+                "refused: {phase} changed {} since your branch left it, and this seat \
+                 cannot write a rules file, so it cannot rebase onto {phase}\n  \
+                 next: stop and say so; the person's `ris up {author}` brings your branch \
+                 up to {phase}, and then `ris merge {item}` goes through",
+                locked.join(", ")
+            )))
+        }
+        RebaseOutlook::Unknown => Ok(()),
+    }
+}
+
+/// An item merges as one commit: `count` is how many the branch holds
+/// beyond `phase`, as git prints it.
+fn one_commit_beyond(count: &str, phase: &str) -> Result<(), CliError> {
+    match count {
+        "1" => Ok(()),
+        "0" => Err(CliError::Other(format!(
+            "nothing to merge: your branch has no commit beyond {phase}\n  next: commit the item first"
+        ))),
+        n => Err(CliError::Other(format!(
+            "your branch has {n} commits beyond {phase}; an item merges as one\n  \
+             next: squash them (`git reset --soft {phase}` then commit with the trailers)"
+        ))),
+    }
+}
+
+/// Move the phase's branch from `old` to the item's `commit`.
+fn move_phase_branch(
+    p: &Project,
+    item: ItemId,
+    phase: &str,
+    commit: &str,
+    old: &str,
+) -> Result<(), CliError> {
+    match ris::status::checked_out(&p.root, phase) {
         // Checked out somewhere (the layout before D-43): move it there,
         // files and all.
         Some(dir) => {
-            git(&dir, &["merge", "--quiet", "--ff-only", &commit]).map_err(|e| {
+            git(&dir, &["merge", "--quiet", "--ff-only", commit]).map_err(|e| {
                 CliError::Other(format!(
                     "could not move {phase} to {commit}: {e}\n  \
                      next: {phase} is checked out in {}; switch that checkout to {}, \
@@ -354,8 +392,8 @@ fn merge_from_worktree(
                     "-m",
                     &format!("ris merge {item}"),
                     &format!("refs/heads/{phase}"),
-                    &commit,
-                    &old,
+                    commit,
+                    old,
                 ],
             )
             .map_err(|e| {
@@ -365,5 +403,9 @@ fn merge_from_worktree(
             })?;
         }
     }
-    Ok((commit, lines))
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/merge.rs"]
+mod tests;

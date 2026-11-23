@@ -1,0 +1,121 @@
+use std::path::{Path, PathBuf};
+
+use ris::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
+use ris::runner::GitDirs;
+
+use super::{Places, agent_args};
+
+/// The value that follows `flag` in `args`.
+fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
+    let at = args
+        .iter()
+        .position(|a| a == flag)
+        .unwrap_or_else(|| panic!("no {flag} in {args:?}"));
+    &args[at + 1]
+}
+
+#[test]
+fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
+    let cfg = AgentConfig {
+        role: Role::Builder,
+        runner: None,
+        model: Some("a-model".to_owned()),
+        start: true,
+    };
+    let mut runner = RunnerConfig::default();
+    runner.write.push("cache/of/the/build".to_owned());
+    runner.network.push("crates.example".to_owned());
+    runner
+        .allow
+        .insert("builder".to_owned(), vec!["Bash(make:*)".to_owned()]);
+    runner.allow.insert(
+        "auditor".to_owned(),
+        vec!["Bash(only-an-auditor:*)".to_owned()],
+    );
+    let git = GitDirs {
+        common: PathBuf::from("repo/.git"),
+        own: Some(PathBuf::from("repo/.git/worktrees/rook")),
+    };
+    let places = Places {
+        root: Path::new("repo"),
+        rules: Path::new("repo/OSIRIS.md"),
+        dir: Path::new("repo-rook"),
+        git: Some(&git),
+    };
+    let checks = ChecksConfig::default();
+    let args = agent_args("rook", &cfg, &runner, &checks, &places);
+
+    // The prompt is the seat's own, and the model the one it names.
+    assert_eq!(
+        after(&args, "-p"),
+        ris::runner::prompt("rook", Role::Builder)
+    );
+    assert_eq!(after(&args, "--model"), "a-model");
+
+    // Allowed: what the role is, with the project's additions for that
+    // role and for no other.
+    let allowed = after(&args, "--allowedTools");
+    for rule in ris::runner::allowlist(Role::Builder, &checks, &[]) {
+        assert!(allowed.contains(&rule), "{rule} is not in {allowed}");
+    }
+    assert!(allowed.contains("Bash(make:*)"), "{allowed}");
+    assert!(!allowed.contains("only-an-auditor"), "{allowed}");
+
+    // Denied: an edit of each file that sets its limits, in the main
+    // checkout, in its own directory and in its git directories.
+    let denied = after(&args, "--disallowedTools");
+    for file in [
+        "repo/.osiris/config.toml",
+        "repo/OSIRIS.md",
+        "repo-rook/CLAUDE.md",
+        "repo/.git/hooks",
+    ] {
+        assert!(
+            denied.contains(&format!("Edit(/{file})")),
+            "{file}: {denied}"
+        );
+    }
+
+    // The sandbox: it writes the store and the project's additions and
+    // never the protected files, and reaches the project's hosts.
+    let settings: serde_json::Value = serde_json::from_str(after(&args, "--settings")).unwrap();
+    let list = |at: &serde_json::Value| -> Vec<String> {
+        at.as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let write = list(&settings["sandbox"]["filesystem"]["allowWrite"]);
+    assert!(write.contains(&"repo/.osiris".to_owned()), "{write:?}");
+    assert!(
+        write.contains(&"cache/of/the/build".to_owned()),
+        "{write:?}"
+    );
+    let deny = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    assert!(
+        deny.contains(&"repo/.osiris/config.toml".to_owned()),
+        "{deny:?}"
+    );
+    assert_eq!(
+        list(&settings["sandbox"]["network"]["allowedDomains"]),
+        runner.network
+    );
+
+    // A seat with no model named asks for none, and one that only reads
+    // is given no git directory to write.
+    let reader = AgentConfig {
+        role: Role::Auditor,
+        model: None,
+        ..cfg
+    };
+    let args = agent_args("wren", &reader, &runner, &checks, &places);
+    assert!(!args.contains(&"--model".to_owned()), "{args:?}");
+    assert!(after(&args, "--allowedTools").contains("only-an-auditor"));
+    let settings: serde_json::Value = serde_json::from_str(after(&args, "--settings")).unwrap();
+    let write = list(&settings["sandbox"]["filesystem"]["allowWrite"]);
+    assert!(
+        !write.iter().any(|w| w.starts_with("repo/.git")),
+        "{write:?}"
+    );
+}
