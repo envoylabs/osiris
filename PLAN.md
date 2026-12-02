@@ -1,7 +1,8 @@
 # Osiris: a harness for parallel agent work
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
-2026-11-12 and 2026-11-16.
+2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22 and
+2026-12-02.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -542,6 +543,22 @@ Functional core, imperative shell; hexagonal between components.
   debug builds, and by `ris verify` and `ris phase close`. Either way every command passes through the core, which is
   where refusals, the confidentiality scan and atomicity live, so the
   agent sees the same commands and the same answers in both.
+- **The same split, inside each side.** The core's `apply`
+  (`crates/ris-core/src/command.rs`) and its fold
+  (`State::apply_event`, `crates/ris-core/src/state.rs`) are each one
+  match, and an arm past a trivial length is a function named for the
+  command or event it handles. In the CLI, `crates/ris/src/main.rs`
+  holds the argument types and the dispatch only; what a command does
+  is a function named for it, in a module by area under
+  `crates/ris/src/cmd/`. A long function that acts on the outside
+  (git, a file, a process) works out what to do in a function with no
+  effect, which a test calls directly, and then does it as a short
+  sequence of effects. What a command prints, as text and as JSON, is built under
+  `crates/ris/src/render/` by functions from loaded state to output
+  that read nothing, write nothing and decide nothing about what the
+  command does. A test reads this repository's own source as the map
+  does and fails when a function there has an effect of its own or
+  calls one that has.
 - **`Store` trait:** the port that hides the engine. Swapping engines
   changes an adapter, not the core.
 - **CLI first.** Every agent tool can run a shell command, and so can
