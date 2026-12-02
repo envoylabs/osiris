@@ -187,11 +187,11 @@ pub(crate) fn claim(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Outp
         .display()
         .to_string();
     let content = found.as_deref().unwrap_or(ris::project::RULES);
-    let (text, data) = ris::brief::brief(
+    let (text, data) = ris::render::brief::brief(
         &l,
         item,
         &role,
-        &ris::brief::Rules {
+        &ris::render::brief::Rules {
             path: found.as_ref().map(|_| shown.as_str()),
             content,
         },

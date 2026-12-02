@@ -126,7 +126,11 @@ fn the_brief_has_a_fixed_size_and_says_what_it_left_out() {
 
     let brief = ok(&dir, heron, &["claim", "I-1"]);
     let body = brief.strip_prefix("claimed I-1\n").unwrap();
-    assert!(body.len() <= ris::brief::BRIEF_MAX, "{} bytes", body.len());
+    assert!(
+        body.len() <= ris::render::brief::BRIEF_MAX,
+        "{} bytes",
+        body.len()
+    );
     assert!(brief.contains("older decision(s): ris show I-1"), "{brief}");
     // Newest first: the last decision raised is kept, the first is cut.
     assert!(brief.contains("D-60 59:"), "{brief}");
