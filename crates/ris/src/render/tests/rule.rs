@@ -25,18 +25,29 @@ fn collect(root: &Path, rel: &str, tree: &mut Tree) {
     }
 }
 
-/// This repository's source: each package's manifest and the Rust files
-/// under its `src`, with the workspace's manifest.
-fn source() -> Tree {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+/// The source of the workspace at `root`: each package's manifest and
+/// the Rust files under its `src`, with the workspace's manifest. A
+/// package is a directory under `crates` with a manifest; any other
+/// entry there (a tool's directory, a `.DS_Store`) is not git's and is
+/// not read, so what a checkout holds beside its packages changes
+/// nothing.
+fn source_at(root: &Path) -> Tree {
     let mut tree = Tree::new();
-    collect(&root, "Cargo.toml", &mut tree);
+    collect(root, "Cargo.toml", &mut tree);
     for entry in std::fs::read_dir(root.join("crates")).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-        collect(&root, &format!("crates/{name}/Cargo.toml"), &mut tree);
-        collect(&root, &format!("crates/{name}/src"), &mut tree);
+        if !root.join("crates").join(&name).join("Cargo.toml").is_file() {
+            continue;
+        }
+        collect(root, &format!("crates/{name}/Cargo.toml"), &mut tree);
+        collect(root, &format!("crates/{name}/src"), &mut tree);
     }
     tree
+}
+
+/// This repository's source, as [`source_at`] reads it.
+fn source() -> Tree {
+    source_at(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 
 /// Each function under the render module that breaks its rule in
@@ -109,6 +120,36 @@ fn nothing_under_the_render_module_has_an_effect_or_calls_a_function_that_has() 
         found.is_empty(),
         "the render module builds text and JSON from loaded state and does nothing else:\n{}",
         found.join("\n")
+    );
+}
+
+/// The source read is the packages' alone: a workspace this test makes,
+/// with one package and, beside it under `crates`, a directory with no
+/// manifest and a file, reads as the package's two files and the
+/// workspace's manifest.
+#[test]
+fn only_a_package_under_crates_is_read() {
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ris-render-rule-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("crates/one/src")).unwrap();
+    std::fs::create_dir_all(root.join("crates/.tool/writes")).unwrap();
+    let put = |file: &str, text: &str| std::fs::write(root.join(file), text).unwrap();
+    put("Cargo.toml", "[workspace]\n");
+    put("crates/one/Cargo.toml", "[package]\nname = \"one\"\n");
+    put("crates/one/src/lib.rs", "pub fn one() {}\n");
+    put("crates/.DS_Store", "");
+    let tree = source_at(&root);
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(
+        tree.keys().collect::<Vec<_>>(),
+        [
+            "Cargo.toml",
+            "crates/one/Cargo.toml",
+            "crates/one/src/lib.rs"
+        ],
     );
 }
 
