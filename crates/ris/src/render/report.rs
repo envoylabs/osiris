@@ -1,0 +1,316 @@
+//! `ris report`: the phase as the person reads it, and its tally.
+
+use ris_core::command::report_hash;
+use ris_core::ids::{Hash, PhaseId};
+use ris_core::primitives::{Decision, DecisionClass, DecisionState, Item, ItemState, PhaseState};
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use super::{
+    Output, Scope, ahead_of_the_person, branch_line, decision_block, decision_json, decision_line,
+    item_json, item_line, phase_line, phase_state_name, state_counts,
+};
+use crate::project::Loaded;
+use crate::schema;
+use crate::style;
+
+/// `ris report`: the phase as the person reads it. Substantive
+/// decisions in full, mechanical ones one line each, items by state,
+/// and the chain head.
+pub fn report(l: &Loaded) -> Output {
+    let (text, data) = report_data(l);
+    Output::of(text, &data)
+}
+
+/// The report as text and as data, for a command that carries it
+/// inside its own (`ris phase close`).
+pub fn report_data(l: &Loaded) -> (String, schema::Report) {
+    report_in(l, Scope::All)
+}
+
+/// The report with its items and decisions limited to `scope`. Under
+/// [`Scope::All`] it lists the latest phase's items and every item
+/// still in motion from earlier ones, and every decision.
+pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
+    let Some(phase) = l.state.phases.values().last() else {
+        return (
+            "no phase yet".to_owned(),
+            schema::Report::NoPhase { phase: () },
+        );
+    };
+    let items: Vec<&Item> = l
+        .state
+        .items
+        .values()
+        // A retired item is out of the work: counted below, never listed.
+        .filter(|i| {
+            scope.item(i)
+                && !matches!(i.state, ItemState::Retired { .. })
+                && (i.phase == Some(phase.id)
+                    || !matches!(
+                        i.state,
+                        ItemState::Merged { .. } | ItemState::Superseded { .. }
+                    ))
+        })
+        .collect();
+    let (substantive, mechanical): (Vec<&Decision>, Vec<&Decision>) = l
+        .state
+        .decisions
+        .values()
+        .filter(|d| scope.decision(l, d))
+        .partition(|d| d.class == DecisionClass::Substantive);
+    let mut s = phase_line(l, phase);
+    s.push_str(&branch_line(l, phase));
+    s.push_str(&format!(
+        "items: {}\n",
+        state_counts(l, items.iter().copied())
+    ));
+    for i in &items {
+        s.push_str(&format!("  {}\n", item_line(l, i)));
+    }
+    let open = matches!(phase.state, PhaseState::Open);
+    let t = tally(l, phase.id);
+    s.push_str(&format!(
+        "{}: opened with {}, {} planned, {} merged, {} {}\n",
+        phase.id,
+        t.opened_with,
+        t.planned,
+        t.merged,
+        t.carried_over,
+        if open {
+            "carry over if closed now"
+        } else {
+            "carried over"
+        }
+    ));
+    let outside = l
+        .state
+        .decisions
+        .values()
+        .filter(|d| scope.decision(l, d))
+        .filter(|d| matches!(&d.state, DecisionState::Taken { chosen, .. } if *chosen >= d.options))
+        .count();
+    if !substantive.is_empty() {
+        s.push_str(&style::heading(&format!(
+            "substantive decisions ({outside} answered outside the offered options):"
+        )));
+        s.push('\n');
+        for d in &substantive {
+            for line in decision_block(l, d).lines() {
+                s.push_str(&format!("  {line}\n"));
+            }
+        }
+    }
+    if !mechanical.is_empty() {
+        s.push_str(&style::heading("mechanical decisions (check the class):"));
+        s.push('\n');
+        for d in &mechanical {
+            s.push_str(&format!("  {}\n", decision_line(l, d)));
+        }
+    }
+    let failed: Vec<String> = items
+        .iter()
+        .flat_map(|i| {
+            i.check_runs
+                .iter()
+                .filter(|r| !r.passed)
+                .map(move |r| format!("  {} {} failed ({})", i.id, r.check, r.evidence))
+        })
+        .collect();
+    if !failed.is_empty() {
+        s.push_str(&style::heading("failed checks:"));
+        s.push('\n');
+        s.push_str(&failed.join("\n"));
+        s.push('\n');
+    }
+    // The report's hash is taken over the previous report and the log
+    // head, never over this rendering, so removing text later does not
+    // break the chain of reports.
+    let report_hash = match phase.state {
+        PhaseState::Closed { report } => report,
+        PhaseState::Open => report_hash(&l.state.last_report, &l.state.head),
+    };
+    let finished: Vec<&&Item> = items
+        .iter()
+        .filter(|i| matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. }))
+        .collect();
+    let audited = finished.iter().filter(|i| !i.audited_by.is_empty()).count();
+    let ahead = ahead_of_the_person(l);
+    if !ahead.is_empty() {
+        s.push_str(&style::heading("merged ahead of the person:"));
+        s.push('\n');
+        for (item, action) in &ahead {
+            s.push_str(&format!(
+                "  {item} merged before {action} was done: {}\n",
+                l.text(l.state.actions[action].at, "what")
+            ));
+        }
+    }
+    s.push_str(&format!(
+        "audited: {audited} of {} done or merged\n",
+        finished.len()
+    ));
+    let retired = l
+        .state
+        .items
+        .values()
+        .filter(|i| matches!(i.state, ItemState::Retired { .. }))
+        .count();
+    if retired > 0 {
+        s.push_str(&format!(
+            "retired: {retired} item{}, out of the work for good\n",
+            if retired == 1 { "" } else { "s" }
+        ));
+    }
+    s.push_str(&format!(
+        "messages: {}\nlog: {} events, head {}\nreport: {}{}\nprevious report: {}",
+        l.state.messages.len(),
+        l.state.len,
+        l.state.head,
+        report_hash,
+        if matches!(phase.state, PhaseState::Open) {
+            " (if closed now)"
+        } else {
+            ""
+        },
+        previous_report(l, phase.id)
+    ));
+    (
+        s,
+        schema::Report::Phase(Box::new(schema::PhaseReport {
+            phase: schema::PhaseHead {
+                id: phase.id,
+                goal: l.text(phase.at, "goal").to_owned(),
+                state: phase_state_name(&phase.state),
+                branch: l.branch_given(phase).map(str::to_owned),
+            },
+            items: items.iter().map(|i| item_json(l, i)).collect(),
+            tally: t,
+            substantive: substantive.iter().map(|d| decision_json(l, d)).collect(),
+            mechanical: mechanical.iter().map(|d| decision_json(l, d)).collect(),
+            messages: l.state.messages.len(),
+            answered_outside_options: outside,
+            merged_ahead: ahead
+                .iter()
+                .map(|(item, action)| schema::MergedAhead {
+                    item: *item,
+                    action: *action,
+                })
+                .collect(),
+            retired,
+            log: schema::LogHead {
+                len: l.state.len,
+                head: l.state.head,
+            },
+            report: report_hash,
+            previous_report: previous_report(l, phase.id),
+        })),
+    )
+}
+
+/// What a phase came to: the items it opened with, the items planned
+/// in it, the merges made while it was open (an item carried in from an
+/// earlier phase counts where it merged), and the items left unsettled,
+/// neither merged, superseded nor retired, which the next phase
+/// inherits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Tally {
+    /// The items tagged for the phase before it opened that it opened
+    /// with: those `ris phase open` brought in, not those it moved on.
+    pub opened_with: usize,
+    /// The items added while the phase was open.
+    pub planned: usize,
+    pub merged: usize,
+    pub carried_over: usize,
+}
+
+/// The tally of `phase`, from the log: its merges are the `ItemMerged`
+/// events between its opening and its close (or the head, while open).
+pub fn tally(l: &Loaded, phase: PhaseId) -> Tally {
+    use ris_core::event::Structure;
+    let opened = l.state.phases.get(&phase).map_or(u64::MAX, |p| p.at);
+    let closed = l
+        .log
+        .iter()
+        .find_map(|e| match e.structure {
+            Structure::PhaseClosed { phase: p, .. } if p == phase => Some(e.seq),
+            _ => None,
+        })
+        .unwrap_or(u64::MAX);
+    let merged = l
+        .log
+        .iter()
+        .filter(|e| e.seq > opened && e.seq < closed)
+        .filter(|e| matches!(e.structure, Structure::ItemMerged { .. }))
+        .count();
+    // By the phase each item was added in, which never changes, so a
+    // closed phase's tally stays what it was when an item it left is
+    // later tagged for another phase. An item added with no phase open
+    // is planned in none, and counts as carried over by each phase
+    // that closed after it was added, as one added in a phase does.
+    let items = l.state.items.values().filter(|i| match i.added_in {
+        Some(added_in) => added_in <= phase,
+        None => i.at < closed,
+    });
+    let (mut planned, mut carried_over) = (0, 0);
+    for i in items {
+        planned += usize::from(i.added_in == Some(phase));
+        carried_over += usize::from(!matches!(
+            i.state,
+            ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
+        ));
+    }
+    Tally {
+        opened_with: opened_with(l, phase),
+        planned,
+        merged,
+        carried_over,
+    }
+}
+
+/// How many items `phase` opened with: those tagged for it, and not
+/// superseded, in the state just before its `PhaseOpened` event, which
+/// is what `ris phase open` reads, less those whose tag the open moved
+/// on to the next phase. The open writes those moves straight after
+/// its `PhaseOpened` event, and it moves every tagged item or none, so
+/// the open moved them on only when the run of `ItemScoped` events
+/// there moves every tagged item to the next phase. A shorter run is
+/// the person retagging some of them afterwards, which does not change
+/// what the phase opened with. The log does not mark which events an
+/// open wrote, so the person retagging every one of them, one command
+/// each with nothing between, reads as a move-on. Zero for a phase not
+/// opened.
+fn opened_with(l: &Loaded, phase: PhaseId) -> usize {
+    use ris_core::event::Structure;
+    let Some(opened) = l.state.phases.get(&phase).map(|p| p.at) else {
+        return 0;
+    };
+    let at = l.log.partition_point(|e| e.seq < opened);
+    let Ok(before) = ris_core::state::State::fold(&l.log[..at]) else {
+        return 0;
+    };
+    let tagged: std::collections::BTreeSet<_> = before.tagged(phase).map(|i| i.id).collect();
+    let next = Some(PhaseId(phase.0.saturating_add(1)));
+    let mut unmoved = tagged.clone();
+    for e in l.log.iter().skip(at + 1) {
+        match &e.structure {
+            Structure::ItemScoped { item, phase: to } if *to == next && unmoved.remove(item) => {}
+            _ => break,
+        }
+    }
+    if unmoved.is_empty() { 0 } else { tagged.len() }
+}
+
+/// The report hash of the phase closed before `phase`, or zero.
+fn previous_report(l: &Loaded, phase: PhaseId) -> Hash {
+    l.state
+        .phases
+        .values()
+        .filter(|p| p.id < phase)
+        .filter_map(|p| match p.state {
+            PhaseState::Closed { report } => Some(report),
+            PhaseState::Open => None,
+        })
+        .next_back()
+        .unwrap_or(Hash::ZERO)
+}

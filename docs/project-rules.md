@@ -48,6 +48,32 @@ Commit messages are conventional: `type(scope): summary`, imperative,
 with the `Item:` and `Agent:` trailers. Types in use: `feat`, `fix`,
 `refactor`, `docs`, `test`, `chore`.
 
+## The shape of the code
+
+The code keeps the core's split between working out and doing, in the
+command line as well as the core (`PLAN.md`, Architecture):
+
+- `crates/ris/src/main.rs` holds the argument types and the dispatch.
+  What a command does is a function named for it, in a module by area
+  under `crates/ris/src/cmd/`.
+- A piece of functionality that has grown past a trivial length is a
+  function of its own, named for what it does, and the match or the
+  function it came from calls it. About fifteen lines is a guide to
+  where trivial ends, not a limit, and no test or check counts lines.
+- A long function that acts on the outside (git, a file, a process)
+  keeps its deciding in a function with no effect, which a test calls
+  directly, and does the effects as a short sequence after it. A run of
+  effects in a fixed order stays in one function where it reads better
+  whole.
+- What a command prints, as text and as JSON, is built under
+  `crates/ris/src/render/`: functions from loaded state to output, with
+  no effect and no decision about what the command does. Agents read
+  that output, so its text is kept stable. These functions are long
+  because they are procedural, a line of output at a time, and are not
+  broken up for their length. A test reads this repository's source as
+  the map does and fails when a function there has an effect or calls
+  one that has.
+
 ## Checks
 
 The standing checks, declared in `.osiris/checks.toml` and run by

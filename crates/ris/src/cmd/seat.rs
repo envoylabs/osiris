@@ -1,0 +1,418 @@
+//! Seats and their runs: `ris seat add`, `start`, `stopped`, `pause`,
+//! `resume` and `fault`, and whether a seat's run is alive.
+
+use std::path::{Path, PathBuf};
+
+use ris::config::{AgentConfig, ChecksConfig, RunnerConfig};
+use ris::project::{CliError, Project};
+use ris::render::Output;
+use ris::schema;
+use ris_core::command::Command;
+use ris_core::ids::{Actor, AgentName};
+
+use super::agent_only;
+use super::git::git;
+
+/// `ris seat add`: write a new seat into `.osiris/config.toml`. The
+/// person's.
+pub(crate) fn add(p: &Project, actor: &Actor, name: &str, role: &str) -> Result<Output, CliError> {
+    if *actor != Actor::Person {
+        return Err(CliError::Other(
+            "seats are the person's to add; run ris seat add with RIS_AGENT=person".into(),
+        ));
+    }
+    let role = ris::config::Role::parse(role).expect("clap admits only role names");
+    let l = p.load()?;
+    let retired = names_in_log(&l.state);
+    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let out = ris::config::Config::with_seat(&text, name, role, &retired)
+        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    std::fs::write(&path, out)?;
+    let next = if !role.writes() {
+        format!("start it in the main checkout with RIS_AGENT={name}")
+    } else {
+        format!("`ris worktree {name}`, then start it there with RIS_AGENT={name}")
+    };
+    Ok(Output::of(
+        format!("seat {name} added\n  next: {next}"),
+        &schema::SeatAdded {
+            seat: name.to_owned(),
+            role,
+        },
+    ))
+}
+
+/// `ris seat stopped`: record that a seat's agent stopped when its
+/// process is gone without ris seeing it end.
+pub(crate) fn stopped(p: &mut Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
+    p.run(&Command::RunStop {
+        seat: AgentName(seat.to_owned()),
+        actor: actor.clone(),
+        status: None,
+    })?;
+    Ok(Output::of(
+        format!("{seat} recorded as stopped"),
+        &schema::SeatRef {
+            seat: seat.to_owned(),
+        },
+    ))
+}
+
+/// `ris seat pause` and `ris seat resume`: one seat, or with none
+/// named every seat in the configuration. `pause` says which of the
+/// two it is.
+pub(crate) fn set_paused(
+    p: &mut Project,
+    actor: &Actor,
+    seat: Option<&str>,
+    pause: bool,
+) -> Result<Output, CliError> {
+    let seats: Vec<AgentName> = match seat {
+        Some(name) if p.config.agents.contains_key(name) => vec![AgentName(name.to_owned())],
+        Some(name) => return Err(CliError::UnknownAgent(name.to_owned())),
+        None => p.config.agents.keys().cloned().map(AgentName).collect(),
+    };
+    let (l, _) = p.run(&if pause {
+        Command::Pause {
+            seats: seats.clone(),
+            actor: actor.clone(),
+        }
+    } else {
+        Command::Resume {
+            seats: seats.clone(),
+            actor: actor.clone(),
+        }
+    })?;
+    let names: Vec<String> = seats.iter().map(ToString::to_string).collect();
+    let holding: Vec<String> = l
+        .state
+        .items
+        .values()
+        .filter_map(|i| match &i.state {
+            ris_core::primitives::ItemState::Claimed { agent }
+                if pause && seats.contains(agent) =>
+            {
+                Some(format!("{agent} finishes {}", i.id))
+            }
+            _ => None,
+        })
+        .collect();
+    let verb = if pause { "paused" } else { "resumed" };
+    let mut text = format!("{verb}: {}", names.join(", "));
+    if !holding.is_empty() {
+        text.push_str(&format!("\n  {}", holding.join("; ")));
+    }
+    Ok(Output::of(
+        text,
+        &schema::SeatsSet {
+            paused: pause.then(|| names.clone()),
+            resumed: (!pause).then(|| names.clone()),
+            finishing: holding,
+        },
+    ))
+}
+
+/// `ris seat fault`: a seat reports what its setup does not let it do.
+pub(crate) fn fault(p: &mut Project, actor: &Actor, what: &str) -> Result<Output, CliError> {
+    let seat = agent_only(actor)?;
+    let what = p.text("what", what)?;
+    p.run(&Command::SetupFault {
+        seat: seat.clone(),
+        what,
+    })?;
+    Ok(Output::of(
+        format!(
+            "{seat}: setup fault recorded; `ris status` shows it to the person\n  \
+             next: take another item that does not need it, or stop if none can be done"
+        ),
+        &schema::SeatRef { seat: seat.0 },
+    ))
+}
+
+/// Every agent name the log has seen: claimants, authors, auditors,
+/// deciders and message parties. A name in the log is never reused.
+pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
+    use ris_core::primitives::{DecisionState, ItemState};
+    let mut actors: Vec<&Actor> = Vec::new();
+    for d in state.decisions.values() {
+        actors.push(&d.by);
+        if let DecisionState::Taken { by, .. } = &d.state {
+            actors.push(by);
+        }
+    }
+    actors.extend(state.messages.iter().map(|m| &m.from));
+    let mut names: std::collections::BTreeSet<String> = actors
+        .into_iter()
+        .filter_map(|a| match a {
+            Actor::Agent(n) => Some(n.0.clone()),
+            Actor::Person => None,
+        })
+        .collect();
+    names.extend(state.messages.iter().map(|m| m.to.0.clone()));
+    for i in state.items.values() {
+        names.extend(i.author.iter().map(|a| a.0.clone()));
+        names.extend(i.audited_by.iter().map(|a| a.0.clone()));
+        if let ItemState::Claimed { agent } = &i.state {
+            names.insert(agent.0.clone());
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// `ris seat start`: run a seat's agent through the runner and record
+/// its start and stop around it.
+pub(crate) fn start(
+    p: &mut Project,
+    actor: &Actor,
+    seat: &str,
+    quiet: bool,
+) -> Result<Output, CliError> {
+    let cfg = p
+        .config
+        .agents
+        .get(seat)
+        .cloned()
+        .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
+    if let Some(r) = cfg.runner.as_deref().filter(|r| *r != "claude") {
+        return Err(CliError::Config(format!(
+            "seat {seat} names runner `{r}`; the only runner adapter is `claude`"
+        )));
+    }
+    let l = p.load()?;
+    let dir = ris::status::seats(p, &l)
+        .into_iter()
+        .find(|s| s.seat == seat)
+        .and_then(|s| s.worktree)
+        .ok_or_else(|| {
+            CliError::Other(format!(
+                "{seat} has nowhere to work yet\n  next: `ris worktree {seat}`"
+            ))
+        })?;
+    let abs = |dir: &std::path::Path, what: &str| {
+        git(dir, &["rev-parse", "--path-format=absolute", what])
+            .ok()
+            .map(PathBuf::from)
+    };
+    let git_dirs = abs(&dir, "--git-common-dir").map(|common| {
+        // The seat's own entry under worktrees/, when its directory is
+        // a linked worktree rather than the main checkout.
+        let own = abs(&dir, "--git-dir").filter(|g| *g != common);
+        ris::runner::GitDirs { common, own }
+    });
+    let args = agent_args(
+        seat,
+        &cfg,
+        &p.config.runner,
+        &p.checks,
+        &Places {
+            root: &p.root,
+            rules: &p.rules_path(),
+            dir: &dir,
+            git: git_dirs.as_ref(),
+        },
+    );
+
+    let name = AgentName(seat.to_owned());
+    let (l, _) = p.run(&Command::RunStart {
+        seat: name.clone(),
+        actor: actor.clone(),
+        runner: p.text("runner", "claude")?,
+        model: cfg
+            .model
+            .as_deref()
+            .map(|m| p.text("model", m))
+            .transpose()?,
+    })?;
+    let at = l.state.running[&name];
+    let log = p
+        .root
+        .join(ris::project::DIR)
+        .join("runs")
+        .join(format!("{seat}-{at}.jsonl"));
+    let shown_log = log
+        .strip_prefix(&p.root)
+        .unwrap_or(&log)
+        .display()
+        .to_string();
+    let program = p.config.runner.program.clone();
+    // The run holds a lock for as long as this process lives, so `ris
+    // up` can tell a run whose process is gone (killed, or the machine
+    // restarted) from a live one: the operating system releases the
+    // lock however the process ends. The file names the process.
+    let lock_path = run_lock_file(p, seat);
+    if let Some(runs) = lock_path.parent() {
+        std::fs::create_dir_all(runs)?;
+    }
+    let held = std::fs::File::create(&lock_path)?;
+    held.try_lock().map_err(|e| {
+        CliError::Other(format!("{seat}'s run lock is held by another process: {e}"))
+    })?;
+    std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
+    let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
+    let status = result.as_ref().ok().copied().flatten();
+    p.run(&Command::RunStop {
+        seat: name,
+        actor: actor.clone(),
+        status,
+    })?;
+    drop(held);
+    let status = result.map_err(|e| {
+        CliError::Other(format!(
+            "could not run `{program}` for {seat}: {e}\n  next: install it, or set [runner] program in .osiris/config.toml"
+        ))
+    })?;
+    Ok(Output::of(
+        format!(
+            "{seat} stopped ({}); its output is in {shown_log}",
+            status.map_or("ended by a signal".to_owned(), |c| format!("exit {c}"))
+        ),
+        &schema::SeatStopped {
+            seat: seat.to_owned(),
+            status,
+            log: shown_log.clone(),
+        },
+    ))
+}
+
+/// Where a seat's agent runs and what stands around it: the main
+/// checkout (`root`), the rules file in force, the seat's own directory
+/// and, in a git repository, its git directories.
+struct Places<'a> {
+    root: &'a Path,
+    rules: &'a Path,
+    dir: &'a Path,
+    git: Option<&'a ris::runner::GitDirs>,
+}
+
+/// The arguments a seat's agent tool is started with, worked out from
+/// the configuration and the `places` alone: its prompt, the commands
+/// its role and the project's checks allow it (with the project's own
+/// additions for the role), the edits it is denied, its sandbox (where
+/// it may write, with the project's additions, what it may never write,
+/// and the hosts it may reach), and its model.
+fn agent_args(
+    seat: &str,
+    cfg: &AgentConfig,
+    runner: &RunnerConfig,
+    checks: &ChecksConfig,
+    places: &Places,
+) -> Vec<String> {
+    let mut write: Vec<String> = ris::runner::writable(places.root, cfg.role, places.git)
+        .iter()
+        .map(|w| w.display().to_string())
+        .collect();
+    write.extend(runner.write.iter().cloned());
+    let extra = runner
+        .allow
+        .get(&cfg.role.to_string())
+        .cloned()
+        .unwrap_or_default();
+    let allow = ris::runner::allowlist(cfg.role, checks, &extra);
+    let mut protected = ris::runner::protected(places.root, places.rules, places.dir);
+    if let Some(g) = places.git {
+        protected.extend(ris::runner::git_protected(g, places.dir));
+    }
+    let deny = ris::runner::deny_edits(&protected);
+    let protected: Vec<String> = protected.iter().map(|w| w.display().to_string()).collect();
+    let settings = ris::runner::sandbox_settings(&write, &protected, &runner.network);
+    let prompt = ris::runner::prompt(seat, cfg.role);
+    ris::runner::claude_args(&prompt, &allow, &deny, &settings, cfg.model.as_deref())
+}
+
+/// How long `ris up` watches the seats it started before saying they
+/// started: a start that fails (no agent tool, nowhere to work) fails
+/// well within it.
+const START_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Watch the `ris seat start` processes just spawned for `START_GRACE`,
+/// or until all have exited, and say for each whether it started,
+/// failed (with the first line of what it printed), or already ended.
+pub(crate) fn settle_starts(
+    mut starting: Vec<(String, std::process::Child, PathBuf)>,
+) -> Vec<String> {
+    let deadline = std::time::Instant::now() + START_GRACE;
+    let mut exited: Vec<Option<std::process::ExitStatus>> = vec![None; starting.len()];
+    while std::time::Instant::now() < deadline && exited.iter().any(Option::is_none) {
+        for (i, (_, child, _)) in starting.iter_mut().enumerate() {
+            if exited[i].is_none() {
+                exited[i] = child.try_wait().ok().flatten();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    starting
+        .iter()
+        .zip(exited)
+        .map(|((seat, _, out_file), status)| match status {
+            None => format!("{seat}: started; `ris logs {seat}` follows it"),
+            Some(s) => {
+                let printed = std::fs::read_to_string(out_file).unwrap_or_default();
+                let first = printed.lines().next().unwrap_or("").trim().to_owned();
+                if s.success() {
+                    format!("{seat}: started and already stopped: {first}")
+                } else {
+                    format!("{seat}: failed to start: {first}")
+                }
+            }
+        })
+        .collect()
+}
+
+/// The lock a seat's live run holds, which also names its process.
+fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
+    p.root
+        .join(ris::project::DIR)
+        .join("runs")
+        .join(format!("{seat}.lock"))
+}
+
+/// Whether the process holding a seat's run is alive: whether its run
+/// lock is still held. In doubt (no lock file, as for a run started
+/// before run locks were kept, or a lock that cannot be tried), alive:
+/// a live run must never be cleared.
+pub(crate) fn run_alive(p: &Project, seat: &str) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .open(run_lock_file(p, seat))
+    else {
+        return true;
+    };
+    !matches!(file.try_lock(), Ok(()))
+}
+
+/// Clear each named seat's run whose process is gone: the log says it
+/// is running, but no `ris seat start` holds it, so it would stay
+/// running for good and never be started again. One line per seat.
+pub(crate) fn clear_gone_runs(
+    p: &mut Project,
+    actor: &Actor,
+    l: &ris::project::Loaded,
+    named: &[String],
+) -> Result<Vec<String>, CliError> {
+    let mut lines = Vec::new();
+    for seat in named {
+        let name = AgentName(seat.clone());
+        if !l.state.running.contains_key(&name) || run_alive(p, seat) {
+            continue;
+        }
+        match p.run(&Command::RunStop {
+            seat: name,
+            actor: actor.clone(),
+            status: None,
+        }) {
+            Ok(_) => lines.push(format!(
+                "{seat}: its last run ended without being recorded (its process is gone); cleared"
+            )),
+            // `l` was read before this: the run recorded its own stop
+            // since, on its way out, and there is nothing left to clear.
+            Err(CliError::Refused(ris_core::Refusal::NotRunning(_))) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(lines)
+}
+
+#[cfg(test)]
+#[path = "tests/seat.rs"]
+mod tests;

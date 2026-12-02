@@ -1121,6 +1121,88 @@ fn a_window_is_waited_for_until_it_shows_the_page_and_no_longer() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn the_text_of_a_map_is_worked_out_from_its_document_with_no_page() {
+    let range = Range {
+        phase: None,
+        base: Some("base".to_owned()),
+        tip: "tip".to_owned(),
+        tip_ref: "HEAD".to_owned(),
+    };
+    let paths: Vec<String> = ["src/lib.rs", "src/wire.rs"].map(str::to_owned).to_vec();
+    let t = tree(&[
+        ("Cargo.toml", "[package]\nname = \"fixture\"\n"),
+        ("src/lib.rs", "mod wire;\n"),
+        ("src/wire.rs", "pub struct Frame;\n"),
+    ]);
+    let diff: BTreeMap<String, (&'static str, u64, u64)> = [
+        ("src/wire.rs".to_owned(), ("modified", 4, 2)),
+        ("src/lib.rs".to_owned(), ("added", 1, 0)),
+    ]
+    .into_iter()
+    .collect();
+    let judged: BTreeMap<String, Judged> = [(
+        "src/wire.rs".to_owned(),
+        Judged {
+            level: RiskLevel::High,
+            why: "the wire format".to_owned(),
+            seat: "wren".to_owned(),
+        },
+    )]
+    .into_iter()
+    .collect();
+    let map = document(
+        &range,
+        &paths,
+        &t,
+        &diff,
+        &crate::config::MapConfig::default(),
+        &judged,
+    );
+    let doc = serde_json::to_value(&map).unwrap();
+
+    // The text form: the totals, the tests line, a line for each changed
+    // file with the judged one first, and the judgement under its file.
+    let (text, folded) = listed(&doc, &map.totals.tests, None);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "HEAD: 2 of 2 source file(s) changed (+5 -2), 0 touch the outside or are contracts"
+    );
+    assert_eq!(lines[1], tests_line(&map.totals.tests));
+    assert_eq!(lines[2], "  high       +4 -2     src/wire.rs");
+    assert_eq!(
+        lines[3],
+        "         judged high by wren: the wire format (computed: low)"
+    );
+    assert_eq!(lines[4], "  low        +1 -0     src/lib.rs (added)");
+    assert_eq!(lines.len(), 5, "{text}");
+    assert!(!folded);
+
+    // The list puts each file's reasons under it, and with no function
+    // one step from an effect there is nothing to fold.
+    let (list, folded) = listed(&doc, &map.totals.tests, Some(false));
+    assert!(list.starts_with(&format!("{}\n{}\n", lines[0], lines[1])));
+    assert!(
+        list.contains(&reasons(
+            &doc["nodes"][1]["risk"]["judged"],
+            &doc["nodes"][1]["risk"]["computed"]
+        )),
+        "{list}"
+    );
+    assert!(!folded);
+
+    // With no base there is no diff to carry, and the text says so.
+    let no_base = serde_json::json!({ "totals": doc["totals"], "base": null });
+    let (text, _) = listed(&no_base, &map.totals.tests, None);
+    assert!(
+        text.ends_with(
+            "where the work left the main line is not known, so no file carries a diff\n"
+        ),
+        "{text}"
+    );
+}
+
 /// An empty map, for what `output` does with the page.
 #[cfg(unix)]
 fn empty_map() -> crate::schema::Map {

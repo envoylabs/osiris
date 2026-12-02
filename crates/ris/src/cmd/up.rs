@@ -1,0 +1,627 @@
+//! `ris up` and `ris down`: the harness made to match the
+//! configuration, and brought down without losing work.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ris::config::{AgentConfig, Role};
+use ris::project::{CliError, Loaded, Project};
+use ris::render::Output;
+use ris::schema;
+use ris_core::command::Command;
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::primitives::MessageKind;
+
+use super::action::close_checked;
+use super::git::{git, git_identity_missing, rules_changed};
+use super::merge::{RebaseOutlook, rebase_outlook};
+use super::seat::{clear_gone_runs, names_in_log, settle_starts};
+use super::setup::{make_worktree, preflight, shown_beside};
+
+/// `ris up`: make the harness match the configuration, doing only the
+/// difference. Each named seat (or every seat) gets the worktree it
+/// needs, brought up to the phase branch when idle and behind it, is
+/// resumed if paused, and is started in the background if its
+/// agent is not running. Seats in the log but not in the file are
+/// reported and left alone.
+pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Output, CliError> {
+    if *actor != Actor::Person {
+        return Err(CliError::Refused(
+            ris_core::Refusal::SeatControlIsForThePerson,
+        ));
+    }
+    let seats = seats_named(&p.config.agents, named)?;
+    // Before any seat starts: can the writing seats run the checks?
+    // A seat that cannot would find out mid-item, unattended.
+    if seats
+        .iter()
+        .any(|s| p.config.agents[s].start && p.config.agents[s].role.writes())
+    {
+        let missing = preflight(p);
+        if !missing.is_empty() {
+            return Err(CliError::Config(ris::preflight::render(&missing)));
+        }
+    }
+    let mut changed: Vec<String> = close_checked(p, actor)?
+        .into_iter()
+        .filter(|c| c.contains("closed itself"))
+        .collect();
+    let l = p.load()?;
+    changed.extend(leave_phase_branch(p, &l)?);
+    changed.extend(make_worktrees(p, &l, &seats)?);
+    // An attended seat has its worktree and nothing more: the person
+    // running it decides when it moves, pauses and runs.
+    let (seats, attended): (Vec<String>, Vec<String>) =
+        seats.into_iter().partition(|s| p.config.agents[s].start);
+    changed.extend(resume_paused(p, actor, &l, &seats)?);
+    // A run the log holds whose process is gone is cleared, so the seat
+    // is started again below rather than counted as running for good.
+    let cleared = clear_gone_runs(p, actor, &l, &seats)?;
+    // Read again whatever was cleared: a run may also have recorded its
+    // own stop since the first read, and its seat is then started below.
+    let l = p.load()?;
+    changed.extend(cleared);
+    // After the cleared runs, so a seat whose process is gone does not
+    // count as running when its worktree is brought up.
+    changed.extend(bring_up_to_phase(p, &l, &seats));
+    changed.extend(settle_starts(start_stopped(p, &l, &seats)?));
+    let retired: Vec<String> = names_in_log(&l.state)
+        .into_iter()
+        .filter(|n| !p.config.agents.contains_key(n))
+        .collect();
+    Ok(Output::of(
+        said(&changed, &retired, &attended),
+        &schema::Up {
+            changed,
+            not_in_file: retired,
+            attended,
+        },
+    ))
+}
+
+/// The seats a command is for: those `named`, each of which must be a
+/// seat in the configuration, or every seat there when none is named.
+fn seats_named(
+    agents: &BTreeMap<String, AgentConfig>,
+    named: &[String],
+) -> Result<Vec<String>, CliError> {
+    for n in named {
+        if !agents.contains_key(n) {
+            return Err(CliError::UnknownAgent(n.clone()));
+        }
+    }
+    Ok(if named.is_empty() {
+        agents.keys().cloned().collect()
+    } else {
+        named.to_vec()
+    })
+}
+
+/// Whether a seat of `role` works in a worktree of its own: a builder
+/// always, and the lead too with phase branches on, since the main
+/// checkout then holds no phase work.
+fn works_in_a_worktree(role: Role, phase_branches: bool) -> bool {
+    role == Role::Builder || (role == Role::Lead && phase_branches)
+}
+
+/// What `ris up` says: each thing it `changed`, or that there was
+/// nothing to do; then the seats the log holds that the file does not
+/// (`retired`), and the `attended` ones, all of which it left alone.
+fn said(changed: &[String], retired: &[String], attended: &[String]) -> String {
+    let mut text = if changed.is_empty() {
+        "nothing to do: the harness matches .osiris/config.toml".to_owned()
+    } else {
+        changed.join("\n")
+    };
+    if !retired.is_empty() {
+        text.push_str(&format!(
+            "\nin the log but not in the file, left alone: {}",
+            retired.join(", ")
+        ));
+    }
+    if !attended.is_empty() {
+        text.push_str(&format!(
+            "\nattended (start = false), left alone: {}",
+            attended.join(", ")
+        ));
+    }
+    text
+}
+
+/// D-43: the phase branch is checked out nowhere. A main checkout
+/// still on it, from the layout before, goes back to the main line
+/// when that loses nothing. The line saying what was done, when the
+/// main checkout was on the phase branch.
+fn leave_phase_branch(p: &Project, l: &Loaded) -> Result<Option<String>, CliError> {
+    let Some(phase) = ris::status::phase_branch(p, l) else {
+        return Ok(None);
+    };
+    if git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .ok()
+        .as_deref()
+        != Some(&phase)
+    {
+        return Ok(None);
+    }
+    let main = p.config.main_line.clone();
+    let dirty = git(&p.root, &["status", "--porcelain", "--untracked-files=no"])
+        .map_err(CliError::Other)?;
+    Ok(Some(
+        if dirty.is_empty() && git(&p.root, &["switch", "--quiet", &main]).is_ok() {
+            format!(
+                "main checkout: on {main}; {phase} is checked out nowhere and moves only by merges"
+            )
+        } else {
+            format!(
+                "main checkout: left on {phase}, which has uncommitted changes; \
+                 seats' merges move it there until it is on {main}"
+            )
+        },
+    ))
+}
+
+/// Make the worktree of each of `seats` that works in one
+/// ([`works_in_a_worktree`]) and has none on its own branch. One line
+/// per worktree made.
+fn make_worktrees(p: &Project, l: &Loaded, seats: &[String]) -> Result<Vec<String>, CliError> {
+    let places = ris::status::seats(p, l);
+    let mut made = Vec::new();
+    for seat in seats {
+        let place = places
+            .iter()
+            .find(|s| &s.seat == seat)
+            .filter(|s| s.branch.as_deref() == Some(seat.as_str()));
+        let writes = works_in_a_worktree(p.config.agents[seat].role, p.config.phase_branches);
+        if writes && place.and_then(|s| s.worktree.as_ref()).is_none() {
+            let path = make_worktree(p, seat)?;
+            made.push(format!("{seat}: worktree at {}", shown_beside(p, &path)));
+        }
+    }
+    Ok(made)
+}
+
+/// Resume each of `seats` that is paused. One line per seat resumed.
+fn resume_paused(
+    p: &mut Project,
+    actor: &Actor,
+    l: &Loaded,
+    seats: &[String],
+) -> Result<Vec<String>, CliError> {
+    let paused: Vec<AgentName> = seats
+        .iter()
+        .map(|s| AgentName(s.clone()))
+        .filter(|s| l.state.paused.contains(s))
+        .collect();
+    if !paused.is_empty() {
+        p.run(&Command::Resume {
+            seats: paused.clone(),
+            actor: actor.clone(),
+        })?;
+    }
+    Ok(paused.iter().map(|s| format!("{s}: resumed")).collect())
+}
+
+/// Start the agent of each of `seats` that is not running: `ris seat
+/// start`, in the background, in its own process group, so it outlives
+/// this command and the terminal's interrupt does not reach it; it
+/// records its own start and stop. What it prints goes to a file, read
+/// by [`settle_starts`] if it fails early. Each seat started, with its
+/// process and that file.
+fn start_stopped(
+    p: &Project,
+    l: &Loaded,
+    seats: &[String],
+) -> Result<Vec<(String, std::process::Child, PathBuf)>, CliError> {
+    use std::os::unix::process::CommandExt;
+    let exe = std::env::current_exe()?;
+    let mut starting = Vec::new();
+    for seat in seats {
+        if l.state.running.contains_key(&AgentName(seat.clone())) {
+            continue;
+        }
+        let out_file = p
+            .root
+            .join(ris::project::DIR)
+            .join("runs")
+            .join(format!("{seat}.start"));
+        if let Some(runs) = out_file.parent() {
+            std::fs::create_dir_all(runs)?;
+        }
+        let out = std::fs::File::create(&out_file)?;
+        let child = std::process::Command::new(&exe)
+            .args(["seat", "start", seat, "--quiet"])
+            .current_dir(&p.root)
+            .env("RIS_AGENT", ris::project::PERSON)
+            .stdin(std::process::Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out)
+            .process_group(0)
+            .spawn()?;
+        starting.push((seat.clone(), child, out_file));
+    }
+    Ok(starting)
+}
+
+/// Bring each named writing seat's worktree that is behind the phase
+/// branch up to it, so a seat never starts on a stale base. A
+/// fast-forward, and only when nothing can be lost: the seat's branch
+/// holds no commits of its own, it holds no claimed item, and its
+/// worktree has no uncommitted or untracked files. A seat behind that
+/// fails one of those is left alone and the line says why. Two kinds
+/// of branch with commits of its own are not left: one whose commits
+/// are all merged items of phases whose work is on the main line, as
+/// after a server's squash or rebase, which is moved to the phase
+/// branch since those commits hold nothing that can be lost; and one
+/// behind a change to a rules file, which is rebased
+/// (`rebase_over_rules`). One line per seat that was behind.
+fn bring_up_to_phase(p: &mut Project, l: &ris::project::Loaded, named: &[String]) -> Vec<String> {
+    let Some(phase) = ris::status::phase_branch(p, l) else {
+        return Vec::new();
+    };
+    let settled = settled_commits(l);
+    let mut lines = Vec::new();
+    for s in ris::status::seats(p, l) {
+        if !named.contains(&s.seat) || !s.role.writes() {
+            continue;
+        }
+        // Only a seat on its own branch in its own worktree: a lead at
+        // width one reports the main checkout, which is not its to move.
+        let (Some(dir), true) = (&s.worktree, s.branch.as_deref() == Some(s.seat.as_str())) else {
+            continue;
+        };
+        let behind = s.behind.unwrap_or(0);
+        if behind == 0 {
+            continue;
+        }
+        let seat = &s.seat;
+        // Commits of its own that are all merged items of phases whose
+        // work is on the main line: a server's squash or rebase put
+        // their changes there as other commits, so these are ancestors
+        // of nothing and hold nothing that can be lost. The seat is
+        // moved to the phase's branch, where a fast-forward cannot go.
+        if s.ahead.unwrap_or(1) > 0
+            && let Some((count, phases)) = only_settled(dir, &phase, &settled)
+        {
+            let held = if let Some(item) = &s.claim {
+                Some(format!("it holds {item}"))
+            } else if s.uncommitted.unwrap_or(1) > 0 {
+                Some("its worktree has uncommitted changes".to_owned())
+            } else if s.running {
+                Some(format!(
+                    "its agent is running\n  next: `ris up {seat}` once it has stopped"
+                ))
+            } else {
+                None
+            };
+            lines.push(match held {
+                Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
+                None => match git(dir, &["checkout", "--quiet", "-B", seat, &phase]) {
+                    Ok(_) => format!(
+                        "{seat}: moved to {phase}: the {count} commit(s) of its own are merged \
+                         items of {phases}, whose work is on {}, so nothing is lost",
+                        p.config.main_line
+                    ),
+                    Err(e) => format!(
+                        "{seat}: {behind} behind {phase}, left alone: {}",
+                        e.lines().next().unwrap_or("the move failed")
+                    ),
+                },
+            });
+            continue;
+        }
+        // A branch with commits of its own is the seat's to rebase, at
+        // its merge. It cannot when the phase branch changed a rules
+        // file since, which its sandbox will not let it write: then the
+        // rebase is done here, with the person's access.
+        if s.ahead.unwrap_or(1) > 0
+            && let Some(rules) = rules_changed_since_fork(dir, &phase)
+        {
+            lines.push(rebase_over_rules(p, dir, &s, &phase, behind, &rules));
+            continue;
+        }
+        let held = if s.ahead.unwrap_or(1) > 0 {
+            Some("its branch holds commits of its own".to_owned())
+        } else if let Some(item) = &s.claim {
+            Some(format!("it holds {item}"))
+        } else if s.uncommitted.unwrap_or(1) > 0 {
+            Some("its worktree has uncommitted changes".to_owned())
+        } else {
+            None
+        };
+        let line = match held {
+            Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
+            None => match git(dir, &["merge", "--quiet", "--ff-only", &phase]) {
+                Ok(_) => format!("{seat}: brought up to {phase} ({behind} commits)"),
+                Err(e) => format!(
+                    "{seat}: {behind} behind {phase}, left alone: {}",
+                    e.lines().next().unwrap_or("the fast-forward failed")
+                ),
+            },
+        };
+        lines.push(line);
+    }
+    lines
+}
+
+/// The commit of every item merged in a phase whose work the log
+/// records on the main line (a `phase_merged` event, written when a
+/// phase closes on a merge made elsewhere), with its phase. Such a
+/// commit's change is on the main line whether or not the commit is.
+fn settled_commits(l: &ris::project::Loaded) -> BTreeMap<String, PhaseId> {
+    use ris_core::event::Structure;
+    let mut open = None;
+    let mut commits = BTreeMap::new();
+    for e in &l.log {
+        match &e.structure {
+            Structure::PhaseOpened { phase } => open = Some(*phase),
+            Structure::PhaseClosed { .. } => open = None,
+            Structure::ItemMerged { commit, .. } => {
+                if let Some(phase) = open.filter(|p| l.state.on_main.contains_key(p)) {
+                    commits.insert(commit.0.clone(), phase);
+                }
+            }
+            _ => {}
+        }
+    }
+    commits
+}
+
+/// Whether the branch checked out in `dir` holds, beyond `phase`, only
+/// commits in `settled`: how many, and the phases they are of. `None`
+/// when it holds none, or any other commit.
+fn only_settled(
+    dir: &Path,
+    phase: &str,
+    settled: &BTreeMap<String, PhaseId>,
+) -> Option<(usize, String)> {
+    let own = git(dir, &["rev-list", &format!("{phase}..HEAD")]).ok()?;
+    let mut phases = std::collections::BTreeSet::new();
+    let mut count = 0;
+    for commit in own.lines().filter(|c| !c.is_empty()) {
+        phases.insert(*settled.get(commit)?);
+        count += 1;
+    }
+    (count > 0).then(|| {
+        let phases: Vec<String> = phases.iter().map(PhaseId::to_string).collect();
+        (count, phases.join(", "))
+    })
+}
+
+/// The rules files the phase branch has changed since the branch checked
+/// out in `dir` left it, as a list for a message; `None` when it has
+/// changed none.
+fn rules_changed_since_fork(dir: &Path, phase: &str) -> Option<String> {
+    let fork = git(dir, &["merge-base", "HEAD", phase]).ok()?;
+    let names = rules_changed(dir, &fork, phase).ok()?;
+    (!names.is_empty()).then(|| names.lines().collect::<Vec<_>>().join(", "))
+}
+
+/// Rebase a seat's branch, which holds commits of its own, onto a phase
+/// branch that has changed the rules files `rules` since: the one
+/// rebase a seat cannot do for itself. Only when nothing can be lost
+/// and nothing is in the way: the worktree has no uncommitted or
+/// untracked files and the seat's agent is not running in it. Commits
+/// that conflict with the phase branch outside the rules files are
+/// handed back to the seat (`hand_back_conflict`), which resolves them
+/// itself. The line says what was done, or why the seat was left alone.
+fn rebase_over_rules(
+    p: &mut Project,
+    dir: &Path,
+    s: &ris::status::Seat,
+    phase: &str,
+    behind: u32,
+    rules: &str,
+) -> String {
+    let seat = &s.seat;
+    let left = |why: String| {
+        format!(
+            "{seat}: {behind} behind {phase}, which changed {rules}, a rules file a seat cannot \
+             rebase over; left alone: {why}"
+        )
+    };
+    if s.uncommitted.unwrap_or(1) > 0 {
+        return left(format!(
+            "its worktree has uncommitted changes\n  next: commit or clear them, then `ris up {seat}`"
+        ));
+    }
+    if s.running {
+        return left(format!(
+            "its agent is running\n  next: `ris up {seat}` once it has stopped"
+        ));
+    }
+    if let RebaseOutlook::Conflict(files) = rebase_outlook(dir, phase) {
+        // A conflict in a rules file is one the seat cannot resolve
+        // either: its sandbox refuses the file. That one is the person's.
+        if files
+            .iter()
+            .any(|f| ris::runner::RULES_FILES.contains(&f.as_str()))
+        {
+            return left(format!(
+                "its commits conflict with {phase} in a rules file (in {})\n  \
+                 next: `git rebase {phase}` in its worktree and resolve, then `ris up {seat}`",
+                files.join(", ")
+            ));
+        }
+        return hand_back_conflict(p, dir, s, phase, &files, &left);
+    }
+    if let Some(why) = git_identity_missing(dir, &format!("the rebase onto {phase}")) {
+        return left(format!("{why}, then `ris up {seat}`"));
+    }
+    match git(dir, &["rebase", "--quiet", phase]) {
+        Ok(_) => format!(
+            "{seat}: rebased onto {phase} over its change to {rules}; its own commits are kept"
+        ),
+        Err(e) => {
+            let _ = git(dir, &["rebase", "--abort"]);
+            left(format!(
+                "the rebase failed ({})\n  next: `git rebase {phase}` in its worktree, then `ris up {seat}`",
+                e.lines().next().unwrap_or("no reason given")
+            ))
+        }
+    }
+}
+
+/// The part of a conflicting rebase over a rules-file change that only
+/// the person's `ris up` can do. The seat's commits are kept on a branch
+/// named for the seat and its head, its worktree is reset to the phase
+/// branch (which writes the rules files its sandbox refuses), and the
+/// seat is sent a handoff naming the cherry-pick that brings its commits
+/// back, so it resolves the conflict in its own worktree, where no rules
+/// file is touched. The worktree is clean and its agent stopped, so the
+/// kept branch holds everything the reset moves past.
+fn hand_back_conflict(
+    p: &mut Project,
+    dir: &Path,
+    s: &ris::status::Seat,
+    phase: &str,
+    files: &[String],
+    left: &dyn Fn(String) -> String,
+) -> String {
+    let seat = &s.seat;
+    let in_files = files.join(", ");
+    let fallback = |why: String| {
+        left(format!(
+            "its commits conflict with {phase} (in {in_files}), and {why}\n  \
+             next: `git rebase {phase}` in its worktree and resolve, then `ris up {seat}`"
+        ))
+    };
+    let (Ok(head), Ok(fork)) = (
+        git(dir, &["rev-parse", "HEAD"]),
+        git(dir, &["merge-base", "HEAD", phase]),
+    ) else {
+        return fallback("its commits could not be read".to_owned());
+    };
+    let short = |c: &str| c.chars().take(12).collect::<String>();
+    let kept = format!("{seat}-kept-{}", short(&head));
+    // The name carries the head, so a branch already there under it from
+    // an earlier run holds these same commits.
+    let made = git(dir, &["branch", &kept, &head]).is_ok()
+        || git(dir, &["rev-parse", &format!("refs/heads/{kept}")]).ok() == Some(head.clone());
+    if !made {
+        return fallback(format!("the branch {kept} could not be made to keep them"));
+    }
+    if let Err(e) = git(dir, &["reset", "--quiet", "--hard", phase]) {
+        return fallback(format!(
+            "the reset to {phase} failed ({}); its commits are on {kept}",
+            e.lines().next().unwrap_or("no reason given")
+        ));
+    }
+    // The item the commits are for: the seat's claim, or else the Item
+    // trailer of its head commit.
+    let item = s
+        .claim
+        .clone()
+        .or_else(|| {
+            git(
+                dir,
+                &[
+                    "log",
+                    "-1",
+                    "--format=%(trailers:key=Item,valueonly)",
+                    &head,
+                ],
+            )
+            .ok()
+        })
+        .and_then(|i| i.trim().parse::<ItemId>().ok());
+    let merge = match item {
+        Some(i) => format!("`ris merge {i}`"),
+        None => "`ris merge` the item".to_owned(),
+    };
+    let range = format!("{}..{kept}", short(&fork));
+    let body = format!(
+        "ris up moved your worktree to {phase}: your commits conflict with it (in {in_files}), \
+         and it changed a rules file your sandbox cannot write, so you could not rebase. Your \
+         commits are kept on the branch {kept}. Next, in your worktree: `git cherry-pick {range}`, \
+         resolve the conflict in {in_files}, `git cherry-pick --continue`, keep one commit, \
+         then {merge}."
+    );
+    let line = format!(
+        "{seat}: moved to {phase}; its commits conflict with it (in {in_files}) and are kept on \
+         {kept}; the seat cherry-picks them ({range}) and resolves the conflict itself"
+    );
+    let sent = p
+        .load()
+        .map(|l| item.filter(|i| l.state.items.contains_key(i)))
+        .and_then(|about| {
+            let body = p.text("body", &body)?;
+            p.run(&Command::MessageSend {
+                from: Actor::Person,
+                to: AgentName(seat.clone()),
+                kind: MessageKind::Handoff,
+                about,
+                body,
+            })
+        });
+    match sent {
+        Ok(_) => format!("{line}; told in its inbox"),
+        Err(e) => format!(
+            "{line}; the message to it failed ({})\n  next: tell {seat}: {body}",
+            e.to_string().lines().next().unwrap_or("no reason given")
+        ),
+    }
+}
+
+/// `ris down`: pause each seat, so it finishes what it holds and its
+/// agent stops at its next claim. Nothing is killed and nothing lost.
+pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Output, CliError> {
+    if *actor != Actor::Person {
+        return Err(CliError::Refused(
+            ris_core::Refusal::SeatControlIsForThePerson,
+        ));
+    }
+    let seats: Vec<AgentName> = seats_named(&p.config.agents, named)?
+        .into_iter()
+        .map(AgentName)
+        .collect();
+    let (seats, attended): (Vec<AgentName>, Vec<AgentName>) =
+        seats.into_iter().partition(|s| p.config.agents[&s.0].start);
+    let attended: Vec<String> = attended.into_iter().map(|s| s.0).collect();
+    let note = if attended.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nattended (start = false), left alone: {}",
+            attended.join(", ")
+        )
+    };
+    let l = p.load()?;
+    let to_pause: Vec<AgentName> = seats
+        .into_iter()
+        .filter(|s| !l.state.paused.contains(s))
+        .collect();
+    if to_pause.is_empty() {
+        return Ok(Output::of(
+            format!("nothing to do: every seat named is already down{note}"),
+            &schema::Down {
+                changed: Vec::new(),
+                attended,
+            },
+        ));
+    }
+    let (l, _) = p.run(&Command::Pause {
+        seats: to_pause.clone(),
+        actor: actor.clone(),
+    })?;
+    let changed: Vec<String> = to_pause
+        .iter()
+        .map(|s| {
+            let holds = l.state.items.values().find(|i| {
+                matches!(&i.state, ris_core::primitives::ItemState::Claimed { agent } if agent == s)
+            });
+            match (holds, l.state.running.contains_key(s)) {
+                (Some(i), _) => format!("{s}: paused; finishes {} first", i.id),
+                (None, true) => format!("{s}: paused; its agent stops at its next claim"),
+                (None, false) => format!("{s}: paused"),
+            }
+        })
+        .collect();
+    Ok(Output::of(
+        format!("{}{note}", changed.join("\n")),
+        &schema::Down { changed, attended },
+    ))
+}
+
+#[cfg(test)]
+#[path = "tests/up.rs"]
+mod tests;

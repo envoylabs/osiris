@@ -827,21 +827,20 @@ impl Graph {
             .flatten()
             .map(callee)
             .collect();
-        let mut steps: BTreeSet<Step> = BTreeSet::new();
-        steps.extend(
-            self.calls
-                .get(&at)
-                .into_iter()
-                .flatten()
-                .filter_map(|i| step("triggers", i)),
-        );
-        steps.extend(
-            self.callers
-                .get(&at)
-                .into_iter()
-                .flatten()
-                .filter_map(|i| step("feeds", i)),
-        );
+        let steps: BTreeSet<Step> = self
+            .calls
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .filter_map(|i| step("triggers", i))
+            .chain(
+                self.callers
+                    .get(&at)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|i| step("feeds", i)),
+            )
+            .collect();
         (
             calls.into_iter().collect(),
             steps.into_iter().collect(),
@@ -1097,8 +1096,11 @@ pub fn document(
         scans.extend(language.scan(tree));
     }
     // The tip's files, then what the phase deleted.
-    let mut names: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-    names.extend(diff.keys().map(String::as_str));
+    let names: BTreeSet<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .chain(diff.keys().map(String::as_str))
+        .collect();
     let mut tests = crate::schema::MapTests::default();
     for path in names.iter().filter(|p| on_map(p) && is_test(p)) {
         tests.files += 1;
@@ -1793,13 +1795,19 @@ impl Opener {
     }
 }
 
-/// `ris map`: the document, and in text its totals and the changed
-/// files, each with its risk level, the highest risk first and within a
-/// level the heaviest. `show` says what becomes of the page. A window
-/// or a browser that does not open is said, with the file to open by
-/// hand, and is not an error: the page is written either way.
-pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
-    let doc = serde_json::to_value(&map).expect("the map serialises");
+/// A map's text, worked out from its document `doc` alone, with nothing
+/// written or opened: its totals, what was left out as `tests`, and
+/// the changed files, each with its risk level, the highest risk first
+/// and within a level the heaviest. `listing` is `--list`, which puts
+/// each file's reasons and marked lines under it, and holds whether
+/// `--steps` names each function one step from an effect. Returns the
+/// text, and whether any file's such functions were folded under a
+/// count.
+fn listed(
+    doc: &serde_json::Value,
+    tests: &crate::schema::MapTests,
+    listing: Option<bool>,
+) -> (String, bool) {
     let t = &doc["totals"];
     let mut text = format!(
         "{}: {} of {} source file(s) changed (+{} -{}), {} touch the outside or are contracts\n",
@@ -1813,7 +1821,7 @@ pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
         t["removed"],
         t["outside"],
     );
-    text.push_str(&format!("{}\n", tests_line(&map.totals.tests)));
+    text.push_str(&format!("{}\n", tests_line(tests)));
     if doc["base"].is_null() {
         text.push_str(
             "where the work left the main line is not known, so no file carries a diff\n",
@@ -1831,38 +1839,9 @@ pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
         .into_iter()
         .flatten()
         .filter_map(|p| by_path.get(p.as_str()?).copied());
-    let listing = match show {
-        Show::List { steps } => Some(steps),
-        _ => None,
-    };
     let mut folded = false;
     for n in changed {
-        let mut marks: Vec<&str> = n["external"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.as_str())
-            .collect();
-        if n["contract"] == true {
-            marks.push("contract");
-        }
-        text.push_str(&format!(
-            "  {:<6} {:>6} {:<6} {}{}{}\n",
-            n["risk"]["level"].as_str().unwrap_or(""),
-            format!("+{}", n["added"]),
-            format!("-{}", n["removed"]),
-            n["path"].as_str().unwrap_or(""),
-            if n["status"] == "modified" {
-                String::new()
-            } else {
-                format!(" ({})", n["status"].as_str().unwrap_or(""))
-            },
-            if marks.is_empty() {
-                String::new()
-            } else {
-                format!("  [{}]", marks.join(", "))
-            },
-        ));
+        text.push_str(&file_line(n));
         let judged = &n["risk"]["judged"];
         let computed = &n["risk"]["computed"];
         if let Some(steps) = listing {
@@ -1881,6 +1860,52 @@ pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
             ));
         }
     }
+    (text, folded)
+}
+
+/// A changed file's own line in the text: its level, its lines added
+/// and removed, its path, its status when that is not `modified`, and
+/// what it touches outside or that it is a contract.
+fn file_line(n: &serde_json::Value) -> String {
+    let mut marks: Vec<&str> = n["external"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.as_str())
+        .collect();
+    if n["contract"] == true {
+        marks.push("contract");
+    }
+    format!(
+        "  {:<6} {:>6} {:<6} {}{}{}\n",
+        n["risk"]["level"].as_str().unwrap_or(""),
+        format!("+{}", n["added"]),
+        format!("-{}", n["removed"]),
+        n["path"].as_str().unwrap_or(""),
+        if n["status"] == "modified" {
+            String::new()
+        } else {
+            format!(" ({})", n["status"].as_str().unwrap_or(""))
+        },
+        if marks.is_empty() {
+            String::new()
+        } else {
+            format!("  [{}]", marks.join(", "))
+        },
+    )
+}
+
+/// `ris map`: the document, and in text its totals and the changed
+/// files ([`listed`]). `show` says what becomes of the page. A window
+/// or a browser that does not open is said, with the file to open by
+/// hand, and is not an error: the page is written either way.
+pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
+    let doc = serde_json::to_value(&map).expect("the map serialises");
+    let listing = match show {
+        Show::List { steps } => Some(steps),
+        _ => None,
+    };
+    let (mut text, folded) = listed(&doc, &map.totals.tests, listing);
     match show {
         Show::List { .. } => {
             if folded {

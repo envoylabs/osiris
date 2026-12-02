@@ -280,27 +280,14 @@ fn walk<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>) -> bool) {
 
 /// The nearest enclosing node of one of `kinds`, if any.
 fn enclosing<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
-    let mut at = node.parent();
-    while let Some(n) = at {
-        if kinds.contains(&n.kind()) {
-            return Some(n);
-        }
-        at = n.parent();
-    }
-    None
+    std::iter::successors(node.parent(), |n| n.parent()).find(|n| kinds.contains(&n.kind()))
 }
 
 /// The outermost enclosing node of one of `kinds`, if any.
 fn outermost<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
-    let mut found = None;
-    let mut at = node.parent();
-    while let Some(n) = at {
-        if kinds.contains(&n.kind()) {
-            found = Some(n);
-        }
-        at = n.parent();
-    }
-    found
+    std::iter::successors(node.parent(), |n| n.parent())
+        .filter(|n| kinds.contains(&n.kind()))
+        .last()
 }
 
 /// Where Rust binds a name: each kind of node that does, and the field
@@ -498,6 +485,15 @@ fn rust(root: Node, src: &[u8], out: &mut Parsed) {
     });
 }
 
+/// The module a `use` line says `name` comes from, when one brought it
+/// in.
+fn rust_module(name: &str, aliases: &BTreeMap<String, String>) -> Option<String> {
+    aliases
+        .get(name)
+        .and_then(|full| full.rsplit_once("::"))
+        .map(|(m, _)| m.to_owned())
+}
+
 /// What a Rust call's callee says it calls.
 fn rust_call(callee: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> Option<Call> {
     let line = first_line(callee);
@@ -505,10 +501,7 @@ fn rust_call(callee: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> Op
         // `load(..)`, perhaps brought in by a `use` line.
         "identifier" => {
             let name = text(callee, src);
-            let module = aliases
-                .get(name)
-                .and_then(|full| full.rsplit_once("::"))
-                .map(|(m, _)| m.to_owned());
+            let module = rust_module(name, aliases);
             Some(Call {
                 line,
                 name: name.to_owned(),
@@ -521,10 +514,7 @@ fn rust_call(callee: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> Op
             let ty = rust_receiver(callee.child_by_field_name("value")?, src)?;
             let method = text(callee.child_by_field_name("field")?, src);
             // The type's module, when a `use` line brought the type in.
-            let module = aliases
-                .get(&ty)
-                .and_then(|full| full.rsplit_once("::"))
-                .map(|(m, _)| m.to_owned());
+            let module = rust_module(&ty, aliases);
             Some(Call {
                 line,
                 name: format!("{ty}::{method}"),
@@ -825,6 +815,17 @@ fn typescript_parameter(name: Node, src: &[u8]) -> Option<String> {
     None
 }
 
+/// The name of the class `n` is written in, when it is in one that has
+/// a name.
+fn typescript_class<'a>(n: Node, src: &'a [u8]) -> Option<&'a str> {
+    enclosing(
+        n,
+        &["class_declaration", "abstract_class_declaration", "class"],
+    )
+    .and_then(|c| c.child_by_field_name("name"))
+    .map(|c| text(c, src))
+}
+
 fn typescript(root: Node, src: &[u8], out: &mut Parsed) {
     // Each imported name: the module, and the member it names (none for
     // a default or namespace import, or a `require`).
@@ -934,12 +935,7 @@ fn typescript(root: Node, src: &[u8], out: &mut Parsed) {
             }
             "method_definition" => {
                 if let Some(name) = n.child_by_field_name("name") {
-                    let class = enclosing(
-                        n,
-                        &["class_declaration", "abstract_class_declaration", "class"],
-                    )
-                    .and_then(|c| c.child_by_field_name("name"))
-                    .map(|c| text(c, src));
+                    let class = typescript_class(n, src);
                     let name = text(name, src);
                     out.functions.push(Function {
                         name: class.map_or(name.to_owned(), |c| format!("{c}.{name}")),
@@ -983,12 +979,10 @@ fn typescript(root: Node, src: &[u8], out: &mut Parsed) {
                         let method = c.child_by_field_name("property").map(|p| text(p, src));
                         let object = c.child_by_field_name("object");
                         match (method, object) {
-                            (Some(method), Some(o)) if o.kind() == "this" => enclosing(
-                                o,
-                                &["class_declaration", "abstract_class_declaration", "class"],
-                            )
-                            .and_then(|class| class.child_by_field_name("name"))
-                            .map(|class| (format!("{}.{method}", text(class, src)), None)),
+                            (Some(method), Some(o)) if o.kind() == "this" => {
+                                typescript_class(o, src)
+                                    .map(|class| (format!("{class}.{method}"), None))
+                            }
                             (Some(method), Some(o)) if o.kind() == "identifier" => {
                                 match imports.get(text(o, src)) {
                                     Some((module, _)) => {
@@ -1266,16 +1260,16 @@ fn clojure_requires(
             if head == ":use" {
                 continue;
             }
-            let mut i = 1;
-            while i + 1 < items.len() {
-                match text(items[i], src) {
+            // After the library, an option and its value at a time.
+            for [option, value] in items[1..].as_chunks::<2>().0 {
+                match text(*option, src) {
                     ":as" | ":as-alias" => {
-                        if let Some(alias) = symbol(items[i + 1], src) {
+                        if let Some(alias) = symbol(*value, src) {
                             aliases.insert(alias, lib.clone());
                         }
                     }
-                    ":refer" if items[i + 1].kind() == "vec_lit" => {
-                        for name in values(items[i + 1]) {
+                    ":refer" if value.kind() == "vec_lit" => {
+                        for name in values(*value) {
                             if let Some(name) = symbol(name, src) {
                                 aliases.insert(name.clone(), format!("{lib}/{name}"));
                             }
@@ -1283,7 +1277,6 @@ fn clojure_requires(
                     }
                     _ => {}
                 }
-                i += 2;
             }
         }
     }
@@ -1333,12 +1326,13 @@ fn clojure(root: Node, src: &[u8], out: &mut Parsed) {
                 None => (head.clone(), None),
             },
         };
+        let line = forms.first().map_or(first_line(n), |h| first_line(*h));
         if !matches!(
             head.as_str(),
             "defn" | "defn-" | "defmacro" | "defmethod" | "def" | "fn" | "let" | "if" | "do"
         ) {
             out.calls.push(Call {
-                line: forms.first().map_or(first_line(n), |h| first_line(*h)),
+                line,
                 name: called,
                 module,
             });
@@ -1352,10 +1346,7 @@ fn clojure(root: Node, src: &[u8], out: &mut Parsed) {
                 .cloned()
                 .unwrap_or_else(|| format!("clojure.core/{head}")),
         };
-        out.references.push(Reference {
-            line: forms.first().map_or(first_line(n), |h| first_line(*h)),
-            name,
-        });
+        out.references.push(Reference { line, name });
         true
     });
 }
