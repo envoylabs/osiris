@@ -65,6 +65,25 @@ function __opening() {
   return __marks().filter(function (div) { return div.classList.contains("go"); });
 }
 
+// The rows of code under the element `id`, as JSON: each with its
+// class, its code's text whole, and its coloured spans as
+// `[text, kind]`.
+function __code(id) {
+  var rows = document.getElementById(id).all().filter(function (e) {
+    return e.className.indexOf("row ") === 0;
+  });
+  return JSON.stringify(rows.map(function (r) {
+    var code = r.childNodes.filter(function (e) { return e.className === "code"; })[0];
+    return {
+      row: r.className.slice(4),
+      text: code.textContent,
+      spans: code.childNodes.filter(function (e) {
+        return e.className.indexOf("tok ") === 0;
+      }).map(function (e) { return [e.textContent, e.className.slice(4)]; })
+    };
+  }));
+}
+
 function __click(id) { __fire(document.getElementById(id), "click"); }
 function __clickMark(i) { __fire(__opening()[i], "click"); }
 function __clickUnfold(i) { __fire(__unfolds()[i], "click"); }

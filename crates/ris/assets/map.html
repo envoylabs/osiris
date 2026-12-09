@@ -19,6 +19,14 @@
     --risk: #ffb300;
     --pane: min(52vw, 860px);
     --pane-ground: #080a14;
+    /* Code by its syntax: light enough to read on the pane's ground and
+       on the tints behind added and removed lines. */
+    --code-keyword: #c9a2ff;
+    --code-string: #ffe08a;
+    --code-comment: #8b95bd;
+    --code-number: #ffa26b;
+    --code-type: #6fe7f0;
+    --code-function: #8fb4ff;
   }
   html, body { height: 100%; margin: 0; }
   body {
@@ -179,6 +187,14 @@
   .diff .hunk .gutter { background: #0a1626; }
   .diff .hunk .code { color: var(--modified); padding: 2px 16px 2px 0; }
   .diff .note .code { color: var(--faint); font-style: italic; }
+  /* A token takes its kind's colour on any row; the rest of the line
+     keeps the row's own. */
+  .diff .code .keyword { color: var(--code-keyword); }
+  .diff .code .string { color: var(--code-string); }
+  .diff .code .comment { color: var(--code-comment); font-style: italic; }
+  .diff .code .number { color: var(--code-number); }
+  .diff .code .type { color: var(--code-type); }
+  .diff .code .function { color: var(--code-function); }
   #pane-body p { margin: 0; padding: 14px; color: var(--faint); }
 
   /* Two views of one document: the list and the graph. */
@@ -600,7 +616,28 @@
     s.textContent = text;
     return s;
   };
-  var row = function (cls, was, now, sign, text) {
+  // A line's code. `spans` are the document's colours for the line:
+  // each `[start, end, kind]` over its text, in order. A span is drawn
+  // in its kind's colour and what lies between in the row's own; with
+  // none, or with spans that do not fit the text, the line is drawn
+  // whole in the row's colour.
+  var code = function (text, spans) {
+    var c = span("code", text);
+    var fits = spans !== undefined && spans.length > 0 && spans.every(function (s, i) {
+      return s[0] < s[1] && s[1] <= text.length && s[0] >= (i === 0 ? 0 : spans[i - 1][1]);
+    });
+    if (!fits) { return c; }
+    c.textContent = "";
+    var at = 0;
+    spans.forEach(function (s) {
+      if (s[0] > at) { c.appendChild(span("", text.slice(at, s[0]))); }
+      c.appendChild(span("tok " + s[2], text.slice(s[0], s[1])));
+      at = s[1];
+    });
+    if (at < text.length) { c.appendChild(span("", text.slice(at))); }
+    return c;
+  };
+  var row = function (cls, was, now, sign, text, spans) {
     var r = document.createElement("div");
     r.className = "row " + cls;
     var gutter = span("gutter", "");
@@ -608,8 +645,14 @@
     gutter.appendChild(span("num", now));
     r.appendChild(gutter);
     r.appendChild(span("sign", sign));
-    r.appendChild(span("code", text));
+    r.appendChild(code(text, spans));
     return r;
+  };
+  // The document's colours for a file: its lines' spans by line number,
+  // in the file as it was (`old`) and as it is (`new`).
+  var coloursOf = function (path) {
+    var c = (doc.colours || {})[path] || {};
+    return { old: c.old || {}, now: c["new"] || {} };
   };
   var say = function (text) {
     var p = document.createElement("p");
@@ -618,9 +661,11 @@
   };
   // A unified diff as rows: the file header is left out (the pane's
   // head names the file), each hunk header starts the old and new line
-  // numbers, and each line after it is added, removed or context.
+  // numbers, and each line after it is added, removed or context. A
+  // removed line takes its colours from the file as it was, by its old
+  // number; any other from the file as it is, by its new one.
   var HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
-  var rows = function (text) {
+  var rows = function (text, colours) {
     var out = document.createElement("div");
     out.className = "diff";
     var all = text.split("\n");
@@ -639,14 +684,14 @@
       }
       var mark = l.charAt(0), rest = l.slice(1);
       if (mark === "+") {
-        out.appendChild(row("add", "", now, "+", rest)); now += 1;
+        out.appendChild(row("add", "", now, "+", rest, colours.now[now])); now += 1;
       } else if (mark === "-") {
-        out.appendChild(row("del", was, "", "-", rest)); was += 1;
+        out.appendChild(row("del", was, "", "-", rest, colours.old[was])); was += 1;
       } else if (mark === "\\") {
         // Git's remark that the file does not end in a newline.
         out.appendChild(row("note", "", "", "", rest.trim()));
       } else {
-        out.appendChild(row("ctx", was, now, "", rest)); was += 1; now += 1;
+        out.appendChild(row("ctx", was, now, "", rest, colours.now[now])); was += 1; now += 1;
       }
     });
     return out;
@@ -676,7 +721,7 @@
     } else if (text === undefined) {
       say("The document holds no diff for this file.");
     } else {
-      var diff = rows(text);
+      var diff = rows(text, coloursOf(n.path));
       if (diff.childNodes.length === 0) {
         say("No line changed: the file is empty, or only its mode changed.");
       } else {
@@ -921,9 +966,10 @@
       f.sites.forEach(function (s) { sites.set(s.line, (sites.get(s.line) || []).concat([s.kind])); });
       var body = document.createElement("div");
       body.className = "diff box-body";
+      var colours = coloursOf(f.path).now;
       f.lines.forEach(function (text, i) {
         var at = f.start + i;
-        var r = row(changed.has(at) ? "add" : "ctx", "", at, changed.has(at) ? "+" : "", text);
+        var r = row(changed.has(at) ? "add" : "ctx", "", at, changed.has(at) ? "+" : "", text, colours[at]);
         if (sites.has(at)) { r.appendChild(span("site", sites.get(at).join(", "))); }
         body.appendChild(r);
       });

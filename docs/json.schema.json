@@ -1991,6 +1991,74 @@
       ],
       "type": "object"
     },
+    "LineColours": {
+      "description": "The coloured spans of the lines of one file the page draws, by line\nnumber from 1: `old` in the file at the range's base, which the\nremoved lines of its diff are from, and `new` in the file at the\ntip, which the added and unchanged lines and the functions of the\ncalls view are from. A line with nothing coloured is left out.",
+      "properties": {
+        "new": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^\\d+$": {
+              "items": {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "$ref": "#/$defs/TokenKind"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "old": {
+          "additionalProperties": false,
+          "patternProperties": {
+            "^\\d+$": {
+              "items": {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "$ref": "#/$defs/TokenKind"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "old",
+        "new"
+      ],
+      "type": "object"
+    },
     "LogHead": {
       "properties": {
         "head": {
@@ -2061,6 +2129,13 @@
           "$ref": "#/$defs/CallGraph",
           "description": "The calls around the phase's changed functions, for the page's\nview of one function; empty when no file is read inside."
         },
+        "colours": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LineColours"
+          },
+          "description": "The colours of the code the page draws, by path: the coloured\nspans of each line of a file's diff and of each function\n`call_graph` gives in full. A file whose language is not known,\nor with nothing coloured, is left out; empty when `base` is null.",
+          "type": "object"
+        },
         "diffs": {
           "additionalProperties": {
             "type": "string"
@@ -2117,7 +2192,8 @@
         "ranked",
         "edges",
         "diffs",
-        "call_graph"
+        "call_graph",
+        "colours"
       ],
       "type": "object"
     },
@@ -5241,6 +5317,18 @@
     },
     "Text": {
       "description": "Free text that has passed the confidentiality scan.",
+      "type": "string"
+    },
+    "TokenKind": {
+      "description": "What a span of code is, as the page colours it.",
+      "enum": [
+        "keyword",
+        "string",
+        "comment",
+        "number",
+        "type",
+        "function"
+      ],
       "type": "string"
     },
     "Up": {

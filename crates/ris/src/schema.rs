@@ -847,6 +847,11 @@ pub struct Map {
     /// The calls around the phase's changed functions, for the page's
     /// view of one function; empty when no file is read inside.
     pub call_graph: crate::map::CallGraph,
+    /// The colours of the code the page draws, by path: the coloured
+    /// spans of each line of a file's diff and of each function
+    /// `call_graph` gives in full. A file whose language is not known,
+    /// or with nothing coloured, is left out; empty when `base` is null.
+    pub colours: std::collections::BTreeMap<String, crate::colour::LineColours>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

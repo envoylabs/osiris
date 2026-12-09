@@ -1193,6 +1193,7 @@ pub fn document(
         edges: edges.into_iter().collect(),
         diffs: BTreeMap::new(),
         call_graph: CallGraph::default(),
+        colours: BTreeMap::new(),
     }
 }
 
@@ -1511,7 +1512,40 @@ fn build_in(
         }
     }
     annotate(&mut map, &tree, config);
+    map.colours = colours(dir, range, &map)?;
     Ok(map)
+}
+
+/// The colours of the code the page draws of `map`
+/// ([`crate::colour`]). A token is known only from the whole file, so
+/// each file with a diff, or with a function the calls view shows in
+/// full, is read whole from git at each end of the range: the removed
+/// lines are the base's, every other line the tip's. Only files whose
+/// names a syntax definition is found for are read.
+fn colours(
+    dir: &Path,
+    range: &Range,
+    map: &crate::schema::Map,
+) -> Result<BTreeMap<String, crate::colour::LineColours>, CliError> {
+    let Some(base) = &range.base else {
+        return Ok(BTreeMap::new());
+    };
+    let shown = map
+        .call_graph
+        .functions
+        .iter()
+        .filter(|f| f.lines.is_some());
+    let paths: BTreeSet<&str> = map
+        .diffs
+        .keys()
+        .map(String::as_str)
+        .chain(shown.map(|f| f.path.as_str()))
+        .filter(|path| crate::colour::known(path))
+        .collect();
+    let paths: Vec<&str> = paths.into_iter().collect();
+    let old = read_blobs(dir, base, &paths)?;
+    let new = read_blobs(dir, &range.tip, &paths)?;
+    Ok(crate::colour::of_map(map, &old, &new))
 }
 
 /// The graph document for `range` without its diffs: the nodes, the

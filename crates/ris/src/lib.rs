@@ -3,6 +3,7 @@
 
 pub mod adapter;
 pub mod checks;
+pub mod colour;
 pub mod config;
 pub mod connect;
 pub mod decide;

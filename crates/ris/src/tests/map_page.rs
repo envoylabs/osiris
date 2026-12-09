@@ -419,6 +419,142 @@ fn the_calls_button_opens_on_the_first_changed_function() {
     );
 }
 
+/// The rows of code under the element `id`, as the stand-in reads them.
+fn code_rows(page: &mut Page, id: &str) -> Vec<serde_json::Value> {
+    let text = page
+        .eval(&format!("__code('{id}')"))
+        .expect("the page reads back");
+    serde_json::from_str(&text).unwrap()
+}
+
+/// Where the list's row for `path` is.
+fn row_of(page: &mut Page, path: &str) -> usize {
+    row_paths(&page.state())
+        .iter()
+        .position(|p| p == path)
+        .unwrap_or_else(|| panic!("no row for {path}"))
+}
+
+/// The page with a file's diff and a function's box coloured: the
+/// document's colours are worked out from the file as it was and as it
+/// is, as `build` works them out from git.
+fn the_coloured_page() -> String {
+    let mut map = map_with_changes(true);
+    let was = "fn a() {\n    let n = 1;\n}\n";
+    let is = "fn a() {\n    let n = \"two\";\n}\n";
+    map.diffs.insert(
+        "src/a.rs".to_owned(),
+        "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n\
+         @@ -1,3 +1,3 @@\n fn a() {\n-    let n = 1;\n+    let n = \"two\";\n }\n"
+            .to_owned(),
+    );
+    let old = tree(&[("src/a.rs", was)]);
+    let new = tree(&[
+        ("src/a.rs", is),
+        (
+            "src/net.rs",
+            "pub fn send() {\n    std::net::TcpStream::connect(\"x\").unwrap();\n}\n",
+        ),
+    ]);
+    map.colours = crate::colour::of_map(&map, &old, &new);
+    page(&serde_json::to_value(map).unwrap())
+}
+
+/// A diff's code is coloured by its syntax: a removed line as the file
+/// was, the others as it is, each row's text whole and unchanged, and
+/// the hunk's own line left as it is.
+#[test]
+fn the_diff_pane_colours_each_line_from_its_own_side() {
+    let html = the_coloured_page();
+    let (_, _, script) = parts(&html);
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let a = row_of(&mut page, "src/a.rs");
+    page.act(&format!("__clickRow({a})"));
+    let rows = code_rows(&mut page, "pane-body");
+    let shown: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| (r["row"].as_str().unwrap(), r["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("hunk", "@@ -1,3 +1,3 @@"),
+            ("ctx", "fn a() {"),
+            ("del", "    let n = 1;"),
+            ("add", "    let n = \"two\";"),
+            ("ctx", "}"),
+        ]
+    );
+    let spans = |i: usize| rows[i]["spans"].clone();
+    assert_eq!(spans(0), serde_json::json!([]));
+    assert_eq!(
+        spans(1),
+        serde_json::json!([["fn", "keyword"], ["a", "function"]])
+    );
+    assert_eq!(
+        spans(2),
+        serde_json::json!([["let", "keyword"], ["1", "number"]])
+    );
+    assert_eq!(
+        spans(3),
+        serde_json::json!([["let", "keyword"], ["\"two\"", "string"]])
+    );
+    assert_eq!(spans(4), serde_json::json!([]));
+}
+
+/// A function's box in the calls view is coloured as the diff is, from
+/// the file as it is.
+#[test]
+fn the_calls_view_colours_a_function_s_lines() {
+    let html = the_coloured_page();
+    let (_, _, script) = parts(&html);
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    page.act("__click('view-calls')");
+    let rows = code_rows(&mut page, "calls-columns");
+    assert_eq!(rows[0]["text"], "pub fn send() {");
+    assert_eq!(
+        rows[0]["spans"],
+        serde_json::json!([["pub", "keyword"], ["fn", "keyword"], ["send", "function"]])
+    );
+    assert_eq!(
+        rows[1]["text"],
+        "    std::net::TcpStream::connect(\"x\").unwrap();"
+    );
+    let strings: Vec<&serde_json::Value> = rows[1]["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s[1] == "string")
+        .collect();
+    assert_eq!(strings, [&serde_json::json!(["\"x\"", "string"])]);
+}
+
+/// A document with no colours for a file, as for a language the
+/// highlighter does not know, and colours that do not fit the line they
+/// are for, draw the code whole in the row's own colour.
+#[test]
+fn code_with_no_colours_or_colours_that_do_not_fit_is_drawn_as_it_is() {
+    let mut doc = document_with_changes();
+    // Spans past the line's end, and spans out of order.
+    doc["colours"] = serde_json::json!({
+        "src/a.rs": {
+            "old": { "2": [[0, 99, "keyword"]] },
+            "new": { "2": [[2, 3, "keyword"], [0, 1, "string"]] },
+        }
+    });
+    let html = page(&doc);
+    let (_, _, script) = parts(&html);
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let a = row_of(&mut page, "src/a.rs");
+    page.act(&format!("__clickRow({a})"));
+    let rows = code_rows(&mut page, "pane-body");
+    let texts: Vec<&str> = rows.iter().map(|r| r["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["@@ -1,2 +1,3 @@", "keep", "old", "new", "more"]);
+    for r in &rows {
+        assert_eq!(r["spans"], serde_json::json!([]), "{r}");
+    }
+}
+
 #[test]
 fn the_page_draws_this_repository_s_last_closed_phase() {
     // Real data: the latest phase closed on this repository's history

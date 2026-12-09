@@ -366,6 +366,12 @@ or reshaped.
   ],
   "diffs": {
     "src/store.rs": "diff --git a/src/store.rs b/src/store.rs\nindex ...\n--- a/src/store.rs\n+++ b/src/store.rs\n@@ -1,4 +1,5 @@\n use std::fs;\n+use std::io;\n ..."
+  },
+  "colours": {
+    "src/store.rs": {
+      "old": {},
+      "new": {"1": [[0, 3, "keyword"]], "2": [[0, 3, "keyword"]]}
+    }
   }
 }
 ```
@@ -531,5 +537,20 @@ or reshaped.
   line saying the files differ, and no hunk. Bytes that are not UTF-8
   are replaced. The page draws a clicked node's entry in a pane beside
   the graph, so another renderer can draw the same pane.
+- `colours` holds the colours of the code a page draws, by `path`. An
+  entry has `old` and `new`, each an object from a line's number (from
+  1, as a string) to that line's coloured spans: `old` numbers the file
+  at `base` and holds the lines the file's diff removes, and `new`
+  numbers the file at `tip` and holds the lines its diff adds or keeps
+  as context and the lines of each function `call_graph` gives in
+  full. A span is `[start, end, kind]`: it starts at `start`, ends
+  before `end`, counted in UTF-16 code units from the start of the
+  line, and `kind` is `keyword`, `string`, `comment`, `number`, `type`
+  or `function`. Spans are in order and do not overlap; what lies
+  between them has no colour of its own. A token is read from the whole
+  file on its side, so a comment or string that spans lines is coloured
+  on each. The language is found from the file's name; a file whose
+  language is not known has no entry, a line with nothing coloured has
+  none, and the object is empty when `base` is null.
 
 `crates/ris/tests/map.rs` pins these keys.
