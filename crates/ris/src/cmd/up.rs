@@ -70,7 +70,7 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .filter(|n| !p.config.agents.contains_key(n))
         .collect();
     Ok(Output::of(
-        said(&changed, &retired, &attended),
+        said(&changed, &retired, &attended, cfg!(feature = "window")),
         &schema::Up {
             changed,
             not_in_file: retired,
@@ -105,14 +105,23 @@ fn works_in_a_worktree(role: Role, phase_branches: bool) -> bool {
 }
 
 /// What `ris up` says: each thing it `changed`, or that there was
-/// nothing to do; then the seats the log holds that the file does not
-/// (`retired`), and the `attended` ones, all of which it left alone.
-fn said(changed: &[String], retired: &[String], attended: &[String]) -> String {
+/// nothing to do, and once it has started a seat, how to watch the work
+/// (in a window where this ris has one, `window`); then the seats the
+/// log holds that the file does not (`retired`), and the `attended`
+/// ones, all of which it left alone.
+fn said(changed: &[String], retired: &[String], attended: &[String], window: bool) -> String {
     let mut text = if changed.is_empty() {
         "nothing to do: the harness matches .osiris/config.toml".to_owned()
     } else {
         changed.join("\n")
     };
+    if changed.iter().any(|line| line.contains(": started; ")) {
+        text.push_str(if window {
+            "\n  next: `ris progress` follows the work in a window until you close it"
+        } else {
+            "\n  next: `ris summary` shows where the work stands"
+        });
+    }
     if !retired.is_empty() {
         text.push_str(&format!(
             "\nin the log but not in the file, left alone: {}",

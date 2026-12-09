@@ -3,6 +3,9 @@
 //! carries is the same there, the rest says what happened, and the
 //! whole fits `page.progress` of the committed schema with every object
 //! closed. A stand-in agent program on PATH lets a seat start and stop.
+//! And `ris progress`, which shows it in a window, refuses a seat, and
+//! in a ris built without a window refuses the person; no test opens
+//! one.
 
 mod common;
 
@@ -358,4 +361,48 @@ fn the_document_carries_only_the_latest_events() {
     let p = ris::project::Project::open(&s.repo).unwrap();
     let last = p.load().unwrap().log.len() as u64;
     assert_eq!(events[0]["seq"].as_u64(), Some(last - 1));
+}
+
+/// The first line of what a refused command said.
+fn refusal(out: &Output) -> String {
+    assert!(!out.status.success(), "it was not refused");
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// Every seat, whatever its role, is refused the progress window in
+/// the words `ris window` refuses it with, before anything is opened.
+#[test]
+fn a_seat_is_refused_the_progress_window_as_any_window() {
+    let s = Scratch::new("seat");
+    s.ok(None, &["phase", "open", "watched"]);
+    for seat in ["heron", "rook", "wren"] {
+        let refused = refusal(&s.ris(Some(seat), &["progress"]));
+        assert_eq!(
+            refused, "refused: a window is the person's; a seat never opens one",
+            "{seat}"
+        );
+        assert_eq!(
+            refusal(&s.ris(Some(seat), &["window", "page.html"])),
+            refused
+        );
+    }
+}
+
+/// A ris built without a window cannot follow the work for the person:
+/// it says so, and how to build one. (With the window feature on, the
+/// person's `ris progress` opens a window, which no test does.)
+#[cfg(not(feature = "window"))]
+#[test]
+fn without_a_window_the_person_is_told_how_to_build_one() {
+    let s = Scratch::new("no-window");
+    let out = s.ris(None, &["progress"]);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("built without a window"), "{said}");
+    assert!(said.contains("--features window"), "{said}");
+    assert!(said.contains("`ris summary`"), "{said}");
 }

@@ -302,6 +302,61 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
         .collect()
 }
 
+/// The lock a seat's live run holds, which also names its process.
+pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
+    p.root
+        .join(crate::project::DIR)
+        .join("runs")
+        .join(format!("{seat}.lock"))
+}
+
+/// Whether the process holding a seat's run is alive: whether its run
+/// lock is still held. In doubt (no lock file, as for a run started
+/// before run locks were kept, or a lock that cannot be tried), alive:
+/// a live run must never be cleared.
+pub fn run_alive(p: &Project, seat: &str) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .open(run_lock_file(p, seat))
+    else {
+        return true;
+    };
+    !matches!(file.try_lock(), Ok(()))
+}
+
+/// What a picture of the work reads beside the log, as `ris summary`
+/// and the progress page both take it.
+pub struct Reads {
+    /// The seats whose agent is running now.
+    pub running: Vec<AgentName>,
+    /// Every seat, as the summary shows it.
+    pub seats: Vec<crate::schema::SummarySeat>,
+    /// Whether the person's review stands at the tip of the phase's
+    /// work now.
+    pub reviewed: bool,
+}
+
+/// Read the seats' runs and the review, for the work as `l` holds it.
+pub fn reads(p: &Project, l: &Loaded) -> Reads {
+    // A run whose process is gone stays in the log as running until
+    // `ris up` clears it; it is not counted here.
+    let running: Vec<AgentName> = l
+        .state
+        .running
+        .keys()
+        .filter(|seat| run_alive(p, &seat.0))
+        .cloned()
+        .collect();
+    let seats = summary_seats(p, l, &|seat| run_alive(p, seat));
+    // As the close reads it: the review stands at the tip now.
+    let reviewed = crate::review::stands(l, crate::review::tip(p, l).as_ref());
+    Reads {
+        running,
+        seats,
+        reviewed,
+    }
+}
+
 /// The item `seat` holds, if any.
 fn claim_of(l: &Loaded, seat: &str) -> Option<String> {
     l.state

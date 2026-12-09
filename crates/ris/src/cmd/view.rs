@@ -3,10 +3,9 @@
 use ris::project::{CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
-use ris_core::ids::{Actor, AgentName};
+use ris_core::ids::Actor;
 
 use super::action::close_checked;
-use super::seat::run_alive;
 
 /// `ris show <id>`: one record in full, or one piece of evidence.
 pub(crate) fn show(p: &Project, id: &str) -> Result<Output, CliError> {
@@ -74,19 +73,8 @@ pub(crate) fn summary_with(
     closed: Vec<String>,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
-    // A run whose process is gone stays in the log as running
-    // until `ris up` clears it; it is not counted here.
-    let running: Vec<AgentName> = l
-        .state
-        .running
-        .keys()
-        .filter(|seat| run_alive(p, &seat.0))
-        .cloned()
-        .collect();
-    let seats = ris::status::summary_seats(p, &l, &|seat| run_alive(p, seat));
-    // As the close reads it: the review stands at the tip now.
-    let reviewed = ris::review::stands(&l, ris::review::tip(p, &l).as_ref());
+    let r = ris::status::reads(p, &l);
     Ok(render::summary(
-        &l, actor, all, closed, &running, seats, reviewed,
+        &l, actor, all, closed, &r.running, r.seats, r.reviewed,
     ))
 }

@@ -54,22 +54,51 @@ fn a_builder_always_works_in_a_worktree_and_the_lead_only_with_phase_branches() 
 fn up_says_what_changed_or_that_nothing_did_and_names_the_seats_left_alone() {
     let lines = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        said(&[], &[], &[]),
+        said(&[], &[], &[], true),
         "nothing to do: the harness matches .osiris/config.toml"
     );
     assert_eq!(
-        said(&lines(&["rook: resumed", "rook: started"]), &[], &[]),
-        "rook: resumed\nrook: started"
+        said(&lines(&["rook: resumed", "rook: paused"]), &[], &[], true),
+        "rook: resumed\nrook: paused"
     );
     // Seats left alone are said after either, the retired first.
     assert_eq!(
-        said(&[], &lines(&["kite", "swift"]), &lines(&["wren"])),
+        said(&[], &lines(&["kite", "swift"]), &lines(&["wren"]), true),
         "nothing to do: the harness matches .osiris/config.toml\n\
          in the log but not in the file, left alone: kite, swift\n\
          attended (start = false), left alone: wren"
     );
     assert_eq!(
-        said(&lines(&["rook: resumed"]), &[], &lines(&["wren"])),
+        said(&lines(&["rook: resumed"]), &[], &lines(&["wren"]), true),
         "rook: resumed\nattended (start = false), left alone: wren"
     );
+}
+
+/// Once a seat has started, `ris up` names how to watch the work: the
+/// progress window where this ris has one, the summary where not. A
+/// start that failed, or that stopped at once, is nothing to watch.
+#[test]
+fn up_names_how_to_watch_the_work_once_a_seat_has_started() {
+    // The line `ris up` writes for a seat that started.
+    let started = vec![
+        "rook: resumed".to_owned(),
+        crate::cmd::seat::started_line("rook"),
+    ];
+    assert_eq!(
+        said(&started, &[], &["wren".to_owned()], true),
+        "rook: resumed\n\
+         rook: started; `ris logs rook` follows it\n  \
+         next: `ris progress` follows the work in a window until you close it\n\
+         attended (start = false), left alone: wren"
+    );
+    assert!(
+        said(&started, &[], &[], false)
+            .ends_with("follows it\n  next: `ris summary` shows where the work stands")
+    );
+    for line in [
+        "rook: failed to start: no agent tool",
+        "rook: started and already stopped: nothing to claim",
+    ] {
+        assert!(!said(&[line.to_owned()], &[], &[], true).contains("next:"));
+    }
 }

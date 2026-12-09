@@ -3,7 +3,9 @@
 //! runs in a JavaScript engine against the stand-in for the browser
 //! (`crate::page_stand_in`) with the page's own helpers
 //! (`progress_page.js`). Each test gives it one document and then a
-//! changed one, through the function a window would call.
+//! changed one, through the function a window would call. The script
+//! that asks the window for documents (`crate::follow`) is tested on its
+//! own; here, only that the page carries it and hands it that function.
 
 use serde_json::{Value, json};
 
@@ -405,4 +407,41 @@ fn text_that_looks_like_markup_is_drawn_as_text() {
             .unwrap()
             .ends_with(goal)
     );
+}
+
+/// The page carries the script that asks the window for each later
+/// document, in an element of its own ahead of the page's script, and a
+/// document holding the script's placeholder does not take its place.
+#[test]
+fn the_page_carries_the_script_that_asks_for_each_later_document() {
+    let mut doc = first();
+    doc["items"][0]["goal_start"] = json!("/*FOLLOW*/");
+    let html = embed(&doc);
+    let follows = html
+        .find(&format!("<script>{}</script>", crate::follow::SCRIPT))
+        .expect("the following script, in an element of its own");
+    let (_, data, script) = parts(&html, DATA);
+    assert!(html.find(script).unwrap() > follows);
+    assert!(data.contains("/*FOLLOW*/"));
+}
+
+/// Where the following script is there, as in the window, the page
+/// hands it the one function every document goes through; where it is
+/// not, the page draws its first document and asks for nothing.
+#[test]
+fn the_page_hands_its_one_function_to_the_following_script() {
+    let html = embed(&first());
+    let (_, _, script) = parts(&html, DATA);
+    let stub = "var __followed = null;\n\
+                function follow(draw, every) { __followed = { draw: draw, every: every }; }\n";
+    let mut page = Page::run(&html, DATA, &format!("{HELPERS}{stub}"), script)
+        .unwrap_or_else(|e| panic!("the script threw: {e}"));
+    assert_eq!(
+        page.eval("String(__followed.draw === window.showProgress)")
+            .unwrap(),
+        "true"
+    );
+    assert_eq!(page.eval("String(__followed.every)").unwrap(), "1000");
+    // Without it, the first document is drawn all the same.
+    assert_eq!(run(&first()).state()["title"], "P-2: show the progress");
 }

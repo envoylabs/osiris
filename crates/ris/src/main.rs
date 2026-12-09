@@ -213,6 +213,13 @@ enum Cmd {
         #[arg(long)]
         all: bool,
     },
+    /// A window on the progress of the work, kept current until it is
+    /// closed: the phase and its items, the seats, the decisions waiting
+    /// for you, failed checks and the latest events. With no phase open,
+    /// what is tagged for the next, until one opens. The person's, in a
+    /// ris built with the `window` feature. It has no `--json` data: it
+    /// ends with the window.
+    Progress,
     /// The phase report.
     Report,
     /// The phase's change set as a map of the source code: every source
@@ -271,7 +278,10 @@ enum Cmd {
     Install,
     /// Import items, standing decisions and open questions from a TOML
     /// file into the open phase. The whole file is validated first; see `ris import
-    /// --help` and the onboarding skill for the format.
+    /// --help` and the onboarding skill for the format. Not listed in
+    /// help, which must fit one screen: it is run once, when a project
+    /// is onboarded, and the onboarding skill and the rules name it.
+    #[command(hide = true)]
     Import {
         file: PathBuf,
         /// Validate and report, writing nothing.
@@ -856,6 +866,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Show { id } => cmd::view::show(p, id),
         Cmd::Action { action } => person_action(p, actor, action),
         Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
+        Cmd::Progress => cmd::progress::progress(p, actor),
         Cmd::Report => Ok(render::report(&p.load()?)),
         Cmd::Map {
             phase,

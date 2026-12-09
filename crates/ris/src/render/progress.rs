@@ -77,22 +77,26 @@ pub fn progress(
     }
 }
 
-/// The progress page's template: the first document goes in at
-/// `/*DATA*/`.
+/// The progress page's template: the script that asks the window for
+/// each later document goes in at `/*FOLLOW*/`, and the first document
+/// at `/*DATA*/`.
 const PAGE: &str = include_str!("../../assets/progress.html");
 
 /// The progress page, self-contained, with `doc` as its first document.
 /// The page draws it, and every later document given to its
-/// `showProgress` function, the same way.
+/// `showProgress` function, the same way; in the window, it asks for
+/// each later one (`crate::follow`).
 pub fn progress_page(doc: &schema::Progress) -> String {
     embed(&serde_json::to_value(doc).expect("the document serialises"))
 }
 
-/// The page with `doc` embedded whole, as JSON in a script element the
-/// page reads back; `<` is written as its escape so no text in it can
-/// end the element.
+/// The page with the following script and `doc` written in: the script
+/// first, so no text in the document is taken for its place; the
+/// document whole, as JSON in a script element the page reads back,
+/// with `<` written as its escape so no text in it can end the element.
 fn embed(doc: &serde_json::Value) -> String {
-    PAGE.replacen("/*DATA*/", &doc.to_string().replace('<', "\\u003c"), 1)
+    PAGE.replacen("/*FOLLOW*/", crate::follow::SCRIPT, 1)
+        .replacen("/*DATA*/", &doc.to_string().replace('<', "\\u003c"), 1)
 }
 
 /// An item as the page lists it: the start of its goal, its state as

@@ -18,6 +18,7 @@ pub mod install;
 pub mod map;
 pub mod onmain;
 pub mod preflight;
+pub mod progress;
 pub mod project;
 pub mod render;
 pub mod review;

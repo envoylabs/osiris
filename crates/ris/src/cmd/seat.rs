@@ -243,7 +243,7 @@ pub(crate) fn start(
     // up` can tell a run whose process is gone (killed, or the machine
     // restarted) from a live one: the operating system releases the
     // lock however the process ends. The file names the process.
-    let lock_path = run_lock_file(p, seat);
+    let lock_path = ris::status::run_lock_file(p, seat);
     if let Some(runs) = lock_path.parent() {
         std::fs::create_dir_all(runs)?;
     }
@@ -333,6 +333,11 @@ fn agent_args(
 /// well within it.
 const START_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// The line that says a seat's agent started and is running.
+pub(crate) fn started_line(seat: &str) -> String {
+    format!("{seat}: started; `ris logs {seat}` follows it")
+}
+
 /// Watch the `ris seat start` processes just spawned for `START_GRACE`,
 /// or until all have exited, and say for each whether it started,
 /// failed (with the first line of what it printed), or already ended.
@@ -353,7 +358,7 @@ pub(crate) fn settle_starts(
         .iter()
         .zip(exited)
         .map(|((seat, _, out_file), status)| match status {
-            None => format!("{seat}: started; `ris logs {seat}` follows it"),
+            None => started_line(seat),
             Some(s) => {
                 let printed = std::fs::read_to_string(out_file).unwrap_or_default();
                 let first = printed.lines().next().unwrap_or("").trim().to_owned();
@@ -365,28 +370,6 @@ pub(crate) fn settle_starts(
             }
         })
         .collect()
-}
-
-/// The lock a seat's live run holds, which also names its process.
-fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
-    p.root
-        .join(ris::project::DIR)
-        .join("runs")
-        .join(format!("{seat}.lock"))
-}
-
-/// Whether the process holding a seat's run is alive: whether its run
-/// lock is still held. In doubt (no lock file, as for a run started
-/// before run locks were kept, or a lock that cannot be tried), alive:
-/// a live run must never be cleared.
-pub(crate) fn run_alive(p: &Project, seat: &str) -> bool {
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .open(run_lock_file(p, seat))
-    else {
-        return true;
-    };
-    !matches!(file.try_lock(), Ok(()))
 }
 
 /// Clear each named seat's run whose process is gone: the log says it
@@ -401,7 +384,7 @@ pub(crate) fn clear_gone_runs(
     let mut lines = Vec::new();
     for seat in named {
         let name = AgentName(seat.clone());
-        if !l.state.running.contains_key(&name) || run_alive(p, seat) {
+        if !l.state.running.contains_key(&name) || ris::status::run_alive(p, seat) {
             continue;
         }
         match p.run(&Command::RunStop {

@@ -15,6 +15,7 @@ pub(crate) mod map;
 pub(crate) mod merge;
 pub(crate) mod message;
 pub(crate) mod phase;
+pub(crate) mod progress;
 pub(crate) mod role;
 pub(crate) mod rules;
 pub(crate) mod seat;

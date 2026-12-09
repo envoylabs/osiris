@@ -103,6 +103,7 @@
 </header>
 <main id="page" aria-label="The progress of the work"></main>
 <script id="progress-data" type="application/json">/*DATA*/</script>
+<script>/*FOLLOW*/</script>
 <script>
 (function () {
   "use strict";
@@ -417,6 +418,13 @@
   };
 
   window.showProgress(JSON.parse(document.getElementById("progress-data").textContent));
+
+  // In the window, each later document is asked for and drawn the same
+  // way (`follow`, written into the page beside this script). Opened
+  // anywhere else, the asking fails and the page stays as first drawn.
+  if (typeof follow === "function") {
+    follow(window.showProgress, 1000);
+  }
 }());
 </script>
 </body>
