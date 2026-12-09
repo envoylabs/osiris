@@ -10,6 +10,7 @@ pub mod drill;
 pub mod evidence;
 pub mod exits;
 pub mod export;
+pub mod follow;
 pub mod graph;
 pub mod import;
 pub mod install;
