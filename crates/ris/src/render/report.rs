@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{
     Output, Scope, ahead_of_the_person, branch_line, decision_block, decision_json, decision_line,
-    item_json, item_line, phase_line, phase_state_name, state_counts,
+    item_json, item_line, phase_head, phase_line, state_counts,
 };
 use crate::project::Loaded;
 use crate::schema;
@@ -178,12 +178,7 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
     (
         s,
         schema::Report::Phase(Box::new(schema::PhaseReport {
-            phase: schema::PhaseHead {
-                id: phase.id,
-                goal: l.text(phase.at, "goal").to_owned(),
-                state: phase_state_name(&phase.state),
-                branch: l.branch_given(phase).map(str::to_owned),
-            },
+            phase: phase_head(l, phase),
             items: items.iter().map(|i| item_json(l, i)).collect(),
             tally: t,
             substantive: substantive.iter().map(|d| decision_json(l, d)).collect(),

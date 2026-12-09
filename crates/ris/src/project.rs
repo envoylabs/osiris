@@ -411,7 +411,9 @@ impl Project {
         Self::open(root)
     }
 
-    fn open(root: &Path) -> Result<Self, CliError> {
+    /// The project whose `.osiris/` is in `root`, read from there
+    /// alone: unlike [`Project::find`], `RIS_ROOT` plays no part.
+    pub fn open(root: &Path) -> Result<Self, CliError> {
         let dir = root.join(DIR);
         let config = Config::parse(&fs::read_to_string(dir.join("config.toml"))?)
             .map_err(CliError::Config)?;

@@ -126,3 +126,21 @@ pub fn validate_output(args: &[&str], stdout: &str) {
         }
     }
 }
+
+/// Check the document a page draws against `page.<page>` of the
+/// schema, with every object closed. Panics, naming what does not fit,
+/// when it does not.
+pub fn validate_page(page: &str, document: &Value) {
+    let schema = closed_schema();
+    let def = json!({
+        "$schema": schema["$schema"],
+        "$ref": format!("#/$defs/page.{page}"),
+        "$defs": schema["$defs"],
+    });
+    let said = errors(&def, document);
+    assert!(
+        said.is_empty(),
+        "not page.{page} of the schema:\n  {}\n{document:#}",
+        said.join("\n  ")
+    );
+}

@@ -406,7 +406,7 @@ fn label(l: &Loaded, n: Node) -> String {
 }
 
 /// At most `width` characters, ending in `…` when cut.
-fn cut(s: &str, width: usize) -> String {
+pub(crate) fn cut(s: &str, width: usize) -> String {
     if s.chars().count() <= width {
         return s.to_owned();
     }

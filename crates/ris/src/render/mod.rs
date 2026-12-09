@@ -8,23 +8,25 @@
 //! functions are long because they are procedural, a line of output at
 //! a time, and are not broken up for their length.
 //!
-//! One file for each output: the report, the summary, `ris show` and
-//! the brief of a claim; what several of them share, and the shorter
-//! outputs (ready, the inbox, a decision's case, the review queue), are
-//! here.
+//! One file for each output: the report, the summary, `ris show`, the
+//! brief of a claim and the progress page's document; what several of
+//! them share, and the shorter outputs (ready, the inbox, a decision's
+//! case, the review queue), are here.
 
 pub mod brief;
+mod progress;
 mod report;
 mod show;
 mod summary;
 
+pub use progress::{GOAL_START, PROGRESS_EVENTS, progress};
 pub use report::{Tally, report, report_data, tally};
 pub use show::show;
 pub use summary::{phase_state, summary};
 
 use ris_core::ids::{Actor, AgentName, PhaseId};
 use ris_core::primitives::{
-    Action, ActionState, Decision, DecisionClass, DecisionState, Item, ItemState, Message,
+    Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, Item, ItemState, Message,
     PhaseState,
 };
 use schemars::JsonSchema;
@@ -246,6 +248,43 @@ fn phase_state_name(state: &PhaseState) -> &'static str {
     match state {
         PhaseState::Open => "open",
         PhaseState::Closed { .. } => "closed",
+    }
+}
+
+/// A phase as data: its id, goal and state, and the name its branch
+/// was given when it opened.
+fn phase_head(l: &Loaded, phase: &ris_core::primitives::Phase) -> schema::PhaseHead {
+    schema::PhaseHead {
+        id: phase.id,
+        goal: l.text(phase.at, "goal").to_owned(),
+        state: phase_state_name(&phase.state),
+        branch: l.branch_given(phase).map(str::to_owned),
+    }
+}
+
+/// With no phase open, the phase the next `ris phase open` opens and
+/// the items tagged for it; `None` with a phase open.
+fn next_phase(l: &Loaded) -> Option<(PhaseId, Vec<&Item>)> {
+    l.state.open_phase().is_none().then(|| {
+        let phase = l.state.next_phase_id();
+        (phase, l.state.tagged(phase).collect())
+    })
+}
+
+/// [`next_phase`] as data.
+fn next_phase_json(l: &Loaded, phase: PhaseId, items: &[&Item]) -> schema::NextPhase {
+    schema::NextPhase {
+        phase,
+        items: items.iter().map(|i| item_json(l, i)).collect(),
+    }
+}
+
+/// What an item is set aside on, by its id.
+fn blocker_id(b: &Blocker) -> String {
+    match b {
+        Blocker::Decision(d) => d.to_string(),
+        Blocker::Item(i) => i.to_string(),
+        Blocker::Action(a) => a.to_string(),
     }
 }
 

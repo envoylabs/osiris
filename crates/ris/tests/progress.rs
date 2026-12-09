@@ -1,0 +1,361 @@
+//! The progress page's document, built from a real project's log: each
+//! part `ris summary --json` or the person's `ris inbox --json` also
+//! carries is the same there, the rest says what happened, and the
+//! whole fits `page.progress` of the committed schema with every object
+//! closed. A stand-in agent program on PATH lets a seat start and stop.
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+
+/// An agent that stops as soon as it starts.
+const AGENT: &str = "#!/bin/sh\nexit 0\n";
+
+/// A git repository with a project in it, in a directory of the test's
+/// own named in its canonical form, and a stand-in agent beside it.
+struct Scratch {
+    base: PathBuf,
+    repo: PathBuf,
+}
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let base = std::env::temp_dir().join(format!("ris-progress-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("repo")).unwrap();
+        fs::create_dir_all(base.join("bin")).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let fake = base.join("bin/fake-agent");
+        fs::write(&fake, AGENT).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let s = Self {
+            repo: base.join("repo"),
+            base,
+        };
+        s.git(&["init", "-q", "-b", "main"]);
+        fs::write(s.repo.join("README"), "base\n").unwrap();
+        s.git(&["add", "-A"]);
+        s.git(&["commit", "-q", "-m", "base"]);
+        s.ok(None, &["init", "--local"]);
+        fs::write(
+            s.repo.join(".osiris/config.toml"),
+            "denylist = [\"example client\"]\ndocs_item = false\nphase_branches = false\n\
+             [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+             [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n\
+             [agents.wren]\nrole = \"auditor\"\n",
+        )
+        .unwrap();
+        s
+    }
+
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&self.repo)
+            .envs(common::GIT_IDENTITY)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {}", args.join(" "));
+    }
+
+    fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
+        let path = format!(
+            "{}:{}",
+            self.base.join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Command::new(env!("CARGO_BIN_EXE_ris"))
+            .args(args)
+            .current_dir(&self.repo)
+            .envs(common::GIT_IDENTITY)
+            .env_remove("RIS_ROOT")
+            .env("RIS_AGENT", agent.unwrap_or("person"))
+            .env("NO_COLOR", "1")
+            .env("PATH", path)
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, agent: Option<&str>, args: &[&str]) {
+        let out = self.ris(agent, args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A check that fails: exit status 3.
+    fn check_fails(&self, agent: Option<&str>, args: &[&str]) {
+        let out = self.ris(agent, args);
+        assert_eq!(out.status.code(), Some(3), "ris {}", args.join(" "));
+    }
+
+    /// `ris --json <args>` as the person: its data.
+    fn json(&self, args: &[&str]) -> Value {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let out = self.ris(None, &all);
+        assert!(out.status.success(), "ris {}", all.join(" "));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"].clone()
+    }
+
+    /// The document as the library builds it, given what `ris summary`
+    /// is given. No stand-in agent is left running when this is read,
+    /// so no seat's run is alive.
+    fn progress(&self) -> Value {
+        let p = ris::project::Project::open(&self.repo).unwrap();
+        let l = p.load().unwrap();
+        let seats = ris::status::summary_seats(&p, &l, &|_| false);
+        let reviewed = ris::review::stands(&l, ris::review::tip(&p, &l).as_ref());
+        let doc = ris::render::progress(&l, &[], seats, reviewed);
+        serde_json::to_value(doc).unwrap()
+    }
+}
+
+/// The ids of a list of records, by `key`.
+fn ids(list: &Value, key: &str) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v[key].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() {
+    let s = Scratch::new("phase");
+    let (heron, rook, wren) = (Some("heron"), Some("rook"), Some("wren"));
+    fs::write(
+        s.repo.join(".osiris/checks.toml"),
+        "[checks.fixed]\ncommand = \"test -f fixed\"\n[checks.bad]\ncommand = \"false\"\n",
+    )
+    .unwrap();
+    s.ok(None, &["phase", "open", "show the progress"]);
+    let long = "a goal with no full stop that runs on and on ".repeat(4);
+    for (goal, check) in [
+        ("The work. With more said after it.", "fixed"),
+        (long.trim(), ""),
+        ("cannot pass", "bad"),
+    ] {
+        let mut args = vec!["item", "add", goal];
+        args.extend(match check {
+            "" => vec!["--no-checks"],
+            c => vec!["--check", c],
+        });
+        s.ok(None, &args);
+    }
+    s.ok(
+        None,
+        &[
+            "item",
+            "add",
+            "after I-3",
+            "--depends",
+            "I-3",
+            "--no-checks",
+        ],
+    );
+    s.ok(None, &["item", "add", "not wanted", "--no-checks"]);
+    s.ok(None, &["item", "retire", "I-5", "--reason", "not wanted"]);
+
+    // A failed run on each of I-1 and I-3; I-2 set aside on a decision;
+    // a mechanical decision, taken as it is raised.
+    s.ok(heron, &["claim", "I-1"]);
+    s.check_fails(heron, &["done", "I-1"]);
+    s.ok(heron, &["claim", "I-3"]);
+    s.check_fails(heron, &["done", "I-3"]);
+    s.ok(rook, &["claim", "I-2"]);
+    let raise = |agent, about: &str, class: &[&str]| {
+        let mut args = vec![
+            "decision",
+            "raise",
+            "--about",
+            about,
+            "--question",
+            "which?",
+            "--option",
+            "a",
+            "--option",
+            "b",
+            "--recommend",
+            "0",
+            "--rationale",
+            "a is simpler",
+        ];
+        args.extend_from_slice(class);
+        s.ok(agent, &args);
+    };
+    raise(rook, "I-2", &["--substantive"]);
+    raise(heron, "I-3", &[]);
+
+    // I-1's check passes once fixed, and I-1 merges; a merge runs every
+    // declared check, so the one that cannot pass goes first.
+    fs::write(s.repo.join("fixed"), "").unwrap();
+    s.git(&["add", "-A"]);
+    s.git(&[
+        "commit",
+        "-q",
+        "-m",
+        "feat: the work",
+        "-m",
+        "Item: I-1\nAgent: heron",
+    ]);
+    s.ok(heron, &["done", "I-1"]);
+    fs::write(
+        s.repo.join(".osiris/checks.toml"),
+        "[checks.fixed]\ncommand = \"test -f fixed\"\n",
+    )
+    .unwrap();
+    s.ok(heron, &["merge", "I-1"]);
+    s.ok(wren, &["audit", "I-1"]);
+    s.ok(
+        wren,
+        &[
+            "send", "heron", "--kind", "finding", "--about", "I-1", "a nit",
+        ],
+    );
+    s.ok(None, &["seat", "start", "wren", "--quiet"]);
+
+    let doc = s.progress();
+    common::validate_page("progress", &doc);
+
+    // What the summary and the person's inbox carry too is the same.
+    let summary = s.json(&["summary"]);
+    for key in ["phase_state", "seats", "graph"] {
+        assert_eq!(doc[key], summary[key], "{key}");
+    }
+    assert_eq!(doc["decisions"], s.json(&["inbox"])["decisions"]);
+    assert_eq!(ids(&doc["decisions"], "id"), ["D-1"]);
+    assert_eq!(doc["phase"]["id"], "P-1");
+    assert_eq!(doc["phase"]["goal"], "show the progress");
+    assert_eq!(doc["next_phase"], Value::Null);
+
+    // The retired item is left out; each other one says where it is.
+    let items = &doc["items"];
+    assert_eq!(ids(items, "id"), ["I-1", "I-2", "I-3", "I-4"]);
+    let row = |n: usize| {
+        let i = &items[n];
+        json!([i["state"], i["seat"], i["waits_on"], i["audited_by"]])
+    };
+    assert_eq!(row(0), json!(["merged", "heron", [], ["wren"]]));
+    assert_eq!(row(1), json!(["blocked", null, ["D-1"], []]));
+    assert_eq!(row(2), json!(["claimed", "heron", [], []]));
+    assert_eq!(row(3), json!(["waiting", null, ["I-3"], []]));
+    assert_eq!(items[0]["goal_start"], "The work.");
+    let cut = items[1]["goal_start"].as_str().unwrap();
+    assert_eq!(cut.chars().count(), ris::render::GOAL_START);
+    assert!(cut.ends_with('…') && long.starts_with(cut.trim_end_matches('…')));
+
+    // Failed runs, newest first: I-1's has passed since, I-3's has not.
+    let failed = &doc["failed_checks"];
+    assert_eq!(
+        json!([
+            [
+                failed[0]["item"],
+                failed[0]["check"],
+                failed[0]["passed_since"]
+            ],
+            [
+                failed[1]["item"],
+                failed[1]["check"],
+                failed[1]["passed_since"]
+            ],
+        ]),
+        json!([["I-3", "bad", false], ["I-1", "fixed", true]])
+    );
+    assert_eq!(failed.as_array().unwrap().len(), 2);
+    assert!(failed[0]["at"].as_u64().unwrap() >= failed[1]["at"].as_u64().unwrap());
+
+    // The events the page lists, newest first, each in words.
+    let events = doc["events"].as_array().unwrap();
+    let lines: Vec<&str> = events.iter().map(|e| e["line"].as_str().unwrap()).collect();
+    assert_eq!(
+        lines,
+        [
+            "wren stopped",
+            "wren started",
+            "wren sent heron a finding about I-1",
+            "heron merged I-1",
+            "heron took D-2: option 0",
+            "heron raised D-2 (mechanical) about I-3",
+            "rook raised D-1 (substantive) about I-2",
+            "rook claimed I-2",
+            "heron claimed I-3",
+            "heron claimed I-1",
+        ]
+    );
+    assert_eq!(
+        ids(&doc["events"], "kind"),
+        [
+            "seat_stopped",
+            "seat_started",
+            "finding",
+            "merge",
+            "decision_taken",
+            "decision_raised",
+            "decision_raised",
+            "claim",
+            "claim",
+            "claim",
+        ]
+    );
+    for pair in events.windows(2) {
+        assert!(pair[0]["seq"].as_u64() > pair[1]["seq"].as_u64());
+        assert!(pair[0]["at"].as_u64() >= pair[1]["at"].as_u64());
+    }
+    assert!(events.iter().all(|e| e["at"].as_u64() > Some(0)));
+    assert_eq!(events[4]["decision"], "D-2");
+    assert_eq!(events[4]["item"], "I-3");
+    assert_eq!(events[4]["by"], json!({"kind": "agent", "seat": "heron"}));
+}
+
+#[test]
+fn with_no_phase_open_the_document_says_so_and_what_is_tagged_for_the_next() {
+    let s = Scratch::new("none");
+    s.ok(None, &["item", "add", "--phase", "P-1", "the first work"]);
+    s.ok(None, &["item", "add", "in the backlog"]);
+
+    let doc = s.progress();
+    common::validate_page("progress", &doc);
+    let summary = s.json(&["summary"]);
+    for key in ["phase_state", "next_phase", "seats", "graph"] {
+        assert_eq!(doc[key], summary[key], "{key}");
+    }
+    assert_eq!(doc["phase"], Value::Null);
+    assert_eq!(doc["phase_state"], Value::Null);
+    assert_eq!(doc["next_phase"]["phase"], "P-1");
+    assert_eq!(ids(&doc["next_phase"]["items"], "id"), ["I-1"]);
+    assert_eq!(doc["items"], json!([]));
+    assert_eq!(doc["failed_checks"], json!([]));
+    assert_eq!(doc["events"], json!([]));
+}
+
+#[test]
+fn the_document_carries_only_the_latest_events() {
+    let s = Scratch::new("latest");
+    s.ok(None, &["phase", "open", "many claims"]);
+    s.ok(
+        None,
+        &["item", "add", "claimed again and again", "--no-checks"],
+    );
+    let claims = ris::render::PROGRESS_EVENTS + 2;
+    for _ in 0..claims {
+        s.ok(Some("heron"), &["claim", "I-1"]);
+        s.ok(Some("heron"), &["release", "I-1"]);
+    }
+    let doc = s.progress();
+    let events = doc["events"].as_array().unwrap();
+    assert_eq!(events.len(), ris::render::PROGRESS_EVENTS);
+    // The newest is first: the log's last claim, with only its release
+    // after it.
+    let p = ris::project::Project::open(&s.repo).unwrap();
+    let last = p.load().unwrap().log.len() as u64;
+    assert_eq!(events[0]["seq"].as_u64(), Some(last - 1));
+}

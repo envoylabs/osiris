@@ -4,8 +4,8 @@ use ris_core::ids::PhaseId;
 use ris_core::primitives::{Decision, Item, ItemState, PhaseState};
 
 use super::{
-    Output, action_block, action_json, comma_list, decision_block, decision_json, decision_line,
-    item_json, item_line, message_json, phase_line, phase_state_name, shown_state,
+    Output, action_block, action_json, blocker_id, comma_list, decision_block, decision_json,
+    decision_line, item_json, item_line, message_json, phase_line, phase_state_name, shown_state,
 };
 use crate::project::Loaded;
 use crate::schema;
@@ -137,14 +137,7 @@ fn show_item(l: &Loaded, i: &Item) -> Output {
         ItemState::Claimed { agent } => s.push_str(&format!("  held by: {agent}\n")),
         ItemState::Blocked { on } => s.push_str(&format!(
             "  blocked on: {}\n",
-            on.iter()
-                .map(|b| match b {
-                    ris_core::primitives::Blocker::Decision(d) => d.to_string(),
-                    ris_core::primitives::Blocker::Item(i) => i.to_string(),
-                    ris_core::primitives::Blocker::Action(a) => a.to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
+            on.iter().map(blocker_id).collect::<Vec<_>>().join(", ")
         )),
         ItemState::Done { evidence } | ItemState::Merged { evidence, .. } => {
             s.push_str(&format!("  evidence: {}\n", comma_list(evidence)));

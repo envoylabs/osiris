@@ -2,11 +2,12 @@
 //! in a line.
 
 use ris_core::ids::{Actor, AgentName, DecisionId};
-use ris_core::primitives::{DecisionClass, Item, ItemState};
+use ris_core::primitives::{DecisionClass, ItemState};
 
 use super::report::report_in;
 use super::{
-    Output, Scope, branch_line, inbox_in, item_json, item_line, ready_in, state_counts, with_checks,
+    Output, Scope, branch_line, inbox_in, item_line, next_phase, next_phase_json, ready_in,
+    state_counts, with_checks,
 };
 use crate::project::Loaded;
 use crate::schema;
@@ -182,10 +183,7 @@ pub fn summary(
     // With no phase open, what the next one starts with: the items
     // tagged for it, which the text lists and the count below leaves
     // out.
-    let next = l.state.open_phase().is_none().then(|| {
-        let phase = l.state.next_phase_id();
-        (phase, l.state.tagged(phase).collect::<Vec<&Item>>())
-    });
+    let next = next_phase(l);
     let listed = next
         .as_ref()
         .map_or(0, |(_, items)| if all { 0 } else { items.len() });
@@ -282,10 +280,7 @@ pub fn summary(
             all,
             phase_state: state,
             seats,
-            next_phase: next.map(|(phase, items)| schema::NextPhase {
-                phase,
-                items: items.iter().map(|i| item_json(l, i)).collect(),
-            }),
+            next_phase: next.map(|(phase, items)| next_phase_json(l, phase, &items)),
             carried_over: schema::CarriedOver {
                 items: carried_items,
                 decisions: carried_decisions,

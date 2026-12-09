@@ -7,7 +7,8 @@
 //! same declaration and cannot drift. [`document`] assembles the schema
 //! for format 1: the envelope, the error, and each command's data under
 //! `$defs` as `data.<command>`, with spaces in a command written `_`
-//! (`data.phase_open`). `ris schema` prints it, and it is committed at
+//! (`data.phase_open`), and the document each page draws as
+//! `page.<page>`. `ris schema` prints it, and it is committed at
 //! [`PATH`]; a test regenerates it and fails when the file differs.
 //!
 //! The schema describes what `ris` writes. Within a format, keys are
@@ -936,6 +937,100 @@ pub struct FailedCheck {
     pub evidence: String,
 }
 
+// ---- what a page draws ----
+
+/// The progress of the work, for the progress page to draw: built from
+/// the log and from what the seats' runs say, with the same types `ris
+/// summary --json` uses for the parts it also carries.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Progress {
+    /// The open phase; null with none open.
+    pub phase: Option<PhaseHead>,
+    /// The open phase's state in one line and as counts, as `ris
+    /// summary` gives it; null with no phase open.
+    pub phase_state: Option<PhaseState>,
+    /// With no phase open, the phase the next `ris phase open` opens
+    /// and the items tagged for it; null with a phase open.
+    pub next_phase: Option<NextPhase>,
+    /// The open phase's items that are neither superseded nor retired,
+    /// in id order; empty with no phase open.
+    pub items: Vec<ProgressItem>,
+    /// What waits on what in the open phase: the tree `ris summary`
+    /// draws, with the open decisions and person actions attached.
+    pub graph: Graph,
+    /// Every seat, as `ris summary` gives it.
+    pub seats: Vec<SummarySeat>,
+    /// The open substantive decisions of every phase, which wait on the
+    /// person: what `ris decide` walks.
+    pub decisions: Vec<Decision>,
+    /// Every failed run of a check on the open phase's items, newest
+    /// first.
+    pub failed_checks: Vec<FailedRun>,
+    /// The latest claims, merges, findings, decisions and seats
+    /// starting or stopping, in the whole log, newest first; at most
+    /// 30.
+    pub events: Vec<ProgressEvent>,
+}
+
+/// An item as the progress page lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ProgressItem {
+    pub id: ItemId,
+    /// The start of its goal: its first sentence, cut at 120
+    /// characters and ending in `…` when cut.
+    pub goal_start: String,
+    /// Its state as `ris summary` shows it: `ready`, `waiting` (ready,
+    /// with a dependency not yet merged), `claimed`, `blocked`, `done`
+    /// or `merged`.
+    pub state: &'static str,
+    /// The seat holding it while claimed, and the seat that did it once
+    /// done or merged; null otherwise.
+    pub seat: Option<AgentName>,
+    /// What it waits on, by id: for a blocked item, the decisions,
+    /// items and person actions it is set aside on; for a waiting one,
+    /// its dependencies not yet merged. Empty otherwise.
+    pub waits_on: Vec<String>,
+    /// The seats that have reviewed it, in order; empty while no
+    /// auditor has.
+    pub audited_by: Vec<AgentName>,
+}
+
+/// A run of one of an item's checks that failed.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FailedRun {
+    pub item: ItemId,
+    pub check: CheckId,
+    pub evidence: EvidenceId,
+    /// When it ran, in milliseconds since the Unix epoch; 0 when
+    /// unknown.
+    pub at: u64,
+    /// A later run of the same check on the same item passed.
+    pub passed_since: bool,
+}
+
+/// One event of the log, as the progress page lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ProgressEvent {
+    /// Its position in the log.
+    pub seq: u64,
+    /// When it was written, in milliseconds since the Unix epoch; 0
+    /// when unknown.
+    pub at: u64,
+    /// `claim`, `merge`, `finding`, `decision_raised`,
+    /// `decision_taken`, `seat_started` or `seat_stopped`.
+    pub kind: &'static str,
+    /// Who did it: the seat that claimed, merged, sent, started or
+    /// stopped, or who raised or took the decision. Null for a merge of
+    /// an item no seat claimed.
+    pub by: Option<Actor>,
+    /// The item it is about, where there is one.
+    pub item: Option<ItemId>,
+    /// The decision it is about, for a decision raised or taken.
+    pub decision: Option<DecisionId>,
+    /// The event in words, on one line.
+    pub line: String,
+}
+
 // ---- the document ----
 
 /// Every command, as its subcommand path, with the schema of its
@@ -1007,12 +1102,21 @@ pub fn data_name(command: &str) -> String {
     format!("data.{}", command.replace(' ', "_"))
 }
 
+/// Every document a page of `ris` draws, by the page's name, with its
+/// schema. Each is under `$defs` as `page.<name>`. A page's document is
+/// not an envelope: it is built for the page, not printed by a
+/// command.
+pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
+    vec![("progress", g.subschema_for::<Progress>())]
+}
+
 /// The JSON Schema of the `--json` contract, format 1.
 pub fn document() -> Value {
     let mut g = SchemaSettings::draft2020_12()
         .for_serialize()
         .into_generator();
     let commands = commands(&mut g);
+    let pages = pages(&mut g);
     let error = g.subschema_for::<Error>();
     let mut defs = g.take_definitions(true);
     let mut any = Vec::new();
@@ -1020,6 +1124,9 @@ pub fn document() -> Value {
         let name = data_name(command);
         any.push(json!({ "$ref": format!("#/$defs/{name}") }));
         defs.insert(name, schema.to_value());
+    }
+    for (page, schema) in pages {
+        defs.insert(format!("page.{page}"), schema.to_value());
     }
     defs.insert(
         "envelope.success".to_owned(),
@@ -1053,7 +1160,8 @@ pub fn document() -> Value {
         "description": "Every outcome of every ris command run with --json is one envelope \
                         on stdout; a stream prints one envelope per line. The data of each \
                         command is under $defs as data.<command>, with _ for a space in the \
-                        command. Objects are open: within a format keys are added, never \
+                        command. The document a page of ris draws is under $defs as \
+                        page.<page>. Objects are open: within a format keys are added, never \
                         removed, renamed or reshaped.",
         "oneOf": [
             { "$ref": "#/$defs/envelope.success" },

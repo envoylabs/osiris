@@ -1466,6 +1466,38 @@
       ],
       "type": "object"
     },
+    "FailedRun": {
+      "description": "A run of one of an item's checks that failed.",
+      "properties": {
+        "at": {
+          "description": "When it ran, in milliseconds since the Unix epoch; 0 when\nunknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "check": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "evidence": {
+          "$ref": "#/$defs/EvidenceId"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "passed_since": {
+          "description": "A later run of the same check on the same item passed.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "check",
+        "evidence",
+        "at",
+        "passed_since"
+      ],
+      "type": "object"
+    },
     "Graph": {
       "description": "What waits on what.",
       "properties": {
@@ -2833,6 +2865,213 @@
         "running",
         "ready_to_close",
         "reviewed"
+      ],
+      "type": "object"
+    },
+    "Progress": {
+      "description": "The progress of the work, for the progress page to draw: built from\nthe log and from what the seats' runs say, with the same types `ris\nsummary --json` uses for the parts it also carries.",
+      "properties": {
+        "decisions": {
+          "description": "The open substantive decisions of every phase, which wait on the\nperson: what `ris decide` walks.",
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
+        "events": {
+          "description": "The latest claims, merges, findings, decisions and seats\nstarting or stopping, in the whole log, newest first; at most\n30.",
+          "items": {
+            "$ref": "#/$defs/ProgressEvent"
+          },
+          "type": "array"
+        },
+        "failed_checks": {
+          "description": "Every failed run of a check on the open phase's items, newest\nfirst.",
+          "items": {
+            "$ref": "#/$defs/FailedRun"
+          },
+          "type": "array"
+        },
+        "graph": {
+          "$ref": "#/$defs/Graph",
+          "description": "What waits on what in the open phase: the tree `ris summary`\ndraws, with the open decisions and person actions attached."
+        },
+        "items": {
+          "description": "The open phase's items that are neither superseded nor retired,\nin id order; empty with no phase open.",
+          "items": {
+            "$ref": "#/$defs/ProgressItem"
+          },
+          "type": "array"
+        },
+        "next_phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NextPhase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With no phase open, the phase the next `ris phase open` opens\nand the items tagged for it; null with a phase open."
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseHead"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open phase; null with none open."
+        },
+        "phase_state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open phase's state in one line and as counts, as `ris\nsummary` gives it; null with no phase open."
+        },
+        "seats": {
+          "description": "Every seat, as `ris summary` gives it.",
+          "items": {
+            "$ref": "#/$defs/SummarySeat"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "phase",
+        "phase_state",
+        "next_phase",
+        "items",
+        "graph",
+        "seats",
+        "decisions",
+        "failed_checks",
+        "events"
+      ],
+      "type": "object"
+    },
+    "ProgressEvent": {
+      "description": "One event of the log, as the progress page lists it.",
+      "properties": {
+        "at": {
+          "description": "When it was written, in milliseconds since the Unix epoch; 0\nwhen unknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who did it: the seat that claimed, merged, sent, started or\nstopped, or who raised or took the decision. Null for a merge of\nan item no seat claimed."
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The decision it is about, for a decision raised or taken."
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The item it is about, where there is one."
+        },
+        "kind": {
+          "description": "`claim`, `merge`, `finding`, `decision_raised`,\n`decision_taken`, `seat_started` or `seat_stopped`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The event in words, on one line.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Its position in the log.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "at",
+        "kind",
+        "by",
+        "item",
+        "decision",
+        "line"
+      ],
+      "type": "object"
+    },
+    "ProgressItem": {
+      "description": "An item as the progress page lists it.",
+      "properties": {
+        "audited_by": {
+          "description": "The seats that have reviewed it, in order; empty while no\nauditor has.",
+          "items": {
+            "$ref": "#/$defs/AgentName"
+          },
+          "type": "array"
+        },
+        "goal_start": {
+          "description": "The start of its goal: its first sentence, cut at 120\ncharacters and ending in `…` when cut.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "seat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The seat holding it while claimed, and the seat that did it once\ndone or merged; null otherwise."
+        },
+        "state": {
+          "description": "Its state as `ris summary` shows it: `ready`, `waiting` (ready,\nwith a dependency not yet merged), `claimed`, `blocked`, `done`\nor `merged`.",
+          "type": "string"
+        },
+        "waits_on": {
+          "description": "What it waits on, by id: for a blocked item, the decisions,\nitems and person actions it is set aside on; for a waiting one,\nits dependencies not yet merged. Empty otherwise.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "goal_start",
+        "state",
+        "seat",
+        "waits_on",
+        "audited_by"
       ],
       "type": "object"
     },
@@ -5412,10 +5651,13 @@
         "data"
       ],
       "type": "object"
+    },
+    "page.progress": {
+      "$ref": "#/$defs/Progress"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Every outcome of every ris command run with --json is one envelope on stdout; a stream prints one envelope per line. The data of each command is under $defs as data.<command>, with _ for a space in the command. Objects are open: within a format keys are added, never removed, renamed or reshaped.",
+  "description": "Every outcome of every ris command run with --json is one envelope on stdout; a stream prints one envelope per line. The data of each command is under $defs as data.<command>, with _ for a space in the command. The document a page of ris draws is under $defs as page.<page>. Objects are open: within a format keys are added, never removed, renamed or reshaped.",
   "oneOf": [
     {
       "$ref": "#/$defs/envelope.success"
