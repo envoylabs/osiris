@@ -1,12 +1,13 @@
 //! The map page's script, run: the page `page` writes is taken apart
 //! into its markup, its document and its script, and the script runs in
-//! a JavaScript engine against a stand-in for the browser
-//! (`map_page.js`), so an error in it at run time fails a test. d3 is a
-//! stub there: the graph's drawing is not run, the list, the view
-//! switch and the diff pane are.
+//! a JavaScript engine against the stand-in for the browser
+//! (`crate::page_stand_in`) with the map's own helpers (`map_page.js`),
+//! so an error in it at run time fails a test. d3 is a stub there: the
+//! graph's drawing is not run, the list, the view switch and the diff
+//! pane are.
 
 use super::*;
-use boa_engine::{Context, Source};
+use crate::page_stand_in::Page;
 
 fn tree(files: &[(&str, &str)]) -> Tree {
     files
@@ -15,110 +16,20 @@ fn tree(files: &[(&str, &str)]) -> Tree {
         .collect()
 }
 
-/// The stand-in for the browser, and d3's stub.
-const STAND_IN: &str = include_str!("map_page.js");
+/// The map page's helpers for the stand-in, and d3's stub.
+const HELPERS: &str = include_str!("map_page.js");
 
-/// The elements of the page's markup that the script can reach: each
-/// with an id, and the first of each tag (for `body` and `header`),
-/// with its attributes. A small reader of tags, enough for markup that
-/// `page` writes; it is not an HTML parser.
-fn elements(markup: &str) -> Vec<serde_json::Value> {
-    let mut out = Vec::new();
-    let mut rest = markup;
-    while let Some(at) = rest.find('<') {
-        rest = &rest[at + 1..];
-        let name_len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .unwrap_or(rest.len());
-        let tag = &rest[..name_len];
-        if tag.is_empty() || !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            continue;
-        }
-        let mut attrs = serde_json::Map::new();
-        let mut s = &rest[name_len..];
-        loop {
-            s = s.trim_start();
-            if s.starts_with('>') || s.starts_with("/>") || s.is_empty() {
-                break;
-            }
-            let end = s
-                .find(|c: char| c == '=' || c == '>' || c.is_whitespace())
-                .unwrap_or(s.len());
-            let name = &s[..end];
-            s = &s[end..];
-            let value = if let Some(after) = s.strip_prefix("=\"") {
-                let close = after.find('"').expect("a closed attribute value");
-                s = &after[close + 1..];
-                &after[..close]
-            } else {
-                ""
-            };
-            attrs.insert(name.to_owned(), value.into());
-        }
-        rest = s;
-        out.push(serde_json::json!({ "tag": tag.to_ascii_lowercase(), "attrs": attrs }));
-    }
-    out.retain(|e| {
-        e["attrs"].get("id").is_some() || matches!(e["tag"].as_str(), Some("body" | "header"))
-    });
-    out
-}
+/// The id of the element that holds the map's document.
+const DATA: &str = "map-data";
 
-/// The page's parts: its markup up to the document's element, which
-/// it includes, the document as the
-/// page embeds it, and the script that draws it.
+/// The page's markup, document and script.
 fn parts(html: &str) -> (&str, &str, &str) {
-    let open = "<script id=\"map-data\" type=\"application/json\">";
-    let data_at = html.find(open).expect("the data element");
-    let data = &html[data_at + open.len()..];
-    let data = &data[..data.find("</script>").unwrap()];
-    let script_at = html.rfind("<script>").expect("the page's script") + "<script>".len();
-    let script = &html[script_at..];
-    let script = &script[..script.find("</script>").unwrap()];
-    (&html[..data_at + open.len()], data, script)
+    crate::page_stand_in::parts(html, DATA)
 }
 
-/// A page whose script has run in the stand-in, or the error it threw.
-struct Page(Context);
-
-impl Page {
-    fn run(html: &str, script: &str) -> Result<Page, String> {
-        let (markup, data, _) = parts(html);
-        let mut page = Page(Context::default());
-        page.eval(STAND_IN)?;
-        let build = format!(
-            "__build({}, {});",
-            serde_json::Value::Array(elements(markup)),
-            serde_json::Value::String(data.to_owned())
-        );
-        page.eval(&build)?;
-        page.eval(script)?;
-        Ok(page)
-    }
-
-    fn eval(&mut self, code: &str) -> Result<String, String> {
-        let value = self
-            .0
-            .eval(Source::from_bytes(code))
-            .map_err(|e| e.to_string())?;
-        if value.is_undefined() {
-            return Ok(String::new());
-        }
-        value
-            .to_string(&mut self.0)
-            .map(|s| s.to_std_string_escaped())
-            .map_err(|e| e.to_string())
-    }
-
-    fn state(&mut self) -> serde_json::Value {
-        serde_json::from_str(&self.eval("__state()").expect("the page reads back")).unwrap()
-    }
-
-    fn act(&mut self, code: &str) {
-        if let Err(e) = self.eval(code) {
-            panic!("the page's script threw on `{code}`: {e}");
-        }
-    }
+/// The map page with `script` run in place of its own.
+fn run(html: &str, script: &str) -> Result<Page, String> {
+    Page::run(html, DATA, HELPERS, script)
 }
 
 /// A phase's map: a judged-high file that sorts last by name, a file
@@ -259,7 +170,7 @@ fn the_list_s_rows_follow_the_document_s_ranked_order() {
     assert_eq!(ranked[0], "src/z.rs", "the judged-high file leads");
     assert!(!ranked.contains(&"src/same.rs".to_owned()));
     let (_, _, script) = parts(&html);
-    let mut page = Page::run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let state = page.state();
     assert_eq!(
         row_paths(&state),
@@ -272,7 +183,7 @@ fn the_list_s_rows_follow_the_document_s_ranked_order() {
 fn the_page_opens_on_the_list_and_the_view_switch_shows_each_view() {
     let html = page(&document_at_file_level());
     let (_, _, script) = parts(&html);
-    let mut page = Page::run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let views = |s: &serde_json::Value| {
         let p = &s["pressed"];
         (
@@ -337,7 +248,7 @@ fn a_row_opens_its_file_s_diff_in_the_pane_and_escape_closes_it() {
     let (doc, html) = the_page();
     let ranked = ranked(&doc);
     let (_, _, script) = parts(&html);
-    let mut page = Page::run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let paned =
         |s: &serde_json::Value| s["body"].as_str().unwrap().split(' ').any(|c| c == "paned");
     assert!(!paned(&page.state()));
@@ -393,7 +304,7 @@ fn a_marked_line_in_a_function_opens_the_calls_view_on_that_function() {
         "the fixture holds a marked line inside a function"
     );
     let (_, _, script) = parts(&html);
-    let mut page = Page::run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let s = page.state();
     assert_eq!(row_paths(&s), ranked(&doc), "every row is drawn");
     assert_eq!(
@@ -457,7 +368,7 @@ fn the_one_step_marks_are_folded_under_a_count_below_the_direct_marks() {
 
     let html = page(&doc);
     let (_, _, script) = parts(&html);
-    let mut page = Page::run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let s = page.state();
     // The direct mark stands outside the fold, and first.
     assert_eq!(s["marks"].as_array().unwrap().len(), 1, "{s}");
@@ -498,7 +409,7 @@ fn the_one_step_marks_are_folded_under_a_count_below_the_direct_marks() {
 fn the_calls_button_opens_on_the_first_changed_function() {
     let (_, html) = the_page();
     let (_, _, script) = parts(&html);
-    let mut page = Page::run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     page.act("__click('view-calls')");
     let s = page.state();
     assert_eq!(s["pressed"]["calls"], "true", "{s}");
@@ -526,7 +437,7 @@ fn the_page_draws_this_repository_s_last_closed_phase() {
 
     let html = page(&doc);
     let (_, _, script) = parts(&html);
-    let mut page = Page::run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let s = page.state();
     let ranked = ranked(&doc);
     assert!(!ranked.is_empty());
@@ -595,13 +506,13 @@ fn the_lookup_assigned_after_the_list_fails_on_a_marked_line_in_a_function() {
     let (_, _, script) = parts(&html);
     let broken = with_the_lookup_after_the_list(script);
     assert_ne!(broken, script);
-    let err = Page::run(&html, &broken)
+    let err = run(&html, &broken)
         .err()
         .expect("the list's first marked line throws");
     assert!(err.contains("not a callable function"), "{err}");
 
     let html = page(&document_at_file_level());
-    assert!(Page::run(&html, &broken).is_ok());
+    assert!(run(&html, &broken).is_ok());
 }
 
 #[test]
@@ -613,7 +524,7 @@ fn an_error_in_the_script_at_run_time_fails_here() {
     let click = "tr.addEventListener(\"click\", function () { pick(n); });";
     assert!(script.contains(click));
     let broken = script.replacen(click, &click.replace("pick(n)", "pikc(n)"), 1);
-    let mut page = Page::run(&html, &broken).unwrap_or_else(|e| panic!("it loads: {e}"));
+    let mut page = run(&html, &broken).unwrap_or_else(|e| panic!("it loads: {e}"));
     let err = page.eval("__clickRow(0)").expect_err("the click throws");
     assert!(err.contains("pikc"), "{err}");
 
@@ -623,8 +534,5 @@ fn an_error_in_the_script_at_run_time_fails_here() {
         1,
     );
     assert_ne!(broken, script);
-    assert!(
-        Page::run(&html, &broken).is_err(),
-        "an element the markup lacks"
-    );
+    assert!(run(&html, &broken).is_err(), "an element the markup lacks");
 }

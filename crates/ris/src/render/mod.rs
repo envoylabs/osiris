@@ -19,7 +19,7 @@ mod report;
 mod show;
 mod summary;
 
-pub use progress::{GOAL_START, PROGRESS_EVENTS, progress};
+pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
 pub use report::{Tally, report, report_data, tally};
 pub use show::show;
 pub use summary::{phase_state, summary};

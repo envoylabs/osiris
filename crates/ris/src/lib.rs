@@ -26,3 +26,7 @@ pub mod schema;
 pub mod status;
 pub mod style;
 pub mod syntax;
+
+#[cfg(test)]
+#[path = "tests/page_stand_in.rs"]
+pub(crate) mod page_stand_in;
