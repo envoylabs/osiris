@@ -586,7 +586,14 @@ Functional core, imperative shell; hexagonal between components.
   that prefer tools.
 - **Agent runners:** one adapter per agent tool. Start an agent on an
   item with a worktree, an environment and the applicable rules; stream
-  its output; report done or failed. Vendor independence lives here.
+  its output; report done or failed. Vendor independence lives here:
+  the runner works out what is the same for every tool (the prompt,
+  where a seat may and may never write, starting the program and
+  keeping its output), and an adapter, picked by the seat's `runner`
+  field, puts it into its tool's terms: the program, the command line
+  with permissions and sandbox in the tool's syntax, the rules files
+  the tool loads, and how its output is read back. One adapter is
+  built, for Claude Code.
   `ris status` reads how a seat's last run ended and says why it
   stopped: nothing left to claim, paused by the person, a setup fault,
   or the agent tool's usage limit with the time it resets.
@@ -636,7 +643,23 @@ Functional core, imperative shell; hexagonal between components.
   function most of the repository calls or is called by is said once
   for a file and adds nothing to a function's level. The list gives
   the direct marks first and the one-step marks as a count. A file of
-  another language stays at file level.
+  another language stays at file level. Separately from that reading,
+  the code the page draws (a diff's lines, a function's lines) is
+  coloured by its syntax: the colours are worked out when the map is
+  built, from the whole file on each side of the diff, by a highlighter
+  with definitions for many more languages (syntect, with the
+  definitions two-face adds), and travel in the document, so the page
+  stays self-contained.
+  The progress of the work is a second document and a second page of
+  the same kind: one function builds, from the log and the seats'
+  runs, the open phase and its state, its items, each seat, the
+  decisions waiting, failed checks and the latest events, with the
+  types `ris summary --json` uses; `ris progress`, the person's, opens
+  its page in the window and keeps it current. A page that changes
+  asks for what is new: the window serves, beside the page and under
+  the same scheme, the document as it is at each request, and the page
+  fetches it on a timer, so still no port is opened. `ris progress`
+  keeps that document current on a thread that only reads the store.
 - **Language:** Rust for the core, daemon and CLI.
 
 ## Runtime and environments

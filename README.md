@@ -27,13 +27,14 @@ is queued for the review. Design: `PLAN.md`.
 ## Quickstart
 
 ```
-cargo install --path crates/ris          # --features window: the map in a native window
+cargo install --path crates/ris          # --features window: the map and the progress page in a native window
 export RIS_AGENT=person                  # you; agents get their seat's name
 cd your-repo && ris init --local         # nothing tracked changes
 # .osiris/config.toml: the denylist, the seats, what agents may do
 ris phase open "the goal"               # 1. branches phase/P-1 from main; --branch names it
 ris item add "a task"                    #    or: ris import backlog.toml
 ris up                                   # 2. worktrees, then every seat's agent
+ris progress                             #    the work as it goes, in a window that keeps itself current
 ris phase review                         # 3. review: the phase, each queued decision, its changes ranked by risk
 ris map                                  #    and what the phase did to the code, as one page in a window or the browser
 ris map main..feature                    #    or any git range, in any repository: Rust, TypeScript, Go, Clojure

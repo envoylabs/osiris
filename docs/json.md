@@ -554,3 +554,38 @@ or reshaped.
   none, and the object is empty when `base` is null.
 
 `crates/ris/tests/map.rs` pins these keys.
+
+## The progress document
+
+The progress of the work is one JSON object that the progress page
+draws (`ris progress` opens the page in a window and hands it a new
+document whenever the log or a seat's run has moved). No command prints
+it: `ris progress` has no `--json`. It is in the schema as `Progress`,
+so another renderer can draw the same picture, and where `ris summary
+--json` carries a part the same types are used, so the two cannot
+disagree.
+
+- `phase` is the open phase and `phase_state` its state in one line and
+  as counts, as `ris summary` gives them; both are null with no phase
+  open. Then `next_phase` names the phase the next `ris phase open`
+  opens and the items tagged for it; it is null while a phase is open.
+- `items` are the open phase's items that are neither superseded nor
+  retired, in id order: `id`, `goal_start` (the goal's first sentence,
+  cut at 120 characters), `state` as `ris summary` shows it (`ready`,
+  `waiting`, `claimed`, `blocked`, `done` or `merged`), `seat` (who
+  holds it, or who did it), `waits_on` (the ids it is set aside on or
+  whose merge it waits for) and `audited_by`.
+- `graph` is what waits on what in the open phase, the tree `ris
+  summary` draws, with the open decisions and person actions attached.
+- `seats` is every seat as `ris summary` gives it: running or stopped
+  and why, its last activity and what it holds.
+- `decisions` are the open substantive decisions of every phase, which
+  wait on the person.
+- `failed_checks` are the failed runs of checks on the open phase's
+  items, newest first: `item`, `check`, `evidence`, `at` (milliseconds
+  since the Unix epoch, 0 when unknown) and `passed_since`, true when a
+  later run of the same check on the same item passed.
+- `events` are the latest of the whole log, newest first, at most 30:
+  `seq`, `at`, `kind` (`claim`, `merge`, `finding`, `decision_raised`,
+  `decision_taken`, `seat_started` or `seat_stopped`), `by`, the `item`
+  or `decision` it is about, and `line`, the event in words.

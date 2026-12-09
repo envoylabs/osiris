@@ -37,7 +37,7 @@ export RIS_AGENT=person
 
 ```sh
 cargo install --path crates/ris        # from the osiris repository
-                                       # --features window: `ris map` in a native window
+                                       # --features window: `ris map` and `ris progress` in a native window
 cd your-repo
 ris init --local
 ```
@@ -288,6 +288,18 @@ claim, paused by the person, a setup fault, the agent tool's usage
 limit (with the time it resets, when the tool says), or ended for any
 other ending, read from how its last run ended.
 
+`ris progress` shows the same while the seats work, in a window that
+keeps itself current: the phase and its state in one line, its items as
+the summary draws them (click one for what it waits on, its failed
+checks and its events), each seat running or stopped and why, the
+decisions waiting for you, failed checks, and the latest events. What
+changed while you looked away is marked when you come back. It is
+yours alone, and stays until you close the window. It needs a `ris`
+built with its `window` feature (section 5 says how); one built
+without says so, and `ris summary` and `ris status` show the same in
+the terminal. Nothing listens on a port: the page asks the window for
+its data, and the window answers from the store, which it only reads.
+
 A worktree is brought up to the phase branch only when that loses
 nothing: its branch has no commits of its own, its seat holds no claimed
 item, and it has no uncommitted or untracked files. A worktree behind
@@ -432,7 +444,10 @@ the highest first, each with its lines added and removed and the
 reasons for its level. The graph is the other view: hover a file for
 its path and numbers, drag it, scroll to zoom. In either, click a file
 to read its diff for the phase in a pane beside it (click another file
-to swap it, Esc or the pane's button to close it). `ris map` also
+to swap it, Esc or the pane's button to close it). Code is coloured by
+its syntax, there and in the calls view below, for every language the
+highlighter knows by a file's name (far more than the four the map
+reads inside); a file of any other is drawn plain. `ris map` also
 lists the changed files with their risk, the highest first; that list
 is all a seat gets, and all you get when the output is piped, since
 nothing is opened then. `ris map --list` prints the same list as the
