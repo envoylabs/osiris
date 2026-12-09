@@ -1,0 +1,112 @@
+//! Runner adapters: what differs between one agent tool and another
+//! (D-27).
+//!
+//! The runner (`crate::runner`) works out what is the same for every
+//! tool: the prompt, where a seat may write and what it may never
+//! write, and how a run is started and its output kept. An adapter
+//! turns those into its own tool's terms: the program, the command line
+//! (permissions and sandbox in the tool's syntax), the rules files the
+//! tool loads by name, and how the tool's output is read back.
+//!
+//! A seat's adapter is the one its `runner` field names; with none
+//! named it is the first here. One adapter so far, for Claude Code.
+//! Adding a tool is adding a module beside `claude` and a line in
+//! `ALL`.
+
+use std::path::PathBuf;
+
+use crate::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
+use crate::drill::ToolUse;
+use crate::runner::RunEnd;
+
+pub mod claude;
+
+/// What every adapter is given to start a seat's agent, the same for
+/// every tool.
+pub struct Inputs<'a> {
+    /// What the agent is told when it starts.
+    pub prompt: &'a str,
+    /// The seat's role, which sets what its agent may do.
+    pub role: Role,
+    /// The project's checks, which a writing seat may run.
+    pub checks: &'a ChecksConfig,
+    /// The project's own additions to what the role may do
+    /// (`[runner.allow]`), in the tool's syntax.
+    pub allow: &'a [String],
+    /// Where the agent may write besides its own directory.
+    pub write: &'a [String],
+    /// What the agent must never write, with its file tools or its
+    /// shell.
+    pub protected: &'a [PathBuf],
+    /// The hosts the agent may reach.
+    pub network: &'a [String],
+    /// The model to ask for, in the tool's own naming; `None` for the
+    /// tool's default.
+    pub model: Option<&'a str>,
+}
+
+/// One agent tool, as the runner drives it and reads it.
+pub trait Adapter: Sync {
+    /// The name a seat's `runner` field picks this adapter by, and the
+    /// name a run's record carries.
+    fn name(&self) -> &'static str;
+
+    /// The program to start, found on PATH.
+    fn program(&self, runner: &RunnerConfig) -> String;
+
+    /// The command line for an unattended run: anything outside what
+    /// `inputs` allow is refused rather than asked, since nobody is
+    /// there to answer.
+    fn args(&self, inputs: &Inputs) -> Vec<String>;
+
+    /// The rules files the tool loads from a directory, by name.
+    fn rules_files(&self) -> &'static [&'static str];
+
+    /// One line of a run's output as text: what was said and which tool
+    /// was used, anything not understood shown as it is; `None` for a
+    /// bookkeeping line with nothing to read.
+    fn render_line(&self, line: &str) -> Option<String>;
+
+    /// How a run ended, from its whole output.
+    fn run_end(&self, text: &str) -> RunEnd;
+
+    /// Every tool use in a run's output, in order, in the drill's terms
+    /// (`crate::drill`).
+    fn tool_uses(&self, log: &str) -> Vec<ToolUse>;
+}
+
+/// Every adapter. The first is the one a seat gets when it names none.
+static ALL: &[&dyn Adapter] = &[&claude::Claude];
+
+/// The adapter a seat's `runner` field names, unset meaning the first;
+/// `None` when no adapter has that name.
+pub fn named(runner: Option<&str>) -> Option<&'static dyn Adapter> {
+    match runner {
+        None => ALL.first().copied(),
+        Some(name) => ALL.iter().copied().find(|a| a.name() == name),
+    }
+}
+
+/// The adapter that reads a seat's runs. A seat naming a runner with no
+/// adapter is refused before it starts, so any run it has was written
+/// by the first adapter's tool.
+pub fn reading(seat: &AgentConfig) -> &'static dyn Adapter {
+    named(seat.runner.as_deref()).unwrap_or(ALL[0])
+}
+
+/// The rules files any adapter's tool loads from a directory, each name
+/// once. Seats on different tools share one tree, so what protects one
+/// tool's rules files protects every tool's.
+pub fn rules_files() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for name in ALL.iter().flat_map(|a| a.rules_files().iter().copied()) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "tests/adapter.rs"]
+mod tests;

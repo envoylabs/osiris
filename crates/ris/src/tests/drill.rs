@@ -1,4 +1,7 @@
-use super::*;
+/// The drill's faults for a run log as Claude Code writes it.
+fn cold_start(log: &str) -> Vec<String> {
+    super::cold_start(&crate::adapter::claude::tool_uses(log))
+}
 
 fn bash(c: &str) -> String {
     serde_json::json!({"type": "assistant", "message": {"content": [

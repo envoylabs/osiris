@@ -165,8 +165,9 @@ fn require_one_commit(p: &Project, l: &Loaded, item: ItemId, commit: &str) -> Re
 
 /// What rebasing a branch onto another would meet.
 pub(crate) enum RebaseOutlook {
-    /// No conflict. `rules` are the rules files (`RULES_FILES`, from the
-    /// top of the tree) the rebase would rewrite in the worktree.
+    /// No conflict. `rules` are the rules files
+    /// (`ris::adapter::rules_files`, from the top of the tree) the
+    /// rebase would rewrite in the worktree.
     Clean { rules: Vec<String> },
     /// The files that conflict.
     Conflict(Vec<String>),

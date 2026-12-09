@@ -1,0 +1,259 @@
+//! The adapter for Claude Code: its permissions and sandbox settings in
+//! its own syntax, its command line, the rules files it loads, and its
+//! stream JSON read back.
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use super::{Adapter, Inputs};
+use crate::config::{ChecksConfig, Role, RunnerConfig};
+use crate::drill::ToolUse;
+use crate::runner::RunEnd;
+
+/// Claude Code.
+pub struct Claude;
+
+impl Adapter for Claude {
+    fn name(&self) -> &'static str {
+        "claude"
+    }
+
+    /// `[runner] program`, which is `claude` unless the project names
+    /// another.
+    fn program(&self, runner: &RunnerConfig) -> String {
+        runner.program.clone()
+    }
+
+    fn args(&self, inputs: &Inputs) -> Vec<String> {
+        let allow = allowlist(inputs.role, inputs.checks, inputs.allow);
+        let deny = deny_edits(inputs.protected);
+        let protected: Vec<String> = inputs
+            .protected
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        let settings = sandbox_settings(inputs.write, &protected, inputs.network);
+        claude_args(inputs.prompt, &allow, &deny, &settings, inputs.model)
+    }
+
+    fn rules_files(&self) -> &'static [&'static str] {
+        RULES_FILES
+    }
+
+    fn render_line(&self, line: &str) -> Option<String> {
+        render_line(line)
+    }
+
+    fn run_end(&self, text: &str) -> RunEnd {
+        run_end(text)
+    }
+
+    fn tool_uses(&self, log: &str) -> Vec<ToolUse> {
+        tool_uses(log)
+    }
+}
+
+/// Tool permissions every role has: reading, and `ris` itself.
+const READ: &[&str] = &["Read", "Grep", "Glob", "Bash(ris *)"];
+/// What writing seats add: edits, and git.
+const WRITE: &[&str] = &["Edit", "Write", "Bash(git *)"];
+/// What an auditor adds: reading history, never writing it.
+const AUDIT: &[&str] = &[
+    "Bash(git log *)",
+    "Bash(git diff *)",
+    "Bash(git show *)",
+    "Bash(git status)",
+];
+
+/// The tool permissions for a role: the built-in list, the project's
+/// check commands for a writing seat, then the configured additions.
+pub fn allowlist(role: Role, checks: &ChecksConfig, extra: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = READ.iter().map(|s| (*s).to_owned()).collect();
+    match role {
+        Role::Lead | Role::Builder => {
+            out.extend(WRITE.iter().map(|s| (*s).to_owned()));
+            out.extend(
+                checks
+                    .checks
+                    .values()
+                    .map(|c| format!("Bash({})", c.command)),
+            );
+        }
+        Role::Auditor => out.extend(AUDIT.iter().map(|s| (*s).to_owned())),
+        // Reading and `ris` only: everything it does goes through ris.
+        Role::Advisor => {}
+    }
+    for e in extra {
+        if !out.contains(e) {
+            out.push(e.clone());
+        }
+    }
+    out
+}
+
+/// Claude Code's sandbox settings, as JSON: on, with no way out,
+/// writing only where the seat works and where `ris` and `git` must,
+/// and never to `protected`.
+pub fn sandbox_settings(write: &[String], protected: &[String], network: &[String]) -> String {
+    json!({
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            "filesystem": { "allowWrite": write, "denyWrite": protected },
+            "network": { "allowedDomains": network },
+        }
+    })
+    .to_string()
+}
+
+/// The rules files Claude Code loads from a directory, by name: what
+/// osiris writes (`OSIRIS.md`, and `CLAUDE.local.md` importing it) and
+/// what a project may use instead (`AGENTS.md`, `CLAUDE.md`, and
+/// `.claude/CLAUDE.md`).
+const RULES_FILES: &[&str] = &[
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".claude/CLAUDE.md",
+    crate::project::LOCAL_IMPORT_FILE,
+    crate::project::RULES_FILE,
+];
+
+/// Deny rules for Claude Code's own file tools, by absolute path. Deny
+/// rules are checked before allow rules.
+pub fn deny_edits(protected: &[PathBuf]) -> Vec<String> {
+    protected
+        .iter()
+        .map(|p| format!("Edit(/{})", p.display()))
+        .collect()
+}
+
+/// Claude Code's command line for an unattended run: print mode,
+/// streamed JSON, refused rather than asked outside the allowlist.
+pub fn claude_args(
+    prompt: &str,
+    allow: &[String],
+    deny: &[String],
+    settings: &str,
+    model: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p",
+        prompt,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--allowedTools",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    args.push(allow.join(","));
+    if !deny.is_empty() {
+        args.push("--disallowedTools".into());
+        args.push(deny.join(","));
+    }
+    args.push("--settings".into());
+    args.push(settings.to_owned());
+    if let Some(m) = model {
+        args.push("--model".into());
+        args.push(m.to_owned());
+    }
+    args
+}
+
+/// One line of a run's output as text: Claude Code's stream JSON turned
+/// into what was said and which tool was used, anything else shown as
+/// it is; `None` for bookkeeping lines with nothing to read.
+pub fn render_line(line: &str) -> Option<String> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Some(line.to_owned());
+    };
+    match v["type"].as_str() {
+        Some("assistant") => {
+            let parts: Vec<String> = v["message"]["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| match c["type"].as_str() {
+                    Some("text") => c["text"].as_str().map(str::to_owned),
+                    Some("tool_use") => Some(format!(
+                        "→ {} {}",
+                        c["name"].as_str().unwrap_or("tool"),
+                        c["input"]["command"]
+                            .as_str()
+                            .or(c["input"]["file_path"].as_str())
+                            .unwrap_or("")
+                    )),
+                    _ => None,
+                })
+                .collect();
+            (!parts.is_empty()).then(|| parts.join("\n"))
+        }
+        Some("result") => Some(format!(
+            "== {} ==",
+            v["subtype"].as_str().unwrap_or("result")
+        )),
+        Some("user" | "system") => None,
+        _ => Some(line.to_owned()),
+    }
+}
+
+/// How a run ended, from its whole output `text`: the last record
+/// whose `type` is `result`. A usage limit is an error result whose
+/// text says the limit was hit, as Claude Code writes it ("You've hit
+/// your 5-hour limit · resets 3:20am (UTC)"); the reset time
+/// is the text after "resets".
+pub fn run_end(text: &str) -> RunEnd {
+    let Some(result) = text.lines().rev().find_map(|line| {
+        let v = serde_json::from_str::<Value>(line).ok()?;
+        (v["type"] == "result").then_some(v)
+    }) else {
+        return RunEnd::NoResult;
+    };
+    if result["is_error"] != true {
+        return RunEnd::Finished;
+    }
+    let said = result["result"].as_str().unwrap_or("");
+    let lower = said.to_lowercase();
+    if lower.contains("usage limit") || (lower.contains("hit your") && lower.contains("limit")) {
+        let resets = ["resets ", "Resets "]
+            .iter()
+            .find_map(|word| said.find(word).map(|at| at + word.len()))
+            .map(|from| said[from..].trim().trim_end_matches('.'))
+            .filter(|r| !r.is_empty())
+            .map(str::to_owned);
+        RunEnd::UsageLimit { resets }
+    } else {
+        RunEnd::Error
+    }
+}
+
+/// Every tool use in a run log, in order. Lines that are not Claude
+/// Code's stream JSON are skipped.
+pub fn tool_uses(log: &str) -> Vec<ToolUse> {
+    log.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["type"] == "assistant")
+        .flat_map(|v| {
+            v["message"]["content"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter(|c| c["type"] == "tool_use")
+        .map(|c| ToolUse {
+            name: c["name"].as_str().unwrap_or_default().to_owned(),
+            input: c["input"].clone(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "tests/claude.rs"]
+mod tests;

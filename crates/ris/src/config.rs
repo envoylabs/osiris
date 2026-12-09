@@ -177,8 +177,9 @@ fn default_worktrees() -> String {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerConfig {
-    /// The agent tool's program, found on PATH. Its adapter is chosen
-    /// by this name; `claude` is the only adapter so far.
+    /// Claude Code's program, found on PATH: what the `claude` adapter
+    /// starts. The adapter itself is chosen by a seat's `runner` field
+    /// (`crate::adapter`), not by this name.
     #[serde(default = "default_program")]
     pub program: String,
     /// More tool permissions per role, in the agent tool's own syntax,
@@ -260,7 +261,8 @@ impl Default for Config {
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub role: Role,
-    /// The runner adapter that drives this seat, when runners exist.
+    /// The runner adapter that drives this seat, by its name
+    /// (`crate::adapter`). Unset: the adapter for Claude Code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
     /// The model the runner asks for, in the agent tool's own naming.

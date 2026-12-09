@@ -18,6 +18,7 @@ use serde::Serialize;
 use ris_core::ids::AgentName;
 use ris_core::primitives::ItemState;
 
+use crate::adapter::Adapter;
 use crate::config::Role;
 use crate::project::{Loaded, Project};
 use crate::render::Output;
@@ -117,32 +118,40 @@ pub fn stopped_words(s: &Stopped) -> String {
     }
 }
 
-/// A seat's stop, from its latest run file in `runs`; `None` when it
-/// has never run or the file cannot be read.
-fn stop_of(runs: &Path, seat: &str, faulted: bool, paused: bool, holds: bool) -> Option<Stopped> {
+/// A seat's stop, from its latest run file in `runs` as `reads` reads
+/// it; `None` when it has never run or the file cannot be read.
+fn stop_of(
+    runs: &Path,
+    seat: &str,
+    reads: &dyn Adapter,
+    faulted: bool,
+    paused: bool,
+    holds: bool,
+) -> Option<Stopped> {
     let path = crate::runner::latest_run(runs, seat)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(stopped(
-        crate::runner::run_end(&text),
-        faulted,
-        paused,
-        holds,
-    ))
+    Some(stopped(reads.run_end(&text), faulted, paused, holds))
 }
 
 /// How long a seat's last activity line may be on screen.
 const ACTIVITY_WIDTH: usize = 60;
 
-/// A running seat's activity, from its latest run file: the file's last
-/// modification is when its output last changed. `None` when it has no
-/// run file or the file cannot be read.
-pub fn activity(runs: &Path, seat: &str, quiet_after: u64, now: SystemTime) -> Option<Activity> {
+/// A running seat's activity, from its latest run file as `reads` reads
+/// it: the file's last modification is when its output last changed.
+/// `None` when it has no run file or the file cannot be read.
+pub fn activity(
+    runs: &Path,
+    seat: &str,
+    reads: &dyn Adapter,
+    quiet_after: u64,
+    now: SystemTime,
+) -> Option<Activity> {
     let path = crate::runner::latest_run(runs, seat)?;
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
     let text = std::fs::read_to_string(&path).ok()?;
     let quiet = now.duration_since(modified).unwrap_or(Duration::ZERO);
     Some(Activity {
-        last: crate::runner::last_activity(&text, ACTIVITY_WIDTH),
+        last: crate::runner::last_activity(reads, &text, ACTIVITY_WIDTH),
         quiet_seconds: quiet.as_secs(),
         stuck: quiet > Duration::from_secs(quiet_after),
     })
@@ -213,11 +222,13 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let phase_branch = phase_branch(p, l).or_else(|| here.clone());
     let runs = p.root.join(crate::project::DIR).join("runs");
     let now = SystemTime::now();
+    let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
         .agents
         .iter()
         .map(|(name, cfg)| {
             let claim = claim_of(l, name);
+            let reads = crate::adapter::reading(cfg);
             // Its own worktree if it writes and has one. Otherwise an
             // auditor, an advisor, and a lead working at width one, use
             // the main checkout; a builder without one has nowhere to
@@ -261,7 +272,14 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let stopped = if running {
                 None
             } else {
-                stop_of(&runs, name, !faults.is_empty(), paused, claim.is_some())
+                stop_of(
+                    &runs,
+                    name,
+                    reads,
+                    !faults.is_empty(),
+                    paused,
+                    claim.is_some(),
+                )
             };
             Seat {
                 seat: name.clone(),
@@ -275,7 +293,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 paused,
                 running,
                 activity: running
-                    .then(|| activity(&runs, name, p.config.runner.quiet_after_seconds, now))
+                    .then(|| activity(&runs, name, reads, quiet_after, now))
                     .flatten(),
                 faults,
                 stopped,
@@ -309,12 +327,14 @@ pub fn summary_seats(
 ) -> Vec<crate::schema::SummarySeat> {
     let runs = p.root.join(crate::project::DIR).join("runs");
     let now = SystemTime::now();
+    let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
         .agents
         .iter()
         .map(|(name, cfg)| {
             let seat = AgentName(name.clone());
             let claim = claim_of(l, name);
+            let reads = crate::adapter::reading(cfg);
             let running = l.state.running.contains_key(&seat) && alive(name);
             let faulted = l.state.faults.get(&seat).is_some_and(|f| !f.is_empty());
             let stopped = if running {
@@ -323,6 +343,7 @@ pub fn summary_seats(
                 stop_of(
                     &runs,
                     name,
+                    reads,
                     faulted,
                     l.state.paused.contains(&seat),
                     claim.is_some(),
@@ -333,7 +354,7 @@ pub fn summary_seats(
                 role: cfg.role,
                 running,
                 activity: running
-                    .then(|| activity(&runs, name, p.config.runner.quiet_after_seconds, now))
+                    .then(|| activity(&runs, name, reads, quiet_after, now))
                     .flatten(),
                 stopped,
                 attended: !cfg.start,

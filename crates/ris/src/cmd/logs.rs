@@ -8,11 +8,13 @@ use ris_core::ids::AgentName;
 use crate::emit;
 
 /// `ris logs`: the seat's latest run, with the agent tool's stream
-/// rendered as text where it is understood and shown raw otherwise.
+/// rendered as text where its adapter understands it and shown raw
+/// otherwise.
 pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<Output, CliError> {
-    if !p.config.agents.contains_key(seat) {
+    let Some(cfg) = p.config.agents.get(seat) else {
         return Err(CliError::UnknownAgent(seat.to_owned()));
-    }
+    };
+    let reads = ris::adapter::reading(cfg);
     let dir = p.root.join(ris::project::DIR).join("runs");
     let Some(path) = ris::runner::latest_run(&dir, seat) else {
         return Ok(Output::of(
@@ -38,7 +40,7 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         let (lines, next) = ris::runner::lines_from(&text, at, !running);
         at = next;
         for line in lines {
-            let Some(shown) = ris::runner::render_line(line) else {
+            let Some(shown) = reads.render_line(line) else {
                 continue;
             };
             if follow {
@@ -112,8 +114,9 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
             let live = running.contains_key(&AgentName(seat.clone()));
             let (lines, next) = ris::runner::lines_from(&file, from, !live);
             at.insert(seat.clone(), (path, next));
+            let reads = ris::adapter::reading(&p.config.agents[seat]);
             for line in lines {
-                let Some(shown) = ris::runner::render_line(line) else {
+                let Some(shown) = reads.render_line(line) else {
                     continue;
                 };
                 for part in shown.lines() {

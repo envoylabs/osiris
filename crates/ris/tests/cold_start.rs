@@ -99,7 +99,8 @@ impl Scratch {
             .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
             .collect();
         assert_eq!(runs.len(), 1, "one run, of a fresh seat: {runs:?}");
-        ris::drill::cold_start(&fs::read_to_string(&runs[0]).unwrap())
+        let log = fs::read_to_string(&runs[0]).unwrap();
+        ris::drill::cold_start(&ris::adapter::claude::tool_uses(&log))
     }
 }
 

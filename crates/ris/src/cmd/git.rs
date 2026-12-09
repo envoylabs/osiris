@@ -34,10 +34,11 @@ pub(crate) fn branch_exists(dir: &Path, name: &str) -> bool {
     .is_ok()
 }
 
-/// The rules files (`RULES_FILES`, from the top of the tree) that
-/// differ between `from` and `to`, one to a line as git names them.
+/// The rules files (`ris::adapter::rules_files`, from the top of the
+/// tree) that differ between `from` and `to`, one to a line as git
+/// names them.
 pub(crate) fn rules_changed(dir: &Path, from: &str, to: &str) -> Result<String, String> {
-    let specs: Vec<String> = ris::runner::RULES_FILES
+    let specs: Vec<String> = ris::adapter::rules_files()
         .iter()
         .map(|f| format!(":(top){f}"))
         .collect();

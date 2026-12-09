@@ -2,9 +2,9 @@
 //! it picked up the way the rules say a fresh seat must.
 //!
 //! A fresh seat, told only to pick up, learns the state from `ris` and
-//! from nothing else. From its run log (the agent tool's stream JSON,
-//! as `ris seat start` keeps it under `.osiris/runs/`) the drill checks
-//! that:
+//! from nothing else. From the tools its run used (read from its run
+//! log, as `ris seat start` keeps it under `.osiris/runs/`, by the
+//! adapter of the agent tool that wrote it) the drill checks that:
 //!
 //! - its first three `ris` commands are `inbox`, `ready` and `report`,
 //!   in any order, and no tool reads anything before them;
@@ -19,7 +19,10 @@
 
 use serde_json::Value;
 
-/// One tool the agent used, in order.
+/// One tool the agent used, in order. The names and inputs are those
+/// the drill reads: `Bash` with a `command`, `Read` with a `file_path`,
+/// `Grep` and `Glob` with a `path` and a `glob` or `pattern`. An
+/// adapter (`crate::adapter`) gives its tool's uses in these terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolUse {
     pub name: String,
@@ -33,26 +36,6 @@ impl ToolUse {
             .then(|| self.input["command"].as_str())
             .flatten()
     }
-}
-
-/// Every tool use in a run log, in order. Lines that are not the agent
-/// tool's stream JSON are skipped.
-pub fn tool_uses(log: &str) -> Vec<ToolUse> {
-    log.lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v["type"] == "assistant")
-        .flat_map(|v| {
-            v["message"]["content"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        })
-        .filter(|c| c["type"] == "tool_use")
-        .map(|c| ToolUse {
-            name: c["name"].as_str().unwrap_or_default().to_owned(),
-            input: c["input"].clone(),
-        })
-        .collect()
 }
 
 /// The simple commands in a shell line: split at `;`, `&&`, `||`, `|`
@@ -101,10 +84,10 @@ fn reads_markdown(t: &ToolUse) -> bool {
     }
 }
 
-/// What the run did against the drill, one line per fault; empty when
-/// it passes.
-pub fn cold_start(log: &str) -> Vec<String> {
-    let uses = tool_uses(log);
+/// What a run did against the drill, from the tools it used in order
+/// (`uses`, as its adapter reads them from the run log): one line per
+/// fault, empty when it passes.
+pub fn cold_start(uses: &[ToolUse]) -> Vec<String> {
     let mut faults = Vec::new();
     if uses.is_empty() {
         faults.push("the run used no tools".to_owned());
@@ -113,7 +96,7 @@ pub fn cold_start(log: &str) -> Vec<String> {
 
     // The first three ris commands, and anything used before them.
     let mut first = Vec::new();
-    for t in &uses {
+    for t in uses {
         if first.len() == 3 {
             break;
         }
@@ -145,7 +128,7 @@ pub fn cold_start(log: &str) -> Vec<String> {
     }
 
     // No status documents until it claims.
-    for t in &uses {
+    for t in uses {
         let claims = t.command().is_some_and(|c| {
             simple_commands(c)
                 .into_iter()

@@ -114,7 +114,7 @@ pub fn stale(dir: &Path, source: &Path, to: &Path) -> Result<Option<String>, Cli
 /// is left as it is.
 pub fn rerender(dir: &Path) -> Result<Vec<(String, String)>, CliError> {
     let mut changed = Vec::new();
-    for name in crate::runner::RULES_FILES {
+    for name in crate::adapter::rules_files() {
         let Some((source, to)) = std::fs::read_to_string(dir.join(name))
             .ok()
             .and_then(|text| sources(&text))

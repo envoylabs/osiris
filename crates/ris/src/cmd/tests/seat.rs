@@ -43,7 +43,8 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         git: Some(&git),
     };
     let checks = ChecksConfig::default();
-    let args = agent_args("rook", &cfg, &runner, &checks, &places);
+    let claude = ris::adapter::named(None).unwrap();
+    let args = agent_args(claude, "rook", &cfg, &runner, &checks, &places);
 
     // The prompt is the seat's own, and the model the one it names.
     assert_eq!(
@@ -55,7 +56,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     // Allowed: what the role is, with the project's additions for that
     // role and for no other.
     let allowed = after(&args, "--allowedTools");
-    for rule in ris::runner::allowlist(Role::Builder, &checks, &[]) {
+    for rule in ris::adapter::claude::allowlist(Role::Builder, &checks, &[]) {
         assert!(allowed.contains(&rule), "{rule} is not in {allowed}");
     }
     assert!(allowed.contains("Bash(make:*)"), "{allowed}");
@@ -109,7 +110,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         model: None,
         ..cfg
     };
-    let args = agent_args("wren", &reader, &runner, &checks, &places);
+    let args = agent_args(claude, "wren", &reader, &runner, &checks, &places);
     assert!(!args.contains(&"--model".to_owned()), "{args:?}");
     assert!(after(&args, "--allowedTools").contains("only-an-auditor"));
     let settings: serde_json::Value = serde_json::from_str(after(&args, "--settings")).unwrap();

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ris::adapter::{Adapter, Inputs};
 use ris::config::{AgentConfig, ChecksConfig, RunnerConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
@@ -174,11 +175,12 @@ pub(crate) fn start(
         .get(seat)
         .cloned()
         .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
-    if let Some(r) = cfg.runner.as_deref().filter(|r| *r != "claude") {
-        return Err(CliError::Config(format!(
-            "seat {seat} names runner `{r}`; the only runner adapter is `claude`"
-        )));
-    }
+    let adapter = ris::adapter::named(cfg.runner.as_deref()).ok_or_else(|| {
+        CliError::Config(format!(
+            "seat {seat} names runner `{}`; the only runner adapter is `claude`",
+            cfg.runner.as_deref().unwrap_or_default()
+        ))
+    })?;
     let l = p.load()?;
     let dir = ris::status::seats(p, &l)
         .into_iter()
@@ -201,6 +203,7 @@ pub(crate) fn start(
         ris::runner::GitDirs { common, own }
     });
     let args = agent_args(
+        adapter,
         seat,
         &cfg,
         &p.config.runner,
@@ -217,7 +220,7 @@ pub(crate) fn start(
     let (l, _) = p.run(&Command::RunStart {
         seat: name.clone(),
         actor: actor.clone(),
-        runner: p.text("runner", "claude")?,
+        runner: p.text("runner", adapter.name())?,
         model: cfg
             .model
             .as_deref()
@@ -235,7 +238,7 @@ pub(crate) fn start(
         .unwrap_or(&log)
         .display()
         .to_string();
-    let program = p.config.runner.program.clone();
+    let program = adapter.program(&p.config.runner);
     // The run holds a lock for as long as this process lives, so `ris
     // up` can tell a run whose process is gone (killed, or the machine
     // restarted) from a live one: the operating system releases the
@@ -286,12 +289,14 @@ struct Places<'a> {
 }
 
 /// The arguments a seat's agent tool is started with, worked out from
-/// the configuration and the `places` alone: its prompt, the commands
-/// its role and the project's checks allow it (with the project's own
-/// additions for the role), the edits it is denied, its sandbox (where
-/// it may write, with the project's additions, what it may never write,
-/// and the hosts it may reach), and its model.
+/// the configuration and the `places` alone and put into the tool's
+/// terms by its `adapter`: its prompt, the commands its role and the
+/// project's checks allow it (with the project's own additions for the
+/// role), the edits it is denied, its sandbox (where it may write, with
+/// the project's additions, what it may never write, and the hosts it
+/// may reach), and its model.
 fn agent_args(
+    adapter: &dyn Adapter,
     seat: &str,
     cfg: &AgentConfig,
     runner: &RunnerConfig,
@@ -303,21 +308,24 @@ fn agent_args(
         .map(|w| w.display().to_string())
         .collect();
     write.extend(runner.write.iter().cloned());
-    let extra = runner
-        .allow
-        .get(&cfg.role.to_string())
-        .cloned()
-        .unwrap_or_default();
-    let allow = ris::runner::allowlist(cfg.role, checks, &extra);
+    let no_additions = Vec::new();
     let mut protected = ris::runner::protected(places.root, places.rules, places.dir);
     if let Some(g) = places.git {
         protected.extend(ris::runner::git_protected(g, places.dir));
     }
-    let deny = ris::runner::deny_edits(&protected);
-    let protected: Vec<String> = protected.iter().map(|w| w.display().to_string()).collect();
-    let settings = ris::runner::sandbox_settings(&write, &protected, &runner.network);
-    let prompt = ris::runner::prompt(seat, cfg.role);
-    ris::runner::claude_args(&prompt, &allow, &deny, &settings, cfg.model.as_deref())
+    adapter.args(&Inputs {
+        prompt: &ris::runner::prompt(seat, cfg.role),
+        role: cfg.role,
+        checks,
+        allow: runner
+            .allow
+            .get(&cfg.role.to_string())
+            .unwrap_or(&no_additions),
+        write: &write,
+        protected: &protected,
+        network: &runner.network,
+        model: cfg.model.as_deref(),
+    })
 }
 
 /// How long `ris up` watches the seats it started before saying they

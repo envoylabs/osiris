@@ -434,7 +434,7 @@ fn rebase_over_rules(
         // either: its sandbox refuses the file. That one is the person's.
         if files
             .iter()
-            .any(|f| ris::runner::RULES_FILES.contains(&f.as_str()))
+            .any(|f| ris::adapter::rules_files().contains(&f.as_str()))
         {
             return left(format!(
                 "its commits conflict with {phase} in a rules file (in {})\n  \
