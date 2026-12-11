@@ -103,16 +103,41 @@ impl Rig {
         v["data"]["seats"][0].clone()
     }
 
-    /// Wait until the seat's run has recorded its stop.
-    fn stopped(&self) {
+    /// How many of the log's events are `event`.
+    fn logged(&self, event: &str) -> usize {
+        self.ok(None, &["log"])
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .filter(|e| e["structure"]["event"] == event)
+            .count()
+    }
+
+    /// Wait until the log holds the stop of the seat's `nth` run.
+    ///
+    /// `ris up` starts the run in a process of its own and returns once
+    /// that process has had a moment, so on a busy machine the run may
+    /// not have recorded even its start when `ris up` is back: a seat
+    /// that `ris status` shows as not running may be one that has not
+    /// started yet. The stop in the log is what says the run is over.
+    fn stopped(&self, nth: usize) {
+        // Long enough for a machine running another full test suite:
+        // the wait ends as soon as the stop is there.
+        let bound = Duration::from_secs(180);
         let start = Instant::now();
-        while self.status()["running"] == true {
+        while self.logged("run_stopped") < nth {
             assert!(
-                start.elapsed() < Duration::from_secs(20),
-                "run never stopped"
+                start.elapsed() < bound,
+                "run {nth} of the seat had not recorded its stop after {bound:?}: \
+                 the log holds {} run_started and {} run_stopped; status: {}; \
+                 its start printed: {:?}",
+                self.logged("run_started"),
+                self.logged("run_stopped"),
+                self.status(),
+                fs::read_to_string(self.repo.join(".osiris/runs/rook.start")).unwrap_or_default()
             );
             std::thread::sleep(Duration::from_millis(100));
         }
+        assert_eq!(self.status()["running"], false);
     }
 }
 
@@ -144,7 +169,7 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
     // Allowed, up goes ahead.
     rig.config("write = [\"~/.cargo\"]\nnetwork = [\"*.crates.io\"]");
     rig.ok(None, &["up"]);
-    rig.stopped();
+    rig.stopped(1);
 
     // A seat reports a missing permission as a setup fault; the person
     // may not, and it is no decision.
@@ -172,7 +197,7 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
 
     // The next run clears it.
     rig.ok(None, &["up"]);
-    rig.stopped();
+    rig.stopped(2);
     assert_eq!(rig.status()["faults"], serde_json::json!([]));
 
     // Turned off, a project whose build needs none of it is not held.
