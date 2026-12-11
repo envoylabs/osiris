@@ -17,6 +17,7 @@ pub mod hook;
 pub mod import;
 pub mod install;
 pub mod map;
+pub mod map_live;
 pub mod onmain;
 pub mod preflight;
 pub mod progress;

@@ -916,6 +916,37 @@ pub struct MapTests {
     pub removed: u64,
 }
 
+/// The open phase's map kept current, for a page to draw
+/// (`crate::map_live`): every key `ris map` gives, and beside them what
+/// the document was computed from. With no phase open there is no map,
+/// and none of `ris map`'s keys.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MapLive {
+    /// Whether a phase is open. With none, `ris map`'s keys are absent.
+    pub open: bool,
+    #[serde(flatten)]
+    pub map: Option<Map>,
+    /// The item whose merge put the phase's branch at `tip`; null when
+    /// no merge recorded in the log did (the branch has no item merged
+    /// yet, or was moved by hand), and with no phase open.
+    pub tip_item: Option<ItemId>,
+    /// When that merge was recorded, in milliseconds since the Unix
+    /// epoch, as the log's times are; null where `tip_item` is.
+    pub tip_merged_at: Option<u64>,
+    /// When the latest risk judgement the map carries was recorded, in
+    /// milliseconds since the Unix epoch; null with none.
+    pub judged_at: Option<u64>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch. It is built again only when the phase's branch moves, a
+    /// risk judgement is recorded, or a phase opens or closes, so its
+    /// age says nothing of whether it is current.
+    pub built_at: u64,
+    /// Why the latest look at the work failed, or the latest build of
+    /// the map, while none since has succeeded: the rest of the
+    /// document is the last one built. Null while they succeed.
+    pub look_error: Option<String>,
+}
+
 // ---- the error ----
 
 /// A failure: `error` in the envelope.
@@ -1165,7 +1196,10 @@ pub fn data_name(command: &str) -> String {
 /// not an envelope: it is built for the page, not printed by a
 /// command.
 pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
-    vec![("progress", g.subschema_for::<Progress>())]
+    vec![
+        ("progress", g.subschema_for::<Progress>()),
+        ("map", g.subschema_for::<MapLive>()),
+    ]
 }
 
 /// The JSON Schema of the `--json` contract, format 1.

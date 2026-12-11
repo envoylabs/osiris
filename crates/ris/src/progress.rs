@@ -36,41 +36,68 @@ pub const STALE: Duration = Duration::from_secs(30);
 /// a document this old says the follower has stopped.
 pub const STALE_AFTER: Duration = Duration::from_secs(2 * STALE.as_secs());
 
+/// A document a follower keeps for a page: it carries, beside what it
+/// says, why the follower's latest look failed.
+pub trait Followed: serde::Serialize {
+    /// Where the document carries that error.
+    fn look_error(&mut self) -> &mut Option<String>;
+}
+
+impl Followed for schema::Progress {
+    fn look_error(&mut self) -> &mut Option<String> {
+        &mut self.look_error
+    }
+}
+
 /// The latest document, as JSON: set by the follower, and read by the
 /// window each time the page asks. Empty until the first is built.
-#[derive(Clone, Default)]
-pub struct Latest(Arc<Mutex<Kept>>);
+pub struct Latest<D = schema::Progress>(Arc<Mutex<Kept<D>>>);
+
+impl<D> Clone for Latest<D> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<D> Default for Latest<D> {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Kept {
+            doc: None,
+            error: None,
+            json: String::new(),
+        })))
+    }
+}
 
 /// The latest document built, the error of the latest look while no
 /// look since has succeeded, and the two as the JSON the page is given.
-#[derive(Default)]
-struct Kept {
-    doc: Option<schema::Progress>,
+struct Kept<D> {
+    doc: Option<D>,
     error: Option<String>,
     json: String,
 }
 
-impl Kept {
+impl<D: Followed> Kept<D> {
     /// The JSON again, from the document and the error as they are now.
     fn write(&mut self) {
         if let Some(doc) = &mut self.doc {
-            doc.look_error.clone_from(&self.error);
+            doc.look_error().clone_from(&self.error);
             self.json = serde_json::to_string(doc).expect("the document serialises");
         }
     }
 }
 
-impl Latest {
+impl<D: Followed> Latest<D> {
     pub fn get(&self) -> String {
         self.kept().json.clone()
     }
 
-    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept<D>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A document just built: no look has failed since.
-    fn set(&self, doc: schema::Progress) {
+    pub(crate) fn set(&self, doc: D) {
         let mut kept = self.kept();
         kept.doc = Some(doc);
         kept.error = None;
@@ -78,7 +105,7 @@ impl Latest {
     }
 
     /// A look failed: the document stays, naming why.
-    fn failed(&self, error: String) {
+    pub(crate) fn failed(&self, error: String) {
         let mut kept = self.kept();
         kept.error = Some(error);
         kept.write();
@@ -86,7 +113,7 @@ impl Latest {
 
     /// A look succeeded with nothing to build: a failure before it no
     /// longer stands.
-    fn succeeded(&self) {
+    pub(crate) fn succeeded(&self) {
         let mut kept = self.kept();
         if kept.error.take().is_some() {
             kept.write();

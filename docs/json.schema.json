@@ -2258,6 +2258,128 @@
       ],
       "type": "object"
     },
+    "MapLive": {
+      "description": "The open phase's map kept current, for a page to draw\n(`crate::map_live`): every key `ris map` gives, and beside them what\nthe document was computed from. With no phase open there is no map,\nand none of `ris map`'s keys.",
+      "properties": {
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "built_at": {
+          "description": "When the document was built, in milliseconds since the Unix\nepoch. It is built again only when the phase's branch moves, a\nrisk judgement is recorded, or a phase opens or closes, so its\nage says nothing of whether it is current.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "call_graph": {
+          "$ref": "#/$defs/CallGraph",
+          "description": "The calls around the phase's changed functions, for the page's\nview of one function; empty when no file is read inside."
+        },
+        "colours": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LineColours"
+          },
+          "description": "The colours of the code the page draws, by path: the coloured\nspans of each line of a file's diff and of each function\n`call_graph` gives in full. A file whose language is not known,\nor with nothing coloured, is left out; empty when `base` is null.",
+          "type": "object"
+        },
+        "diffs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Each changed node's unified diff between `base` and `tip`, by\npath, as `git diff` writes it; empty when `base` is null.",
+          "type": "object"
+        },
+        "edges": {
+          "items": {
+            "$ref": "#/$defs/Edge"
+          },
+          "type": "array"
+        },
+        "judged_at": {
+          "description": "When the latest risk judgement the map carries was recorded, in\nmilliseconds since the Unix epoch; null with none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "look_error": {
+          "description": "Why the latest look at the work failed, or the latest build of\nthe map, while none since has succeeded: the rest of the\ndocument is the last one built. Null while they succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "type": "array"
+        },
+        "open": {
+          "description": "Whether a phase is open. With none, `ris map`'s keys are absent.",
+          "type": "boolean"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ranked": {
+          "description": "The changed nodes' paths in the order to read them: the highest\nrisk level that stands first, then the heaviest, then by path.\nThe order `ris map --list` prints and the page lists.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tip": {
+          "type": "string"
+        },
+        "tip_item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The item whose merge put the phase's branch at `tip`; null when\nno merge recorded in the log did (the branch has no item merged\nyet, or was moved by hand), and with no phase open."
+        },
+        "tip_merged_at": {
+          "description": "When that merge was recorded, in milliseconds since the Unix\nepoch, as the log's times are; null where `tip_item` is.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tip_ref": {
+          "type": "string"
+        },
+        "totals": {
+          "$ref": "#/$defs/MapTotals"
+        }
+      },
+      "required": [
+        "open",
+        "tip_item",
+        "tip_merged_at",
+        "judged_at",
+        "built_at",
+        "look_error"
+      ],
+      "type": "object"
+    },
     "MapTests": {
       "description": "The test files `[map] tests` names, which are not nodes: how many\nthere are, how many the phase changed, and the lines it added and\nremoved in them.",
       "properties": {
@@ -5861,6 +5983,9 @@
         "data"
       ],
       "type": "object"
+    },
+    "page.map": {
+      "$ref": "#/$defs/MapLive"
     },
     "page.progress": {
       "$ref": "#/$defs/Progress"

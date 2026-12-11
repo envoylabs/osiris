@@ -1225,7 +1225,8 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-fn git_line(dir: &Path, args: &[&str]) -> Result<String, String> {
+/// What `git` with `args` prints in `dir`, trimmed.
+pub(crate) fn git_line(dir: &Path, args: &[&str]) -> Result<String, String> {
     git(dir, args).map(|b| String::from_utf8_lossy(&b).trim().to_owned())
 }
 

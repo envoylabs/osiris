@@ -619,3 +619,33 @@ disagree.
   window's latest look at the work failed, while no look since has
   succeeded, the rest being the last document built; null while looks
   succeed.
+
+## The open phase's map, kept current
+
+The open phase's map is also kept as a document for a page that
+follows the work to draw. No command prints it. It is in the schema as
+`page.map`, and it is the map document above with keys added and none
+removed or changed, so what draws `ris map --json` draws this.
+
+It is built again only when what a map shows can have changed: the
+phase's branch moved (a merge), a risk judgement was recorded, or a
+phase opened or closed. A claim, a message and a seat's output build
+nothing.
+
+- `open` says whether a phase is open. With none, the document holds no
+  map: none of the map document's keys is there.
+- `tip`, the map document's own key, is the commit at the tip of the
+  phase's branch. `tip_item` is the item whose merge put it there and
+  `tip_merged_at` when the log recorded that merge, in milliseconds
+  since the Unix epoch; both are null when no recorded merge did (no
+  item is merged yet, or the branch was moved by hand).
+- `judged_at` is when the latest risk judgement the map carries was
+  recorded, or null with none.
+- `built_at` is when the document was built. Its age says nothing of
+  whether it is current, since nothing rebuilds it while the map would
+  be the same.
+- `look_error` is why the latest look at the work, or the latest build
+  of the map, failed, while none since has succeeded, the rest being
+  the last document built; null while they succeed.
+
+`crates/ris/tests/map_live.rs` pins these keys.
