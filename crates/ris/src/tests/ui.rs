@@ -1,4 +1,5 @@
 use ris_core::ids::AgentName;
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -75,11 +76,28 @@ fn the_lock_is_held_while_its_holder_lives_and_free_once_it_has_gone() {
 
     drop(first);
     assert!(file.exists(), "the file stays");
-    assert!(!held(&file), "its holder gone, it is free");
-    let second = take(&file).unwrap().expect("another window takes it");
+    let second = wait_to_take(&file);
     assert!(held(&file));
     drop(second);
-    assert!(!held(&file));
+    drop(wait_to_take(&file));
+}
+
+// A child spawned by another test can inherit the descriptor until it execs.
+fn wait_to_take(file: &Path) -> std::fs::File {
+    const LOCK_DEADLINE: Duration = Duration::from_secs(10);
+    let started = Instant::now();
+    loop {
+        if let Some(lock) = take(file).unwrap() {
+            return lock;
+        }
+        assert!(
+            started.elapsed() < LOCK_DEADLINE,
+            "the first gone, the lock is still held after {:?}: last seen held at {:?}",
+            LOCK_DEADLINE,
+            started.elapsed()
+        );
+        std::thread::yield_now();
+    }
 }
 
 #[test]
