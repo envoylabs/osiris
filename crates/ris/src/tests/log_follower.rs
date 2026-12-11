@@ -1,6 +1,7 @@
-//! The backlog follower against a real store: a project of the test's
-//! own, which a second handle on the store changes as a command would.
-//! The time of each look is given, so no test waits for a fixed time.
+//! The follower of a document built from the log against a real store,
+//! through the backlog's document: a project of the test's own, which a
+//! second handle on the store changes as a command would. The time of
+//! each look is given, so no test waits for a fixed time.
 
 use std::path::{Path, PathBuf};
 
@@ -8,16 +9,22 @@ use ris_core::command::{Command, Tag};
 use serde_json::Value;
 
 use super::*;
+use crate::schema;
 
 /// A project in a directory of the test's own, named in its canonical
 /// form. Not a git repository: the backlog asks nothing of git.
 fn project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-backlog-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ris-log-follower-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
     Project::init(&dir, false).unwrap();
     dir
+}
+
+/// The backlog's follower of the project at `root`.
+fn follower(root: &Path) -> Follower<schema::Backlog> {
+    crate::backlog::follower(Project::open(root).unwrap())
 }
 
 /// Add an item with no phase, through a handle of its own on the store.
@@ -64,7 +71,7 @@ fn the_document_is_built_again_when_the_log_moves_or_it_is_stale() {
 #[test]
 fn a_change_in_the_log_reaches_what_the_window_hands_the_page() {
     let root = project("change");
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let mut follower = follower(&root);
     let latest = follower.latest();
     let t = Moment::now();
 
@@ -74,7 +81,10 @@ fn a_change_in_the_log_reaches_what_the_window_hands_the_page() {
     assert_eq!(listed(&doc), Vec::<String>::new());
     assert_eq!(doc["line"], "no items with no phase open");
     assert_eq!(doc["built_at"], t.wall);
-    assert_eq!(doc["stale_after_seconds"], STALE_AFTER.as_secs());
+    assert_eq!(
+        doc["stale_after_seconds"],
+        crate::progress::STALE_AFTER.as_secs()
+    );
 
     // Nothing has moved: nothing is built.
     assert!(!follower.look(t + second(1)).unwrap());
@@ -112,7 +122,7 @@ fn break_the_log(root: &Path) {
 fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
     let root = project("failing");
     add_item(&root, "Later work.");
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let mut follower = follower(&root);
     let latest = follower.latest();
     let t = Moment::now();
     assert!(follower.look(t).unwrap());
@@ -129,17 +139,21 @@ fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
     assert_eq!(rest, built);
 }
 
-/// A first look that fails still hands the page a document, with no
-/// items, that says why.
+/// A first look that fails still hands the page a document, the one
+/// for a log that could not be read, that says why.
 #[test]
 fn a_first_look_that_fails_hands_on_why() {
     let root = project("first");
     add_item(&root, "Later work.");
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let mut follower = follower(&root);
     let latest = follower.latest();
     break_the_log(&root);
     let why = follower.look(Moment::now()).unwrap_err().to_string();
     let doc = handed(&latest);
     assert_eq!(doc["look_error"], why.as_str());
     assert_eq!(listed(&doc), Vec::<String>::new());
+    assert_eq!(
+        doc["line"],
+        "the items outside the open phase could not be read"
+    );
 }

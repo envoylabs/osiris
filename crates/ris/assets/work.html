@@ -7,13 +7,15 @@
 <style>/*PROGRESS_STYLE*/</style>
 <style>/*MAP_STYLE*/</style>
 <style>/*BACKLOG_STYLE*/</style>
+<style>/*DECISIONS_STYLE*/</style>
 <style>
-  /* One page, three views: the progress of the work, the map of the
-     open phase and the items outside it. Each view is the page of its
-     own (`progress.html`, `map.html`, `backlog.html`) with its style,
-     markup and script written in here, so what draws one draws the
-     other. This is only what holds them: a bar across the top to move
-     between them, and the room below it. */
+  /* One page, four views: the progress of the work, the map of the
+     open phase, the items outside it and the decisions taken. Each view
+     is the page of its own (`progress.html`, `map.html`,
+     `backlog.html`, `decisions.html`) with its style, markup and script
+     written in here, so what draws one draws the other. This is only
+     what holds them: a bar across the top to move between them, and the
+     room below it. */
   :root { --top: 40px; }
   #bar {
     position: fixed;
@@ -44,9 +46,9 @@
   }
   #bar button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
   #bar span { margin-left: 8px; color: var(--faint); }
-  /* The progress and backlog views are laid out as their own pages'
-     bodies are. */
-  #progress-view, #backlog-view {
+  /* The progress, backlog and decisions views are laid out as their
+     own pages' bodies are. */
+  #progress-view, #backlog-view, #decisions-view {
     position: fixed;
     top: var(--top); left: 0; right: 0; bottom: 0;
     display: flex;
@@ -55,7 +57,8 @@
   /* The map places its own parts against the window, below `--top`. */
   #map-view { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
   #progress-view[hidden], #map-view[hidden], #backlog-view[hidden],
-  #map-drawn[hidden], #map-none[hidden] { display: none; }
+  #decisions-view[hidden], #map-drawn[hidden], #map-none[hidden],
+  #bar span[hidden] { display: none; }
   #map-none {
     position: fixed;
     top: calc(var(--top) + 12px); left: 12px; right: 12px;
@@ -74,7 +77,9 @@
   <button id="tab-progress" type="button" role="tab" aria-selected="true" aria-controls="progress-view">Progress</button>
   <button id="tab-map" type="button" role="tab" aria-selected="false" aria-controls="map-view" tabindex="-1">Map</button>
   <button id="tab-backlog" type="button" role="tab" aria-selected="false" aria-controls="backlog-view" tabindex="-1">Backlog</button>
+  <button id="tab-decisions" type="button" role="tab" aria-selected="false" aria-controls="decisions-view" tabindex="-1">Decisions</button>
   <span>&#x2190; &#x2192; move between them</span>
+  <span id="hint-decisions" hidden>n p: the next and the previous decision</span>
 </nav>
 <div id="progress-view" role="tabpanel" aria-labelledby="tab-progress">
 <!--PROGRESS_BODY-->
@@ -88,23 +93,28 @@
 <div id="backlog-view" role="tabpanel" aria-labelledby="tab-backlog" hidden>
 <!--BACKLOG_BODY-->
 </div>
+<div id="decisions-view" role="tabpanel" aria-labelledby="tab-decisions" hidden>
+<!--DECISIONS_BODY-->
+</div>
 <script id="progress-data" type="application/json">/*PROGRESS_DATA*/</script>
 <script id="backlog-data" type="application/json">/*BACKLOG_DATA*/</script>
+<script id="decisions-data" type="application/json">/*DECISIONS_DATA*/</script>
 <script id="work-map-data" type="application/json">/*MAP_DATA*/</script>
 <script>/*D3*/</script>
 <script>/*FOLLOW*/</script>
 <script>/*PROGRESS_SCRIPT*/</script>
 <script>/*MAP_SCRIPT*/</script>
 <script>/*BACKLOG_SCRIPT*/</script>
+<script>/*DECISIONS_SCRIPT*/</script>
 <script>
 (function () {
   "use strict";
-  // The views, in the bar's order, and which is shown. The progress
-  // and backlog views each draw and follow their own document, as
-  // their own pages do. The map's document is held here: the map is
-  // drawn only while its view is shown, since it is fitted to the room
-  // it has, and a view that is not shown has none.
-  var VIEWS = ["progress", "map", "backlog"];
+  // The views, in the bar's order, and which is shown. The progress,
+  // backlog and decisions views each draw and follow their own
+  // document, as their own pages do. The map's document is held here:
+  // the map is drawn only while its view is shown, since it is fitted
+  // to the room it has, and a view that is not shown has none.
+  var VIEWS = ["progress", "map", "backlog", "decisions"];
   var byId = function (id) { return document.getElementById(id); };
   var where = window.location || { hash: "" };
   var shown = null;
@@ -182,26 +192,45 @@
   // The page's address names the view shown as `#view=NAME`, a fragment
   // that is no element's id. Set to one that is, the browser scrolls to
   // that element and moves the focus to it, or to the body when it
-  // cannot take the focus. An address that names no view is the first.
+  // cannot take the focus. A view may keep more of its own after it,
+  // each part as `&KEY=VALUE` (the Decisions view keeps the decision it
+  // shows), and changing the view keeps those parts. An address that
+  // names no view is the view the page was written to open on.
   var ADDRESS = "#view=";
+  var written = document.body.getAttribute("data-view");
   var named = function (hash) {
-    var name = hash.indexOf(ADDRESS) === 0 ? hash.slice(ADDRESS.length) : "";
-    return VIEWS.indexOf(name) >= 0 ? name : VIEWS[0];
+    var part = /^#view=([^&]*)/.exec(hash);
+    if (part && VIEWS.indexOf(part[1]) >= 0) { return part[1]; }
+    return VIEWS.indexOf(written) >= 0 ? written : VIEWS[0];
+  };
+  // The address that shows `name`, with the parts other views keep.
+  var address = function (name) {
+    var kept = where.hash.replace(/^#/, "").split("&").filter(function (p) {
+      return p.indexOf("=") > 0 && p.indexOf("view=") !== 0;
+    });
+    return [ADDRESS + name].concat(kept).join("&");
   };
   // Show the view `name`, and keep it in the page's address, so the
-  // page can be opened on either. `focus` moves the keyboard's focus to
+  // page can be opened on any. `focus` moves the keyboard's focus to
   // the view's control, for a reader moving between them by the keys.
+  // The body says which view is shown (`data-shown`), for a view's own
+  // keys, and the bar shows the hint of the view shown, where it has
+  // one.
   var show = function (name, focus) {
     shown = name;
+    document.body.setAttribute("data-shown", name);
     VIEWS.forEach(function (v) {
       var on = v === name;
       var tab = byId("tab-" + v);
+      var hint = byId("hint-" + v);
       byId(v + "-view").hidden = !on;
+      if (hint) { hint.hidden = !on; }
       tab.setAttribute("aria-selected", String(on));
       tab.tabIndex = on ? 0 : -1;
       if (on && focus) { tab.focus(); }
     });
-    if (where.hash !== ADDRESS + name) { where.hash = ADDRESS + name; }
+    var want = address(name);
+    if (where.hash !== want) { where.hash = want; }
     map(true);
   };
   VIEWS.forEach(function (v) {
@@ -239,8 +268,7 @@
 
   // The page opens on the view its address names, and with none named
   // on the one it was written to open on.
-  var opening = where.hash === "" ? ADDRESS + document.body.getAttribute("data-view") : where.hash;
-  show(named(opening), false);
+  show(named(where.hash), false);
 
   // The document's age grows with nothing handed over: look each second.
   setInterval(function () { map(false); }, 1000);

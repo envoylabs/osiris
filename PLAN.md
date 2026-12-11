@@ -699,9 +699,11 @@ Functional core, imperative shell; hexagonal between components.
   page has a second view, the map of the open phase, drawn by the map
   page's own script from a document of its own, served at its own path
   and built again only when a merge moves the phase's branch or a risk
-  judgement is recorded; and a third, the items outside the open phase
+  judgement is recorded; a third, the items outside the open phase
   with the command that brings each in, built from the log alone by the
-  summary's own tree. `ris ui` starts the window as a process of its
+  summary's own tree; and a fourth, every decision taken with its case,
+  to read through, built from the log alone by the code `ris eli5`
+  prints one with. `ris ui` starts the window as a process of its
   own and gives the prompt back; the window stays until it is closed,
   across `ris up` and `ris down` and from one phase to the next, since
   what it shows is followed from the store. A project has one: the

@@ -1236,6 +1236,40 @@ pub struct BacklogItem {
     pub bring_in: Option<String>,
 }
 
+/// The decisions taken, for the window's Decisions view to draw: every
+/// decision taken, in every phase. Built from the log alone.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Decisions {
+    /// What the view says at its top: how many decisions have been
+    /// taken, and how many of them were substantive and how many
+    /// mechanical.
+    pub line: String,
+    /// Every decision taken, the newest first.
+    pub decisions: Vec<TakenDecision>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// A decision taken, with its case: what `ris eli5 --json` gives for it,
+/// and when it was taken.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct TakenDecision {
+    /// When it was taken, in milliseconds since the Unix epoch; 0 when
+    /// unknown.
+    pub taken_at: u64,
+    pub decision: Decision,
+    /// Null when no explanation is recorded.
+    pub explanation: Option<Explanation>,
+}
+
 /// A run of one of an item's checks that failed.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct FailedRun {
@@ -1356,6 +1390,7 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("progress", g.subschema_for::<Progress>()),
         ("map", g.subschema_for::<MapLive>()),
         ("backlog", g.subschema_for::<Backlog>()),
+        ("decisions", g.subschema_for::<Decisions>()),
     ]
 }
 

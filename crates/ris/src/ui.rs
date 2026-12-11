@@ -35,11 +35,13 @@ pub enum View {
     Map,
     /// The items outside the open phase.
     Backlog,
+    /// The decisions taken, to read through.
+    Decisions,
 }
 
 impl View {
     /// Every view, in the order the page's bar has them.
-    pub const ALL: &[View] = &[View::Progress, View::Map, View::Backlog];
+    pub const ALL: &[View] = &[View::Progress, View::Map, View::Backlog, View::Decisions];
 
     /// The view's name: as `--view` takes it, as the page's address
     /// keeps it, and as the page's own script names it.
@@ -48,6 +50,7 @@ impl View {
             View::Progress => "progress",
             View::Map => "map",
             View::Backlog => "backlog",
+            View::Decisions => "decisions",
         }
     }
 
@@ -62,6 +65,7 @@ impl View {
             View::Progress => "Progress",
             View::Map => "Map",
             View::Backlog => "Backlog",
+            View::Decisions => "Decisions",
         }
     }
 }

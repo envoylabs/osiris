@@ -724,3 +724,25 @@ moves and otherwise every 30 seconds.
   progress document's.
 
 `crates/ris/tests/backlog.rs` pins these keys.
+
+## The decisions taken
+
+The Decisions view of the page `ris ui` opens reads back over the
+decisions taken, in every phase. No command prints the document. It is
+in the schema as `page.decisions`. It is built from the log alone, by
+the code `ris eli5` prints a decision with, again whenever the log's
+head moves and otherwise every 30 seconds. An open decision is not in
+it.
+
+- `line` is what the view says at its top: how many decisions have
+  been taken, and how many of them were substantive and how many
+  mechanical.
+- `decisions` lists every decision taken, the newest first: `taken_at`,
+  when it was taken, in milliseconds since the Unix epoch (0 when
+  unknown), and `decision` and `explanation` as `ris eli5 --json` gives
+  them. A text removed from the log reads `[text removed]`, as `ris
+  show` prints it.
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+`crates/ris/tests/decisions.rs` pins these keys.

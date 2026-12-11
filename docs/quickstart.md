@@ -405,9 +405,9 @@ itself current. It starts the window and gives you the prompt back;
 the window stays until you close it, across `ris up` and `ris down`
 and from one phase to the next. A project has one: `ris ui` while it
 is open says so and opens no second, and one that was killed leaves
-nothing to clear. It opens on its Progress view (`--view map` or
-`--view backlog` opens it on another): the phase and its state in one
-line, its items as
+nothing to clear. It opens on its Progress view (`--view map`,
+`--view backlog` or `--view decisions` opens it on another): the phase
+and its state in one line, its items as
 the summary draws them (click one, or press Enter on it, for what it
 waits on, its failed checks and its events), each seat running or
 stopped and why, the decisions waiting for you, failed checks, and the
@@ -449,6 +449,19 @@ changes nothing itself. It is kept current from the log, and a redraw
 keeps the items you opened, where you scrolled to and the row the
 keyboard is on. With no phase open, the items tagged for the next one
 are listed here as well as under Progress.
+
+The fourth view, Decisions, is for reading back over what was decided
+and why: every decision taken, in every phase, the newest first, with a
+line at the top counting them. Beside the list it shows one in full:
+whether it was mechanical or substantive, the item it is about, the
+question, the options with the one chosen marked (or the answer given
+outside them), who took it and when, the rationale, and the case
+attached with `ris decision explain`, as `ris eli5` gives it. A text
+removed from the log reads `[text removed]`. Click a decision in the
+list, or press `n` and `p` for the next and the previous one (the bar
+names the keys while the view is shown). The page's address keeps the
+decision shown, and a redraw keeps it and where you scrolled to. There
+is no search: the list is read through.
 
 The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built

@@ -15,6 +15,7 @@
 
 mod backlog;
 pub mod brief;
+mod decisions;
 mod progress;
 mod report;
 mod show;
@@ -22,6 +23,7 @@ mod summary;
 mod work;
 
 pub use backlog::backlog;
+pub use decisions::decisions;
 pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
 pub use report::{Tally, report, report_data, tally};
 pub use show::show;

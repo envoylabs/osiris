@@ -1,7 +1,8 @@
-//! The page of three views, run: the page `compose` writes is taken
-//! apart and its four scripts (the progress view's, the map's, the
-//! backlog's and the shell's) run in a JavaScript engine against the
-//! stand-in for the browser (`crate::page_stand_in`), with the helpers
+//! The page of four views, run: the page `compose` writes is taken
+//! apart and its five scripts (the progress view's, the map's, the
+//! backlog's, the decisions' and the shell's) run in a JavaScript engine
+//! against the stand-in for the browser (`crate::page_stand_in`), with
+//! the helpers
 //! of the pages it is made of and its own (`work_page.js`). d3 is a
 //! stub there, as it is for the map page: the list, the pane and the
 //! views are run, the graph's drawing is not. The script that asks the
@@ -22,6 +23,7 @@ use crate::page_stand_in::Page;
 const MAP_HELPERS: &str = include_str!("../../tests/map_page.js");
 const PROGRESS_HELPERS: &str = include_str!("progress_page.js");
 const BACKLOG_HELPERS: &str = include_str!("backlog_page.js");
+const DECISIONS_HELPERS: &str = include_str!("decisions_page.js");
 const HELPERS: &str = include_str!("work_page.js");
 
 /// The following script's stand-in: it keeps what each view hands it,
@@ -86,6 +88,47 @@ fn backlog(goal: &str) -> Value {
                 {"id": "I-7", "branch": "└── ", "above": false}
             ]}
         ],
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    })
+}
+
+/// A decision taken, as the document carries it: raised by heron and
+/// taken by the person at `AT` plus `minutes`.
+fn taken(id: &str, class: &str, about: Value, chosen: usize, minutes: u64) -> Value {
+    json!({
+        "taken_at": AT + minutes * 60_000,
+        "decision": {
+            "id": id, "class": class, "by": {"kind": "agent", "seat": "heron"},
+            "about": about, "question": format!("Which way for {id}?"),
+            "options": ["this way", "that way"], "recommended": 0,
+            "state": "taken", "explained": false,
+            "taken_by": {"kind": "person"}, "chosen": chosen,
+            "rationale": format!("Because of {id}.")
+        },
+        "explanation": null
+    })
+}
+
+/// Three decisions taken, the newest first: D-3, substantive, with a
+/// case and the second option chosen; D-2, answered outside its
+/// options; D-1, mechanical.
+fn decisions() -> Value {
+    let mut d3 = taken("D-3", "substantive", json!("I-7"), 1, 30);
+    d3["decision"]["explained"] = json!(true);
+    d3["explanation"] = json!({
+        "by": {"kind": "agent", "seat": "heron"},
+        "summary": "Which way the work goes.",
+        "options": [
+            {"option": 0, "text": "this way", "pros": ["short"], "cons": []},
+            {"option": 1, "text": "that way", "pros": [], "cons": ["long"]}
+        ],
+        "why": "It is short."
+    });
+    let mut d2 = taken("D-2", "substantive", Value::Null, 2, 20);
+    d2["decision"]["other"] = json!("neither way");
+    json!({
+        "line": "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical",
+        "decisions": [d3, d2, taken("D-1", "mechanical", json!("I-5"), 0, 10)],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null
     })
 }
@@ -188,21 +231,53 @@ fn first_map() -> Value {
 }
 
 /// The page's own scripts, in the order they run: the progress view's,
-/// the map's, the backlog's and the shell's, which are its last four
-/// script elements.
+/// the map's, the backlog's, the decisions' and the shell's, which are
+/// its last five script elements.
 fn scripts(html: &str) -> Vec<&str> {
     let mut last: Vec<&str> = html
         .rsplit("<script>")
-        .take(4)
+        .take(5)
         .map(|s| &s[..s.find("</script>").expect("a closed script")])
         .collect();
     last.reverse();
     last
 }
 
+/// The first document of each view.
+struct Docs {
+    progress: Value,
+    map: Value,
+    backlog: Value,
+    decisions: Value,
+}
+
+impl Docs {
+    /// `progress` and `map`, with the backlog and the decisions of most
+    /// tests.
+    fn of(progress: &Value, map: &Value) -> Self {
+        Self {
+            progress: progress.clone(),
+            map: map.clone(),
+            backlog: backlog("Later work."),
+            decisions: decisions(),
+        }
+    }
+
+    /// The page with these documents written in, as `compose` writes it.
+    fn page(&self, view: View) -> String {
+        compose(
+            &self.progress,
+            &self.map,
+            &self.backlog,
+            &self.decisions,
+            view,
+        )
+    }
+}
+
 /// The page with `progress` and `map` as its first documents, and the
-/// backlog of most tests, opened at the address `address` (what
-/// follows `#`, with it, or nothing), at the time `AT`, after its
+/// backlog and decisions of most tests, opened at the address `address`
+/// (what follows `#`, with it, or nothing), at the time `AT`, after its
 /// scripts have run.
 fn open(progress: &Value, map: &Value, address: &str) -> Page {
     open_on(progress, map, address, View::Progress)
@@ -210,23 +285,28 @@ fn open(progress: &Value, map: &Value, address: &str) -> Page {
 
 /// As `open`, for a page written to open on `view`.
 fn open_on(progress: &Value, map: &Value, address: &str, view: View) -> Page {
-    open_all(progress, map, &backlog("Later work."), address, view)
+    open_all(&Docs::of(progress, map), address, view)
 }
 
-/// As `open_on`, with `backlog` as the Backlog view's first document.
-fn open_all(progress: &Value, map: &Value, backlog: &Value, address: &str, view: View) -> Page {
-    let html = compose(progress, map, backlog, view);
+/// As `open_on`, with `docs` as the views' first documents.
+fn open_all(docs: &Docs, address: &str, view: View) -> Page {
+    let html = docs.page(view);
     let mut page = Page::run(&html, "work-map-data", MAP_HELPERS, "")
         .unwrap_or_else(|e| panic!("the stand-in: {e}"));
     page.act("var __mapState = __state;");
     page.act(PROGRESS_HELPERS);
     page.act("var __progressState = __state;");
     page.act(BACKLOG_HELPERS);
+    page.act(DECISIONS_HELPERS);
     page.act(HELPERS);
     page.act(FOLLOW);
     // The stand-in fills one element with its document; the others are
     // filled here.
-    for (id, doc) in [("progress-data", progress), ("backlog-data", backlog)] {
+    for (id, doc) in [
+        ("progress-data", &docs.progress),
+        ("backlog-data", &docs.backlog),
+        ("decisions-data", &docs.decisions),
+    ] {
         page.act(&format!(
             "document.getElementById('{id}').textContent = {};",
             Value::String(doc.to_string())
@@ -239,12 +319,13 @@ fn open_all(progress: &Value, map: &Value, backlog: &Value, address: &str, view:
     page.act(&format!("__clock({AT});"));
     // The map's drawings are counted from before the shell runs, which
     // is what first has the map drawn.
-    let [progress_view, map_view, backlog_view, shell] = scripts(&html)[..] else {
-        panic!("the page has its four scripts");
+    let [progress_view, map_view, backlog_view, decisions_view, shell] = scripts(&html)[..] else {
+        panic!("the page has its five scripts");
     };
     page.act(progress_view);
     page.act(map_view);
     page.act(backlog_view);
+    page.act(decisions_view);
     page.act("__counted();");
     page.act(shell);
     page
@@ -304,20 +385,25 @@ fn only_the_template_s_own_places_are_filled() {
         "a /*TWO*/ b /*ONE*/ c"
     );
     // A document that holds a place's marker is still one document.
-    let html = compose(
-        &progress("/*MAP_DATA*/ <!--MAP_BODY-->"),
-        &first_map(),
-        &backlog("/*BACKLOG_DATA*/ <!--BACKLOG_BODY-->"),
-        View::Progress,
-    );
+    let mut decided = decisions();
+    decided["line"] = json!("/*DECISIONS_DATA*/ <!--DECISIONS_BODY-->");
+    let html = Docs {
+        backlog: backlog("/*BACKLOG_DATA*/ <!--BACKLOG_BODY-->"),
+        decisions: decided,
+        ..Docs::of(&progress("/*MAP_DATA*/ <!--MAP_BODY-->"), &first_map())
+    }
+    .page(View::Progress);
     assert_eq!(html.matches("id=\"work-map-data\"").count(), 1);
     assert_eq!(html.matches("id=\"map-head\"").count(), 1);
     assert_eq!(html.matches("id=\"backlog-head\"").count(), 1);
+    assert_eq!(html.matches("id=\"decisions-head\"").count(), 1);
     for marker in [
         "/*PROGRESS_STYLE*/",
         "/*MAP_STYLE*/",
         "/*BACKLOG_STYLE*/",
         "/*BACKLOG_SCRIPT*/",
+        "/*DECISIONS_STYLE*/",
+        "/*DECISIONS_SCRIPT*/",
         "/*D3*/",
         "/*FOLLOW*/",
     ] {
@@ -325,17 +411,12 @@ fn only_the_template_s_own_places_are_filled() {
     }
 }
 
-/// The page holds each of the three pages' parts once, the script that
+/// The page holds each of the four pages' parts once, the script that
 /// asks the window for documents, and no element of the map page that
 /// would have the map drawn before its view is shown.
 #[test]
-fn the_page_is_made_of_the_three_pages_parts() {
-    let html = compose(
-        &progress("show the work"),
-        &first_map(),
-        &backlog("Later work."),
-        View::Progress,
-    );
+fn the_page_is_made_of_the_four_pages_parts() {
+    let html = Docs::of(&progress("show the work"), &first_map()).page(View::Progress);
     for id in [
         "progress-head",
         "page",
@@ -344,6 +425,9 @@ fn the_page_is_made_of_the_three_pages_parts() {
         "pane-body",
         "backlog-head",
         "backlog",
+        "decisions-head",
+        "decisions-list",
+        "decisions-detail",
     ] {
         assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
     }
@@ -351,6 +435,7 @@ fn the_page_is_made_of_the_three_pages_parts() {
     assert!(html.contains("var drawMap = function (doc, open) {"));
     assert!(html.contains("window.showProgress = function (doc) {"));
     assert!(html.contains("window.showBacklog = function (doc) {"));
+    assert!(html.contains("window.showDecisions = function (doc) {"));
     assert!(!html.contains("id=\"map-data\""));
     // An id is one element's, across the pages' markup and the shell's.
     let (markup, _, _) = crate::page_stand_in::parts(&html, "work-map-data");
@@ -383,6 +468,7 @@ fn the_test_documents_fit_the_schema() {
     fits("map", &first_map());
     fits("map", &value(&no_map(AT)));
     fits("backlog", &backlog("Later work."));
+    fits("decisions", &decisions());
 }
 
 #[test]
@@ -394,6 +480,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     assert_eq!(w["hidden"]["progress"], false);
     assert_eq!(w["hidden"]["map"], true);
     assert_eq!(w["hidden"]["backlog"], true);
+    assert_eq!(w["hidden"]["decisions"], true);
     assert_eq!(w["address"], at("progress"));
     assert_eq!(
         read(&mut page, "__progressState()")["title"],
@@ -408,6 +495,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
         asked,
         json!([
             crate::backlog::ASKS,
+            crate::decisions::ASKS,
             crate::map_live::ASKS,
             crate::progress::ASKS
         ])
@@ -527,6 +615,7 @@ fn focus_in(view: &str, place: &str) -> String {
         ("on a row", "progress") => "__focus('I-1');".to_owned(),
         ("on a row", "map") => "__rows()[0].focus();".to_owned(),
         ("on a row", "backlog") => "__backlogRow('I-6').focus();".to_owned(),
+        ("on a row", "decisions") => "__decisionsRow('D-2').focus();".to_owned(),
         other => panic!("no such place: {other:?}"),
     }
 }
@@ -544,14 +633,14 @@ fn switched(page: &mut Page) -> (Value, Value, Value) {
 #[test]
 fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     let mut page = open(&progress("show the work"), &first_map(), "");
-    // Each arrow moves through the three views in order and round
-    // again, either way, wherever the focus is in the view it leaves;
-    // the focus goes along to the control of the view shown.
+    // Each arrow moves through the four views in order and round again,
+    // either way, wherever the focus is in the view it leaves; the focus
+    // goes along to the control of the view shown.
     let shown = |v: &str| (json!(v), json!(v), json!(at(v)));
     for place in PLACES {
         for (key, order) in [
-            ("ArrowRight", ["map", "backlog", "progress"]),
-            ("ArrowLeft", ["backlog", "map", "progress"]),
+            ("ArrowRight", ["map", "backlog", "decisions", "progress"]),
+            ("ArrowLeft", ["decisions", "backlog", "map", "progress"]),
         ] {
             let mut from = "progress";
             for to in order {
@@ -587,7 +676,7 @@ fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     assert_eq!(
         page.eval("__VIEWS.map(function (v) { return __tab(v).tabIndex; }).join()")
             .unwrap(),
-        "-1,0,-1"
+        "-1,0,-1,-1"
     );
 }
 
@@ -845,13 +934,11 @@ fn with_no_phase_open_the_map_view_says_so_and_draws_the_next_phase_s_map() {
 /// The page opened on its Backlog view, with `backlog` as its first
 /// document.
 fn on_backlog(backlog: &Value) -> Page {
-    open_all(
-        &progress("show the work"),
-        &first_map(),
-        backlog,
-        &at("backlog"),
-        View::Progress,
-    )
+    let docs = Docs {
+        backlog: backlog.clone(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    open_all(&docs, &at("backlog"), View::Progress)
 }
 
 fn backlog_state(page: &mut Page) -> Value {
@@ -981,4 +1068,195 @@ fn a_later_backlog_is_drawn_with_the_reader_s_place_kept() {
     assert_eq!(texts(&s), ["I-7  waiting on I-6  After I-6."]);
     assert_eq!(s["details"], json!([]));
     assert_eq!(s["focused"], "I-7");
+}
+
+/// The page opened at `address`, with the decisions of most tests.
+fn on_decisions(address: &str) -> Page {
+    open(&progress("show the work"), &first_map(), address)
+}
+
+fn decisions_state(page: &mut Page) -> Value {
+    read(page, "__decisionsState()")
+}
+
+/// The lines of the decision shown, the time it was taken left out,
+/// since the page shows it by the reader's own clock.
+fn shown(state: &Value) -> Vec<String> {
+    state["shown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_str().unwrap().to_owned())
+        .filter(|t| !t.starts_with("taken by "))
+        .collect()
+}
+
+#[test]
+fn the_decisions_view_draws_its_document() {
+    let mut page = on_decisions(&at("decisions"));
+    let s = decisions_state(&mut page);
+    assert_eq!(
+        s["line"],
+        "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical"
+    );
+    assert_eq!(
+        s["rows"],
+        json!([
+            "D-3  substantive  I-7  Which way for D-3?",
+            "D-2  substantive  Which way for D-2?",
+            "D-1  mechanical  I-5  Which way for D-1?"
+        ])
+    );
+    // The newest is shown first, in full: the options with the one
+    // chosen marked, who took it, the rationale and the case attached.
+    assert_eq!(s["picked"], "D-3");
+    assert_eq!(
+        shown(&s),
+        [
+            "D-3  substantive  about I-7",
+            "Which way for D-3?",
+            "raised by heron",
+            "  0: this way  (recommended)",
+            "→ 1: that way",
+            "Because of D-3.",
+            "the case, explained by heron:",
+            "Which way the work goes.",
+            "0: this way",
+            "+ short",
+            "1: that way",
+            "- long",
+            "why 0: It is short."
+        ]
+    );
+    let taken: Vec<&str> = s["shown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t.as_str())
+        .filter(|t| t.starts_with("taken by "))
+        .collect();
+    assert_eq!(taken.len(), 1, "{s}");
+    assert!(taken[0].starts_with("taken by the person, "), "{s}");
+
+    // An answer outside the options is shown as one more, chosen; with
+    // no case attached, the view says so.
+    page.act("__fire(__decisionsRow('D-2'), 'click');");
+    let s = decisions_state(&mut page);
+    assert_eq!(
+        shown(&s)[3..],
+        [
+            "  0: this way  (recommended)",
+            "  1: that way",
+            "→ 2: neither way  (an answer outside the options)",
+            "Because of D-2.",
+            "no case was attached"
+        ]
+    );
+
+    // A text removed from the log is shown as removed, as `ris show`
+    // shows it.
+    let mut removed = decisions();
+    removed["decisions"][0]["decision"]["question"] = json!("[text removed]");
+    hand(&mut page, "decisions", &removed);
+    assert_eq!(
+        decisions_state(&mut page)["rows"][0],
+        "D-3  substantive  I-7  [text removed]"
+    );
+}
+
+/// The next and the previous decision are reached by a key each and by
+/// a click, which the address keeps; the keys are the view's only while
+/// it is shown, and the bar names them then.
+#[test]
+fn the_keys_and_a_click_move_between_decisions() {
+    let mut page = on_decisions(&at("decisions"));
+    assert_eq!(work(&mut page)["hidden"]["decisions_hint"], false);
+    let picked = |page: &mut Page| {
+        let s = decisions_state(page);
+        (s["picked"].clone(), work(page)["address"].clone())
+    };
+    let with = |d: &str| (json!(d), json!(format!("{}&decision={d}", at("decisions"))));
+    page.act("__key('n');");
+    assert_eq!(picked(&mut page), with("D-2"));
+    page.act("__key('n');");
+    assert_eq!(picked(&mut page), with("D-1"));
+    // The last stays the last, and the first the first.
+    page.act("__key('n');");
+    assert_eq!(picked(&mut page), with("D-1"));
+    page.act("__key('p'); __key('p'); __key('p');");
+    assert_eq!(picked(&mut page), with("D-3"));
+    // A click, and Enter on a row with the focus.
+    page.act("__fire(__decisionsRow('D-1'), 'click');");
+    assert_eq!(picked(&mut page), with("D-1"));
+    page.act("__decisionsRow('D-2').focus(); __key('Enter');");
+    assert_eq!(picked(&mut page), with("D-2"));
+    assert_eq!(decisions_state(&mut page)["focused"], "D-2");
+    // A key with a modifier is left as it is.
+    page.act("__fire(document.activeElement, 'keydown', { key: 'n', ctrlKey: true });");
+    assert_eq!(picked(&mut page).0, "D-2");
+
+    // In another view the keys are not this view's, and the bar does not
+    // name them; the decision shown stays in the address all the same.
+    page.act("__tabClick('progress'); __key('n');");
+    let w = work(&mut page);
+    assert_eq!(w["hidden"]["decisions_hint"], true);
+    assert_eq!(w["address"], format!("{}&decision=D-2", at("progress")));
+    page.act("__tabClick('decisions');");
+    assert_eq!(picked(&mut page), with("D-2"));
+}
+
+/// A later document is drawn in place of the first with the decision
+/// shown kept, and where the list and the decision were scrolled to.
+#[test]
+fn a_later_list_of_decisions_is_drawn_with_the_decision_shown_kept() {
+    let mut page = on_decisions(&at("decisions"));
+    page.act("__key('n');");
+    page.act(
+        "__decisionsList().scrollTop = 30; __decisionsDetail().scrollTop = 40; \
+         __decisionsRow('D-1').focus();",
+    );
+    let mut later = decisions();
+    later["line"] = json!("4 decision(s) taken, the newest first: 2 substantive, 2 mechanical");
+    later["decisions"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, taken("D-4", "mechanical", Value::Null, 0, 40));
+    hand(&mut page, "decisions", &later);
+    let s = decisions_state(&mut page);
+    assert_eq!(s["line"], later["line"]);
+    assert_eq!(s["rows"].as_array().unwrap().len(), 4);
+    assert_eq!(s["picked"], "D-2");
+    assert_eq!(s["list_scroll"], 30);
+    assert_eq!(s["detail_scroll"], 40);
+    assert_eq!(s["focused"], "D-1");
+
+    // Another decision shown is read from its top.
+    page.act("__key('p');");
+    let s = decisions_state(&mut page);
+    assert_eq!(s["picked"], "D-3");
+    assert_eq!(s["detail_scroll"], 0);
+}
+
+/// The page opens on the decision its address names, in the view it
+/// names or once that view is shown, and with none named on the newest.
+#[test]
+fn the_page_opens_on_the_decision_its_address_names() {
+    let mut page = on_decisions(&format!("{}&decision=D-1", at("decisions")));
+    assert_eq!(work(&mut page)["selected"], json!(["decisions"]));
+    assert_eq!(decisions_state(&mut page)["picked"], "D-1");
+
+    let mut page = on_decisions(&format!("{}&decision=D-2", at("progress")));
+    assert_eq!(work(&mut page)["selected"], json!(["progress"]));
+    page.act("__tabClick('decisions');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-2");
+    assert_eq!(
+        work(&mut page)["address"],
+        format!("{}&decision=D-2", at("decisions"))
+    );
+
+    // Written to open on the view, with nothing in its address.
+    let (p, m) = (progress("show the work"), first_map());
+    let mut page = open_on(&p, &m, "", View::Decisions);
+    assert_eq!(work(&mut page)["selected"], json!(["decisions"]));
+    assert_eq!(decisions_state(&mut page)["picked"], "D-3");
 }

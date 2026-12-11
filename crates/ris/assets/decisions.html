@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ris decisions</title>
+<style>
+  :root {
+    --ground: #06070d;
+    --panel: rgba(12, 14, 26, 0.86);
+    --line: #1c2140;
+    --text: #cdd6ff;
+    --faint: #6b7499;
+    --modified: #00e5ff;
+    --added: #39ff88;
+    --deleted: #ff3d6e;
+    --outside: #ff2bd6;
+    --risk: #ffb300;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: radial-gradient(ellipse at 50% 40%, #0d1024 0%, var(--ground) 70%);
+    color: var(--text);
+    font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    overflow: hidden;
+  }
+  /* Every rule below the body's is for an element of this page by its
+     id, or inside one, so the page's parts can stand in a page that
+     holds another's (`crate::render::work_page`). */
+  #decisions-head, #decisions-list, #decisions-detail {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 12px;
+  }
+  #decisions-head { flex: none; margin: 12px 12px 0; }
+  #decisions-head h1 {
+    margin: 0 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--modified);
+    text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+  }
+  #decisions-head p { margin: 0; color: var(--faint); }
+  /* A document older than a following window ever leaves one, or a
+     look at the work that failed: what is shown may not be now. */
+  #decisions-head p#decisions-built.stale, #decisions-head p#decisions-built.failed { color: var(--deleted); }
+  /* The list on the left and the decision shown on the right, each
+     scrolling on its own and keeping its place when a new document is
+     drawn. */
+  #decisions-main {
+    flex: 1;
+    min-height: 0;
+    margin: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 12px;
+  }
+  #decisions-list, #decisions-detail { overflow: auto; }
+  #decisions-main .quiet { color: var(--faint); }
+  #decisions-list .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  #decisions-list .row:hover, #decisions-list .row:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
+  #decisions-list .row.picked { background: rgba(0, 229, 255, 0.13); }
+  #decisions-main .id { color: var(--text); font-weight: 600; }
+  #decisions-main .class.substantive { color: var(--outside); }
+  #decisions-main .class.mechanical { color: var(--faint); }
+  #decisions-detail h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  #decisions-detail div { white-space: pre-wrap; margin: 2px 0; }
+  #decisions-detail .question { color: var(--text); margin: 6px 0; }
+  #decisions-detail .option { color: var(--faint); }
+  #decisions-detail .option.chosen { color: var(--added); }
+  #decisions-detail .rationale { color: var(--text); margin: 6px 0; }
+  #decisions-detail .case {
+    margin-top: 10px;
+    padding: 4px 10px;
+    border-left: 2px solid var(--modified);
+    color: var(--faint);
+  }
+  #decisions-detail .case .summary { color: var(--text); }
+  #decisions-detail .pro { color: var(--added); padding-left: 3ch; }
+  #decisions-detail .con { color: var(--deleted); padding-left: 3ch; }
+</style>
+</head>
+<body>
+<header id="decisions-head">
+  <h1 id="decisions-title">decisions</h1>
+  <p id="decisions-line"></p>
+  <p id="decisions-built"></p>
+</header>
+<main id="decisions-main" aria-label="The decisions taken">
+  <div id="decisions-list" role="listbox" aria-label="Decisions, the newest first"></div>
+  <article id="decisions-detail" aria-live="polite"></article>
+</main>
+<script id="decisions-data" type="application/json">/*DATA*/</script>
+<script>/*FOLLOW*/</script>
+<script>
+(function () {
+  "use strict";
+  // Everything drawn is read from the latest document given to
+  // `showDecisions`; the page keeps only the reader's place: the
+  // decision shown, where the list and the decision are scrolled to,
+  // and the row with the keyboard's focus. It changes nothing.
+  var list = document.getElementById("decisions-list");
+  var detail = document.getElementById("decisions-detail");
+  var where = window.location || { hash: "" };
+  var current = null;
+  // The decision shown, by id, and the one whose detail is drawn now.
+  var chosen = null;
+  var drawnDetail = null;
+  // The rows a reader can focus, by decision id, as last drawn.
+  var rows = {};
+
+  var el = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined) { e.textContent = text; }
+    return e;
+  };
+  var add = function (parent, child) { parent.appendChild(child); return child; };
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  // A time in the log, as the reader's clock shows it; the log says 0
+  // for a time it does not know.
+  var when = function (ms) {
+    if (!ms) { return "at a time not recorded"; }
+    var d = new Date(ms);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  };
+  var who = function (actor) { return actor.kind === "person" ? "the person" : actor.seat; };
+
+  // When the document was built, marked when it is older than a
+  // following window ever leaves one, or when the latest look at the
+  // work failed, as the progress view marks its own.
+  var built = function (doc) {
+    var p = document.getElementById("decisions-built");
+    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
+    var at = new Date(doc.built_at);
+    var text = "built " + pad(at.getHours()) + ":" + pad(at.getMinutes()) + ":" +
+      pad(at.getSeconds());
+    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
+    if (stale) {
+      text = "stale: " + text + "; this window has stopped following the work: " +
+        "close it and run ris ui again";
+    }
+    p.textContent = text;
+    p.classList.toggle("stale", stale);
+    p.classList.toggle("failed", Boolean(doc.look_error));
+  };
+
+  // The decision the page's address names, among the parts it holds
+  // (`decision=D-n`), or null.
+  var addressed = function () {
+    var part = /(?:^#|&)decision=(D-[0-9]+)(?=&|$)/.exec(where.hash);
+    return part ? part[1] : null;
+  };
+  // Keep the decision `id` in the page's address, beside the parts the
+  // page keeps there for anything else.
+  var keepInAddress = function (id) {
+    var parts = where.hash.replace(/^#/, "").split("&").filter(function (p) {
+      return p !== "" && p.indexOf("decision=") !== 0;
+    });
+    parts.push("decision=" + id);
+    var want = "#" + parts.join("&");
+    if (where.hash !== want) { where.hash = want; }
+  };
+
+  // A decision in the list: its id, its class, the item it is about and
+  // its question.
+  var row = function (t) {
+    var d = t.decision;
+    var r = el("div", "row" + (d.id === chosen ? " picked" : ""));
+    r.setAttribute("data-id", d.id);
+    r.setAttribute("role", "option");
+    r.setAttribute("aria-selected", d.id === chosen ? "true" : "false");
+    r.tabIndex = 0;
+    add(r, el("span", "id", d.id));
+    add(r, el("span", "class " + d.class, "  " + d.class));
+    if (d.about) { add(r, el("span", "quiet", "  " + d.about)); }
+    add(r, el("span", "", "  " + d.question));
+    r.addEventListener("click", function () { select(d.id); });
+    r.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); select(d.id); }
+    });
+    rows[d.id] = r;
+    return r;
+  };
+
+  // The options, the one chosen marked, and an answer given outside
+  // them as one more.
+  var options = function (box, d) {
+    d.options.forEach(function (text, n) {
+      var mark = n === d.chosen ? "→ " : "  ";
+      var note = n === d.recommended ? "  (recommended)" : "";
+      add(box, el("div", "option" + (n === d.chosen ? " chosen" : ""), mark + n + ": " + text + note));
+    });
+    if (d.other !== null && d.other !== undefined) {
+      add(box, el("div", "option chosen",
+        "→ " + d.chosen + ": " + d.other + "  (an answer outside the options)"));
+    }
+  };
+
+  // The case attached with `ris decision explain`, as `ris eli5` gives
+  // it: the summary, each option's points for and against, and why the
+  // recommendation is the recommendation.
+  var theCase = function (box, d, e) {
+    var c = add(box, el("div", "case"));
+    if (!e) {
+      add(c, el("div", "", "no case was attached"));
+      return;
+    }
+    add(c, el("div", "", "the case, explained by " + who(e.by) + ":"));
+    add(c, el("div", "summary", e.summary));
+    e.options.forEach(function (o) {
+      add(c, el("div", "", o.option + ": " + o.text));
+      o.pros.forEach(function (p) { add(c, el("div", "pro", "+ " + p)); });
+      o.cons.forEach(function (p) { add(c, el("div", "con", "- " + p)); });
+    });
+    add(c, el("div", "", "why " + d.recommended + ": " + e.why));
+  };
+
+  // The decision shown, in full.
+  var drawDetail = function () {
+    var t = null;
+    current.decisions.forEach(function (x) { if (x.decision.id === chosen) { t = x; } });
+    var top = detail.scrollTop;
+    detail.textContent = "";
+    if (t === null) { drawnDetail = null; return; }
+    var d = t.decision;
+    add(detail, el("h2", "", d.id + "  " + d.class + (d.about ? "  about " + d.about : "")));
+    add(detail, el("div", "question", d.question));
+    add(detail, el("div", "quiet", "raised by " + who(d.by)));
+    options(add(detail, el("div", "options")), d);
+    add(detail, el("div", "quiet", "taken by " + who(d.taken_by) + ", " + when(t.taken_at)));
+    add(detail, el("div", "rationale", d.rationale));
+    theCase(detail, d, t.explanation);
+    // The same decision drawn again keeps where it was read to.
+    detail.scrollTop = drawnDetail === d.id ? top : 0;
+    drawnDetail = d.id;
+  };
+
+  // The decision whose row has the keyboard's focus, or null.
+  var focusedRow = function () {
+    var on = Object.keys(rows).filter(function (id) { return rows[id] === document.activeElement; });
+    return on.length ? on[0] : null;
+  };
+
+  // Every row is drawn again, so the reader's place is put back after.
+  // A decision shown that the document no longer has gives way to the
+  // newest.
+  var draw = function () {
+    var top = list.scrollTop;
+    var on = focusedRow();
+    document.getElementById("decisions-line").textContent = current.line;
+    built(current);
+    var ids = current.decisions.map(function (t) { return t.decision.id; });
+    if (ids.indexOf(chosen) < 0) { chosen = ids.length ? ids[0] : null; }
+    list.textContent = "";
+    rows = {};
+    current.decisions.forEach(function (t) { add(list, row(t)); });
+    drawDetail();
+    list.scrollTop = top;
+    if (on !== null && rows[on]) { rows[on].focus({ preventScroll: true }); }
+  };
+
+  // Show the decision `id`, and keep it in the page's address.
+  var select = function (id) {
+    chosen = id;
+    draw();
+    keepInAddress(id);
+    if (rows[id] && rows[id].scrollIntoView) { rows[id].scrollIntoView({ block: "nearest" }); }
+  };
+
+  // Whether this view is the one shown: in a page of several views the
+  // body says which is (`data-shown`); on a page of its own it is.
+  var here = function () {
+    var shown = document.body.getAttribute("data-shown");
+    return shown === null || shown === "decisions";
+  };
+  // `n` shows the next decision in the list and `p` the previous one,
+  // wherever the focus is but in a field that takes text. A key with a
+  // modifier, or one taken already, is left as it is.
+  window.addEventListener("keydown", function (event) {
+    var step = event.key === "n" ? 1 : event.key === "p" ? -1 : 0;
+    if (step === 0 || event.defaultPrevented || !here() || current === null) { return; }
+    if (event.altKey || event.ctrlKey || event.metaKey) { return; }
+    var t = event.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return; }
+    var ids = current.decisions.map(function (x) { return x.decision.id; });
+    var at = ids.indexOf(chosen) + step;
+    if (at < 0 || at >= ids.length) { return; }
+    event.preventDefault();
+    select(ids[at]);
+  });
+
+  // The one way a document reaches the page, for the first draw and
+  // every later one.
+  window.showDecisions = function (doc) {
+    current = doc;
+    draw();
+  };
+
+  chosen = addressed();
+  window.showDecisions(JSON.parse(document.getElementById("decisions-data").textContent));
+
+  // The document's age grows with nothing drawn: look at it each second.
+  setInterval(function () { built(current); }, 1000);
+
+  // In the window, each later document is asked for and drawn the same
+  // way. Opened anywhere else, the asking fails and the page stays as
+  // first drawn.
+  if (typeof follow === "function") {
+    follow("decisions", window.showDecisions, 1000);
+  }
+}());
+</script>
+</body>
+</html>

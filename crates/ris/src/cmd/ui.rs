@@ -1,9 +1,11 @@
 //! `ris ui`: one window on the work, left open. The window shows one
-//! page with three views, the progress of the work, the map of the open
-//! phase and the items outside it (`ris::render::work_page`); each view
-//! asks the window for its own document on a timer (`ris::follow`), and
-//! the window answers with the latest, which a follower keeps current
-//! (`ris::progress`, `ris::map_live`, `ris::backlog`).
+//! page with four views, the progress of the work, the map of the open
+//! phase, the items outside it and the decisions taken
+//! (`ris::render::work_page`); each view asks the window for its own
+//! document on a timer (`ris::follow`), and the window answers with the
+//! latest, which a follower keeps current (`ris::progress`,
+//! `ris::map_live`, and `ris::log_follower` for `ris::backlog` and
+//! `ris::decisions`).
 //!
 //! The command starts the window as a process of its own, `ris` run
 //! again to hold it (`ris::ui`), waits until it is shown and gives the
@@ -89,21 +91,16 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
         let never = std::sync::atomic::AtomicBool::new(false);
         ris::map_live::follow(map, ris::progress::EVERY, &never);
     });
-    // The items outside the open phase, the same way again. A first
-    // look that fails leaves a document that says why.
-    let mut backlog = ris::backlog::Follower::new(Project::open(&p.root)?);
-    let _ = backlog.look(ris::progress::Moment::now());
-    let latest_backlog = backlog.latest();
-    let Some(first_backlog) = latest_backlog.document() else {
-        unreachable!("the first look leaves a document, built or not");
-    };
-    std::thread::spawn(move || {
-        let never = std::sync::atomic::AtomicBool::new(false);
-        ris::backlog::follow(backlog, ris::progress::EVERY, &never);
-    });
+    // The items outside the open phase and the decisions taken, each
+    // built from the log alone and followed the same way.
+    let (first_backlog, latest_backlog) =
+        follow_log(ris::backlog::follower(Project::open(&p.root)?));
+    let (first_decisions, latest_decisions) =
+        follow_log(ris::decisions::follower(Project::open(&p.root)?));
+    let page = ris::render::work_page(&first, &first_map, &first_backlog, &first_decisions, view);
     let Err(why) = ris_window::show_live(
         "ris",
-        ris::render::work_page(&first, &first_map, &first_backlog, view),
+        page,
         vec![
             ris_window::Live::new(&format!("/{}", ris::progress::ASKS), move || latest.get()),
             ris_window::Live::new(&format!("/{}", ris::map_live::ASKS), move || {
@@ -112,10 +109,34 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
             ris_window::Live::new(&format!("/{}", ris::backlog::ASKS), move || {
                 latest_backlog.get()
             }),
+            ris_window::Live::new(&format!("/{}", ris::decisions::ASKS), move || {
+                latest_decisions.get()
+            }),
         ],
         || say(ris::map::SHOWN),
     );
     Err(CliError::Other(why))
+}
+
+/// Look once with `follower`, then leave it following the log on a
+/// thread of its own. The document that look left, built or carrying
+/// why not, and what the window hands the page from then on. A first
+/// look that fails is not this command's failure: the view says why.
+#[cfg(feature = "window")]
+fn follow_log<D>(mut follower: ris::log_follower::Follower<D>) -> (D, ris::progress::Latest<D>)
+where
+    D: ris::progress::Followed + Clone + Send + 'static,
+{
+    let _ = follower.look(ris::progress::Moment::now());
+    let latest = follower.latest();
+    let Some(first) = latest.document() else {
+        unreachable!("the first look leaves a document, built or not");
+    };
+    std::thread::spawn(move || {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        ris::log_follower::follow(follower, ris::progress::EVERY, &never);
+    });
+    (first, latest)
 }
 
 /// `may_start` has refused a ris built without a window before this.
