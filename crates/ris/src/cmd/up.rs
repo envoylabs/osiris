@@ -60,6 +60,14 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
     // running it decides when it moves, pauses and runs.
     let (seats, attended): (Vec<String>, Vec<String>) =
         seats.into_iter().partition(|s| p.config.agents[s].start);
+    // A seat with nothing to read files with is named and left alone;
+    // the others start.
+    let unread = cannot_read(&p.config.agents, &p.config.runner, &seats);
+    let seats: Vec<String> = seats
+        .into_iter()
+        .filter(|s| !unread.iter().any(|(u, _)| u == s))
+        .collect();
+    changed.extend(unread.into_iter().map(|(_, said)| said));
     changed.extend(resume_paused(p, actor, &l, &seats)?);
     // A run the log holds whose process is gone is cleared, so the seat
     // is started again below rather than counted as running for good.
@@ -145,6 +153,28 @@ fn tools_missing(
                 seat: seat.clone(),
                 runner: adapter.name(),
                 program,
+            })
+        })
+        .collect()
+}
+
+/// The `seats` on an agent tool that reads files by shell command with
+/// no command allowed them to read with (`ris::adapter::reads_nothing`),
+/// each with the line `ris up` says of it: such a seat is not started,
+/// since it could read nothing of the tree.
+fn cannot_read(
+    agents: &BTreeMap<String, AgentConfig>,
+    runner: &RunnerConfig,
+    seats: &[String],
+) -> Vec<(String, String)> {
+    seats
+        .iter()
+        .filter_map(|seat| {
+            let cfg = agents.get(seat)?;
+            let adapter = ris::adapter::named(cfg.runner.as_deref())?;
+            ris::adapter::reads_nothing(adapter, &runner.read_entries(cfg)).then(|| {
+                let said = ris::adapter::reads_nothing_said(seat, adapter.name());
+                (seat.clone(), format!("{seat}: not started: {said}"))
             })
         })
         .collect()

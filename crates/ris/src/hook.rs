@@ -50,9 +50,10 @@ use crate::shell::{self, Unreadable};
 pub struct Limits {
     /// The seat's role, for the words of a refusal.
     pub role: Role,
-    /// What the role is allowed, in Claude Code's syntax: the built-in
-    /// list, the project's check commands for a writing seat and the
-    /// project's additions (`[runner.allow]`).
+    /// What the seat is allowed, in Claude Code's syntax: its role's
+    /// built-in list, the project's check commands for a writing seat,
+    /// and what the configuration adds (`RunnerConfig::allowed`: the
+    /// project-wide lists, its role's and its own).
     pub allow: Vec<String>,
     /// The files and directories the seat must never edit.
     pub protected: Vec<PathBuf>,
@@ -390,8 +391,9 @@ fn listed(entries: &[Entry]) -> String {
     }
 }
 
-/// What a refusal adds when `[runner.allow]` has entries for `tools`
-/// the hook cannot read: which they are, and how to write one it can.
+/// What a refusal adds when the allow lists (`[runner.allow]`, or the
+/// seat's own) have entries for `tools` the hook cannot read: which they
+/// are, and how to write one it can.
 fn unread_note(entries: &[Entry], tools: &[&str]) -> String {
     let unread: Vec<String> = entries
         .iter()
@@ -406,7 +408,8 @@ fn unread_note(entries: &[Entry], tools: &[&str]) -> String {
         return String::new();
     }
     format!(
-        ". [runner.allow] in .osiris/config.toml has what this hook cannot read, \
+        ". The allow lists in .osiris/config.toml ([runner.allow], or the seat's own \
+         allow_read and allow_write) have what this hook cannot read, \
          which allows nothing on this agent tool: {}. The person writes a command as \
          `Bash(command)` or `Bash(command *)` and a tool as its name alone",
         unread.join(", ")

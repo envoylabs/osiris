@@ -110,6 +110,7 @@ reasoning = "high"                     # optional: the reasoning level; medium i
 [agents.wren]
 role = "auditor"
 runner = "claude"
+allow_read = ["Bash(rg *)"]            # optional: what this seat alone may read with
 
 [runner]
 write = ["~/.cargo"]                   # more paths agents may write, e.g. a build cache
@@ -119,7 +120,9 @@ preflight = true                       # ris up checks the seats can run the che
 person_setup = true                    # seats load your own setup for their tool (the default)
 
 [runner.allow]
-builder = ["Bash(cargo *)"]            # more tool permissions, in the agent tool's syntax
+read = ["Bash(cat *)", "Bash(ls *)"]   # every seat may read with these
+write = ["Bash(make *)"]               # every writing seat may write with these
+builder = ["Bash(cargo *)"]            # the seats of a role, in Claude Code's syntax
 lead = ["Bash(cargo *)"]
 ```
 
@@ -145,9 +148,27 @@ runner and model.
 and a seat with no `runner` line is read the same way. One other is
 built: `runner = "codex"` starts the seat on the OpenAI agent CLI, the
 program `codex`, which `ris up` looks for on PATH before it starts
-anything. `model` is then a name that tool takes. `[runner] program`
-and `[runner.allow]` are Claude Code's and are not read for such a
-seat; `[runner] write` and `network` are.
+anything. `model` is then a name that tool takes. `[runner] program` is
+Claude Code's and is not read for such a seat; `[runner] write` and
+`network` are, and so are the allow lists, which the hook that holds
+such a seat reads (how is said further on, with what holds a seat).
+
+What a seat may use is its role's built-in list (reading, `ris`, and
+for a writing seat edits, `git` and the project's checks) and what the
+allow lists add, each entry in Claude Code's syntax: `Bash(command *)`
+for a command, a tool's name alone for a tool. `[runner.allow]` `read`
+is for every seat, `write` for every writing seat, and a role's name
+for the seats of that role; a seat's own `allow_read` and `allow_write`
+are for that seat alone, and `allow_write` on a seat that never writes
+(an auditor or an advisor) is refused when the configuration is read.
+Nothing is allowed that no list names. A seat on the OpenAI agent CLI
+reads files with shell commands, since that tool has no reading tools
+of its own, and none is built in: until a command is listed for it
+under read, `ris up` does not start it, names it, and gives the command
+that lists the usual ones (`cat`, `ls`, `head`, `tail`, `wc`, `nl`,
+`sed -n`, `rg`, `grep`), and the other seats start. A listed command is
+allowed with any arguments, one that runs a program included (`rg
+--pre`): the lists are a guardrail, and the sandbox is the boundary.
 
 `person_setup` says whether a seat's agent tool loads your own setup
 for that tool. By default it does, on every tool: a seat on Claude Code
@@ -179,14 +200,20 @@ ris seat set finch --runner claude --model claude-opus-5-5
 ris seat set finch --reasoning xhigh
 ris seat set finch --person-setup false
 ris seat set finch --default-model     # take the model out: the tool's default
+ris seat set finch --add-read 'Bash(cat *)' --add-read 'Bash(rg *)'
+ris seat set finch --remove-read 'Bash(rg *)'
+ris seat allow --add-read 'Bash(ls *)' # for every seat, in [runner.allow]
 ris seat name-runners                  # write runner = "claude" where a seat names none
 ```
 
 `ris seat add` writes a `runner` line on every seat it adds, `claude`
 where no `--runner` is given. `ris seat set` changes one seat's lines,
-from its next run. A seat written in another form than its own
-`[agents.<name>]` table, one key a line, is refused with the key to
-change by hand.
+from its next run, and `ris seat allow` the project-wide lists, adding
+a `[runner.allow]` table where the file has none. `ris seat add`, `ris
+seat set` and `ris seat allow` say so when a seat on the OpenAI agent
+CLI still has nothing to read with. A seat written in another form than
+its own `[agents.<name>]` table, one key a line, is refused with the key
+to change by hand.
 
 A seat you run yourself, interactively beside the unattended ones, is
 marked `start = false`. `ris up` gives it a worktree if it has none and
@@ -462,11 +489,12 @@ A seat on the OpenAI agent CLI is held differently, because that tool
 has no list of allowed commands: a command inside its sandbox runs
 unasked. Such a seat is held by the sandbox, and on top of it by a
 hook osiris gives the tool: before each tool call the tool runs
-`ris seat hook`, which refuses a command outside the role's list, a
+`ris seat hook`, which refuses a command outside the seat's list, a
 command that is more than one plain command (a pipe, a redirection, a
 substitution, a variable set in front, such as `RIS_AGENT`), and an
 edit to a file that sets a seat's limits. The list is the one a seat
-on Claude Code is held to. Of `[runner.allow]`, which is written in
+on Claude Code is held to: its role's, with what the allow lists add
+for it. Of the allow lists, which are written in
 Claude Code's syntax, the hook reads `Bash(command)`,
 `Bash(command *)` and a tool's name alone; an entry of any other form
 allows nothing for such a seat, and a refusal names it. The hook is a

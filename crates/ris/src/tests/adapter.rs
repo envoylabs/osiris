@@ -7,6 +7,8 @@ fn seat(runner: Option<&str>) -> AgentConfig {
         model: None,
         reasoning: None,
         person_setup: None,
+        allow_read: Vec::new(),
+        allow_write: Vec::new(),
         start: true,
     }
 }
@@ -86,4 +88,37 @@ fn the_rules_files_are_every_adapter_s_each_once() {
             "AGENTS.override.md",
         ]
     );
+}
+
+/// A seat on a tool that reads by shell command has nothing to read with
+/// until a command is listed for it under read; a tool with reading tools
+/// of its own needs none. What is said names the seat, the tool, and a
+/// command that lists each usual read command.
+#[test]
+fn a_seat_reading_by_shell_needs_a_command_to_read_with() {
+    let claude = named(Some("claude")).unwrap();
+    let codex = named(Some("codex")).unwrap();
+    assert!(!claude.reads_by_shell());
+    assert!(codex.reads_by_shell());
+    assert!(!reads_nothing(claude, &[]));
+    assert!(reads_nothing(codex, &[]));
+    assert!(
+        reads_nothing(codex, &["Read", "Grep"]),
+        "tools it does not have"
+    );
+    assert!(!reads_nothing(codex, &["Read", "Bash(cat *)"]));
+    let said = reads_nothing_said("finch", "codex");
+    assert!(
+        said.starts_with(
+            "seat finch is on codex, which reads files with shell commands, and nothing it may \
+             read with is a command\n  next: `ris seat set finch --add-read 'Bash(cat *)'"
+        ),
+        "{said}"
+    );
+    for command in READ_COMMANDS {
+        assert!(
+            said.contains(&format!("--add-read '{command}'")),
+            "{command}"
+        );
+    }
 }

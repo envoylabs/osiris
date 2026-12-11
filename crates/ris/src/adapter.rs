@@ -31,8 +31,10 @@ pub struct Inputs<'a> {
     pub role: Role,
     /// The project's checks, which a writing seat may run.
     pub checks: &'a ChecksConfig,
-    /// The project's own additions to what the role may do
-    /// (`[runner.allow]`), in the tool's syntax.
+    /// What the project's configuration allows the seat beyond its role's
+    /// built-in list and the checks (`RunnerConfig::allowed`): the
+    /// project-wide lists, its role's and its own, in Claude Code's
+    /// syntax.
     pub allow: &'a [String],
     /// Where the agent may write besides its own directory.
     pub write: &'a [String],
@@ -132,6 +134,13 @@ pub trait Adapter: Sync {
         false
     }
 
+    /// Whether the tool reads files by shell command, having no reading
+    /// tools of its own, so that a seat on it reads nothing unless a
+    /// command to read with is listed for it (`reads_nothing`).
+    fn reads_by_shell(&self) -> bool {
+        false
+    }
+
     /// What in the person's own setup for this tool would undo the
     /// limits osiris gives a seat, were the seat to load it, a line
     /// each; empty where nothing would. Read from where the tool keeps
@@ -157,6 +166,44 @@ pub trait Adapter: Sync {
     fn found_before_start(&self) -> bool {
         false
     }
+}
+
+/// The commands a seat on a tool that reads by shell command needs to
+/// read the tree, as entries of an allow list. None is built in (D-185):
+/// these are what `ris up` and the docs name, for the person to list.
+pub const READ_COMMANDS: &[&str] = &[
+    "Bash(cat *)",
+    "Bash(ls *)",
+    "Bash(head *)",
+    "Bash(tail *)",
+    "Bash(wc *)",
+    "Bash(nl *)",
+    "Bash(sed -n *)",
+    "Bash(rg *)",
+    "Bash(grep *)",
+];
+
+/// Whether a seat on `adapter`, allowed `read` to read with, has nothing
+/// to read files with: its tool reads by shell command and no entry in
+/// `read` is a command (`Bash(...)`).
+pub fn reads_nothing(adapter: &dyn Adapter, read: &[&str]) -> bool {
+    adapter.reads_by_shell() && !read.iter().any(|e| e.starts_with("Bash("))
+}
+
+/// What is said of a seat that has nothing to read files with
+/// (`reads_nothing`), on `runner`: why, and the command that lists the
+/// commands it needs for it alone.
+pub fn reads_nothing_said(seat: &str, runner: &str) -> String {
+    let adds: Vec<String> = READ_COMMANDS
+        .iter()
+        .map(|c| format!("--add-read '{c}'"))
+        .collect();
+    format!(
+        "seat {seat} is on {runner}, which reads files with shell commands, and nothing it may \
+         read with is a command\n  next: `ris seat set {seat} {}`, or the same with `ris seat \
+         allow` for every seat",
+        adds.join(" ")
+    )
 }
 
 /// Every adapter. The first is the one a seat gets when it names none.

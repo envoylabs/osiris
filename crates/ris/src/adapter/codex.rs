@@ -209,6 +209,13 @@ impl Adapter for Codex {
         true
     }
 
+    /// The tool has no file-reading tool of its own: of the item types
+    /// its events carry (by its source, listed in `events`), none reads
+    /// a file, so a file is read by a command it runs.
+    fn reads_by_shell(&self) -> bool {
+        true
+    }
+
     /// The person's `config.toml` in `CODEX_HOME`, or in `~/.codex`
     /// where that is not set, read for what in it would undo the seat's
     /// limits. A file that is not there, or cannot be read, undoes

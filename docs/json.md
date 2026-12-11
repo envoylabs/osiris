@@ -252,7 +252,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   runs are given (`medium` where none was given), and `person_setup`,
   whether its runs load the person's own setup for its tool. `ris seat
   set`: the seat's binding as it now stands, `seat`, `runner`, `model`
-  (null where it names none), `reasoning` and `person_setup`. `ris seat name-runners`: `seats`, those whose
+  (null where it names none), `reasoning`, `person_setup`, and its own
+  allow lists, `allow_read` and `allow_write`. `ris seat allow`: the
+  project-wide allow lists as they now stand, `read` (every seat's) and
+  `write` (every writing seat's). `ris seat name-runners`: `seats`, those whose
   bindings named no runner and now name `runner`, in name order, empty
   when every binding named one.
 - `ris seat hook`: `allowed`, and `reason`, why the tool call is

@@ -220,12 +220,55 @@ fn default_quiet_after_seconds() -> u64 {
     600
 }
 
+/// The key of `[runner.allow]` whose entries every seat may use to read.
+pub const ALLOW_READ: &str = "read";
+/// The key of `[runner.allow]` whose entries every writing seat may use
+/// to write.
+pub const ALLOW_WRITE: &str = "write";
+
 impl RunnerConfig {
     /// Whether `seat`'s agent tool loads the person's own setup for that
     /// tool: as its binding says, else as this table says for every
     /// seat, else loaded (D-187).
     pub fn loads_person_setup(&self, seat: &AgentConfig) -> bool {
         seat.person_setup.or(self.person_setup).unwrap_or(true)
+    }
+
+    /// What the configuration allows `seat` beyond its role's built-in
+    /// list and the project's checks, each entry once: the project-wide
+    /// read entries, the project-wide write entries for a seat that
+    /// writes, its role's list, and its own read and write entries.
+    pub fn allowed(&self, seat: &AgentConfig) -> Vec<String> {
+        let none = Vec::new();
+        let list = |key: &str| self.allow.get(key).unwrap_or(&none);
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |entries: &[String]| {
+            for e in entries {
+                if !out.contains(e) {
+                    out.push(e.clone());
+                }
+            }
+        };
+        add(list(ALLOW_READ));
+        if seat.role.writes() {
+            add(list(ALLOW_WRITE));
+        }
+        add(list(seat.role.as_str()));
+        add(&seat.allow_read);
+        add(&seat.allow_write);
+        out
+    }
+
+    /// The entries `seat` may read with: the project-wide read entries and
+    /// its own.
+    pub fn read_entries<'a>(&'a self, seat: &'a AgentConfig) -> Vec<&'a str> {
+        self.allow
+            .get(ALLOW_READ)
+            .into_iter()
+            .flatten()
+            .chain(&seat.allow_read)
+            .map(String::as_str)
+            .collect()
     }
 }
 
@@ -298,6 +341,14 @@ pub struct AgentConfig {
     /// where that says nothing either (`RunnerConfig::loads_person_setup`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person_setup: Option<bool>,
+    /// Tools and commands this seat alone may use to read, in the
+    /// syntax `[runner.allow]` takes (`Bash(cat *)`, `Grep`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_read: Vec<String>,
+    /// Tools and commands this seat alone may use to write, in the same
+    /// syntax. Refused on a seat whose role never writes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_write: Vec<String>,
     /// Whether `ris up` starts this seat's agent and `ris down` stops
     /// it. `false` marks an attended seat, one a person runs
     /// interactively beside the unattended ones: up still gives it a
@@ -417,6 +468,14 @@ impl Config {
         for (name, seat) in &c.agents {
             seat.reasoning_taken()
                 .map_err(|e| format!("config.toml: seat {name}: {e}"))?;
+            if !seat.role.writes() && !seat.allow_write.is_empty() {
+                return Err(format!(
+                    "config.toml: seat {name} is an {}, which never writes, and allow_write \
+                     gives it {}; take allow_write off the seat",
+                    seat.role,
+                    seat.allow_write.join(", ")
+                ));
+            }
         }
         Ok(c)
     }
@@ -523,9 +582,9 @@ impl Config {
     /// would then name, and when the seat's binding is not written as a
     /// table of its own (`with_key` says how).
     pub fn with_binding(text: &str, name: &str, change: &Change) -> Result<String, String> {
-        if !Self::parse(text)?.agents.contains_key(name) {
+        let Some(seat) = Self::parse(text)?.agents.remove(name) else {
             return Err(format!("{name} is not a seat in config.toml"));
-        }
+        };
         let string = |s: &str| toml::Value::String(s.to_owned());
         let mut out = text.to_owned();
         if let Some(runner) = change.runner {
@@ -540,6 +599,49 @@ impl Config {
         }
         if let Some(on) = change.person_setup {
             out = with_key(&out, name, "person_setup", Some(toml::Value::Boolean(on)))?;
+        }
+        for (key, list, now) in [
+            ("allow_read", &change.read, &seat.allow_read),
+            ("allow_write", &change.write, &seat.allow_write),
+        ] {
+            if !list.is_empty() {
+                out = with_key(&out, name, key, list_value(list.applied(now)))?;
+            }
+        }
+        Self::parse(&out)?;
+        Ok(out)
+    }
+
+    /// `text` with the project-wide allow lists changed (`[runner.allow]`
+    /// `read`, which every seat gets, and `write`, which every writing
+    /// seat gets), and the rest of the file as it was, comments included.
+    /// A `[runner.allow]` table the file does not have is added at its
+    /// end; a list left empty is taken out.
+    pub fn with_allowed(
+        text: &str,
+        read: &ListChange,
+        write: &ListChange,
+    ) -> Result<String, String> {
+        let runner = Self::parse(text)?.runner;
+        let none = Vec::new();
+        let mut out = text.to_owned();
+        for (key, list) in [(ALLOW_READ, read), (ALLOW_WRITE, write)] {
+            if list.is_empty() {
+                continue;
+            }
+            let now = runner.allow.get(key).unwrap_or(&none);
+            out = with_table_key(
+                &out,
+                &["runner", "allow"],
+                key,
+                list_value(list.applied(now)),
+                &|| {
+                    format!(
+                        "[runner.allow] in config.toml is not a table with one key a line; \
+                         change its {key} by hand"
+                    )
+                },
+            )?;
         }
         Self::parse(&out)?;
         Ok(out)
@@ -611,6 +713,21 @@ worktrees = \"../{repo}-{seat}\"
 quiet_after_seconds = 600
 preflight = true
 
+# What seats may use beyond their role's built-in list and the project's
+# checks, in Claude Code's syntax: Bash(command *) for a command, a tool's
+# name alone for a tool. read is allowed to every seat, write to every
+# writing seat, and a role's name (builder = [...]) to the seats of that
+# role; a seat's own lists are below. Nothing is allowed that no list
+# names. A seat on codex reads files with shell commands, and `ris up`
+# does not start it until a command is listed for it under read: take
+# the comment marks off these to list the usual ones for every seat, or
+# use `ris seat allow --add-read ...`. A listed command is allowed with
+# any arguments, one that runs a program included (rg --pre): the lists
+# are a guardrail, and the sandbox is the boundary.
+# [runner.allow]
+# read = [\"Bash(cat *)\", \"Bash(ls *)\", \"Bash(head *)\", \"Bash(tail *)\", \"Bash(wc *)\", \"Bash(nl *)\", \"Bash(sed -n *)\", \"Bash(rg *)\", \"Bash(grep *)\"]
+# write = []
+
 # The person's ris, rebuilt from the last merged commit (which passed
 # every check) and installed on your PATH, by `ris install` and on your
 # next command after a merge. For a project that builds ris itself. The
@@ -656,8 +773,13 @@ preflight = true
 # setup for that tool (your settings, plugins, hooks, MCP servers and
 # skills); without it, [runner] person_setup decides for every seat, and
 # with neither it is loaded, so a hook or plugin of yours acts on the
-# seat's session. `ris seat add` writes them for a new seat and `ris
-# seat set` changes them, leaving the rest of this file as it is.
+# seat's session. A seat's own allow lists are for that seat alone, in
+# the syntax of [runner.allow]:
+#   allow_read = [\"Bash(cat *)\", \"Bash(rg *)\"]
+#   allow_write = [\"Bash(make *)\"]
+# (allow_write on a writing seat only). `ris seat add` writes a seat's
+# binding and `ris seat set` changes it, leaving the rest of this file as
+# it is.
 [agents.heron]
 role = \"lead\"
 runner = \"claude\"
@@ -683,8 +805,9 @@ pub struct Binding<'a> {
 }
 
 /// A change to a seat's binding, as `ris seat set` gives it: each part
-/// that is `Some` is set, and the rest of the binding is left as it is.
-#[derive(Clone, Copy, Debug, Default)]
+/// that is `Some` or not empty is changed, and the rest of the binding
+/// is left as it is.
+#[derive(Clone, Debug, Default)]
 pub struct Change<'a> {
     /// The runner adapter, by name.
     pub runner: Option<&'a str>,
@@ -695,6 +818,10 @@ pub struct Change<'a> {
     pub reasoning: Option<&'a str>,
     /// Whether it loads the person's own setup for its tool.
     pub person_setup: Option<bool>,
+    /// Entries added to and taken from its own read list.
+    pub read: ListChange<'a>,
+    /// Entries added to and taken from its own write list.
+    pub write: ListChange<'a>,
 }
 
 impl Change<'_> {
@@ -704,7 +831,47 @@ impl Change<'_> {
             && self.model.is_none()
             && self.reasoning.is_none()
             && self.person_setup.is_none()
+            && self.read.is_empty()
+            && self.write.is_empty()
     }
+}
+
+/// Entries added to an allow list and entries taken from it.
+#[derive(Clone, Debug, Default)]
+pub struct ListChange<'a> {
+    pub add: Vec<&'a str>,
+    pub remove: Vec<&'a str>,
+}
+
+impl ListChange<'_> {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+
+    /// `list` with this change made: the entries taken out, then those
+    /// added that it does not already hold, at its end. Taking out an
+    /// entry the list does not hold changes nothing.
+    pub fn applied(&self, list: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = list
+            .iter()
+            .filter(|e| !self.remove.contains(&e.as_str()))
+            .cloned()
+            .collect();
+        for e in &self.add {
+            if !out.iter().any(|o| o == e) {
+                out.push((*e).to_owned());
+            }
+        }
+        out
+    }
+}
+
+/// An allow list as the value of its key: `None`, which takes the key
+/// out, where it is empty.
+fn list_value(list: Vec<String>) -> Option<toml::Value> {
+    (!list.is_empty())
+        .then(|| toml::Value::Array(list.into_iter().map(toml::Value::String).collect()))
 }
 
 /// Refused unless a runner adapter has the name `runner`, naming the
@@ -726,59 +893,79 @@ fn toml_string(s: &str) -> String {
 }
 
 /// `text` with the key `key` of seat `name`'s table set to `value`, or
-/// removed with `None`, by changing that table's lines alone
-/// (`edit_lines`). The result is read back, and refused unless it is the
-/// document `text` holds with that one key changed: a seat written in
-/// another form than a table `[agents.<name>]` with one key a line (an
-/// inline table, dotted keys, a value over several lines) is left to be
-/// changed by hand.
+/// removed with `None` (`with_table_key`). A seat written in another
+/// form than a table `[agents.<name>]` with one key a line (an inline
+/// table, dotted keys, a value over several lines) is left to be changed
+/// by hand.
 fn with_key(
     text: &str,
     name: &str,
     key: &str,
     value: Option<toml::Value>,
 ) -> Result<String, String> {
-    let by_hand = || {
+    with_table_key(text, &["agents", name], key, value, &|| {
         format!(
             "seat {name} in config.toml is not a table [agents.{name}] with one key a line; \
              change its {key} by hand"
         )
-    };
+    })
+}
+
+/// `text` with the key `key` of the table at `path` (`["agents",
+/// "rook"]`, `["runner", "allow"]`) set to `value`, or removed with
+/// `None`, by changing that table's lines alone (`edit_lines`). The
+/// result is read back, and refused with `by_hand` unless it is the
+/// document `text` holds with that one key changed.
+fn with_table_key(
+    text: &str,
+    path: &[&str],
+    key: &str,
+    value: Option<toml::Value>,
+    by_hand: &dyn Fn() -> String,
+) -> Result<String, String> {
     let mut want: toml::Table = toml::from_str(text).map_err(|e| format!("config.toml: {e}"))?;
-    let seat = want
-        .get_mut("agents")
-        .and_then(toml::Value::as_table_mut)
-        .and_then(|agents| agents.get_mut(name))
-        .and_then(toml::Value::as_table_mut)
-        .ok_or_else(by_hand)?;
+    let mut table = &mut want;
+    for part in path {
+        table = table
+            .entry(*part)
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(by_hand)?;
+    }
     let line = value.as_ref().map(toml::Value::to_string);
     match value {
         Some(v) => {
-            seat.insert(key.to_owned(), v);
+            table.insert(key.to_owned(), v);
         }
         None => {
-            seat.remove(key);
+            table.remove(key);
         }
     }
-    let out = edit_lines(text, name, key, line.as_deref()).ok_or_else(by_hand)?;
+    let out = edit_lines(text, &path.join("."), key, line.as_deref());
     match toml::from_str::<toml::Table>(&out) {
         Ok(got) if got == want => Ok(out),
         _ => Err(by_hand()),
     }
 }
 
-/// `text` with the key `key` of the table `[agents.<name>]` set to the
-/// TOML value `value`, as a line `key = value`, or its line taken out
-/// with `None`. The key's line is replaced where the table has one;
-/// otherwise the line goes after the table's last key, before any blank
-/// line or comment leading into the next table. Every other line stays
-/// as it was. `None` when the text has no header for that table.
-fn edit_lines(text: &str, name: &str, key: &str, value: Option<&str>) -> Option<String> {
+/// `text` with the key `key` of the table `[<table>]` set to the TOML
+/// value `value`, as a line `key = value`, or its line taken out with
+/// `None`. The key's line is replaced where the table has one; otherwise
+/// the line goes after the table's last key, before any blank line or
+/// comment leading into the next table. A table with no header in the
+/// text is added at its end, holding that line alone. Every other line
+/// stays as it was.
+fn edit_lines(text: &str, table: &str, key: &str, value: Option<&str>) -> String {
     let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
-    let table = format!("agents.{name}");
-    let start = lines
+    let Some(start) = lines
         .iter()
-        .position(|l| table_of(l).as_deref() == Some(table.as_str()))?;
+        .position(|l| table_of(l).as_deref() == Some(table))
+    else {
+        return match value {
+            Some(v) => format!("{}\n\n[{table}]\n{key} = {v}\n", text.trim_end()),
+            None => text.to_owned(),
+        };
+    };
     let end = lines[start + 1..]
         .iter()
         .position(|l| table_of(l).is_some())
@@ -801,7 +988,7 @@ fn edit_lines(text: &str, name: &str, key: &str, value: Option<&str>) -> Option<
         }
         (None, None) => {}
     }
-    Some(lines.concat())
+    lines.concat()
 }
 
 /// The name of the table a header line opens (`[agents.rook]` gives

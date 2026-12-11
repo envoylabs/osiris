@@ -704,6 +704,21 @@ pub struct SeatBound {
     pub reasoning: String,
     /// Whether its runs load the person's own setup for its agent tool.
     pub person_setup: bool,
+    /// What it alone may use to read, beside the project-wide and its
+    /// role's lists.
+    pub allow_read: Vec<String>,
+    /// What it alone may use to write.
+    pub allow_write: Vec<String>,
+}
+
+/// `ris seat allow`: the project-wide allow lists as they now stand.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Allowed {
+    /// What every seat may use to read (`[runner.allow] read`).
+    pub read: Vec<String>,
+    /// What every writing seat may use to write (`[runner.allow]
+    /// write`).
+    pub write: Vec<String>,
 }
 
 /// `ris seat name-runners`.
@@ -1273,6 +1288,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("seat add", g.subschema_for::<SeatAdded>()),
         ("seat set", g.subschema_for::<SeatBound>()),
         ("seat name-runners", g.subschema_for::<RunnersNamed>()),
+        ("seat allow", g.subschema_for::<Allowed>()),
         ("seat start", g.subschema_for::<SeatStopped>()),
         ("seat stopped", g.subschema_for::<SeatRef>()),
         ("seat pause", g.subschema_for::<SeatsSet>()),

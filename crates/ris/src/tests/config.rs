@@ -58,7 +58,7 @@ fn change<'a>(
         runner,
         model,
         reasoning,
-        person_setup: None,
+        ..Change::default()
     }
 }
 
@@ -373,6 +373,134 @@ fn a_binding_with_no_runner_is_read_as_the_first() {
         t.agents
             .values()
             .all(|a| a.runner.as_deref() == Some("claude"))
+    );
+}
+
+/// A configuration with allow lists for every seat, for every writing
+/// seat, for a role, and for one seat of each kind.
+const LISTS: &str = "\
+denylist = []
+[runner.allow]
+read = [\"Bash(cat *)\"]
+write = [\"Bash(make *)\"]
+builder = [\"Bash(cargo *)\"]
+
+[agents.rook]
+role = \"builder\"
+allow_read = [\"Bash(rg *)\"]
+allow_write = [\"Bash(npm *)\"]
+
+[agents.finch]
+role = \"builder\"
+
+[agents.wren]
+role = \"auditor\"
+allow_read = [\"Bash(ls *)\"]
+";
+
+/// A seat's own entries are its alone; a project-wide read entry is every
+/// seat's, and a project-wide write entry every writing seat's; a role's
+/// list is that role's. Each entry once.
+#[test]
+fn each_seat_is_allowed_its_own_lists_and_the_project_wide_ones() {
+    let c = Config::parse(LISTS).unwrap();
+    let allowed = |seat: &str| c.runner.allowed(&c.agents[seat]);
+    assert_eq!(
+        allowed("rook"),
+        [
+            "Bash(cat *)",
+            "Bash(make *)",
+            "Bash(cargo *)",
+            "Bash(rg *)",
+            "Bash(npm *)"
+        ]
+    );
+    assert_eq!(
+        allowed("finch"),
+        ["Bash(cat *)", "Bash(make *)", "Bash(cargo *)"]
+    );
+    assert_eq!(allowed("wren"), ["Bash(cat *)", "Bash(ls *)"]);
+    assert_eq!(
+        c.runner.read_entries(&c.agents["rook"]),
+        ["Bash(cat *)", "Bash(rg *)"]
+    );
+    assert_eq!(c.runner.read_entries(&c.agents["finch"]), ["Bash(cat *)"]);
+    // With none of the keys, a seat is allowed its role's list alone.
+    let t = Config::parse(Config::TEMPLATE).unwrap();
+    assert!(t.runner.allowed(&t.agents["heron"]).is_empty());
+}
+
+/// A write entry on a seat whose role never writes is refused when the
+/// configuration is read, naming the seat.
+#[test]
+fn a_write_entry_on_a_seat_that_never_writes_is_refused() {
+    let refused = Config::parse(&LISTS.replace(
+        "allow_read = [\"Bash(ls *)\"]",
+        "allow_write = [\"Bash(rm *)\"]",
+    ))
+    .unwrap_err();
+    assert!(
+        refused.contains("seat wren is an auditor, which never writes"),
+        "{refused}"
+    );
+}
+
+/// A seat's own lists are changed in its table alone: an entry added
+/// goes at the end of its list, one taken out leaves the rest, and a
+/// list left empty is taken out. The project-wide lists are changed in
+/// `[runner.allow]` alone, which is added where the file has none.
+#[test]
+fn the_lists_are_changed_one_key_at_a_time() {
+    let add = |entries: &[&'static str]| ListChange {
+        add: entries.to_vec(),
+        remove: Vec::new(),
+    };
+    let remove = |entries: &[&'static str]| ListChange {
+        add: Vec::new(),
+        remove: entries.to_vec(),
+    };
+    let set = |text: &str, seat: &str, read: ListChange<'static>| {
+        let change = Change {
+            read,
+            ..Change::default()
+        };
+        Config::with_binding(text, seat, &change).unwrap()
+    };
+    let out = set(BY_HAND, "finch", add(&["Bash(cat *)", "Bash(ls *)"]));
+    assert_eq!(
+        out,
+        BY_HAND.replace(
+            "runner = \"codex\"\n",
+            "runner = \"codex\"\nallow_read = [\"Bash(cat *)\", \"Bash(ls *)\"]\n"
+        )
+    );
+    let out = set(&out, "finch", remove(&["Bash(cat *)"]));
+    assert!(out.contains("allow_read = [\"Bash(ls *)\"]\n"), "{out}");
+    let out = set(&out, "finch", remove(&["Bash(ls *)"]));
+    assert_eq!(out, BY_HAND, "an empty list is taken out");
+
+    // Project-wide, in a file with no [runner.allow]: the table is added
+    // at the end, and nothing above it changes.
+    let out =
+        Config::with_allowed(BY_HAND, &add(&["Bash(cat *)"]), &ListChange::default()).unwrap();
+    assert_eq!(
+        out,
+        format!(
+            "{}\n\n[runner.allow]\nread = [\"Bash(cat *)\"]\n",
+            BY_HAND.trim_end()
+        )
+    );
+    let again = Config::with_allowed(&out, &add(&["Bash(rg *)"]), &add(&["Bash(make *)"])).unwrap();
+    assert!(
+        again.ends_with(
+            "[runner.allow]\nread = [\"Bash(cat *)\", \"Bash(rg *)\"]\nwrite = [\"Bash(make *)\"]\n"
+        ),
+        "{again}"
+    );
+    let c = Config::parse(&again).unwrap();
+    assert_eq!(
+        c.runner.allowed(&c.agents["finch"]),
+        ["Bash(cat *)", "Bash(rg *)", "Bash(make *)"]
     );
 }
 

@@ -195,6 +195,30 @@
       "description": "An agent's configured name: a durable pseudonym for a seat, never a\nreal person's name. The configuration that declares it is scanned\nlike any other free text.",
       "type": "string"
     },
+    "Allowed": {
+      "description": "`ris seat allow`: the project-wide allow lists as they now stand.",
+      "properties": {
+        "read": {
+          "description": "What every seat may use to read (`[runner.allow] read`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "write": {
+          "description": "What every writing seat may use to write (`[runner.allow]\nwrite`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "read",
+        "write"
+      ],
+      "type": "object"
+    },
     "Audit": {
       "anyOf": [
         {
@@ -4485,6 +4509,20 @@
     "SeatBound": {
       "description": "`ris seat set`: the seat's binding as it now stands.",
       "properties": {
+        "allow_read": {
+          "description": "What it alone may use to read, beside the project-wide and its\nrole's lists.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "allow_write": {
+          "description": "What it alone may use to write.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "model": {
           "description": "The model it names; null where it names none and runs on the\ntool's default.",
           "type": [
@@ -4513,7 +4551,9 @@
         "runner",
         "model",
         "reasoning",
-        "person_setup"
+        "person_setup",
+        "allow_read",
+        "allow_write"
       ],
       "type": "object"
     },
@@ -6047,6 +6087,9 @@
     "data.seat_add": {
       "$ref": "#/$defs/SeatAdded"
     },
+    "data.seat_allow": {
+      "$ref": "#/$defs/Allowed"
+    },
     "data.seat_fault": {
       "$ref": "#/$defs/SeatRef"
     },
@@ -6146,6 +6189,9 @@
             },
             {
               "$ref": "#/$defs/data.seat_name-runners"
+            },
+            {
+              "$ref": "#/$defs/data.seat_allow"
             },
             {
               "$ref": "#/$defs/data.seat_start"

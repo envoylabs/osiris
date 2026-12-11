@@ -212,6 +212,50 @@ fn up_refuses_a_seat_whose_tool_is_not_on_path_before_anything_changes() {
     assert!(!log.contains("run_started"), "{log}");
 }
 
+/// `ris up` does not start a seat on this tool that has no command to
+/// read files with, and names it with the command that lists them; the
+/// other seats start. Nothing is recorded for the seat left alone.
+#[test]
+fn up_names_a_seat_with_nothing_to_read_with_and_starts_the_others() {
+    let w = world("codex-unread");
+    install_stand_in(&w.bin);
+    let config = w.repo.join(".osiris/config.toml");
+    let was = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!(
+            "{was}[agents.finch]\nrole = \"builder\"\nrunner = \"codex\"\n\
+             allow_read = [\"Bash(cat *)\"]\n"
+        ),
+    )
+    .unwrap();
+    let out = w.ok(&["up", "rook", "finch"]);
+    assert!(
+        out.lines().any(|l| l.starts_with(
+            "rook: not started: seat rook is on codex, which reads files with shell commands"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains("`ris seat set rook --add-read 'Bash(cat *)'"),
+        "{out}"
+    );
+    assert!(
+        out.lines().any(|l| l.starts_with("finch: started")),
+        "{out}"
+    );
+    assert!(
+        !out.lines().any(|l| l.starts_with("rook: started")),
+        "{out}"
+    );
+    let log = w.ok(&["log"]);
+    assert!(
+        !log.lines()
+            .any(|l| l.contains("run_started") && l.contains("\"rook\"")),
+        "{log}"
+    );
+}
+
 /// A seat that loads the person's own setup for the tool is refused
 /// before it starts when that setup sets `sandbox_mode`, which would turn
 /// its permissions profile off; nothing is recorded. Set not to load it,
@@ -512,6 +556,8 @@ fn a_run_on_the_second_tool_is_read_as_a_run_on_the_first_is() {
 fn up_says_what_holds_a_seat_it_starts_on_the_second_tool() {
     let w = world("codex-up");
     install_stand_in(&w.bin);
+    // A seat on this tool starts once it has a command to read with.
+    w.ok(&["seat", "allow", "--add-read", "Bash(cat *)"]);
     let said = w.ok(&["up", "rook"]);
     let lines: Vec<&str> = said.lines().collect();
     let started = lines

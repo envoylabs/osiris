@@ -4,9 +4,50 @@ use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::CliError;
 
 use super::{
-    Outcome, Start, ToolMissing, held_lines, said, seats_named, tools_missing, tools_missing_said,
-    works_in_a_worktree,
+    Outcome, Start, ToolMissing, cannot_read, held_lines, said, seats_named, tools_missing,
+    tools_missing_said, works_in_a_worktree,
 };
+
+/// The seats on a tool that reads by shell command with no command to
+/// read with are named, each with what to run; one with its own read
+/// command, one given one project-wide, and one on a tool with reading
+/// tools of its own, are not.
+#[test]
+fn a_seat_with_nothing_to_read_with_is_named_and_the_others_are_not() {
+    let mut agents = agents(&[
+        ("finch", Role::Builder),
+        ("kite", Role::Builder),
+        ("rook", Role::Builder),
+        ("wren", Role::Auditor),
+    ]);
+    for seat in ["finch", "kite", "wren"] {
+        agents.get_mut(seat).unwrap().runner = Some("codex".to_owned());
+    }
+    agents.get_mut("kite").unwrap().allow_read = vec!["Bash(cat *)".to_owned()];
+    let seats: Vec<String> = agents.keys().cloned().collect();
+    let none = RunnerConfig::default();
+    let unread = cannot_read(&agents, &none, &seats);
+    let named: Vec<&str> = unread.iter().map(|(s, _)| s.as_str()).collect();
+    assert_eq!(named, ["finch", "wren"]);
+    assert!(
+        unread[0]
+            .1
+            .starts_with("finch: not started: seat finch is on codex, which reads files"),
+        "{}",
+        unread[0].1
+    );
+    assert!(
+        unread[0]
+            .1
+            .contains("`ris seat set finch --add-read 'Bash(cat *)'")
+    );
+    // A project-wide read command reaches every seat.
+    let mut every = RunnerConfig::default();
+    every
+        .allow
+        .insert("read".to_owned(), vec!["Bash(ls *)".to_owned()]);
+    assert!(cannot_read(&agents, &every, &seats).is_empty());
+}
 
 fn agents(seats: &[(&str, Role)]) -> BTreeMap<String, AgentConfig> {
     seats
@@ -20,6 +61,8 @@ fn agents(seats: &[(&str, Role)]) -> BTreeMap<String, AgentConfig> {
                     model: None,
                     reasoning: None,
                     person_setup: None,
+                    allow_read: Vec::new(),
+                    allow_write: Vec::new(),
                     start: true,
                 },
             )

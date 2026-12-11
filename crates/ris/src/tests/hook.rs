@@ -378,3 +378,34 @@ fn a_refusal_quotes_a_long_command_cut() {
     assert!(said.contains('…'), "{said}");
     assert!(!said.contains(&"x".repeat(200)), "{said}");
 }
+
+/// A seat reads a file with `cat` where its own read list has it, and a
+/// seat of the same role without it is refused: the hook holds each seat
+/// to what the configuration allows it (`RunnerConfig::allowed`), not to
+/// its role's list alone.
+#[test]
+fn a_seat_reads_with_what_its_own_list_allows() {
+    let runner = crate::config::RunnerConfig::default();
+    let seat = |allow_read: &[&str]| crate::config::AgentConfig {
+        role: Role::Builder,
+        runner: Some("codex".into()),
+        model: None,
+        reasoning: None,
+        person_setup: None,
+        allow_read: allow_read.iter().map(|s| (*s).to_owned()).collect(),
+        allow_write: Vec::new(),
+        start: true,
+    };
+    let limits_of = |cfg: &crate::config::AgentConfig| {
+        let extra = runner.allowed(cfg);
+        let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+        limits(Role::Builder, &extra)
+    };
+    let reads = limits_of(&seat(&["Bash(cat *)", "Bash(ls *)"]));
+    let cannot = limits_of(&seat(&[]));
+    for command in ["cat src/lib.rs", "ls", "ls crates"] {
+        assert!(allowed(&reads, &bash(command)), "{command}");
+        assert!(!allowed(&cannot, &bash(command)), "{command}");
+    }
+    assert!(!allowed(&reads, &bash("sed -n 1,5p src/lib.rs")));
+}

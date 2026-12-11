@@ -166,6 +166,11 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     assert_eq!(named["seats"], json!(["heron", "wren"]), "{named}");
     let bound = r.ok(None, &["seat", "set", "rook", "--model", "some-model"]);
     assert_eq!(bound["model"], "some-model", "{bound}");
+    let bound = r.ok(None, &["seat", "set", "rook", "--add-read", "Bash(rg *)"]);
+    assert_eq!(bound["allow_read"], json!(["Bash(rg *)"]), "{bound}");
+    let allowed = r.ok(None, &["seat", "allow", "--add-read", "Bash(cat *)"]);
+    assert_eq!(allowed["read"], json!(["Bash(cat *)"]), "{allowed}");
+    assert_eq!(allowed["write"], json!([]), "{allowed}");
 
     // A phase, its items and what is said about them.
     r.ok(None, &["phase", "open", "fit the schema"]);

@@ -22,6 +22,8 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         model: Some("a-model".to_owned()),
         reasoning: Some("high".to_owned()),
         person_setup: None,
+        allow_read: Vec::new(),
+        allow_write: Vec::new(),
         start: true,
     };
     let mut runner = RunnerConfig::default();
@@ -186,6 +188,8 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
                 model: None,
                 reasoning: None,
                 person_setup: seat,
+                allow_read: Vec::new(),
+                allow_write: Vec::new(),
                 start: true,
             };
             let runner_cfg = RunnerConfig {
@@ -200,6 +204,74 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
                 "{} with the seat's {seat:?} and the runner's {runner:?}: {args:?}",
                 adapter.name()
             );
+        }
+    }
+}
+
+/// A seat's own read entry reaches its run and no other seat's, on each
+/// adapter: in Claude Code's allowed tools, and in the limits the other
+/// tool's hook holds the seat to. A project-wide read entry reaches
+/// every seat's.
+#[test]
+fn a_seat_s_own_entry_is_in_its_run_alone() {
+    let places = Places {
+        root: Path::new("repo"),
+        rules: Path::new("repo/OSIRIS.md"),
+        dir: Path::new("repo-rook"),
+        git: None,
+    };
+    let checks = ChecksConfig::default();
+    let mut runner = RunnerConfig::default();
+    runner
+        .allow
+        .insert("read".to_owned(), vec!["Bash(cat *)".to_owned()]);
+    // What a run is allowed, as its command line carries it.
+    let allowed = |args: &[String]| -> String {
+        match args.iter().position(|a| a == "--allowedTools") {
+            Some(at) => args[at + 1].clone(),
+            None => {
+                let hook = args
+                    .iter()
+                    .find_map(|a| a.strip_prefix("hooks="))
+                    .expect("the hook is given");
+                let command = format!("v = {hook}").parse::<toml::Table>().unwrap()["v"]
+                    ["PreToolUse"][0]["hooks"][0]["command"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let limits = command.rsplit(' ').next().unwrap();
+                ris::hook::Limits::decoded(limits).unwrap().allow.join(",")
+            }
+        }
+    };
+    for adapter in ["claude", "codex"] {
+        let seat = |allow_read: &[&str]| AgentConfig {
+            role: Role::Builder,
+            runner: Some(adapter.to_owned()),
+            model: None,
+            reasoning: None,
+            person_setup: None,
+            allow_read: allow_read.iter().map(|s| (*s).to_owned()).collect(),
+            allow_write: Vec::new(),
+            start: true,
+        };
+        let tool = ris::adapter::named(Some(adapter)).unwrap();
+        let own = agent_args(
+            tool,
+            "rook",
+            &seat(&["Bash(rg *)"]),
+            &runner,
+            &checks,
+            &places,
+        );
+        let other = agent_args(tool, "finch", &seat(&[]), &runner, &checks, &places);
+        assert!(allowed(&own).contains("Bash(rg *)"), "{adapter}: {own:?}");
+        assert!(
+            !allowed(&other).contains("Bash(rg *)"),
+            "{adapter}: {other:?}"
+        );
+        for args in [&own, &other] {
+            assert!(allowed(args).contains("Bash(cat *)"), "{adapter}: {args:?}");
         }
     }
 }

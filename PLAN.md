@@ -615,6 +615,15 @@ Functional core, imperative shell; hexagonal between components.
   seat's permissions profile off), the seat is refused before it starts
   (D-191). `ris logs` names at the top of a run the model it used and
   the plugins and MCP servers it loaded, where the tool's output says.
+  What a seat may use is its role's built-in list and what the allow
+  lists add: `[runner.allow]` `read` for every seat and `write` for
+  every writing seat, a role's list, and a seat's own `allow_read` and
+  `allow_write` (`write` refused on a seat that never writes). Nothing
+  is built in beyond the role's list (D-185): a seat on the OpenAI agent
+  CLI, which reads files with shell commands, is not started by `ris up`
+  until a command to read with is listed for it, and is named with the
+  command that lists them. The lists are a guardrail; a listed command
+  runs with any arguments, and the sandbox is the boundary.
   `ris status` reads how a seat's last run ended and says why it
   stopped: nothing left to claim, work ready for it (a run that
   finished holding nothing while the open phase had items it could

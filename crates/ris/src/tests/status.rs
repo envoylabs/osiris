@@ -208,6 +208,8 @@ fn every_seat_says_its_runner_and_its_model() {
             model: None,
             reasoning: (runner == "codex").then(|| "xhigh".to_owned()),
             person_setup: (runner == "codex").then_some(false),
+            allow_read: Vec::new(),
+            allow_write: Vec::new(),
             start: true,
         };
         Seat {

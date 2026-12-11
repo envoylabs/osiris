@@ -541,6 +541,15 @@ enum SeatCmd {
         /// Whether its tool loads your own setup for that tool.
         #[arg(long, value_name = "true|false")]
         person_setup: Option<bool>,
+        #[command(flatten)]
+        lists: ListFlags,
+    },
+    /// Add entries to, or take them from, the project-wide allow lists
+    /// in [runner.allow]: read, which every seat may use, and write,
+    /// which every writing seat may use. The person's only.
+    Allow {
+        #[command(flatten)]
+        lists: ListFlags,
     },
     /// Write runner = "claude" into every seat's binding that names no
     /// runner, which is how such a binding is read; no other line
@@ -578,6 +587,44 @@ enum SeatCmd {
         /// The seat's limits, as `ris seat start` wrote them.
         limits: String,
     },
+}
+
+/// Entries added to and taken from a read list and a write list, each in
+/// the syntax `[runner.allow]` takes: `Bash(command *)` for a command, a
+/// tool's name alone for a tool.
+#[derive(Args)]
+struct ListFlags {
+    /// Add an entry to the read list. Repeatable.
+    #[arg(long = "add-read", value_name = "ENTRY")]
+    add_read: Vec<String>,
+    /// Take an entry from the read list. Repeatable.
+    #[arg(long = "remove-read", value_name = "ENTRY")]
+    remove_read: Vec<String>,
+    /// Add an entry to the write list. Repeatable.
+    #[arg(long = "add-write", value_name = "ENTRY")]
+    add_write: Vec<String>,
+    /// Take an entry from the write list. Repeatable.
+    #[arg(long = "remove-write", value_name = "ENTRY")]
+    remove_write: Vec<String>,
+}
+
+impl ListFlags {
+    /// The changes to the read list and to the write list.
+    fn changes(&self) -> (ris::config::ListChange<'_>, ris::config::ListChange<'_>) {
+        fn refs(v: &[String]) -> Vec<&str> {
+            v.iter().map(String::as_str).collect()
+        }
+        (
+            ris::config::ListChange {
+                add: refs(&self.add_read),
+                remove: refs(&self.remove_read),
+            },
+            ris::config::ListChange {
+                add: refs(&self.add_write),
+                remove: refs(&self.remove_write),
+            },
+        )
+    }
 }
 
 #[derive(Args)]
@@ -1017,6 +1064,7 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
                 model: model.as_deref().map(Some),
                 reasoning: reasoning.as_deref(),
                 person_setup: *person_setup,
+                ..ris::config::Change::default()
             };
             cmd::seat::add(p, actor, name, role, &given)
         }
@@ -1027,7 +1075,9 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
             default_model,
             reasoning,
             person_setup,
+            lists,
         } => {
+            let (read, write) = lists.changes();
             let change = ris::config::Change {
                 runner: runner.as_deref(),
                 model: match (model, default_model) {
@@ -1037,8 +1087,14 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
                 },
                 reasoning: reasoning.as_deref(),
                 person_setup: *person_setup,
+                read,
+                write,
             };
             cmd::seat::set(p, actor, seat, &change)
+        }
+        SeatCmd::Allow { lists } => {
+            let (read, write) = lists.changes();
+            cmd::seat::allow(p, actor, &read, &write)
         }
         SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
         SeatCmd::Start { seat, quiet } => cmd::seat::start(p, actor, seat, *quiet || json),
