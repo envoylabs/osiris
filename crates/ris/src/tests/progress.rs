@@ -274,9 +274,10 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
         std::thread::spawn(move || follow(follower, Duration::from_millis(10), &stop))
     };
     // Wait for what is looked for, with a deadline that only a broken
-    // follower reaches.
+    // follower reaches, even on a machine running other seats' full
+    // test runs at the same time (the integration tests' DEADLINE).
     let until = |what: &str, done: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(180);
         while !done() {
             assert!(Instant::now() < deadline, "the follower never {what}");
             std::thread::yield_now();

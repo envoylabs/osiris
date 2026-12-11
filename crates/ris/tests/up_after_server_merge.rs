@@ -7,11 +7,12 @@
 //! no such phase carries still leaves it alone. A fake agent program on
 //! PATH stands in for the agent tool.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
 
 /// The fake agent waits until a file appears, so the test decides when
 /// it stops.
@@ -144,17 +145,10 @@ impl Rig {
     /// Stop the builder's agent and wait until the log says it stopped.
     fn stop_rook(&self) {
         fs::write(self.repo.join(".osiris/stop-rook"), "").unwrap();
-        let start = Instant::now();
-        while !self
-            .ok(&self.repo, "person", &["log"])
-            .contains("\"run_stopped\"")
-        {
-            assert!(
-                start.elapsed() < Duration::from_secs(20),
-                "timed out: rook's agent stopped"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        common::until("rook's agent stopped", || {
+            self.ok(&self.repo, "person", &["log"])
+                .contains("\"run_stopped\"")
+        });
     }
 
     /// Someone else's commit on the main line, so the server's merge is

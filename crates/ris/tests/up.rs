@@ -12,7 +12,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::Value;
 
@@ -107,16 +107,9 @@ impl Rig {
         }
     }
 
-    /// Wait until `f` holds, or fail after a few seconds.
+    /// Wait until `f` holds, or fail at the tests' deadline.
     fn until(&self, what: &str, f: impl Fn(&Self) -> bool) {
-        let start = Instant::now();
-        while !f(self) {
-            assert!(
-                start.elapsed() < Duration::from_secs(20),
-                "timed out: {what}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        common::until(what, || f(self));
     }
 }
 
@@ -154,9 +147,10 @@ impl Follower {
         }
     }
 
-    /// Read output until `f` holds of all of it, or fail after a while.
+    /// Read output until `f` holds of all of it, or fail at the tests'
+    /// deadline.
     fn until(&mut self, what: &str, f: impl Fn(&str) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + common::DEADLINE;
         while !f(&self.out) {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
@@ -183,6 +177,33 @@ impl Follower {
 const WAITING_AGENT: &str = "#!/bin/sh\nprintf 'hello from %s\\n' \"$RIS_AGENT\"\n\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
     : > \"$RIS_ROOT/.osiris/gone-$RIS_AGENT\"\nexit 0\n";
+
+/// The wait these tests use ends as soon as its condition holds, and
+/// with a deadline as long as it is, waits no longer than that.
+#[test]
+fn a_wait_ends_as_soon_as_its_condition_holds() {
+    let start = Instant::now();
+    let mut looks = 0;
+    common::until("the third look", || {
+        looks += 1;
+        looks == 3
+    });
+    assert_eq!(looks, 3);
+    assert!(start.elapsed() < common::DEADLINE);
+}
+
+/// A wait for a condition that never holds still fails, naming what it
+/// waited for. Its bound here is short so the test is: the deadline the
+/// other tests use is the same wait with a longer bound.
+#[test]
+#[should_panic(expected = "timed out: a condition that never holds")]
+fn a_wait_for_what_never_happens_fails_naming_it() {
+    common::until_within(
+        "a condition that never holds",
+        std::time::Duration::from_millis(100),
+        || false,
+    );
+}
 
 /// `worktrees` in the configuration places a builder's worktree; one
 /// inside the main checkout leaves that checkout clean.

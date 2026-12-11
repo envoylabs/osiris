@@ -5,6 +5,8 @@
 //! finds a missing permission reports it with `ris seat fault`, which
 //! `ris status` shows until the seat's next run, not as a decision.
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -120,9 +122,9 @@ impl Rig {
     /// that `ris status` shows as not running may be one that has not
     /// started yet. The stop in the log is what says the run is over.
     fn stopped(&self, nth: usize) {
-        // Long enough for a machine running another full test suite:
-        // the wait ends as soon as the stop is there.
-        let bound = Duration::from_secs(180);
+        // The tests' deadline: the wait ends as soon as the stop is
+        // there.
+        let bound = common::DEADLINE;
         let start = Instant::now();
         while self.logged("run_stopped") < nth {
             assert!(
