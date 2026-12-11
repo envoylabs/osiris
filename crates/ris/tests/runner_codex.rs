@@ -1,0 +1,328 @@
+//! A seat whose `runner` is `codex` is started on the OpenAI agent CLI
+//! with osiris's limits as one of that tool's permissions profiles. A
+//! stand-in program named `codex` prints what it was given: no test
+//! here needs the tool, an account or the network.
+//!
+//! Every command runs with a PATH of one directory this test makes,
+//! holding `git` and, once the test puts it there, the stand-in: the
+//! tool is found or not found by what the test did, whatever the
+//! machine has installed.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {}", args.join(" "));
+}
+
+/// `git` as this test's own PATH finds it.
+fn find_git() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|d| d.join("git"))
+        .find(|g| g.is_file())
+        .expect("git is on PATH")
+}
+
+struct World {
+    repo: PathBuf,
+    bin: PathBuf,
+    home: PathBuf,
+}
+
+impl World {
+    fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ris"))
+            .args(args)
+            .current_dir(&self.repo)
+            .env("RIS_AGENT", agent.unwrap_or("person"))
+            .env_remove("RIS_ROOT")
+            .env("NO_COLOR", "1")
+            .env("PATH", &self.bin)
+            .env("HOME", &self.home)
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.ris(None, args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+fn world(name: &str) -> World {
+    let base = std::env::temp_dir().join(format!("ris-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let w = World {
+        repo: base.join("repo"),
+        bin: base.join("bin"),
+        home: base.join("home"),
+    };
+    for d in [&w.repo, &w.bin, &w.home] {
+        fs::create_dir_all(d).unwrap();
+    }
+    std::os::unix::fs::symlink(find_git(), w.bin.join("git")).unwrap();
+
+    git(&w.repo, &["init", "-q", "-b", "main"]);
+    fs::write(w.repo.join("README"), "base\n").unwrap();
+    fs::write(w.repo.join("AGENTS.md"), "# rules\n").unwrap();
+    git(&w.repo, &["add", "-A"]);
+    git(&w.repo, &["commit", "-q", "-m", "base"]);
+    w.ok(&["init", "--local"]);
+    fs::write(
+        w.repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nwrite = [\"~/.cargo\"]\nnetwork = [\"index.crates.io\"]\npreflight = false\n\
+         [runner.allow]\nbuilder = [\"Bash(cargo *)\"]\n\
+         [agents.rook]\nrole = \"builder\"\nrunner = \"codex\"\nmodel = \"some-model\"\n\
+         [agents.wren]\nrole = \"auditor\"\nrunner = \"codex\"\nstart = false\n",
+    )
+    .unwrap();
+    w.ok(&["phase", "open", "second tool"]);
+    w
+}
+
+/// The stand-in for the tool: it prints who and where it is, a line a
+/// reader of the first tool's output would hide, and every argument,
+/// using only what the shell has built in.
+fn install_stand_in(bin: &Path) {
+    let fake = bin.join("codex");
+    fs::write(
+        &fake,
+        "#!/bin/sh\nprintf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$PWD\"\n\
+         printf '%s\\n' '{\"type\":\"system\"}'\n\
+         for a in \"$@\"; do printf 'ARG %s\\n' \"$a\"; done\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The arguments the stand-in printed.
+fn args_in(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter_map(|l| l.strip_prefix("ARG "))
+        .collect()
+}
+
+/// The profile the stand-in was given, parsed as the tool parses the
+/// value of `-c`: as TOML.
+fn profile_in(args: &[&str]) -> toml::Table {
+    let value = args
+        .iter()
+        .find_map(|a| a.strip_prefix("permissions.osiris="))
+        .unwrap_or_else(|| panic!("a profile is given: {args:?}"));
+    format!("v = {value}").parse::<toml::Table>().unwrap()["v"]
+        .as_table()
+        .unwrap()
+        .clone()
+}
+
+/// The paths of a profile's filesystem table that are given as `how`.
+fn given(profile: &toml::Table, how: &str) -> Vec<String> {
+    profile["filesystem"]
+        .as_table()
+        .unwrap()
+        .iter()
+        .filter(|(_, v)| v.as_str() == Some(how))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
+#[test]
+fn up_refuses_a_seat_whose_tool_is_not_on_path_before_anything_changes() {
+    let w = world("codex-absent");
+    let out = w.ris(None, &["up", "rook"]);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("seat rook has runner = \"codex\", whose program `codex` is not on PATH"),
+        "{said}"
+    );
+    assert!(said.contains("next: install it"), "{said}");
+    // Nothing was made or started for it.
+    assert!(!w.repo.with_file_name("repo-rook").exists());
+    let log = w.ok(&["log"]);
+    assert!(!log.contains("run_started"), "{log}");
+}
+
+#[test]
+fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
+    let w = world("codex-run");
+    install_stand_in(&w.bin);
+    w.ok(&["worktree", "rook"]);
+    let text = w.ok(&["seat", "start", "rook"]);
+    let args = args_in(&text);
+    assert!(text.contains("AGENT rook"), "{text}");
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("DIR ") && l.ends_with("/repo-rook")),
+        "it runs in its worktree: {text}"
+    );
+
+    // An unattended run, with none of the person's settings and none of
+    // the first tool's arguments.
+    assert_eq!(args[0], "exec");
+    for flag in ["--json", "--ignore-user-config", "--ephemeral"] {
+        assert!(args.contains(&flag), "{flag} in {args:?}");
+    }
+    let model = args.iter().position(|a| *a == "-m").unwrap();
+    assert_eq!(args[model + 1], "some-model");
+    assert!(args.contains(&"approval_policy=\"never\""), "{args:?}");
+    assert!(args.contains(&"default_permissions=\"osiris\""), "{args:?}");
+    for theirs in ["--allowedTools", "--settings", "--permission-mode"] {
+        assert!(!args.contains(&theirs), "{theirs} in {args:?}");
+    }
+    // `[runner.allow]` is in the first tool's syntax and reaches nothing.
+    assert!(!text.contains("Bash(cargo *)"), "{text}");
+    let prompt = args.last().unwrap();
+    assert!(prompt.contains("RIS_AGENT is set to rook"), "{prompt}");
+    assert!(prompt.contains("`ris rules`"), "{prompt}");
+
+    let profile = profile_in(&args);
+    let write = given(&profile, "write");
+    let read = given(&profile, "read");
+    // The store, what a commit needs in the git directory and never the
+    // directory whole, and `[runner] write` under the home directory.
+    for w_ in [
+        "/repo/.osiris",
+        "/repo/.git/objects",
+        "/repo/.git/refs",
+        "/repo/.git/worktrees/repo-rook",
+    ] {
+        assert!(write.iter().any(|x| x.ends_with(w_)), "{w_} in {write:?}");
+    }
+    assert!(!write.iter().any(|x| x.ends_with(".git")), "{write:?}");
+    assert!(
+        write.contains(&w.home.join(".cargo").display().to_string()),
+        "{write:?}"
+    );
+    // Its own directory, through the workspace entry.
+    let files = profile["filesystem"].as_table().unwrap();
+    assert_eq!(files[":workspace_roots"]["."].as_str(), Some("write"));
+    assert_eq!(files[":workspace_roots"][".codex"].as_str(), Some("read"));
+    // The files that set its limits, read-only inside what is writable:
+    // the configuration, every rules file either tool loads, in the
+    // main checkout and its own directory, and what git runs.
+    for f in [
+        "/repo/.osiris/config.toml",
+        "/repo/.osiris/checks.toml",
+        "/repo/AGENTS.md",
+        "/repo-rook/AGENTS.md",
+        "/repo-rook/AGENTS.override.md",
+        "/repo-rook/OSIRIS.md",
+        "/repo-rook/CLAUDE.md",
+        "/repo/.git/hooks",
+        "/repo/.git/config",
+        "/repo-rook/.git",
+    ] {
+        assert!(read.iter().any(|x| x.ends_with(f)), "{f} in {read:?}");
+        assert!(!write.iter().any(|x| x.ends_with(f)), "{f} in {write:?}");
+    }
+    // The listed host and no other, with the proxy that enforces it.
+    assert_eq!(profile["network"]["enabled"].as_bool(), Some(true));
+    let hosts = profile["network"]["domains"].as_table().unwrap();
+    assert_eq!(hosts.len(), 1);
+    assert_eq!(hosts["index.crates.io"].as_str(), Some("allow"));
+    let enable = args.iter().position(|a| *a == "--enable").unwrap();
+    assert_eq!(args[enable + 1], "network_proxy");
+
+    // The run's record names the tool.
+    let log = w.ok(&["log"]);
+    let started: Value = log
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|e| e["structure"]["event"] == "run_started")
+        .unwrap();
+    assert_eq!(started["text"]["runner"], "codex");
+    assert_eq!(started["text"]["model"], "some-model");
+
+    // `ris status` says what holds each seat on the tool.
+    let status = w.ok(&["status"]);
+    assert!(
+        status.contains("on codex: held by the tool's sandbox and the rules file"),
+        "{status}"
+    );
+    let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
+    let rook = json["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "rook")
+        .unwrap();
+    assert_eq!(rook["runner"], "codex");
+    assert_eq!(rook["held_by"].as_array().unwrap().len(), 3);
+
+    // Its run is shown as the tool printed it, and still is once the
+    // seat is moved to the first tool, whose reader would hide the
+    // bookkeeping line: a run is read as the tool that wrote it.
+    let shown = w.ok(&["logs", "rook"]);
+    assert!(shown.contains("{\"type\":\"system\"}"), "{shown}");
+    let config = w.repo.join(".osiris/config.toml");
+    let was = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        was.replace(
+            "role = \"builder\"\nrunner = \"codex\"",
+            "role = \"builder\"",
+        ),
+    )
+    .unwrap();
+    let shown = w.ok(&["logs", "rook"]);
+    assert!(shown.contains("{\"type\":\"system\"}"), "{shown}");
+    let status = w.ok(&["status"]);
+    assert!(status.contains("stopped: ended"), "{status}");
+    fs::write(&config, was).unwrap();
+
+    // An auditor never writes the tree: its directory is not writable,
+    // the store is.
+    let text = w.ok(&["seat", "start", "wren"]);
+    let profile = profile_in(&args_in(&text));
+    assert!(
+        !profile["filesystem"]
+            .as_table()
+            .unwrap()
+            .contains_key(":workspace_roots"),
+        "{profile:?}"
+    );
+    let write = given(&profile, "write");
+    assert!(write.iter().any(|x| x.ends_with("/repo/.osiris")));
+    assert!(!write.iter().any(|x| x.contains(".git")), "{write:?}");
+}
+
+#[test]
+fn up_says_what_holds_a_seat_it_starts_on_the_second_tool() {
+    let w = world("codex-up");
+    install_stand_in(&w.bin);
+    let said = w.ok(&["up", "rook"]);
+    let lines: Vec<&str> = said.lines().collect();
+    let started = lines
+        .iter()
+        .position(|l| l.starts_with("rook: started"))
+        .unwrap_or_else(|| panic!("rook started: {said}"));
+    assert!(
+        lines[started + 1]
+            .starts_with("rook: on codex: held by the tool's sandbox and the rules file"),
+        "{said}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("experimental")),
+        "the hosts rest on an experimental feature: {said}"
+    );
+}

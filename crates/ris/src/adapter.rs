@@ -9,9 +9,9 @@
 //! tool loads by name, and how the tool's output is read back.
 //!
 //! A seat's adapter is the one its `runner` field names; with none
-//! named it is the first here. One adapter so far, for Claude Code.
-//! Adding a tool is adding a module beside `claude` and a line in
-//! `ALL`.
+//! named it is the first here. Two adapters: Claude Code's, and the
+//! OpenAI agent CLI's. Adding a tool is adding a module beside them and
+//! a line in `ALL`.
 
 use std::path::PathBuf;
 
@@ -20,6 +20,7 @@ use crate::drill::ToolUse;
 use crate::runner::RunEnd;
 
 pub mod claude;
+pub mod codex;
 
 /// What every adapter is given to start a seat's agent, the same for
 /// every tool.
@@ -73,10 +74,32 @@ pub trait Adapter: Sync {
     /// Every tool use in a run's output, in order, in the drill's terms
     /// (`crate::drill`).
     fn tool_uses(&self, log: &str) -> Vec<ToolUse>;
+
+    /// What holds a seat on this tool, a line each, where that is not
+    /// the per-role list of commands every seat is otherwise held to
+    /// (D-32). `ris up` says it of each such seat it starts and `ris
+    /// status` of each such seat. Empty for a tool that holds a seat to
+    /// the list.
+    fn held_by(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Whether `ris up` looks for the program on PATH before it starts
+    /// anything and refuses the seat without it. Otherwise a seat whose
+    /// program is missing is found when it starts, and `ris up` says
+    /// that it failed to start.
+    fn found_before_start(&self) -> bool {
+        false
+    }
 }
 
 /// Every adapter. The first is the one a seat gets when it names none.
-static ALL: &[&dyn Adapter] = &[&claude::Claude];
+static ALL: &[&dyn Adapter] = &[&claude::Claude, &codex::Codex];
+
+/// Every adapter's name, in the order of `ALL`.
+pub fn names() -> Vec<&'static str> {
+    ALL.iter().map(|a| a.name()).collect()
+}
 
 /// The adapter a seat's `runner` field names, unset meaning the first;
 /// `None` when no adapter has that name.
@@ -87,11 +110,17 @@ pub fn named(runner: Option<&str>) -> Option<&'static dyn Adapter> {
     }
 }
 
-/// The adapter that reads a seat's runs. A seat naming a runner with no
-/// adapter is refused before it starts, so any run it has was written
-/// by the first adapter's tool.
-pub fn reading(seat: &AgentConfig) -> &'static dyn Adapter {
-    named(seat.runner.as_deref()).unwrap_or(ALL[0])
+/// The adapter that reads a seat's latest run: the one the run's own
+/// record names (`recorded`, the runner of its `run_started` event),
+/// since a seat's `runner` field may have changed since that run. A
+/// run with no record to read, or one naming no adapter here, is read
+/// by the seat's adapter, and by the first for a seat naming none that
+/// exists.
+pub fn reading(seat: &AgentConfig, recorded: Option<&str>) -> &'static dyn Adapter {
+    recorded
+        .and_then(|name| named(Some(name)))
+        .or_else(|| named(seat.runner.as_deref()))
+        .unwrap_or(ALL[0])
 }
 
 /// The rules files any adapter's tool loads from a directory, each name

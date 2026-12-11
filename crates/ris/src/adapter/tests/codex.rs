@@ -1,0 +1,266 @@
+use super::*;
+use crate::config::{ChecksConfig, Role};
+
+/// The value after each `-c`, as `key=value`.
+fn settings(args: &[String]) -> Vec<&str> {
+    args.windows(2)
+        .filter(|w| w[0] == "-c")
+        .map(|w| w[1].as_str())
+        .collect()
+}
+
+/// The value of the `-c` setting `key`, parsed as the tool parses it:
+/// as TOML.
+fn setting(args: &[String], key: &str) -> Value {
+    let value = settings(args)
+        .into_iter()
+        .find_map(|s| s.strip_prefix(&format!("{key}=")))
+        .unwrap_or_else(|| panic!("{key} is set: {args:?}"));
+    format!("v = {value}").parse::<Table>().unwrap()["v"].clone()
+}
+
+fn paths(of: &[&str]) -> Vec<PathBuf> {
+    of.iter().map(PathBuf::from).collect()
+}
+
+fn strings(of: &[&str]) -> Vec<String> {
+    of.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// A writing seat reads anywhere and writes its own directory, the
+/// temporary directory and each path it is given; what it must never
+/// write is read-only, inside whatever is writable around it.
+#[test]
+fn a_writing_seat_s_limits_are_a_profile() {
+    let limits = profile(
+        true,
+        &strings(&["/repo/.osiris", "/repo/.git/objects"]),
+        &paths(&["/repo/.osiris/config.toml", "/repo-rook/AGENTS.md"]),
+        &[],
+        None,
+    );
+    let files = limits["filesystem"].as_table().unwrap();
+    assert_eq!(files[":root"].as_str(), Some("read"));
+    assert_eq!(files[":tmpdir"].as_str(), Some("write"));
+    assert_eq!(files["/repo/.osiris"].as_str(), Some("write"));
+    assert_eq!(files["/repo/.git/objects"].as_str(), Some("write"));
+    assert_eq!(files["/repo/.osiris/config.toml"].as_str(), Some("read"));
+    assert_eq!(files["/repo-rook/AGENTS.md"].as_str(), Some("read"));
+    // Its own directory, with the tool's own settings in it read-only.
+    let own = files[":workspace_roots"].as_table().unwrap();
+    assert_eq!(own["."].as_str(), Some("write"));
+    assert_eq!(own[".codex"].as_str(), Some("read"));
+    assert_eq!(own[".agents"].as_str(), Some("read"));
+    // Nothing is denied reading, and nothing else is granted.
+    assert_eq!(files.len(), 7, "{files:?}");
+}
+
+/// A seat that never writes the tree gets no write to its directory,
+/// which is the main checkout; it still writes the store through `ris`.
+#[test]
+fn a_seat_that_does_not_write_the_tree_cannot_write_its_directory() {
+    let limits = profile(false, &strings(&["/repo/.osiris"]), &[], &[], None);
+    let files = limits["filesystem"].as_table().unwrap();
+    assert!(!files.contains_key(":workspace_roots"), "{files:?}");
+    assert_eq!(files[":root"].as_str(), Some("read"));
+    assert_eq!(files["/repo/.osiris"].as_str(), Some("write"));
+}
+
+/// A path that is both to be written and never to be written is
+/// read-only: the tool would give write precedence were both entries
+/// there.
+#[test]
+fn a_protected_path_that_is_also_writable_is_read_only() {
+    let limits = profile(
+        true,
+        &strings(&["/repo/.git/config"]),
+        &paths(&["/repo/.git/config"]),
+        &[],
+        None,
+    );
+    assert_eq!(
+        limits["filesystem"]["/repo/.git/config"].as_str(),
+        Some("read")
+    );
+}
+
+/// A path under the home directory is written out in full, which the
+/// tool documents; with no home known it is left as it is.
+#[test]
+fn a_home_path_is_written_out() {
+    let write = strings(&["~/.cargo", "/opt/cache"]);
+    let limits = profile(true, &write, &[], &[], Some(Path::new("/seat-home")));
+    let files = limits["filesystem"].as_table().unwrap();
+    assert_eq!(files["/seat-home/.cargo"].as_str(), Some("write"));
+    assert_eq!(files["/opt/cache"].as_str(), Some("write"));
+    assert!(!files.contains_key("~/.cargo"));
+
+    let limits = profile(true, &write, &[], &[], None);
+    assert_eq!(limits["filesystem"]["~/.cargo"].as_str(), Some("write"));
+}
+
+/// With no hosts the network is off and the proxy is not asked for;
+/// with hosts it is on, limited to them, and the proxy that enforces
+/// the list is turned on in the same command line. Network on without
+/// the proxy would be the whole network.
+#[test]
+fn the_network_is_on_only_with_a_list_and_the_proxy_that_enforces_it() {
+    let off = profile(true, &[], &[], &[], None);
+    assert_eq!(off["network"]["enabled"].as_bool(), Some(false));
+    assert!(!off["network"].as_table().unwrap().contains_key("domains"));
+
+    let hosts = strings(&["index.crates.io", "*.crates.io"]);
+    let on = profile(true, &[], &[], &hosts, None);
+    assert_eq!(on["network"]["enabled"].as_bool(), Some(true));
+    let domains = on["network"]["domains"].as_table().unwrap();
+    assert_eq!(domains["index.crates.io"].as_str(), Some("allow"));
+    assert_eq!(domains["*.crates.io"].as_str(), Some("allow"));
+    assert_eq!(domains.len(), 2);
+
+    let checks = ChecksConfig::parse("").unwrap();
+    for (network, proxied) in [(&[][..], false), (&hosts[..], true)] {
+        let args = Codex.args(&Inputs {
+            prompt: "do the work",
+            role: Role::Builder,
+            checks: &checks,
+            allow: &[],
+            write: &[],
+            protected: &[],
+            network,
+            model: None,
+        });
+        let enabled = setting(&args, "permissions.osiris")["network"]["enabled"].as_bool();
+        assert_eq!(enabled, Some(proxied));
+        assert_eq!(
+            args.windows(2)
+                .any(|w| w[0] == "--enable" && w[1] == "network_proxy"),
+            proxied,
+            "{args:?}"
+        );
+    }
+}
+
+/// The command line: an unattended run that prints JSON events, loads
+/// none of the person's settings, never asks, runs under the profile
+/// and ends with the prompt.
+#[test]
+fn the_command_line_is_an_unattended_run_under_the_profile() {
+    let limits = profile(
+        true,
+        &strings(&["/repo/.osiris"]),
+        &paths(&["/repo/.osiris/config.toml"]),
+        &strings(&["index.crates.io"]),
+        None,
+    );
+    let args = codex_args("do the work", &limits, true, Some("some-model"));
+    assert_eq!(args[0], "exec");
+    for flag in [
+        "--json",
+        "--ignore-user-config",
+        "--ephemeral",
+        "--skip-git-repo-check",
+    ] {
+        assert!(args.iter().any(|a| a == flag), "{flag} in {args:?}");
+    }
+    let model = args.iter().position(|a| a == "-m").unwrap();
+    assert_eq!(args[model + 1], "some-model");
+    assert_eq!(args.last().unwrap(), "do the work");
+
+    assert_eq!(setting(&args, "approval_policy").as_str(), Some("never"));
+    assert_eq!(
+        setting(&args, "default_permissions").as_str(),
+        Some("osiris")
+    );
+    assert_eq!(
+        setting(&args, "project_doc_fallback_filenames"),
+        Value::Array(vec![Value::String("OSIRIS.md".into())])
+    );
+    // The profile arrives whole, as one value the tool parses as TOML,
+    // on one line.
+    assert_eq!(
+        setting(&args, "permissions.osiris"),
+        Value::Table(limits.clone())
+    );
+    assert!(
+        settings(&args).iter().all(|s| !s.contains('\n')),
+        "{args:?}"
+    );
+
+    // The older sandbox settings turn profiles off, so none is passed.
+    for flag in ["--sandbox", "-s", "--add-dir", "--full-auto"] {
+        assert!(!args.iter().any(|a| a == flag), "{flag} in {args:?}");
+    }
+    assert!(
+        settings(&args).iter().all(|s| !s.starts_with("sandbox_")),
+        "{args:?}"
+    );
+
+    // With no model named, none is asked for.
+    let args = codex_args("do the work", &limits, false, None);
+    assert!(!args.iter().any(|a| a == "-m"), "{args:?}");
+}
+
+/// A path with a quote or a backslash in it is still one TOML key, read
+/// back as the same path.
+#[test]
+fn a_path_with_a_quote_in_it_survives_the_command_line() {
+    let odd = "/repo/it's a \"dir\"\\x";
+    let limits = profile(true, &strings(&[odd]), &[], &[], None);
+    let args = codex_args("p", &limits, false, None);
+    assert_eq!(
+        setting(&args, "permissions.osiris")["filesystem"][odd].as_str(),
+        Some("write")
+    );
+}
+
+/// The prompt says where the rules are, since the tool may have loaded
+/// no rules file, and keeps what the runner wrote.
+#[test]
+fn the_prompt_names_the_command_that_prints_the_rules() {
+    let said = with_rules("You are the builder seat rook.");
+    assert!(said.starts_with("You are the builder seat rook."), "{said}");
+    assert!(said.contains("`ris rules`"), "{said}");
+}
+
+/// The tool's program is its own, whatever `[runner] program` names,
+/// and `ris up` looks for it before starting anything.
+#[test]
+fn the_program_is_the_tool_s_own() {
+    let runner = RunnerConfig {
+        program: "another-program".into(),
+        ..RunnerConfig::default()
+    };
+    assert_eq!(Codex.program(&runner), "codex");
+    assert!(Codex.found_before_start());
+}
+
+/// What holds such a seat is said: the sandbox with no command list,
+/// the beta feature the read-only paths rest on and the experimental
+/// one the list of hosts rests on.
+#[test]
+fn what_holds_a_seat_is_said() {
+    let held = Codex.held_by().join("\n");
+    assert!(held.contains("no list of allowed commands"), "{held}");
+    assert!(held.contains("[runner.allow] does not apply"), "{held}");
+    assert!(held.contains("beta"), "{held}");
+    assert!(held.contains("experimental"), "{held}");
+}
+
+/// A file the tool would load in place of the project's rules is among
+/// the rules files, so a seat can neither write nor create it.
+#[test]
+fn the_override_file_is_a_rules_file() {
+    for f in ["AGENTS.override.md", "AGENTS.md", "OSIRIS.md"] {
+        assert!(Codex.rules_files().contains(&f), "{f}");
+    }
+}
+
+/// Until the tool's events are read, a run's lines are shown as they
+/// are and its ending is not judged.
+#[test]
+fn a_run_is_shown_as_the_tool_printed_it() {
+    let line = r#"{"type":"anything"}"#;
+    assert_eq!(Codex.render_line(line).as_deref(), Some(line));
+    assert_eq!(Codex.run_end(line), RunEnd::NoResult);
+    assert!(Codex.tool_uses(line).is_empty());
+}

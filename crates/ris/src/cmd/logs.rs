@@ -14,8 +14,8 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
     let Some(cfg) = p.config.agents.get(seat) else {
         return Err(CliError::UnknownAgent(seat.to_owned()));
     };
-    let reads = ris::adapter::reading(cfg);
     let dir = p.root.join(ris::project::DIR).join("runs");
+    let reads = ris::status::reads_latest(&p.load()?, &dir, seat, cfg);
     let Some(path) = ris::runner::latest_run(&dir, seat) else {
         return Ok(Output::of(
             format!("{seat} has not run yet\n  next: `ris up {seat}`"),
@@ -95,11 +95,8 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
     let mut text = Vec::new();
     loop {
         // As for one seat: who is running is read before the files.
-        let running = if follow {
-            p.load()?.state.running
-        } else {
-            Default::default()
-        };
+        // The log also says which tool wrote each seat's run.
+        let l = p.load()?;
         for seat in &seats {
             let Some(path) = ris::runner::latest_run(&dir, seat) else {
                 continue;
@@ -111,10 +108,10 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
             let Ok(file) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let live = running.contains_key(&AgentName(seat.clone()));
+            let live = follow && l.state.running.contains_key(&AgentName(seat.clone()));
             let (lines, next) = ris::runner::lines_from(&file, from, !live);
             at.insert(seat.clone(), (path, next));
-            let reads = ris::adapter::reading(&p.config.agents[seat]);
+            let reads = ris::status::reads_latest(&l, &dir, seat, &p.config.agents[seat]);
             for line in lines {
                 let Some(shown) = reads.render_line(line) else {
                     continue;
@@ -140,9 +137,10 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
                 }
             }
         }
-        if !seats
-            .iter()
-            .any(|s| running.contains_key(&AgentName(s.clone())))
+        if !follow
+            || !seats
+                .iter()
+                .any(|s| l.state.running.contains_key(&AgentName(s.clone())))
         {
             break;
         }

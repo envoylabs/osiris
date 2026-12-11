@@ -117,6 +117,13 @@ what is written, and an alias moves to a newer model when one ships, so
 runs on different days would not be comparable. Two seats may name the
 same model.
 
+A seat's agent tool is Claude Code unless the seat names another with
+`runner`. One other is built: `runner = "codex"` starts the seat on the
+OpenAI agent CLI, the program `codex`, which `ris up` looks for on PATH
+before it starts anything. `model` is then a name that tool takes.
+`[runner] program` and `[runner.allow]` are Claude Code's and are not
+read for such a seat; `[runner] write` and `network` are.
+
 A seat you run yourself, interactively beside the unattended ones, is
 marked `start = false`. `ris up` gives it a worktree if it has none and
 otherwise leaves it alone: it is not fast-forwarded, resumed or started,
@@ -328,6 +335,21 @@ directory and the shared store, with no network beyond `[runner]`.
 It can never write the files that set its limits: the configuration,
 the checks and the rules. Each run's output is kept under
 `.osiris/runs/`, and its start and stop are in the log.
+
+A seat on the OpenAI agent CLI is held differently, because that tool
+has no list of allowed commands: a command inside its sandbox runs
+unasked. Such a seat is held by the sandbox and the rules alone. It
+writes its own directory, the store and what git needs to commit; the
+files that set its limits are read-only; and it reaches no host beyond
+`[runner] network`. The read-only files rest on a feature that tool
+marks beta, and the list of hosts on one it marks experimental, which
+limits the commands the seat runs and not the tool's own web search.
+`ris up` says this when it starts such a seat and `ris status` beneath
+each one. The adapter is built to the tool's documentation and has not
+been run against the tool: its source lists what is not established.
+Until the tool's output is read, `ris logs` shows such a seat's run as
+the tool printed it, and `ris status` says of a stopped one only that
+its run ended.
 
 A fourth role, `advisor` (`ris seat add kite --role advisor`), is for
 an assistant working beside you: it reads, adds items, sends messages

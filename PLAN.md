@@ -592,8 +592,12 @@ Functional core, imperative shell; hexagonal between components.
   keeping its output), and an adapter, picked by the seat's `runner`
   field, puts it into its tool's terms: the program, the command line
   with permissions and sandbox in the tool's syntax, the rules files
-  the tool loads, and how its output is read back. One adapter is
-  built, for Claude Code.
+  the tool loads, and how its output is read back. Two adapters are
+  built: Claude Code's, and the OpenAI agent CLI's (`runner = "codex"`
+  on a seat). The second tool has no list of allowed commands, so its
+  seats are held by its sandbox and the rules alone (D-146), and
+  `ris up` and `ris status` say so of each; its output is not yet read
+  back, and is shown as the tool prints it.
   `ris status` reads how a seat's last run ended and says why it
   stopped: nothing left to claim, paused by the person, a setup fault,
   or the agent tool's usage limit with the time it resets.

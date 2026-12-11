@@ -220,7 +220,12 @@ line of output per envelope, and ends once no seat is running; without
   person), `nothing_left` (its run finished normally holding no item)
   and `ended` (anything else: killed, an error, or a stop while holding
   an item); and `resets`, for `usage_limit`, when the limit resets in
-  the tool's own words, or null.
+  the tool's own words, or null; `runner`, the name of the runner
+  adapter the seat's next run uses (`claude` or `codex`); and
+  `held_by`, what holds the seat on that agent tool, a line each, where
+  that is not the per-role list of commands: empty for `claude`, and
+  for `codex` the sandbox with no list of commands and the two features
+  of that tool its limits rest on.
 - `ris phase open`: `brought_in`, the items that were tagged for the
   phase and are in it, or `moved_on`, the same items when `--move-on`
   moved their tags to the phase after (the other is empty); and

@@ -158,21 +158,24 @@ pub fn lines_from(text: &str, from: usize, to_end: bool) -> (Vec<&str>, usize) {
 /// The file of a seat's latest run in `runs` (`<seat>-<n>.jsonl`, the
 /// highest `n`), or `None` when it has not run.
 pub fn latest_run(runs: &Path, seat: &str) -> Option<PathBuf> {
-    let prefix = format!("{seat}-");
     std::fs::read_dir(runs)
         .ok()?
         .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let n: u64 = name
-                .strip_prefix(&prefix)?
-                .strip_suffix(".jsonl")?
-                .parse()
-                .ok()?;
-            Some((n, e.path()))
-        })
+        .filter_map(|e| Some((run_number(&e.path(), seat)?, e.path())))
         .max()
         .map(|(_, path)| path)
+}
+
+/// The number in the name of `seat`'s run file `file`
+/// (`<seat>-<n>.jsonl`): the sequence number of the event that recorded
+/// the run's start. `None` for any other file.
+pub fn run_number(file: &Path, seat: &str) -> Option<u64> {
+    file.file_name()?
+        .to_str()?
+        .strip_prefix(&format!("{seat}-"))?
+        .strip_suffix(".jsonl")?
+        .parse()
+        .ok()
 }
 
 /// What a run last did, from its output as `reads` reads it: the last

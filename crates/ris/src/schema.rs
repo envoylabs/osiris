@@ -805,6 +805,11 @@ pub struct SeatStatus {
     /// For a seat not running that has run: why it stopped. Null while
     /// it runs and before its first run.
     pub stopped: Option<crate::status::Stopped>,
+    /// The runner adapter the seat's next run uses, by name.
+    pub runner: String,
+    /// What holds the seat on that agent tool, a line each, where that
+    /// is not the per-role list of commands; empty where it is.
+    pub held_by: Vec<String>,
 }
 
 /// `ris scan`, clean. A hit is the `leak` error instead.

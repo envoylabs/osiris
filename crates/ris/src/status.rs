@@ -35,7 +35,7 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// One seat's position.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Seat {
     pub seat: String,
     pub role: Role,
@@ -62,6 +62,12 @@ pub struct Seat {
     pub faults: Vec<String>,
     /// For a seat not running that has run: why it stopped.
     pub stopped: Option<Stopped>,
+    /// The runner adapter its next run uses, by name; the name its
+    /// `runner` field gives when no adapter has it.
+    pub runner: String,
+    /// What holds it on that agent tool, a line each, where that is
+    /// not the per-role list of commands (`Adapter::held_by`).
+    pub held_by: Vec<String>,
 }
 
 /// What a running seat last did, read from its run's output file.
@@ -131,6 +137,23 @@ fn stop_of(
     let path = crate::runner::latest_run(runs, seat)?;
     let text = std::fs::read_to_string(path).ok()?;
     Some(stopped(reads.run_end(&text), faulted, paused, holds))
+}
+
+/// The adapter that reads `seat`'s latest run in `runs`: the one its
+/// `run_started` event names, whose sequence number the run's file
+/// carries, and the seat's own (`cfg`) when it has not run or the
+/// record cannot be read. A seat moved to another tool since its last
+/// run still has that run read as the tool that wrote it.
+pub fn reads_latest(
+    l: &Loaded,
+    runs: &Path,
+    seat: &str,
+    cfg: &crate::config::AgentConfig,
+) -> &'static dyn Adapter {
+    let recorded = crate::runner::latest_run(runs, seat)
+        .and_then(|file| crate::runner::run_number(&file, seat))
+        .and_then(|n| l.log_text(n, "runner"));
+    crate::adapter::reading(cfg, recorded)
 }
 
 /// How long a seat's last activity line may be on screen.
@@ -228,7 +251,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
         .iter()
         .map(|(name, cfg)| {
             let claim = claim_of(l, name);
-            let reads = crate::adapter::reading(cfg);
+            let reads = reads_latest(l, &runs, name, cfg);
+            let adapter = crate::adapter::named(cfg.runner.as_deref());
             // Its own worktree if it writes and has one. Otherwise an
             // auditor, an advisor, and a lead working at width one, use
             // the main checkout; a builder without one has nowhere to
@@ -297,6 +321,15 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flatten(),
                 faults,
                 stopped,
+                runner: adapter
+                    .map(|a| a.name().to_owned())
+                    .or_else(|| cfg.runner.clone())
+                    .unwrap_or_default(),
+                held_by: adapter
+                    .into_iter()
+                    .flat_map(|a| a.held_by())
+                    .map(|line| (*line).to_owned())
+                    .collect(),
             }
         })
         .collect()
@@ -389,7 +422,7 @@ pub fn summary_seats(
         .map(|(name, cfg)| {
             let seat = AgentName(name.clone());
             let claim = claim_of(l, name);
-            let reads = crate::adapter::reading(cfg);
+            let reads = reads_latest(l, &runs, name, cfg);
             let running = l.state.running.contains_key(&seat) && alive(name);
             let faulted = l.state.faults.get(&seat).is_some_and(|f| !f.is_empty());
             let stopped = if running {
@@ -520,6 +553,9 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     for f in &s.faults {
         line.push_str(&format!("\n{:<10} setup fault: {f}", ""));
     }
+    for held in &s.held_by {
+        line.push_str(&format!("\n{:<10} on {}: {held}", "", s.runner));
+    }
     line
 }
 
@@ -560,6 +596,8 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             activity: s.activity.clone(),
             faults: s.faults.clone(),
             stopped: s.stopped.clone(),
+            runner: s.runner.clone(),
+            held_by: s.held_by.clone(),
         })
         .collect();
     Output::of(text, &crate::schema::Status { seats: rows })

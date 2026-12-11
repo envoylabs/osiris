@@ -182,8 +182,9 @@ pub struct RunnerConfig {
     /// (`crate::adapter`), not by this name.
     #[serde(default = "default_program")]
     pub program: String,
-    /// More tool permissions per role, in the agent tool's own syntax,
-    /// for example `builder = ["Bash(cargo *)"]`.
+    /// More tool permissions per role, in Claude Code's syntax, for
+    /// example `builder = ["Bash(cargo *)"]`. Not read for a seat on a
+    /// tool with no list of allowed commands (`Adapter::held_by`).
     #[serde(default)]
     pub allow: BTreeMap<String, Vec<String>>,
     /// Network hosts the sandbox lets an agent reach. Empty: none.

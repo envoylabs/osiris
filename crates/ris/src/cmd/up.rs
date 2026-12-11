@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ris::config::{AgentConfig, Role};
+use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
@@ -31,6 +31,13 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         ));
     }
     let seats = seats_named(&p.config.agents, named)?;
+    // Before anything changes: is each seat's agent tool there, where
+    // its adapter has that looked for?
+    let path = std::env::var("PATH").ok();
+    let absent = tools_missing(&p.config.agents, &p.config.runner, &seats, path.as_deref());
+    if !absent.is_empty() {
+        return Err(CliError::Config(tools_missing_said(&absent)));
+    }
     // Before any seat starts: can the writing seats run the checks?
     // A seat that cannot would find out mid-item, unattended.
     if seats
@@ -64,7 +71,8 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
     // After the cleared runs, so a seat whose process is gone does not
     // count as running when its worktree is brought up.
     changed.extend(bring_up_to_phase(p, &l, &seats));
-    changed.extend(settle_starts(start_stopped(p, &l, &seats)?));
+    let started = settle_starts(start_stopped(p, &l, &seats)?);
+    changed.extend(held_lines(&p.config.agents, &seats, &started));
     let retired: Vec<String> = names_in_log(&l.state)
         .into_iter()
         .filter(|n| !p.config.agents.contains_key(n))
@@ -95,6 +103,86 @@ fn seats_named(
     } else {
         named.to_vec()
     })
+}
+
+/// A seat `ris up` would start whose agent tool is not there: the seat,
+/// its runner adapter's name and the program that adapter starts.
+#[derive(Debug, PartialEq, Eq)]
+struct ToolMissing {
+    seat: String,
+    runner: &'static str,
+    program: String,
+}
+
+/// The `seats` that `ris up` starts (not the attended ones) whose
+/// agent tool's program is not found on `path`, for each adapter that
+/// has it looked for before anything starts
+/// (`Adapter::found_before_start`).
+fn tools_missing(
+    agents: &BTreeMap<String, AgentConfig>,
+    runner: &RunnerConfig,
+    seats: &[String],
+    path: Option<&str>,
+) -> Vec<ToolMissing> {
+    seats
+        .iter()
+        .filter_map(|seat| {
+            let cfg = agents.get(seat).filter(|cfg| cfg.start)?;
+            let adapter =
+                ris::adapter::named(cfg.runner.as_deref()).filter(|a| a.found_before_start())?;
+            let program = adapter.program(runner);
+            (!ris::preflight::on_path(&program, path)).then(|| ToolMissing {
+                seat: seat.clone(),
+                runner: adapter.name(),
+                program,
+            })
+        })
+        .collect()
+}
+
+/// The refusal for seats whose agent tool is not there, with what to do
+/// next.
+fn tools_missing_said(absent: &[ToolMissing]) -> String {
+    let mut text = String::new();
+    for m in absent {
+        text.push_str(&format!(
+            "seat {} has runner = \"{}\", whose program `{}` is not on PATH\n",
+            m.seat, m.runner, m.program
+        ));
+    }
+    text.push_str(
+        "  next: install it, or take the runner line off the seat in .osiris/config.toml, \
+         then `ris up`",
+    );
+    text
+}
+
+/// The lines `ris up` printed about starting seats (`started`), and
+/// after each seat's own line what holds that seat, where its agent
+/// tool does not hold it to the per-role list of commands
+/// (`Adapter::held_by`).
+fn held_lines(
+    agents: &BTreeMap<String, AgentConfig>,
+    seats: &[String],
+    started: &[String],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in started {
+        out.push(line.clone());
+        let Some(seat) = seats
+            .iter()
+            .find(|s| line.starts_with(&format!("{s}: started")))
+        else {
+            continue;
+        };
+        let Some(adapter) = ris::adapter::named(agents[seat].runner.as_deref()) else {
+            continue;
+        };
+        for held in adapter.held_by() {
+            out.push(format!("{seat}: on {}: {held}", adapter.name()));
+        }
+    }
+    out
 }
 
 /// Whether a seat of `role` works in a worktree of its own: a builder

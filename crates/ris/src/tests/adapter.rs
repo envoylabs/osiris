@@ -24,14 +24,43 @@ fn a_seat_s_adapter_is_the_one_its_runner_field_names() {
     }
 }
 
-/// A seat's runs are read by its adapter. A seat naming a runner with
-/// no adapter was never started as that, so its runs read as the
-/// default tool's.
+/// With no record of a run to go by, a seat's runs are read by its
+/// adapter. A seat naming a runner with no adapter was never started
+/// as that, so its runs read as the default tool's.
 #[test]
 fn a_seat_s_runs_are_read_by_its_adapter() {
-    assert_eq!(reading(&seat(None)).name(), "claude");
-    assert_eq!(reading(&seat(Some("claude"))).name(), "claude");
-    assert_eq!(reading(&seat(Some("another-tool"))).name(), "claude");
+    assert_eq!(reading(&seat(None), None).name(), "claude");
+    assert_eq!(reading(&seat(Some("claude")), None).name(), "claude");
+    assert_eq!(reading(&seat(Some("codex")), None).name(), "codex");
+    assert_eq!(reading(&seat(Some("another-tool")), None).name(), "claude");
+}
+
+/// A run is read by the adapter its own record names, whatever the
+/// seat's runner field says now: a seat moved from one tool to the
+/// other has its last run read as the tool that wrote it. A record
+/// naming no adapter falls back to the seat's.
+#[test]
+fn a_run_is_read_by_the_adapter_its_record_names() {
+    assert_eq!(
+        reading(&seat(Some("codex")), Some("claude")).name(),
+        "claude"
+    );
+    assert_eq!(reading(&seat(None), Some("codex")).name(), "codex");
+    assert_eq!(
+        reading(&seat(Some("codex")), Some("another-tool")).name(),
+        "codex"
+    );
+}
+
+/// Only a tool that does not hold a seat to the per-role command list
+/// says what holds it, and only its seats are looked for on PATH before
+/// `ris up` starts anything: the first adapter's seats are as they were.
+#[test]
+fn the_first_adapter_says_nothing_more_and_is_not_looked_for() {
+    let claude = named(None).unwrap();
+    assert!(claude.held_by().is_empty());
+    assert!(!claude.found_before_start());
+    assert_eq!(names(), ["claude", "codex"]);
 }
 
 /// The rules files protected and watched are every adapter's, each
@@ -52,6 +81,7 @@ fn the_rules_files_are_every_adapter_s_each_once() {
             ".claude/CLAUDE.md",
             crate::project::LOCAL_IMPORT_FILE,
             crate::project::RULES_FILE,
+            "AGENTS.override.md",
         ]
     );
 }

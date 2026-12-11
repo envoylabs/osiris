@@ -22,6 +22,8 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         }),
         faults: vec!["cannot write the build cache".into()],
         stopped: None,
+        runner: "claude".into(),
+        held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../heron");
     let lines: Vec<&str> = text.lines().collect();
@@ -86,9 +88,23 @@ fn a_stopped_seat_says_why_beside_it() {
             reason: "usage_limit",
             resets: Some("3:20am (UTC)".into()),
         }),
+        runner: "claude".into(),
+        held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
     assert_eq!(text.lines().count(), 1, "{text}");
+    // A seat on a tool that holds it otherwise says by what, a line
+    // each beneath it, naming the tool.
+    let held = Seat {
+        runner: "codex".into(),
+        held_by: vec!["held by its sandbox".into(), "a beta feature".into()],
+        ..s.clone()
+    };
+    let said = seat_lines(&held, "../rook");
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 3, "{said}");
+    assert_eq!(lines[1].trim_start(), "on codex: held by its sandbox");
+    assert_eq!(lines[2].trim_start(), "on codex: a beta feature");
     assert!(
         text.ends_with("idle  stopped: usage limit, resets 3:20am (UTC)"),
         "{text}"

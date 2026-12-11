@@ -4199,11 +4199,22 @@
           },
           "type": "array"
         },
+        "held_by": {
+          "description": "What holds the seat on that agent tool, a line each, where that\nis not the per-role list of commands; empty where it is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "paused": {
           "type": "boolean"
         },
         "role": {
           "$ref": "#/$defs/Role"
+        },
+        "runner": {
+          "description": "The runner adapter the seat's next run uses, by name.",
+          "type": "string"
         },
         "running": {
           "type": "boolean"
@@ -4250,7 +4261,9 @@
         "running",
         "activity",
         "faults",
-        "stopped"
+        "stopped",
+        "runner",
+        "held_by"
       ],
       "type": "object"
     },

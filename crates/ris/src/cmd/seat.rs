@@ -177,8 +177,9 @@ pub(crate) fn start(
         .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
     let adapter = ris::adapter::named(cfg.runner.as_deref()).ok_or_else(|| {
         CliError::Config(format!(
-            "seat {seat} names runner `{}`; the only runner adapter is `claude`",
-            cfg.runner.as_deref().unwrap_or_default()
+            "seat {seat} names runner `{}`; the runner adapters are: {}",
+            cfg.runner.as_deref().unwrap_or_default(),
+            ris::adapter::names().join(", ")
         ))
     })?;
     let l = p.load()?;
@@ -261,8 +262,15 @@ pub(crate) fn start(
     })?;
     drop(held);
     let status = result.map_err(|e| {
+        // `[runner] program` is read only by an adapter that takes its
+        // program from it.
+        let or_set = if program == p.config.runner.program {
+            ", or set [runner] program in .osiris/config.toml"
+        } else {
+            ""
+        };
         CliError::Other(format!(
-            "could not run `{program}` for {seat}: {e}\n  next: install it, or set [runner] program in .osiris/config.toml"
+            "could not run `{program}` for {seat}: {e}\n  next: install it{or_set}"
         ))
     })?;
     Ok(Output::of(

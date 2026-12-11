@@ -1,9 +1,12 @@
 use std::collections::BTreeMap;
 
-use ris::config::{AgentConfig, Role};
+use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::CliError;
 
-use super::{said, seats_named, works_in_a_worktree};
+use super::{
+    ToolMissing, held_lines, said, seats_named, tools_missing, tools_missing_said,
+    works_in_a_worktree,
+};
 
 fn agents(seats: &[(&str, Role)]) -> BTreeMap<String, AgentConfig> {
     seats
@@ -101,4 +104,101 @@ fn up_names_how_to_watch_the_work_once_a_seat_has_started() {
     ] {
         assert!(!said(&[line.to_owned()], &[], &[], true).contains("next:"));
     }
+}
+
+/// The seats as `agents` gives them, with `seat` moved to `runner`.
+fn on(
+    mut agents: BTreeMap<String, AgentConfig>,
+    seat: &str,
+    runner: &str,
+) -> BTreeMap<String, AgentConfig> {
+    agents.get_mut(seat).unwrap().runner = Some(runner.to_owned());
+    agents
+}
+
+/// A seat on the second tool is refused before anything starts when
+/// that tool's program is not found, with what to do next. A seat on
+/// the first tool is not looked for here, an attended seat is started
+/// by nobody, and a seat not among those named is not this command's.
+#[test]
+fn a_seat_whose_tool_is_looked_for_and_not_found_is_refused() {
+    let agents = on(
+        agents(&[("rook", Role::Builder), ("heron", Role::Lead)]),
+        "rook",
+        "codex",
+    );
+    let runner = RunnerConfig::default();
+    let all = ["heron".to_owned(), "rook".to_owned()];
+    // A directory this test makes, holding nothing: no program is in it.
+    let empty = std::env::temp_dir().join(format!("ris-up-no-tool-{}", std::process::id()));
+    std::fs::create_dir_all(&empty).unwrap();
+    let empty = std::fs::canonicalize(&empty).unwrap();
+    let path = empty.to_str().unwrap();
+
+    let absent = tools_missing(&agents, &runner, &all, Some(path));
+    assert_eq!(
+        absent,
+        [ToolMissing {
+            seat: "rook".into(),
+            runner: "codex",
+            program: "codex".into(),
+        }]
+    );
+    assert_eq!(
+        tools_missing_said(&absent),
+        "seat rook has runner = \"codex\", whose program `codex` is not on PATH\n  \
+         next: install it, or take the runner line off the seat in .osiris/config.toml, \
+         then `ris up`"
+    );
+    // With no PATH at all it is not found either.
+    assert_eq!(tools_missing(&agents, &runner, &all, None).len(), 1);
+    // Not named, so not started by this command.
+    assert!(tools_missing(&agents, &runner, &["heron".to_owned()], Some(path)).is_empty());
+    // Attended: the person starts it, and finds out then.
+    let mut attended = agents.clone();
+    attended.get_mut("rook").unwrap().start = false;
+    assert!(tools_missing(&attended, &runner, &all, Some(path)).is_empty());
+
+    // Found once a file of that name is on the path.
+    std::fs::write(empty.join("codex"), "").unwrap();
+    assert!(tools_missing(&agents, &runner, &all, Some(path)).is_empty());
+    std::fs::remove_dir_all(&empty).unwrap();
+}
+
+/// After the line that says a seat started, `ris up` says what holds a
+/// seat whose tool does not hold it to the command list. A seat on the
+/// first tool, and a seat that failed to start, get no such line.
+#[test]
+fn up_says_what_holds_a_started_seat_on_the_second_tool() {
+    let agents = on(
+        on(
+            agents(&[
+                ("rook", Role::Builder),
+                ("heron", Role::Lead),
+                ("wren", Role::Auditor),
+            ]),
+            "rook",
+            "codex",
+        ),
+        "wren",
+        "codex",
+    );
+    let seats = ["heron".to_owned(), "rook".to_owned(), "wren".to_owned()];
+    let started = [
+        crate::cmd::seat::started_line("heron"),
+        crate::cmd::seat::started_line("rook"),
+        "wren: failed to start: no agent tool".to_owned(),
+    ];
+    let lines = held_lines(&agents, &seats, &started);
+    assert_eq!(lines[0], started[0]);
+    assert_eq!(lines[1], started[1]);
+    let held = ris::adapter::named(Some("codex")).unwrap().held_by();
+    assert!(!held.is_empty());
+    for (line, held) in lines[2..].iter().zip(held) {
+        assert_eq!(line, &format!("rook: on codex: {held}"));
+    }
+    assert_eq!(lines.len(), 2 + held.len() + 1, "{lines:?}");
+    assert_eq!(lines.last().unwrap(), &started[2]);
+    // The line that names how to watch the work is still found.
+    assert!(said(&lines, &[], &[], false).contains("next: `ris summary`"));
 }
