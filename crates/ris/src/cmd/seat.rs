@@ -14,20 +14,41 @@ use ris_core::ids::{Actor, AgentName};
 use super::agent_only;
 use super::git::git;
 
-/// `ris seat add`: write a new seat into `.osiris/config.toml`. The
-/// person's.
-pub(crate) fn add(p: &Project, actor: &Actor, name: &str, role: &str) -> Result<Output, CliError> {
-    if *actor != Actor::Person {
-        return Err(CliError::Other(
-            "seats are the person's to add; run ris seat add with RIS_AGENT=person".into(),
-        ));
+/// What a seat's commands on the configuration are refused with: seats
+/// and their bindings are the person's.
+fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
+    if *actor == Actor::Person {
+        return Ok(());
     }
+    Err(CliError::Other(format!(
+        "seats are the person's to add and bind; run ris seat {command} with RIS_AGENT=person"
+    )))
+}
+
+/// `ris seat add`: write a new seat into `.osiris/config.toml`, naming
+/// its runner (Claude Code's where `runner` is `None`) and its model
+/// where given. The person's.
+pub(crate) fn add(
+    p: &Project,
+    actor: &Actor,
+    name: &str,
+    role: &str,
+    runner: Option<&str>,
+    model: Option<&str>,
+) -> Result<Output, CliError> {
+    person_only(actor, "add")?;
     let role = ris::config::Role::parse(role).expect("clap admits only role names");
+    let runner = runner.unwrap_or(ris::adapter::names()[0]);
     let l = p.load()?;
     let retired = names_in_log(&l.state);
     let path = p.root.join(ris::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&path)?;
-    let out = ris::config::Config::with_seat(&text, name, role, &retired)
+    let binding = ris::config::Binding {
+        role,
+        runner,
+        model,
+    };
+    let out = ris::config::Config::with_seat(&text, name, &binding, &retired)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
     std::fs::write(&path, out)?;
     let next = if !role.writes() {
@@ -36,10 +57,83 @@ pub(crate) fn add(p: &Project, actor: &Actor, name: &str, role: &str) -> Result<
         format!("`ris worktree {name}`, then start it there with RIS_AGENT={name}")
     };
     Ok(Output::of(
-        format!("seat {name} added\n  next: {next}"),
+        format!(
+            "seat {name} added, {}\n  next: {next}",
+            ris::render::binding_words(runner, model)
+        ),
         &schema::SeatAdded {
             seat: name.to_owned(),
             role,
+            runner: runner.to_owned(),
+            model: model.map(str::to_owned),
+        },
+    ))
+}
+
+/// `ris seat set`: change the runner or the model of a seat already in
+/// `.osiris/config.toml`, its lines alone. `model` is `Some(None)` to
+/// take the model out, so the seat runs on the tool's default. The
+/// person's.
+pub(crate) fn set(
+    p: &Project,
+    actor: &Actor,
+    seat: &str,
+    runner: Option<&str>,
+    model: Option<Option<&str>>,
+) -> Result<Output, CliError> {
+    person_only(actor, "set")?;
+    if runner.is_none() && model.is_none() {
+        return Err(CliError::Other(format!(
+            "nothing to set\n  next: `ris seat set {seat}` with --runner, --model or --default-model"
+        )));
+    }
+    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let out = ris::config::Config::with_binding(&text, seat, runner, model)
+        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    std::fs::write(&path, &out)?;
+    let bound = &ris::config::Config::parse(&out)
+        .map_err(CliError::Config)?
+        .agents[seat];
+    let runner = bound.runner.as_deref().unwrap_or(ris::adapter::names()[0]);
+    let model = bound.model.as_deref();
+    Ok(Output::of(
+        format!(
+            "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts",
+            ris::render::binding_words(runner, model)
+        ),
+        &schema::SeatBound {
+            seat: seat.to_owned(),
+            runner: runner.to_owned(),
+            model: model.map(str::to_owned),
+        },
+    ))
+}
+
+/// `ris seat name-runners`: write `runner = "claude"` into every seat's
+/// binding in `.osiris/config.toml` that names no runner, which is how
+/// such a binding is read, and change nothing else. The person's.
+pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
+    person_only(actor, "name-runners")?;
+    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let (out, seats) = ris::config::Config::with_runners_named(&text)
+        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    let runner = ris::adapter::names()[0];
+    let said = if seats.is_empty() {
+        "every seat's binding names its runner; nothing changed".to_owned()
+    } else {
+        std::fs::write(&path, out)?;
+        format!(
+            "runner = \"{runner}\" written for {}; no other line changed",
+            seats.join(", ")
+        )
+    };
+    Ok(Output::of(
+        said,
+        &schema::RunnersNamed {
+            seats,
+            runner: runner.to_owned(),
         },
     ))
 }

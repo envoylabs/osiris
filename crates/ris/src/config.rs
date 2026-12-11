@@ -399,14 +399,16 @@ impl Config {
 
     /// `text` (the file as it stands) with a seat added, comments and
     /// layout untouched: the seat is appended as its own table, after
-    /// every top-level key. Refused when the name is not a plain
-    /// lowercase word, is already a seat, was a seat once (`retired`:
-    /// names in the log, since a name is never given to another seat),
-    /// or fails the scan or the denylist.
+    /// every top-level key, naming its role, its runner and, where
+    /// given, its model. Refused when the name is not a plain lowercase
+    /// word, is already a seat, was a seat once (`retired`: names in the
+    /// log, since a name is never given to another seat), or fails the
+    /// scan or the denylist, and when no runner adapter has the name
+    /// `runner`.
     pub fn with_seat(
         text: &str,
         name: &str,
-        role: Role,
+        binding: &Binding,
         retired: &[String],
     ) -> Result<String, String> {
         let plain = name.len() <= 32
@@ -434,11 +436,68 @@ impl Config {
                 "{name} was a seat before and is in the log; a name is never given to another seat"
             ));
         }
+        runner_known(binding.runner)?;
         let mut out = text.trim_end().to_owned();
-        out.push_str(&format!("\n\n[agents.{name}]\nrole = \"{role}\"\n"));
+        out.push_str(&format!(
+            "\n\n[agents.{name}]\nrole = \"{}\"\nrunner = {}\n",
+            binding.role,
+            toml_string(binding.runner)
+        ));
+        if let Some(model) = binding.model {
+            out.push_str(&format!("model = {}\n", toml_string(model)));
+        }
         let parsed = Self::parse(&out)?;
         parsed.check_agent_names()?;
         Ok(out)
+    }
+
+    /// `text` with seat `name`'s binding changed and the rest of the
+    /// file as it was, comments included: its runner set where `runner`
+    /// names one, and its model set where `model` is `Some(Some(_))` or
+    /// removed where it is `Some(None)`, so that the seat runs on the
+    /// tool's default. Refused when `name` is not a seat, when no runner
+    /// adapter has the name `runner`, and when the seat's binding is not
+    /// written as a table of its own (`with_key` says how).
+    pub fn with_binding(
+        text: &str,
+        name: &str,
+        runner: Option<&str>,
+        model: Option<Option<&str>>,
+    ) -> Result<String, String> {
+        if !Self::parse(text)?.agents.contains_key(name) {
+            return Err(format!("{name} is not a seat in config.toml"));
+        }
+        let mut out = text.to_owned();
+        if let Some(runner) = runner {
+            runner_known(runner)?;
+            out = with_key(&out, name, "runner", Some(runner))?;
+        }
+        if let Some(model) = model {
+            out = with_key(&out, name, "model", model)?;
+        }
+        Self::parse(&out)?;
+        Ok(out)
+    }
+
+    /// `text` with the line `runner = "claude"`, the runner a binding
+    /// with none is read as, written into every seat's binding that
+    /// names no runner, and the seats it was written for, in name order.
+    /// A seat that names one is left as it is, and
+    /// so is the rest of the file, comments included.
+    pub fn with_runners_named(text: &str) -> Result<(String, Vec<String>), String> {
+        let unnamed: Vec<String> = Self::parse(text)?
+            .agents
+            .into_iter()
+            .filter(|(_, a)| a.runner.is_none())
+            .map(|(name, _)| name)
+            .collect();
+        let first = crate::adapter::names()[0];
+        let mut out = text.to_owned();
+        for name in &unnamed {
+            out = with_key(&out, name, "runner", Some(first))?;
+        }
+        Self::parse(&out)?;
+        Ok((out, unnamed))
     }
 
     /// The template `ris init` writes.
@@ -521,12 +580,150 @@ preflight = true
 # and RIS_AGENT=person in the person's; unset is refused. A seat
 # started by `ris up` also has RIS_SEAT, its run's mark, which ris
 # reads first; never set it by hand.
+#
+# runner names the agent tool that runs a seat: claude (Claude Code) or
+# codex (the OpenAI agent CLI). model, where given, is the model that
+# tool is asked for, in its own naming; without one the seat runs on the
+# tool's default. `ris seat add` writes them for a new seat and `ris seat
+# set` changes them, leaving the rest of this file as it is.
 [agents.heron]
 role = \"lead\"
+runner = \"claude\"
 
 [agents.wren]
 role = \"auditor\"
+runner = \"claude\"
 ";
+}
+
+/// What `ris seat add` writes for a new seat: its role, the runner
+/// adapter that drives it, by name, and the model it asks for, in the
+/// tool's own naming, where it names one.
+pub struct Binding<'a> {
+    pub role: Role,
+    pub runner: &'a str,
+    pub model: Option<&'a str>,
+}
+
+/// Refused unless a runner adapter has the name `runner`, naming the
+/// adapters there are.
+pub fn runner_known(runner: &str) -> Result<(), String> {
+    let names = crate::adapter::names();
+    if names.contains(&runner) {
+        return Ok(());
+    }
+    Err(format!(
+        "no runner adapter is named `{runner}`; the runner adapters are: {}",
+        names.join(", ")
+    ))
+}
+
+/// `s` as a TOML string, quoted and escaped.
+fn toml_string(s: &str) -> String {
+    toml::Value::String(s.to_owned()).to_string()
+}
+
+/// `text` with the key `key` of seat `name`'s table set to the string
+/// `value`, or removed with `None`, by changing that table's lines
+/// alone (`edit_lines`). The result is read back, and refused unless it
+/// is the document `text` holds with that one key changed: a seat
+/// written in another form than a table `[agents.<name>]` with one key
+/// a line (an inline table, dotted keys, a value over several lines) is
+/// left to be changed by hand.
+fn with_key(text: &str, name: &str, key: &str, value: Option<&str>) -> Result<String, String> {
+    let by_hand = || {
+        format!(
+            "seat {name} in config.toml is not a table [agents.{name}] with one key a line; \
+             change its {key} by hand"
+        )
+    };
+    let mut want: toml::Table = toml::from_str(text).map_err(|e| format!("config.toml: {e}"))?;
+    let seat = want
+        .get_mut("agents")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|agents| agents.get_mut(name))
+        .and_then(toml::Value::as_table_mut)
+        .ok_or_else(by_hand)?;
+    match value {
+        Some(v) => {
+            seat.insert(key.to_owned(), toml::Value::String(v.to_owned()));
+        }
+        None => {
+            seat.remove(key);
+        }
+    }
+    let line = value.map(toml_string);
+    let out = edit_lines(text, name, key, line.as_deref()).ok_or_else(by_hand)?;
+    match toml::from_str::<toml::Table>(&out) {
+        Ok(got) if got == want => Ok(out),
+        _ => Err(by_hand()),
+    }
+}
+
+/// `text` with the key `key` of the table `[agents.<name>]` set to the
+/// TOML value `value`, as a line `key = value`, or its line taken out
+/// with `None`. The key's line is replaced where the table has one;
+/// otherwise the line goes after the table's last key, before any blank
+/// line or comment leading into the next table. Every other line stays
+/// as it was. `None` when the text has no header for that table.
+fn edit_lines(text: &str, name: &str, key: &str, value: Option<&str>) -> Option<String> {
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
+    let table = format!("agents.{name}");
+    let start = lines
+        .iter()
+        .position(|l| table_of(l).as_deref() == Some(table.as_str()))?;
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| table_of(l).is_some())
+        .map_or(lines.len(), |i| start + 1 + i);
+    let at = (start + 1..end).find(|&i| key_of(&lines[i]) == Some(key));
+    match (at, value) {
+        (Some(i), Some(v)) => lines[i] = format!("{key} = {v}\n"),
+        (Some(i), None) => {
+            lines.remove(i);
+        }
+        (None, Some(v)) => {
+            let last = (start + 1..end)
+                .rev()
+                .find(|&i| key_of(&lines[i]).is_some())
+                .unwrap_or(start);
+            if !lines[last].ends_with('\n') {
+                lines[last].push('\n');
+            }
+            lines.insert(last + 1, format!("{key} = {v}\n"));
+        }
+        (None, None) => {}
+    }
+    Some(lines.concat())
+}
+
+/// The name of the table a header line opens (`[agents.rook]` gives
+/// `agents.rook`), with the spaces around its dots and the quotes
+/// around its keys taken off; `None` for any other line. An array of
+/// tables (`[[x]]`) opens one too.
+fn table_of(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix('[')?;
+    let rest = rest.strip_prefix('[').unwrap_or(rest);
+    let inside = &rest[..rest.find(']')?];
+    Some(
+        inside
+            .split('.')
+            .map(|k| k.trim().trim_matches('"'))
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
+/// The key a line sets (`runner = "codex"` gives `runner`), with the
+/// quotes around a quoted key taken off; `None` for a blank line, a
+/// comment and a header.
+fn key_of(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    if t.is_empty() || t.starts_with('#') || t.starts_with('[') {
+        return None;
+    }
+    let (key, _) = t.split_once('=')?;
+    Some(key.trim().trim_matches('"'))
 }
 
 /// `path` with `.` dropped and each `..` taking off the component

@@ -99,13 +99,16 @@ denylist = ["your surname", "client name"]
 
 [agents.heron]
 role = "lead"
+runner = "claude"                      # the agent tool: claude or codex
 
 [agents.rook]
 role = "builder"
+runner = "claude"
 model = "claude-sonnet-5-5"            # optional: a full model name, not an alias
 
 [agents.wren]
 role = "auditor"
+runner = "claude"
 
 [runner]
 write = ["~/.cargo"]                   # more paths agents may write, e.g. a build cache
@@ -124,12 +127,29 @@ what is written, and an alias moves to a newer model when one ships, so
 runs on different days would not be comparable. Two seats may name the
 same model.
 
-A seat's agent tool is Claude Code unless the seat names another with
-`runner`. One other is built: `runner = "codex"` starts the seat on the
-OpenAI agent CLI, the program `codex`, which `ris up` looks for on PATH
-before it starts anything. `model` is then a name that tool takes.
-`[runner] program` and `[runner.allow]` are Claude Code's and are not
-read for such a seat; `[runner] write` and `network` are.
+`runner` names a seat's agent tool. `runner = "claude"` is Claude Code,
+and a seat with no `runner` line is read the same way. One other is
+built: `runner = "codex"` starts the seat on the OpenAI agent CLI, the
+program `codex`, which `ris up` looks for on PATH before it starts
+anything. `model` is then a name that tool takes. `[runner] program`
+and `[runner.allow]` are Claude Code's and are not read for such a
+seat; `[runner] write` and `network` are.
+
+A seat's binding is set without editing the file by hand, and each of
+these leaves the rest of the file as it is, comments included:
+
+```sh
+ris seat add finch --role builder --runner codex --model gpt-5.5
+ris seat set finch --runner claude --model claude-opus-5-5
+ris seat set finch --default-model     # take the model out: the tool's default
+ris seat name-runners                  # write runner = "claude" where a seat names none
+```
+
+`ris seat add` writes a `runner` line on every seat it adds, `claude`
+where no `--runner` is given. `ris seat set` changes one seat's lines,
+from its next run. A seat written in another form than its own
+`[agents.<name>]` table, one key a line, is refused with the key to
+change by hand.
 
 A seat you run yourself, interactively beside the unattended ones, is
 marked `start = false`. `ris up` gives it a worktree if it has none and

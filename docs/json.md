@@ -233,6 +233,13 @@ tool's default where the binding named none.
   and for `codex` the sandbox with a hook that refuses a command
   outside the list and fails open, and the two features of that tool
   its limits rest on.
+- `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
+  for it (`claude` where none was given), and `model`, the model
+  written for it, or null where none was given. `ris seat set`: the
+  seat's binding as it now stands, `seat`, `runner` and `model` (null
+  where it names none). `ris seat name-runners`: `seats`, those whose
+  bindings named no runner and now name `runner`, in name order, empty
+  when every binding named one.
 - `ris seat hook`: `allowed`, and `reason`, why the tool call is
   refused, or null. An agent tool runs it without `--json` and reads
   the answer in the tool's own shape, which this is not.

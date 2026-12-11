@@ -492,12 +492,41 @@ enum ActionCmd {
 
 #[derive(Subcommand)]
 enum SeatCmd {
-    /// Add a seat: a durable pseudonym, never a real person's name.
+    /// Add a seat: a durable pseudonym, never a real person's name. Its
+    /// binding names its runner, `claude` where none is given. The
+    /// person's only.
     Add {
         name: String,
         #[arg(long, value_parser = ["lead", "builder", "auditor", "advisor"])]
         role: String,
+        /// The agent tool that runs it, by its runner adapter's name:
+        /// claude (Claude Code) or codex (the OpenAI agent CLI).
+        #[arg(long)]
+        runner: Option<String>,
+        /// The model that tool is asked for, in the tool's own naming;
+        /// without one, the tool's default.
+        #[arg(long)]
+        model: Option<String>,
     },
+    /// Set the runner or the model in a seat's binding in
+    /// .osiris/config.toml, changing that seat's lines alone. The
+    /// person's only.
+    Set {
+        seat: String,
+        /// The agent tool that runs it, by its runner adapter's name.
+        #[arg(long)]
+        runner: Option<String>,
+        /// The model that tool is asked for, in the tool's own naming.
+        #[arg(long, conflicts_with = "default_model")]
+        model: Option<String>,
+        /// Take the model out, so the seat runs on the tool's default.
+        #[arg(long)]
+        default_model: bool,
+    },
+    /// Write runner = "claude" into every seat's binding that names no
+    /// runner, which is how such a binding is read; no other line
+    /// changes. The person's only.
+    NameRunners,
     /// Start a seat's agent unattended through the runner, in its own
     /// directory, and wait for it to stop. The person's only.
     Start {
@@ -956,7 +985,26 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
 /// `ris seat <action>`.
 fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Output, CliError> {
     match action {
-        SeatCmd::Add { name, role } => cmd::seat::add(p, actor, name, role),
+        SeatCmd::Add {
+            name,
+            role,
+            runner,
+            model,
+        } => cmd::seat::add(p, actor, name, role, runner.as_deref(), model.as_deref()),
+        SeatCmd::Set {
+            seat,
+            runner,
+            model,
+            default_model,
+        } => {
+            let model = match (model, default_model) {
+                (Some(m), _) => Some(Some(m.as_str())),
+                (None, true) => Some(None),
+                (None, false) => None,
+            };
+            cmd::seat::set(p, actor, seat, runner.as_deref(), model)
+        }
+        SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
         SeatCmd::Start { seat, quiet } => cmd::seat::start(p, actor, seat, *quiet || json),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),

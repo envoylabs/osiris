@@ -30,7 +30,8 @@ rules hold throughout:
 4. Draft the harness in `.osiris/config.toml` for the person to
    approve: an `[agents.<name>]` table per seat (pseudonyms, never a
    real name; one lead and one auditor at least, builders as wanted;
-   `role`, and `model` if they name one), and the `[runner]` lines the
+   `role`, `runner` (`claude` or `codex`, the agent tool that runs the
+   seat), and `model` if they name one), and the `[runner]` lines the
    project needs (`write` for the build tool's cache, `[runner.allow]`
    for its build and test commands). Show the draft; write it once they
    approve. The file is theirs: they change it, and `ris up` applies it.

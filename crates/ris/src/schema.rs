@@ -677,6 +677,34 @@ pub struct SeatRef {
 pub struct SeatAdded {
     pub seat: String,
     pub role: Role,
+    /// The runner adapter written for it, by name: the one given, or
+    /// `claude` where none was.
+    pub runner: String,
+    /// The model written for it, in the agent tool's own naming; null
+    /// where none was given and it runs on the tool's default.
+    pub model: Option<String>,
+}
+
+/// `ris seat set`: the seat's binding as it now stands.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatBound {
+    pub seat: String,
+    /// The runner adapter it names, by name.
+    pub runner: String,
+    /// The model it names; null where it names none and runs on the
+    /// tool's default.
+    pub model: Option<String>,
+}
+
+/// `ris seat name-runners`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RunnersNamed {
+    /// The seats whose bindings named no runner and now name `runner`,
+    /// in name order; empty when every binding named one.
+    pub seats: Vec<String>,
+    /// The runner written for them, which is how a binding naming none
+    /// is read.
+    pub runner: String,
 }
 
 /// `ris seat start`: the run it waited for, once it has stopped.
@@ -1146,6 +1174,8 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("logs", g.subschema_for::<Logs>()),
         ("rules", g.subschema_for::<Rules>()),
         ("seat add", g.subschema_for::<SeatAdded>()),
+        ("seat set", g.subschema_for::<SeatBound>()),
+        ("seat name-runners", g.subschema_for::<RunnersNamed>()),
         ("seat start", g.subschema_for::<SeatStopped>()),
         ("seat stopped", g.subschema_for::<SeatRef>()),
         ("seat pause", g.subschema_for::<SeatsSet>()),

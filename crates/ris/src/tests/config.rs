@@ -35,9 +35,19 @@ fn a_key_in_the_wrong_table_is_an_error() {
     assert!(Config::parse(misplaced).is_err());
 }
 
+/// A binding on the first runner with no model, as `ris seat add` writes
+/// one when given no flags.
+fn on_claude(role: Role) -> Binding<'static> {
+    Binding {
+        role,
+        runner: "claude",
+        model: None,
+    }
+}
+
 #[test]
 fn a_seat_is_appended_with_comments_kept_and_bad_names_refused() {
-    let out = Config::with_seat(Config::TEMPLATE, "rook", Role::Builder, &[]).unwrap();
+    let out = Config::with_seat(Config::TEMPLATE, "rook", &on_claude(Role::Builder), &[]).unwrap();
     assert!(
         out.starts_with(Config::TEMPLATE.trim_end()),
         "nothing above is rewritten"
@@ -47,7 +57,7 @@ fn a_seat_is_appended_with_comments_kept_and_bad_names_refused() {
     assert_eq!(c.agents.len(), 3);
 
     let refused = |name: &str, retired: &[String]| {
-        Config::with_seat(Config::TEMPLATE, name, Role::Lead, retired).is_err()
+        Config::with_seat(Config::TEMPLATE, name, &on_claude(Role::Lead), retired).is_err()
     };
     assert!(refused("heron", &[]), "taken");
     assert!(refused("kite", &["kite".to_owned()]), "retired");
@@ -56,8 +66,173 @@ fn a_seat_is_appended_with_comments_kept_and_bad_names_refused() {
     }
     let with_denylist = Config::TEMPLATE.replace("denylist = []", "denylist = [\"examplename\"]");
     assert!(
-        Config::with_seat(&with_denylist, "examplename", Role::Lead, &[]).is_err(),
+        Config::with_seat(&with_denylist, "examplename", &on_claude(Role::Lead), &[]).is_err(),
         "denylisted"
+    );
+}
+
+/// Every seat added names its runner, the first one included, and its
+/// model where one is given; a runner no adapter has is refused with the
+/// names there are.
+#[test]
+fn a_seat_is_added_naming_its_runner_and_its_model() {
+    let out = Config::with_seat(Config::TEMPLATE, "rook", &on_claude(Role::Builder), &[]).unwrap();
+    assert!(
+        out.ends_with("[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n"),
+        "{out}"
+    );
+    let codex = Binding {
+        role: Role::Builder,
+        runner: "codex",
+        model: Some("gpt-5.5"),
+    };
+    let out = Config::with_seat(Config::TEMPLATE, "finch", &codex, &[]).unwrap();
+    assert!(
+        out.ends_with(
+            "[agents.finch]\nrole = \"builder\"\nrunner = \"codex\"\nmodel = \"gpt-5.5\"\n"
+        ),
+        "{out}"
+    );
+    let finch = &Config::parse(&out).unwrap().agents["finch"];
+    assert_eq!(finch.runner.as_deref(), Some("codex"));
+    assert_eq!(finch.model.as_deref(), Some("gpt-5.5"));
+
+    let unknown = Binding {
+        runner: "cursor",
+        ..on_claude(Role::Builder)
+    };
+    let refused = Config::with_seat(Config::TEMPLATE, "kite", &unknown, &[]).unwrap_err();
+    assert_eq!(
+        refused,
+        "no runner adapter is named `cursor`; the runner adapters are: claude, codex"
+    );
+    assert!(
+        Config::with_binding(Config::TEMPLATE, "heron", Some("cursor"), None)
+            .unwrap_err()
+            .contains("the runner adapters are: claude, codex")
+    );
+}
+
+/// A configuration written by hand, with comments, other tables, a seat
+/// with no runner and one with a model, in the order and spacing a
+/// person might leave them.
+const BY_HAND: &str = "\
+# my settings
+denylist = [\"acme\"]
+
+[runner]
+quiet_after_seconds = 600 # ten minutes
+
+# the lead
+[agents.heron]
+role = \"lead\"   # runs everything
+model = \"claude-opus-5-5\"
+
+# a builder on the other tool
+[agents.finch]
+role = \"builder\"
+runner = \"codex\"
+
+[agents.wren]
+role = \"auditor\"
+start = false
+# end of wren
+
+[map]
+contracts = [\"docs/api.md\"]
+";
+
+/// Setting a seat's runner or model changes that seat's lines and no
+/// other: a key it has is rewritten in place, one it lacks goes after its
+/// last key, and taking the model out removes its line.
+#[test]
+fn setting_a_binding_changes_that_seats_lines_alone() {
+    let out = Config::with_binding(
+        BY_HAND,
+        "finch",
+        Some("claude"),
+        Some(Some("claude-opus-5-5")),
+    )
+    .unwrap();
+    assert_eq!(
+        out,
+        BY_HAND.replace(
+            "role = \"builder\"\nrunner = \"codex\"\n",
+            "role = \"builder\"\nrunner = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
+        )
+    );
+    let out = Config::with_binding(BY_HAND, "heron", None, Some(None)).unwrap();
+    assert_eq!(out, BY_HAND.replace("model = \"claude-opus-5-5\"\n", ""));
+    let out = Config::with_binding(BY_HAND, "wren", Some("codex"), None).unwrap();
+    assert_eq!(
+        out,
+        BY_HAND.replace(
+            "start = false\n# end of wren",
+            "start = false\nrunner = \"codex\"\n# end of wren"
+        )
+    );
+    // A value is quoted as TOML.
+    let out = Config::with_binding(BY_HAND, "wren", None, Some(Some("a \"b\""))).unwrap();
+    assert_eq!(
+        Config::parse(&out).unwrap().agents["wren"].model.as_deref(),
+        Some("a \"b\"")
+    );
+    assert!(
+        Config::with_binding(BY_HAND, "kite", Some("codex"), None)
+            .unwrap_err()
+            .contains("kite is not a seat")
+    );
+}
+
+/// A seat written in a form the line edit does not handle is refused,
+/// with what to do, rather than changed wrongly: here an inline table.
+#[test]
+fn a_binding_not_written_as_its_own_table_is_left_to_be_changed_by_hand() {
+    let inline = "denylist = []\n[agents]\nrook = { role = \"builder\" }\n";
+    let refused = Config::with_binding(inline, "rook", Some("codex"), None).unwrap_err();
+    assert!(refused.contains("change its runner by hand"), "{refused}");
+}
+
+/// Every binding with no runner line gains `runner = "claude"`; one with
+/// a runner is left as it is, as is every other line.
+#[test]
+fn every_binding_naming_no_runner_is_given_the_first() {
+    let (out, seats) = Config::with_runners_named(BY_HAND).unwrap();
+    assert_eq!(seats, ["heron", "wren"]);
+    assert_eq!(
+        out,
+        BY_HAND
+            .replace(
+                "model = \"claude-opus-5-5\"\n",
+                "model = \"claude-opus-5-5\"\nrunner = \"claude\"\n"
+            )
+            .replace(
+                "start = false\n# end of wren",
+                "start = false\nrunner = \"claude\"\n# end of wren"
+            )
+    );
+    let (again, none) = Config::with_runners_named(&out).unwrap();
+    assert!(none.is_empty());
+    assert_eq!(again, out, "nothing left to name");
+}
+
+/// A configuration with no runner lines still loads, and its seats run
+/// on the first adapter; the template names a runner on every seat.
+#[test]
+fn a_binding_with_no_runner_is_read_as_the_first() {
+    let c = Config::parse("denylist = []\n[agents.rook]\nrole = \"builder\"\n").unwrap();
+    assert_eq!(c.agents["rook"].runner, None);
+    assert_eq!(
+        crate::adapter::named(c.agents["rook"].runner.as_deref())
+            .unwrap()
+            .name(),
+        "claude"
+    );
+    let t = Config::parse(Config::TEMPLATE).unwrap();
+    assert!(
+        t.agents
+            .values()
+            .all(|a| a.runner.as_deref() == Some("claude"))
     );
 }
 

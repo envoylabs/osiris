@@ -4241,6 +4241,27 @@
       ],
       "description": "`ris rules`: the rules, or with `--render` what was rendered."
     },
+    "RunnersNamed": {
+      "description": "`ris seat name-runners`.",
+      "properties": {
+        "runner": {
+          "description": "The runner written for them, which is how a binding naming none\nis read.",
+          "type": "string"
+        },
+        "seats": {
+          "description": "The seats whose bindings named no runner and now name `runner`,\nin name order; empty when every binding named one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "seats",
+        "runner"
+      ],
+      "type": "object"
+    },
     "Salt": {
       "description": "An event's salt: 32 lowercase hex characters.",
       "pattern": "^[0-9a-f]{32}$",
@@ -4271,8 +4292,19 @@
     "SeatAdded": {
       "description": "`ris seat add`.",
       "properties": {
+        "model": {
+          "description": "The model written for it, in the agent tool's own naming; null\nwhere none was given and it runs on the tool's default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "role": {
           "$ref": "#/$defs/Role"
+        },
+        "runner": {
+          "description": "The runner adapter written for it, by name: the one given, or\n`claude` where none was.",
+          "type": "string"
         },
         "seat": {
           "type": "string"
@@ -4280,7 +4312,34 @@
       },
       "required": [
         "seat",
-        "role"
+        "role",
+        "runner",
+        "model"
+      ],
+      "type": "object"
+    },
+    "SeatBound": {
+      "description": "`ris seat set`: the seat's binding as it now stands.",
+      "properties": {
+        "model": {
+          "description": "The model it names; null where it names none and runs on the\ntool's default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runner": {
+          "description": "The runner adapter it names, by name.",
+          "type": "string"
+        },
+        "seat": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seat",
+        "runner",
+        "model"
       ],
       "type": "object"
     },
@@ -5779,11 +5838,17 @@
     "data.seat_hook": {
       "$ref": "#/$defs/SeatHook"
     },
+    "data.seat_name-runners": {
+      "$ref": "#/$defs/RunnersNamed"
+    },
     "data.seat_pause": {
       "$ref": "#/$defs/SeatsSet"
     },
     "data.seat_resume": {
       "$ref": "#/$defs/SeatsSet"
+    },
+    "data.seat_set": {
+      "$ref": "#/$defs/SeatBound"
     },
     "data.seat_start": {
       "$ref": "#/$defs/SeatStopped"
@@ -5860,6 +5925,12 @@
             },
             {
               "$ref": "#/$defs/data.seat_add"
+            },
+            {
+              "$ref": "#/$defs/data.seat_set"
+            },
+            {
+              "$ref": "#/$defs/data.seat_name-runners"
             },
             {
               "$ref": "#/$defs/data.seat_start"

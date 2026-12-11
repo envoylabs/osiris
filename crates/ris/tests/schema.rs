@@ -16,7 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Waits until told to stop, as an agent at work does.
 const AGENT: &str = "#!/bin/sh\nprintf 'hello from %s\\n' \"$RIS_AGENT\"\n\
@@ -160,7 +160,12 @@ fn every_command_s_real_output_fits_the_committed_schema() {
          [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
     )
     .unwrap();
-    r.ok(None, &["seat", "add", "rook", "--role", "builder"]);
+    let added = r.ok(None, &["seat", "add", "rook", "--role", "builder"]);
+    assert_eq!(added["runner"], "claude", "{added}");
+    let named = r.ok(None, &["seat", "name-runners"]);
+    assert_eq!(named["seats"], json!(["heron", "wren"]), "{named}");
+    let bound = r.ok(None, &["seat", "set", "rook", "--model", "some-model"]);
+    assert_eq!(bound["model"], "some-model", "{bound}");
 
     // A phase, its items and what is said about them.
     r.ok(None, &["phase", "open", "fit the schema"]);
