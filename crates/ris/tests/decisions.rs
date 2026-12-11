@@ -283,6 +283,83 @@ fn the_document_holds_every_decision_taken_with_its_case() {
     assert_eq!(removed["rationale"], "[text removed]");
 }
 
+impl Scratch {
+    /// A mechanical decision raised, and so taken, by the person.
+    fn mechanical(&self, question: &str) {
+        self.ok(
+            None,
+            &[
+                "decision",
+                "raise",
+                "--question",
+                question,
+                "--option",
+                "one",
+                "--option",
+                "two",
+                "--rationale",
+                "One is enough.",
+            ],
+        );
+    }
+}
+
+/// Each decision carries the phase open when it was taken, and none
+/// when none was; the document lists every phase the log has, the
+/// newest first, one in which nothing was decided as well.
+#[test]
+fn each_decision_carries_the_phase_open_when_it_was_taken() {
+    let s = Scratch::new("phases");
+    // Closing a phase reads the repository's head: give it one.
+    let git = Command::new("git")
+        .args(["commit", "-q", "--allow-empty", "-m", "start"])
+        .current_dir(&s.repo)
+        .envs(common::GIT_IDENTITY)
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "git commit");
+    s.mechanical("Before any phase?");
+    s.ok(None, &["phase", "open", "the first work"]);
+    s.mechanical("In the first?");
+    s.ok(None, &["phase", "close", "--unreviewed"]);
+    s.mechanical("Between the two?");
+    s.ok(None, &["phase", "open", "the second work"]);
+    s.mechanical("In the second?");
+    s.ok(None, &["phase", "close", "--unreviewed"]);
+    s.ok(None, &["phase", "open", "the third work"]);
+
+    let doc = s.decisions();
+    let phases: Vec<(&Value, &Value)> = doc["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (&t["decision"]["id"], &t["phase"]))
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            (&json!("D-4"), &json!("P-2")),
+            (&json!("D-3"), &Value::Null),
+            (&json!("D-2"), &json!("P-1")),
+            (&json!("D-1"), &Value::Null),
+        ]
+    );
+    let heads: Vec<(&Value, &Value, &Value)> = doc["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (&p["id"], &p["goal"], &p["state"]))
+        .collect();
+    assert_eq!(
+        heads,
+        [
+            (&json!("P-3"), &json!("the third work"), &json!("open")),
+            (&json!("P-2"), &json!("the second work"), &json!("closed")),
+            (&json!("P-1"), &json!("the first work"), &json!("closed")),
+        ]
+    );
+}
+
 #[test]
 fn with_nothing_taken_the_document_says_so() {
     let s = Scratch::new("none");

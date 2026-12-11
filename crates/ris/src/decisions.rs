@@ -25,6 +25,7 @@ fn unread(built_at: u64) -> schema::Decisions {
     schema::Decisions {
         line: "the decisions taken could not be read".to_owned(),
         decisions: Vec::new(),
+        phases: Vec::new(),
         built_at,
         stale_after_seconds: STALE_AFTER.as_secs(),
         look_error: None,

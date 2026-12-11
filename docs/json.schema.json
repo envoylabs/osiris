@@ -1381,6 +1381,13 @@
             "null"
           ]
         },
+        "phases": {
+          "description": "Every phase the log has, the newest first, for the view to\nnarrow its list to one and to head each phase's decisions with.",
+          "items": {
+            "$ref": "#/$defs/PhaseHead"
+          },
+          "type": "array"
+        },
         "stale_after_seconds": {
           "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
           "format": "uint64",
@@ -1391,6 +1398,7 @@
       "required": [
         "line",
         "decisions",
+        "phases",
         "built_at",
         "stale_after_seconds",
         "look_error"
@@ -6195,6 +6203,17 @@
           ],
           "description": "Null when no explanation is recorded."
         },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The phase that was open when it was taken; null when none was."
+        },
         "taken_at": {
           "description": "When it was taken, in milliseconds since the Unix epoch; 0 when\nunknown.",
           "format": "uint64",
@@ -6204,6 +6223,7 @@
       },
       "required": [
         "taken_at",
+        "phase",
         "decision",
         "explanation"
       ],

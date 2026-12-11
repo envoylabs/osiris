@@ -1290,6 +1290,9 @@ pub struct Decisions {
     pub line: String,
     /// Every decision taken, the newest first.
     pub decisions: Vec<TakenDecision>,
+    /// Every phase the log has, the newest first, for the view to
+    /// narrow its list to one and to head each phase's decisions with.
+    pub phases: Vec<PhaseHead>,
     /// When the document was built, in milliseconds since the Unix
     /// epoch, as the log's times are.
     pub built_at: u64,
@@ -1309,6 +1312,8 @@ pub struct TakenDecision {
     /// When it was taken, in milliseconds since the Unix epoch; 0 when
     /// unknown.
     pub taken_at: u64,
+    /// The phase that was open when it was taken; null when none was.
+    pub phase: Option<PhaseId>,
     pub decision: Decision,
     /// Null when no explanation is recorded.
     pub explanation: Option<Explanation>,

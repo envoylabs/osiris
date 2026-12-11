@@ -772,9 +772,15 @@ it.
   mechanical.
 - `decisions` lists every decision taken, the newest first: `taken_at`,
   when it was taken, in milliseconds since the Unix epoch (0 when
-  unknown), and `decision` and `explanation` as `ris eli5 --json` gives
-  them. A text removed from the log reads `[text removed]`, as `ris
-  show` prints it.
+  unknown), `phase`, the phase that was open when it was taken (null
+  when none was), and `decision` and `explanation` as `ris eli5 --json`
+  gives them. A text removed from the log reads `[text removed]`, as
+  `ris show` prints it.
+- `phases` lists every phase the log has, the newest first, each as
+  `ris report --json` gives its phase: `id`, `goal`, `state` and
+  `branch`.
+  The view narrows its list to one of them, and heads each phase's
+  decisions with its id and goal.
 - `built_at`, `stale_after_seconds` and `look_error` are as the
   progress document's.
 

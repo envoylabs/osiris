@@ -451,17 +451,25 @@ keyboard is on. With no phase open, the items tagged for the next one
 are listed here as well as under Progress.
 
 The fourth view, Decisions, is for reading back over what was decided
-and why: every decision taken, in every phase, the newest first, with a
-line at the top counting them. Beside the list it shows one in full:
+and why: every decision taken, in every phase, the newest first, under
+a heading for the phase that was open when each was taken, with a line
+at the top counting them. Three filters above the list narrow it
+together: the kind (mechanical, substantive or both), the phase (one
+phase, the decisions taken with no phase open, or all) and who took it
+(you, one seat, or anyone); beside them, how many are listed out of how
+many there are. Press `f` to reach the filters, and Tab between them.
+Beside the list it shows one in full:
 whether it was mechanical or substantive, the item it is about, the
 question, the options with the one chosen marked (or the answer given
 outside them), who took it and when, the rationale, and the case
 attached with `ris decision explain`, as `ris eli5` gives it. A text
 removed from the log reads `[text removed]`. Click a decision in the
-list, or press `n` and `p` for the next and the previous one (the bar
-names the keys while the view is shown). The page's address keeps the
-decision shown, and a redraw keeps it and where you scrolled to. There
-is no search: the list is read through.
+list, or press `n` and `p` for the next and the previous one listed
+(the bar names the keys while the view is shown); when a filter leaves
+out the decision shown, the first listed is shown. The page's address
+keeps the filters and the decision shown, so the page opens as you left
+it, and a redraw keeps them and where you scrolled to. There is no
+search: the list is read through.
 
 The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built

@@ -93,10 +93,11 @@ fn backlog(goal: &str) -> Value {
 }
 
 /// A decision taken, as the document carries it: raised by heron and
-/// taken by the person at `AT` plus `minutes`.
+/// taken by the person at `AT` plus `minutes`, in the open phase P-2.
 fn taken(id: &str, class: &str, about: Value, chosen: usize, minutes: u64) -> Value {
     json!({
         "taken_at": AT + minutes * 60_000,
+        "phase": "P-2",
         "decision": {
             "id": id, "class": class, "by": {"kind": "agent", "seat": "heron"},
             "about": about, "question": format!("Which way for {id}?"),
@@ -109,9 +110,10 @@ fn taken(id: &str, class: &str, about: Value, chosen: usize, minutes: u64) -> Va
     })
 }
 
-/// Three decisions taken, the newest first: D-3, substantive, with a
-/// case and the second option chosen; D-2, answered outside its
-/// options; D-1, mechanical.
+/// Three decisions taken, the newest first: D-3, substantive, in P-2,
+/// with a case and the second option chosen; D-2, substantive, in P-1,
+/// answered outside its options; D-1, mechanical, taken by heron with
+/// no phase open. The person took the other two.
 fn decisions() -> Value {
     let mut d3 = taken("D-3", "substantive", json!("I-7"), 1, 30);
     d3["decision"]["explained"] = json!(true);
@@ -126,9 +128,18 @@ fn decisions() -> Value {
     });
     let mut d2 = taken("D-2", "substantive", Value::Null, 2, 20);
     d2["decision"]["other"] = json!("neither way");
+    d2["phase"] = json!("P-1");
+    let mut d1 = taken("D-1", "mechanical", json!("I-5"), 0, 10);
+    d1["phase"] = Value::Null;
+    d1["decision"]["taken_by"] = json!({"kind": "agent", "seat": "heron"});
+    let phase = |id: &str, goal: &str, state: &str| json!({"id": id, "goal": goal, "state": state, "branch": null});
     json!({
         "line": "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical",
-        "decisions": [d3, d2, taken("D-1", "mechanical", json!("I-5"), 0, 10)],
+        "decisions": [d3, d2, d1],
+        "phases": [
+            phase("P-2", "show the work", "open"),
+            phase("P-1", "the first work", "closed")
+        ],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null
     })
 }
@@ -1259,4 +1270,203 @@ fn the_page_opens_on_the_decision_its_address_names() {
     let mut page = open_on(&p, &m, "", View::Decisions);
     assert_eq!(work(&mut page)["selected"], json!(["decisions"]));
     assert_eq!(decisions_state(&mut page)["picked"], "D-3");
+}
+
+/// The ids of the decisions listed.
+fn listed_ids(state: &Value) -> Vec<String> {
+    state["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap().split(' ').next().unwrap().to_owned())
+        .collect()
+}
+
+/// Each filter alone and the three together list what they should and
+/// count it, under a heading for each phase; with none set the list is
+/// the whole document.
+#[test]
+fn the_filters_narrow_the_list_alone_and_together() {
+    let mut page = on_decisions(&at("decisions"));
+    let s = decisions_state(&mut page);
+    assert_eq!(listed_ids(&s), ["D-3", "D-2", "D-1"]);
+    assert_eq!(s["count"], "3 of 3 listed");
+    assert_eq!(
+        s["headings"],
+        json!(["P-2  show the work", "P-1  the first work", "no phase open"])
+    );
+    assert_eq!(s["filters"], json!({"kind": "", "phase": "", "by": ""}));
+    // Every phase the log has, and the person and each seat that took one.
+    assert_eq!(
+        s["choices"],
+        json!({
+            "kind": ["", "mechanical", "substantive"],
+            "phase": ["", "P-2", "P-1", "none"],
+            "by": ["", "person", "heron"]
+        })
+    );
+
+    let alone = [
+        ("kind", "mechanical", vec!["D-1"], vec!["no phase open"]),
+        (
+            "kind",
+            "substantive",
+            vec!["D-3", "D-2"],
+            vec!["P-2  show the work", "P-1  the first work"],
+        ),
+        ("phase", "P-1", vec!["D-2"], vec!["P-1  the first work"]),
+        ("phase", "none", vec!["D-1"], vec!["no phase open"]),
+        ("by", "heron", vec!["D-1"], vec!["no phase open"]),
+        (
+            "by",
+            "person",
+            vec!["D-3", "D-2"],
+            vec!["P-2  show the work", "P-1  the first work"],
+        ),
+    ];
+    for (name, value, ids, headings) in alone {
+        page.act(&format!("__decisionsFilter('{name}', '{value}');"));
+        let s = decisions_state(&mut page);
+        assert_eq!(listed_ids(&s), ids, "{name}={value}");
+        assert_eq!(s["headings"], json!(headings), "{name}={value}");
+        assert_eq!(
+            s["count"],
+            format!("{} of 3 listed", ids.len()),
+            "{name}={value}"
+        );
+        page.act(&format!("__decisionsFilter('{name}', '');"));
+    }
+
+    // Together: each narrows what the others leave.
+    page.act(
+        "__decisionsFilter('kind', 'substantive'); __decisionsFilter('phase', 'P-2'); \
+         __decisionsFilter('by', 'person');",
+    );
+    let s = decisions_state(&mut page);
+    assert_eq!(listed_ids(&s), ["D-3"]);
+    assert_eq!(s["count"], "1 of 3 listed");
+    assert_eq!(
+        work(&mut page)["address"],
+        format!(
+            "{}&decision=D-3&kind=substantive&phase=P-2&by=person",
+            at("decisions")
+        )
+    );
+    // Filters that leave nothing: the list says so, and nothing is shown.
+    page.act("__decisionsFilter('kind', 'mechanical');");
+    let s = decisions_state(&mut page);
+    assert_eq!(listed_ids(&s), Vec::<String>::new());
+    assert_eq!(s["count"], "0 of 3 listed");
+    assert_eq!(s["empty"], json!(["no decision taken matches the filters"]));
+    assert_eq!(s["picked"], Value::Null);
+    assert_eq!(s["shown"], json!([]));
+
+    // All three set back: the whole document again.
+    page.act(
+        "__decisionsFilter('kind', ''); __decisionsFilter('phase', ''); \
+         __decisionsFilter('by', '');",
+    );
+    let s = decisions_state(&mut page);
+    assert_eq!(listed_ids(&s), ["D-3", "D-2", "D-1"]);
+    assert_eq!(s["empty"], json!([]));
+    assert_eq!(
+        work(&mut page)["address"],
+        format!("{}&decision=D-3", at("decisions"))
+    );
+}
+
+/// The keys move through the list as narrowed; a filter that leaves out
+/// the decision shown shows the first listed; `f` takes the focus to
+/// the filters, where the view's keys are left to the box.
+#[test]
+fn moving_between_decisions_keeps_to_the_narrowed_list() {
+    let mut page = on_decisions(&at("decisions"));
+    page.act("__decisionsFilter('by', 'person');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-3");
+    page.act("__blur(); __key('n');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-2");
+    // D-1 is not listed, so D-2 is the last.
+    page.act("__key('n');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-2");
+    page.act("__key('p');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-3");
+
+    // The decision shown, D-3, is not in P-1: the first listed is shown.
+    page.act("__decisionsFilter('phase', 'P-1');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-2");
+    assert_eq!(
+        work(&mut page)["address"],
+        format!("{}&decision=D-2&phase=P-1&by=person", at("decisions"))
+    );
+
+    // `f` takes the focus to the first filter; a key pressed there is the
+    // box's, not the view's.
+    page.act("__blur(); __decisionsFilter('phase', ''); __key('f');");
+    assert_eq!(
+        read(
+            &mut page,
+            "JSON.stringify(document.activeElement.getAttribute('id'))"
+        ),
+        "decisions-kind"
+    );
+    page.act("__key('n');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-2");
+}
+
+/// The page opens on the filters its address names, and on the
+/// decision it names among those they list; a filter on a seat that
+/// took nothing keeps that seat as a choice and lists nothing.
+#[test]
+fn the_page_opens_on_the_filters_its_address_names() {
+    let mut page = on_decisions(&format!(
+        "{}&decision=D-2&kind=substantive&by=person",
+        at("decisions")
+    ));
+    let s = decisions_state(&mut page);
+    assert_eq!(
+        s["filters"],
+        json!({"kind": "substantive", "phase": "", "by": "person"})
+    );
+    assert_eq!(listed_ids(&s), ["D-3", "D-2"]);
+    assert_eq!(s["picked"], "D-2");
+
+    let mut page = on_decisions(&format!("{}&phase=none", at("progress")));
+    page.act("__tabClick('decisions');");
+    let s = decisions_state(&mut page);
+    assert_eq!(listed_ids(&s), ["D-1"]);
+    assert_eq!(s["picked"], "D-1");
+
+    let mut page = on_decisions(&format!("{}&by=kite", at("decisions")));
+    let s = decisions_state(&mut page);
+    assert_eq!(s["choices"]["by"], json!(["", "person", "heron", "kite"]));
+    assert_eq!(s["filters"]["by"], "kite");
+    assert_eq!(listed_ids(&s), Vec::<String>::new());
+}
+
+/// A later document is drawn with the filters kept, and a phase or a
+/// seat it newly has is offered.
+#[test]
+fn a_later_document_keeps_the_filters_set() {
+    let mut page = on_decisions(&at("decisions"));
+    page.act("__decisionsFilter('kind', 'mechanical');");
+    let mut later = decisions();
+    let mut d4 = taken("D-4", "mechanical", Value::Null, 0, 40);
+    d4["phase"] = json!("P-3");
+    d4["decision"]["taken_by"] = json!({"kind": "agent", "seat": "egret"});
+    later["decisions"].as_array_mut().unwrap().insert(0, d4);
+    later["phases"].as_array_mut().unwrap().insert(
+        0,
+        json!({"id": "P-3", "goal": "more work", "state": "open", "branch": null}),
+    );
+    hand(&mut page, "decisions", &later);
+    let s = decisions_state(&mut page);
+    assert_eq!(s["filters"]["kind"], "mechanical");
+    assert_eq!(listed_ids(&s), ["D-4", "D-1"]);
+    assert_eq!(s["count"], "2 of 4 listed");
+    assert_eq!(s["headings"], json!(["P-3  more work", "no phase open"]));
+    assert_eq!(
+        s["choices"]["phase"],
+        json!(["", "P-3", "P-2", "P-1", "none"])
+    );
+    assert_eq!(s["choices"]["by"], json!(["", "person", "egret", "heron"]));
 }
