@@ -1,0 +1,592 @@
+//! The page of two views, run: the page `compose` writes is taken apart
+//! and its three scripts (the progress view's, the map's and the
+//! shell's) run in a JavaScript engine against the stand-in for the
+//! browser (`crate::page_stand_in`), with the helpers of the two pages
+//! it is made of and its own (`work_page.js`). d3 is a stub there, as it
+//! is for the map page: the list, the pane and the views are run, the
+//! graph's drawing is not. The script that asks the window for
+//! documents (`crate::follow`) is tested on its own; here a stand-in
+//! keeps what each view hands it, and the test hands each later
+//! document over as that script would.
+
+use std::collections::BTreeMap;
+
+use ris_core::ids::{ItemId, PhaseId};
+use ris_core::primitives::RiskLevel;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::map::{CallGraph, Computed, Mark, Node, Risk};
+use crate::page_stand_in::Page;
+
+const MAP_HELPERS: &str = include_str!("../../tests/map_page.js");
+const PROGRESS_HELPERS: &str = include_str!("progress_page.js");
+const HELPERS: &str = include_str!("work_page.js");
+
+/// The following script's stand-in: it keeps what each view hands it,
+/// by the path the view asks at. Also a count of the map's drawings,
+/// kept from when `__counted` is called.
+const FOLLOW: &str = "var __follows = {};\n\
+                      function follow(asks, draw, every) { __follows[asks] = draw; }\n\
+                      var __draws = 0;\n\
+                      function __counted() {\n\
+                        var show = window.showMap;\n\
+                        window.showMap = function (doc) { __draws += 1; show(doc); };\n\
+                      }\n";
+
+/// A time in the log: a fixed one, so nothing here reads the clock.
+const AT: u64 = 1_765_000_000_000;
+
+/// A phase's progress, with one item.
+fn progress(goal: &str) -> Value {
+    json!({
+        "phase": {"id": "P-2", "goal": goal, "state": "open", "branch": null},
+        "phase_state": {
+            "phase": "P-2", "line": "0 of 1 items merged; 1 not started",
+            "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
+            "open_decisions": [], "faults": [], "running": [],
+            "ready_to_close": false, "reviewed": false
+        },
+        "next_phase": null,
+        "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,
+                   "waits_on": [], "audited_by": []}],
+        "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
+                  "edges": [], "unlinked": 1},
+        "seats": [], "decisions": [], "failed_checks": [], "events": [],
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    })
+}
+
+/// A changed file with one marked line, so its row can be expanded.
+fn node(path: &str) -> Node {
+    let low = Computed {
+        level: RiskLevel::Low,
+        signals: Vec::new(),
+    };
+    Node {
+        path: path.to_owned(),
+        language: Some("rust"),
+        status: "modified",
+        added: 2,
+        removed: 1,
+        external: vec!["network"],
+        contract: false,
+        weight: 3.0,
+        dependents: 0,
+        risk: Some(Risk {
+            level: RiskLevel::Low,
+            computed: low,
+            judged: None,
+        }),
+        functions: Some(Vec::new()),
+        marks: Some(vec![Mark {
+            line: 2,
+            kind: "network",
+            function: None,
+            risk: None,
+        }]),
+    }
+}
+
+/// The document that holds no map, built and looked at at `at`.
+fn no_map(at: u64) -> schema::MapLive {
+    schema::MapLive {
+        open: false,
+        map: None,
+        tip_item: None,
+        tip_merged_at: None,
+        judged_at: None,
+        built_at: at,
+        looked_at: at,
+        stale_after_seconds: 60,
+        look_error: None,
+    }
+}
+
+/// The open phase's map of the files at `paths`, each changed, at the
+/// commit `tip`, which the merge of `item` put there; built at `at`.
+fn map(tip: &str, item: u32, at: u64, paths: &[&str]) -> schema::MapLive {
+    let named = |p: &&str| (*p).to_owned();
+    schema::MapLive {
+        open: true,
+        map: Some(schema::Map {
+            phase: Some(PhaseId(2)),
+            base: Some("0".repeat(40)),
+            tip: tip.to_owned(),
+            tip_ref: "phase/P-2".to_owned(),
+            totals: schema::MapTotals {
+                files: paths.len(),
+                changed: paths.len(),
+                added: 2,
+                removed: 1,
+                outside: paths.len(),
+                tests: schema::MapTests::default(),
+            },
+            nodes: paths.iter().map(|p| node(p)).collect(),
+            ranked: paths.iter().map(named).collect(),
+            edges: Vec::new(),
+            diffs: paths
+                .iter()
+                .map(|p| (named(p), "@@ -1,1 +1,2 @@\n-was\n+now\n+more\n".to_owned()))
+                .collect(),
+            call_graph: CallGraph::default(),
+            colours: BTreeMap::new(),
+        }),
+        tip_item: Some(ItemId(item)),
+        tip_merged_at: Some(at),
+        judged_at: None,
+        ..no_map(at)
+    }
+}
+
+fn value(doc: &schema::MapLive) -> Value {
+    serde_json::to_value(doc).unwrap()
+}
+
+/// The first map document of most tests: two files, at a commit I-251's
+/// merge put there.
+fn first_map() -> Value {
+    value(&map("1a2b3c4d5e6f", 251, AT, &["src/a.rs", "src/b.rs"]))
+}
+
+/// The page's own scripts, in the order they run: the progress view's,
+/// the map's and the shell's, which are its last three script elements.
+fn scripts(html: &str) -> Vec<&str> {
+    let mut last: Vec<&str> = html
+        .rsplit("<script>")
+        .take(3)
+        .map(|s| &s[..s.find("</script>").expect("a closed script")])
+        .collect();
+    last.reverse();
+    last
+}
+
+/// The page with `progress` and `map` as its first documents, opened at
+/// the address `address` (what follows `#`, with it, or nothing), at
+/// the time `AT`, after its scripts have run.
+fn open(progress: &Value, map: &Value, address: &str) -> Page {
+    let html = compose(progress, map);
+    let mut page = Page::run(&html, "work-map-data", MAP_HELPERS, "")
+        .unwrap_or_else(|e| panic!("the stand-in: {e}"));
+    page.act("var __mapState = __state;");
+    page.act(PROGRESS_HELPERS);
+    page.act("var __progressState = __state;");
+    page.act(HELPERS);
+    page.act(FOLLOW);
+    // The stand-in fills one element with its document; the other is
+    // filled here.
+    page.act(&format!(
+        "document.getElementById('progress-data').textContent = {};",
+        Value::String(progress.to_string())
+    ));
+    page.act(&format!(
+        "window.location.hash = {};",
+        Value::String(address.to_owned())
+    ));
+    page.act(&format!("__clock({AT});"));
+    // The map's drawings are counted from before the shell runs, which
+    // is what first has the map drawn.
+    let [progress_view, map_view, shell] = scripts(&html)[..] else {
+        panic!("the page has its three scripts");
+    };
+    page.act(progress_view);
+    page.act(map_view);
+    page.act("__counted();");
+    page.act(shell);
+    page
+}
+
+fn work(page: &mut Page) -> Value {
+    read(page, "__work()")
+}
+
+fn read(page: &mut Page, code: &str) -> Value {
+    serde_json::from_str(&page.eval(code).expect("the page reads back")).unwrap()
+}
+
+/// Hand the view that asks at `asks` a later document, as the script
+/// that follows the window does.
+fn hand(page: &mut Page, asks: &str, doc: &Value) {
+    page.act(&format!("__follows[{asks:?}]({doc});"));
+}
+
+/// How many times the map has been drawn, the first time included.
+fn draws(page: &mut Page) -> u64 {
+    page.eval("String(__draws)").unwrap().parse().unwrap()
+}
+
+/// A time as the page's clock shows it, which is the reader's own: the
+/// page's engine says what that is here, so no test names a time zone.
+fn clock(page: &mut Page, ms: u64) -> String {
+    page.eval(&format!(
+        "(function () {{ var d = new Date({ms}); \
+         var pad = function (n) {{ return (n < 10 ? '0' : '') + n; }}; \
+         return pad(d.getHours()) + ':' + pad(d.getMinutes()); }}())"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn the_parts_of_a_page_are_its_style_its_markup_and_its_last_script() {
+    let page = "<html><head><style>a { b: c }</style></head>\n\
+                <body class=\"x\">\n<p id=\"p\"></p>\n\
+                <script id=\"d\" type=\"application/json\">{}</script>\n\
+                <script>one();</script>\n<script>two();</script>\n</body></html>";
+    let found = parts(page);
+    assert_eq!(found.style, "a { b: c }");
+    assert_eq!(found.body, "\n<p id=\"p\"></p>\n");
+    assert_eq!(found.script, "two();");
+}
+
+/// Text written into the page is never taken for a place to write
+/// something else, whichever is written first.
+#[test]
+fn only_the_template_s_own_places_are_filled() {
+    assert_eq!(
+        fill(
+            "a /*ONE*/ b /*TWO*/ c",
+            &[("/*ONE*/", "/*TWO*/"), ("/*TWO*/", "/*ONE*/")]
+        ),
+        "a /*TWO*/ b /*ONE*/ c"
+    );
+    // A document that holds a place's marker is still one document.
+    let html = compose(&progress("/*MAP_DATA*/ <!--MAP_BODY-->"), &first_map());
+    assert_eq!(html.matches("id=\"work-map-data\"").count(), 1);
+    assert_eq!(html.matches("id=\"map-head\"").count(), 1);
+    for marker in [
+        "/*PROGRESS_STYLE*/",
+        "/*MAP_STYLE*/",
+        "/*D3*/",
+        "/*FOLLOW*/",
+    ] {
+        assert!(!html.contains(marker), "{marker} is filled");
+    }
+}
+
+/// The page holds each of the two pages' parts once, the script that
+/// asks the window for documents, and no element of the map page that
+/// would have the map drawn before its view is shown.
+#[test]
+fn the_page_is_made_of_the_two_pages_parts() {
+    let html = compose(&progress("show the work"), &first_map());
+    for id in [
+        "progress-head",
+        "page",
+        "map-head",
+        "list-rows",
+        "pane-body",
+    ] {
+        assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
+    }
+    assert!(html.contains(crate::follow::SCRIPT));
+    assert!(html.contains("var drawMap = function (doc, open) {"));
+    assert!(html.contains("window.showProgress = function (doc) {"));
+    assert!(!html.contains("id=\"map-data\""));
+    // An id is one element's, across both pages' markup and the shell's.
+    let (markup, _, _) = crate::page_stand_in::parts(&html, "work-map-data");
+    let mut ids: Vec<String> = crate::page_stand_in::elements(markup)
+        .iter()
+        .filter_map(|e| e["attrs"]["id"].as_str().map(str::to_owned))
+        .collect();
+    let all = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), all, "an id is given twice");
+}
+
+/// The documents the tests give the page are documents the schema
+/// allows, so a test cannot pass on a shape nothing builds.
+#[test]
+fn the_test_documents_fit_the_schema() {
+    let schema = crate::schema::document();
+    let fits = |page: &str, doc: &Value| {
+        let def = json!({
+            "$schema": schema["$schema"],
+            "$ref": format!("#/$defs/page.{page}"),
+            "$defs": schema["$defs"],
+        });
+        let validator = jsonschema::validator_for(&def).expect("the schema compiles");
+        let errors: Vec<String> = validator.iter_errors(doc).map(|e| e.to_string()).collect();
+        assert!(errors.is_empty(), "{page}: {errors:?}");
+    };
+    fits("progress", &progress("show the work"));
+    fits("map", &first_map());
+    fits("map", &value(&no_map(AT)));
+}
+
+#[test]
+fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
+    let mut page = open(&progress("show the work"), &first_map(), "");
+    // The page opens on the progress, and its address says so.
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["progress"]));
+    assert_eq!(w["hidden"]["progress"], false);
+    assert_eq!(w["hidden"]["map"], true);
+    assert_eq!(w["address"], "#progress");
+    assert_eq!(
+        read(&mut page, "__progressState()")["title"],
+        "P-2: show the work"
+    );
+    // The map is not drawn while its view has no room.
+    assert_eq!(draws(&mut page), 0);
+
+    // Each view asks where `ris progress` has the window serve it.
+    let asked = read(&mut page, "JSON.stringify(Object.keys(__follows).sort())");
+    assert_eq!(asked, json!([crate::map_live::ASKS, crate::progress::ASKS]));
+
+    // The map's view, shown: its document is drawn, once.
+    page.act("__tabClick('map');");
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["map"]));
+    assert_eq!(w["hidden"]["progress"], true);
+    assert_eq!(w["hidden"]["map"], false);
+    assert_eq!(w["hidden"]["drawn"], false);
+    assert_eq!(w["hidden"]["none"], true);
+    assert_eq!(w["address"], "#map");
+    assert_eq!(w["map_title"], "P-2: change set over the source");
+    assert_eq!(draws(&mut page), 1);
+    let paths: Vec<Value> = read(&mut page, "__mapState()")["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].clone())
+        .collect();
+    assert_eq!(paths, ["src/a.rs", "src/b.rs"]);
+
+    // Each view draws a later document of its own, shown or not.
+    hand(&mut page, "progress", &progress("show more of the work"));
+    assert_eq!(
+        read(&mut page, "__progressState()")["title"],
+        "P-2: show more of the work"
+    );
+    assert_eq!(draws(&mut page), 1, "the progress does not draw the map");
+    // Back and forth draws the map no more: nothing of it has changed.
+    page.act("__tabClick('progress');");
+    page.act("__tabClick('map');");
+    assert_eq!(draws(&mut page), 1);
+}
+
+#[test]
+fn the_page_opens_on_the_view_its_address_names() {
+    let mut page = open(&progress("show the work"), &first_map(), "#map");
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["map"]));
+    assert_eq!(w["hidden"]["progress"], true);
+    assert_eq!(w["address"], "#map");
+    assert_eq!(w["map_title"], "P-2: change set over the source");
+    // An address that names neither is the progress.
+    let mut page = open(&progress("show the work"), &first_map(), "#elsewhere");
+    assert_eq!(work(&mut page)["selected"], json!(["progress"]));
+}
+
+#[test]
+fn the_views_are_switched_from_the_keyboard() {
+    let mut page = open(&progress("show the work"), &first_map(), "");
+    // The arrow keys move between the views and take the focus along.
+    page.act("__tab('progress').focus(); __tabKey('progress', 'ArrowRight');");
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["map"]));
+    assert_eq!(w["focused"], "map");
+    assert_eq!(w["address"], "#map");
+    // Past the last is the first, either way.
+    page.act("__tabKey('map', 'ArrowRight');");
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["progress"]));
+    assert_eq!(w["focused"], "progress");
+    page.act("__tabKey('progress', 'ArrowLeft');");
+    assert_eq!(work(&mut page)["selected"], json!(["map"]));
+    // Any other key is the page's, not the bar's.
+    page.act("__tabKey('map', 'a');");
+    assert_eq!(work(&mut page)["selected"], json!(["map"]));
+    // A button is pressed with Enter or Space, which is a click.
+    page.act("__tabClick('progress');");
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["progress"]));
+    assert_eq!(w["address"], "#progress");
+    // Only the view shown is reached by the Tab key.
+    assert_eq!(
+        page.eval("[__tab('progress').tabIndex, __tab('map').tabIndex].join()")
+            .unwrap(),
+        "0,-1"
+    );
+}
+
+#[test]
+fn a_changed_map_is_drawn_again_with_the_reader_s_place_kept() {
+    let mut page = open(&progress("show the work"), &first_map(), "#map");
+    // The reader picks a file, scrolls its diff, and expands another.
+    page.act("__clickRow(0);");
+    page.act("document.getElementById('pane-body').scrollTop = 120;");
+    page.act("__expand('src/b.rs');");
+    let before = read(&mut page, "__mapState()");
+    assert_eq!(before["pane_path"], "src/a.rs");
+    assert_eq!(work(&mut page)["expanded"], json!(["src/b.rs"]));
+
+    // A merge: another commit, another file, the same two as before.
+    let merged = value(&map(
+        "9f8e7d6c5b4a",
+        252,
+        AT + 5_000,
+        &["src/a.rs", "src/b.rs", "src/c.rs"],
+    ));
+    hand(&mut page, "map", &merged);
+    assert_eq!(draws(&mut page), 2);
+    let after = read(&mut page, "__mapState()");
+    assert_eq!(after["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(after["pane_path"], "src/a.rs", "the file stays picked");
+    assert_eq!(after["rows"][0]["picked"], true);
+    assert!(after["body"].as_str().unwrap().contains("paned"), "{after}");
+    assert_eq!(after["pressed"]["list"], "true");
+    let w = work(&mut page);
+    assert_eq!(w["pane_scroll"], 120, "its diff stays where it was read to");
+    assert_eq!(
+        w["expanded"],
+        json!(["src/b.rs"]),
+        "what was open stays open"
+    );
+    assert!(
+        w["line"]
+            .as_str()
+            .unwrap()
+            .contains("commit 9f8e7d6, I-252")
+    );
+
+    // The reader's place in another view of the map is kept too.
+    page.act("__click('view-graph');");
+    let again = value(&map(
+        "9f8e7d6c5b4a",
+        252,
+        AT + 6_000,
+        &["src/a.rs", "src/b.rs", "src/c.rs"],
+    ));
+    hand(&mut page, "map", &again);
+    assert_eq!(read(&mut page, "__mapState()")["pressed"]["graph"], "true");
+
+    // The picked file gone from the phase: its pane closes, and the rest
+    // of the place is kept.
+    let without = value(&map("77aa66bb55cc", 253, AT + 9_000, &["src/b.rs"]));
+    hand(&mut page, "map", &without);
+    let after = read(&mut page, "__mapState()");
+    assert!(
+        !after["body"].as_str().unwrap().contains("paned"),
+        "{after}"
+    );
+    assert_eq!(after["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(after["pressed"]["graph"], "true");
+    assert_eq!(work(&mut page)["expanded"], json!(["src/b.rs"]));
+
+    // The controls act on the map as drawn now, once each.
+    page.act("__click('view-list'); __clickRow(0);");
+    assert_eq!(read(&mut page, "__mapState()")["pane_path"], "src/b.rs");
+    page.act("__key('Escape');");
+    let closed = read(&mut page, "__mapState()");
+    assert!(!closed["body"].as_str().unwrap().contains("paned"));
+}
+
+#[test]
+fn the_line_says_what_is_drawn_and_when_it_is_not_current() {
+    let mut page = open(&progress("show the work"), &first_map(), "#map");
+    let at = clock(&mut page, AT);
+    let w = work(&mut page);
+    assert_eq!(
+        w["line"],
+        format!("current view: commit 1a2b3c4, I-251 merged at {at}")
+    );
+    assert_eq!(w["line_stale"], false);
+    assert_eq!(w["line_failed"], false);
+
+    // A judgement taken in: the map is built again, and the line says
+    // when the judgement was recorded.
+    let mut judged = map("1a2b3c4d5e6f", 251, AT + 120_000, &["src/a.rs", "src/b.rs"]);
+    judged.tip_merged_at = Some(AT);
+    judged.judged_at = Some(AT + 119_000);
+    page.act(&format!("__clock({});", AT + 120_000));
+    hand(&mut page, "map", &value(&judged));
+    let then = clock(&mut page, AT + 119_000);
+    assert_eq!(
+        work(&mut page)["line"],
+        format!(
+            "current view: commit 1a2b3c4, I-251 merged at {at}; \
+             a judgement last taken in at {then}"
+        )
+    );
+    assert_eq!(draws(&mut page), 2);
+
+    // A look that failed: the last map stands, and the line says the
+    // view is not current and why. Nothing is drawn again for it.
+    let mut failed = judged.clone();
+    failed.look_error = Some("the store is busy".to_owned());
+    hand(&mut page, "map", &value(&failed));
+    let w = work(&mut page);
+    let said = w["line"].as_str().unwrap();
+    assert!(
+        said.starts_with("not current: the latest look at the work failed: the store is busy; "),
+        "{said}"
+    );
+    assert!(
+        said.contains("last drawn: commit 1a2b3c4, I-251 merged at"),
+        "{said}"
+    );
+    assert_eq!(w["line_failed"], true);
+    assert_eq!(w["line_stale"], false);
+    assert_eq!(draws(&mut page), 2);
+
+    // Looks succeed again, and say so: current, and still not redrawn.
+    let mut looked = judged.clone();
+    looked.looked_at = AT + 150_000;
+    page.act(&format!("__clock({});", AT + 150_000));
+    hand(&mut page, "map", &value(&looked));
+    let w = work(&mut page);
+    assert!(w["line"].as_str().unwrap().starts_with("current view: "));
+    assert_eq!(w["line_failed"], false);
+    assert_eq!(draws(&mut page), 2);
+
+    // Nothing hands the page a document for longer than its bound: the
+    // page finds that out by its own clock, and says the window has
+    // stopped following. Just inside the bound it does not.
+    page.act(&format!("__clock({}); __tick();", AT + 150_000 + 60_000));
+    assert_eq!(work(&mut page)["line_stale"], false);
+    page.act(&format!("__clock({}); __tick();", AT + 150_000 + 60_001));
+    let w = work(&mut page);
+    assert_eq!(w["line_stale"], true);
+    let said = w["line"].as_str().unwrap();
+    assert!(said.starts_with("not current: this window has stopped following the work"));
+    assert!(said.contains("ris progress"), "{said}");
+    assert_eq!(draws(&mut page), 2);
+}
+
+#[test]
+fn with_no_phase_open_the_map_view_says_so_and_draws_the_next_phase_s_map() {
+    let mut page = open(&progress("show the work"), &value(&no_map(AT)), "#map");
+    let w = work(&mut page);
+    assert_eq!(w["hidden"]["drawn"], true);
+    assert_eq!(w["hidden"]["none"], false);
+    assert_eq!(w["none"], "no phase is open, so there is no map to draw");
+    assert_eq!(draws(&mut page), 0);
+
+    // A first build that failed has no map either, and says why.
+    let mut failed = no_map(AT);
+    failed.look_error = Some("not a git repository".to_owned());
+    hand(&mut page, "map", &value(&failed));
+    let w = work(&mut page);
+    assert_eq!(
+        w["none"],
+        "not current: the latest look at the work failed: not a git repository; \
+         no map is drawn"
+    );
+    assert_eq!(w["hidden"]["none"], false);
+
+    // A phase opens: its map is drawn, and the line is the map's.
+    hand(&mut page, "map", &first_map());
+    let w = work(&mut page);
+    assert_eq!(w["hidden"]["drawn"], false);
+    assert_eq!(w["hidden"]["none"], true);
+    assert_eq!(w["map_title"], "P-2: change set over the source");
+    assert_eq!(draws(&mut page), 1);
+
+    // It closes: the map goes, and the view says none is open.
+    hand(&mut page, "map", &value(&no_map(AT + 1_000)));
+    let w = work(&mut page);
+    assert_eq!(w["hidden"]["drawn"], true);
+    assert_eq!(w["none"], "no phase is open, so there is no map to draw");
+}

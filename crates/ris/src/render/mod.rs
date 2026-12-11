@@ -18,11 +18,13 @@ mod progress;
 mod report;
 mod show;
 mod summary;
+mod work;
 
 pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
 pub use report::{Tally, report, report_data, tally};
 pub use show::show;
 pub use summary::{phase_state, summary};
+pub use work::work_page;
 
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{

@@ -86,7 +86,7 @@ pub fn progress(
 /// The progress page's template: the script that asks the window for
 /// each later document goes in at `/*FOLLOW*/`, and the first document
 /// at `/*DATA*/`.
-const PAGE: &str = include_str!("../../assets/progress.html");
+pub(super) const PAGE: &str = include_str!("../../assets/progress.html");
 
 /// The progress page, self-contained, with `doc` as its first document.
 /// The page draws it, and every later document given to its

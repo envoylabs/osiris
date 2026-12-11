@@ -24,7 +24,7 @@ pub const EVERY: Duration = Duration::from_millis(1000);
 /// What the progress page asks the window for, relative to the page's
 /// address: the window serves the document at this path with a leading
 /// slash.
-pub const ASKS: &str = "data";
+pub const ASKS: &str = "progress";
 
 /// The longest a document stands unbuilt while nothing moves, so what
 /// it says of time (how long a seat has been quiet, whether it looks
@@ -96,6 +96,24 @@ impl<D: Followed> Latest<D> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The document that stands, as it was built; `None` until one is.
+    pub fn document(&self) -> Option<D>
+    where
+        D: Clone,
+    {
+        self.kept().doc.clone()
+    }
+
+    /// With no document built yet, `first` stands as one, so a failure
+    /// has a document to be carried in.
+    pub(crate) fn begin(&self, first: impl FnOnce() -> D) {
+        let mut kept = self.kept();
+        if kept.doc.is_none() {
+            kept.doc = Some(first());
+            kept.write();
+        }
+    }
+
     /// A document just built: no look has failed since.
     pub(crate) fn set(&self, doc: D) {
         let mut kept = self.kept();
@@ -116,6 +134,16 @@ impl<D: Followed> Latest<D> {
     pub(crate) fn succeeded(&self) {
         let mut kept = self.kept();
         if kept.error.take().is_some() {
+            kept.write();
+        }
+    }
+
+    /// Change the document that stands, with `change`, and what the page
+    /// is given with it. Nothing while no document has been built.
+    pub(crate) fn amend(&self, change: impl FnOnce(&mut D)) {
+        let mut kept = self.kept();
+        if let Some(doc) = &mut kept.doc {
+            change(doc);
             kept.write();
         }
     }

@@ -9,8 +9,10 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use ris::map_live::Follower;
+use ris::progress::Moment;
 use ris::project::Project;
 use serde_json::Value;
 
@@ -119,7 +121,44 @@ fn latest(follower: &Follower) -> Value {
 
 /// One look that succeeds: whether it built the document.
 fn built(follower: &mut Follower) -> bool {
-    follower.look().unwrap_or_else(|e| panic!("a look: {e}"))
+    follower
+        .look(Moment::now())
+        .unwrap_or_else(|e| panic!("a look: {e}"))
+}
+
+/// The document says when it was last looked at and found still the
+/// map, no oftener than the follower's bound, and without being built
+/// again; the time of each look is the test's, so none waits.
+#[test]
+fn a_look_that_builds_nothing_still_says_the_document_was_looked_at() {
+    let dir = setup("looked");
+    let mut follower = Follower::new(Project::open(&dir).unwrap());
+    let t = Moment::now();
+    assert!(follower.look(t).unwrap());
+    let first = latest(&follower);
+    assert_eq!(first["looked_at"], first["built_at"]);
+    assert_eq!(
+        first["stale_after_seconds"],
+        ris::progress::STALE_AFTER.as_secs()
+    );
+
+    // Soon after, nothing is said: the page is handed the same text.
+    let handed = follower.latest().get();
+    assert!(!follower.look(t + Duration::from_secs(1)).unwrap());
+    assert_eq!(follower.latest().get(), handed);
+
+    // Once the bound has passed, a look says so, and builds nothing.
+    assert!(!follower.look(t + ris::progress::STALE).unwrap());
+    let later = latest(&follower);
+    assert!(later["looked_at"].as_u64() >= first["looked_at"].as_u64());
+    assert_eq!(later["built_at"], first["built_at"]);
+    let handed = follower.latest().get();
+    assert!(
+        !follower
+            .look(t + ris::progress::STALE + Duration::from_secs(1))
+            .unwrap()
+    );
+    assert_eq!(follower.latest().get(), handed);
 }
 
 #[test]
@@ -238,14 +277,16 @@ fn a_failed_build_keeps_the_last_document_and_carries_the_error() {
     // The repository is put out of git's reach: the map cannot be built.
     let (there, away) = (dir.join(".git"), dir.join("git-away"));
     fs::rename(&there, &away).unwrap();
-    let failed = follower.look().expect_err("no map without a repository");
+    let failed = follower
+        .look(Moment::now())
+        .expect_err("no map without a repository");
     let kept = latest(&follower);
     assert_eq!(kept["look_error"], failed.to_string().as_str());
     assert_eq!(kept["tip"], good["tip"], "the last document stands");
     assert_eq!(kept["built_at"], good["built_at"]);
     assert_eq!(kept["nodes"], good["nodes"]);
     // It fails again while the cause stands, and still carries why.
-    assert!(follower.look().is_err());
+    assert!(follower.look(Moment::now()).is_err());
     assert_ne!(latest(&follower)["look_error"], Value::Null);
 
     // The repository back as it was: what the document shows is what is

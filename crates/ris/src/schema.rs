@@ -939,8 +939,17 @@ pub struct MapLive {
     /// When the document was built, in milliseconds since the Unix
     /// epoch. It is built again only when the phase's branch moves, a
     /// risk judgement is recorded, or a phase opens or closes, so its
-    /// age says nothing of whether it is current.
+    /// age says nothing of whether it is current: `looked_at` does.
     pub built_at: u64,
+    /// When what follows the work last looked at it and found this
+    /// document still the map, in milliseconds since the Unix epoch:
+    /// `built_at` when it was built, and later at most every half of
+    /// `stale_after_seconds` while looks succeed.
+    pub looked_at: u64,
+    /// How long ago `looked_at` may be, by the reader's clock, before
+    /// the page says the document is not current: longer than that, and
+    /// what follows the work has stopped looking. In seconds; 60.
+    pub stale_after_seconds: u64,
     /// Why the latest look at the work failed, or the latest build of
     /// the map, while none since has succeeded: the rest of the
     /// document is the last one built. Null while they succeed.

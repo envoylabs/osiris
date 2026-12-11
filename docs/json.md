@@ -623,7 +623,8 @@ disagree.
 ## The open phase's map, kept current
 
 The open phase's map is also kept as a document for a page that
-follows the work to draw. No command prints it. It is in the schema as
+follows the work to draw: the Map view of the page `ris progress`
+opens. No command prints it. It is in the schema as
 `page.map`, and it is the map document above with keys added and none
 removed or changed, so what draws `ris map --json` draws this.
 
@@ -643,7 +644,12 @@ nothing.
   recorded, or null with none.
 - `built_at` is when the document was built. Its age says nothing of
   whether it is current, since nothing rebuilds it while the map would
-  be the same.
+  be the same. `looked_at` says that: when what follows the work last
+  looked and found the document still the map, which it writes at most
+  every 30 seconds. `stale_after_seconds` (60) is how long ago that may
+  be, by the reader's clock, before the page says the view is not
+  current. A document that differs from the last only in `looked_at`
+  has nothing new to draw.
 - `look_error` is why the latest look at the work, or the latest build
   of the map, failed, while none since has succeeded, the rest being
   the last document built; null while they succeed.

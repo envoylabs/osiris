@@ -1,0 +1,111 @@
+//! The page `ris progress` opens: the progress of the work and the map
+//! of the open phase as two views of one page, each drawn from its own
+//! document.
+//!
+//! The drawing is not written twice. The page is put together from the
+//! parts of the two pages that each draw one document (the progress
+//! page's and the map page's: style, markup and script) inside a shell
+//! that holds a bar to move between the views. So the view of the map
+//! here and the page `ris map` writes are drawn by the same script, and
+//! a change to one is a change to both.
+//!
+//! Each of those pages is written so its parts can stand beside the
+//! other's: its style names its own elements by id, and its script
+//! reads its first document from an element that only its own page
+//! need hold.
+
+use serde_json::Value;
+
+use crate::schema;
+
+/// The shell: the bar, the room for each view, and the places the two
+/// pages' parts, the scripts and the first documents are written in.
+const SHELL: &str = include_str!("../../assets/work.html");
+
+/// One page's parts, as the shell takes them.
+struct Parts<'a> {
+    /// Its style sheet: the text of its `style` element.
+    style: &'a str,
+    /// Its markup: what its `body` holds ahead of its first script.
+    body: &'a str,
+    /// The script that draws its document: its last `script` element.
+    script: &'a str,
+}
+
+/// The text of `page` between the first `open` and the `close` after it.
+fn between<'a>(page: &'a str, open: &str, close: &str) -> &'a str {
+    let from = page.find(open).expect("the page has the part") + open.len();
+    let len = page[from..].find(close).expect("the part is closed");
+    &page[from..from + len]
+}
+
+/// The parts of `page`, one of the pages that draw one document.
+fn parts(page: &str) -> Parts<'_> {
+    let body = between(page, "<body", "<script");
+    let script_at = page.rfind("<script>").expect("the page's script") + "<script>".len();
+    Parts {
+        style: between(page, "<style>", "</style>"),
+        // After the end of the `body` tag itself, whatever it carries.
+        body: &body[body.find('>').expect("the body tag is closed") + 1..],
+        script: between(&page[script_at..], "", "</script>"),
+    }
+}
+
+/// `template` with each of `places`, a marker and what goes there,
+/// filled. Only the template is searched, so no text written in (a
+/// document that holds a marker's text, say) is taken for a place.
+fn fill(template: &str, places: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    loop {
+        let next = places
+            .iter()
+            .filter_map(|(marker, text)| rest.find(marker).map(|at| (at, *marker, *text)))
+            .min_by_key(|(at, ..)| *at);
+        let Some((at, marker, text)) = next else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(text);
+        rest = &rest[at + marker.len()..];
+    }
+}
+
+/// The page, self-contained, with `progress` and `map` as the first
+/// document of each view. In the window each view then asks for its
+/// own later documents (`crate::follow`), at `crate::progress::ASKS`
+/// and `crate::map_live::ASKS`.
+pub fn work_page(progress: &schema::Progress, map: &schema::MapLive) -> String {
+    compose(
+        &serde_json::to_value(progress).expect("the document serialises"),
+        &serde_json::to_value(map).expect("the document serialises"),
+    )
+}
+
+/// The page with the two documents written in: each as JSON in a script
+/// element the page reads back, with `<` written as its escape so no
+/// text in a document can end the element.
+pub(super) fn compose(progress: &Value, map: &Value) -> String {
+    let embedded = |doc: &Value| doc.to_string().replace('<', "\\u003c");
+    let (progress_page, map_page) = (parts(super::progress::PAGE), parts(crate::map::PAGE));
+    fill(
+        SHELL,
+        &[
+            ("/*PROGRESS_STYLE*/", progress_page.style),
+            ("/*MAP_STYLE*/", map_page.style),
+            ("<!--PROGRESS_BODY-->", progress_page.body),
+            ("<!--MAP_BODY-->", map_page.body),
+            ("/*PROGRESS_DATA*/", &embedded(progress)),
+            ("/*MAP_DATA*/", &embedded(map)),
+            ("/*D3*/", crate::map::D3),
+            ("/*FOLLOW*/", crate::follow::SCRIPT),
+            ("/*PROGRESS_SCRIPT*/", progress_page.script),
+            ("/*MAP_SCRIPT*/", map_page.script),
+        ],
+    )
+}
+
+#[cfg(test)]
+#[path = "tests/work_page.rs"]
+mod tests;

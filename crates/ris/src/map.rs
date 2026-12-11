@@ -1653,9 +1653,9 @@ fn unified_diff(dir: &Path, base: &str, tip: &str, path: &str) -> Result<String,
 
 /// The page's template: the vendored d3 build goes in at `/*D3*/` and
 /// the document at `/*DATA*/`.
-const PAGE: &str = include_str!("../assets/map.html");
+pub(crate) const PAGE: &str = include_str!("../assets/map.html");
 /// d3's minified build, vendored so the page opens with no network.
-const D3: &str = include_str!("../assets/d3/d3.v7.9.0.min.js");
+pub(crate) const D3: &str = include_str!("../assets/d3/d3.v7.9.0.min.js");
 
 /// One self-contained page drawing `doc`. The document is embedded
 /// whole, as JSON in a script element a renderer reads back; `<` is

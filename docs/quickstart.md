@@ -314,8 +314,23 @@ to, the items you opened, and the row the keyboard is on. The header
 says when what you see was built; if a look at the work fails it says
 why, and if nothing newer arrives for a minute it marks the page stale,
 since the window has stopped following: close it and run `ris
-progress` again. It is yours alone, and stays until you close the
-window. It needs a `ris`
+progress` again.
+
+The same window has a second view, Map: the map of the open phase, as
+`ris map` draws it, kept current. The bar at the top moves between
+Progress and Map (click one, or with the keyboard on the bar press the
+left or right arrow), and the page's address keeps which is shown. The
+map is drawn again when a merge moves the phase's branch or an auditor
+records a risk judgement, and for nothing else; a redraw keeps your
+place where the new map still has it: the file picked and where its
+diff is scrolled to, the rows you expanded, and which of the list, the
+graph and the calls you were on. A line at its top says what is drawn:
+the commit, the item whose merge put the branch there and when, and
+when a judgement was last taken in. If a look at the work fails, or
+nothing has looked for a minute, the line says the view is not current
+and why. With no phase open the view says so.
+
+The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built
 without says so, and `ris summary` and `ris status` show the same in
 the terminal. Nothing listens on a port: the page asks the window for

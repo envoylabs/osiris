@@ -26,24 +26,27 @@
     font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     overflow: hidden;
   }
-  header, section {
+  /* Every rule below the body's is for an element of this page by its
+     id, or inside one, so the page's parts can stand in a page that
+     holds another's (`crate::render::work_page`). */
+  #progress-head, #page section {
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 6px;
     padding: 8px 12px;
   }
-  header { flex: none; margin: 12px 12px 0; }
-  header h1 {
+  #progress-head { flex: none; margin: 12px 12px 0; }
+  #progress-head h1 {
     margin: 0 0 2px;
     font-size: 14px;
     font-weight: 600;
     color: var(--modified);
     text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
   }
-  header p { margin: 0; color: var(--faint); }
+  #progress-head p { margin: 0; color: var(--faint); }
   /* A document older than a following window ever leaves one, or a
      look at the work that failed: what is shown may not be now. */
-  header p#built.stale, header p#built.failed { color: var(--deleted); }
+  #progress-head p#built.stale, #progress-head p#built.failed { color: var(--deleted); }
   /* The page scrolls here, under the header, and keeps its place when
      a new document is drawn. */
   #page {
@@ -61,45 +64,45 @@
     #page { grid-template-columns: minmax(0, 1fr); }
     #items { grid-row: auto; }
   }
-  section h2 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--faint); }
-  section p { margin: 0; color: var(--faint); }
-  .quiet { color: var(--faint); }
-  .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tree .row { cursor: pointer; }
-  .tree .row:hover, .tree .row:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
-  .tree .row.open { background: rgba(0, 229, 255, 0.13); }
-  .branch { color: #2b3566; white-space: pre; }
-  .id { color: var(--text); font-weight: 600; }
+  #page section h2 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--faint); }
+  #page section p { margin: 0; color: var(--faint); }
+  #page .quiet { color: var(--faint); }
+  #page .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #page .tree .row { cursor: pointer; }
+  #page .tree .row:hover, #page .tree .row:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
+  #page .tree .row.open { background: rgba(0, 229, 255, 0.13); }
+  #page .branch { color: #2b3566; white-space: pre; }
+  #page .id { color: var(--text); font-weight: 600; }
   /* What changed since the reader last looked. */
-  .mark { display: inline-block; width: 2ch; color: var(--outside); text-shadow: 0 0 6px rgba(255, 43, 214, 0.8); }
-  .state.ready, .state.done { color: var(--text); }
-  .state.claimed { color: var(--modified); }
-  .state.merged { color: var(--added); }
-  .state.blocked { color: var(--deleted); }
-  .state.waiting, .state.open { color: var(--risk); }
-  .state.for.you { color: var(--outside); }
-  .detail {
+  #page .mark { display: inline-block; width: 2ch; color: var(--outside); text-shadow: 0 0 6px rgba(255, 43, 214, 0.8); }
+  #page .state.ready, #page .state.done { color: var(--text); }
+  #page .state.claimed { color: var(--modified); }
+  #page .state.merged { color: var(--added); }
+  #page .state.blocked { color: var(--deleted); }
+  #page .state.waiting, #page .state.open { color: var(--risk); }
+  #page .state.for.you { color: var(--outside); }
+  #page .detail {
     margin: 2px 0 8px 4ch;
     padding: 4px 10px;
     border-left: 2px solid var(--modified);
     color: var(--faint);
   }
-  .detail div { white-space: normal; }
-  .detail .goal { color: var(--text); }
-  .seat .name { color: var(--text); font-weight: 600; }
-  .seat .running { color: var(--added); }
-  .seat .stopped { color: var(--deleted); }
-  .seat .stuck { color: var(--risk); }
-  .seat .last { color: var(--faint); padding-left: 2ch; }
-  .failed { color: var(--deleted); }
-  .failed.passed { color: var(--faint); }
-  .event .time, .failed .time { color: var(--faint); }
-  .event.new { color: var(--text); }
-  .event:not(.new) { color: var(--faint); }
+  #page .detail div { white-space: normal; }
+  #page .detail .goal { color: var(--text); }
+  #page .seat .name { color: var(--text); font-weight: 600; }
+  #page .seat .running { color: var(--added); }
+  #page .seat .stopped { color: var(--deleted); }
+  #page .seat .stuck { color: var(--risk); }
+  #page .seat .last { color: var(--faint); padding-left: 2ch; }
+  #page .failed { color: var(--deleted); }
+  #page .failed.passed { color: var(--faint); }
+  #page .event .time, #page .failed .time { color: var(--faint); }
+  #page .event.new { color: var(--text); }
+  #page .event:not(.new) { color: var(--faint); }
 </style>
 </head>
 <body>
-<header>
+<header id="progress-head">
   <h1 id="title">progress</h1>
   <p id="state"></p>
   <p id="branch"></p>
@@ -469,7 +472,7 @@
   // way (`follow`, written into the page beside this script). Opened
   // anywhere else, the asking fails and the page stays as first drawn.
   if (typeof follow === "function") {
-    follow("data", window.showProgress, 1000);
+    follow("progress", window.showProgress, 1000);
   }
 }());
 </script>

@@ -1,8 +1,9 @@
-//! `ris progress`: a window on the progress of the work, kept current
-//! until it is closed. The window shows the progress page
-//! (`ris::render::progress_page`), which asks the window for its data
-//! on a timer (`ris::follow`); the window answers with the latest
-//! document, which a follower (`ris::progress`) keeps current.
+//! `ris progress`: a window on the progress of the work and the map of
+//! the open phase, kept current until it is closed. The window shows
+//! one page with a view of each (`ris::render::work_page`); each view
+//! asks the window for its own document on a timer (`ris::follow`), and
+//! the window answers with the latest, which a follower keeps current
+//! (`ris::progress`, `ris::map_live`).
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
@@ -35,6 +36,19 @@ fn open_window(p: &Project) -> Result<Output, CliError> {
         let never = std::sync::atomic::AtomicBool::new(false);
         ris::progress::follow(follower, ris::progress::EVERY, &never);
     });
+    // The map of the open phase, followed the same way on a thread of
+    // its own. A first build that fails is not this command's failure:
+    // the map's view says why, and the progress is shown all the same.
+    let mut map = ris::map_live::Follower::new(Project::open(&p.root)?);
+    let _ = map.look(ris::progress::Moment::now());
+    let latest_map = map.latest();
+    let Some(first_map) = latest_map.document() else {
+        unreachable!("the first look leaves a document, built or not");
+    };
+    std::thread::spawn(move || {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        ris::map_live::follow(map, ris::progress::EVERY, &never);
+    });
     // A reader that has gone is not this command's failure.
     let say = |line: &str| {
         let mut out = std::io::stdout();
@@ -42,11 +56,13 @@ fn open_window(p: &Project) -> Result<Output, CliError> {
     };
     let Err(why) = ris_window::show_live(
         "ris progress",
-        ris::render::progress_page(&first),
-        vec![ris_window::Live::new(
-            &format!("/{}", ris::progress::ASKS),
-            move || latest.get(),
-        )],
+        ris::render::work_page(&first, &first_map),
+        vec![
+            ris_window::Live::new(&format!("/{}", ris::progress::ASKS), move || latest.get()),
+            ris_window::Live::new(&format!("/{}", ris::map_live::ASKS), move || {
+                latest_map.get()
+            }),
+        ],
         || say("the progress window is open; it follows the work until you close it"),
     );
     Err(CliError::Other(why))

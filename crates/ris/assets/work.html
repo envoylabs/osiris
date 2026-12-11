@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ris progress</title>
+<style>/*PROGRESS_STYLE*/</style>
+<style>/*MAP_STYLE*/</style>
+<style>
+  /* One page, two views: the progress of the work and the map of the
+     open phase. Each view is the page of its own (`progress.html`,
+     `map.html`) with its style, markup and script written in here, so
+     what draws one draws the other. This is only what holds them: a bar
+     across the top to move between them, and the room below it. */
+  :root { --top: 40px; }
+  #bar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: var(--top);
+    box-sizing: border-box;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    background: #0b0d1a;
+    border-bottom: 1px solid var(--line);
+  }
+  #bar button {
+    font: inherit;
+    color: var(--faint);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 2px 12px;
+    cursor: pointer;
+  }
+  #bar button[aria-selected="true"] {
+    color: var(--modified);
+    border-color: var(--modified);
+    box-shadow: 0 0 10px rgba(0, 229, 255, 0.35);
+  }
+  #bar button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
+  #bar span { margin-left: 8px; color: var(--faint); }
+  /* The progress view is laid out as its own page's body is. */
+  #progress-view {
+    position: fixed;
+    top: var(--top); left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* The map places its own parts against the window, below `--top`. */
+  #map-view { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
+  #progress-view[hidden], #map-view[hidden], #map-drawn[hidden], #map-none[hidden] { display: none; }
+  #map-none {
+    position: fixed;
+    top: calc(var(--top) + 12px); left: 12px; right: 12px;
+    margin: 0;
+    padding: 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--text);
+  }
+  #map-none.stale, #map-none.failed { color: var(--deleted); }
+</style>
+</head>
+<body class="listing">
+<nav id="bar" role="tablist" aria-label="Views of the work">
+  <button id="tab-progress" type="button" role="tab" aria-selected="true" aria-controls="progress-view">Progress</button>
+  <button id="tab-map" type="button" role="tab" aria-selected="false" aria-controls="map-view" tabindex="-1">Map</button>
+  <span>&#x2190; &#x2192; move between them</span>
+</nav>
+<div id="progress-view" role="tabpanel" aria-labelledby="tab-progress">
+<!--PROGRESS_BODY-->
+</div>
+<div id="map-view" role="tabpanel" aria-labelledby="tab-map" hidden>
+<p id="map-none" hidden></p>
+<div id="map-drawn">
+<!--MAP_BODY-->
+</div>
+</div>
+<script id="progress-data" type="application/json">/*PROGRESS_DATA*/</script>
+<script id="work-map-data" type="application/json">/*MAP_DATA*/</script>
+<script>/*D3*/</script>
+<script>/*FOLLOW*/</script>
+<script>/*PROGRESS_SCRIPT*/</script>
+<script>/*MAP_SCRIPT*/</script>
+<script>
+(function () {
+  "use strict";
+  // The two views, and which is shown. The progress view draws and
+  // follows its own document, as its own page does. The map's document
+  // is held here: the map is drawn only while its view is shown, since
+  // it is fitted to the room it has, and a view that is not shown has
+  // none.
+  var VIEWS = ["progress", "map"];
+  var byId = function (id) { return document.getElementById(id); };
+  var where = window.location || { hash: "" };
+  var shown = null;
+  var mapDoc = JSON.parse(byId("work-map-data").textContent);
+  // When the map document that is drawn was built, and the line last
+  // written above it.
+  var drawn = null;
+  var said = null;
+
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  // A time in the log, as the reader's clock shows it; the log says 0
+  // for a time it does not know.
+  var clock = function (ms) {
+    if (!ms) { return "--:--"; }
+    var d = new Date(ms);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  };
+
+  // The line at the top of the map: what is drawn (the commit, the item
+  // whose merge put the phase's branch there and when, and when a
+  // judgement was last taken in), or that no phase is open. A document
+  // that carries an error, or that nothing has looked at for longer
+  // than its bound, is not current, and the line says so and why.
+  // Whether the line changed.
+  var line = function () {
+    var d = mapDoc;
+    var stale = Date.now() - d.looked_at > d.stale_after_seconds * 1000;
+    var why = [];
+    if (d.look_error) { why.push("the latest look at the work failed: " + d.look_error); }
+    if (stale) {
+      why.push("this window has stopped following the work: close it and run ris progress again");
+    }
+    var what = "no phase is open, so there is no map to draw";
+    if (d.open) {
+      what = "commit " + d.tip.slice(0, 7) + (d.tip_item
+        ? ", " + d.tip_item + " merged at " + clock(d.tip_merged_at)
+        : ", which no merged item put there");
+      if (d.judged_at) { what += "; a judgement last taken in at " + clock(d.judged_at); }
+    }
+    var text = d.open ? "current view: " + what : what;
+    if (why.length > 0) {
+      text = "not current: " + why.join("; ") +
+        (d.open ? "; last drawn: " + what : "; no map is drawn");
+    }
+    [byId("map-current"), byId("map-none")].forEach(function (p) {
+      p.textContent = text;
+      p.classList.toggle("stale", stale);
+      p.classList.toggle("failed", Boolean(d.look_error));
+    });
+    var changed = text !== said;
+    said = text;
+    return changed;
+  };
+
+  // The map view as the latest document has it, when it is the view
+  // shown: the line, and the map drawn again when the document is one
+  // built since the last drawn. A document that only says it was looked
+  // at again draws nothing. `came` says the view has just been shown,
+  // so the map is fitted to the room it now has; it is fitted again
+  // when the line above it changes, since that moves what is below.
+  var map = function (came) {
+    if (shown !== "map") { return; }
+    byId("map-none").hidden = mapDoc.open;
+    byId("map-drawn").hidden = !mapDoc.open;
+    var moved = line();
+    if (!mapDoc.open) { return; }
+    if (drawn !== mapDoc.built_at) {
+      drawn = mapDoc.built_at;
+      window.showMap(mapDoc);
+    } else if (came || moved) {
+      window.fitMap();
+    }
+  };
+
+  var named = function (hash) { return hash === "#map" ? "map" : "progress"; };
+  // Show the view `name`, and keep it in the page's address, so the
+  // page can be opened on either. `focus` moves the keyboard's focus to
+  // the view's control, for a reader moving between them by the keys.
+  var show = function (name, focus) {
+    shown = name;
+    VIEWS.forEach(function (v) {
+      var on = v === name;
+      var tab = byId("tab-" + v);
+      byId(v + "-view").hidden = !on;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      if (on && focus) { tab.focus(); }
+    });
+    if (named(where.hash) !== name || where.hash === "") { where.hash = "#" + name; }
+    map(true);
+  };
+  VIEWS.forEach(function (v, i) {
+    var tab = byId("tab-" + v);
+    tab.addEventListener("click", function () { show(v, false); });
+    // The arrow keys move between the views, as between tabs.
+    tab.addEventListener("keydown", function (event) {
+      var step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (step === 0) { return; }
+      event.preventDefault();
+      show(VIEWS[(i + step + VIEWS.length) % VIEWS.length], true);
+    });
+  });
+  window.addEventListener("hashchange", function () {
+    if (named(where.hash) !== shown) { show(named(where.hash), false); }
+  });
+
+  show(named(where.hash), false);
+
+  // The document's age grows with nothing handed over: look each second.
+  setInterval(function () { map(false); }, 1000);
+
+  // In the window, each later map document is asked for at its own
+  // path. Opened anywhere else, the asking fails and the map stays as
+  // first drawn.
+  if (typeof follow === "function") {
+    follow("map", function (doc) { mapDoc = doc; map(false); }, 1000);
+  }
+}());
+</script>
+</body>
+</html>

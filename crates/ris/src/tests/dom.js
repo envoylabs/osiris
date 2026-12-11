@@ -122,6 +122,8 @@ var document = {
 var window = {
   innerWidth: 1200,
   innerHeight: 800,
+  // The page's address, of which only the part after `#` is kept.
+  location: { hash: "" },
   addEventListener: function (type, fn) {
     (__window.listeners[type] = __window.listeners[type] || []).push(fn);
   }

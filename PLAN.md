@@ -668,6 +668,10 @@ Functional core, imperative shell; hexagonal between components.
   the same scheme, the document as it is at each request, and the page
   fetches it on a timer, so still no port is opened. `ris progress`
   keeps that document current on a thread that only reads the store.
+  Its page has a second view, the map of the open phase, drawn by the
+  map page's own script from a document of its own, served at its own
+  path and built again only when a merge moves the phase's branch or a
+  risk judgement is recorded.
 - **Language:** Rust for the core, daemon and CLI.
 
 ## Runtime and environments

@@ -24,7 +24,7 @@ use std::time::Duration;
 use ris_core::event::Structure;
 use ris_core::ids::{Hash, PhaseId};
 
-use crate::progress::{Followed, Latest};
+use crate::progress::{Followed, Latest, Moment, STALE, STALE_AFTER};
 use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
@@ -84,33 +84,44 @@ fn tip_of(p: &Project, branch: &str) -> Option<String> {
     commit(&format!("refs/heads/{branch}")).or_else(|| commit("HEAD"))
 }
 
+/// What a page asks the window for to follow the map, relative to the
+/// page's address: the window serves the document at this path with a
+/// leading slash.
+pub const ASKS: &str = "map";
+
+/// The document that holds no map, built at `built_at`: the form for no
+/// phase open, and what a first build that failed is carried in.
+fn no_map(built_at: u64) -> schema::MapLive {
+    schema::MapLive {
+        open: false,
+        map: None,
+        tip_item: None,
+        tip_merged_at: None,
+        judged_at: None,
+        built_at,
+        looked_at: built_at,
+        stale_after_seconds: STALE_AFTER.as_secs(),
+        look_error: None,
+    }
+}
+
 /// The document for the work as `l` has it, built at `built_at`: the
 /// open phase's map with what it was computed from, or with no phase
 /// open the form that says so.
 pub fn document(p: &Project, l: &Loaded, built_at: u64) -> Result<schema::MapLive, CliError> {
+    let mut doc = no_map(built_at);
     let Some(open) = l.state.open_phase() else {
-        return Ok(schema::MapLive {
-            open: false,
-            map: None,
-            tip_item: None,
-            tip_merged_at: None,
-            judged_at: None,
-            built_at,
-            look_error: None,
-        });
+        return Ok(doc);
     };
     let range = crate::map::range(p, l, Some(open.id))?;
     let map = crate::map::build(p, l, &range)?;
     let merge = merged_at(l, &map.tip);
-    Ok(schema::MapLive {
-        open: true,
-        tip_item: merge.map(|(item, _)| item),
-        tip_merged_at: merge.map(|(_, at)| at),
-        judged_at: judged_at(l, open.id),
-        map: Some(map),
-        built_at,
-        look_error: None,
-    })
+    doc.open = true;
+    doc.tip_item = merge.map(|(item, _)| item);
+    doc.tip_merged_at = merge.map(|(_, at)| at);
+    doc.judged_at = judged_at(l, open.id);
+    doc.map = Some(map);
+    Ok(doc)
 }
 
 /// The item whose merge the log records at `commit`, and when it was
@@ -146,6 +157,8 @@ pub struct Follower {
     read: Option<((u64, Hash), Phase)>,
     /// What the document last built shows.
     built: Option<Shown>,
+    /// When the document last said it had been looked at.
+    said: Option<Moment>,
 }
 
 impl Follower {
@@ -156,6 +169,7 @@ impl Follower {
             latest: Latest::default(),
             read: None,
             built: None,
+            said: None,
         }
     }
 
@@ -164,16 +178,37 @@ impl Follower {
         self.latest.clone()
     }
 
-    /// One look at the work: the document is built again when what it
-    /// shows has changed, and the first look always builds it. Whether
-    /// it was built. A look that fails, or a build, leaves the document
-    /// as it was, naming why, until a look succeeds.
-    pub fn look(&mut self) -> Result<bool, CliError> {
-        let looked = self.look_at();
+    /// One look at the work, at `now`: the document is built again when
+    /// what it shows has changed, and the first look always builds it.
+    /// Whether it was built. A look that fails, or a build, leaves the
+    /// document as it was, naming why, until a look succeeds.
+    ///
+    /// A look that finds the document still the map says so in it
+    /// (`looked_at`), though no oftener than every [`STALE`]: the page
+    /// is handed a changed document each time, and has nothing to draw
+    /// again for it. A document whose `looked_at` is older than
+    /// [`STALE_AFTER`] then says the looks have stopped, or are failing.
+    ///
+    /// The time since it last said so is the longer of the two clocks'
+    /// ([`Moment::since`]), as the page reads the document's age by the
+    /// wall clock.
+    pub fn look(&mut self, now: Moment) -> Result<bool, CliError> {
+        let looked = self.look_at(now);
         match &looked {
-            Ok(true) => {}
-            Ok(false) => self.latest.succeeded(),
-            Err(e) => self.latest.failed(e.to_string()),
+            Ok(true) => self.said = Some(now),
+            Ok(false) => {
+                self.latest.succeeded();
+                if self.said.is_none_or(|at| now.since(at) >= STALE) {
+                    self.latest.amend(|doc| doc.looked_at = now.wall);
+                    self.said = Some(now);
+                }
+            }
+            Err(e) => {
+                // A first build that fails still leaves a document, with
+                // no map, to say why.
+                self.latest.begin(|| no_map(now.wall));
+                self.latest.failed(e.to_string());
+            }
         }
         looked
     }
@@ -181,12 +216,12 @@ impl Follower {
     /// What is seen is read before the build, so a change that lands
     /// while the map is being built is seen at the next look. A build
     /// that fails is not counted as built: the next look tries again.
-    fn look_at(&mut self) -> Result<bool, CliError> {
+    fn look_at(&mut self, now: Moment) -> Result<bool, CliError> {
         let seen = self.seen()?;
         if self.built.as_ref() == Some(&seen) {
             return Ok(false);
         }
-        let doc = document(&self.p, &self.p.load()?, crate::project::now_millis())?;
+        let doc = document(&self.p, &self.p.load()?, now.wall)?;
         self.latest.set(doc);
         self.built = Some(seen);
         Ok(true)
@@ -218,7 +253,7 @@ impl Follower {
 /// until a look succeeds.
 pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
-        let _ = follower.look();
+        let _ = follower.look(Moment::now());
         std::thread::sleep(every);
     }
 }

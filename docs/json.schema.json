@@ -2268,7 +2268,7 @@
           ]
         },
         "built_at": {
-          "description": "When the document was built, in milliseconds since the Unix\nepoch. It is built again only when the phase's branch moves, a\nrisk judgement is recorded, or a phase opens or closes, so its\nage says nothing of whether it is current.",
+          "description": "When the document was built, in milliseconds since the Unix\nepoch. It is built again only when the phase's branch moves, a\nrisk judgement is recorded, or a phase opens or closes, so its\nage says nothing of whether it is current: `looked_at` does.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -2313,6 +2313,12 @@
             "null"
           ]
         },
+        "looked_at": {
+          "description": "When what follows the work last looked at it and found this\ndocument still the map, in milliseconds since the Unix epoch:\n`built_at` when it was built, and later at most every half of\n`stale_after_seconds` while looks succeed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "nodes": {
           "items": {
             "$ref": "#/$defs/Node"
@@ -2339,6 +2345,12 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "stale_after_seconds": {
+          "description": "How long ago `looked_at` may be, by the reader's clock, before\nthe page says the document is not current: longer than that, and\nwhat follows the work has stopped looking. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "tip": {
           "type": "string"
@@ -2376,6 +2388,8 @@
         "tip_merged_at",
         "judged_at",
         "built_at",
+        "looked_at",
+        "stale_after_seconds",
         "look_error"
       ],
       "type": "object"
