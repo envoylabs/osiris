@@ -306,6 +306,80 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     assert!(!write.iter().any(|x| x.contains(".git")), "{write:?}");
 }
 
+/// A run of the tool kept as a fixture: one that picks up by the rules,
+/// edits, fails a check and stops on a usage limit.
+const LIMIT_RUN: &str = include_str!("fixtures/codex/limit.jsonl");
+
+/// A stand-in for the tool that prints `run` as its output, a line at a
+/// time with only what the shell has built in. The run is kept in a
+/// file beside the stand-in's directory, which the test makes.
+fn install_playing(bin: &Path, run: &str) {
+    let transcript = bin.with_file_name("run.jsonl");
+    fs::write(&transcript, run).unwrap();
+    let fake = bin.join("codex");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nwhile IFS= read -r l; do printf '%s\\n' \"$l\"; done < '{}'\n",
+            transcript.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_run_on_the_second_tool_is_read_as_a_run_on_the_first_is() {
+    let w = world("codex-read");
+    install_playing(&w.bin, LIMIT_RUN);
+    w.ok(&["worktree", "rook"]);
+    w.ok(&["seat", "start", "rook", "--quiet"]);
+
+    // `ris logs` shows what was said, each command and change, and how
+    // the turn ended, with the tool's bookkeeping left out.
+    let shown = w.ok(&["logs", "rook"]);
+    for said in [
+        "→ Bash ris inbox",
+        "→ Bash ris claim I-1",
+        "Claimed I-1; adding the function it asks for.",
+        "→ Edit src/lib.rs (update)",
+        "→ Bash cargo test (failed, exit 101)",
+        "== turn failed: You’ve hit your usage limit. Try again at 3:20 PM. ==",
+    ] {
+        assert!(shown.contains(said), "{said} in {shown}");
+    }
+    assert!(!shown.contains("thread.started"), "{shown}");
+
+    // `ris status` says why it stopped, in the tool's words for when.
+    let status = w.ok(&["status"]);
+    assert!(
+        status.contains("stopped: usage limit, resets 3:20 PM"),
+        "{status}"
+    );
+    let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
+    let rook = json["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "rook")
+        .unwrap();
+    assert_eq!(rook["stopped"]["reason"], "usage_limit", "{rook}");
+
+    // The cold-start drill finds the commands the run made, in its log as
+    // the runner keeps it, read by the adapter that wrote it.
+    let runs: Vec<PathBuf> = fs::read_dir(w.repo.join(".osiris/runs"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let log = fs::read_to_string(&runs[0]).unwrap();
+    let reads = ris::adapter::named(Some("codex")).unwrap();
+    let uses = reads.tool_uses(&log);
+    assert_eq!(uses[0].command(), Some("ris inbox"));
+    assert_eq!(ris::drill::cold_start(&uses), Vec::<String>::new());
+}
+
 #[test]
 fn up_says_what_holds_a_seat_it_starts_on_the_second_tool() {
     let w = world("codex-up");

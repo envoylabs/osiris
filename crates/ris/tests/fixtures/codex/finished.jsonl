@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"thread_2"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"bash -lc 'ris ready'","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"bash -lc 'ris ready'","aggregated_output":"nothing is ready\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"error","message":"command output was cut short"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Nothing is ready for me; stopping."}}
+{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"output_tokens":122,"reasoning_output_tokens":0}}

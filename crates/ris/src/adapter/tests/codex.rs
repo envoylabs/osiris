@@ -255,12 +255,19 @@ fn the_override_file_is_a_rules_file() {
     }
 }
 
-/// Until the tool's events are read, a run's lines are shown as they
-/// are and its ending is not judged.
+/// The adapter reads a run with the reader of the tool's events
+/// (`events`, whose own tests read whole runs).
 #[test]
-fn a_run_is_shown_as_the_tool_printed_it() {
+fn a_run_is_read_as_the_tools_events() {
     let line = r#"{"type":"anything"}"#;
     assert_eq!(Codex.render_line(line).as_deref(), Some(line));
     assert_eq!(Codex.run_end(line), RunEnd::NoResult);
     assert!(Codex.tool_uses(line).is_empty());
+    let ran = r#"{"type":"item.started","item":{"id":"1","type":"command_execution","command":"bash -lc 'ris inbox'"}}"#;
+    assert_eq!(Codex.render_line(ran).as_deref(), Some("→ Bash ris inbox"));
+    assert_eq!(Codex.tool_uses(ran)[0].command(), Some("ris inbox"));
+    assert_eq!(
+        Codex.run_end(r#"{"type":"turn.completed"}"#),
+        RunEnd::Finished
+    );
 }

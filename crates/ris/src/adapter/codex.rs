@@ -1,6 +1,6 @@
 //! The adapter for the OpenAI agent CLI (program `codex`): its command
 //! line for an unattended run and osiris's limits as one of its
-//! permissions profiles.
+//! permissions profiles. How a run's output is read is in `events`.
 //!
 //! # What holds a seat on this tool (D-146)
 //!
@@ -78,10 +78,7 @@
 //!   besides the login (the documentation says the global `AGENTS.md`
 //!   there is read first);
 //! - whether a `.git` pointer file, which a seat's worktree has, marks a
-//!   project root;
-//! - the exit codes, and how a usage limit is worded;
-//! - the shape of the `--json` events, which is documented but was not
-//!   among what this was built from.
+//!   project root.
 
 use std::path::{Path, PathBuf};
 
@@ -91,6 +88,8 @@ use super::{Adapter, Inputs};
 use crate::config::RunnerConfig;
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
+
+pub mod events;
 
 /// The OpenAI agent CLI.
 pub struct Codex;
@@ -135,22 +134,16 @@ impl Adapter for Codex {
         RULES_FILES
     }
 
-    /// Unknown: the shape of the tool's `--json` events. Each line is
-    /// shown as the tool printed it until they are read.
     fn render_line(&self, line: &str) -> Option<String> {
-        Some(line.to_owned())
+        events::render_line(line)
     }
 
-    /// Unknown: the tool's result event, its exit codes and how it words
-    /// a usage limit. No run's ending is read, so `ris status` says of
-    /// such a seat only that its run ended.
-    fn run_end(&self, _text: &str) -> RunEnd {
-        RunEnd::NoResult
+    fn run_end(&self, text: &str) -> RunEnd {
+        events::run_end(text)
     }
 
-    /// Unknown, as for `render_line`: no tool use is read from a run.
-    fn tool_uses(&self, _log: &str) -> Vec<ToolUse> {
-        Vec::new()
+    fn tool_uses(&self, log: &str) -> Vec<ToolUse> {
+        events::tool_uses(log)
     }
 
     fn held_by(&self) -> &'static [&'static str] {
