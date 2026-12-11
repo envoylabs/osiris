@@ -163,7 +163,7 @@
     if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
     if (stale) {
       text = "stale: " + text + "; this window has stopped following the work: " +
-        "close it and run ris progress again";
+        "close it and run ris ui again";
     }
     p.textContent = text;
     p.classList.toggle("stale", stale);

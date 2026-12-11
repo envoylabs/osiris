@@ -1,4 +1,4 @@
-//! The page `ris progress` opens: the progress of the work and the map
+//! The page `ris ui` opens: the progress of the work and the map
 //! of the open phase as two views of one page, each drawn from its own
 //! document.
 //!
@@ -17,6 +17,7 @@
 use serde_json::Value;
 
 use crate::schema;
+use crate::ui::View;
 
 /// The shell: the bar, the room for each view, and the places the two
 /// pages' parts, the scripts and the first documents are written in.
@@ -73,20 +74,22 @@ fn fill(template: &str, places: &[(&str, &str)]) -> String {
 }
 
 /// The page, self-contained, with `progress` and `map` as the first
-/// document of each view. In the window each view then asks for its
-/// own later documents (`crate::follow`), at `crate::progress::ASKS`
-/// and `crate::map_live::ASKS`.
-pub fn work_page(progress: &schema::Progress, map: &schema::MapLive) -> String {
+/// document of each view, opening on `view` where its address names
+/// none. In the window each view then asks for its own later documents
+/// (`crate::follow`), at `crate::progress::ASKS` and
+/// `crate::map_live::ASKS`.
+pub fn work_page(progress: &schema::Progress, map: &schema::MapLive, view: View) -> String {
     compose(
         &serde_json::to_value(progress).expect("the document serialises"),
         &serde_json::to_value(map).expect("the document serialises"),
+        view,
     )
 }
 
 /// The page with the two documents written in: each as JSON in a script
 /// element the page reads back, with `<` written as its escape so no
 /// text in a document can end the element.
-pub(super) fn compose(progress: &Value, map: &Value) -> String {
+pub(super) fn compose(progress: &Value, map: &Value, view: View) -> String {
     let embedded = |doc: &Value| doc.to_string().replace('<', "\\u003c");
     let (progress_page, map_page) = (parts(super::progress::PAGE), parts(crate::map::PAGE));
     fill(
@@ -94,6 +97,7 @@ pub(super) fn compose(progress: &Value, map: &Value) -> String {
         &[
             ("/*PROGRESS_STYLE*/", progress_page.style),
             ("/*MAP_STYLE*/", map_page.style),
+            ("/*VIEW*/", view.as_str()),
             ("<!--PROGRESS_BODY-->", progress_page.body),
             ("<!--MAP_BODY-->", map_page.body),
             ("/*PROGRESS_DATA*/", &embedded(progress)),

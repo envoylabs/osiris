@@ -424,10 +424,7 @@ fn a_document_older_than_its_bound_is_marked_stale_and_one_within_it_is_not() {
     assert_eq!(s["stale"], true);
     let said = s["built"].as_str().unwrap();
     assert!(said.starts_with("stale: built "), "{said}");
-    assert!(
-        said.contains("close it and run ris progress again"),
-        "{said}"
-    );
+    assert!(said.contains("close it and run ris ui again"), "{said}");
 
     // A newer document is not stale, and one drawn already old is.
     let mut newer = first();
@@ -581,7 +578,7 @@ fn the_page_hands_its_one_function_to_the_following_script() {
         "true"
     );
     assert_eq!(page.eval("String(__followed.every)").unwrap(), "1000");
-    // It asks where `ris progress` has the window serve the document.
+    // It asks where `ris ui` has the window serve the document.
     assert_eq!(
         page.eval("String(__followed.asks)").unwrap(),
         crate::progress::ASKS

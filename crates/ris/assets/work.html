@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ris progress</title>
+<title>ris</title>
 <style>/*PROGRESS_STYLE*/</style>
 <style>/*MAP_STYLE*/</style>
 <style>
@@ -65,7 +65,7 @@
   #map-none.stale, #map-none.failed { color: var(--deleted); }
 </style>
 </head>
-<body class="listing">
+<body class="listing" data-view="/*VIEW*/">
 <nav id="bar" role="tablist" aria-label="Views of the work">
   <button id="tab-progress" type="button" role="tab" aria-selected="true" aria-controls="progress-view">Progress</button>
   <button id="tab-map" type="button" role="tab" aria-selected="false" aria-controls="map-view" tabindex="-1">Map</button>
@@ -125,7 +125,7 @@
     var why = [];
     if (d.look_error) { why.push("the latest look at the work failed: " + d.look_error); }
     if (stale) {
-      why.push("this window has stopped following the work: close it and run ris progress again");
+      why.push("this window has stopped following the work: close it and run ris ui again");
     }
     var what = "no phase is open, so there is no map to draw";
     if (d.open) {
@@ -201,7 +201,9 @@
     if (named(where.hash) !== shown) { show(named(where.hash), false); }
   });
 
-  show(named(where.hash), false);
+  // The page opens on the view its address names, and with none named
+  // on the one it was written to open on.
+  show(named(where.hash === "" ? "#" + document.body.getAttribute("data-view") : where.hash), false);
 
   // The document's age grows with nothing handed over: look each second.
   setInterval(function () { map(false); }, 1000);
@@ -211,8 +213,7 @@
   // first drawn.
   if (typeof follow === "function") {
     follow("map", function (doc) { mapDoc = doc; map(false); }, 1000);
-  }
-}());
+  }}());
 </script>
 </body>
 </html>

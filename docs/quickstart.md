@@ -44,7 +44,7 @@ seat's. Never set `RIS_SEAT` in your profile.
 
 ```sh
 cargo install --path crates/ris        # from the osiris repository
-                                       # --features window: `ris map` and `ris progress` in a native window
+                                       # --features window: `ris ui` and `ris map` in a native window
 cd your-repo
 ris init --local
 ```
@@ -302,8 +302,13 @@ claim, paused by the person, a setup fault, the agent tool's usage
 limit (with the time it resets, when the tool says), or ended for any
 other ending, read from how its last run ended.
 
-`ris progress` shows the same while the seats work, in a window that
-keeps itself current: the phase and its state in one line, its items as
+`ris ui` shows the same while the seats work, in a window that keeps
+itself current. It starts the window and gives you the prompt back;
+the window stays until you close it, across `ris up` and `ris down`
+and from one phase to the next. A project has one: `ris ui` while it
+is open says so and opens no second, and one that was killed leaves
+nothing to clear. It opens on its Progress view (`--view map` opens it
+on the other): the phase and its state in one line, its items as
 the summary draws them (click one, or press Enter on it, for what it
 waits on, its failed checks and its events), each seat running or
 stopped and why, the decisions waiting for you, failed checks, and the
@@ -313,11 +318,14 @@ when you come back. Each redraw keeps your place: where you scrolled
 to, the items you opened, and the row the keyboard is on. The header
 says when what you see was built; if a look at the work fails it says
 why, and if nothing newer arrives for a minute it marks the page stale,
-since the window has stopped following: close it and run `ris
-progress` again.
+since the window has stopped following: close it and run `ris ui`
+again.
 
 The same window has a second view, Map: the map of the open phase, as
-`ris map` draws it, kept current. The bar at the top moves between
+`ris map` draws it, kept current. `ris map` at a terminal, for the
+open phase, opens this window on that view, or says it is open; the
+map of a git range or an earlier phase is fixed, and still opens as a
+page of its own. The bar at the top moves between
 Progress and Map (click one, or with the keyboard on the bar press the
 left or right arrow), and the page's address keeps which is shown. The
 map is drawn again when a merge moves the phase's branch or an auditor
@@ -496,8 +504,12 @@ it in your browser and prints where it is; if the browser does not
 open, it says so and you open the file yourself. A `ris` built with
 its `window` feature (`cargo build --release -p ris --features window`;
 put the same command in `build` under `[install]` and the installed
-`ris` has it) opens the page in a native window of its own instead:
-`ris map` returns once the page is shown, and the window stays until
+`ris` has it) uses a native window instead, and `ris map` returns once
+it is shown. For the open phase's map that is the window on the work
+(`ris ui`, section 4), opened on its Map view, where the map is kept
+current as the phase goes; if that window is already open, `ris map`
+says so. The map of a git range or of an earlier phase does not
+change, and opens as a page in a window of its own, which stays until
 you close it. That build needs the system's web view: on macOS it is
 part of the system, and on Linux it is the package
 `libwebkit2gtk-4.1-dev`. The page needs no

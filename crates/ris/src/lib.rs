@@ -31,6 +31,7 @@ pub mod shell;
 pub mod status;
 pub mod style;
 pub mod syntax;
+pub mod ui;
 
 #[cfg(test)]
 #[path = "tests/page_stand_in.rs"]

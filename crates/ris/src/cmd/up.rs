@@ -214,7 +214,7 @@ fn said(
     };
     if running > 0 {
         text.push_str(if window {
-            "\n  next: `ris progress` follows the work in a window until you close it"
+            "\n  next: `ris ui` opens a window that follows the work until you close it"
         } else {
             "\n  next: `ris summary` shows where the work stands"
         });

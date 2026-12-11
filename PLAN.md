@@ -631,7 +631,11 @@ Functional core, imperative shell; hexagonal between components.
   which the command line builds without) and is held by `ris` run again
   as a process of its own, which serves the page to it under a scheme
   of its own, with no port and no server, and stays until the window is
-  closed, so `ris map` returns as soon as the page is shown. A seat's
+  closed, so `ris map` returns as soon as the page is shown. That page
+  is for a map that is fixed: a git range's, or an earlier phase's. The
+  open phase's map changes, so where `ris` has a window `ris map` shows
+  it in the window on the work (`ris ui`, below), on its Map view,
+  which keeps it current. A seat's
   never opens anything,
   and `ris map --list` prints the files ranked with their reasons. The
   page has three views of the one document: the ranked list, which it
@@ -662,16 +666,23 @@ Functional core, imperative shell; hexagonal between components.
   the same kind: one function builds, from the log and the seats'
   runs, the open phase and its state, its items, each seat, the
   decisions waiting, failed checks and the latest events, with the
-  types `ris summary --json` uses; `ris progress`, the person's, opens
-  its page in the window and keeps it current. A page that changes
-  asks for what is new: the window serves, beside the page and under
-  the same scheme, the document as it is at each request, and the page
-  fetches it on a timer, so still no port is opened. `ris progress`
-  keeps that document current on a thread that only reads the store.
-  Its page has a second view, the map of the open phase, drawn by the
-  map page's own script from a document of its own, served at its own
-  path and built again only when a merge moves the phase's branch or a
-  risk judgement is recorded.
+  types `ris summary --json` uses; `ris ui`, the person's, opens its
+  page in a window and keeps it current. A page that changes asks for
+  what is new: the window serves, beside the page and under the same
+  scheme, the document as it is at each request, and the page fetches
+  it on a timer, so still no port is opened. The window's process keeps
+  that document current on a thread that only reads the store. The
+  page has a second view, the map of the open phase, drawn by the map
+  page's own script from a document of its own, served at its own path
+  and built again only when a merge moves the phase's branch or a risk
+  judgement is recorded. `ris ui` starts the window as a process of its
+  own and gives the prompt back; the window stays until it is closed,
+  across `ris up` and `ris down` and from one phase to the next, since
+  what it shows is followed from the store. A project has one: the
+  window's process holds a lock on a file in `.osiris` for as long as
+  it lives, which the operating system releases however it ends, so a
+  second `ris ui` says one is open and a window that died leaves
+  nothing to clear.
 - **Language:** Rust for the core, daemon and CLI.
 
 ## Runtime and environments

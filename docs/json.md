@@ -346,7 +346,9 @@ type="application/json">`, and draws nothing that is not in it, so any
 other renderer draws the same map from either source. `ris map` with
 no flags, run by the person at a terminal, writes that page to
 `.osiris/map.html` and opens it, in a window of its own or in the
-browser; with `--json` or
+browser; for the open phase's map, where `ris` is built with a window,
+it writes no page and shows the map in the window on the work (`ris
+ui`), on its Map view, where it is kept current; with `--json` or
 `--list`, run by a seat, or with output that is not a terminal,
 nothing is written or opened. `ris map --list --json` gives the same
 document as `ris map --json`. It follows the
@@ -580,9 +582,9 @@ or reshaped.
 ## The progress document
 
 The progress of the work is one JSON object that the progress page
-draws (`ris progress` opens the page in a window and hands it a new
+draws (`ris ui` opens the page in a window, which hands it a new
 document whenever the log or a seat's run has moved). No command prints
-it: `ris progress` has no `--json`. It is in the schema as `Progress`,
+it: `ris ui` has no `--json` data. It is in the schema as `Progress`,
 so another renderer can draw the same picture, and where `ris summary
 --json` carries a part the same types are used, so the two cannot
 disagree.
@@ -623,7 +625,7 @@ disagree.
 ## The open phase's map, kept current
 
 The open phase's map is also kept as a document for a page that
-follows the work to draw: the Map view of the page `ris progress`
+follows the work to draw: the Map view of the page `ris ui`
 opens. No command prints it. It is in the schema as
 `page.map`, and it is the map document above with keys added and none
 removed or changed, so what draws `ris map --json` draws this.

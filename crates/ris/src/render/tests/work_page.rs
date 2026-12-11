@@ -165,7 +165,12 @@ fn scripts(html: &str) -> Vec<&str> {
 /// the address `address` (what follows `#`, with it, or nothing), at
 /// the time `AT`, after its scripts have run.
 fn open(progress: &Value, map: &Value, address: &str) -> Page {
-    let html = compose(progress, map);
+    open_on(progress, map, address, View::Progress)
+}
+
+/// As `open`, for a page written to open on `view`.
+fn open_on(progress: &Value, map: &Value, address: &str, view: View) -> Page {
+    let html = compose(progress, map, view);
     let mut page = Page::run(&html, "work-map-data", MAP_HELPERS, "")
         .unwrap_or_else(|e| panic!("the stand-in: {e}"));
     page.act("var __mapState = __state;");
@@ -250,7 +255,11 @@ fn only_the_template_s_own_places_are_filled() {
         "a /*TWO*/ b /*ONE*/ c"
     );
     // A document that holds a place's marker is still one document.
-    let html = compose(&progress("/*MAP_DATA*/ <!--MAP_BODY-->"), &first_map());
+    let html = compose(
+        &progress("/*MAP_DATA*/ <!--MAP_BODY-->"),
+        &first_map(),
+        View::Progress,
+    );
     assert_eq!(html.matches("id=\"work-map-data\"").count(), 1);
     assert_eq!(html.matches("id=\"map-head\"").count(), 1);
     for marker in [
@@ -268,7 +277,7 @@ fn only_the_template_s_own_places_are_filled() {
 /// would have the map drawn before its view is shown.
 #[test]
 fn the_page_is_made_of_the_two_pages_parts() {
-    let html = compose(&progress("show the work"), &first_map());
+    let html = compose(&progress("show the work"), &first_map(), View::Progress);
     for id in [
         "progress-head",
         "page",
@@ -330,7 +339,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     // The map is not drawn while its view has no room.
     assert_eq!(draws(&mut page), 0);
 
-    // Each view asks where `ris progress` has the window serve it.
+    // Each view asks where `ris ui` has the window serve it.
     let asked = read(&mut page, "JSON.stringify(Object.keys(__follows).sort())");
     assert_eq!(asked, json!([crate::map_live::ASKS, crate::progress::ASKS]));
 
@@ -376,6 +385,18 @@ fn the_page_opens_on_the_view_its_address_names() {
     assert_eq!(w["map_title"], "P-2: change set over the source");
     // An address that names neither is the progress.
     let mut page = open(&progress("show the work"), &first_map(), "#elsewhere");
+    assert_eq!(work(&mut page)["selected"], json!(["progress"]));
+
+    // With no view in its address, the page opens on the one it was
+    // written to open on, and its address then says which; an address
+    // that names a view is still what decides.
+    let (p, m) = (progress("show the work"), first_map());
+    let mut page = open_on(&p, &m, "", View::Map);
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["map"]));
+    assert_eq!(w["address"], "#map");
+    assert_eq!(draws(&mut page), 1);
+    let mut page = open_on(&p, &m, "#progress", View::Map);
     assert_eq!(work(&mut page)["selected"], json!(["progress"]));
 }
 
@@ -551,7 +572,7 @@ fn the_line_says_what_is_drawn_and_when_it_is_not_current() {
     assert_eq!(w["line_stale"], true);
     let said = w["line"].as_str().unwrap();
     assert!(said.starts_with("not current: this window has stopped following the work"));
-    assert!(said.contains("ris progress"), "{said}");
+    assert!(said.contains("run ris ui again"), "{said}");
     assert_eq!(draws(&mut page), 2);
 }
 

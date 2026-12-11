@@ -3,9 +3,9 @@
 //! carries is the same there, the rest says what happened, and the
 //! whole fits `page.progress` of the committed schema with every object
 //! closed. A stand-in agent program on PATH lets a seat start and stop.
-//! And `ris progress`, which shows it in a window, refuses a seat, and
-//! in a ris built without a window refuses the person; no test opens
-//! one.
+//! And `ris ui`, which shows it in the window on the work, refuses a
+//! seat, refuses a second window while one is open, and in a ris built
+//! without a window refuses the person; no test opens one.
 
 mod common;
 
@@ -373,35 +373,71 @@ fn refusal(out: &Output) -> String {
         .to_owned()
 }
 
-/// Every seat, whatever its role, is refused the progress window in
-/// the words `ris window` refuses it with, before anything is opened.
+/// Every seat, whatever its role, is refused the window on the work in
+/// the words `ris window` refuses it with, before anything is opened:
+/// to start one, on either view, and to be the process that holds one.
 #[test]
-fn a_seat_is_refused_the_progress_window_as_any_window() {
+fn a_seat_is_refused_the_window_on_the_work_as_any_window() {
     let s = Scratch::new("seat");
     s.ok(None, &["phase", "open", "watched"]);
     for seat in ["heron", "rook", "wren"] {
-        let refused = refusal(&s.ris(Some(seat), &["progress"]));
+        let refused = refusal(&s.ris(Some(seat), &["ui"]));
         assert_eq!(
             refused, "refused: a window is the person's; a seat never opens one",
             "{seat}"
         );
-        assert_eq!(
-            refusal(&s.ris(Some(seat), &["window", "page.html"])),
-            refused
-        );
+        for asked in [
+            &["ui", "--view", "map"][..],
+            &["ui", "--hold"],
+            &["window", "page.html"],
+        ] {
+            assert_eq!(refusal(&s.ris(Some(seat), asked)), refused, "{asked:?}");
+        }
     }
+    // The command it replaced is gone, for the person too.
+    let out = s.ris(None, &["progress"]);
+    assert_eq!(out.status.code(), Some(2), "not a command");
 }
 
-/// A ris built without a window cannot follow the work for the person:
-/// it says so, and how to build one. (With the window feature on, the
-/// person's `ris progress` opens a window, which no test does.)
+/// A project has one window: while a process holds the window's lock,
+/// the person's `ris ui` says one is open and starts no second. The
+/// test holds the lock itself, as the window's process does, so no
+/// window is opened here.
+#[test]
+fn a_second_window_is_refused_while_the_first_one_s_process_lives() {
+    let s = Scratch::new("one-window");
+    let p = ris::project::Project::open(&s.repo).unwrap();
+    let lock = ris::ui::lock_file(&p);
+    let first = ris::ui::take(&lock).unwrap().expect("no window is open");
+    for asked in [&["ui"][..], &["ui", "--view", "map"]] {
+        let out = s.ris(None, asked);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(
+            said.starts_with("refused: a window on this project is already open"),
+            "{said}"
+        );
+        assert!(said.contains("next: use that one"), "{said}");
+    }
+    drop(first);
+    assert!(!ris::ui::held(&lock), "the first gone, the lock is free");
+}
+
+/// Once the first window's process has gone, `ris ui` is no longer
+/// refused as a second: nothing was left for the person to clear. In a
+/// ris built without a window that is as far as it gets: it says so,
+/// and how to build one. (With the window feature on, the person's
+/// `ris ui` then opens a window, which no test does.)
 #[cfg(not(feature = "window"))]
 #[test]
-fn without_a_window_the_person_is_told_how_to_build_one() {
+fn with_the_first_gone_a_window_is_allowed_and_without_one_built_says_how_to_build_it() {
     let s = Scratch::new("no-window");
-    let out = s.ris(None, &["progress"]);
+    let p = ris::project::Project::open(&s.repo).unwrap();
+    drop(ris::ui::take(&ris::ui::lock_file(&p)).unwrap());
+    let out = s.ris(None, &["ui"]);
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(!said.contains("already open"), "{said}");
     assert!(said.contains("built without a window"), "{said}");
     assert!(said.contains("--features window"), "{said}");
     assert!(said.contains("`ris summary`"), "{said}");

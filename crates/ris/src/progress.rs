@@ -1,4 +1,4 @@
-//! The program's side of the progress window (`ris progress`): the
+//! The program's side of the window's Progress view (`ris ui`): the
 //! latest progress document, kept current as the work moves.
 //!
 //! The window answers the page's requests for data (`ris::follow`) with

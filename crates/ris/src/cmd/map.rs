@@ -53,11 +53,13 @@ pub(crate) fn map(
         None => ris::map::build(p, &l, &ris::map::range(p, &l, None)?)?,
     };
     let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
+    let live = cfg!(feature = "window") && of_the_open_phase(&l, phase);
     match (
-        ris::map::form(actor, json, html.is_some(), list, terminal),
+        ris::map::form(actor, json, html.is_some(), list, terminal, live),
         html,
     ) {
         (Form::Write, Some(file)) => ris::map::output(map, Show::Write(file)),
+        (Form::Window, _) => ris::map::output(map, Show::Window(&in_the_window(p, actor))),
         (Form::Open, _) => {
             let file = p.root.join(ris::project::DIR).join(ris::map::PAGE_FILE);
             ris::map::output(
@@ -71,6 +73,39 @@ pub(crate) fn map(
         }
         (Form::List, _) => ris::map::output(map, Show::List { steps }),
         _ => ris::map::output(map, Show::Text),
+    }
+}
+
+/// Whether the map `ris map` was asked for is the open phase's: asked
+/// for with no phase named while one is open, or by that phase's id. A
+/// range is never: it is fixed, whatever it spans.
+fn of_the_open_phase(l: &ris::project::Loaded, phase: Option<&MapTarget>) -> bool {
+    let open = l.state.open_phase().map(|p| p.id);
+    match phase {
+        None => open.is_some(),
+        Some(MapTarget::Phase(id)) => open == Some(*id),
+        Some(MapTarget::Range(_)) => false,
+    }
+}
+
+/// Show the open phase's map in the window on the work (`ris ui`), on
+/// its Map view: open the window there, unless one is open already. The
+/// line that says which, or why no window opened.
+fn in_the_window(p: &Project, actor: &Actor) -> String {
+    if ris::ui::held(&ris::ui::lock_file(p)) {
+        return "the window on the work is already open: its Map view shows this map, \
+                kept current"
+            .to_owned();
+    }
+    match super::ui::start(p, actor, ris::ui::View::Map) {
+        Ok(()) => "opened the window on the work on its Map view, which keeps this map current; \
+                   it stays until you close it"
+            .to_owned(),
+        Err(why) => format!(
+            "the window on the work did not open: {}\n  \
+             next: `ris map --html map.html` writes this map as a page",
+            why.lines().next().unwrap_or("")
+        ),
     }
 }
 

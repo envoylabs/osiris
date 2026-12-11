@@ -93,4 +93,5 @@ those lines, or what they call in `crates/ris-window`, also run:
 - `cargo test -p ris --features window`
 
 CI runs both. No test opens a window, and no seat does: run
-`ris window` only through a test that expects its refusal.
+`ris window` and `ris ui` only through a test that expects the
+refusal.

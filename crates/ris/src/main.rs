@@ -220,13 +220,23 @@ enum Cmd {
         #[arg(long)]
         all: bool,
     },
-    /// A window on the progress of the work, kept current until it is
-    /// closed: the phase and its items, the seats, the decisions waiting
-    /// for you, failed checks and the latest events. With no phase open,
-    /// what is tagged for the next, until one opens. The person's, in a
-    /// ris built with the `window` feature. It has no `--json` data: it
-    /// ends with the window.
-    Progress,
+    /// One window on the work, left open until you close it, with two
+    /// views kept current: Progress (the phase and its items, the
+    /// seats, the decisions waiting for you, failed checks and the
+    /// latest events) and Map (the open phase's change set, as `ris
+    /// map` draws it). It stays across `ris up` and `ris down` and from
+    /// one phase to the next, and a project has one. The person's, in a
+    /// ris built with the `window` feature. It has no `--json` data.
+    Ui {
+        /// The view the window opens on.
+        #[arg(long, value_parser = ["progress", "map"], default_value = "progress")]
+        view: String,
+        /// Be the process that holds the window: what `ris ui` starts
+        /// and leaves running, so it is not listed in help. Its first
+        /// line of output says the window is shown, or why not.
+        #[arg(long, hide = true)]
+        hold: bool,
+    },
     /// The phase report.
     Report,
     /// The phase's change set as a map of the source code: every source
@@ -794,6 +804,9 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
     if let Cmd::Window { file } = &cli.command {
         return cmd::map::window(&actor, file);
     }
+    if let Cmd::Ui { view, hold: true } = &cli.command {
+        return cmd::ui::hold(&p, &actor, window_view(view));
+    }
     // D-48: the person's ris catches up with the last merge before it
     // does anything else. A seat's never does: it runs in a sandbox.
     if actor == Actor::Person
@@ -881,7 +894,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Show { id } => cmd::view::show(p, actor, id),
         Cmd::Action { action } => person_action(p, actor, action),
         Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
-        Cmd::Progress => cmd::progress::progress(p, actor),
+        Cmd::Ui { view, .. } => cmd::ui::ui(p, actor, window_view(view)),
         Cmd::Report => Ok(render::report(&p.load()?)),
         Cmd::Map {
             phase,
@@ -909,6 +922,11 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         } => cmd::log::watch(p, json, *from, *once, *interval_ms),
         Cmd::Log { from } => cmd::log::log(p, *from),
     }
+}
+
+/// The view `--view` names; the argument's parser takes no other name.
+fn window_view(name: &str) -> ris::ui::View {
+    ris::ui::View::parse(name).expect("a view --view takes")
 }
 
 /// The commands that need no project, each run where it is asked for:

@@ -98,7 +98,7 @@ fn up_names_how_to_watch_the_work_once_a_seat_has_started() {
         said(&started, &[], &["wren".to_owned()], 1, true),
         "rook: resumed\n\
          rook: started; `ris logs rook` follows it\n  \
-         next: `ris progress` follows the work in a window until you close it\n\
+         next: `ris ui` opens a window that follows the work until you close it\n\
          attended (start = false), left alone: wren"
     );
     assert!(
