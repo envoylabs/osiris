@@ -162,6 +162,7 @@ impl Adapter for Codex {
             &hook_command(&held),
             !inputs.network.is_empty(),
             inputs.model,
+            inputs.reasoning,
         )
     }
 
@@ -360,12 +361,19 @@ pub fn hooks(command: &str) -> Table {
 /// listed stable and on, and the flag that loads a hook nobody has
 /// reviewed is a flag of `codex exec`, which is why it is taken that
 /// they do. Were they not to, the seat is held by the sandbox alone.
+///
+/// The reasoning level goes as the key `model_reasoning_effort`, in the
+/// tool's config schema at tag `rust-v0.175.0` "A non-empty reasoning
+/// effort value advertised by the model" (read 2026-12-11). Which
+/// levels a model advertises depends on the model, so the level is
+/// passed as written.
 pub fn codex_args(
     prompt: &str,
     limits: &Table,
     hook: &str,
     proxy: bool,
     model: Option<&str>,
+    reasoning: &str,
 ) -> Vec<String> {
     let mut args: Vec<String> = [
         "exec",
@@ -389,6 +397,10 @@ pub fn codex_args(
     let fallback = Value::Array(vec![Value::String(crate::project::RULES_FILE.to_owned())]);
     for setting in [
         format!("approval_policy={}", Value::String("never".into())),
+        format!(
+            "model_reasoning_effort={}",
+            Value::String(reasoning.to_owned())
+        ),
         format!("default_permissions={}", Value::String(PROFILE.into())),
         format!("permissions.{PROFILE}={}", Value::Table(limits.clone())),
         format!("hooks={}", Value::Table(hooks(hook))),

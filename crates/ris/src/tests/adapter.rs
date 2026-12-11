@@ -5,6 +5,7 @@ fn seat(runner: Option<&str>) -> AgentConfig {
         role: Role::Builder,
         runner: runner.map(str::to_owned),
         model: None,
+        reasoning: None,
         start: true,
     }
 }

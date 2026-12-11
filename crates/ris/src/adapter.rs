@@ -44,7 +44,16 @@ pub struct Inputs<'a> {
     /// The model to ask for, in the tool's own naming; `None` for the
     /// tool's default.
     pub model: Option<&'a str>,
+    /// The reasoning level to run at, in the tool's own naming: the
+    /// seat's binding's, or [`DEFAULT_REASONING`] where it names none.
+    pub reasoning: &'a str,
 }
+
+/// The reasoning level a seat runs at when its binding names none. Each
+/// adapter passes it, so the level a run was given is chosen in the
+/// project and recorded, never the tool's own default or the person's
+/// settings for the tool.
+pub const DEFAULT_REASONING: &str = "medium";
 
 /// One agent tool, as the runner drives it and reads it.
 pub trait Adapter: Sync {
@@ -87,6 +96,14 @@ pub trait Adapter: Sync {
     /// after a run.
     fn names_model(&self) -> bool {
         false
+    }
+
+    /// The reasoning levels the tool takes, where they are the same for
+    /// every model, so that a binding naming another is refused when
+    /// the configuration is read; `None` where they depend on the model
+    /// and a level is passed as written.
+    fn reasoning_levels(&self) -> Option<&'static [&'static str]> {
+        None
     }
 
     /// What holds a seat on this tool, a line each, where that is not

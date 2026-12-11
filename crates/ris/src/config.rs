@@ -273,6 +273,11 @@ pub struct AgentConfig {
     /// Unset: the tool's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The reasoning level the agent runs at, in the agent tool's own
+    /// naming. Unset: `medium` (`crate::adapter::DEFAULT_REASONING`),
+    /// which the runner passes all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
     /// Whether `ris up` starts this seat's agent and `ris down` stops
     /// it. `false` marks an attended seat, one a person runs
     /// interactively beside the unattended ones: up still gives it a
@@ -283,6 +288,36 @@ pub struct AgentConfig {
 
 fn is_true(b: &bool) -> bool {
     *b
+}
+
+impl AgentConfig {
+    /// The reasoning level the seat's runs are given: its binding's, or
+    /// `medium` where it names none.
+    pub fn reasoning_level(&self) -> &str {
+        self.reasoning
+            .as_deref()
+            .unwrap_or(crate::adapter::DEFAULT_REASONING)
+    }
+
+    /// Refused when the seat's agent tool takes the same reasoning
+    /// levels for every model and the binding names another, naming
+    /// those it takes. A tool whose levels depend on the model, and a
+    /// runner no adapter has (refused when the seat starts), are not
+    /// checked here.
+    pub fn reasoning_taken(&self) -> Result<(), String> {
+        let Some(adapter) = crate::adapter::named(self.runner.as_deref()) else {
+            return Ok(());
+        };
+        let level = self.reasoning_level();
+        match adapter.reasoning_levels() {
+            Some(levels) if !levels.contains(&level) => Err(format!(
+                "reasoning `{level}` is not a level the {} runner takes; it takes {}",
+                adapter.name(),
+                levels.join(", ")
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// What a seat does.
@@ -358,6 +393,10 @@ impl Config {
                     crate::syntax::KINDS.join(", ")
                 ));
             }
+        }
+        for (name, seat) in &c.agents {
+            seat.reasoning_taken()
+                .map_err(|e| format!("config.toml: seat {name}: {e}"))?;
         }
         Ok(c)
     }
@@ -446,6 +485,9 @@ impl Config {
         if let Some(model) = binding.model {
             out.push_str(&format!("model = {}\n", toml_string(model)));
         }
+        if let Some(level) = binding.reasoning {
+            out.push_str(&format!("reasoning = {}\n", toml_string(level)));
+        }
         let parsed = Self::parse(&out)?;
         parsed.check_agent_names()?;
         Ok(out)
@@ -453,16 +495,19 @@ impl Config {
 
     /// `text` with seat `name`'s binding changed and the rest of the
     /// file as it was, comments included: its runner set where `runner`
-    /// names one, and its model set where `model` is `Some(Some(_))` or
+    /// names one; its model set where `model` is `Some(Some(_))` or
     /// removed where it is `Some(None)`, so that the seat runs on the
-    /// tool's default. Refused when `name` is not a seat, when no runner
-    /// adapter has the name `runner`, and when the seat's binding is not
+    /// tool's default; and its reasoning level set where `reasoning`
+    /// names one. Refused when `name` is not a seat, when no runner
+    /// adapter has the name `runner`, when the seat's tool does not take
+    /// the level it would then name, and when the seat's binding is not
     /// written as a table of its own (`with_key` says how).
     pub fn with_binding(
         text: &str,
         name: &str,
         runner: Option<&str>,
         model: Option<Option<&str>>,
+        reasoning: Option<&str>,
     ) -> Result<String, String> {
         if !Self::parse(text)?.agents.contains_key(name) {
             return Err(format!("{name} is not a seat in config.toml"));
@@ -474,6 +519,9 @@ impl Config {
         }
         if let Some(model) = model {
             out = with_key(&out, name, "model", model)?;
+        }
+        if let Some(level) = reasoning {
+            out = with_key(&out, name, "reasoning", Some(level))?;
         }
         Self::parse(&out)?;
         Ok(out)
@@ -584,8 +632,10 @@ preflight = true
 # runner names the agent tool that runs a seat: claude (Claude Code) or
 # codex (the OpenAI agent CLI). model, where given, is the model that
 # tool is asked for, in its own naming; without one the seat runs on the
-# tool's default. `ris seat add` writes them for a new seat and `ris seat
-# set` changes them, leaving the rest of this file as it is.
+# tool's default. reasoning, where given, is the reasoning level it runs
+# at (for claude: low, medium, high, xhigh or max); without one, medium
+# is passed. `ris seat add` writes them for a new seat and `ris seat set`
+# changes them, leaving the rest of this file as it is.
 [agents.heron]
 role = \"lead\"
 runner = \"claude\"
@@ -597,12 +647,14 @@ runner = \"claude\"
 }
 
 /// What `ris seat add` writes for a new seat: its role, the runner
-/// adapter that drives it, by name, and the model it asks for, in the
-/// tool's own naming, where it names one.
+/// adapter that drives it, by name, and the model it asks for and the
+/// reasoning level it runs at, in the tool's own naming, where it names
+/// them.
 pub struct Binding<'a> {
     pub role: Role,
     pub runner: &'a str,
     pub model: Option<&'a str>,
+    pub reasoning: Option<&'a str>,
 }
 
 /// Refused unless a runner adapter has the name `runner`, naming the

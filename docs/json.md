@@ -228,16 +228,19 @@ tool's default where the binding named none.
   adapter the seat's next run uses (`claude` or `codex`); `model`, the
   model the seat's binding asks for, in the tool's own naming, or null
   where the binding names none and the seat runs on the tool's
-  default; and `held_by`, what holds the seat on that agent tool, a line each, where
+  default; `reasoning`, the reasoning level the seat's next run is
+  given, its binding's or `medium` where the binding names none; and
+  `held_by`, what holds the seat on that agent tool, a line each, where
   that is not the per-role list of commands alone: empty for `claude`,
   and for `codex` the sandbox with a hook that refuses a command
   outside the list and fails open, and the two features of that tool
   its limits rest on.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
-  for it (`claude` where none was given), and `model`, the model
-  written for it, or null where none was given. `ris seat set`: the
-  seat's binding as it now stands, `seat`, `runner` and `model` (null
-  where it names none). `ris seat name-runners`: `seats`, those whose
+  for it (`claude` where none was given), `model`, the model written
+  for it, or null where none was given, and `reasoning`, the level its
+  runs are given (`medium` where none was given). `ris seat set`: the
+  seat's binding as it now stands, `seat`, `runner`, `model` (null
+  where it names none) and `reasoning`. `ris seat name-runners`: `seats`, those whose
   bindings named no runner and now name `runner`, in name order, empty
   when every binding named one.
 - `ris seat hook`: `allowed`, and `reason`, why the tool call is
@@ -277,7 +280,9 @@ tool's default where the binding named none.
   option: `chosen` is its number, one past those offered, and `other`
   its text.
 - `ris watch`: every event as it is appended, including `run_started`
-  and `run_stopped` when the runner starts and stops a seat's agent,
+  (its text `runner`, and `model` and `reasoning` where the run was
+  given them) and `run_stopped` when the runner starts and stops a
+  seat's agent,
   `setup_fault` (with `seat`) when a seat reports a fault in its
   setup, and `risk_judged` (with `phase`, `seat` and `level`) when an
   auditor records a risk judgement.

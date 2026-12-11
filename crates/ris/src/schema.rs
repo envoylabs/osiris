@@ -683,6 +683,9 @@ pub struct SeatAdded {
     /// The model written for it, in the agent tool's own naming; null
     /// where none was given and it runs on the tool's default.
     pub model: Option<String>,
+    /// The reasoning level its runs are given: the one written for it,
+    /// or `medium` where none was given.
+    pub reasoning: String,
 }
 
 /// `ris seat set`: the seat's binding as it now stands.
@@ -694,6 +697,9 @@ pub struct SeatBound {
     /// The model it names; null where it names none and runs on the
     /// tool's default.
     pub model: Option<String>,
+    /// The reasoning level its runs are given: the one it names, or
+    /// `medium` where it names none.
+    pub reasoning: String,
 }
 
 /// `ris seat name-runners`.
@@ -848,6 +854,10 @@ pub struct SeatStatus {
     /// naming; null where the binding names none and the seat runs on
     /// the tool's default.
     pub model: Option<String>,
+    /// The reasoning level the seat's next run is given, in the agent
+    /// tool's own naming: its binding's, or `medium` where the binding
+    /// names none.
+    pub reasoning: String,
     /// What holds the seat on that agent tool, a line each, where that
     /// is not the per-role list of commands; empty where it is.
     pub held_by: Vec<String>,

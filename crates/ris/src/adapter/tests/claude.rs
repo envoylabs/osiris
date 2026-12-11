@@ -101,6 +101,7 @@ fn claude_is_refused_rather_than_asked() {
         &["Edit(//r/c)".into()],
         "{}",
         Some("m"),
+        "max",
     );
     assert!(
         args.windows(2)
@@ -113,7 +114,24 @@ fn claude_is_refused_rather_than_asked() {
     assert!(has("--allowedTools", "Read,Bash(ris *)"));
     assert!(has("--settings", "{}"));
     assert!(has("--model", "m"));
+    assert!(has("--effort", "max"));
     assert!(!args.iter().any(|a| a.contains("skip-permissions")));
+}
+
+/// The levels a binding may name for this tool are the ones its help
+/// lists for `--effort`, medium among them.
+#[test]
+fn the_reasoning_levels_are_those_effort_takes() {
+    assert_eq!(
+        Claude.reasoning_levels(),
+        Some(&["low", "medium", "high", "xhigh", "max"][..])
+    );
+    assert!(
+        Claude
+            .reasoning_levels()
+            .unwrap()
+            .contains(&crate::adapter::DEFAULT_REASONING)
+    );
 }
 
 #[test]
@@ -223,6 +241,7 @@ fn the_command_line_is_built_from_the_inputs_alone() {
         protected: &protected,
         network: &network,
         model: None,
+        reasoning: "low",
     });
     assert_eq!(
         args,
@@ -232,6 +251,7 @@ fn the_command_line_is_built_from_the_inputs_alone() {
             &deny_edits(&protected),
             &sandbox_settings(&write, &["/r/.osiris/config.toml".to_owned()], &network),
             None,
+            "low",
         )
     );
 }

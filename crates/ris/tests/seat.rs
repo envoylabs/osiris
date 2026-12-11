@@ -115,25 +115,57 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
 
-    // Added on another tool with a model: both written.
+    // Added on another tool with a model and a reasoning level: each
+    // written.
     let out = ok(
         &dir,
         None,
         &[
-            "seat", "add", "finch", "--role", "builder", "--runner", "codex", "--model", "gpt-5.5",
+            "seat",
+            "add",
+            "finch",
+            "--role",
+            "builder",
+            "--runner",
+            "codex",
+            "--model",
+            "gpt-5.5",
+            "--reasoning",
+            "xhigh",
         ],
     );
     assert!(
-        out.contains("seat finch added, on codex, model gpt-5.5"),
+        out.contains("seat finch added, on codex, reasoning xhigh, model gpt-5.5"),
         "{out}"
     );
     assert!(
         read().ends_with(
-            "[agents.finch]\nrole = \"builder\"\nrunner = \"codex\"\nmodel = \"gpt-5.5\"\n"
+            "[agents.finch]\nrole = \"builder\"\nrunner = \"codex\"\nmodel = \"gpt-5.5\"\n\
+             reasoning = \"xhigh\"\n"
         ),
         "{}",
         read()
     );
+    // A level Claude Code does not take is refused for a seat on it,
+    // naming those it takes, and nothing is written.
+    let was = read();
+    let said = refused(
+        None,
+        &[
+            "seat",
+            "add",
+            "owl",
+            "--role",
+            "builder",
+            "--reasoning",
+            "ultra",
+        ],
+    );
+    assert!(
+        said.contains("it takes low, medium, high, xhigh, max"),
+        "{said}"
+    );
+    assert_eq!(read(), was);
     // A runner no adapter has is refused, naming those there are.
     let said = refused(
         None,
@@ -197,7 +229,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         ],
     );
     assert!(
-        out.contains("seat finch is on claude, on the tool's default model"),
+        out.contains("seat finch is on claude, reasoning xhigh, on the tool's default model"),
         "{out}"
     );
     assert_eq!(
@@ -207,9 +239,19 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
             "runner = \"claude\"\n"
         )
     );
+    let was = read();
+    let out = ok(&dir, None, &["seat", "set", "finch", "--reasoning", "high"]);
+    assert!(out.contains("reasoning high"), "{out}");
+    assert_eq!(
+        read(),
+        was.replace("reasoning = \"xhigh\"\n", "reasoning = \"high\"\n")
+    );
+    let was = read();
     refused(None, &["seat", "set", "finch"]);
     refused(None, &["seat", "set", "nobody", "--runner", "codex"]);
     refused(None, &["seat", "set", "finch", "--runner", "cursor"]);
+    refused(None, &["seat", "set", "finch", "--reasoning", "ultra"]);
+    assert_eq!(read(), was, "a refused set writes nothing");
 
     // Only the person binds seats.
     let was = read();

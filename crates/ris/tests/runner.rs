@@ -132,6 +132,8 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert_eq!(after("--permission-mode"), "dontAsk");
     assert_eq!(after("--permission-prompts"), "none");
     assert_eq!(after("--model"), "some-model");
+    // Its binding names no reasoning level, so it runs at medium.
+    assert_eq!(after("--effort"), "medium");
     let allow = after("--allowedTools");
     for t in [
         "Edit",
@@ -229,6 +231,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert_eq!(started["structure"]["seat"], "rook");
     assert_eq!(started["text"]["runner"], "claude");
     assert_eq!(started["text"]["model"], "some-model");
+    assert_eq!(started["text"]["reasoning"], "medium");
     let stopped = events
         .iter()
         .find(|e| e["structure"]["event"] == "run_stopped")
@@ -385,18 +388,23 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
         repo.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
          [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.wren]\nrole = \"auditor\"\nmodel = \"opus\"\n\
+         [agents.wren]\nrole = \"auditor\"\nmodel = \"opus\"\nreasoning = \"high\"\n\
          [agents.kite]\nrole = \"advisor\"\n",
     )
     .unwrap();
     r(&["phase", "open", "runner"]);
 
-    // Before any run: the binding's model, or the tool's default.
+    // Before any run: the binding's model and level, or the tool's
+    // default model and medium.
     let status = r(&["status"]);
-    assert!(status.contains("on claude, model opus"), "{status}");
+    assert!(
+        status.contains("on claude, reasoning high, model opus"),
+        "{status}"
+    );
     assert!(
         status.contains(
-            "on claude, model: the tool's default; `ris logs kite` names the one a run used"
+            "on claude, reasoning medium, model: the tool's default; \
+             `ris logs kite` names the one a run used"
         ),
         "{status}"
     );
@@ -412,12 +420,22 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     };
     assert_eq!(seat("wren")["model"], "opus");
     assert_eq!(seat("wren")["runner"], "claude");
+    assert_eq!(seat("wren")["reasoning"], "high");
     assert_eq!(seat("kite")["model"], Value::Null);
     assert_eq!(seat("kite")["runner"], "claude");
+    assert_eq!(seat("kite")["reasoning"], "medium");
 
     // A run names the model it used, first, beside what was asked for.
+    // Its record says the level it was given.
     r(&["seat", "start", "wren"]);
     r(&["seat", "start", "kite"]);
+    let levels: Vec<String> = r(&["log"])
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["structure"]["event"] == "run_started")
+        .map(|e| e["text"]["reasoning"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(levels, ["high", "medium"]);
     let shown = r(&["logs", "wren"]);
     assert_eq!(
         shown.lines().collect::<Vec<_>>(),

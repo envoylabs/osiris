@@ -34,7 +34,14 @@ impl Adapter for Claude {
             .map(|p| p.display().to_string())
             .collect();
         let settings = sandbox_settings(inputs.write, &protected, inputs.network);
-        claude_args(inputs.prompt, &allow, &deny, &settings, inputs.model)
+        claude_args(
+            inputs.prompt,
+            &allow,
+            &deny,
+            &settings,
+            inputs.model,
+            inputs.reasoning,
+        )
     }
 
     fn rules_files(&self) -> &'static [&'static str] {
@@ -60,7 +67,16 @@ impl Adapter for Claude {
     fn names_model(&self) -> bool {
         true
     }
+
+    fn reasoning_levels(&self) -> Option<&'static [&'static str]> {
+        Some(EFFORT_LEVELS)
+    }
 }
+
+/// The levels Claude Code's `--effort` takes, as its help lists them
+/// (read 2026-12-11): "Effort level for the current session (low,
+/// medium, high, xhigh, max)".
+const EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 /// Tool permissions every role has: reading, and `ris` itself.
 const READ: &[&str] = &["Read", "Grep", "Glob", "Bash(ris *)"];
@@ -138,13 +154,15 @@ pub fn deny_edits(protected: &[PathBuf]) -> Vec<String> {
 }
 
 /// Claude Code's command line for an unattended run: print mode,
-/// streamed JSON, refused rather than asked outside the allowlist.
+/// streamed JSON, refused rather than asked outside the allowlist, at
+/// the reasoning level `reasoning` (its `--effort`).
 pub fn claude_args(
     prompt: &str,
     allow: &[String],
     deny: &[String],
     settings: &str,
     model: Option<&str>,
+    reasoning: &str,
 ) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -172,6 +190,8 @@ pub fn claude_args(
         args.push("--model".into());
         args.push(m.to_owned());
     }
+    args.push("--effort".into());
+    args.push(reasoning.to_owned());
     args
 }
 

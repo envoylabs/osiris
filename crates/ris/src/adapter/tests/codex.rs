@@ -128,6 +128,7 @@ fn the_network_is_on_only_with_a_list_and_the_proxy_that_enforces_it() {
             protected: &[],
             network,
             model: None,
+            reasoning: "medium",
         });
         let enabled = setting(&args, "permissions.osiris")["network"]["enabled"].as_bool();
         assert_eq!(enabled, Some(proxied));
@@ -158,6 +159,7 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
         "ris seat hook 7b7d",
         true,
         Some("some-model"),
+        "high",
     );
     assert_eq!(args[0], "exec");
     for flag in [
@@ -175,6 +177,11 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
     assert_eq!(args.last().unwrap(), "do the work");
 
     assert_eq!(setting(&args, "approval_policy").as_str(), Some("never"));
+    // The reasoning level, as written.
+    assert_eq!(
+        setting(&args, "model_reasoning_effort").as_str(),
+        Some("high")
+    );
     assert_eq!(
         setting(&args, "default_permissions").as_str(),
         Some("osiris")
@@ -212,8 +219,22 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
     );
 
     // With no model named, none is asked for.
-    let args = codex_args("do the work", &limits, "ris seat hook 7b7d", false, None);
+    let args = codex_args(
+        "do the work",
+        &limits,
+        "ris seat hook 7b7d",
+        false,
+        None,
+        "medium",
+    );
     assert!(!args.iter().any(|a| a == "-m"), "{args:?}");
+}
+
+/// The tool's levels depend on the model, so it lists none for a
+/// binding to be checked against, and a level is passed as written.
+#[test]
+fn a_reasoning_level_is_passed_as_written() {
+    assert_eq!(Codex.reasoning_levels(), None);
 }
 
 /// The hook's command is `ris` as a seat runs it, with the seat's
@@ -232,6 +253,7 @@ fn the_hook_s_command_carries_the_role_s_list() {
         protected: &protected,
         network: &[],
         model: None,
+        reasoning: "medium",
     });
     let command = setting(&args, "hooks")["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
@@ -256,7 +278,7 @@ fn the_hook_s_command_carries_the_role_s_list() {
 fn a_path_with_a_quote_in_it_survives_the_command_line() {
     let odd = "/repo/it's a \"dir\"\\x";
     let limits = profile(true, &strings(&[odd]), &[], &[], None);
-    let args = codex_args("p", &limits, "ris seat hook 7b7d", false, None);
+    let args = codex_args("p", &limits, "ris seat hook 7b7d", false, None, "medium");
     assert_eq!(
         setting(&args, "permissions.osiris")["filesystem"][odd].as_str(),
         Some("write")

@@ -26,8 +26,8 @@ fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
 }
 
 /// `ris seat add`: write a new seat into `.osiris/config.toml`, naming
-/// its runner (Claude Code's where `runner` is `None`) and its model
-/// where given. The person's.
+/// its runner (Claude Code's where `runner` is `None`), and its model
+/// and reasoning level where given. The person's.
 pub(crate) fn add(
     p: &Project,
     actor: &Actor,
@@ -35,6 +35,7 @@ pub(crate) fn add(
     role: &str,
     runner: Option<&str>,
     model: Option<&str>,
+    reasoning: Option<&str>,
 ) -> Result<Output, CliError> {
     person_only(actor, "add")?;
     let role = ris::config::Role::parse(role).expect("clap admits only role names");
@@ -47,6 +48,7 @@ pub(crate) fn add(
         role,
         runner,
         model,
+        reasoning,
     };
     let out = ris::config::Config::with_seat(&text, name, &binding, &retired)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
@@ -56,40 +58,44 @@ pub(crate) fn add(
     } else {
         format!("`ris worktree {name}`, then start it there with RIS_AGENT={name}")
     };
+    let reasoning = reasoning.unwrap_or(ris::adapter::DEFAULT_REASONING);
     Ok(Output::of(
         format!(
             "seat {name} added, {}\n  next: {next}",
-            ris::render::binding_words(runner, model)
+            ris::render::binding_words(runner, reasoning, model)
         ),
         &schema::SeatAdded {
             seat: name.to_owned(),
             role,
             runner: runner.to_owned(),
             model: model.map(str::to_owned),
+            reasoning: reasoning.to_owned(),
         },
     ))
 }
 
-/// `ris seat set`: change the runner or the model of a seat already in
-/// `.osiris/config.toml`, its lines alone. `model` is `Some(None)` to
-/// take the model out, so the seat runs on the tool's default. The
-/// person's.
+/// `ris seat set`: change the runner, the model or the reasoning level
+/// of a seat already in `.osiris/config.toml`, its lines alone. `model`
+/// is `Some(None)` to take the model out, so the seat runs on the
+/// tool's default. The person's.
 pub(crate) fn set(
     p: &Project,
     actor: &Actor,
     seat: &str,
     runner: Option<&str>,
     model: Option<Option<&str>>,
+    reasoning: Option<&str>,
 ) -> Result<Output, CliError> {
     person_only(actor, "set")?;
-    if runner.is_none() && model.is_none() {
+    if runner.is_none() && model.is_none() && reasoning.is_none() {
         return Err(CliError::Other(format!(
-            "nothing to set\n  next: `ris seat set {seat}` with --runner, --model or --default-model"
+            "nothing to set\n  next: `ris seat set {seat}` with --runner, --model, \
+             --default-model or --reasoning"
         )));
     }
     let path = p.root.join(ris::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&path)?;
-    let out = ris::config::Config::with_binding(&text, seat, runner, model)
+    let out = ris::config::Config::with_binding(&text, seat, runner, model, reasoning)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
     std::fs::write(&path, &out)?;
     let bound = &ris::config::Config::parse(&out)
@@ -97,15 +103,17 @@ pub(crate) fn set(
         .agents[seat];
     let runner = bound.runner.as_deref().unwrap_or(ris::adapter::names()[0]);
     let model = bound.model.as_deref();
+    let reasoning = bound.reasoning_level();
     Ok(Output::of(
         format!(
             "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts",
-            ris::render::binding_words(runner, model)
+            ris::render::binding_words(runner, reasoning, model)
         ),
         &schema::SeatBound {
             seat: seat.to_owned(),
             runner: runner.to_owned(),
             model: model.map(str::to_owned),
+            reasoning: reasoning.to_owned(),
         },
     ))
 }
@@ -321,6 +329,7 @@ pub(crate) fn start(
             .as_deref()
             .map(|m| p.text("model", m))
             .transpose()?,
+        reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
     })?;
     let at = l.state.running[&name];
     let log = p
@@ -427,6 +436,7 @@ fn agent_args(
         protected: &protected,
         network: &runner.network,
         model: cfg.model.as_deref(),
+        reasoning: cfg.reasoning_level(),
     })
 }
 

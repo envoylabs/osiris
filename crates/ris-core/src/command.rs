@@ -158,12 +158,15 @@ pub enum Command {
         note: Option<Text>,
     },
     /// The runner started a seat's agent, on the person's command. A
-    /// paused seat, or one already running, is refused.
+    /// paused seat, or one already running, is refused. The event's
+    /// text records the runner, and the model and the reasoning level
+    /// the run was given where it was given them.
     RunStart {
         seat: AgentName,
         actor: Actor,
         runner: Text,
         model: Option<Text>,
+        reasoning: Option<Text>,
     },
     /// The seat's agent stopped.
     RunStop {
@@ -561,7 +564,14 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             actor,
             runner,
             model,
-        } => run_start(state, seat, actor, runner, model.as_ref()),
+            reasoning,
+        } => run_start(
+            state,
+            seat,
+            actor,
+            runner,
+            [("model", model), ("reasoning", reasoning)],
+        ),
 
         Command::RunStop {
             seat,
@@ -994,12 +1004,14 @@ fn audit(
     })])
 }
 
+/// A run's start, its text the runner and each of `given` (the model
+/// and the reasoning level) that the run was given.
 fn run_start(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
     runner: &Text,
-    model: Option<&Text>,
+    given: [(&'static str, &Option<Text>); 2],
 ) -> Result<Vec<Effect>, Refusal> {
     if *actor != Actor::Person {
         return Err(Refusal::SeatControlIsForThePerson);
@@ -1014,8 +1026,10 @@ fn run_start(
         });
     }
     let mut e = Effect::new(Structure::RunStarted { seat: seat.clone() }).with("runner", runner);
-    if let Some(m) = model {
-        e = e.with("model", m);
+    for (field, text) in given {
+        if let Some(t) = text {
+            e = e.with(field, t);
+        }
     }
     Ok(vec![e])
 }

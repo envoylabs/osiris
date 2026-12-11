@@ -42,6 +42,7 @@ fn on_claude(role: Role) -> Binding<'static> {
         role,
         runner: "claude",
         model: None,
+        reasoning: None,
     }
 }
 
@@ -85,6 +86,7 @@ fn a_seat_is_added_naming_its_runner_and_its_model() {
         role: Role::Builder,
         runner: "codex",
         model: Some("gpt-5.5"),
+        reasoning: None,
     };
     let out = Config::with_seat(Config::TEMPLATE, "finch", &codex, &[]).unwrap();
     assert!(
@@ -107,7 +109,7 @@ fn a_seat_is_added_naming_its_runner_and_its_model() {
         "no runner adapter is named `cursor`; the runner adapters are: claude, codex"
     );
     assert!(
-        Config::with_binding(Config::TEMPLATE, "heron", Some("cursor"), None)
+        Config::with_binding(Config::TEMPLATE, "heron", Some("cursor"), None, None)
             .unwrap_err()
             .contains("the runner adapters are: claude, codex")
     );
@@ -152,6 +154,7 @@ fn setting_a_binding_changes_that_seats_lines_alone() {
         "finch",
         Some("claude"),
         Some(Some("claude-opus-5-5")),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -161,9 +164,9 @@ fn setting_a_binding_changes_that_seats_lines_alone() {
             "role = \"builder\"\nrunner = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
         )
     );
-    let out = Config::with_binding(BY_HAND, "heron", None, Some(None)).unwrap();
+    let out = Config::with_binding(BY_HAND, "heron", None, Some(None), None).unwrap();
     assert_eq!(out, BY_HAND.replace("model = \"claude-opus-5-5\"\n", ""));
-    let out = Config::with_binding(BY_HAND, "wren", Some("codex"), None).unwrap();
+    let out = Config::with_binding(BY_HAND, "wren", Some("codex"), None, None).unwrap();
     assert_eq!(
         out,
         BY_HAND.replace(
@@ -172,15 +175,83 @@ fn setting_a_binding_changes_that_seats_lines_alone() {
         )
     );
     // A value is quoted as TOML.
-    let out = Config::with_binding(BY_HAND, "wren", None, Some(Some("a \"b\""))).unwrap();
+    let out = Config::with_binding(BY_HAND, "wren", None, Some(Some("a \"b\"")), None).unwrap();
     assert_eq!(
         Config::parse(&out).unwrap().agents["wren"].model.as_deref(),
         Some("a \"b\"")
     );
     assert!(
-        Config::with_binding(BY_HAND, "kite", Some("codex"), None)
+        Config::with_binding(BY_HAND, "kite", Some("codex"), None, None)
             .unwrap_err()
             .contains("kite is not a seat")
+    );
+}
+
+/// A seat's reasoning level is written into its binding and set like its
+/// model; a seat whose binding names none runs at medium.
+#[test]
+fn a_reasoning_level_is_written_and_set_with_the_binding() {
+    let high = Binding {
+        reasoning: Some("high"),
+        ..on_claude(Role::Builder)
+    };
+    let out = Config::with_seat(Config::TEMPLATE, "rook", &high, &[]).unwrap();
+    assert!(
+        out.ends_with(
+            "[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\nreasoning = \"high\"\n"
+        ),
+        "{out}"
+    );
+    let c = Config::parse(&out).unwrap();
+    assert_eq!(c.agents["rook"].reasoning_level(), "high");
+    assert_eq!(c.agents["heron"].reasoning, None);
+    assert_eq!(c.agents["heron"].reasoning_level(), "medium");
+
+    let out = Config::with_binding(BY_HAND, "finch", None, None, Some("ultra")).unwrap();
+    assert_eq!(
+        out,
+        BY_HAND.replace(
+            "runner = \"codex\"\n",
+            "runner = \"codex\"\nreasoning = \"ultra\"\n"
+        )
+    );
+}
+
+/// A level Claude Code's `--effort` does not take is refused for a seat
+/// on it when the configuration is read, naming the levels it takes; a
+/// seat on the other tool, whose levels depend on the model, has its
+/// level taken as written. A binding that names none is read as medium,
+/// which Claude Code takes.
+#[test]
+fn a_level_claude_code_does_not_take_is_refused_when_the_config_is_read() {
+    let seat = |runner: &str, level: &str| {
+        format!(
+            "denylist = []\n[agents.rook]\nrole = \"builder\"\nrunner = \"{runner}\"\nreasoning = \"{level}\"\n"
+        )
+    };
+    let refused = Config::parse(&seat("claude", "ultra")).unwrap_err();
+    assert_eq!(
+        refused,
+        "config.toml: seat rook: reasoning `ultra` is not a level the claude runner takes; \
+         it takes low, medium, high, xhigh, max"
+    );
+    // With no runner line the seat is on claude, and checked the same.
+    assert!(
+        Config::parse("denylist = []\n[agents.rook]\nrole = \"builder\"\nreasoning = \"ultra\"\n")
+            .is_err()
+    );
+    for level in ["low", "medium", "high", "xhigh", "max"] {
+        Config::parse(&seat("claude", level)).unwrap();
+    }
+    let codex = Config::parse(&seat("codex", "ultra")).unwrap();
+    assert_eq!(codex.agents["rook"].reasoning_level(), "ultra");
+    // Setting a seat's runner to claude while its level is one claude
+    // does not take is refused, and the file is not changed.
+    let on_codex = seat("codex", "ultra");
+    assert!(
+        Config::with_binding(&on_codex, "rook", Some("claude"), None, None)
+            .unwrap_err()
+            .contains("is not a level the claude runner takes")
     );
 }
 
@@ -189,7 +260,7 @@ fn setting_a_binding_changes_that_seats_lines_alone() {
 #[test]
 fn a_binding_not_written_as_its_own_table_is_left_to_be_changed_by_hand() {
     let inline = "denylist = []\n[agents]\nrook = { role = \"builder\" }\n";
-    let refused = Config::with_binding(inline, "rook", Some("codex"), None).unwrap_err();
+    let refused = Config::with_binding(inline, "rook", Some("codex"), None, None).unwrap_err();
     assert!(refused.contains("change its runner by hand"), "{refused}");
 }
 

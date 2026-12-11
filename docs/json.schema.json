@@ -4299,6 +4299,10 @@
             "null"
           ]
         },
+        "reasoning": {
+          "description": "The reasoning level its runs are given: the one written for it,\nor `medium` where none was given.",
+          "type": "string"
+        },
         "role": {
           "$ref": "#/$defs/Role"
         },
@@ -4314,7 +4318,8 @@
         "seat",
         "role",
         "runner",
-        "model"
+        "model",
+        "reasoning"
       ],
       "type": "object"
     },
@@ -4328,6 +4333,10 @@
             "null"
           ]
         },
+        "reasoning": {
+          "description": "The reasoning level its runs are given: the one it names, or\n`medium` where it names none.",
+          "type": "string"
+        },
         "runner": {
           "description": "The runner adapter it names, by name.",
           "type": "string"
@@ -4339,7 +4348,8 @@
       "required": [
         "seat",
         "runner",
-        "model"
+        "model",
+        "reasoning"
       ],
       "type": "object"
     },
@@ -4453,6 +4463,10 @@
         "paused": {
           "type": "boolean"
         },
+        "reasoning": {
+          "description": "The reasoning level the seat's next run is given, in the agent\ntool's own naming: its binding's, or `medium` where the binding\nnames none.",
+          "type": "string"
+        },
         "role": {
           "$ref": "#/$defs/Role"
         },
@@ -4508,6 +4522,7 @@
         "stopped",
         "runner",
         "model",
+        "reasoning",
         "held_by"
       ],
       "type": "object"

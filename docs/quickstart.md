@@ -105,6 +105,7 @@ runner = "claude"                      # the agent tool: claude or codex
 role = "builder"
 runner = "claude"
 model = "claude-sonnet-5-5"            # optional: a full model name, not an alias
+reasoning = "high"                     # optional: the reasoning level; medium if none
 
 [agents.wren]
 role = "auditor"
@@ -127,6 +128,18 @@ what is written, and an alias moves to a newer model when one ships, so
 runs on different days would not be comparable. Two seats may name the
 same model.
 
+`reasoning` is the level the agent tool reasons at, in that tool's own
+naming. Where a binding names none, `medium` is passed: every run is
+given a level chosen in the project, never the tool's own default or
+your own settings for the tool, so a seat that ran at another level
+before runs at medium until its binding names one. For Claude Code the
+levels are those of its `--effort` (`low`, `medium`, `high`, `xhigh`,
+`max`), and a binding naming another is refused when the configuration
+is read. For the OpenAI agent CLI the levels depend on the model, and
+the level is passed as written, as its `model_reasoning_effort`. Each
+run's start in the log records the level it was given, beside its
+runner and model.
+
 `runner` names a seat's agent tool. `runner = "claude"` is Claude Code,
 and a seat with no `runner` line is read the same way. One other is
 built: `runner = "codex"` starts the seat on the OpenAI agent CLI, the
@@ -139,8 +152,9 @@ A seat's binding is set without editing the file by hand, and each of
 these leaves the rest of the file as it is, comments included:
 
 ```sh
-ris seat add finch --role builder --runner codex --model gpt-5.5
+ris seat add finch --role builder --runner codex --model gpt-5.5 --reasoning high
 ris seat set finch --runner claude --model claude-opus-5-5
+ris seat set finch --reasoning xhigh
 ris seat set finch --default-model     # take the model out: the tool's default
 ris seat name-runners                  # write runner = "claude" where a seat names none
 ```
@@ -322,8 +336,9 @@ claim, paused by the person, a setup fault, the agent tool's usage
 limit (with the time it resets, when the tool says), or ended for any
 other ending, read from how its last run ended.
 
-Beneath each seat, `ris status` names the agent tool that runs it and
-the model its binding in `.osiris/config.toml` asks for. A seat whose
+Beneath each seat, `ris status` names the agent tool that runs it, the
+reasoning level its next run is given, and the model its binding in
+`.osiris/config.toml` asks for. A seat whose
 binding names no model runs on the tool's own default. Claude Code
 names the model in its output, and `ris logs <seat>` shows it at the
 top of the run, beside what the binding asked for where they differ.

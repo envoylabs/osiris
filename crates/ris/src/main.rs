@@ -507,8 +507,12 @@ enum SeatCmd {
         /// without one, the tool's default.
         #[arg(long)]
         model: Option<String>,
+        /// The reasoning level it runs at, in the tool's own naming (for
+        /// claude: low, medium, high, xhigh or max); without one, medium.
+        #[arg(long)]
+        reasoning: Option<String>,
     },
-    /// Set the runner or the model in a seat's binding in
+    /// Set the runner, the model or the reasoning level in a seat's binding in
     /// .osiris/config.toml, changing that seat's lines alone. The
     /// person's only.
     Set {
@@ -522,6 +526,9 @@ enum SeatCmd {
         /// Take the model out, so the seat runs on the tool's default.
         #[arg(long)]
         default_model: bool,
+        /// The reasoning level it runs at, in the tool's own naming.
+        #[arg(long)]
+        reasoning: Option<String>,
     },
     /// Write runner = "claude" into every seat's binding that names no
     /// runner, which is how such a binding is read; no other line
@@ -990,19 +997,36 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
             role,
             runner,
             model,
-        } => cmd::seat::add(p, actor, name, role, runner.as_deref(), model.as_deref()),
+            reasoning,
+        } => cmd::seat::add(
+            p,
+            actor,
+            name,
+            role,
+            runner.as_deref(),
+            model.as_deref(),
+            reasoning.as_deref(),
+        ),
         SeatCmd::Set {
             seat,
             runner,
             model,
             default_model,
+            reasoning,
         } => {
             let model = match (model, default_model) {
                 (Some(m), _) => Some(Some(m.as_str())),
                 (None, true) => Some(None),
                 (None, false) => None,
             };
-            cmd::seat::set(p, actor, seat, runner.as_deref(), model)
+            cmd::seat::set(
+                p,
+                actor,
+                seat,
+                runner.as_deref(),
+                model,
+                reasoning.as_deref(),
+            )
         }
         SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
         SeatCmd::Start { seat, quiet } => cmd::seat::start(p, actor, seat, *quiet || json),

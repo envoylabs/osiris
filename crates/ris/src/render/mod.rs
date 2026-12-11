@@ -648,12 +648,13 @@ fn is_current(l: &Loaded, m: &Message) -> bool {
 }
 
 /// A seat's binding in a few words, as `ris seat add` and `ris seat
-/// set` say it: the runner adapter that drives it, and the model it
-/// asks for or that it runs on the tool's default.
-pub fn binding_words(runner: &str, model: Option<&str>) -> String {
+/// set` say it: the runner adapter that drives it, the reasoning level
+/// its runs are given, and the model it asks for or that it runs on the
+/// tool's default.
+pub fn binding_words(runner: &str, reasoning: &str, model: Option<&str>) -> String {
     match model {
-        Some(model) => format!("on {runner}, model {model}"),
-        None => format!("on {runner}, on the tool's default model"),
+        Some(model) => format!("on {runner}, reasoning {reasoning}, model {model}"),
+        None => format!("on {runner}, reasoning {reasoning}, on the tool's default model"),
     }
 }
 

@@ -25,12 +25,16 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         runner: "claude".into(),
         model: Some("opus".into()),
         runs_name_model: true,
+        reasoning: "medium".into(),
         held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../heron");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 4, "{text}");
-    assert_eq!(lines[3].trim_start(), "on claude, model opus");
+    assert_eq!(
+        lines[3].trim_start(),
+        "on claude, reasoning medium, model opus"
+    );
     assert_eq!(
         lines[2].trim_start(),
         "setup fault: cannot write the build cache"
@@ -94,6 +98,7 @@ fn a_stopped_seat_says_why_beside_it() {
         runner: "claude".into(),
         model: None,
         runs_name_model: true,
+        reasoning: "medium".into(),
         held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
@@ -110,7 +115,7 @@ fn a_stopped_seat_says_why_beside_it() {
     let lines: Vec<&str> = said.lines().collect();
     assert_eq!(lines.len(), 4, "{said}");
     assert!(
-        lines[1].trim_start().starts_with("on codex, model"),
+        lines[1].trim_start().starts_with("on codex, reasoning"),
         "{said}"
     );
     assert_eq!(lines[2].trim_start(), "on codex: held by its sandbox");
@@ -140,15 +145,22 @@ fn a_stopped_seat_says_why_beside_it() {
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
 }
 
-/// Every seat says which agent tool runs it and on which model: the
-/// one its binding asks for, or the tool's default, which `ris logs`
-/// names for a tool whose output says it and which is recorded nowhere
-/// for one whose output does not. On each adapter, with a model and
-/// without.
+/// Every seat says which agent tool runs it, at which reasoning level,
+/// and on which model: the one its binding asks for, or the tool's
+/// default, which `ris logs` names for a tool whose output says it and
+/// which is recorded nowhere for one whose output does not. On each
+/// adapter, with a model and without, and with a level and without.
 #[test]
 fn every_seat_says_its_runner_and_its_model() {
     let seat = |runner: &str, model: Option<&str>| {
         let adapter = crate::adapter::named(Some(runner)).unwrap();
+        let binding = crate::config::AgentConfig {
+            role: Role::Builder,
+            runner: Some(runner.to_owned()),
+            model: None,
+            reasoning: (runner == "codex").then(|| "xhigh".to_owned()),
+            start: true,
+        };
         Seat {
             seat: "rook".into(),
             role: Role::Builder,
@@ -166,6 +178,7 @@ fn every_seat_says_its_runner_and_its_model() {
             runner: runner.into(),
             model: model.map(str::to_owned),
             runs_name_model: adapter.names_model(),
+            reasoning: binding.reasoning_level().to_owned(),
             held_by: Vec::new(),
         }
     };
@@ -179,19 +192,20 @@ fn every_seat_says_its_runner_and_its_model() {
     };
     assert_eq!(
         said(seat("claude", Some("claude-opus-5-5"))),
-        "on claude, model claude-opus-5-5"
+        "on claude, reasoning medium, model claude-opus-5-5"
     );
     assert_eq!(
         said(seat("codex", Some("gpt-5.5"))),
-        "on codex, model gpt-5.5"
+        "on codex, reasoning xhigh, model gpt-5.5"
     );
     assert_eq!(
         said(seat("claude", None)),
-        "on claude, model: the tool's default; `ris logs rook` names the one a run used"
+        "on claude, reasoning medium, model: the tool's default; \
+         `ris logs rook` names the one a run used"
     );
     assert_eq!(
         said(seat("codex", None)),
-        "on codex, model: the tool's default, which its runs do not record; \
+        "on codex, reasoning xhigh, model: the tool's default, which its runs do not record; \
          name one in the seat's binding to know it"
     );
 }

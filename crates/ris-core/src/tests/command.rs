@@ -1065,12 +1065,19 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         actor,
         runner: t("claude"),
         model: None,
+        reasoning: Some(t("medium")),
     };
     assert_eq!(
         h.run(start(Actor::Agent(agent("heron")))),
         Err(Refusal::SeatControlIsForThePerson)
     );
     h.must(start(Actor::Person));
+    // The event records what the run was given, and nothing it was not.
+    let started = h.log.last().unwrap();
+    let said = |field| started.text_field(field).map(|t| t.as_str().to_owned());
+    assert_eq!(said("runner").as_deref(), Some("claude"));
+    assert_eq!(said("reasoning").as_deref(), Some("medium"));
+    assert_eq!(said("model"), None);
     assert!(matches!(
         h.run(start(Actor::Person)),
         Err(Refusal::AlreadyRunning { .. })
