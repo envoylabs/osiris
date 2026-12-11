@@ -135,7 +135,7 @@ fn progress_item(l: &Loaded, i: &Item) -> schema::ProgressItem {
 /// The start of a goal: its first sentence, which ends at the first
 /// full stop followed by white space, or the whole goal when it has
 /// none; cut at [`GOAL_START`] characters, ending in `…` when cut.
-fn goal_start(goal: &str) -> String {
+pub(crate) fn goal_start(goal: &str) -> String {
     let end = goal
         .char_indices()
         .find(|&(n, c)| c == '.' && goal[n + 1..].starts_with(char::is_whitespace))
