@@ -406,13 +406,35 @@
     if (on !== null && rows[on]) { rows[on].focus({ preventScroll: true }); }
   };
 
-  // Show the decision `id`, and keep it in the page's address.
+  // Show the decision `id`, and keep it in the page's address. Where a
+  // row had the keyboard's focus, the focus goes with the reader to the
+  // row of the decision now shown, so Enter there acts on it.
   var select = function (id) {
+    var focused = focusedRow() !== null;
     chosen = id;
     draw();
     keepInAddress();
-    if (rows[id] && rows[id].scrollIntoView) { rows[id].scrollIntoView({ block: "nearest" }); }
+    if (!rows[id]) { return; }
+    if (focused) { rows[id].focus({ preventScroll: true }); }
+    if (rows[id].scrollIntoView) { rows[id].scrollIntoView({ block: "nearest" }); }
   };
+
+  // The decision and the filters the page's address names, read into
+  // the reader's place; a filter it does not name is not set.
+  var readAddress = function () {
+    chosen = addressed("decision") || null;
+    FILTERS.forEach(function (name) { filter[name] = addressed(name); });
+  };
+  // The address changed from outside the view (Back, Forward, or the
+  // reader editing it): what it names is drawn. A change the view made
+  // itself names what is drawn already, and draws nothing.
+  window.addEventListener("hashchange", function () {
+    if (current === null) { return; }
+    var was = JSON.stringify([chosen, filter]);
+    readAddress();
+    var named = JSON.stringify([chosen, filter]);
+    if (named !== was) { draw(); }
+  });
 
   // A filter set from its box: the list narrowed to it, and the filters
   // and the decision then shown kept in the page's address.
@@ -424,11 +446,11 @@
     });
   });
 
-  // Whether this view is the one shown: in a page of several views the
-  // body says which is (`data-shown`); on a page of its own it is.
+  // Whether this view is the one shown: the window's page, the one
+  // page this view is served in, says which is on its body
+  // (`data-shown`).
   var here = function () {
-    var shown = document.body.getAttribute("data-shown");
-    return shown === null || shown === "decisions";
+    return document.body.getAttribute("data-shown") === "decisions";
   };
   // `n` shows the next decision in the list as narrowed and `p` the
   // previous one, and `f` takes the focus to the first filter, from
@@ -460,8 +482,7 @@
     draw();
   };
 
-  chosen = addressed("decision") || null;
-  FILTERS.forEach(function (name) { filter[name] = addressed(name); });
+  readAddress();
   window.showDecisions(JSON.parse(document.getElementById("decisions-data").textContent));
 
   // The document's age grows with nothing drawn: look at it each second.

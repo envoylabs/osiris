@@ -1470,3 +1470,85 @@ fn a_later_document_keeps_the_filters_set() {
     );
     assert_eq!(s["choices"]["by"], json!(["", "person", "egret", "heron"]));
 }
+
+/// Where a row has the keyboard's focus, the focus goes with the reader
+/// to the decision `n` or `p` shows, so Enter acts on it; with no row
+/// focused, none is given the focus.
+#[test]
+fn the_focus_goes_with_the_decision_chosen() {
+    let mut page = on_decisions(&at("decisions"));
+    page.act("__decisionsRow('D-3').focus(); __key('n');");
+    let s = decisions_state(&mut page);
+    assert_eq!(
+        (&s["picked"], &s["focused"]),
+        (&json!("D-2"), &json!("D-2"))
+    );
+    page.act("__key('Enter');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-2");
+    page.act("__key('n');");
+    let s = decisions_state(&mut page);
+    assert_eq!(
+        (&s["picked"], &s["focused"]),
+        (&json!("D-1"), &json!("D-1"))
+    );
+    page.act("__key('p');");
+    let s = decisions_state(&mut page);
+    assert_eq!(
+        (&s["picked"], &s["focused"]),
+        (&json!("D-2"), &json!("D-2"))
+    );
+
+    page.act("__blur(); __key('n');");
+    let s = decisions_state(&mut page);
+    assert_eq!((&s["picked"], &s["focused"]), (&json!("D-1"), &Value::Null));
+}
+
+/// The reader goes to the address `address` (Back, Forward, or editing
+/// it), which a browser follows with `hashchange`.
+fn go(page: &mut Page, address: &str) {
+    page.act(&format!(
+        "window.location.hash = {}; __windowEvent('hashchange');",
+        Value::String(address.to_owned())
+    ));
+}
+
+/// Back and Forward draw the decision and the filters the address then
+/// names, and leave the address as it is.
+#[test]
+fn a_changed_address_draws_the_decision_and_filters_it_names() {
+    let mut page = on_decisions(&at("decisions"));
+    page.act("__key('n'); __key('n');");
+    assert_eq!(decisions_state(&mut page)["picked"], "D-1");
+
+    let back = format!("{}&decision=D-2", at("decisions"));
+    go(&mut page, &back);
+    assert_eq!(decisions_state(&mut page)["picked"], "D-2");
+    assert_eq!(work(&mut page)["address"], back);
+
+    // An address that names no decision shows the first listed.
+    go(&mut page, &at("decisions"));
+    assert_eq!(decisions_state(&mut page)["picked"], "D-3");
+
+    // Filters named: set, and the decision named shown where they list
+    // it, the first listed where they do not.
+    let narrowed = format!(
+        "{}&decision=D-3&kind=substantive&phase=P-1",
+        at("decisions")
+    );
+    go(&mut page, &narrowed);
+    let s = decisions_state(&mut page);
+    assert_eq!(
+        s["filters"],
+        json!({"kind": "substantive", "phase": "P-1", "by": ""})
+    );
+    assert_eq!(listed_ids(&s), ["D-2"]);
+    assert_eq!(s["picked"], "D-2");
+    assert_eq!(work(&mut page)["address"], narrowed);
+
+    // Back to no filters: the whole list again.
+    go(&mut page, &back);
+    let s = decisions_state(&mut page);
+    assert_eq!(s["filters"], json!({"kind": "", "phase": "", "by": ""}));
+    assert_eq!(listed_ids(&s), ["D-3", "D-2", "D-1"]);
+    assert_eq!(s["picked"], "D-2");
+}
