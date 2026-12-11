@@ -602,6 +602,19 @@ Functional core, imperative shell; hexagonal between components.
   and the sandbox is the boundary;
   `ris up` and `ris status` say so of each; its output is not yet read
   back, and is shown as the tool prints it.
+  A seat's binding names its runner, its model and its reasoning level
+  (medium where it names none), and whether its tool loads the person's
+  own setup for that tool (D-187): by default it does, on every tool,
+  so a seat has the settings, plugins, hooks, MCP servers and skills
+  the person has already chosen, and a hook or plugin of theirs acts on
+  the seat's session. `person_setup = false`, in a binding or in
+  `[runner]` for every seat whose binding says nothing, leaves it out
+  (D-190 for Claude Code's flags). What osiris sets for a seat holds
+  over the person's setup either way; where something there would undo
+  it (a `sandbox_mode` in the OpenAI agent CLI's `config.toml` turns the
+  seat's permissions profile off), the seat is refused before it starts
+  (D-191). `ris logs` names at the top of a run the model it used and
+  the plugins and MCP servers it loaded, where the tool's output says.
   `ris status` reads how a seat's last run ended and says why it
   stopped: nothing left to claim, work ready for it (a run that
   finished holding nothing while the open phase had items it could

@@ -19,6 +19,7 @@ fn agents(seats: &[(&str, Role)]) -> BTreeMap<String, AgentConfig> {
                     runner: None,
                     model: None,
                     reasoning: None,
+                    person_setup: None,
                     start: true,
                 },
             )

@@ -209,10 +209,24 @@ pub struct RunnerConfig {
     /// build needs none of that, such as one with vendored dependencies.
     #[serde(default = "default_true")]
     pub preflight: bool,
+    /// Whether a seat's agent tool loads the person's own setup for that
+    /// tool (their settings, plugins, hooks, MCP servers and skills), for
+    /// every seat whose binding does not say. Unset: loaded (D-187).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_setup: Option<bool>,
 }
 
 fn default_quiet_after_seconds() -> u64 {
     600
+}
+
+impl RunnerConfig {
+    /// Whether `seat`'s agent tool loads the person's own setup for that
+    /// tool: as its binding says, else as this table says for every
+    /// seat, else loaded (D-187).
+    pub fn loads_person_setup(&self, seat: &AgentConfig) -> bool {
+        seat.person_setup.or(self.person_setup).unwrap_or(true)
+    }
 }
 
 impl Default for RunnerConfig {
@@ -224,6 +238,7 @@ impl Default for RunnerConfig {
             write: Vec::new(),
             quiet_after_seconds: default_quiet_after_seconds(),
             preflight: true,
+            person_setup: None,
         }
     }
 }
@@ -278,6 +293,11 @@ pub struct AgentConfig {
     /// which the runner passes all the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
+    /// Whether the seat's agent tool loads the person's own setup for
+    /// that tool. Unset: as `[runner] person_setup` says, and loaded
+    /// where that says nothing either (`RunnerConfig::loads_person_setup`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_setup: Option<bool>,
     /// Whether `ris up` starts this seat's agent and `ris down` stops
     /// it. `false` marks an attended seat, one a person runs
     /// interactively beside the unattended ones: up still gives it a
@@ -488,40 +508,38 @@ impl Config {
         if let Some(level) = binding.reasoning {
             out.push_str(&format!("reasoning = {}\n", toml_string(level)));
         }
+        if let Some(on) = binding.person_setup {
+            out.push_str(&format!("person_setup = {on}\n"));
+        }
         let parsed = Self::parse(&out)?;
         parsed.check_agent_names()?;
         Ok(out)
     }
 
-    /// `text` with seat `name`'s binding changed and the rest of the
-    /// file as it was, comments included: its runner set where `runner`
-    /// names one; its model set where `model` is `Some(Some(_))` or
-    /// removed where it is `Some(None)`, so that the seat runs on the
-    /// tool's default; and its reasoning level set where `reasoning`
-    /// names one. Refused when `name` is not a seat, when no runner
-    /// adapter has the name `runner`, when the seat's tool does not take
-    /// the level it would then name, and when the seat's binding is not
-    /// written as a table of its own (`with_key` says how).
-    pub fn with_binding(
-        text: &str,
-        name: &str,
-        runner: Option<&str>,
-        model: Option<Option<&str>>,
-        reasoning: Option<&str>,
-    ) -> Result<String, String> {
+    /// `text` with seat `name`'s binding changed as `change` says and the
+    /// rest of the file as it was, comments included. Refused when `name`
+    /// is not a seat, when no runner adapter has the name of the runner
+    /// given, when the seat's tool does not take the reasoning level it
+    /// would then name, and when the seat's binding is not written as a
+    /// table of its own (`with_key` says how).
+    pub fn with_binding(text: &str, name: &str, change: &Change) -> Result<String, String> {
         if !Self::parse(text)?.agents.contains_key(name) {
             return Err(format!("{name} is not a seat in config.toml"));
         }
+        let string = |s: &str| toml::Value::String(s.to_owned());
         let mut out = text.to_owned();
-        if let Some(runner) = runner {
+        if let Some(runner) = change.runner {
             runner_known(runner)?;
-            out = with_key(&out, name, "runner", Some(runner))?;
+            out = with_key(&out, name, "runner", Some(string(runner)))?;
         }
-        if let Some(model) = model {
-            out = with_key(&out, name, "model", model)?;
+        if let Some(model) = change.model {
+            out = with_key(&out, name, "model", model.map(string))?;
         }
-        if let Some(level) = reasoning {
-            out = with_key(&out, name, "reasoning", Some(level))?;
+        if let Some(level) = change.reasoning {
+            out = with_key(&out, name, "reasoning", Some(string(level)))?;
+        }
+        if let Some(on) = change.person_setup {
+            out = with_key(&out, name, "person_setup", Some(toml::Value::Boolean(on)))?;
         }
         Self::parse(&out)?;
         Ok(out)
@@ -539,10 +557,10 @@ impl Config {
             .filter(|(_, a)| a.runner.is_none())
             .map(|(name, _)| name)
             .collect();
-        let first = crate::adapter::names()[0];
+        let first = toml::Value::String(crate::adapter::names()[0].to_owned());
         let mut out = text.to_owned();
         for name in &unnamed {
-            out = with_key(&out, name, "runner", Some(first))?;
+            out = with_key(&out, name, "runner", Some(first.clone()))?;
         }
         Self::parse(&out)?;
         Ok((out, unnamed))
@@ -634,8 +652,12 @@ preflight = true
 # tool is asked for, in its own naming; without one the seat runs on the
 # tool's default. reasoning, where given, is the reasoning level it runs
 # at (for claude: low, medium, high, xhigh or max); without one, medium
-# is passed. `ris seat add` writes them for a new seat and `ris seat set`
-# changes them, leaving the rest of this file as it is.
+# is passed. person_setup says whether the seat's tool loads your own
+# setup for that tool (your settings, plugins, hooks, MCP servers and
+# skills); without it, [runner] person_setup decides for every seat, and
+# with neither it is loaded, so a hook or plugin of yours acts on the
+# seat's session. `ris seat add` writes them for a new seat and `ris
+# seat set` changes them, leaving the rest of this file as it is.
 [agents.heron]
 role = \"lead\"
 runner = \"claude\"
@@ -655,6 +677,34 @@ pub struct Binding<'a> {
     pub runner: &'a str,
     pub model: Option<&'a str>,
     pub reasoning: Option<&'a str>,
+    /// Whether it loads the person's own setup for its tool; `None`
+    /// writes nothing, and `[runner]` or the default decides.
+    pub person_setup: Option<bool>,
+}
+
+/// A change to a seat's binding, as `ris seat set` gives it: each part
+/// that is `Some` is set, and the rest of the binding is left as it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Change<'a> {
+    /// The runner adapter, by name.
+    pub runner: Option<&'a str>,
+    /// The model; `Some(None)` takes it out, so the seat runs on the
+    /// tool's default.
+    pub model: Option<Option<&'a str>>,
+    /// The reasoning level.
+    pub reasoning: Option<&'a str>,
+    /// Whether it loads the person's own setup for its tool.
+    pub person_setup: Option<bool>,
+}
+
+impl Change<'_> {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.runner.is_none()
+            && self.model.is_none()
+            && self.reasoning.is_none()
+            && self.person_setup.is_none()
+    }
 }
 
 /// Refused unless a runner adapter has the name `runner`, naming the
@@ -675,14 +725,19 @@ fn toml_string(s: &str) -> String {
     toml::Value::String(s.to_owned()).to_string()
 }
 
-/// `text` with the key `key` of seat `name`'s table set to the string
-/// `value`, or removed with `None`, by changing that table's lines
-/// alone (`edit_lines`). The result is read back, and refused unless it
-/// is the document `text` holds with that one key changed: a seat
-/// written in another form than a table `[agents.<name>]` with one key
-/// a line (an inline table, dotted keys, a value over several lines) is
-/// left to be changed by hand.
-fn with_key(text: &str, name: &str, key: &str, value: Option<&str>) -> Result<String, String> {
+/// `text` with the key `key` of seat `name`'s table set to `value`, or
+/// removed with `None`, by changing that table's lines alone
+/// (`edit_lines`). The result is read back, and refused unless it is the
+/// document `text` holds with that one key changed: a seat written in
+/// another form than a table `[agents.<name>]` with one key a line (an
+/// inline table, dotted keys, a value over several lines) is left to be
+/// changed by hand.
+fn with_key(
+    text: &str,
+    name: &str,
+    key: &str,
+    value: Option<toml::Value>,
+) -> Result<String, String> {
     let by_hand = || {
         format!(
             "seat {name} in config.toml is not a table [agents.{name}] with one key a line; \
@@ -696,15 +751,15 @@ fn with_key(text: &str, name: &str, key: &str, value: Option<&str>) -> Result<St
         .and_then(|agents| agents.get_mut(name))
         .and_then(toml::Value::as_table_mut)
         .ok_or_else(by_hand)?;
+    let line = value.as_ref().map(toml::Value::to_string);
     match value {
         Some(v) => {
-            seat.insert(key.to_owned(), toml::Value::String(v.to_owned()));
+            seat.insert(key.to_owned(), v);
         }
         None => {
             seat.remove(key);
         }
     }
-    let line = value.map(toml_string);
     let out = edit_lines(text, name, key, line.as_deref()).ok_or_else(by_hand)?;
     match toml::from_str::<toml::Table>(&out) {
         Ok(got) if got == want => Ok(out),

@@ -33,8 +33,14 @@ rules hold throughout:
    `role`, `runner` (`claude` or `codex`, the agent tool that runs the
    seat), and `model` if they name one), and the `[runner]` lines the
    project needs (`write` for the build tool's cache, `[runner.allow]`
-   for its build and test commands). Show the draft; write it once they
-   approve. The file is theirs: they change it, and `ris up` applies it.
+   for its build and test commands). Tell them that a seat loads their
+   own setup for its tool by default (their settings, plugins, hooks,
+   MCP servers and skills, or the OpenAI agent CLI's `config.toml`), so
+   a hook or plugin of theirs acts on every seat's session, and that
+   `person_setup = false` in a seat's table, or in `[runner]` for every
+   seat, leaves it out; ask which they want. Show the draft; write it
+   once they approve. The file is theirs: they change it, and `ris up`
+   applies it.
 
 ## 2. Checks
 

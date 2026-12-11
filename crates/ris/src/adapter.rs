@@ -47,6 +47,19 @@ pub struct Inputs<'a> {
     /// The reasoning level to run at, in the tool's own naming: the
     /// seat's binding's, or [`DEFAULT_REASONING`] where it names none.
     pub reasoning: &'a str,
+    /// Whether the tool loads the person's own setup for it (their
+    /// settings, plugins, hooks, MCP servers and skills), as
+    /// `crate::config::RunnerConfig::loads_person_setup` says for the
+    /// seat.
+    pub person_setup: bool,
+}
+
+/// What a run loaded of the person's own setup for its tool, as the
+/// run's output names it: its plugins and MCP servers, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    pub plugins: Vec<String>,
+    pub mcp_servers: Vec<String>,
 }
 
 /// The reasoning level a seat runs at when its binding names none. Each
@@ -104,6 +117,28 @@ pub trait Adapter: Sync {
     /// and a level is passed as written.
     fn reasoning_levels(&self) -> Option<&'static [&'static str]> {
         None
+    }
+
+    /// The plugins and MCP servers a run loaded, as the lines `text` of
+    /// its output name them; `None` where they name none. Always `None`
+    /// for a tool whose output never says (`names_setup`).
+    fn run_setup(&self, _text: &str) -> Option<Setup> {
+        None
+    }
+
+    /// Whether this tool's output names the plugins and MCP servers a
+    /// run loaded.
+    fn names_setup(&self) -> bool {
+        false
+    }
+
+    /// What in the person's own setup for this tool would undo the
+    /// limits osiris gives a seat, were the seat to load it, a line
+    /// each; empty where nothing would. Read from where the tool keeps
+    /// that setup, so `ris seat start` can refuse such a seat before it
+    /// runs.
+    fn setup_undoes_limits(&self) -> Vec<String> {
+        Vec::new()
     }
 
     /// What holds a seat on this tool, a line each, where that is not

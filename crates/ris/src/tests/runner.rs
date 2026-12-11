@@ -108,11 +108,13 @@ fn the_model_line_says_what_was_used_beside_what_was_asked() {
     assert_eq!(model_line(None, Some(None)), None);
 }
 
-/// `ris logs` puts the model line at the top of a run, once, however
-/// the run's lines arrive; a run that names no model has none.
+/// `ris logs` puts the model and what the run loaded of the person's
+/// setup at the top of a run, once, however the run's lines arrive; a
+/// run whose output has not named them yet has neither. A run of a tool
+/// whose output names neither says so at its top.
 #[test]
 fn a_run_that_names_its_model_shows_it_first_and_once() {
-    let init = r#"{"type":"system","subtype":"init","model":"claude-fable-5-2"}"#;
+    let init = r#"{"type":"system","subtype":"init","model":"claude-fable-5-2","plugins":[{"name":"notes","path":"cache/notes"}],"mcp_servers":[]}"#;
     let said =
         r#"{"type":"assistant","message":{"content":[{"type":"text","text":"claiming I-3"}]}}"#;
     let mut named = false;
@@ -121,6 +123,7 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
         first,
         [
             "model: claude-fable-5-2 (the tool's default: its binding names none)",
+            "plugins: notes; MCP servers: none",
             "claiming I-3"
         ]
     );
@@ -129,17 +132,46 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     assert_eq!(later, ["claiming I-3"]);
 
     // A run whose output names none shows only its lines, and leaves
-    // the model to be shown should a later line name it.
+    // the top to be shown should a later line name it.
     let mut named = false;
     assert_eq!(
         shown_lines(&Claude, &[said], Some(Some("opus")), &mut named),
         ["claiming I-3"]
     );
     assert!(!named);
+    assert_eq!(
+        shown_lines(&Claude, &[], None, &mut named),
+        Vec::<String>::new()
+    );
+    assert!(!named);
+
+    // The other tool's output names neither, and says so once.
     let codex = crate::adapter::named(Some("codex")).unwrap();
     let ran = r#"{"type":"item.completed","item":{"id":"0","type":"agent_message","text":"done"}}"#;
+    let mut named = false;
+    assert_eq!(
+        shown_lines(codex, &[ran], Some(None), &mut named),
+        [
+            "plugins and MCP servers: not named in this tool's output",
+            "done"
+        ]
+    );
+    assert!(named);
     assert_eq!(shown_lines(codex, &[ran], Some(None), &mut named), ["done"]);
-    assert!(!named);
+}
+
+/// The setup line names each plugin and MCP server, or none of either.
+#[test]
+fn the_setup_line_names_what_was_loaded() {
+    let setup = crate::adapter::Setup {
+        plugins: vec!["a".into(), "b".into()],
+        mcp_servers: vec!["docs".into()],
+    };
+    assert_eq!(setup_line(Some(&setup)), "plugins: a, b; MCP servers: docs");
+    assert_eq!(
+        setup_line(Some(&crate::adapter::Setup::default())),
+        "plugins: none; MCP servers: none"
+    );
 }
 
 #[test]

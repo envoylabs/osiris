@@ -4299,6 +4299,10 @@
             "null"
           ]
         },
+        "person_setup": {
+          "description": "Whether its runs load the person's own setup for its agent tool.",
+          "type": "boolean"
+        },
         "reasoning": {
           "description": "The reasoning level its runs are given: the one written for it,\nor `medium` where none was given.",
           "type": "string"
@@ -4319,7 +4323,8 @@
         "role",
         "runner",
         "model",
-        "reasoning"
+        "reasoning",
+        "person_setup"
       ],
       "type": "object"
     },
@@ -4332,6 +4337,10 @@
             "string",
             "null"
           ]
+        },
+        "person_setup": {
+          "description": "Whether its runs load the person's own setup for its agent tool.",
+          "type": "boolean"
         },
         "reasoning": {
           "description": "The reasoning level its runs are given: the one it names, or\n`medium` where it names none.",
@@ -4349,7 +4358,8 @@
         "seat",
         "runner",
         "model",
-        "reasoning"
+        "reasoning",
+        "person_setup"
       ],
       "type": "object"
     },
@@ -4463,6 +4473,10 @@
         "paused": {
           "type": "boolean"
         },
+        "person_setup": {
+          "description": "Whether the seat's next run loads the person's own setup for its\nagent tool: as its binding says, else as `[runner] person_setup`\nsays, else true.",
+          "type": "boolean"
+        },
         "reasoning": {
           "description": "The reasoning level the seat's next run is given, in the agent\ntool's own naming: its binding's, or `medium` where the binding\nnames none.",
           "type": "string"
@@ -4523,6 +4537,7 @@
         "runner",
         "model",
         "reasoning",
+        "person_setup",
         "held_by"
       ],
       "type": "object"

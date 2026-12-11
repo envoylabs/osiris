@@ -686,6 +686,8 @@ pub struct SeatAdded {
     /// The reasoning level its runs are given: the one written for it,
     /// or `medium` where none was given.
     pub reasoning: String,
+    /// Whether its runs load the person's own setup for its agent tool.
+    pub person_setup: bool,
 }
 
 /// `ris seat set`: the seat's binding as it now stands.
@@ -700,6 +702,8 @@ pub struct SeatBound {
     /// The reasoning level its runs are given: the one it names, or
     /// `medium` where it names none.
     pub reasoning: String,
+    /// Whether its runs load the person's own setup for its agent tool.
+    pub person_setup: bool,
 }
 
 /// `ris seat name-runners`.
@@ -858,6 +862,10 @@ pub struct SeatStatus {
     /// tool's own naming: its binding's, or `medium` where the binding
     /// names none.
     pub reasoning: String,
+    /// Whether the seat's next run loads the person's own setup for its
+    /// agent tool: as its binding says, else as `[runner] person_setup`
+    /// says, else true.
+    pub person_setup: bool,
     /// What holds the seat on that agent tool, a line each, where that
     /// is not the per-role list of commands; empty where it is.
     pub held_by: Vec<String>,

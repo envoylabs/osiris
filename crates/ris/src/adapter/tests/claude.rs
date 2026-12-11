@@ -102,6 +102,7 @@ fn claude_is_refused_rather_than_asked() {
         "{}",
         Some("m"),
         "max",
+        true,
     );
     assert!(
         args.windows(2)
@@ -116,6 +117,70 @@ fn claude_is_refused_rather_than_asked() {
     assert!(has("--model", "m"));
     assert!(has("--effort", "max"));
     assert!(!args.iter().any(|a| a.contains("skip-permissions")));
+}
+
+/// With the person's setup loaded, nothing leaves it out; with it left
+/// out, the user's settings, every MCP server and every skill are, and
+/// the rules (CLAUDE.md) and the login are kept: neither `--safe-mode`
+/// nor `--bare` is passed.
+#[test]
+fn the_person_s_setup_is_left_out_only_when_the_seat_says() {
+    let args = |person_setup| claude_args("go", &[], &[], "{}", None, "medium", person_setup);
+    let loaded = args(true);
+    for flag in [
+        "--setting-sources",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+    ] {
+        assert!(!loaded.iter().any(|a| a == flag), "{flag} in {loaded:?}");
+    }
+    let left_out = args(false);
+    assert!(
+        left_out
+            .windows(2)
+            .any(|w| w[0] == "--setting-sources" && w[1] == "project,local"),
+        "{left_out:?}"
+    );
+    for flag in ["--strict-mcp-config", "--disable-slash-commands"] {
+        assert!(left_out.iter().any(|a| a == flag), "{flag} in {left_out:?}");
+    }
+    for flag in ["--safe-mode", "--bare", "--mcp-config"] {
+        assert!(
+            !left_out.iter().any(|a| a == flag),
+            "{flag} in {left_out:?}"
+        );
+    }
+    // The rest of the command line is the same either way.
+    let rest: Vec<&String> = left_out
+        .iter()
+        .filter(|a| !WITHOUT_PERSON_SETUP.contains(&a.as_str()))
+        .collect();
+    assert_eq!(rest, loaded.iter().collect::<Vec<_>>());
+}
+
+/// A run names what it loaded of the person's setup on its init line:
+/// each plugin and MCP server by name, and nothing of their paths. A
+/// run with no such line names nothing; an init line with neither list
+/// names none of either.
+#[test]
+fn a_run_names_its_plugins_and_mcp_servers_on_its_init_line() {
+    assert!(Claude.names_setup());
+    let init = r#"{"type":"system","subtype":"init","model":"m","plugins":[{"name":"lsp-one","path":"cache/lsp-one/1.0.0","source":"lsp-one@market"},{"name":"notes","path":"cache/notes","source":"notes@market"}],"mcp_servers":[{"name":"docs","status":"connected","source":"plugin"},{"name":"tickets","status":"failed"}]}"#;
+    assert_eq!(
+        Claude.run_setup(init),
+        Some(crate::adapter::Setup {
+            plugins: vec!["lsp-one".into(), "notes".into()],
+            mcp_servers: vec!["docs".into(), "tickets".into()],
+        })
+    );
+    assert_eq!(
+        Claude.run_setup(r#"{"type":"system","subtype":"init"}"#),
+        Some(crate::adapter::Setup::default())
+    );
+    assert_eq!(
+        Claude.run_setup(r#"{"type":"assistant","message":{"content":[]}}"#),
+        None
+    );
 }
 
 /// The levels a binding may name for this tool are the ones its help
@@ -242,6 +307,7 @@ fn the_command_line_is_built_from_the_inputs_alone() {
         network: &network,
         model: None,
         reasoning: "low",
+        person_setup: false,
     });
     assert_eq!(
         args,
@@ -252,6 +318,7 @@ fn the_command_line_is_built_from_the_inputs_alone() {
             &sandbox_settings(&write, &["/r/.osiris/config.toml".to_owned()], &network),
             None,
             "low",
+            false,
         )
     );
 }

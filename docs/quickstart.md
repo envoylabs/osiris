@@ -116,6 +116,7 @@ write = ["~/.cargo"]                   # more paths agents may write, e.g. a bui
 network = ["*.crates.io"]              # hosts agents may reach, e.g. a registry
 quiet_after_seconds = 600              # ris status marks a seat quiet for longer possibly stuck
 preflight = true                       # ris up checks the seats can run the checks first
+person_setup = true                    # seats load your own setup for their tool (the default)
 
 [runner.allow]
 builder = ["Bash(cargo *)"]            # more tool permissions, in the agent tool's syntax
@@ -148,6 +149,27 @@ anything. `model` is then a name that tool takes. `[runner] program`
 and `[runner.allow]` are Claude Code's and are not read for such a
 seat; `[runner] write` and `network` are.
 
+`person_setup` says whether a seat's agent tool loads your own setup
+for that tool. By default it does, on every tool: a seat on Claude Code
+starts with your settings, plugins, hooks, MCP servers and skills, and
+a seat on the OpenAI agent CLI with your `config.toml`. So a seat works
+with what you have already chosen for the tool, and a hook or plugin of
+yours acts on the seat's session too: one that rewrites a command's
+output can hide work from it. `person_setup = false`, in a seat's
+binding or in `[runner]` for every seat whose binding says nothing,
+leaves your setup out. On Claude Code that is `--setting-sources
+project,local`, `--strict-mcp-config` and `--disable-slash-commands`:
+the login, the rules (`CLAUDE.md`) and osiris's own settings are still
+read, and a project's own MCP servers and skills are left out with
+yours. On the OpenAI agent CLI it is `--ignore-user-config`. What osiris
+sets for a seat holds over your setup either way, since it is given on
+the command line; but a `sandbox_mode` in that tool's `config.toml`
+turns off the permissions profile that holds the seat, so `ris seat
+start` refuses such a seat, names the key, and says to set
+`person_setup = false` for it or take the key out. `ris logs` names at
+the top of a Claude Code run the plugins and MCP servers it loaded; the
+OpenAI agent CLI's output names neither, and `ris logs` says so.
+
 A seat's binding is set without editing the file by hand, and each of
 these leaves the rest of the file as it is, comments included:
 
@@ -155,6 +177,7 @@ these leaves the rest of the file as it is, comments included:
 ris seat add finch --role builder --runner codex --model gpt-5.5 --reasoning high
 ris seat set finch --runner claude --model claude-opus-5-5
 ris seat set finch --reasoning xhigh
+ris seat set finch --person-setup false
 ris seat set finch --default-model     # take the model out: the tool's default
 ris seat name-runners                  # write runner = "claude" where a seat names none
 ```
@@ -339,9 +362,10 @@ the person, a setup fault, the agent tool's usage limit (with the time
 it resets, when the tool says), or ended for any other ending, read
 from how its last run ended.
 
-Beneath each seat, `ris status` names the agent tool that runs it, the
-reasoning level its next run is given, and the model its binding in
-`.osiris/config.toml` asks for. A seat whose
+Beneath each seat, `ris status` names the agent tool that runs it,
+whether with your own setup for that tool, the reasoning level its next
+run is given, and the model its binding in `.osiris/config.toml` asks
+for. A seat whose
 binding names no model runs on the tool's own default. Claude Code
 names the model in its output, and `ris logs <seat>` shows it at the
 top of the run, beside what the binding asked for where they differ.

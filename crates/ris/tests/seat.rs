@@ -135,7 +135,9 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         ],
     );
     assert!(
-        out.contains("seat finch added, on codex, reasoning xhigh, model gpt-5.5"),
+        out.contains(
+            "seat finch added, on codex with the person's setup, reasoning xhigh, model gpt-5.5"
+        ),
         "{out}"
     );
     assert!(
@@ -229,7 +231,10 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         ],
     );
     assert!(
-        out.contains("seat finch is on claude, reasoning xhigh, on the tool's default model"),
+        out.contains(
+            "seat finch is on claude with the person's setup, reasoning xhigh, \
+             on the tool's default model"
+        ),
         "{out}"
     );
     assert_eq!(
@@ -246,6 +251,38 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         read(),
         was.replace("reasoning = \"xhigh\"\n", "reasoning = \"high\"\n")
     );
+    // Whether it loads the person's setup: written as a boolean, said in
+    // the reply, and in ris status --json.
+    let was = read();
+    let out = ok(
+        &dir,
+        None,
+        &["seat", "set", "finch", "--person-setup", "false"],
+    );
+    assert!(
+        out.contains("on claude without the person's setup"),
+        "{out}"
+    );
+    assert_eq!(
+        read(),
+        was.replace(
+            "reasoning = \"high\"\n",
+            "reasoning = \"high\"\nperson_setup = false\n"
+        )
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&ok(&dir, None, &["--json", "status"])).unwrap();
+    let setup_of = |name: &str| {
+        json["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["seat"] == name)
+            .unwrap()["person_setup"]
+            .clone()
+    };
+    assert_eq!(setup_of("finch"), false);
+    assert_eq!(setup_of("kite"), true, "loaded where nothing says");
     let was = read();
     refused(None, &["seat", "set", "finch"]);
     refused(None, &["seat", "set", "nobody", "--runner", "codex"]);

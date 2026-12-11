@@ -129,6 +129,7 @@ fn the_network_is_on_only_with_a_list_and_the_proxy_that_enforces_it() {
             network,
             model: None,
             reasoning: "medium",
+            person_setup: true,
         });
         let enabled = setting(&args, "permissions.osiris")["network"]["enabled"].as_bool();
         assert_eq!(enabled, Some(proxied));
@@ -141,9 +142,9 @@ fn the_network_is_on_only_with_a_list_and_the_proxy_that_enforces_it() {
     }
 }
 
-/// The command line: an unattended run that prints JSON events, loads
-/// none of the person's settings, never asks, runs under the profile
-/// and ends with the prompt.
+/// The command line: an unattended run that prints JSON events, with
+/// the person's settings left out where the seat says, never asks, runs
+/// under the profile and ends with the prompt.
 #[test]
 fn the_command_line_is_an_unattended_run_under_the_profile() {
     let limits = profile(
@@ -160,6 +161,7 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
         true,
         Some("some-model"),
         "high",
+        false,
     );
     assert_eq!(args[0], "exec");
     for flag in [
@@ -226,6 +228,7 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
         false,
         None,
         "medium",
+        false,
     );
     assert!(!args.iter().any(|a| a == "-m"), "{args:?}");
 }
@@ -235,6 +238,95 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
 #[test]
 fn a_reasoning_level_is_passed_as_written() {
     assert_eq!(Codex.reasoning_levels(), None);
+}
+
+/// With the person's setup loaded their `config.toml` is not left out,
+/// and every key the seat's limits rest on is still given on the command
+/// line, where it holds over that file. The keys are the ones the
+/// adapter names, each found here; one left off the command line fails.
+#[test]
+fn the_limits_are_on_the_command_line_with_the_person_s_config_loaded() {
+    let limits = profile(true, &strings(&["/repo/.osiris"]), &[], &[], None);
+    let loaded = codex_args(
+        "p",
+        &limits,
+        "ris seat hook 7b7d",
+        false,
+        None,
+        "medium",
+        true,
+    );
+    assert!(
+        !loaded.iter().any(|a| a == "--ignore-user-config"),
+        "{loaded:?}"
+    );
+    let given: Vec<String> = settings(&loaded)
+        .iter()
+        .map(|s| s.split_once('=').unwrap().0.to_owned())
+        .collect();
+    for key in LIMIT_KEYS {
+        assert!(
+            given.iter().any(|g| g == key),
+            "{key} not given in {given:?}"
+        );
+    }
+    assert_eq!(
+        LIMIT_KEYS,
+        [
+            "approval_policy",
+            "default_permissions",
+            "permissions.osiris",
+            "hooks",
+            "project_doc_fallback_filenames",
+        ]
+    );
+    // The same limits either way: only the flag differs.
+    let left_out = codex_args(
+        "p",
+        &limits,
+        "ris seat hook 7b7d",
+        false,
+        None,
+        "medium",
+        false,
+    );
+    let without_flag: Vec<&String> = left_out
+        .iter()
+        .filter(|a| *a != "--ignore-user-config")
+        .collect();
+    assert_eq!(without_flag, loaded.iter().collect::<Vec<_>>());
+}
+
+/// What in the person's `config.toml` would turn the permissions profile
+/// off, were a seat to load it: `sandbox_mode` at the top, or in the
+/// profile `profile` selects; not in a profile it does not select, and
+/// nothing else.
+#[test]
+fn a_sandbox_mode_in_the_person_s_config_is_found() {
+    assert_eq!(
+        limits_undone_by("sandbox_mode = \"workspace-write\"\nmodel = \"m\"\n"),
+        ["sandbox_mode"]
+    );
+    assert_eq!(
+        limits_undone_by(
+            "profile = \"fast\"\n[profiles.fast]\nsandbox_mode = \"danger-full-access\"\n\
+             [profiles.slow]\nsandbox_mode = \"read-only\"\n"
+        ),
+        ["profiles.fast.sandbox_mode"]
+    );
+    for harmless in [
+        "",
+        "model = \"m\"\napproval_policy = \"on-request\"\n",
+        "[profiles.slow]\nsandbox_mode = \"read-only\"\n",
+        "profile = \"fast\"\n[profiles.fast]\nmodel = \"m\"\n",
+        "not toml at all [",
+    ] {
+        assert_eq!(
+            limits_undone_by(harmless),
+            Vec::<String>::new(),
+            "{harmless}"
+        );
+    }
 }
 
 /// The hook's command is `ris` as a seat runs it, with the seat's
@@ -254,6 +346,7 @@ fn the_hook_s_command_carries_the_role_s_list() {
         network: &[],
         model: None,
         reasoning: "medium",
+        person_setup: true,
     });
     let command = setting(&args, "hooks")["PreToolUse"][0]["hooks"][0]["command"]
         .as_str()
@@ -278,7 +371,15 @@ fn the_hook_s_command_carries_the_role_s_list() {
 fn a_path_with_a_quote_in_it_survives_the_command_line() {
     let odd = "/repo/it's a \"dir\"\\x";
     let limits = profile(true, &strings(&[odd]), &[], &[], None);
-    let args = codex_args("p", &limits, "ris seat hook 7b7d", false, None, "medium");
+    let args = codex_args(
+        "p",
+        &limits,
+        "ris seat hook 7b7d",
+        false,
+        None,
+        "medium",
+        true,
+    );
     assert_eq!(
         setting(&args, "permissions.osiris")["filesystem"][odd].as_str(),
         Some("write")
@@ -301,6 +402,7 @@ fn the_prompt_names_the_one_command_rule_and_the_role_s_commands() {
         network: &[],
         model: None,
         reasoning: "medium",
+        person_setup: true,
     });
     let prompt = args
         .iter()

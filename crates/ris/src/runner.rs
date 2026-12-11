@@ -233,11 +233,58 @@ pub fn model_line(used: Option<&str>, asked: Option<Option<&str>>) -> Option<Str
     })
 }
 
+/// The line `ris logs` shows at the top of a run for what it loaded of
+/// the person's own setup for its tool: the plugins and MCP servers its
+/// output names, or, for a tool whose output names neither (`None`),
+/// that it does not.
+pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
+    let listed = |names: &[String]| {
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    match setup {
+        Some(s) => format!(
+            "plugins: {}; MCP servers: {}",
+            listed(&s.plugins),
+            listed(&s.mcp_servers)
+        ),
+        None => "plugins and MCP servers: not named in this tool's output".to_owned(),
+    }
+}
+
+/// The lines `ris logs` shows at the top of a run, from `lines`, the
+/// run's next lines: the model the run used (`model_line`) and what it
+/// loaded of the person's setup (`setup_line`), as its output names
+/// them. For a tool whose output names them, nothing until it does; for
+/// one whose output names neither, the line that says so, once there
+/// are lines. `asked` is as `model_line` takes it.
+fn top_lines(reads: &dyn Adapter, lines: &[&str], asked: Option<Option<&str>>) -> Vec<String> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    if !reads.names_model() && !reads.names_setup() {
+        return vec![setup_line(None)];
+    }
+    let text = lines.join("\n");
+    let mut out: Vec<String> = model_line(reads.run_model(&text).as_deref(), asked)
+        .into_iter()
+        .collect();
+    match reads.run_setup(&text) {
+        Some(setup) => out.push(setup_line(Some(&setup))),
+        None if !reads.names_setup() && !out.is_empty() => out.push(setup_line(None)),
+        None => {}
+    }
+    out
+}
+
 /// What `ris logs` shows of `lines`, the next lines of a run, read by
-/// `reads`: each as the adapter renders it, with the model line
-/// (`model_line`) first where these lines name the model and `named`
-/// says it has not been shown yet, which `named` then records. `asked`
-/// is as `model_line` takes it.
+/// `reads`: each as the adapter renders it, after the lines for the top
+/// of the run (`top_lines`) where these lines give them and `named` says
+/// they have not been shown yet, which `named` then records. `asked` is
+/// as `model_line` takes it.
 pub fn shown_lines(
     reads: &dyn Adapter,
     lines: &[&str],
@@ -245,12 +292,9 @@ pub fn shown_lines(
     named: &mut bool,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    if !*named
-        && reads.names_model()
-        && let Some(top) = model_line(reads.run_model(&lines.join("\n")).as_deref(), asked)
-    {
-        out.push(top);
-        *named = true;
+    if !*named {
+        out = top_lines(reads, lines, asked);
+        *named = !out.is_empty();
     }
     out.extend(lines.iter().filter_map(|line| reads.render_line(line)));
     out

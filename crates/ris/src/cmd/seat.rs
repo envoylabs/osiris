@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ris::adapter::{Adapter, Inputs};
-use ris::config::{AgentConfig, ChecksConfig, RunnerConfig};
+use ris::config::{AgentConfig, Change, ChecksConfig, RunnerConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
@@ -26,96 +26,124 @@ fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
 }
 
 /// `ris seat add`: write a new seat into `.osiris/config.toml`, naming
-/// its runner (Claude Code's where `runner` is `None`), and its model
-/// and reasoning level where given. The person's.
+/// its runner (Claude Code's where `given` names none), and its model,
+/// reasoning level and whether it loads the person's setup where
+/// `given` names them. The person's.
 pub(crate) fn add(
     p: &Project,
     actor: &Actor,
     name: &str,
     role: &str,
-    runner: Option<&str>,
-    model: Option<&str>,
-    reasoning: Option<&str>,
+    given: &Change,
 ) -> Result<Output, CliError> {
     person_only(actor, "add")?;
     let role = ris::config::Role::parse(role).expect("clap admits only role names");
-    let runner = runner.unwrap_or(ris::adapter::names()[0]);
     let l = p.load()?;
     let retired = names_in_log(&l.state);
     let path = p.root.join(ris::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&path)?;
     let binding = ris::config::Binding {
         role,
-        runner,
-        model,
-        reasoning,
+        runner: given.runner.unwrap_or(ris::adapter::names()[0]),
+        model: given.model.flatten(),
+        reasoning: given.reasoning,
+        person_setup: given.person_setup,
     };
     let out = ris::config::Config::with_seat(&text, name, &binding, &retired)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
-    std::fs::write(&path, out)?;
+    std::fs::write(&path, &out)?;
     let next = if !role.writes() {
         format!("start it in the main checkout with RIS_AGENT={name}")
     } else {
         format!("`ris worktree {name}`, then start it there with RIS_AGENT={name}")
     };
-    let reasoning = reasoning.unwrap_or(ris::adapter::DEFAULT_REASONING);
+    let b = bound(&out, name)?;
     Ok(Output::of(
-        format!(
-            "seat {name} added, {}\n  next: {next}",
-            ris::render::binding_words(runner, reasoning, model)
-        ),
+        format!("seat {name} added, {}\n  next: {next}", b.words()),
         &schema::SeatAdded {
             seat: name.to_owned(),
             role,
-            runner: runner.to_owned(),
-            model: model.map(str::to_owned),
-            reasoning: reasoning.to_owned(),
+            runner: b.runner,
+            model: b.model,
+            reasoning: b.reasoning,
+            person_setup: b.person_setup,
         },
     ))
 }
 
-/// `ris seat set`: change the runner, the model or the reasoning level
-/// of a seat already in `.osiris/config.toml`, its lines alone. `model`
-/// is `Some(None)` to take the model out, so the seat runs on the
-/// tool's default. The person's.
+/// `ris seat set`: change the runner, the model, the reasoning level or
+/// whether it loads the person's setup, of a seat already in
+/// `.osiris/config.toml`, its lines alone. The person's.
 pub(crate) fn set(
     p: &Project,
     actor: &Actor,
     seat: &str,
-    runner: Option<&str>,
-    model: Option<Option<&str>>,
-    reasoning: Option<&str>,
+    change: &Change,
 ) -> Result<Output, CliError> {
     person_only(actor, "set")?;
-    if runner.is_none() && model.is_none() && reasoning.is_none() {
+    if change.is_empty() {
         return Err(CliError::Other(format!(
             "nothing to set\n  next: `ris seat set {seat}` with --runner, --model, \
-             --default-model or --reasoning"
+             --default-model, --reasoning or --person-setup"
         )));
     }
     let path = p.root.join(ris::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&path)?;
-    let out = ris::config::Config::with_binding(&text, seat, runner, model, reasoning)
+    let out = ris::config::Config::with_binding(&text, seat, change)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
     std::fs::write(&path, &out)?;
-    let bound = &ris::config::Config::parse(&out)
-        .map_err(CliError::Config)?
-        .agents[seat];
-    let runner = bound.runner.as_deref().unwrap_or(ris::adapter::names()[0]);
-    let model = bound.model.as_deref();
-    let reasoning = bound.reasoning_level();
+    let b = bound(&out, seat)?;
     Ok(Output::of(
         format!(
             "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts",
-            ris::render::binding_words(runner, reasoning, model)
+            b.words()
         ),
         &schema::SeatBound {
             seat: seat.to_owned(),
-            runner: runner.to_owned(),
-            model: model.map(str::to_owned),
-            reasoning: reasoning.to_owned(),
+            runner: b.runner,
+            model: b.model,
+            reasoning: b.reasoning,
+            person_setup: b.person_setup,
         },
     ))
+}
+
+/// A seat's binding as the configuration `text` now holds it, with
+/// what is unset read as a run reads it: the runner, the model, the
+/// reasoning level and whether it loads the person's setup.
+struct Bound {
+    runner: String,
+    model: Option<String>,
+    reasoning: String,
+    person_setup: bool,
+}
+
+impl Bound {
+    /// The binding in a few words, as `ris seat add` and `ris seat set`
+    /// say it.
+    fn words(&self) -> String {
+        ris::render::binding_words(
+            &self.runner,
+            self.person_setup,
+            &self.reasoning,
+            self.model.as_deref(),
+        )
+    }
+}
+
+/// `seat`'s binding in the configuration `text`.
+fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
+    let config = ris::config::Config::parse(text).map_err(CliError::Config)?;
+    let cfg = &config.agents[seat];
+    Ok(Bound {
+        runner: cfg
+            .runner
+            .clone()
+            .unwrap_or_else(|| ris::adapter::names()[0].to_owned()),
+        model: cfg.model.clone(),
+        reasoning: cfg.reasoning_level().to_owned(),
+        person_setup: config.runner.loads_person_setup(cfg),
+    })
 }
 
 /// `ris seat name-runners`: write `runner = "claude"` into every seat's
@@ -263,6 +291,26 @@ pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
     names.into_iter().collect()
 }
 
+/// Refused, before anything runs, when a seat that loads the person's
+/// own setup for its tool would load something there (`undone`) that
+/// undoes the limits osiris gives it (D-191), with the two ways out.
+fn refuse_setup_undoing_limits(
+    seat: &str,
+    runner: &str,
+    undone: &[String],
+) -> Result<(), CliError> {
+    if undone.is_empty() {
+        return Ok(());
+    }
+    Err(CliError::Config(format!(
+        "seat {seat} loads the person's own setup for {runner}, which would undo the limits \
+         that hold it: {}\n  \
+         next: `ris seat set {seat} --person-setup false`, or take {} out of that setup",
+        undone.join("; "),
+        if undone.len() == 1 { "it" } else { "them" }
+    )))
+}
+
 /// `ris seat start`: run a seat's agent through the runner and record
 /// its start and stop around it.
 pub(crate) fn start(
@@ -284,6 +332,9 @@ pub(crate) fn start(
             ris::adapter::names().join(", ")
         ))
     })?;
+    if p.config.runner.loads_person_setup(&cfg) {
+        refuse_setup_undoing_limits(seat, adapter.name(), &adapter.setup_undoes_limits())?;
+    }
     let l = p.load()?;
     let dir = ris::status::seats(p, &l)
         .into_iter()
@@ -437,6 +488,7 @@ fn agent_args(
         network: &runner.network,
         model: cfg.model.as_deref(),
         reasoning: cfg.reasoning_level(),
+        person_setup: runner.loads_person_setup(cfg),
     })
 }
 

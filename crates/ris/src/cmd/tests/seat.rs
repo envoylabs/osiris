@@ -21,6 +21,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         runner: None,
         model: Some("a-model".to_owned()),
         reasoning: Some("high".to_owned()),
+        person_setup: None,
         start: true,
     };
     let mut runner = RunnerConfig::default();
@@ -148,4 +149,57 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     };
     let args = agent_args(codex, "finch", &unset, &runner, &checks, &places);
     assert_eq!(effort(&args), ["model_reasoning_effort=\"medium\""]);
+}
+
+/// Whether a seat's tool loads the person's own setup: as the seat's
+/// binding says, else as `[runner]` says, else loaded. On each adapter,
+/// with the key on, off and unset in each place, the seat's own winning.
+#[test]
+fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
+    let places = Places {
+        root: Path::new("repo"),
+        rules: Path::new("repo/OSIRIS.md"),
+        dir: Path::new("repo-rook"),
+        git: None,
+    };
+    let checks = ChecksConfig::default();
+    // What shows each adapter's run leaves the person's setup out.
+    let claude = ris::adapter::named(Some("claude")).unwrap();
+    let codex = ris::adapter::named(Some("codex")).unwrap();
+    let left_out = |adapter: &dyn ris::adapter::Adapter, args: &[String]| match adapter.name() {
+        "claude" => args.iter().any(|a| a == "--setting-sources"),
+        _ => args.iter().any(|a| a == "--ignore-user-config"),
+    };
+    for adapter in [claude, codex] {
+        for (seat, runner, loaded) in [
+            (None, None, true),
+            (None, Some(true), true),
+            (None, Some(false), false),
+            (Some(true), None, true),
+            (Some(false), None, false),
+            (Some(true), Some(false), true),
+            (Some(false), Some(true), false),
+        ] {
+            let cfg = AgentConfig {
+                role: Role::Builder,
+                runner: Some(adapter.name().to_owned()),
+                model: None,
+                reasoning: None,
+                person_setup: seat,
+                start: true,
+            };
+            let runner_cfg = RunnerConfig {
+                person_setup: runner,
+                ..RunnerConfig::default()
+            };
+            assert_eq!(runner_cfg.loads_person_setup(&cfg), loaded);
+            let args = agent_args(adapter, "rook", &cfg, &runner_cfg, &checks, &places);
+            assert_eq!(
+                left_out(adapter, &args),
+                !loaded,
+                "{} with the seat's {seat:?} and the runner's {runner:?}: {args:?}",
+                adapter.name()
+            );
+        }
+    }
 }

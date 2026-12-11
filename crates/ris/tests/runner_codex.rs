@@ -50,6 +50,9 @@ impl World {
             .env("NO_COLOR", "1")
             .env("PATH", &self.bin)
             .env("HOME", &self.home)
+            // The tool's own setup is the one under this home, never the
+            // machine's.
+            .env_remove("CODEX_HOME")
             .output()
             .unwrap()
     }
@@ -209,6 +212,50 @@ fn up_refuses_a_seat_whose_tool_is_not_on_path_before_anything_changes() {
     assert!(!log.contains("run_started"), "{log}");
 }
 
+/// A seat that loads the person's own setup for the tool is refused
+/// before it starts when that setup sets `sandbox_mode`, which would turn
+/// its permissions profile off; nothing is recorded. Set not to load it,
+/// the seat starts, with the person's config left out.
+#[test]
+fn a_seat_that_would_load_a_sandbox_mode_is_refused_before_it_starts() {
+    let w = world("codex-setup");
+    install_stand_in(&w.bin);
+    w.ok(&["worktree", "rook"]);
+    let codex_home = w.home.join(".codex");
+    fs::create_dir_all(&codex_home).unwrap();
+    fs::write(
+        codex_home.join("config.toml"),
+        "model = \"theirs\"\nsandbox_mode = \"danger-full-access\"\n",
+    )
+    .unwrap();
+
+    let out = w.ris(None, &["seat", "start", "rook"]);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains(
+            "seat rook loads the person's own setup for codex, which would undo the limits \
+             that hold it: sandbox_mode in its config.toml turns the permissions profile off"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("next: `ris seat set rook --person-setup false`"),
+        "{said}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("ARG "));
+    assert!(!w.ok(&["log"]).contains("run_started"));
+
+    w.ok(&["seat", "set", "rook", "--person-setup", "false"]);
+    let status = w.ok(&["status"]);
+    assert!(
+        status.contains("on codex without the person's setup"),
+        "{status}"
+    );
+    let text = w.ok(&["seat", "start", "rook"]);
+    assert!(args_in(&text).contains(&"--ignore-user-config"), "{text}");
+}
+
 #[test]
 fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     let w = world("codex-run");
@@ -223,12 +270,14 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
         "it runs in its worktree: {text}"
     );
 
-    // An unattended run, with none of the person's settings and none of
-    // the first tool's arguments.
+    // An unattended run, with the person's settings loaded, since the
+    // config says nothing of them, and none of the first tool's
+    // arguments.
     assert_eq!(args[0], "exec");
-    for flag in ["--json", "--ignore-user-config", "--ephemeral"] {
+    for flag in ["--json", "--ephemeral"] {
         assert!(args.contains(&flag), "{flag} in {args:?}");
     }
+    assert!(!args.contains(&"--ignore-user-config"), "{args:?}");
     let model = args.iter().position(|a| *a == "-m").unwrap();
     assert_eq!(args[model + 1], "some-model");
     assert!(args.contains(&"approval_policy=\"never\""), "{args:?}");
@@ -334,7 +383,7 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
         "{status}"
     );
     assert!(
-        status.contains("on codex, reasoning medium, model some-model"),
+        status.contains("on codex with the person's setup, reasoning medium, model some-model"),
         "{status}"
     );
     let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();

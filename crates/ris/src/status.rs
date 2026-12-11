@@ -78,6 +78,9 @@ pub struct Seat {
     /// The reasoning level its next run is given: its binding's, or
     /// `medium` where it names none.
     pub reasoning: String,
+    /// Whether its next run loads the person's own setup for its tool
+    /// (`crate::config::RunnerConfig::loads_person_setup`).
+    pub person_setup: bool,
     /// What holds it on that agent tool, a line each, where that is
     /// not the per-role list of commands (`Adapter::held_by`).
     pub held_by: Vec<String>,
@@ -400,6 +403,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 model: cfg.model.clone(),
                 runs_name_model: adapter.is_some_and(|a| a.names_model()),
                 reasoning: cfg.reasoning_level().to_owned(),
+                person_setup: p.config.runner.loads_person_setup(cfg),
                 held_by: adapter
                     .into_iter()
                     .flat_map(|a| a.held_by())
@@ -600,12 +604,16 @@ fn shown(p: &Project, path: &Path) -> String {
     crate::config::relative(&p.root, path).display().to_string()
 }
 
-/// Which agent tool runs a seat, at which reasoning level and on which
-/// model: the model its binding asks for, or that it runs on the tool's
-/// own default, which is known after a run only where the tool's output
-/// names it.
+/// Which agent tool runs a seat, whether with the person's own setup
+/// for it, at which reasoning level and on which model: the model its
+/// binding asks for, or that it runs on the tool's own default, which
+/// is known after a run only where the tool's output names it.
 fn runs_on(s: &Seat) -> String {
-    let on = format!("on {}, reasoning {}", s.runner, s.reasoning);
+    let setup = if s.person_setup { "with" } else { "without" };
+    let on = format!(
+        "on {} {setup} the person's setup, reasoning {}",
+        s.runner, s.reasoning
+    );
     match (&s.model, s.runs_name_model) {
         (Some(model), _) => format!("{on}, model {model}"),
         (None, true) => format!(
@@ -718,6 +726,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             runner: s.runner.clone(),
             model: s.model.clone(),
             reasoning: s.reasoning.clone(),
+            person_setup: s.person_setup,
             held_by: s.held_by.clone(),
         })
         .collect();

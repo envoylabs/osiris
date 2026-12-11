@@ -511,8 +511,15 @@ enum SeatCmd {
         /// claude: low, medium, high, xhigh or max); without one, medium.
         #[arg(long)]
         reasoning: Option<String>,
+        /// Whether its tool loads your own setup for that tool (your
+        /// settings, plugins, hooks, MCP servers and skills); without
+        /// it, as [runner] person_setup says, and loaded where that
+        /// says nothing.
+        #[arg(long, value_name = "true|false")]
+        person_setup: Option<bool>,
     },
-    /// Set the runner, the model or the reasoning level in a seat's binding in
+    /// Set the runner, the model, the reasoning level or whether it
+    /// loads your own setup, in a seat's binding in
     /// .osiris/config.toml, changing that seat's lines alone. The
     /// person's only.
     Set {
@@ -529,6 +536,9 @@ enum SeatCmd {
         /// The reasoning level it runs at, in the tool's own naming.
         #[arg(long)]
         reasoning: Option<String>,
+        /// Whether its tool loads your own setup for that tool.
+        #[arg(long, value_name = "true|false")]
+        person_setup: Option<bool>,
     },
     /// Write runner = "claude" into every seat's binding that names no
     /// runner, which is how such a binding is read; no other line
@@ -998,35 +1008,35 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
             runner,
             model,
             reasoning,
-        } => cmd::seat::add(
-            p,
-            actor,
-            name,
-            role,
-            runner.as_deref(),
-            model.as_deref(),
-            reasoning.as_deref(),
-        ),
+            person_setup,
+        } => {
+            let given = ris::config::Change {
+                runner: runner.as_deref(),
+                model: model.as_deref().map(Some),
+                reasoning: reasoning.as_deref(),
+                person_setup: *person_setup,
+            };
+            cmd::seat::add(p, actor, name, role, &given)
+        }
         SeatCmd::Set {
             seat,
             runner,
             model,
             default_model,
             reasoning,
+            person_setup,
         } => {
-            let model = match (model, default_model) {
-                (Some(m), _) => Some(Some(m.as_str())),
-                (None, true) => Some(None),
-                (None, false) => None,
+            let change = ris::config::Change {
+                runner: runner.as_deref(),
+                model: match (model, default_model) {
+                    (Some(m), _) => Some(Some(m.as_str())),
+                    (None, true) => Some(None),
+                    (None, false) => None,
+                },
+                reasoning: reasoning.as_deref(),
+                person_setup: *person_setup,
             };
-            cmd::seat::set(
-                p,
-                actor,
-                seat,
-                runner.as_deref(),
-                model,
-                reasoning.as_deref(),
-            )
+            cmd::seat::set(p, actor, seat, &change)
         }
         SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
         SeatCmd::Start { seat, quiet } => cmd::seat::start(p, actor, seat, *quiet || json),

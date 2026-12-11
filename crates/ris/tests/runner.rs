@@ -132,8 +132,18 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert_eq!(after("--permission-mode"), "dontAsk");
     assert_eq!(after("--permission-prompts"), "none");
     assert_eq!(after("--model"), "some-model");
-    // Its binding names no reasoning level, so it runs at medium.
+    // Its binding names no reasoning level, so it runs at medium; and
+    // nothing in the config says whether it loads the person's setup,
+    // so it does, as a seat always has on this tool: nothing leaves it
+    // out.
     assert_eq!(after("--effort"), "medium");
+    for flag in [
+        "--setting-sources",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+    ] {
+        assert!(!args.contains(&flag), "{flag} in {args:?}");
+    }
     let allow = after("--allowedTools");
     for t in [
         "Edit",
@@ -358,7 +368,9 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
         if init {
             script.push_str(
                 "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\
-                 \"session_id\":\"s-1\",\"model\":\"claude-fable-5-2\"}'\n",
+                 \"session_id\":\"s-1\",\"model\":\"claude-fable-5-2\",\
+                 \"plugins\":[{\"name\":\"notes\",\"path\":\"cache/notes\"}],\
+                 \"mcp_servers\":[{\"name\":\"docs\",\"status\":\"connected\"}]}'\n",
             );
         }
         script.push_str(
@@ -400,12 +412,12 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     // default model and medium.
     let status = r(&["status"]);
     assert!(
-        status.contains("on claude, reasoning high, model opus"),
+        status.contains("on claude with the person's setup, reasoning high, model opus"),
         "{status}"
     );
     assert!(
         status.contains(
-            "on claude, reasoning medium, model: the tool's default; \
+            "on claude with the person's setup, reasoning medium, model: the tool's default; \
              `ris logs kite` names the one a run used"
         ),
         "{status}"
@@ -443,6 +455,7 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
         shown.lines().collect::<Vec<_>>(),
         [
             "model: claude-fable-5-2 (its binding asked for opus)",
+            "plugins: notes; MCP servers: docs",
             "nothing for me",
             "== success =="
         ],

@@ -50,7 +50,11 @@ line of output per envelope, and ends once no seat is running; without
 Where a run's output names the model the tool used, as Claude Code's
 does, a run's first line is `model: <model>`, followed in brackets by
 the model its seat's binding asked for where that differs, or by the
-tool's default where the binding named none.
+tool's default where the binding named none; and the next is
+`plugins: <names>; MCP servers: <names>`, what the run loaded of the
+person's own setup (`none` for an empty list). For a tool whose output
+names neither, as the OpenAI agent CLI's does not, a run's first line
+is `plugins and MCP servers: not named in this tool's output`.
 
 ## Values
 
@@ -234,18 +238,21 @@ tool's default where the binding named none.
   model the seat's binding asks for, in the tool's own naming, or null
   where the binding names none and the seat runs on the tool's
   default; `reasoning`, the reasoning level the seat's next run is
-  given, its binding's or `medium` where the binding names none; and
-  `held_by`, what holds the seat on that agent tool, a line each, where
+  given, its binding's or `medium` where the binding names none;
+  `person_setup`, whether that run loads the person's own setup for its
+  agent tool (as the binding says, else as `[runner] person_setup`
+  says, else true); and `held_by`, what holds the seat on that agent tool, a line each, where
   that is not the per-role list of commands alone: empty for `claude`,
   and for `codex` the sandbox with a hook that refuses a command
   outside the list and fails open, and the two features of that tool
   its limits rest on.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
-  for it, or null where none was given, and `reasoning`, the level its
-  runs are given (`medium` where none was given). `ris seat set`: the
-  seat's binding as it now stands, `seat`, `runner`, `model` (null
-  where it names none) and `reasoning`. `ris seat name-runners`: `seats`, those whose
+  for it, or null where none was given, `reasoning`, the level its
+  runs are given (`medium` where none was given), and `person_setup`,
+  whether its runs load the person's own setup for its tool. `ris seat
+  set`: the seat's binding as it now stands, `seat`, `runner`, `model`
+  (null where it names none), `reasoning` and `person_setup`. `ris seat name-runners`: `seats`, those whose
   bindings named no runner and now name `runner`, in name order, empty
   when every binding named one.
 - `ris seat hook`: `allowed`, and `reason`, why the tool call is

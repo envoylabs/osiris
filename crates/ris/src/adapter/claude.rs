@@ -41,6 +41,7 @@ impl Adapter for Claude {
             &settings,
             inputs.model,
             inputs.reasoning,
+            inputs.person_setup,
         )
     }
 
@@ -71,7 +72,36 @@ impl Adapter for Claude {
     fn reasoning_levels(&self) -> Option<&'static [&'static str]> {
         Some(EFFORT_LEVELS)
     }
+
+    fn run_setup(&self, text: &str) -> Option<super::Setup> {
+        run_setup(text)
+    }
+
+    fn names_setup(&self) -> bool {
+        true
+    }
 }
+
+/// What leaves the person's own setup out of a run (D-190), from the
+/// tool's help (read 2026-12-11): "--setting-sources: Comma-separated
+/// list of setting sources to load (user, project, local)", here without
+/// the user's, which hold the person's hooks and the plugins they have
+/// enabled; "--strict-mcp-config: Only use MCP servers from --mcp-config,
+/// ignoring all other MCP configurations", and none is given; and
+/// "--disable-slash-commands: Disable all skills and commands". The
+/// login, CLAUDE.md and osiris's own `--settings` are still read, which
+/// `--safe-mode` (CLAUDE.md off) and `--bare` (no login) would not keep.
+/// The last two leave out a project's own MCP servers and skills too.
+///
+/// Unknown, without a run of the tool: whether leaving out the user's
+/// settings leaves out every plugin the person installed, and whether the
+/// person's own CLAUDE.md in their home directory is still read.
+const WITHOUT_PERSON_SETUP: &[&str] = &[
+    "--setting-sources",
+    "project,local",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+];
 
 /// The levels Claude Code's `--effort` takes, as its help lists them
 /// (read 2026-12-11): "Effort level for the current session (low,
@@ -155,7 +185,8 @@ pub fn deny_edits(protected: &[PathBuf]) -> Vec<String> {
 
 /// Claude Code's command line for an unattended run: print mode,
 /// streamed JSON, refused rather than asked outside the allowlist, at
-/// the reasoning level `reasoning` (its `--effort`).
+/// the reasoning level `reasoning` (its `--effort`), and with the
+/// person's own setup for the tool left out unless `person_setup`.
 pub fn claude_args(
     prompt: &str,
     allow: &[String],
@@ -163,6 +194,7 @@ pub fn claude_args(
     settings: &str,
     model: Option<&str>,
     reasoning: &str,
+    person_setup: bool,
 ) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -192,6 +224,9 @@ pub fn claude_args(
     }
     args.push("--effort".into());
     args.push(reasoning.to_owned());
+    if !person_setup {
+        args.extend(WITHOUT_PERSON_SETUP.iter().map(|a| (*a).to_owned()));
+    }
     args
 }
 
@@ -297,11 +332,34 @@ pub fn run_end(text: &str) -> RunEnd {
 /// beside `claude_code_version` and `session_id`). `None` where no such
 /// line names one.
 pub fn run_model(text: &str) -> Option<String> {
+    init_line(text)?["model"].as_str().map(str::to_owned)
+}
+
+/// The first line of type `system` and subtype `init` in `text`.
+fn init_line(text: &str) -> Option<Value> {
     text.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|v| v["type"] == "system" && v["subtype"] == "init")?["model"]
-        .as_str()
-        .map(str::to_owned)
+        .find(|v| v["type"] == "system" && v["subtype"] == "init")
+}
+
+/// The plugins and MCP servers a run loaded, by name, from its `init`
+/// line: `plugins` and `mcp_servers`, each a list of objects with a
+/// `name` (seen in this project's run files, where a plugin also has a
+/// `path` and a `source` and an MCP server a `status`, none of which is
+/// read). `None` where there is no such line.
+pub fn run_setup(text: &str) -> Option<super::Setup> {
+    let init = init_line(text)?;
+    let names = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    Some(super::Setup {
+        plugins: names(&init["plugins"]),
+        mcp_servers: names(&init["mcp_servers"]),
+    })
 }
 
 /// Every tool use in a run log, in order. Lines that are not Claude

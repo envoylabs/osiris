@@ -40,7 +40,19 @@
 //!   git repository.
 //! - `--ignore-user-config`, in the help's words: "Do not load
 //!   $CODEX_HOME/config.toml; auth still uses CODEX_HOME". The person's
-//!   login works with their settings left out.
+//!   login works with their settings left out. It is passed only for a
+//!   seat whose binding, or `[runner]`, says not to load the person's
+//!   setup (D-187); by default their `config.toml` is loaded.
+//! - Precedence (the page Config basics, read 2026-12-09), "highest
+//!   precedence first": "CLI flags and --config overrides" first, the
+//!   user's `config.toml` fourth. So every key the seat's limits rest on
+//!   is given on the command line (`LIMIT_KEYS`), and holds over the
+//!   person's file. One thing a `-c` cannot undo: "If sandbox_mode
+//!   appears in any loaded config file, you pass --sandbox, or the
+//!   selected config profile sets sandbox_mode, Codex uses those older
+//!   sandbox settings instead of default_permissions" (the page
+//!   Permissions). A seat that would load such a file is refused before
+//!   it starts (`limits_undone_by`, D-191).
 //! - `-c key=value` gives one run a setting: dotted keys for nested
 //!   values, the value parsed as TOML and otherwise taken as a string.
 //!   The help marks it deprecated in favour of a dedicated flag or a key
@@ -104,6 +116,12 @@
 //! - what `--ignore-user-config` leaves loading from `CODEX_HOME`
 //!   besides the login (the documentation says the global `AGENTS.md`
 //!   there is read first);
+//! - with the person's `config.toml` loaded, whether a table given on
+//!   the command line, such as `hooks`, replaces the person's table of
+//!   that name or is joined to it, and whether their `[features]` can
+//!   turn the hook off (it is a guardrail; the profile is the boundary);
+//! - where `CODEX_HOME` is when it is not set: taken to be `~/.codex`,
+//!   where the file is on the machine this was built on;
 //! - whether a `.git` pointer file, which a seat's worktree has, marks a
 //!   project root.
 
@@ -163,6 +181,7 @@ impl Adapter for Codex {
             !inputs.network.is_empty(),
             inputs.model,
             inputs.reasoning,
+            inputs.person_setup,
         )
     }
 
@@ -189,7 +208,57 @@ impl Adapter for Codex {
     fn found_before_start(&self) -> bool {
         true
     }
+
+    /// The person's `config.toml` in `CODEX_HOME`, or in `~/.codex`
+    /// where that is not set, read for what in it would undo the seat's
+    /// limits. A file that is not there, or cannot be read, undoes
+    /// nothing; one that is not TOML is left for the tool to refuse.
+    fn setup_undoes_limits(&self) -> Vec<String> {
+        let home = std::env::var_os("CODEX_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")));
+        home.and_then(|h| std::fs::read_to_string(h.join("config.toml")).ok())
+            .map(|text| limits_undone_by(&text))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|key| format!("{key} in its config.toml turns the permissions profile off"))
+            .collect()
+    }
 }
+
+/// What in the person's `config.toml` (`text`) would turn off the
+/// permissions profile that holds a seat, were the seat to load it: a
+/// `sandbox_mode` at its top level, or in the profile its `profile` key
+/// selects, by the key's path. Empty where there is none, or the text is
+/// not TOML.
+pub fn limits_undone_by(text: &str) -> Vec<String> {
+    let Ok(config) = toml::from_str::<Table>(text) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    if config.contains_key("sandbox_mode") {
+        found.push("sandbox_mode".to_owned());
+    }
+    if let Some(profile) = config.get("profile").and_then(Value::as_str)
+        && config
+            .get("profiles")
+            .and_then(|p| p.get(profile))
+            .is_some_and(|p| p.get("sandbox_mode").is_some())
+    {
+        found.push(format!("profiles.{profile}.sandbox_mode"));
+    }
+    found
+}
+
+/// The keys the seat's limits rest on, each given on the command line,
+/// where they hold over the person's own `config.toml`.
+pub const LIMIT_KEYS: &[&str] = &[
+    "approval_policy",
+    "default_permissions",
+    "permissions.osiris",
+    "hooks",
+    "project_doc_fallback_filenames",
+];
 
 /// What holds a seat on this tool, as `ris up` and `ris status` say it.
 const HELD_BY: &[&str] = &[
@@ -380,6 +449,10 @@ pub fn hooks(command: &str) -> Table {
 /// effort value advertised by the model" (read 2026-12-11). Which
 /// levels a model advertises depends on the model, so the level is
 /// passed as written.
+///
+/// The person's own `config.toml` is loaded unless `person_setup` is
+/// off; every key the limits rest on (`LIMIT_KEYS`) is given here
+/// either way, where it holds over that file.
 pub fn codex_args(
     prompt: &str,
     limits: &Table,
@@ -387,11 +460,11 @@ pub fn codex_args(
     proxy: bool,
     model: Option<&str>,
     reasoning: &str,
+    person_setup: bool,
 ) -> Vec<String> {
     let mut args: Vec<String> = [
         "exec",
         "--json",
-        "--ignore-user-config",
         "--ephemeral",
         "--skip-git-repo-check",
         "--dangerously-bypass-hook-trust",
@@ -399,6 +472,9 @@ pub fn codex_args(
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
+    if !person_setup {
+        args.push("--ignore-user-config".into());
+    }
     if let Some(m) = model {
         args.push("-m".into());
         args.push(m.to_owned());
