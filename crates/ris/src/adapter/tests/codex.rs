@@ -285,6 +285,39 @@ fn a_path_with_a_quote_in_it_survives_the_command_line() {
     );
 }
 
+/// Before its first command, a seat held by the hook is told the rule
+/// the hook holds its form to and the commands its role may run, so
+/// that it does not first learn them from a refusal.
+#[test]
+fn the_prompt_names_the_one_command_rule_and_the_role_s_commands() {
+    let checks = ChecksConfig::parse("[checks.test]\ncommand = \"cargo test\"\n").unwrap();
+    let args = Codex.args(&Inputs {
+        prompt: "do the work",
+        role: Role::Builder,
+        checks: &checks,
+        allow: &strings(&["Bash(make *)"]),
+        write: &[],
+        protected: &[],
+        network: &[],
+        model: None,
+        reasoning: "medium",
+    });
+    let prompt = args
+        .iter()
+        .find(|a| a.starts_with("do the work"))
+        .expect("the prompt is passed");
+    assert!(prompt.contains("`ris rules`"), "{prompt}");
+    assert!(prompt.contains("one plain command a call"), "{prompt}");
+    assert!(
+        prompt.contains("no pipe, &&, semicolon, redirection or line break"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("a builder seat may run"), "{prompt}");
+    for command in ["`ris ...`", "`git ...`", "`cargo test`", "`make ...`"] {
+        assert!(prompt.contains(command), "{command}: {prompt}");
+    }
+}
+
 /// The prompt says where the rules are, since the tool may have loaded
 /// no rules file, and keeps what the runner wrote.
 #[test]

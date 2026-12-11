@@ -216,12 +216,34 @@ pub fn decide(limits: &Limits, call: &Value) -> Verdict {
     ))
 }
 
-/// A refusal in the hook's words: what was refused, and what to do.
+/// A refusal of what the seat's limits do not allow, in the hook's
+/// words: what was refused, and how to go on. A run stops on one only
+/// where the work cannot be done without what was refused, and then
+/// with the reason recorded in ris and nothing held, not only in the
+/// run's output.
 fn refused(what: String) -> Verdict {
+    Verdict::Refused(format!("refused by osiris: {what}. {GO_ON}"))
+}
+
+/// How a seat goes on after a refusal of what its limits do not allow.
+const GO_ON: &str = "Do not work around it. Go on with an allowed command where one \
+     does the work. Where the work cannot be done without what was refused, record that \
+     with `ris seat fault \"what is missing, and what needed it\"`, release the item you \
+     hold with `ris release I-n`, and then stop.";
+
+/// A refusal of a command for its form, in the hook's words: what in
+/// the form was refused, and to send it again as plain commands. The
+/// command may be one the role is allowed, so the run goes on.
+fn refused_for_form(what: String) -> Verdict {
     Verdict::Refused(format!(
-        "refused by osiris: {what}. Do not work around it: say what you needed, and stop."
+        "refused by osiris: {what}. {ONE_COMMAND} This is not a reason to stop: \
+         send the commands again that way."
     ))
 }
+
+/// The rule a seat held by this hook sends its commands by.
+pub const ONE_COMMAND: &str = "Send each command on its own, one plain command a call: \
+     no pipe, &&, semicolon, redirection or line break.";
 
 /// A shell command as one string.
 ///
@@ -258,14 +280,14 @@ fn command_verdict(role: Role, entries: &[Entry], text: &str, unwrap: bool) -> V
     let words = match shell::words(text) {
         Ok(words) => words,
         Err(Unreadable::Assignment(name)) if name == "RIS_AGENT" => {
-            return refused(
+            return refused_for_form(
                 "RIS_AGENT may not be set in front of a command: your seat is set already, \
                  so run `ris ...` as it is"
                     .into(),
             );
         }
         Err(why) => {
-            return refused(format!(
+            return refused_for_form(format!(
                 "`{}` is not read as one plain command: {why}",
                 shown(text)
             ));
@@ -340,6 +362,13 @@ fn names_tool(entry: &Entry, tool: &str) -> bool {
         || tool
             .strip_prefix(server)
             .is_some_and(|rest| rest.starts_with("__"))
+}
+
+/// The commands a role's list `allow` holds, as a refusal lists them:
+/// for what a seat is told before its first command.
+pub fn commands(allow: &[String]) -> String {
+    let entries: Vec<Entry> = allow.iter().map(|e| entry(e)).collect();
+    listed(&entries)
 }
 
 /// The commands of `entries`, as a refusal lists them.

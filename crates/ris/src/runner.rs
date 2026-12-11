@@ -79,7 +79,10 @@ pub fn prompt(seat: &str, role: Role) -> String {
     format!(
         "{common}{work}{out_of_work}stop too when a command is refused because \
          you are paused. If a command is refused as not allowed, do not work \
-         around it: say what you needed, and stop."
+         around it: go on with an allowed command where one does the work. \
+         Where the work cannot be done without what was refused, record that \
+         with `ris seat fault`, release the item you hold with `ris release`, \
+         and then stop."
     )
 }
 

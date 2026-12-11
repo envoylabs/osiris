@@ -116,6 +116,42 @@ fn a_command_not_read_as_plain_is_refused_though_it_begins_allowed() {
     }
 }
 
+/// A command refused for its form may be one the role is allowed, sent
+/// in a form the hook does not read: the refusal says what in the form
+/// was refused and to send plain commands, and never to stop.
+#[test]
+fn a_refusal_for_form_says_to_send_plain_commands_and_not_to_stop() {
+    let builder = limits(Role::Builder, &[]);
+    for (command, what) in [
+        ("ris inbox\nris ready", "line break"),
+        ("ris ready | head", "`|`"),
+        ("ris inbox && ris ready", "`&`"),
+    ] {
+        let said = why(&builder, &bash(command));
+        assert!(said.contains(what), "{said}");
+        assert!(said.contains("one plain command a call"), "{said}");
+        assert!(said.contains("not a reason to stop"), "{said}");
+        assert!(!said.contains("then stop"), "{said}");
+        assert!(!said.contains("ris seat fault"), "{said}");
+    }
+}
+
+/// A command outside the role's list names the list, says to go on
+/// with a listed command, and where the work needs what was refused, to
+/// record a setup fault and release the item before stopping.
+#[test]
+fn a_refusal_outside_the_list_names_the_list_the_fault_and_the_release() {
+    let said = why(&limits(Role::Builder, &[]), &bash("curl example.org"));
+    assert!(said.contains("`ris ...`"), "{said}");
+    assert!(said.contains("Go on with an allowed command"), "{said}");
+    assert!(said.contains("`ris seat fault"), "{said}");
+    assert!(said.contains("`ris release I-n`"), "{said}");
+    let fault = said.find("ris seat fault").unwrap();
+    let release = said.find("ris release").unwrap();
+    let stop = said.find("then stop").unwrap();
+    assert!(fault < release && release < stop, "{said}");
+}
+
 #[test]
 fn ris_agent_set_in_front_of_ris_is_refused() {
     for role in [Role::Builder, Role::Advisor] {

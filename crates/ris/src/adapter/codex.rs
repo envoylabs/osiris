@@ -157,7 +157,7 @@ impl Adapter for Codex {
             closed: TOOL_DIRS.iter().map(|d| (*d).to_owned()).collect(),
         };
         codex_args(
-            &with_rules(inputs.prompt),
+            &with_commands(&with_rules(inputs.prompt), &held),
             &limits,
             &hook_command(&held),
             !inputs.network.is_empty(),
@@ -227,6 +227,19 @@ pub fn with_rules(prompt: &str) -> String {
     format!(
         "{prompt} This agent tool may not have loaded your rules file: run \
          `ris rules` before anything else, and follow what it prints."
+    )
+}
+
+/// The prompt, with how the hook holds the seat, told before its first
+/// command so that it is not first learnt from a refusal: each call is
+/// one plain command, and these are the commands its role may run.
+pub fn with_commands(prompt: &str, held: &Limits) -> String {
+    format!(
+        "{prompt} Each command you run is checked by osiris's hook. {} \
+         The commands a {} seat may run are: {}.",
+        crate::hook::ONE_COMMAND,
+        held.role.as_str(),
+        crate::hook::commands(&held.allow)
     )
 }
 
