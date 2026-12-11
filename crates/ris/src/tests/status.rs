@@ -22,6 +22,7 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         }),
         faults: vec!["cannot write the build cache".into()],
         stopped: None,
+        next: None,
         runner: "claude".into(),
         model: Some("opus".into()),
         runs_name_model: true,
@@ -55,25 +56,45 @@ fn a_stop_s_reason_is_the_first_that_holds() {
     let limit = || RunEnd::UsageLimit {
         resets: Some("3:20am (UTC)".into()),
     };
-    let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds).reason;
+    let work = || vec!["I-3".to_owned(), "I-5".to_owned()];
+    let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds, work()).reason;
+    let idle =
+        |end, faulted, paused, holds| stopped(end, faulted, paused, holds, Vec::new()).reason;
     // The limit is the run's own ending, whatever else holds.
     assert_eq!(reason(limit(), true, true, true), "usage_limit");
     assert_eq!(reason(RunEnd::Finished, true, true, false), "setup_fault");
     assert_eq!(reason(RunEnd::Error, false, true, true), "paused");
-    assert_eq!(
-        reason(RunEnd::Finished, false, false, false),
-        "nothing_left"
-    );
+    // Finished holding nothing: with work it could claim, and with none.
+    assert_eq!(reason(RunEnd::Finished, false, false, false), "work_ready");
+    assert_eq!(idle(RunEnd::Finished, false, false, false), "nothing_left");
     // Finished while still holding an item, or cut off: ended.
     assert_eq!(reason(RunEnd::Finished, false, false, true), "ended");
     assert_eq!(reason(RunEnd::NoResult, false, false, false), "ended");
     assert_eq!(reason(RunEnd::Error, false, false, false), "ended");
     // Only the limit carries a reset time.
     assert_eq!(
-        stopped(limit(), false, false, false).resets.as_deref(),
+        stopped(limit(), false, false, false, work())
+            .resets
+            .as_deref(),
         Some("3:20am (UTC)")
     );
-    assert_eq!(stopped(RunEnd::Finished, true, false, false).resets, None);
+    assert_eq!(
+        stopped(RunEnd::Finished, true, false, false, work()).resets,
+        None
+    );
+    // Only a stop with work ready names the work.
+    assert_eq!(
+        stopped(RunEnd::Finished, false, false, false, work()).ready,
+        work()
+    );
+    for end in [limit(), RunEnd::Error, RunEnd::NoResult] {
+        assert!(stopped(end, false, false, false, work()).ready.is_empty());
+    }
+    assert!(
+        stopped(RunEnd::Finished, false, true, false, work())
+            .ready
+            .is_empty()
+    );
 }
 
 #[test]
@@ -94,7 +115,9 @@ fn a_stopped_seat_says_why_beside_it() {
         stopped: Some(Stopped {
             reason: "usage_limit",
             resets: Some("3:20am (UTC)".into()),
+            ready: Vec::new(),
         }),
+        next: Some("ris up rook".into()),
         runner: "claude".into(),
         model: None,
         runs_name_model: true,
@@ -136,11 +159,36 @@ fn a_stopped_seat_says_why_beside_it() {
         s.stopped = Some(Stopped {
             reason,
             resets: None,
+            ready: Vec::new(),
         });
         let text = seat_lines(&s, "../rook");
         let first = text.lines().next().unwrap();
         assert!(first.ends_with(&format!("stopped: {words}")), "{text}");
+        assert!(!text.contains("next:"), "{text}");
     }
+
+    // Stopped with work ready: the work named, and beneath it what to do.
+    s.stopped = Some(Stopped {
+        reason: "work_ready",
+        resets: None,
+        ready: vec!["I-3".into(), "I-5".into()],
+    });
+    let text = seat_lines(&s, "../rook");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(
+        lines[0].ends_with("idle  stopped: work ready for it: I-3, I-5"),
+        "{text}"
+    );
+    assert_eq!(
+        lines[1].trim_start(),
+        "next: `ris logs rook` shows why it stopped, `ris up rook` starts it again"
+    );
+    // An attended seat is the person's to run: no command is given.
+    s.next = None;
+    let text = seat_lines(&s, "../rook");
+    assert!(!text.contains("next:"), "{text}");
+
     s.stopped = None;
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
 }
@@ -175,6 +223,7 @@ fn every_seat_says_its_runner_and_its_model() {
             activity: None,
             faults: Vec::new(),
             stopped: None,
+            next: None,
             runner: runner.into(),
             model: model.map(str::to_owned),
             runs_name_model: adapter.names_model(),
@@ -225,6 +274,11 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         stopped: stopped.map(|reason| Stopped {
             reason,
             resets: None,
+            ready: if reason == "work_ready" {
+                vec!["I-3".into()]
+            } else {
+                Vec::new()
+            },
         }),
         attended: false,
         next: Some("ris up rook".into()),
@@ -242,6 +296,11 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         (
             "paused",
             "stopped: paused by the person, idle; `ris up rook`",
+        ),
+        (
+            "work_ready",
+            "stopped: work ready for it: I-3, idle; \
+             `ris logs rook` shows why it stopped, `ris up rook` starts it again",
         ),
         (
             "nothing_left",

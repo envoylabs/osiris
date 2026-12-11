@@ -62,6 +62,10 @@ pub struct Seat {
     pub faults: Vec<String>,
     /// For a seat not running that has run: why it stopped.
     pub stopped: Option<Stopped>,
+    /// The command that starts a seat that is not running, as `ris
+    /// summary` gives it; `None` while it runs and for an attended seat,
+    /// which `ris up` does not start.
+    pub next: Option<String>,
     /// The runner adapter its next run uses, by name; the name its
     /// `runner` field gives when no adapter has it.
     pub runner: String,
@@ -95,30 +99,68 @@ pub struct Activity {
 /// run ended and from the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Stopped {
-    /// `usage_limit`, `setup_fault`, `paused`, `nothing_left` or
-    /// `ended`.
+    /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
+    /// `nothing_left` or `ended`.
     pub reason: &'static str,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
     pub resets: Option<String>,
+    /// For `work_ready`: the open phase's items the seat could claim
+    /// now, in id order; empty for any other reason.
+    pub ready: Vec<String>,
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
 /// limit, which its last result says; a setup fault the seat reported
 /// in that run; a pause by the person; a run that finished normally
-/// holding no item, which is how a seat stops once nothing is left for
-/// it to claim; and otherwise `ended` (killed, an error, or a stop while
-/// still holding an item).
-pub fn stopped(end: crate::runner::RunEnd, faulted: bool, paused: bool, holds: bool) -> Stopped {
+/// holding no item while the open phase has items it could claim
+/// (`claimable`), which is `work_ready`, since a seat is to stop for
+/// want of work only when there is none; the same with none, which is
+/// how a seat stops once nothing is left for it; and otherwise `ended`
+/// (killed, an error, or a stop while still holding an item).
+pub fn stopped(
+    end: crate::runner::RunEnd,
+    faulted: bool,
+    paused: bool,
+    holds: bool,
+    claimable: Vec<String>,
+) -> Stopped {
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
         RunEnd::UsageLimit { resets } => ("usage_limit", resets),
         _ if faulted => ("setup_fault", None),
         _ if paused => ("paused", None),
+        RunEnd::Finished if !holds && !claimable.is_empty() => ("work_ready", None),
         RunEnd::Finished if !holds => ("nothing_left", None),
         _ => ("ended", None),
     };
-    Stopped { reason, resets }
+    let ready = if reason == "work_ready" {
+        claimable
+    } else {
+        Vec::new()
+    };
+    Stopped {
+        reason,
+        resets,
+        ready,
+    }
+}
+
+/// The open phase's items a seat in `role` could claim now, in id
+/// order: what `ris ready` lists for it, which is the items that are
+/// ready with every dependency merged, for a role that takes items.
+pub fn claimable(l: &Loaded, role: Role) -> Vec<String> {
+    let Some(open) = l.state.open_phase().map(|p| p.id) else {
+        return Vec::new();
+    };
+    if !role.writes() {
+        return Vec::new();
+    }
+    l.state
+        .ready()
+        .filter(|i| i.phase == Some(open))
+        .map(|i| i.id.to_string())
+        .collect()
 }
 
 /// A stop's reason in a few words, as the status line says it.
@@ -128,6 +170,7 @@ pub fn stopped_words(s: &Stopped) -> String {
         ("usage_limit", None) => "usage limit".into(),
         ("setup_fault", _) => "setup fault".into(),
         ("paused", _) => "paused by the person".into(),
+        ("work_ready", _) => format!("work ready for it: {}", s.ready.join(", ")),
         ("nothing_left", _) => "nothing left to claim".into(),
         _ => "ended".into(),
     }
@@ -142,10 +185,17 @@ fn stop_of(
     faulted: bool,
     paused: bool,
     holds: bool,
+    claimable: Vec<String>,
 ) -> Option<Stopped> {
     let path = crate::runner::latest_run(runs, seat)?;
     let text = std::fs::read_to_string(path).ok()?;
-    Some(stopped(reads.run_end(&text), faulted, paused, holds))
+    Some(stopped(
+        reads.run_end(&text),
+        faulted,
+        paused,
+        holds,
+        claimable,
+    ))
 }
 
 /// The adapter that reads `seat`'s latest run in `runs`: the one its
@@ -323,6 +373,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     !faults.is_empty(),
                     paused,
                     claim.is_some(),
+                    claimable(l, cfg.role),
                 )
             };
             Seat {
@@ -341,6 +392,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flatten(),
                 faults,
                 stopped,
+                next: next_of(name, running, cfg),
                 runner: adapter
                     .map(|a| a.name().to_owned())
                     .or_else(|| cfg.runner.clone())
@@ -458,6 +510,7 @@ pub fn summary_seats(
                     faulted,
                     l.state.paused.contains(&seat),
                     claim.is_some(),
+                    claimable(l, cfg.role),
                 )
             };
             crate::schema::SummarySeat {
@@ -469,12 +522,25 @@ pub fn summary_seats(
                     .flatten(),
                 stopped,
                 attended: !cfg.start,
-                // `ris up` starts no attended seat: the person runs it.
-                next: (!running && cfg.start).then(|| format!("ris up {name}")),
+                next: next_of(name, running, cfg),
                 claim,
             }
         })
         .collect()
+}
+
+/// The command that starts the seat `name` when it is not running;
+/// `None` while it runs, and for an attended seat, since `ris up`
+/// starts none: the person runs it.
+fn next_of(name: &str, running: bool, cfg: &crate::config::AgentConfig) -> Option<String> {
+    (!running && cfg.start).then(|| format!("ris up {name}"))
+}
+
+/// What to do for `seat`, stopped with work ready for it, `next` being
+/// the command that starts it: a seat stops so when it took what it was
+/// shown for an empty list, and its run says why.
+fn work_ready_next(seat: &str, next: &str) -> String {
+    format!("`ris logs {seat}` shows why it stopped, `{next}` starts it again")
 }
 
 /// A seat's line in `ris summary`: its name, whether it is running and
@@ -509,6 +575,7 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
             Some("setup_fault") => {
                 format!("; `ris status` says what is missing: allow it in [runner], then `{next}`")
             }
+            Some("work_ready") => format!("; {}", work_ready_next(&s.seat, next)),
             Some("nothing_left") => format!("; `{next}` once there is more for it"),
             Some("ended") => format!(
                 "; `ris logs {}` shows how it ended, `{next}` starts it again",
@@ -554,8 +621,9 @@ fn runs_on(s: &Seat) -> String {
 
 /// A seat as text, `place` being its worktree as shown: everything
 /// about the seat on its first line; for a running seat its last
-/// activity beneath it; its setup faults; then the agent tool that runs
-/// it and the model, and what holds it on that tool.
+/// activity beneath it; for one that stopped with work ready for it,
+/// what to do; its setup faults; then the agent tool that runs it and
+/// the model, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
     let mut line = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
     if let Some(b) = &s.branch {
@@ -591,6 +659,13 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             "",
             ago(a.quiet_seconds),
             a.last.as_deref().unwrap_or("(nothing said yet)")
+        ));
+    }
+    if let (Some("work_ready"), Some(next)) = (s.stopped.as_ref().map(|st| st.reason), &s.next) {
+        line.push_str(&format!(
+            "\n{:<10} next: {}",
+            "",
+            work_ready_next(&s.seat, next)
         ));
     }
     for f in &s.faults {

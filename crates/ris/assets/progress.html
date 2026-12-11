@@ -334,6 +334,7 @@
       case "usage_limit": return st.resets ? "usage limit, resets " + st.resets : "usage limit";
       case "setup_fault": return "setup fault";
       case "paused": return "paused by the person";
+      case "work_ready": return "work ready for it: " + st.ready.join(", ");
       case "nothing_left": return "nothing left to claim";
       default: return "ended";
     }

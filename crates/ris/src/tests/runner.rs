@@ -187,9 +187,34 @@ fn each_role_is_told_when_to_stop() {
             p.contains("`ris inbox`, `ris ready` and `ris report`, run first"),
             "{p}"
         );
+        // Each of them on its own, so a seat reads what each printed.
+        assert!(
+            p.contains(
+                "run first, each as a command of its own and not joined to \
+                 another with `;`, `&&` or a pipe"
+            ),
+            "{p}"
+        );
         assert!(p.contains("refused because you are paused"), "{p}");
         assert!(!p.contains("person action"), "{p}");
     }
+    // A seat that takes work stops for want of it only on its queue's
+    // word, read from the command run alone.
+    for role in [Role::Lead, Role::Builder] {
+        let p = prompt("rook", role);
+        assert!(
+            p.contains(
+                "Stop for want of work only when `ris ready`, run as a command \
+                 of its own, says `nothing ready`"
+            ),
+            "{p}"
+        );
+        assert!(!p.contains("nothing left for you"), "{p}");
+    }
+    assert!(
+        prompt("wren", Role::Auditor)
+            .contains("only when `ris audit`, run as a command of its own, lists nothing")
+    );
     assert!(prompt("wren", Role::Auditor).contains("Never write to the tree"));
     assert!(prompt("kite", Role::Advisor).contains("never write to the tree"));
 }

@@ -94,7 +94,7 @@ fn first() -> Value {
              "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
              "stopped": null, "attended": false, "next": null},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
-             "activity": null, "stopped": {"reason": "nothing_left", "resets": null},
+             "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": []},
              "attended": false, "next": "ris up wren"}
         ],
         "decisions": [
@@ -165,6 +165,19 @@ fn between_phases() -> Value {
     })
 }
 
+/// The first document with a third seat, a builder whose run finished
+/// holding nothing while the phase had work it could claim.
+fn work_ready() -> Value {
+    let mut doc = first();
+    doc["seats"].as_array_mut().unwrap().push(json!({
+        "seat": "rook", "role": "builder", "running": false, "claim": null,
+        "activity": null,
+        "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"]},
+        "attended": false, "next": "ris up rook"
+    }));
+    doc
+}
+
 fn ids(state: &Value) -> Vec<String> {
     state["lines"]
         .as_array()
@@ -194,7 +207,7 @@ fn the_test_documents_fit_the_schema() {
         "$defs": schema["$defs"],
     });
     let validator = jsonschema::validator_for(&def).expect("the schema compiles");
-    for doc in [first(), later(), between_phases()] {
+    for doc in [first(), later(), between_phases(), work_ready()] {
         let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
         assert!(errors.is_empty(), "{errors:?}");
     }
@@ -242,6 +255,14 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
         ])
     );
     assert_eq!(s["decisions"], json!(["D-1 about I-2  which store?"]));
+
+    // A seat that stopped with work ready for it says so, naming it.
+    let ready = run(&work_ready()).state();
+    assert_eq!(
+        ready["seats"][2],
+        "rook builder stopped: work ready for it: I-6, I-7, idle; ris up rook"
+    );
+
     let failed = s["failed"].as_array().unwrap();
     assert!(
         failed[0]["text"]

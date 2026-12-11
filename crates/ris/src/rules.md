@@ -62,6 +62,9 @@ ris inbox                       # messages to you, newest first; read between it
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person
   brings one into the phase with `ris item bring-in I-7`.
+- Run `ris inbox` and `ris ready` each as a command of its own, not
+  joined to another with `;`, `&&` or a pipe. Stop for want of work
+  only when `ris ready`, run on its own, says `nothing ready`.
 - `ris item add` puts an item in the open phase, or with
   `--phase none` in the backlog, which is also where it goes when no
   phase is open. Tagging an item for a later phase (`--phase P-9`,

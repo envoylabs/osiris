@@ -31,7 +31,8 @@ pub fn prompt(seat: &str, role: Role) -> String {
          as it is, never with RIS_AGENT or a path in front, since the allow \
          rules match `ris ...`. Your rules file has the rules; follow them. \
          Learn the state from `ris inbox`, `ris ready` and `ris report`, run \
-         first, and from no status document. "
+         first, each as a command of its own and not joined to another with \
+         `;`, `&&` or a pipe, and from no status document. "
     );
     let work = match role {
         Role::Lead | Role::Builder => {
@@ -62,10 +63,23 @@ pub fn prompt(seat: &str, role: Role) -> String {
              `ris audit <item>`. Never write to the tree. "
         }
     };
+    // A seat stops for want of work only on its queue's own word, read
+    // from the command run alone.
+    let out_of_work = match role {
+        Role::Lead | Role::Builder => {
+            "Stop for want of work only when `ris ready`, run as a command of \
+             its own, says `nothing ready`; "
+        }
+        Role::Auditor => {
+            "Stop for want of work only when `ris audit`, run as a command of \
+             its own, lists nothing; "
+        }
+        Role::Advisor => "Stop when there is nothing left for you; ",
+    };
     format!(
-        "{common}{work}Stop when there is nothing left for you, or when a \
-         command is refused because you are paused. If a command is refused as \
-         not allowed, do not work around it: say what you needed, and stop."
+        "{common}{work}{out_of_work}stop too when a command is refused because \
+         you are paused. If a command is refused as not allowed, do not work \
+         around it: say what you needed, and stop."
     )
 }
 

@@ -974,15 +974,15 @@ fn status_says_why_each_stopped_seat_stopped() {
     };
     assert_eq!(
         stopped("rook"),
-        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)"})
+        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)", "ready": []})
     );
     assert_eq!(
         stopped("heron"),
-        serde_json::json!({"reason": "nothing_left", "resets": null})
+        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": []})
     );
     assert_eq!(
         stopped("wren"),
-        serde_json::json!({"reason": "ended", "resets": null})
+        serde_json::json!({"reason": "ended", "resets": null, "ready": []})
     );
     let text = rig.ok(None, &["status"]);
     let line = |name: &str| {
@@ -1008,6 +1008,87 @@ fn status_says_why_each_stopped_seat_stopped() {
             .lines()
             .any(|l| l.starts_with("heron") && l.ends_with("stopped: paused by the person")),
     );
+}
+
+/// Every seat's run finishes normally holding nothing, as a seat's does
+/// when it takes what it was shown for an empty list.
+const FINISHING_AGENT: &str = "#!/bin/sh\n\
+    echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing ready\"}'\nexit 0\n";
+
+/// A seat that stops holding nothing while the open phase has an item
+/// it could claim is said to have stopped with work ready, the items
+/// named and the command that starts it given, in `ris status` and `ris
+/// summary` and in their JSON. A seat whose role claims nothing, and
+/// every seat once nothing is ready, is said to have nothing left.
+#[test]
+fn a_seat_that_stops_with_work_ready_for_it_is_not_said_to_have_nothing_left() {
+    let rig = Rig::new("work-ready", FINISHING_AGENT);
+    rig.ok(None, &["item", "add", "the work"]);
+    rig.ok(None, &["up"]);
+    let json = |r: &Rig, command: &str| -> Value {
+        let out = r.ris(None, &["--json", command]).stdout;
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        common::validate_output(&[command], &serde_json::to_string(&v).unwrap());
+        v
+    };
+    rig.until("every seat's run has ended", |r| {
+        json(r, "status")["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["running"] == false && !s["stopped"].is_null())
+    });
+    let stopped = |command: &str, name: &str| {
+        json(&rig, command)["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["seat"] == name)
+            .unwrap()["stopped"]
+            .clone()
+    };
+    let ready = serde_json::json!({"reason": "work_ready", "resets": null, "ready": ["I-1"]});
+    let none = serde_json::json!({"reason": "nothing_left", "resets": null, "ready": []});
+    for command in ["status", "summary"] {
+        assert_eq!(stopped(command, "heron"), ready, "{command}");
+        assert_eq!(stopped(command, "rook"), ready, "{command}");
+        // An auditor claims no item: the item is not its work.
+        assert_eq!(stopped(command, "wren"), none, "{command}");
+    }
+
+    let status = rig.ok(None, &["status"]);
+    let lines: Vec<&str> = status.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("rook"))
+        .unwrap_or_else(|| panic!("rook in:\n{status}"));
+    assert!(
+        lines[at].ends_with("stopped: work ready for it: I-1"),
+        "{status}"
+    );
+    assert_eq!(
+        lines[at + 1].trim_start(),
+        "next: `ris logs rook` shows why it stopped, `ris up rook` starts it again",
+        "{status}"
+    );
+    let summary = rig.ok(None, &["summary"]);
+    assert!(
+        summary.lines().any(|l| l.trim_start()
+            == "rook       stopped: work ready for it: I-1, idle; \
+                `ris logs rook` shows why it stopped, `ris up rook` starts it again"),
+        "{summary}"
+    );
+
+    // Nothing ready: the same runs are read as having nothing left.
+    rig.ok(
+        None,
+        &["item", "retire", "I-1", "--reason", "not to be built"],
+    );
+    for command in ["status", "summary"] {
+        for seat in ["heron", "rook", "wren"] {
+            assert_eq!(stopped(command, seat), none, "{command} {seat}");
+        }
+    }
 }
 
 /// Watching the seats: `ris logs` with no seat prints every seat's

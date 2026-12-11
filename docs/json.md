@@ -221,11 +221,16 @@ tool's default where the binding named none.
   has run, why it stopped (null otherwise): `reason`, the first of
   `usage_limit` (the agent tool's last result says it hit its usage
   limit), `setup_fault` (it reported one in that run), `paused` (by the
-  person), `nothing_left` (its run finished normally holding no item)
-  and `ended` (anything else: killed, an error, or a stop while holding
-  an item); and `resets`, for `usage_limit`, when the limit resets in
-  the tool's own words, or null; `runner`, the name of the runner
-  adapter the seat's next run uses (`claude` or `codex`); `model`, the
+  person), `work_ready` (its run finished normally holding no item
+  while the open phase has an item it could claim: ready, with every
+  dependency merged, for a lead or a builder), `nothing_left` (its run
+  finished normally holding no item, with none it could claim) and
+  `ended` (anything else: killed, an error, or a stop while holding an
+  item); `resets`, for `usage_limit`, when the limit resets in the
+  tool's own words, or null; and `ready`, for `work_ready`, the ids of
+  the items it could claim, in id order, and empty for any other
+  reason; `runner`, the name of the runner adapter the seat's next run
+  uses (`claude` or `codex`); `model`, the
   model the seat's binding asks for, in the tool's own naming, or null
   where the binding names none and the seat runs on the tool's
   default; `reasoning`, the reasoning level the seat's next run is

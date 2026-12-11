@@ -4710,8 +4710,15 @@
     "Stopped": {
       "description": "Why a seat that is not running stopped, read from how its latest\nrun ended and from the log.",
       "properties": {
+        "ready": {
+          "description": "For `work_ready`: the open phase's items the seat could claim\nnow, in id order; empty for any other reason.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `nothing_left` or\n`ended`.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left` or `ended`.",
           "type": "string"
         },
         "resets": {
@@ -4724,7 +4731,8 @@
       },
       "required": [
         "reason",
-        "resets"
+        "resets",
+        "ready"
       ],
       "type": "object"
     },

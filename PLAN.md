@@ -603,8 +603,10 @@ Functional core, imperative shell; hexagonal between components.
   `ris up` and `ris status` say so of each; its output is not yet read
   back, and is shown as the tool prints it.
   `ris status` reads how a seat's last run ended and says why it
-  stopped: nothing left to claim, paused by the person, a setup fault,
-  or the agent tool's usage limit with the time it resets.
+  stopped: nothing left to claim, work ready for it (a run that
+  finished holding nothing while the open phase had items it could
+  claim, which it names), paused by the person, a setup fault, or the
+  agent tool's usage limit with the time it resets.
 - **Rules, rendered per tool:** one source, rendered into whatever each
   agent tool reads (`CLAUDE.md`, `AGENTS.md`, and so on).
 - **Human interface:** the CLI's `inbox` and `report` first, or a local
