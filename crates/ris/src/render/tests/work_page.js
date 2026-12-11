@@ -6,9 +6,6 @@
 
 function __tab(name) { return document.getElementById("tab-" + name); }
 
-// A key pressed with the keyboard's focus on the control of `name`.
-function __tabKey(name, key) { __fire(__tab(name), "keydown", { key: key }); }
-
 // The reader activates the control of `name`, as Enter, Space or a
 // click on a button does.
 function __tabClick(name) { __fire(__tab(name), "click"); }

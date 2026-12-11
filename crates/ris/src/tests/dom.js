@@ -7,7 +7,20 @@
 // Focus is the browser's too: an element with a tabIndex of 0 or more
 // takes it with `focus()`, `document.activeElement` names the one that
 // has it, and when that element is taken out by emptying one it is
-// inside, the focus goes back to the body.
+// inside, the focus goes back to the body. Setting the page's address
+// to a fragment that is an element's id moves the focus as a browser's
+// scrolling to a fragment does: to that element when it can take the
+// focus, and otherwise to the body (HTML, "scroll to the fragment":
+// "Run the focusing steps for target, with the Document's viewport as
+// the fallback target").
+//
+// An event goes from its element to each of its parents, then to the
+// document and the window, as a click or a key press bubbles in a
+// browser. A key is pressed where the focus is.
+//
+// No style sheet is read: `getComputedStyle` gives what an element's
+// own `style` says, so a test that needs a rule of the page's sheet
+// sets it on the element, with its sizes (`scrollWidth`, `clientWidth`).
 //
 // Time is the test's: `Date.now()` reads the clock `__clock(ms)` sets
 // (0 until one does), and a callback given to `setInterval` runs only
@@ -20,6 +33,7 @@
 
 function El(tag) {
   this.tagName = tag.toUpperCase();
+  this.nodeType = 1;
   this.childNodes = [];
   this.parentNode = null;
   this.className = "";
@@ -30,6 +44,8 @@ function El(tag) {
   this.tabIndex = -1;
   this.scrollTop = 0;
   this.scrollLeft = 0;
+  this.scrollWidth = 0;
+  this.clientWidth = 0;
   this.offsetWidth = 0;
   this.offsetHeight = 0;
   this._text = "";
@@ -119,21 +135,50 @@ var document = {
     (__document.listeners[type] = __document.listeners[type] || []).push(fn);
   }
 };
+// The element of the page whose id is `id`, whether in its markup or
+// drawn by its script, or null when none is.
+function __named(id) {
+  if (__ids.hasOwnProperty(id)) { return __ids[id]; }
+  var found = null;
+  Object.keys(__ids).forEach(function (k) {
+    __ids[k].all().forEach(function (e) {
+      if (found === null && e.getAttribute("id") === id) { found = e; }
+    });
+  });
+  return found;
+}
+
+// The page's address, of which only the part from `#` is kept.
+var __hash = "";
 var window = {
   innerWidth: 1200,
   innerHeight: 800,
-  // The page's address, of which only the part after `#` is kept.
-  location: { hash: "" },
+  location: {
+    get hash() { return __hash; },
+    set hash(value) {
+      var h = String(value);
+      __hash = h === "" || h.charAt(0) === "#" ? h : "#" + h;
+      var target = __hash === "" ? null : __named(__hash.slice(1));
+      if (target !== null) {
+        document.activeElement = target.tabIndex >= 0 ? target : document.body;
+      }
+    }
+  },
+  getComputedStyle: function (el) {
+    return { overflowX: el.style.overflowX || el.style.overflow || "visible" };
+  },
   addEventListener: function (type, fn) {
     (__window.listeners[type] = __window.listeners[type] || []).push(fn);
   }
 };
+var getComputedStyle = window.getComputedStyle;
 
 function __build(elements, dataId, data) {
   elements.forEach(function (e) {
     var el = new El(e.tag);
     Object.keys(e.attrs).forEach(function (k) { el.setAttribute(k, e.attrs[k]); });
     if (e.attrs.hidden !== undefined) { el.hidden = true; }
+    if (e.attrs.tabindex !== undefined) { el.tabIndex = Number(e.attrs.tabindex); }
     if (e.attrs.id !== undefined) { __ids[e.attrs.id] = el; }
     if (!__tags.hasOwnProperty(e.tag)) { __tags[e.tag] = el; }
     if (e.tag === "body") { document.body = el; document.activeElement = el; }
@@ -141,8 +186,9 @@ function __build(elements, dataId, data) {
   });
 }
 
-// Fires `type` at `el`, then at each of its parents until a listener
-// stops it, as a click or a key press bubbles in a browser.
+// Fires `type` at `el`, then at each of its parents, the document and
+// the window until a listener stops it, as a click or a key press
+// bubbles in a browser.
 function __fire(el, type, props) {
   var event = {
     type: type,
@@ -156,12 +202,17 @@ function __fire(el, type, props) {
   for (var at = el; at !== null && !event.stopped; at = at.parentNode) {
     (at.listeners[type] || []).slice().forEach(function (fn) { fn.call(at, event); });
   }
+  [__document, __window].forEach(function (past) {
+    if (event.stopped) { return; }
+    (past.listeners[type] || []).slice().forEach(function (fn) { fn(event); });
+  });
 }
 
-// A key pressed with nothing focused: the window's listeners hear it.
-function __key(key) {
-  (__window.listeners.keydown || []).forEach(function (fn) { fn({ key: key }); });
-}
+// A key pressed where the focus is, the body when nothing has it.
+function __key(key) { __fire(document.activeElement, "keydown", { key: key }); }
+
+// The reader clicks where nothing takes the focus: it goes to the body.
+function __blur() { document.activeElement = document.body; }
 
 // The window gains or loses the reader's attention: `focus` or `blur`.
 function __windowEvent(type) {

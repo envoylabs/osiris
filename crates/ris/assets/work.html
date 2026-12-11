@@ -169,7 +169,15 @@
     }
   };
 
-  var named = function (hash) { return hash === "#map" ? "map" : "progress"; };
+  // The page's address names the view shown as `#view=NAME`, a fragment
+  // that is no element's id. Set to one that is, the browser scrolls to
+  // that element and moves the focus to it, or to the body when it
+  // cannot take the focus. An address that names no view is the first.
+  var ADDRESS = "#view=";
+  var named = function (hash) {
+    var name = hash.indexOf(ADDRESS) === 0 ? hash.slice(ADDRESS.length) : "";
+    return VIEWS.indexOf(name) >= 0 ? name : VIEWS[0];
+  };
   // Show the view `name`, and keep it in the page's address, so the
   // page can be opened on either. `focus` moves the keyboard's focus to
   // the view's control, for a reader moving between them by the keys.
@@ -183,19 +191,37 @@
       tab.tabIndex = on ? 0 : -1;
       if (on && focus) { tab.focus(); }
     });
-    if (named(where.hash) !== name || where.hash === "") { where.hash = "#" + name; }
+    if (where.hash !== ADDRESS + name) { where.hash = ADDRESS + name; }
     map(true);
   };
-  VIEWS.forEach(function (v, i) {
-    var tab = byId("tab-" + v);
-    tab.addEventListener("click", function () { show(v, false); });
-    // The arrow keys move between the views, as between tabs.
-    tab.addEventListener("keydown", function (event) {
-      var step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-      if (step === 0) { return; }
-      event.preventDefault();
-      show(VIEWS[(i + step + VIEWS.length) % VIEWS.length], true);
-    });
+  VIEWS.forEach(function (v) {
+    byId("tab-" + v).addEventListener("click", function () { show(v, false); });
+  });
+
+  // Whether the element `el` that has the focus takes the arrow keys
+  // itself: a field that takes text, or something they scroll sideways
+  // (in a box that scrolls, content wider than the box), it or anything
+  // it is in. The diff pane is one when a line is longer than it is
+  // wide.
+  var takesArrows = function (el) {
+    for (var e = el; e && e.nodeType === 1; e = e.parentNode) {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) || e.isContentEditable) { return true; }
+      var x = window.getComputedStyle(e).overflowX;
+      if ((x === "auto" || x === "scroll") && e.scrollWidth > e.clientWidth) { return true; }
+    }
+    return false;
+  };
+  // The arrow keys move between the views, as between tabs, wherever
+  // the focus is but where it is in something that takes them itself;
+  // the focus goes along to the control of the view shown. A key with a
+  // modifier, or one a view has taken, is left as it is.
+  window.addEventListener("keydown", function (event) {
+    var step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (step === 0 || event.defaultPrevented || takesArrows(event.target)) { return; }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+    event.preventDefault();
+    var at = VIEWS.indexOf(shown);
+    show(VIEWS[(at + step + VIEWS.length) % VIEWS.length], true);
   });
   window.addEventListener("hashchange", function () {
     if (named(where.hash) !== shown) { show(named(where.hash), false); }
@@ -203,7 +229,8 @@
 
   // The page opens on the view its address names, and with none named
   // on the one it was written to open on.
-  show(named(where.hash === "" ? "#" + document.body.getAttribute("data-view") : where.hash), false);
+  var opening = where.hash === "" ? ADDRESS + document.body.getAttribute("data-view") : where.hash;
+  show(named(opening), false);
 
   // The document's age grows with nothing handed over: look each second.
   setInterval(function () { map(false); }, 1000);

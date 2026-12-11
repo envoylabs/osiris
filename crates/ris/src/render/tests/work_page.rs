@@ -143,6 +143,11 @@ fn value(doc: &schema::MapLive) -> Value {
     serde_json::to_value(doc).unwrap()
 }
 
+/// The page's address when it shows the view `name`.
+fn at(name: &str) -> String {
+    format!("#view={name}")
+}
+
 /// The first map document of most tests: two files, at a commit I-251's
 /// merge put there.
 fn first_map() -> Value {
@@ -331,7 +336,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     assert_eq!(w["selected"], json!(["progress"]));
     assert_eq!(w["hidden"]["progress"], false);
     assert_eq!(w["hidden"]["map"], true);
-    assert_eq!(w["address"], "#progress");
+    assert_eq!(w["address"], at("progress"));
     assert_eq!(
         read(&mut page, "__progressState()")["title"],
         "P-2: show the work"
@@ -351,7 +356,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     assert_eq!(w["hidden"]["map"], false);
     assert_eq!(w["hidden"]["drawn"], false);
     assert_eq!(w["hidden"]["none"], true);
-    assert_eq!(w["address"], "#map");
+    assert_eq!(w["address"], at("map"));
     assert_eq!(w["map_title"], "P-2: change set over the source");
     assert_eq!(draws(&mut page), 1);
     let paths: Vec<Value> = read(&mut page, "__mapState()")["rows"]
@@ -377,15 +382,19 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
 
 #[test]
 fn the_page_opens_on_the_view_its_address_names() {
-    let mut page = open(&progress("show the work"), &first_map(), "#map");
+    let mut page = open(&progress("show the work"), &first_map(), &at("map"));
     let w = work(&mut page);
     assert_eq!(w["selected"], json!(["map"]));
     assert_eq!(w["hidden"]["progress"], true);
-    assert_eq!(w["address"], "#map");
+    assert_eq!(w["address"], at("map"));
     assert_eq!(w["map_title"], "P-2: change set over the source");
-    // An address that names neither is the progress.
-    let mut page = open(&progress("show the work"), &first_map(), "#elsewhere");
-    assert_eq!(work(&mut page)["selected"], json!(["progress"]));
+    // An address that names neither is the progress, and then says so.
+    for elsewhere in ["#elsewhere", "#map", "#view=", &at("nothing")] {
+        let mut page = open(&progress("show the work"), &first_map(), elsewhere);
+        let w = work(&mut page);
+        assert_eq!(w["selected"], json!(["progress"]), "{elsewhere}");
+        assert_eq!(w["address"], at("progress"), "{elsewhere}");
+    }
 
     // With no view in its address, the page opens on the one it was
     // written to open on, and its address then says which; an address
@@ -394,47 +403,177 @@ fn the_page_opens_on_the_view_its_address_names() {
     let mut page = open_on(&p, &m, "", View::Map);
     let w = work(&mut page);
     assert_eq!(w["selected"], json!(["map"]));
-    assert_eq!(w["address"], "#map");
+    assert_eq!(w["address"], at("map"));
     assert_eq!(draws(&mut page), 1);
-    let mut page = open_on(&p, &m, "#progress", View::Map);
+    let mut page = open_on(&p, &m, &at("progress"), View::Map);
     assert_eq!(work(&mut page)["selected"], json!(["progress"]));
 }
 
+/// Set to a fragment that is an element's id, the address would move
+/// the focus to that element, or to the body (HTML, "scroll to the
+/// fragment"), and the reader moving between the views by the keys
+/// would lose their place. So the address of each view is the id of no
+/// element in the page, in its markup or drawn by its scripts.
 #[test]
-fn the_views_are_switched_from_the_keyboard() {
+fn the_address_of_a_view_is_no_element_s_id() {
     let mut page = open(&progress("show the work"), &first_map(), "");
-    // The arrow keys move between the views and take the focus along.
-    page.act("__tab('progress').focus(); __tabKey('progress', 'ArrowRight');");
+    for view in View::ALL {
+        page.act(&format!("__tabClick('{}');", view.as_str()));
+        let address = work(&mut page)["address"].as_str().unwrap().to_owned();
+        assert_eq!(address, at(view.as_str()));
+        let id = Value::String(address["#".len()..].to_owned());
+        assert_eq!(
+            page.eval(&format!("String(__named({id}))")).unwrap(),
+            "null"
+        );
+    }
+    // The check itself finds an element by an id in the markup and by
+    // one a script drew, so a view whose address were either would fail.
+    for id in ["map", "progress-view", "items"] {
+        let found = page.eval(&format!("String(__named('{id}') !== null)"));
+        assert_eq!(found.unwrap(), "true", "{id}");
+    }
+}
+
+/// Where the keyboard's focus can be in each view, as code that puts it
+/// there: nowhere (the reader clicked where nothing takes it), on the
+/// view's control in the bar, and on a row the view drew.
+const PLACES: [(&str, &str, &str); 3] = [
+    ("nowhere", "__blur();", "__blur();"),
+    (
+        "on the control",
+        "__tab('progress').focus();",
+        "__tab('map').focus();",
+    ),
+    ("on a row", "__focus('I-1');", "__rows()[0].focus();"),
+];
+
+/// Which view is shown, which control has the focus, and the address.
+fn switched(page: &mut Page) -> (Value, Value, Value) {
+    let w = work(page);
+    (
+        w["selected"][0].clone(),
+        w["focused"].clone(),
+        w["address"].clone(),
+    )
+}
+
+#[test]
+fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
+    let mut page = open(&progress("show the work"), &first_map(), "");
+    // Either arrow moves to the other view and back, past the last being
+    // the first, wherever the focus is; the focus goes along to the
+    // control of the view shown.
+    let progress_shown = (json!("progress"), json!("progress"), json!(at("progress")));
+    let map_shown = (json!("map"), json!("map"), json!(at("map")));
+    for (place, in_progress, in_map) in PLACES {
+        for (there, back) in [("ArrowRight", "ArrowLeft"), ("ArrowLeft", "ArrowRight")] {
+            page.act(in_progress);
+            page.act(&format!("__key('{there}');"));
+            assert_eq!(switched(&mut page), map_shown, "{there}, focus {place}");
+            page.act(in_map);
+            page.act(&format!("__key('{back}');"));
+            assert_eq!(switched(&mut page), progress_shown, "{back}, focus {place}");
+        }
+    }
+
+    // Any other key, or an arrow with a modifier, moves nothing.
+    page.act("__key('a'); __key('ArrowDown');");
+    assert_eq!(switched(&mut page), progress_shown);
+    for modifier in ["altKey", "ctrlKey", "metaKey", "shiftKey"] {
+        page.act(&format!(
+            "__fire(document.activeElement, 'keydown', {{ key: 'ArrowRight', {modifier}: true }});"
+        ));
+        assert_eq!(switched(&mut page), progress_shown, "{modifier}");
+    }
+
+    // A control is pressed with Enter or Space, which is a click.
+    page.act("__tabClick('map');");
     let w = work(&mut page);
     assert_eq!(w["selected"], json!(["map"]));
-    assert_eq!(w["focused"], "map");
-    assert_eq!(w["address"], "#map");
-    // Past the last is the first, either way.
-    page.act("__tabKey('map', 'ArrowRight');");
-    let w = work(&mut page);
-    assert_eq!(w["selected"], json!(["progress"]));
-    assert_eq!(w["focused"], "progress");
-    page.act("__tabKey('progress', 'ArrowLeft');");
-    assert_eq!(work(&mut page)["selected"], json!(["map"]));
-    // Any other key is the page's, not the bar's.
-    page.act("__tabKey('map', 'a');");
-    assert_eq!(work(&mut page)["selected"], json!(["map"]));
-    // A button is pressed with Enter or Space, which is a click.
-    page.act("__tabClick('progress');");
-    let w = work(&mut page);
-    assert_eq!(w["selected"], json!(["progress"]));
-    assert_eq!(w["address"], "#progress");
+    assert_eq!(w["address"], at("map"));
     // Only the view shown is reached by the Tab key.
     assert_eq!(
         page.eval("[__tab('progress').tabIndex, __tab('map').tabIndex].join()")
             .unwrap(),
-        "0,-1"
+        "-1,0"
     );
+}
+
+/// The arrow keys are left to what takes them itself: a field that takes
+/// text, and a box they scroll sideways, such as the diff pane with a
+/// line longer than it is wide. Content that is cut and does not scroll
+/// takes nothing.
+#[test]
+fn where_the_focus_is_in_what_takes_the_arrow_keys_they_are_its_own() {
+    let mut page = open(&progress("show the work"), &first_map(), &at("map"));
+    page.act("__clickRow(0);");
+    assert_eq!(read(&mut page, "__mapState()")["pane_path"], "src/a.rs");
+    // The page's style sheet lets the pane scroll sideways; the stand-in
+    // reads no sheet, so the test gives the pane that rule and a line
+    // longer than the pane is wide.
+    page.act(
+        "var pane = document.getElementById('pane-body'); \
+         pane.style.overflowX = 'auto'; pane.scrollWidth = 900; pane.clientWidth = 400; \
+         pane.focus();",
+    );
+    for key in ["ArrowLeft", "ArrowRight"] {
+        page.act(&format!("__key('{key}');"));
+        let w = work(&mut page);
+        assert_eq!(w["selected"], json!(["map"]), "{key} scrolls the pane");
+    }
+    // Every line fits: the arrows scroll nothing, so they are the page's.
+    page.act("pane.scrollWidth = 400; __key('ArrowLeft');");
+    assert_eq!(work(&mut page)["selected"], json!(["progress"]));
+
+    // A row of the progress whose text is cut, wider than the row but
+    // never scrolled, does not keep them.
+    page.act(
+        "var row = __line('I-1'); \
+         row.style.overflowX = 'hidden'; row.scrollWidth = 900; row.clientWidth = 400; \
+         row.focus(); __key('ArrowRight');",
+    );
+    assert_eq!(work(&mut page)["selected"], json!(["map"]));
+
+    // The page has no field today; one put in keeps its arrows, as text
+    // inside one does.
+    page.act(
+        "var field = document.createElement('input'); field.tabIndex = 0; \
+         document.getElementById('map-head').appendChild(field); \
+         field.focus(); __key('ArrowLeft');",
+    );
+    assert_eq!(work(&mut page)["selected"], json!(["map"]));
+}
+
+/// The keys each view had before keep doing what they did there: Enter
+/// and Space open and close a row of the progress, Enter opens a file of
+/// the map in the pane, and Escape closes the pane.
+#[test]
+fn enter_space_and_escape_still_do_what_they_did_in_each_view() {
+    let mut page = open(&progress("show the work"), &first_map(), "");
+    let opened = |page: &mut Page| read(page, "__progressState()")["lines"][0]["open"].clone();
+    page.act("__focus('I-1'); __key('Enter');");
+    assert_eq!(opened(&mut page), true);
+    page.act("__key(' ');");
+    assert_eq!(opened(&mut page), false);
+    assert_eq!(work(&mut page)["selected"], json!(["progress"]));
+
+    page.act("__tabClick('map'); __rows()[1].focus(); __key('Enter');");
+    let state = read(&mut page, "__mapState()");
+    assert_eq!(state["pane_path"], "src/b.rs");
+    assert!(state["body"].as_str().unwrap().contains("paned"), "{state}");
+    page.act("__key('Escape');");
+    let state = read(&mut page, "__mapState()");
+    assert!(
+        !state["body"].as_str().unwrap().contains("paned"),
+        "{state}"
+    );
+    assert_eq!(work(&mut page)["selected"], json!(["map"]));
 }
 
 #[test]
 fn a_changed_map_is_drawn_again_with_the_reader_s_place_kept() {
-    let mut page = open(&progress("show the work"), &first_map(), "#map");
+    let mut page = open(&progress("show the work"), &first_map(), &at("map"));
     // The reader picks a file, scrolls its diff, and expands another.
     page.act("__clickRow(0);");
     page.act("document.getElementById('pane-body').scrollTop = 120;");
@@ -506,7 +645,7 @@ fn a_changed_map_is_drawn_again_with_the_reader_s_place_kept() {
 
 #[test]
 fn the_line_says_what_is_drawn_and_when_it_is_not_current() {
-    let mut page = open(&progress("show the work"), &first_map(), "#map");
+    let mut page = open(&progress("show the work"), &first_map(), &at("map"));
     let at = clock(&mut page, AT);
     let w = work(&mut page);
     assert_eq!(
@@ -578,7 +717,7 @@ fn the_line_says_what_is_drawn_and_when_it_is_not_current() {
 
 #[test]
 fn with_no_phase_open_the_map_view_says_so_and_draws_the_next_phase_s_map() {
-    let mut page = open(&progress("show the work"), &value(&no_map(AT)), "#map");
+    let mut page = open(&progress("show the work"), &value(&no_map(AT)), &at("map"));
     let w = work(&mut page);
     assert_eq!(w["hidden"]["drawn"], true);
     assert_eq!(w["hidden"]["none"], false);
