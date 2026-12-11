@@ -302,6 +302,15 @@ claim, paused by the person, a setup fault, the agent tool's usage
 limit (with the time it resets, when the tool says), or ended for any
 other ending, read from how its last run ended.
 
+Beneath each seat, `ris status` names the agent tool that runs it and
+the model its binding in `.osiris/config.toml` asks for. A seat whose
+binding names no model runs on the tool's own default. Claude Code
+names the model in its output, and `ris logs <seat>` shows it at the
+top of the run, beside what the binding asked for where they differ.
+The OpenAI agent CLI's output names no model, so for a seat on that
+tool with no model in its binding the model is recorded nowhere: name
+one in the binding to know it.
+
 `ris ui` shows the same while the seats work, in a window that keeps
 itself current. It starts the window and gives you the prompt back;
 the window stays until you close it, across `ris up` and `ris down`

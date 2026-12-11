@@ -47,6 +47,10 @@ output as it is written, each with `seat` and `line` as `data`. Without
 seat, `ris logs --follow` streams every seat's output the same way, one
 line of output per envelope, and ends once no seat is running; without
 `--follow` it is one document whose `lines` are each `seat` and `line`.
+Where a run's output names the model the tool used, as Claude Code's
+does, a run's first line is `model: <model>`, followed in brackets by
+the model its seat's binding asked for where that differs, or by the
+tool's default where the binding named none.
 
 ## Values
 
@@ -221,8 +225,10 @@ line of output per envelope, and ends once no seat is running; without
   and `ended` (anything else: killed, an error, or a stop while holding
   an item); and `resets`, for `usage_limit`, when the limit resets in
   the tool's own words, or null; `runner`, the name of the runner
-  adapter the seat's next run uses (`claude` or `codex`); and
-  `held_by`, what holds the seat on that agent tool, a line each, where
+  adapter the seat's next run uses (`claude` or `codex`); `model`, the
+  model the seat's binding asks for, in the tool's own naming, or null
+  where the binding names none and the seat runs on the tool's
+  default; and `held_by`, what holds the seat on that agent tool, a line each, where
   that is not the per-role list of commands alone: empty for `claude`,
   and for `codex` the sandbox with a hook that refuses a command
   outside the list and fails open, and the two features of that tool

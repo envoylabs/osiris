@@ -52,6 +52,14 @@ impl Adapter for Claude {
     fn tool_uses(&self, log: &str) -> Vec<ToolUse> {
         tool_uses(log)
     }
+
+    fn run_model(&self, text: &str) -> Option<String> {
+        run_model(text)
+    }
+
+    fn names_model(&self) -> bool {
+        true
+    }
 }
 
 /// Tool permissions every role has: reading, and `ris` itself.
@@ -261,6 +269,19 @@ pub fn run_end(text: &str) -> RunEnd {
     } else {
         RunEnd::Error
     }
+}
+
+/// The model a run used, from its output `text`: the `model` of the
+/// first line of type `system` and subtype `init`, which Claude Code
+/// writes as the first line of a run (seen in this project's run files,
+/// beside `claude_code_version` and `session_id`). `None` where no such
+/// line names one.
+pub fn run_model(text: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|v| v["type"] == "system" && v["subtype"] == "init")?["model"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Every tool use in a run log, in order. Lines that are not Claude

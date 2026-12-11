@@ -75,6 +75,20 @@ pub trait Adapter: Sync {
     /// (`crate::drill`).
     fn tool_uses(&self, log: &str) -> Vec<ToolUse>;
 
+    /// The model a run used, as the lines `text` of its output name it;
+    /// `None` where they name none. Always `None` for a tool whose
+    /// output never names one (`names_model`).
+    fn run_model(&self, _text: &str) -> Option<String> {
+        None
+    }
+
+    /// Whether this tool's output names the model a run used, so that
+    /// the model of a seat whose binding names none is still known
+    /// after a run.
+    fn names_model(&self) -> bool {
+        false
+    }
+
     /// What holds a seat on this tool, a line each, where that is not
     /// the per-role list of commands every seat is otherwise held to
     /// (D-32). `ris up` says it of each such seat it starts and `ris

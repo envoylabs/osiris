@@ -23,11 +23,14 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         faults: vec!["cannot write the build cache".into()],
         stopped: None,
         runner: "claude".into(),
+        model: Some("opus".into()),
+        runs_name_model: true,
         held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../heron");
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[3].trim_start(), "on claude, model opus");
     assert_eq!(
         lines[2].trim_start(),
         "setup fault: cannot write the build cache"
@@ -89,24 +92,34 @@ fn a_stopped_seat_says_why_beside_it() {
             resets: Some("3:20am (UTC)".into()),
         }),
         runner: "claude".into(),
+        model: None,
+        runs_name_model: true,
         held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
-    assert_eq!(text.lines().count(), 1, "{text}");
+    assert_eq!(text.lines().count(), 2, "{text}");
     // A seat on a tool that holds it otherwise says by what, a line
-    // each beneath it, naming the tool.
+    // each beneath the one naming the tool.
     let held = Seat {
         runner: "codex".into(),
+        runs_name_model: false,
         held_by: vec!["held by its sandbox".into(), "a beta feature".into()],
         ..s.clone()
     };
     let said = seat_lines(&held, "../rook");
     let lines: Vec<&str> = said.lines().collect();
-    assert_eq!(lines.len(), 3, "{said}");
-    assert_eq!(lines[1].trim_start(), "on codex: held by its sandbox");
-    assert_eq!(lines[2].trim_start(), "on codex: a beta feature");
+    assert_eq!(lines.len(), 4, "{said}");
     assert!(
-        text.ends_with("idle  stopped: usage limit, resets 3:20am (UTC)"),
+        lines[1].trim_start().starts_with("on codex, model"),
+        "{said}"
+    );
+    assert_eq!(lines[2].trim_start(), "on codex: held by its sandbox");
+    assert_eq!(lines[3].trim_start(), "on codex: a beta feature");
+    assert!(
+        text.lines()
+            .next()
+            .unwrap()
+            .ends_with("idle  stopped: usage limit, resets 3:20am (UTC)"),
         "{text}"
     );
     for (reason, words) in [
@@ -120,10 +133,67 @@ fn a_stopped_seat_says_why_beside_it() {
             resets: None,
         });
         let text = seat_lines(&s, "../rook");
-        assert!(text.ends_with(&format!("stopped: {words}")), "{text}");
+        let first = text.lines().next().unwrap();
+        assert!(first.ends_with(&format!("stopped: {words}")), "{text}");
     }
     s.stopped = None;
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
+}
+
+/// Every seat says which agent tool runs it and on which model: the
+/// one its binding asks for, or the tool's default, which `ris logs`
+/// names for a tool whose output says it and which is recorded nowhere
+/// for one whose output does not. On each adapter, with a model and
+/// without.
+#[test]
+fn every_seat_says_its_runner_and_its_model() {
+    let seat = |runner: &str, model: Option<&str>| {
+        let adapter = crate::adapter::named(Some(runner)).unwrap();
+        Seat {
+            seat: "rook".into(),
+            role: Role::Builder,
+            worktree: None,
+            branch: Some("rook".into()),
+            claim: None,
+            ahead: Some(0),
+            behind: Some(0),
+            uncommitted: Some(0),
+            paused: false,
+            running: false,
+            activity: None,
+            faults: Vec::new(),
+            stopped: None,
+            runner: runner.into(),
+            model: model.map(str::to_owned),
+            runs_name_model: adapter.names_model(),
+            held_by: Vec::new(),
+        }
+    };
+    let said = |s: Seat| {
+        seat_lines(&s, "../rook")
+            .lines()
+            .nth(1)
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(
+        said(seat("claude", Some("claude-opus-5-5"))),
+        "on claude, model claude-opus-5-5"
+    );
+    assert_eq!(
+        said(seat("codex", Some("gpt-5.5"))),
+        "on codex, model gpt-5.5"
+    );
+    assert_eq!(
+        said(seat("claude", None)),
+        "on claude, model: the tool's default; `ris logs rook` names the one a run used"
+    );
+    assert_eq!(
+        said(seat("codex", None)),
+        "on codex, model: the tool's default, which its runs do not record; \
+         name one in the seat's binding to know it"
+    );
 }
 
 /// A seat's line in the summary: running and on what, or why it

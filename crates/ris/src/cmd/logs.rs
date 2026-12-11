@@ -15,7 +15,8 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         return Err(CliError::UnknownAgent(seat.to_owned()));
     };
     let dir = p.root.join(ris::project::DIR).join("runs");
-    let reads = ris::status::reads_latest(&p.load()?, &dir, seat, cfg);
+    let l = p.load()?;
+    let reads = ris::status::reads_latest(&l, &dir, seat, cfg);
     let Some(path) = ris::runner::latest_run(&dir, seat) else {
         return Ok(Output::of(
             format!("{seat} has not run yet\n  next: `ris up {seat}`"),
@@ -25,6 +26,8 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
             },
         ));
     };
+    let asked = ris::status::run_asked(&l, &path, seat);
+    let mut named = false;
     let mut at = 0;
     let mut all = Vec::new();
     loop {
@@ -39,10 +42,8 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         let text = std::fs::read_to_string(&path)?;
         let (lines, next) = ris::runner::lines_from(&text, at, !running);
         at = next;
-        for line in lines {
-            let Some(shown) = reads.render_line(line) else {
-                continue;
-            };
+        let asked = asked.as_ref().map(Option::as_deref);
+        for shown in ris::runner::shown_lines(reads, &lines, asked, &mut named) {
             if follow {
                 // Followed output goes out as it comes: with --json, one
                 // envelope per line, as `ris watch` streams events.
@@ -88,8 +89,9 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
     let dir = p.root.join(ris::project::DIR).join("runs");
     let seats: Vec<String> = p.config.agents.keys().cloned().collect();
     let width = seats.iter().map(|s| s.len()).max().unwrap_or(0);
-    // Per seat, the run file being read and how far.
-    let mut at: std::collections::BTreeMap<String, (std::path::PathBuf, usize)> =
+    // Per seat, the run file being read, how far, and whether the model
+    // its output names has been shown at its top.
+    let mut at: std::collections::BTreeMap<String, (std::path::PathBuf, usize, bool)> =
         std::collections::BTreeMap::new();
     let mut all = Vec::new();
     let mut text = Vec::new();
@@ -101,21 +103,21 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
             let Some(path) = ris::runner::latest_run(&dir, seat) else {
                 continue;
             };
-            let from = match at.get(seat) {
-                Some((read, n)) if *read == path => *n,
-                _ => 0,
+            let (from, mut named) = match at.get(seat) {
+                Some((read, n, named)) if *read == path => (*n, *named),
+                _ => (0, false),
             };
             let Ok(file) = std::fs::read_to_string(&path) else {
                 continue;
             };
             let live = follow && l.state.running.contains_key(&AgentName(seat.clone()));
             let (lines, next) = ris::runner::lines_from(&file, from, !live);
-            at.insert(seat.clone(), (path, next));
             let reads = ris::status::reads_latest(&l, &dir, seat, &p.config.agents[seat]);
-            for line in lines {
-                let Some(shown) = reads.render_line(line) else {
-                    continue;
-                };
+            let asked = ris::status::run_asked(&l, &path, seat);
+            let asked = asked.as_ref().map(Option::as_deref);
+            let shown_lines = ris::runner::shown_lines(reads, &lines, asked, &mut named);
+            at.insert(seat.clone(), (path, next, named));
+            for shown in shown_lines {
                 for part in shown.lines() {
                     // The prefix takes the seat's colour, when styling
                     // is on; the name stays in it either way.

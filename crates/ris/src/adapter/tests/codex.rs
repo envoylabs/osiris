@@ -322,3 +322,17 @@ fn a_run_is_read_as_the_tools_events() {
         RunEnd::Finished
     );
 }
+
+/// The tool's events name no model, so the adapter reads none from a
+/// run and says its runs do not record one: a seat on it with no model
+/// in its binding runs on a model recorded nowhere.
+#[test]
+fn a_run_names_no_model() {
+    assert!(!Codex.names_model());
+    for run in [
+        include_str!("../../../tests/fixtures/codex/finished.jsonl"),
+        include_str!("../../../tests/fixtures/codex/limit.jsonl"),
+    ] {
+        assert_eq!(Codex.run_model(run), None);
+    }
+}

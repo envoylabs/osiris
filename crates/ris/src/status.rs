@@ -65,6 +65,12 @@ pub struct Seat {
     /// The runner adapter its next run uses, by name; the name its
     /// `runner` field gives when no adapter has it.
     pub runner: String,
+    /// The model its binding asks for, in the tool's own naming; `None`
+    /// for the tool's default.
+    pub model: Option<String>,
+    /// Whether that tool's output names the model a run used
+    /// (`Adapter::names_model`), so that a default is known after a run.
+    pub runs_name_model: bool,
     /// What holds it on that agent tool, a line each, where that is
     /// not the per-role list of commands (`Adapter::held_by`).
     pub held_by: Vec<String>,
@@ -154,6 +160,17 @@ pub fn reads_latest(
         .and_then(|file| crate::runner::run_number(&file, seat))
         .and_then(|n| l.log_text(n, "runner"));
     crate::adapter::reading(cfg, recorded)
+}
+
+/// The model the run of `seat` kept in `file` was started with, as its
+/// `run_started` event records it: `Some(None)` for a run started on
+/// the tool's default, and `None` when the record cannot be read.
+pub fn run_asked(l: &Loaded, file: &Path, seat: &str) -> Option<Option<String>> {
+    let n = crate::runner::run_number(file, seat)?;
+    // Every `run_started` event names its runner, so a record without
+    // one is no run's record.
+    l.log_text(n, "runner")?;
+    Some(l.log_text(n, "model").map(str::to_owned))
 }
 
 /// How long a seat's last activity line may be on screen.
@@ -325,6 +342,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .map(|a| a.name().to_owned())
                     .or_else(|| cfg.runner.clone())
                     .unwrap_or_default(),
+                model: cfg.model.clone(),
+                runs_name_model: adapter.is_some_and(|a| a.names_model()),
                 held_by: adapter
                     .into_iter()
                     .flat_map(|a| a.held_by())
@@ -510,9 +529,28 @@ fn shown(p: &Project, path: &Path) -> String {
     crate::config::relative(&p.root, path).display().to_string()
 }
 
+/// Which agent tool runs a seat and on which model: the model its
+/// binding asks for, or that it runs on the tool's own default, which
+/// is known after a run only where the tool's output names it.
+fn runs_on(s: &Seat) -> String {
+    match (&s.model, s.runs_name_model) {
+        (Some(model), _) => format!("on {}, model {model}", s.runner),
+        (None, true) => format!(
+            "on {}, model: the tool's default; `ris logs {}` names the one a run used",
+            s.runner, s.seat
+        ),
+        (None, false) => format!(
+            "on {}, model: the tool's default, which its runs do not record; \
+             name one in the seat's binding to know it",
+            s.runner
+        ),
+    }
+}
+
 /// A seat as text, `place` being its worktree as shown: everything
-/// about the seat on its first line, and for a running seat its last
-/// activity on a second line beneath it.
+/// about the seat on its first line; for a running seat its last
+/// activity beneath it; its setup faults; then the agent tool that runs
+/// it and the model, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
     let mut line = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
     if let Some(b) = &s.branch {
@@ -553,6 +591,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     for f in &s.faults {
         line.push_str(&format!("\n{:<10} setup fault: {f}", ""));
     }
+    line.push_str(&format!("\n{:<10} {}", "", runs_on(s)));
     for held in &s.held_by {
         line.push_str(&format!("\n{:<10} on {}: {held}", "", s.runner));
     }
@@ -597,6 +636,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             faults: s.faults.clone(),
             stopped: s.stopped.clone(),
             runner: s.runner.clone(),
+            model: s.model.clone(),
             held_by: s.held_by.clone(),
         })
         .collect();

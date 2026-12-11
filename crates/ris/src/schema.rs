@@ -816,6 +816,10 @@ pub struct SeatStatus {
     pub stopped: Option<crate::status::Stopped>,
     /// The runner adapter the seat's next run uses, by name.
     pub runner: String,
+    /// The model the seat's binding asks for, in the agent tool's own
+    /// naming; null where the binding names none and the seat runs on
+    /// the tool's default.
+    pub model: Option<String>,
     /// What holds the seat on that agent tool, a line each, where that
     /// is not the per-role list of commands; empty where it is.
     pub held_by: Vec<String>,

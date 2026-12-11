@@ -331,3 +331,126 @@ fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
     let log = String::from_utf8(r(None, &["log"]).stdout).unwrap();
     assert!(!log.contains("phase_closed"), "{log}");
 }
+
+/// `ris status` names each seat's runner and the model its binding asks
+/// for, or the tool's default; `ris logs` names the model a run's output
+/// says it used at the top of the run, beside what the binding asked
+/// for, and a run whose output names none has no such line. The
+/// stand-in prints lines of the shape Claude Code writes.
+#[test]
+fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
+    let base = std::env::temp_dir().join(format!("ris-runner-model-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let repo = base.join("repo");
+    let bin = base.join("bin");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("fake-agent");
+    let agent = |init: bool| {
+        let mut script = String::from("#!/bin/sh\n");
+        if init {
+            script.push_str(
+                "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\
+                 \"session_id\":\"s-1\",\"model\":\"claude-fable-5-2\"}'\n",
+            );
+        }
+        script.push_str(
+            "printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"content\":\
+             [{\"type\":\"text\",\"text\":\"nothing for me\"}]}}'\n\
+             printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}'\n",
+        );
+        fs::write(&fake, script).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    agent(true);
+
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("README"), "base\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let r = |args: &[&str]| {
+        let out = ris(&repo, &bin, None, args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    r(&["init", "--local"]);
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.wren]\nrole = \"auditor\"\nmodel = \"opus\"\n\
+         [agents.kite]\nrole = \"advisor\"\n",
+    )
+    .unwrap();
+    r(&["phase", "open", "runner"]);
+
+    // Before any run: the binding's model, or the tool's default.
+    let status = r(&["status"]);
+    assert!(status.contains("on claude, model opus"), "{status}");
+    assert!(
+        status.contains(
+            "on claude, model: the tool's default; `ris logs kite` names the one a run used"
+        ),
+        "{status}"
+    );
+    let json: Value = serde_json::from_str(&r(&["--json", "status"])).unwrap();
+    let seat = |name: &str| {
+        json["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["seat"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(seat("wren")["model"], "opus");
+    assert_eq!(seat("wren")["runner"], "claude");
+    assert_eq!(seat("kite")["model"], Value::Null);
+    assert_eq!(seat("kite")["runner"], "claude");
+
+    // A run names the model it used, first, beside what was asked for.
+    r(&["seat", "start", "wren"]);
+    r(&["seat", "start", "kite"]);
+    let shown = r(&["logs", "wren"]);
+    assert_eq!(
+        shown.lines().collect::<Vec<_>>(),
+        [
+            "model: claude-fable-5-2 (its binding asked for opus)",
+            "nothing for me",
+            "== success =="
+        ],
+        "{shown}"
+    );
+    let shown = r(&["logs", "kite"]);
+    assert_eq!(
+        shown.lines().next(),
+        Some("model: claude-fable-5-2 (the tool's default: its binding names none)"),
+        "{shown}"
+    );
+    let json: Value = serde_json::from_str(&r(&["--json", "logs", "wren"])).unwrap();
+    assert_eq!(
+        json["data"]["lines"][0],
+        "model: claude-fable-5-2 (its binding asked for opus)"
+    );
+    let all = r(&["logs"]);
+    for line in [
+        "kite | model: claude-fable-5-2 (the tool's default: its binding names none)",
+        "wren | model: claude-fable-5-2 (its binding asked for opus)",
+    ] {
+        assert!(all.lines().any(|l| l == line), "{line} in {all}");
+    }
+
+    // A run whose output names no model starts with what it said.
+    agent(false);
+    r(&["seat", "start", "wren"]);
+    let shown = r(&["logs", "wren"]);
+    assert_eq!(shown.lines().next(), Some("nothing for me"), "{shown}");
+    assert!(!shown.contains("model:"), "{shown}");
+}

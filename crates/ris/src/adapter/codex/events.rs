@@ -37,6 +37,10 @@
 //!   that is not retried was reported, and otherwise normally: a
 //!   finished run ends in `turn.completed`, a failed one in `turn.failed`
 //!   or `error`.
+//! - No line names the model the run used: `thread.started` carries only
+//!   `thread_id`, in the source and in a run of codex-cli 0.175.0 in this
+//!   project. So the adapter reads no model (`Adapter::run_model`), and a
+//!   seat's model is known only where its binding names one.
 //! - A usage limit's message begins, in every form, "You’ve hit your
 //!   usage limit" (with a typographic apostrophe), and ends "Try again at
 //!   TIME." or "or try again at TIME." when the tool knows when the limit

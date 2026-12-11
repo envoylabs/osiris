@@ -200,6 +200,45 @@ pub fn last_activity(reads: &dyn Adapter, text: &str, width: usize) -> Option<St
     })
 }
 
+/// The line `ris logs` shows at the top of a run whose output names the
+/// model it used (`used`): that model, and beside it what the run was
+/// started with where that differs (an alias of the tool's, or a model
+/// the tool did not give) or was none. `asked` is the model the run's
+/// record says it was started with, `Some(None)` for the tool's
+/// default, and `None` when the record cannot be read, in which case
+/// the model is named alone. `None` where the output names no model.
+pub fn model_line(used: Option<&str>, asked: Option<Option<&str>>) -> Option<String> {
+    let used = used?;
+    Some(match asked {
+        Some(Some(a)) if a != used => format!("model: {used} (its binding asked for {a})"),
+        Some(None) => format!("model: {used} (the tool's default: its binding names none)"),
+        _ => format!("model: {used}"),
+    })
+}
+
+/// What `ris logs` shows of `lines`, the next lines of a run, read by
+/// `reads`: each as the adapter renders it, with the model line
+/// (`model_line`) first where these lines name the model and `named`
+/// says it has not been shown yet, which `named` then records. `asked`
+/// is as `model_line` takes it.
+pub fn shown_lines(
+    reads: &dyn Adapter,
+    lines: &[&str],
+    asked: Option<Option<&str>>,
+    named: &mut bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if !*named
+        && reads.names_model()
+        && let Some(top) = model_line(reads.run_model(&lines.join("\n")).as_deref(), asked)
+    {
+        out.push(top);
+        *named = true;
+    }
+    out.extend(lines.iter().filter_map(|line| reads.render_line(line)));
+    out
+}
+
 /// How a finished run ended, as the agent tool's adapter reads it from
 /// the run's output.
 #[derive(Clone, Debug, PartialEq, Eq)]

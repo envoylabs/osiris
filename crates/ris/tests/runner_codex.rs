@@ -325,12 +325,14 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     assert_eq!(started["text"]["runner"], "codex");
     assert_eq!(started["text"]["model"], "some-model");
 
-    // `ris status` says what holds each seat on the tool.
+    // `ris status` says what holds each seat on the tool, and the model
+    // its binding asks for.
     let status = w.ok(&["status"]);
     assert!(
         status.contains("on codex: held by the tool's sandbox, and by a hook that refuses"),
         "{status}"
     );
+    assert!(status.contains("on codex, model some-model"), "{status}");
     let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
     let rook = json["data"]["seats"]
         .as_array()
@@ -339,6 +341,7 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
         .find(|s| s["seat"] == "rook")
         .unwrap();
     assert_eq!(rook["runner"], "codex");
+    assert_eq!(rook["model"], "some-model");
     assert_eq!(rook["held_by"].as_array().unwrap().len(), 3);
 
     // Its run is shown as the tool printed it, and still is once the

@@ -131,6 +131,26 @@ fn a_stream_reads_as_what_was_said_and_done() {
     assert_eq!(render_line("plain text").unwrap(), "plain text");
 }
 
+/// A run names its model on its first line, the `system` line of
+/// subtype `init`, in the shape Claude Code writes it (keys from a run
+/// in this project, with the ones that hold a path or an account left
+/// out). A run with no such line, or one naming no model, names none.
+#[test]
+fn a_run_names_its_model_on_its_init_line() {
+    assert!(Claude.names_model());
+    let init = r#"{"type":"system","subtype":"init","session_id":"s-1","model":"claude-fable-5-2","permissionMode":"dontAsk","claude_code_version":"2.1.322"}"#;
+    let said = r#"{"type":"assistant","message":{"model":"claude-fable-5-2","content":[{"type":"text","text":"claiming I-3"}]}}"#;
+    let run = format!("{init}\n{said}\n");
+    assert_eq!(Claude.run_model(&run).as_deref(), Some("claude-fable-5-2"));
+    // The model an assistant line carries is not the run's record.
+    assert_eq!(Claude.run_model(said), None);
+    assert_eq!(
+        Claude.run_model(r#"{"type":"system","subtype":"init"}"#),
+        None
+    );
+    assert_eq!(Claude.run_model("plain text\n"), None);
+}
+
 /// Rate-limit lines of the shape Claude Code prints, kept from runs:
 /// while the limit allows the run they are bookkeeping, so a seat's
 /// last activity is what it did before them.

@@ -82,6 +82,66 @@ fn a_line_written_in_two_parts_is_read_once_whole() {
     assert_eq!(lines_from(&file, at, true), (vec!["cut"], file.len()));
 }
 
+/// The model a run's output names, beside what its binding asked for
+/// where that differs or was none; alone where the run's record cannot
+/// be read; nothing where the output names none.
+#[test]
+fn the_model_line_says_what_was_used_beside_what_was_asked() {
+    let used = Some("claude-opus-5-5");
+    assert_eq!(
+        model_line(used, Some(Some("claude-opus-5-5"))).as_deref(),
+        Some("model: claude-opus-5-5")
+    );
+    assert_eq!(
+        model_line(used, Some(Some("opus"))).as_deref(),
+        Some("model: claude-opus-5-5 (its binding asked for opus)")
+    );
+    assert_eq!(
+        model_line(used, Some(None)).as_deref(),
+        Some("model: claude-opus-5-5 (the tool's default: its binding names none)")
+    );
+    assert_eq!(
+        model_line(used, None).as_deref(),
+        Some("model: claude-opus-5-5")
+    );
+    assert_eq!(model_line(None, Some(Some("opus"))), None);
+    assert_eq!(model_line(None, Some(None)), None);
+}
+
+/// `ris logs` puts the model line at the top of a run, once, however
+/// the run's lines arrive; a run that names no model has none.
+#[test]
+fn a_run_that_names_its_model_shows_it_first_and_once() {
+    let init = r#"{"type":"system","subtype":"init","model":"claude-fable-5-2"}"#;
+    let said =
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"claiming I-3"}]}}"#;
+    let mut named = false;
+    let first = shown_lines(&Claude, &[init, said], Some(None), &mut named);
+    assert_eq!(
+        first,
+        [
+            "model: claude-fable-5-2 (the tool's default: its binding names none)",
+            "claiming I-3"
+        ]
+    );
+    assert!(named);
+    let later = shown_lines(&Claude, &[said], Some(None), &mut named);
+    assert_eq!(later, ["claiming I-3"]);
+
+    // A run whose output names none shows only its lines, and leaves
+    // the model to be shown should a later line name it.
+    let mut named = false;
+    assert_eq!(
+        shown_lines(&Claude, &[said], Some(Some("opus")), &mut named),
+        ["claiming I-3"]
+    );
+    assert!(!named);
+    let codex = crate::adapter::named(Some("codex")).unwrap();
+    let ran = r#"{"type":"item.completed","item":{"id":"0","type":"agent_message","text":"done"}}"#;
+    assert_eq!(shown_lines(codex, &[ran], Some(None), &mut named), ["done"]);
+    assert!(!named);
+}
+
 #[test]
 fn the_files_that_set_limits_are_denied_by_absolute_path() {
     let p = protected(

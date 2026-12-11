@@ -4384,6 +4384,13 @@
           },
           "type": "array"
         },
+        "model": {
+          "description": "The model the seat's binding asks for, in the agent tool's own\nnaming; null where the binding names none and the seat runs on\nthe tool's default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "paused": {
           "type": "boolean"
         },
@@ -4441,6 +4448,7 @@
         "faults",
         "stopped",
         "runner",
+        "model",
         "held_by"
       ],
       "type": "object"
