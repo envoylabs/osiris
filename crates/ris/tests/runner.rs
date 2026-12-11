@@ -286,6 +286,8 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
 fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
     let base = std::env::temp_dir().join(format!("ris-runner-shell-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
     let repo = base.join("repo");
     let bin = base.join("bin");
     fs::create_dir_all(&repo).unwrap();
