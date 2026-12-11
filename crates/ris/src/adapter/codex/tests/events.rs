@@ -50,8 +50,6 @@ fn what_is_not_read_is_shown_as_printed() {
     for line in [
         "plain text",
         r#"{"type":"something.new","n":1}"#,
-        r#"{"type":"item.completed","item":{"id":"i","type":"web_search","query":"q"}}"#,
-        r#"{"type":"item.started","item":{"id":"i","type":"mcp_tool_call","server":"s","tool":"t"}}"#,
         r#"{"type":"item.completed","item":{"id":"i","type":"file_change","changes":[]}}"#,
         r#"{"type":"item.completed","item":{"id":"i","type":"something_new"}}"#,
     ] {
@@ -80,6 +78,38 @@ fn a_missing_key_is_read_as_absent() {
             Some("== turn failed: no message ==".to_owned()),
             Some("→ Edit a.rs (update, failed)".to_owned()),
             None,
+        ]
+    );
+}
+
+/// An MCP call and a web search are each shown once, under the names
+/// the drill gives them: the call as it starts, with its arguments cut
+/// short, and again as it completes only when it failed; the search as
+/// it completes, with its query.
+#[test]
+fn an_mcp_call_and_a_web_search_are_shown_once_under_the_drills_names() {
+    let long = "x".repeat(200);
+    let run = [
+        r#"{"type":"item.started","item":{"id":"a","type":"mcp_tool_call","server":"docs","tool":"search","arguments":{"q":"x"},"status":"in_progress"}}"#.to_owned(),
+        r#"{"type":"item.completed","item":{"id":"a","type":"mcp_tool_call","server":"docs","tool":"search","arguments":{"q":"x"},"status":"completed","result":{"content":[]}}}"#.to_owned(),
+        format!(r#"{{"type":"item.started","item":{{"id":"b","type":"mcp_tool_call","server":"docs","tool":"fetch","arguments":{{"url":"{long}"}},"status":"in_progress"}}}}"#),
+        format!(r#"{{"type":"item.completed","item":{{"id":"b","type":"mcp_tool_call","server":"docs","tool":"fetch","arguments":{{"url":"{long}"}},"status":"failed","error":{{"message":"timed out"}}}}}}"#),
+        r#"{"type":"item.started","item":{"id":"c","type":"mcp_tool_call","server":"s","tool":"t"}}"#.to_owned(),
+        r#"{"type":"item.completed","item":{"id":"c","type":"mcp_tool_call","server":"s","tool":"t","status":"failed"}}"#.to_owned(),
+        r#"{"type":"item.started","item":{"id":"d","type":"web_search","query":"codex"}}"#.to_owned(),
+        r#"{"type":"item.completed","item":{"id":"d","type":"web_search","query":"codex"}}"#.to_owned(),
+    ]
+    .join("\n");
+    let cut = format!(r#"{{"url":"{}…"#, "x".repeat(71));
+    assert_eq!(
+        shown(&run),
+        [
+            r#"→ mcp__docs__search {"q":"x"}"#.to_owned(),
+            format!("→ mcp__docs__fetch {cut}"),
+            format!("→ mcp__docs__fetch {cut} (failed: timed out)"),
+            "→ mcp__s__t".to_owned(),
+            "→ mcp__s__t (failed: no message)".to_owned(),
+            "→ WebSearch codex".to_owned(),
         ]
     );
 }

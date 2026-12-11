@@ -25,7 +25,8 @@
 //!   a `path` and a `kind` of `add`, `delete` or `update`, and `status`;
 //!   in the source's words "emitted only as a completed event once the
 //!   patch succeeds or fails"); `mcp_tool_call` (`server`, `tool`,
-//!   `arguments`, `status` and more); `web_search` (`query` and more);
+//!   `arguments`, `status` and more; a failed one's `error.message` is
+//!   read where present); `web_search` (`query` and more);
 //!   `todo_list`; `collab_tool_call`; and `error` (`message`; "a
 //!   non-fatal error surfaced as an item").
 //! - The documentation's sample of a command in progress carries
@@ -98,10 +99,10 @@ enum Shown {
 }
 
 /// An item's line, as it starts or (`completed`) as it completes. Each
-/// item is shown once: a command as it starts, so a seat's last
-/// activity is the command it is running, and again as it completes
-/// only when it did not complete normally, with how it ended; anything
-/// else as it completes.
+/// item is shown once: a command or an MCP call as it starts, so a
+/// seat's last activity is what it is running, and again as it
+/// completes only when it did not complete normally, with how it ended;
+/// anything else as it completes.
 fn render_item(item: &Value, completed: bool) -> Shown {
     match (item["type"].as_str(), completed) {
         (Some("reasoning" | "todo_list"), _) => Shown::Hidden,
@@ -124,8 +125,56 @@ fn render_item(item: &Value, completed: bool) -> Shown {
             "error: {}",
             item["message"].as_str().unwrap_or("no message")
         )),
+        (Some("mcp_tool_call"), false) => Shown::Text(mcp_call(item)),
+        (Some("mcp_tool_call"), true) => match item["status"].as_str() {
+            Some("failed") => Shown::Text(format!(
+                "{} (failed: {})",
+                mcp_call(item),
+                item["error"]["message"].as_str().unwrap_or("no message")
+            )),
+            _ => Shown::Hidden,
+        },
+        // Unknown: whether the tool prints a web search as it starts as
+        // well as when it completes; the source read prints it complete,
+        // its query known only then. Shown as it completes, so it is
+        // shown once either way.
+        (Some("web_search"), false) => Shown::Hidden,
+        (Some("web_search"), true) => Shown::Text(format!(
+            "→ WebSearch {}",
+            item["query"].as_str().unwrap_or("")
+        )),
         _ => Shown::AsPrinted,
     }
+}
+
+/// The most characters of an MCP call's arguments shown on its line.
+const ARGUMENTS_SHOWN: usize = 80;
+
+/// An MCP call's line, under the name the drill gives it:
+/// `→ mcp__SERVER__TOOL {"q":"x"}`, its arguments as compact JSON, cut
+/// short with `…` past `ARGUMENTS_SHOWN` characters and left off when
+/// there are none.
+fn mcp_call(item: &Value) -> String {
+    let name = mcp_name(item);
+    let arguments = &item["arguments"];
+    if arguments.is_null() {
+        return format!("→ {name}");
+    }
+    let text = arguments.to_string();
+    if text.chars().count() <= ARGUMENTS_SHOWN {
+        return format!("→ {name} {text}");
+    }
+    let cut: String = text.chars().take(ARGUMENTS_SHOWN - 1).collect();
+    format!("→ {name} {cut}…")
+}
+
+/// An MCP call's tool as the drill names it: `mcp__SERVER__TOOL`.
+fn mcp_name(item: &Value) -> String {
+    format!(
+        "mcp__{}__{}",
+        item["server"].as_str().unwrap_or(""),
+        item["tool"].as_str().unwrap_or("")
+    )
 }
 
 /// How a command that did not complete normally ended, as words after
@@ -370,14 +419,7 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
             .filter_map(|c| c["path"].as_str())
             .map(|path| used("Edit".into(), json!({ "file_path": path })))
             .collect(),
-        Some("mcp_tool_call") => vec![used(
-            format!(
-                "mcp__{}__{}",
-                item["server"].as_str().unwrap_or(""),
-                item["tool"].as_str().unwrap_or("")
-            ),
-            item["arguments"].clone(),
-        )],
+        Some("mcp_tool_call") => vec![used(mcp_name(item), item["arguments"].clone())],
         Some("web_search") => vec![used(
             "WebSearch".into(),
             json!({ "query": item["query"].clone() }),
