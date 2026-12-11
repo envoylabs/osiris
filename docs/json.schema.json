@@ -1104,6 +1104,21 @@
           "const": "SetActionCheck",
           "description": "The person giving an open action a check that closes it.",
           "type": "string"
+        },
+        {
+          "const": "FollowUpTake",
+          "description": "Taking a queued decision's follow-up, so no one else takes it.",
+          "type": "string"
+        },
+        {
+          "const": "FollowUpReturn",
+          "description": "Giving a held follow-up back to the queue.",
+          "type": "string"
+        },
+        {
+          "const": "FollowUpRecord",
+          "description": "Recording what follows from a taken decision: the items that\ncarry it out, or that nothing is to be queued.",
+          "type": "string"
         }
       ]
     },
@@ -1206,6 +1221,13 @@
         "by": {
           "$ref": "#/$defs/Actor"
         },
+        "carried_by": {
+          "description": "The items that carry it out, named when they were added or in\nits follow-up, in id order; absent when there are none.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
         "chosen": {
           "description": "The option taken; one past the offered options for an answer\noutside them, which is then in `other`.",
           "format": "uint",
@@ -1221,6 +1243,17 @@
         "explained": {
           "description": "Whether it has a full case (`ris eli5`).",
           "type": "boolean"
+        },
+        "follow_up": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FollowUp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What follows from it once taken; absent for a decision that is\nopen, mechanical, or was taken before follow-ups were recorded."
         },
         "id": {
           "$ref": "#/$defs/DecisionId"
@@ -1754,6 +1787,76 @@
       ],
       "type": "object"
     },
+    "FollowUp": {
+      "description": "What follows from a taken substantive decision.",
+      "properties": {
+        "by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Actor"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who holds it, when held; who recorded it, when done."
+        },
+        "items": {
+          "description": "The items recorded as carrying it out, when done; empty when\nnone is needed, with `why`.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "state": {
+          "description": "`queued` (nothing follows from it yet), `held` (someone is\nfollowing it up) or `done`; `unrecorded` only where a command's\nanswer names a decision with nothing recorded.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why no item is needed, when done with none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "items"
+      ],
+      "type": "object"
+    },
+    "FollowUpRef": {
+      "description": "`ris decision follow`, `unfollow` and `followed`: the decision and\nits follow-up after the command.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "follow_up": {
+          "$ref": "#/$defs/FollowUp"
+        }
+      },
+      "required": [
+        "decision",
+        "follow_up"
+      ],
+      "type": "object"
+    },
+    "FollowUps": {
+      "description": "`ris decision follow-ups`: the taken substantive decisions with no\nfollow-up recorded, oldest taken first, held or not.",
+      "properties": {
+        "follow_ups": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "follow_ups"
+      ],
+      "type": "object"
+    },
     "Graph": {
       "description": "What waits on what.",
       "properties": {
@@ -2062,6 +2165,13 @@
             "array",
             "null"
           ]
+        },
+        "carries": {
+          "description": "The decisions it carries out, in id order; absent when none.",
+          "items": {
+            "$ref": "#/$defs/DecisionId"
+          },
+          "type": "array"
         },
         "check_runs": {
           "description": "Each run of one of its checks; in `ris show I-n` only.",
@@ -4280,6 +4390,83 @@
             "depends_on_retired"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Only a taken substantive decision has a follow-up; this one is\nopen, or mechanical.",
+          "properties": {
+            "no_follow_up": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "no_follow_up"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Another seat, or the person, holds the decision's follow-up.",
+          "properties": {
+            "follow_up_held": {
+              "properties": {
+                "decision": {
+                  "$ref": "#/$defs/DecisionId"
+                },
+                "holder": {
+                  "$ref": "#/$defs/Actor"
+                }
+              },
+              "required": [
+                "decision",
+                "holder"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "follow_up_held"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The decision's follow-up is in the queue, held by no one, so\nthere is nothing to give back.",
+          "properties": {
+            "follow_up_not_held": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "follow_up_not_held"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What follows from the decision is already recorded, or it was\ntaken before follow-ups were recorded and is not queued.",
+          "properties": {
+            "already_followed_up": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "already_followed_up"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A follow-up names the items that carry the decision out, or\nsays why none is needed; this did neither.",
+          "properties": {
+            "follow_up_needs_reason": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "follow_up_needs_reason"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -5611,6 +5798,122 @@
         },
         {
           "additionalProperties": false,
+          "description": "An item carries out decisions, named when it was added. Written\nwith its `ItemAdded`.",
+          "properties": {
+            "decisions": {
+              "items": {
+                "$ref": "#/$defs/DecisionId"
+              },
+              "type": "array"
+            },
+            "event": {
+              "const": "item_carries",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "decisions"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A substantive decision was taken with no item in the work to\ncarry it, or answered outside its options: it waits for a\nfollow-up. Written with its `DecisionTaken`. A decision taken\nbefore this event kind existed has none, and counts as followed\nup.",
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "follow_up_queued",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "decision"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A seat, or the person, took a queued decision's follow-up: no\none else takes it while they hold it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "follow_up_taken",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The holder gave a follow-up back to the queue.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "follow_up_returned",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What follows from a taken decision: the items that carry it out,\nor, with none, that nothing is to be queued, the text part then\ncarrying `why`. Written with the `DecisionTaken` of a decision\nabout an item still in the work, answered by an offered option,\nnaming that item.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "followed_up",
+              "type": "string"
+            },
+            "items": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The full case for an open decision. The text part carries\n`summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`\nfor the counts given here, one entry per option.",
           "properties": {
             "by": {
@@ -6076,8 +6379,20 @@
     "data.decision_explain": {
       "$ref": "#/$defs/DecisionRef"
     },
+    "data.decision_follow": {
+      "$ref": "#/$defs/FollowUpRef"
+    },
+    "data.decision_follow-ups": {
+      "$ref": "#/$defs/FollowUps"
+    },
+    "data.decision_followed": {
+      "$ref": "#/$defs/FollowUpRef"
+    },
     "data.decision_raise": {
       "$ref": "#/$defs/DecisionRef"
+    },
+    "data.decision_unfollow": {
+      "$ref": "#/$defs/FollowUpRef"
     },
     "data.done": {
       "$ref": "#/$defs/Done"
@@ -6335,6 +6650,18 @@
             },
             {
               "$ref": "#/$defs/data.decision_explain"
+            },
+            {
+              "$ref": "#/$defs/data.decision_follow-ups"
+            },
+            {
+              "$ref": "#/$defs/data.decision_follow"
+            },
+            {
+              "$ref": "#/$defs/data.decision_unfollow"
+            },
+            {
+              "$ref": "#/$defs/data.decision_followed"
             },
             {
               "$ref": "#/$defs/data.eli5"

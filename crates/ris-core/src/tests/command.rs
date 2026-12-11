@@ -64,6 +64,7 @@ fn with_phase_and_item() -> Harness {
         goal: t("an item"),
         checks: vec![CheckId("test".into())],
         depends_on: vec![],
+        carries: vec![],
     });
     h
 }
@@ -78,6 +79,7 @@ fn item_in(kind: ItemStateKind) -> Harness {
         goal: t("a replacement"),
         checks: vec![],
         depends_on: vec![],
+        carries: vec![],
     });
     if kind == ItemStateKind::Ready {
         return h;
@@ -212,6 +214,9 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::RunStop
         | CommandKind::SetupFault
         | CommandKind::JudgeRisk
+        | CommandKind::FollowUpTake
+        | CommandKind::FollowUpReturn
+        | CommandKind::FollowUpRecord
         | CommandKind::MessageSend => return None,
     })
 }
@@ -270,6 +275,7 @@ fn backlog_item() -> Harness {
         goal: t("the phase's own"),
         checks: vec![],
         depends_on: vec![],
+        carries: vec![],
     });
     h
 }
@@ -637,6 +643,7 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
         goal: t("depends on the first"),
         checks: vec![],
         depends_on: vec![ItemId(1)],
+        carries: vec![],
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -732,6 +739,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
         goal: t("depends on the first"),
         checks: vec![],
         depends_on: vec![ItemId(1)],
+        carries: vec![],
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -751,6 +759,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
                 goal: t("late"),
                 checks: vec![],
                 depends_on: vec![dep],
+                carries: vec![],
             }),
             Err(Refusal::DependsOnRetired(dep))
         );
@@ -800,6 +809,7 @@ fn the_reverse_index_always_matches_a_scan() {
                         goal: t("an item"),
                         checks: vec![],
                         depends_on,
+                        carries: vec![],
                     });
                 }
                 2 if items > 0 => {
@@ -1108,6 +1118,7 @@ fn dependencies_must_merge_before_a_claim() {
         goal: t("second"),
         checks: vec![],
         depends_on: vec![ItemId(1)],
+        carries: vec![],
     });
     assert_eq!(h.state.ready().count(), 1);
     assert_eq!(
@@ -1241,6 +1252,7 @@ fn add(tag: Tag) -> Command {
         goal: t("planned"),
         checks: vec![],
         depends_on: vec![],
+        carries: vec![],
     }
 }
 
@@ -1559,4 +1571,314 @@ fn fold_of_the_log_equals_the_live_state_and_ignores_text() {
         crate::event::verify(&stripped).unwrap().missing_text.len(),
         h.log.len()
     );
+}
+
+// ---- follow-ups ----
+
+/// A substantive decision raised by heron, about `about` or no item.
+fn substantive(about: Option<ItemId>) -> Command {
+    Command::DecisionRaise {
+        by: Actor::Agent(agent("heron")),
+        about,
+        class: DecisionClass::Substantive,
+        question: t("which way?"),
+        options: vec![t("this way"), t("that way")],
+        recommended: 0,
+        rationale: t(""),
+    }
+}
+
+fn take(decision: u32, chosen: Choice) -> Command {
+    Command::Decide {
+        decision: DecisionId(decision),
+        by: Actor::Person,
+        chosen,
+        rationale: t("as the person sees it"),
+    }
+}
+
+fn queue(h: &Harness) -> Vec<DecisionId> {
+    h.state.follow_ups().iter().map(|d| d.id).collect()
+}
+
+fn record(decision: u32, by: Actor, items: &[u32], why: Option<&str>) -> Command {
+    Command::FollowUpRecord {
+        decision: DecisionId(decision),
+        by,
+        items: items.iter().map(|n| ItemId(*n)).collect(),
+        why: why.map(t),
+    }
+}
+
+#[test]
+fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
+    // I-1 is blocked on D-1.
+    let mut h = item_in(ItemStateKind::Blocked);
+    h.must(Command::ItemAdd {
+        tag: Tag::Open,
+        goal: t("carry it out"),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![DecisionId(1), DecisionId(1)],
+    });
+    assert_eq!(h.state.items[&ItemId(3)].carries, vec![DecisionId(1)]);
+    assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(3)]);
+    assert_eq!(
+        h.run(Command::ItemAdd {
+            tag: Tag::Open,
+            goal: t("for nothing"),
+            checks: vec![],
+            depends_on: vec![],
+            carries: vec![DecisionId(9)],
+        }),
+        Err(Refusal::UnknownDecision(DecisionId(9)))
+    );
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_decision_about_a_waiting_item_answered_by_an_option_is_carried_by_it() {
+    let mut h = item_in(ItemStateKind::Blocked);
+    h.must(take(1, Choice::Option(1)));
+    assert!(queue(&h).is_empty());
+    assert_eq!(
+        h.state.decisions[&DecisionId(1)].follow_up,
+        FollowUp::Done {
+            by: Actor::Person,
+            items: vec![ItemId(1)],
+            at: h.state.len - 1,
+        }
+    );
+    assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(1)]);
+    assert_eq!(h.state.items[&ItemId(1)].carries, vec![DecisionId(1)]);
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_decision_with_no_item_in_the_work_or_answered_outside_its_options_is_queued() {
+    // About no item.
+    let mut h = with_phase_and_item();
+    h.must(substantive(None));
+    h.must(take(1, Choice::Option(0)));
+    assert_eq!(queue(&h), vec![DecisionId(1)]);
+
+    // About a waiting item, answered in the person's own words.
+    let mut h = item_in(ItemStateKind::Blocked);
+    h.must(take(1, Choice::Other(t("neither way"))));
+    assert_eq!(queue(&h), vec![DecisionId(1)]);
+    assert!(h.state.carried_by(DecisionId(1)).is_empty());
+
+    // About an item the person retired while it waited.
+    let mut h = item_in(ItemStateKind::Blocked);
+    h.must(retire(&[1], Actor::Person));
+    h.must(take(1, Choice::Option(0)));
+    assert_eq!(queue(&h), vec![DecisionId(1)]);
+
+    // About a merged item. The log cannot take a decision about an
+    // item that merged while it was open, so the deciding function is
+    // called on a state that has one.
+    let mut h = item_in(ItemStateKind::Merged);
+    h.must(substantive(None));
+    h.state.decisions.get_mut(&DecisionId(1)).unwrap().about = Some(ItemId(1));
+    assert_eq!(
+        follow_up_on_taking(&h.state, DecisionId(1), &Actor::Person, true).structure,
+        Structure::FollowUpQueued {
+            decision: DecisionId(1)
+        }
+    );
+}
+
+#[test]
+fn the_queue_is_oldest_taken_first() {
+    let mut h = with_phase_and_item();
+    h.must(substantive(None));
+    h.must(substantive(None));
+    h.must(take(2, Choice::Option(0)));
+    h.must(take(1, Choice::Option(0)));
+    assert_eq!(queue(&h), vec![DecisionId(2), DecisionId(1)]);
+}
+
+#[test]
+fn a_second_seat_is_refused_a_follow_up_the_first_holds() {
+    let heron = Actor::Agent(agent("heron"));
+    let wren = Actor::Agent(agent("wren"));
+    let mut h = with_phase_and_item();
+    h.must(substantive(None));
+    h.must(take(1, Choice::Option(0)));
+    h.must(Command::FollowUpTake {
+        decision: DecisionId(1),
+        by: heron.clone(),
+    });
+    let held = Refusal::FollowUpHeld {
+        decision: DecisionId(1),
+        holder: heron.clone(),
+    };
+    assert_eq!(
+        h.run(Command::FollowUpTake {
+            decision: DecisionId(1),
+            by: wren.clone(),
+        }),
+        Err(held.clone())
+    );
+    assert_eq!(
+        h.run(record(1, wren.clone(), &[1], None)),
+        Err(held.clone())
+    );
+    assert_eq!(
+        h.run(Command::FollowUpReturn {
+            decision: DecisionId(1),
+            by: wren.clone(),
+        }),
+        Err(held)
+    );
+    // Still in the queue while held, with its holder.
+    assert_eq!(queue(&h), vec![DecisionId(1)]);
+    // Given back, another seat takes it.
+    h.must(Command::FollowUpReturn {
+        decision: DecisionId(1),
+        by: heron,
+    });
+    assert_eq!(
+        h.run(Command::FollowUpReturn {
+            decision: DecisionId(1),
+            by: wren.clone(),
+        }),
+        Err(Refusal::FollowUpNotHeld(DecisionId(1)))
+    );
+    h.must(Command::FollowUpTake {
+        decision: DecisionId(1),
+        by: wren,
+    });
+    // The person records it whoever holds it.
+    h.must(record(1, Actor::Person, &[1], None));
+    assert!(queue(&h).is_empty());
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn recording_items_or_that_none_is_needed_takes_a_decision_out_of_the_queue() {
+    let heron = Actor::Agent(agent("heron"));
+    let mut h = with_phase_and_item();
+    h.must(substantive(None));
+    h.must(substantive(None));
+    h.must(take(1, Choice::Option(0)));
+    h.must(take(2, Choice::Option(1)));
+    assert_eq!(queue(&h), vec![DecisionId(1), DecisionId(2)]);
+
+    h.must(Command::FollowUpTake {
+        decision: DecisionId(1),
+        by: heron.clone(),
+    });
+    assert_eq!(
+        h.run(record(1, heron.clone(), &[7], None)),
+        Err(Refusal::UnknownItem(ItemId(7)))
+    );
+    h.must(record(1, heron.clone(), &[1], None));
+    assert_eq!(queue(&h), vec![DecisionId(2)]);
+    assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(1)]);
+
+    // Recorded without being held first: nobody else holds it.
+    assert_eq!(
+        h.run(record(2, heron.clone(), &[], Some("  "))),
+        Err(Refusal::FollowUpNeedsReason(DecisionId(2)))
+    );
+    h.must(record(
+        2,
+        heron.clone(),
+        &[],
+        Some("the code already does it"),
+    ));
+    assert!(queue(&h).is_empty());
+    assert_eq!(
+        h.log.last().unwrap().text_field("why").unwrap().as_str(),
+        "the code already does it"
+    );
+    assert_eq!(
+        h.run(record(2, heron.clone(), &[1], None)),
+        Err(Refusal::AlreadyFollowedUp(DecisionId(2)))
+    );
+    assert_eq!(
+        h.run(Command::FollowUpTake {
+            decision: DecisionId(2),
+            by: heron,
+        }),
+        Err(Refusal::AlreadyFollowedUp(DecisionId(2)))
+    );
+    let replayed = State::fold(&h.log).unwrap();
+    assert_eq!(replayed, h.state);
+    let stripped: Vec<Event> = h.log.iter().cloned().map(Event::redacted).collect();
+    assert_eq!(State::fold(&stripped).unwrap(), h.state);
+}
+
+#[test]
+fn only_a_taken_substantive_decision_has_a_follow_up_and_a_paused_seat_takes_none() {
+    let heron = Actor::Agent(agent("heron"));
+    let mut h = item_in(ItemStateKind::Claimed);
+    // Open.
+    h.must(substantive(None));
+    assert_eq!(
+        h.run(Command::FollowUpTake {
+            decision: DecisionId(1),
+            by: heron.clone(),
+        }),
+        Err(Refusal::NoFollowUp(DecisionId(1)))
+    );
+    // Mechanical, taken as raised.
+    h.must(Command::DecisionRaise {
+        by: heron.clone(),
+        about: Some(ItemId(1)),
+        class: DecisionClass::Mechanical,
+        question: t("which name?"),
+        options: vec![t("a"), t("b")],
+        recommended: 0,
+        rationale: t("shorter"),
+    });
+    assert!(queue(&h).is_empty());
+    assert_eq!(
+        h.run(record(2, heron.clone(), &[1], None)),
+        Err(Refusal::NoFollowUp(DecisionId(2)))
+    );
+    h.must(take(1, Choice::Option(0)));
+    h.must(Command::Pause {
+        seats: vec![agent("heron")],
+        actor: Actor::Person,
+    });
+    assert_eq!(
+        h.run(Command::FollowUpTake {
+            decision: DecisionId(1),
+            by: heron,
+        }),
+        Err(Refusal::SeatPaused(agent("heron")))
+    );
+}
+
+#[test]
+fn a_decision_taken_before_follow_ups_were_recorded_is_not_queued() {
+    let mut h = with_phase_and_item();
+    h.must(substantive(None));
+    // Taken as a ris that recorded no follow-ups took it: the same
+    // events, without the follow-up.
+    let effects: Vec<Effect> = apply(&h.state, &take(1, Choice::Option(0)))
+        .unwrap()
+        .into_iter()
+        .filter(|e| !matches!(e.structure, Structure::FollowUpQueued { .. }))
+        .collect();
+    for e in seal(&h.state, effects, 1_700_000_000_000, || Salt([9; 16])) {
+        h.state.apply_event(&e).unwrap();
+        h.log.push(e);
+    }
+    // A later decision is queued; the earlier one is not.
+    h.must(substantive(None));
+    h.must(take(2, Choice::Option(0)));
+    assert_eq!(queue(&h), vec![DecisionId(2)]);
+    assert_eq!(
+        h.run(Command::FollowUpTake {
+            decision: DecisionId(1),
+            by: Actor::Agent(agent("heron")),
+        }),
+        Err(Refusal::AlreadyFollowedUp(DecisionId(1)))
+    );
+    // What followed from it may still be recorded.
+    h.must(record(1, Actor::Person, &[1], None));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }

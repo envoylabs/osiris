@@ -652,6 +652,10 @@ struct ItemAdd {
     /// An item this one cannot start before. Repeatable.
     #[arg(long = "depends")]
     depends_on: Vec<ItemId>,
+    /// A decision this item carries out. Repeatable. Take the
+    /// decision's follow-up first (`ris decision follow D-n`).
+    #[arg(long = "carries")]
+    carries: Vec<DecisionId>,
     /// The phase to tag it for: the open one, a later one by its
     /// number (the person's and the advisor's to name), or `none` for
     /// the backlog. Without this, the open phase; none when no phase
@@ -667,6 +671,34 @@ enum DecisionCmd {
     /// is about, pros and cons per option, and why the recommendation
     /// holds. Its raiser or the person; again to replace it.
     Explain(DecisionExplain),
+    /// The follow-up queue: substantive decisions taken with nothing
+    /// recorded as following from them, oldest first, each with its
+    /// question, its answer and who is following it up.
+    FollowUps,
+    /// Take a decision's follow-up, before adding the items that carry
+    /// it out (`ris item add --carries D-n`): no one else takes it
+    /// while you hold it.
+    Follow {
+        decision: DecisionId,
+    },
+    /// Give a follow-up you hold back to the queue.
+    Unfollow {
+        decision: DecisionId,
+    },
+    /// Record what follows from a taken decision: the items that carry
+    /// it out, or that none is needed and why.
+    Followed(DecisionFollowed),
+}
+
+#[derive(Args)]
+struct DecisionFollowed {
+    decision: DecisionId,
+    /// An item that carries the decision out. Repeatable.
+    #[arg(long = "item", required_unless_present = "none")]
+    items: Vec<ItemId>,
+    /// Nothing is to be queued for it: why, in one line.
+    #[arg(long, conflicts_with = "items")]
+    none: Option<String>,
 }
 
 #[derive(Args)]
@@ -950,6 +982,10 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
             DecisionCmd::Raise(d) => cmd::decision::raise(p, actor, d),
+            DecisionCmd::FollowUps => cmd::decision::follow_ups(p),
+            DecisionCmd::Follow { decision } => cmd::decision::follow(p, actor, *decision),
+            DecisionCmd::Unfollow { decision } => cmd::decision::unfollow(p, actor, *decision),
+            DecisionCmd::Followed(f) => cmd::decision::followed(p, actor, f),
         },
         Cmd::Decide {
             decision,

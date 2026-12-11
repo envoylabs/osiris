@@ -70,6 +70,9 @@ pub struct Item {
     /// The unmerged items a ready item depends on, when there are any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<Vec<ItemId>>,
+    /// The decisions it carries out, in id order; absent when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub carries: Vec<DecisionId>,
     /// The decisions about it; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decisions: Option<Vec<Decision>>,
@@ -119,6 +122,32 @@ pub struct Decision {
     /// `ris show D-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raised_at_event: Option<u64>,
+    /// The items that carry it out, named when they were added or in
+    /// its follow-up, in id order; absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub carried_by: Vec<ItemId>,
+    /// What follows from it once taken; absent for a decision that is
+    /// open, mechanical, or was taken before follow-ups were recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<FollowUp>,
+}
+
+/// What follows from a taken substantive decision.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FollowUp {
+    /// `queued` (nothing follows from it yet), `held` (someone is
+    /// following it up) or `done`; `unrecorded` only where a command's
+    /// answer names a decision with nothing recorded.
+    pub state: &'static str,
+    /// Who holds it, when held; who recorded it, when done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<Actor>,
+    /// The items recorded as carrying it out, when done; empty when
+    /// none is needed, with `why`.
+    pub items: Vec<ItemId>,
+    /// Why no item is needed, when done with none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A person action.
@@ -578,6 +607,21 @@ pub struct CheckResult {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct DecisionRef {
     pub decision: DecisionId,
+}
+
+/// `ris decision follow-ups`: the taken substantive decisions with no
+/// follow-up recorded, oldest taken first, held or not.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FollowUps {
+    pub follow_ups: Vec<Decision>,
+}
+
+/// `ris decision follow`, `unfollow` and `followed`: the decision and
+/// its follow-up after the command.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FollowUpRef {
+    pub decision: DecisionId,
+    pub follow_up: FollowUp,
 }
 
 /// `ris decide`: a named decision taken, the walk's outcome, or with
@@ -1346,6 +1390,10 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("action done", g.subschema_for::<ActionDone>()),
         ("decision raise", g.subschema_for::<DecisionRef>()),
         ("decision explain", g.subschema_for::<DecisionRef>()),
+        ("decision follow-ups", g.subschema_for::<FollowUps>()),
+        ("decision follow", g.subschema_for::<FollowUpRef>()),
+        ("decision unfollow", g.subschema_for::<FollowUpRef>()),
+        ("decision followed", g.subschema_for::<FollowUpRef>()),
         ("eli5", g.subschema_for::<Case>()),
         ("decide", g.subschema_for::<Decide>()),
         ("check", g.subschema_for::<Checks>()),

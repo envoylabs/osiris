@@ -137,6 +137,9 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
             }
         ));
     }
+    if !i.carries.is_empty() {
+        s.push_str(&format!("  carries out: {}\n", comma_list(&i.carries)));
+    }
     match &i.state {
         ItemState::Claimed { agent } => s.push_str(&format!("  held by: {agent}\n")),
         ItemState::Blocked { on } => s.push_str(&format!(

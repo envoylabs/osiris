@@ -66,6 +66,10 @@ pub struct Item {
     /// Agents that have reviewed it, in order.
     pub audited_by: Vec<AgentName>,
     pub state: ItemState,
+    /// The decisions it carries out, in id order: named when it was
+    /// added, or recorded as a decision's follow-up.
+    #[serde(default)]
+    pub carries: Vec<DecisionId>,
 }
 
 /// One run of one check against an item.
@@ -163,6 +167,33 @@ pub struct Decision {
     /// The latest explanation: its event, and how many pros and cons
     /// it gives each option.
     pub explained: Option<Explanation>,
+    /// What follows from it once taken.
+    #[serde(default)]
+    pub follow_up: FollowUp,
+}
+
+/// What follows from a taken substantive decision: the items that carry
+/// it out, or that nothing is to be queued. A decision taken about an
+/// item still in the work, by one of its offered options, is carried by
+/// that item from the moment it is taken; any other is queued until a
+/// seat or the person records its follow-up.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FollowUp {
+    /// Nothing is recorded: the decision is open, mechanical, or was
+    /// taken before follow-ups were recorded, and counts as followed up.
+    #[default]
+    Unrecorded,
+    /// Taken, with nothing yet following from it.
+    Queued,
+    /// A seat or the person is following it up, since event `at`.
+    Held { by: Actor, at: u64 },
+    /// Followed up at event `at`: by `items`, or, when none is named,
+    /// by nothing, with the event's text part holding `why`.
+    Done {
+        by: Actor,
+        items: Vec<ItemId>,
+        at: u64,
+    },
 }
 
 /// Where a decision's explanation is: the event whose text part holds

@@ -38,6 +38,7 @@ pub(crate) fn add(p: &mut Project, actor: &Actor, a: &ItemAdd) -> Result<Output,
             Some(&a.checks)
         }),
         depends_on: a.depends_on.clone(),
+        carries: a.carries.clone(),
     })?;
     let id = *l.state.items.keys().last().expect("just added");
     let phase = l.state.items[&id].phase;

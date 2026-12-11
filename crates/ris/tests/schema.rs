@@ -278,6 +278,17 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         ],
     );
     assert_eq!(taken["unblocked"], serde_json::json!(["I-1"]), "{taken}");
+    // Answered outside its options, D-2 waits for a follow-up.
+    let follow_ups = r.ok(heron, &["decision", "follow-ups"]);
+    assert_eq!(follow_ups["follow_ups"][0]["id"], "D-2", "{follow_ups}");
+    let held = r.ok(heron, &["decision", "follow", "D-2"]);
+    assert_eq!(held["follow_up"]["state"], "held", "{held}");
+    r.ok(heron, &["decision", "unfollow", "D-2"]);
+    let done = r.ok(
+        heron,
+        &["decision", "followed", "D-2", "--none", "I-1 carries it"],
+    );
+    assert_eq!(done["follow_up"]["state"], "done", "{done}");
     r.ok(heron, &["claim", "I-1"]);
 
     // Person actions: one that closes itself by its check, one done by

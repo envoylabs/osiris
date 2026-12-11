@@ -32,8 +32,8 @@ pub use work::work_page;
 
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{
-    Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, Item, ItemState, Message,
-    PhaseState,
+    Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
+    ItemState, Message, PhaseState,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -169,6 +169,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         superseded_by: None,
         retired_reason: None,
         waiting_on: None,
+        carries: i.carries.clone(),
         decisions: None,
         check_runs: None,
         messages: None,
@@ -412,6 +413,8 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         rationale: None,
         other: None,
         raised_at_event: None,
+        carried_by: l.state.carried_by(d.id).to_vec(),
+        follow_up: follow_up_json(l, &d.follow_up),
     };
     if let DecisionState::Taken { by, chosen, at } = &d.state {
         v.taken_by = Some(by.clone());
@@ -422,6 +425,120 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         }
     }
     v
+}
+
+/// `ris decision follow-ups`: the taken substantive decisions nothing
+/// is recorded as following from yet, oldest taken first, each with
+/// its question, its answer and who is following it up.
+pub fn follow_ups(l: &Loaded) -> Output {
+    let queue = l.state.follow_ups();
+    let mut s = String::new();
+    if queue.is_empty() {
+        s.push_str("no follow-ups: every taken decision has what follows from it recorded\n");
+    }
+    for d in &queue {
+        s.push_str(&format!(
+            "{}{}  {}\n",
+            d.id,
+            d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
+            l.text(d.at, "question")
+        ));
+        if let DecisionState::Taken { by, chosen, at } = &d.state {
+            let answer = if *chosen >= d.options {
+                l.text(*at, "other")
+            } else {
+                l.text(d.at, &format!("option.{chosen}"))
+            };
+            s.push_str(&format!("   answer ({by}): {answer}\n"));
+        }
+        match &d.follow_up {
+            FollowUp::Held { by, .. } => s.push_str(&format!("   followed up by {by}\n")),
+            _ => s.push_str(&format!(
+                "   no one is following it up; `ris decision follow {}` takes it\n",
+                d.id
+            )),
+        }
+    }
+    if !queue.is_empty() {
+        s.push_str(
+            "`ris eli5 D-n` gives one in full; add what carries it out with \
+             `ris item add --carries D-n`, then `ris decision followed D-n --item I-n`, \
+             or `--none \"<why>\"`\n",
+        );
+    }
+    Output::of(
+        s.trim_end(),
+        &schema::FollowUps {
+            follow_ups: queue.iter().map(|d| decision_json(l, d)).collect(),
+        },
+    )
+}
+
+/// What `ris decision follow`, `unfollow` and `followed` print: `text`,
+/// and the decision's follow-up as it now stands.
+pub fn follow_up_ref(l: &Loaded, d: &Decision, text: String) -> Output {
+    Output::of(
+        text,
+        &schema::FollowUpRef {
+            decision: d.id,
+            follow_up: follow_up_json(l, &d.follow_up).unwrap_or(schema::FollowUp {
+                state: "unrecorded",
+                by: None,
+                items: Vec::new(),
+                why: None,
+            }),
+        },
+    )
+}
+
+/// A decision's follow-up as JSON; none while nothing is recorded.
+pub(crate) fn follow_up_json(l: &Loaded, f: &FollowUp) -> Option<schema::FollowUp> {
+    let (state, by, items, why) = match f {
+        FollowUp::Unrecorded => return None,
+        FollowUp::Queued => ("queued", None, Vec::new(), None),
+        FollowUp::Held { by, .. } => ("held", Some(by.clone()), Vec::new(), None),
+        FollowUp::Done { by, items, at } => (
+            "done",
+            Some(by.clone()),
+            items.clone(),
+            items.is_empty().then(|| l.text(*at, "why").to_owned()),
+        ),
+    };
+    Some(schema::FollowUp {
+        state,
+        by,
+        items,
+        why,
+    })
+}
+
+/// A decision's follow-up and the items that carry it, as the lines
+/// under it in its block; nothing for a decision with neither.
+fn follow_up_lines(l: &Loaded, d: &Decision) -> String {
+    let mut s = String::new();
+    let carried = l.state.carried_by(d.id);
+    if !carried.is_empty() {
+        s.push_str(&format!("     carried out by: {}\n", comma_list(carried)));
+    }
+    match &d.follow_up {
+        FollowUp::Unrecorded => {}
+        FollowUp::Queued => s.push_str(&format!(
+            "     follow-up: queued, nothing follows from it yet; `ris decision follow {}` takes it\n",
+            d.id
+        )),
+        FollowUp::Held { by, .. } => {
+            s.push_str(&format!("     follow-up: held by {by}\n"));
+        }
+        FollowUp::Done { by, items, at } if items.is_empty() => s.push_str(&format!(
+            "     follow-up: none needed, recorded by {by}: {}\n",
+            l.text(*at, "why")
+        )),
+        FollowUp::Done { by, items, .. } => s.push_str(&format!(
+            "     follow-up: {}, recorded by {by}\n",
+            comma_list(items)
+        )),
+    }
+    s
 }
 
 /// `ris eli5`: the full case for a decision. The question, then each
@@ -516,6 +633,18 @@ pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
         l.text(e.at, "why")
     ));
     s.push_str(&format!("explained by {}\n", e.by));
+    if let DecisionState::Taken { by, chosen, at } = &d.state {
+        let answer = if *chosen >= d.options {
+            l.text(*at, "other")
+        } else {
+            l.text(d.at, &format!("option.{chosen}"))
+        };
+        s.push_str(&format!(
+            "\ntaken by {by}: {chosen}: {answer}. {}\n",
+            l.text(*at, "rationale")
+        ));
+        s.push_str(&follow_up_lines(l, d));
+    }
     (
         s,
         schema::Case {
@@ -572,6 +701,7 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
         )),
         DecisionState::Superseded(by) => s.push_str(&format!("     superseded by {by}\n")),
     }
+    s.push_str(&follow_up_lines(l, d));
     s
 }
 

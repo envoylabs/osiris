@@ -61,6 +61,26 @@ fn action_table_is_well_formed() {
 }
 
 #[test]
+fn follow_up_table_is_well_formed() {
+    assert_well_formed(FOLLOW_UP, FollowUpStateKind::ALL, &[]);
+}
+
+#[test]
+fn a_held_follow_up_is_not_taken_again_and_a_done_one_is_final() {
+    assert_eq!(
+        lookup(
+            FOLLOW_UP,
+            FollowUpStateKind::Held,
+            CommandKind::FollowUpTake
+        ),
+        None
+    );
+    for command in CommandKind::ALL {
+        assert_eq!(lookup(FOLLOW_UP, FollowUpStateKind::Done, *command), None);
+    }
+}
+
+#[test]
 fn superseded_is_final() {
     for command in CommandKind::ALL {
         assert_eq!(lookup(ITEM, ItemStateKind::Superseded, *command), None);

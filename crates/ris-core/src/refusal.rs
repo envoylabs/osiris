@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ActionId, AgentName, DecisionId, ItemId, PhaseId};
+use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, PhaseId};
 use crate::text::Category;
 use crate::transitions::CommandKind;
 
@@ -142,6 +142,20 @@ pub enum Refusal {
     RetireWaitedOn { item: ItemId, waiting: Vec<ItemId> },
     /// A new item cannot depend on a retired one, which never merges.
     DependsOnRetired(ItemId),
+    /// Only a taken substantive decision has a follow-up; this one is
+    /// open, or mechanical.
+    NoFollowUp(DecisionId),
+    /// Another seat, or the person, holds the decision's follow-up.
+    FollowUpHeld { decision: DecisionId, holder: Actor },
+    /// The decision's follow-up is in the queue, held by no one, so
+    /// there is nothing to give back.
+    FollowUpNotHeld(DecisionId),
+    /// What follows from the decision is already recorded, or it was
+    /// taken before follow-ups were recorded and is not queued.
+    AlreadyFollowedUp(DecisionId),
+    /// A follow-up names the items that carry the decision out, or
+    /// says why none is needed; this did neither.
+    FollowUpNeedsReason(DecisionId),
 }
 
 impl Refusal {
@@ -268,6 +282,22 @@ impl Refusal {
                 format!(
                     "leave {item} out of --depends-on; `ris show {item}` says why it was retired"
                 )
+            }
+            Self::NoFollowUp(d) => {
+                format!("nothing follows from {d} until the person takes it; `ris show {d}`")
+            }
+            Self::FollowUpHeld { holder, .. } => {
+                format!("{holder} is following it up; take another from `ris decision follow-ups`")
+            }
+            Self::FollowUpNotHeld(d) => {
+                format!("nothing to give back; take it with `ris decision follow {d}`")
+            }
+            Self::AlreadyFollowedUp(d) => format!(
+                "nothing to do; `ris show {d}` shows what follows from it, and a further item \
+                 names it with `ris item add --carries {d}`"
+            ),
+            Self::FollowUpNeedsReason(_) => {
+                "name the items with --item, or say why none is needed with --none \"<why>\"".into()
             }
         }
     }
@@ -425,6 +455,23 @@ impl fmt::Display for Refusal {
             Self::DependsOnRetired(item) => {
                 write!(f, "refused: {item} is retired and will never merge")
             }
+            Self::NoFollowUp(d) => {
+                write!(
+                    f,
+                    "refused: {d} is not a taken substantive decision, so has no follow-up"
+                )
+            }
+            Self::FollowUpHeld { decision, holder } => {
+                write!(f, "refused: {holder} holds {decision}'s follow-up")
+            }
+            Self::FollowUpNotHeld(d) => write!(f, "refused: no one holds {d}'s follow-up"),
+            Self::AlreadyFollowedUp(d) => {
+                write!(f, "refused: {d} is already followed up")
+            }
+            Self::FollowUpNeedsReason(d) => write!(
+                f,
+                "refused: {d}'s follow-up names no item and gives no reason"
+            ),
         }
     }
 }

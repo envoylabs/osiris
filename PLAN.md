@@ -489,6 +489,10 @@ enum Structure {                              // an event's structural part
     SeatPaused { seat }, SeatResumed { seat },
     DecisionRaised { decision, class, by, about, options, recommended },
     DecisionTaken { decision, by, chosen },
+    ItemCarries { item, decisions },          // an item names the decisions it carries out
+    FollowUpQueued { decision },              // taken, with nothing in the work carrying it
+    FollowUpTaken { decision, by }, FollowUpReturned { decision, by },
+    FollowedUp { decision, by, items },       // the items that carry it, or none, with why
     DecisionExplained { decision, by, pros, cons },
     CheckRan { item, check, passed, evidence },
     MessageSent { message, from, to, kind, about },

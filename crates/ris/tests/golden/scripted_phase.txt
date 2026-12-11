@@ -404,6 +404,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "depends_on": [],
         "goal": "the cli",
@@ -425,7 +428,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 13
+      "len": 14
     },
     "mechanical": [
       {
@@ -470,9 +473,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -541,6 +556,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "depends_on": [],
         "goal": "the cli",
@@ -562,7 +580,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 13
+      "len": 14
     },
     "mechanical": [
       {
@@ -607,9 +625,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -687,6 +717,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "depends_on": [],
         "goal": "the cli",
@@ -709,7 +742,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 15
+      "len": 16
     },
     "mechanical": [
       {
@@ -754,9 +787,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -921,7 +966,7 @@ D-3 queued for the person's review; I-2 is set aside, take another
 [exit 0]
 
 $ ris decide D-3 --other sqlite now, bench rocksdb later --rationale the plan's own answer
-D-3 taken: your own answer, recorded as a new option; ready again: I-2
+D-3 taken: your own answer, recorded as a new option; ready again: I-2; queued for a follow-up (`ris decision follow-ups`)
 [exit 0]
 
 $ ris show D-3
@@ -930,6 +975,7 @@ D-3 [substantive] rocksdb or sqlite?  (about I-2)
      1: sqlite
    + 2: sqlite now, bench rocksdb later
      taken by the person: 2, outside the offered options. the plan's own answer
+     follow-up: queued, nothing follows from it yet; `ris decision follow D-3` takes it
 [exit 0]
 
 $ RIS_AGENT=rook ris claim I-2
@@ -1014,6 +1060,8 @@ D-2 [substantive] daemon now or CLI-direct?  (about I-3)
      0: daemon
    * 1: cli-direct
      taken by the person: 1. fewer failure modes for agents
+     carried out by: I-3
+     follow-up: I-3, recorded by the person
 [exit 0]
 
 $ ris show P-1
@@ -1050,11 +1098,14 @@ substantive decisions (1 answered outside the offered options):
        0: daemon
      * 1: cli-direct
        taken by the person: 1. fewer failure modes for agents
+       carried out by: I-3
+       follow-up: I-3, recorded by the person
   D-3 [substantive] rocksdb or sqlite?  (about I-2)
      * 0: rocksdb
        1: sqlite
      + 2: sqlite now, bench rocksdb later
        taken by the person: 2, outside the offered options. the plan's own answer
+       follow-up: queued, nothing follows from it yet; `ris decision follow D-3` takes it
 mechanical decisions (check the class):
   D-1   sha2 or blake3?  → sha2  (agent heron, I-1)
 failed checks:
@@ -1062,7 +1113,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 35 events, head <hash>
+log: 37 events, head <hash>
 report: <hash> (if closed now)
 previous report: <hash>
 [exit 0]
@@ -1084,7 +1135,7 @@ the report, decisions taken and failed checks: `ris report`
 [exit 0]
 
 $ ris verify
-ok: 35 events, head <hash>
+ok: 37 events, head <hash>
 [exit 0]
 
 $ ris phase close
@@ -1149,11 +1200,14 @@ substantive decisions (1 answered outside the offered options):
        0: daemon
      * 1: cli-direct
        taken by the person: 1. fewer failure modes for agents
+       carried out by: I-3
+       follow-up: I-3, recorded by the person
   D-3 [substantive] rocksdb or sqlite?  (about I-2)
      * 0: rocksdb
        1: sqlite
      + 2: sqlite now, bench rocksdb later
        taken by the person: 2, outside the offered options. the plan's own answer
+       follow-up: queued, nothing follows from it yet; `ris decision follow D-3` takes it
 mechanical decisions (check the class):
   D-1   sha2 or blake3?  → sha2  (agent heron, I-1)
 failed checks:
@@ -1161,7 +1215,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 39 events, head <hash>
+log: 41 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
@@ -1212,6 +1266,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "commit": "<hash>",
         "depends_on": [],
@@ -1238,7 +1295,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 39
+      "len": 41
     },
     "mechanical": [
       {
@@ -1283,9 +1340,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -1308,6 +1377,10 @@ $ ris --json report
         "chosen": 2,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "items": [],
+          "state": "queued"
+        },
         "id": "D-3",
         "options": [
           "rocksdb",

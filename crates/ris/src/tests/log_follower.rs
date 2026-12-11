@@ -36,6 +36,7 @@ fn add_item(root: &Path, goal: &str) {
         checks: Vec::new(),
         depends_on: Vec::new(),
         tag: Tag::None,
+        carries: Vec::new(),
     })
     .unwrap();
 }

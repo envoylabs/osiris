@@ -294,6 +294,39 @@ is `plugins and MCP servers: not named in this tool's output`.
   set aside. An answer outside the options is recorded as one more
   option: `chosen` is its number, one past those offered, and `other`
   its text.
+- What follows from a taken substantive decision. A decision record
+  carries `carried_by`, the items that carry it out, in id order, when
+  there are any, and `follow_up` once it is taken: `state` (`queued`,
+  nothing follows from it yet; `held`, someone is following it up;
+  `done`), `by` (the holder, or who recorded it), `items` (those
+  recorded as carrying it out, empty when none is needed) and `why`
+  (when none is needed). `follow_up` is absent for an open or
+  mechanical decision, and for one taken before follow-ups were
+  recorded, which counts as followed up. An item record carries
+  `carries`, the decisions it carries out, when there are any. `ris
+  decide` writes, with the `decision_taken` of a decision about an item
+  still in the work (not merged, superseded or retired) answered by an
+  offered option, a `followed_up` event naming that item, since the
+  item's brief already shows the answer; for any other it writes
+  `follow_up_queued`. `ris item add --carries D-n` (repeatable) writes
+  an `item_carries` event (`item`, `decisions`) after the item's
+  `item_added`; a decision that does not exist is refused with
+  `unknown_decision`. `ris decision follow-ups` gives `follow_ups`, the
+  queued and held decisions, oldest taken first, each a decision
+  record. `ris decision follow D-n` (event `follow_up_taken`), `ris
+  decision unfollow D-n` (`follow_up_returned`) and `ris decision
+  followed D-n --item I-n ...` or `--none "<why>"` (`followed_up`, its
+  text part carrying `why` when no item is named) each give `decision`
+  and its `follow_up` as it now stands. Any seat may follow a decision
+  up, the advisor included, and so may the person, who may also record
+  or give back one another holds. The refusals: `{"no_follow_up":
+  "D-n"}` for a decision that is open or mechanical,
+  `{"follow_up_held": {"decision", "holder"}}` for a follow-up another
+  holds, `{"follow_up_not_held": "D-n"}` for giving back one nobody
+  holds, `{"already_followed_up": "D-n"}` for one recorded already or
+  taken before follow-ups were recorded, `{"follow_up_needs_reason":
+  "D-n"}` for a record with no item and no reason, and `seat_paused`
+  for a paused seat taking one.
 - `ris watch`: every event as it is appended, including `run_started`
   (its text `runner`, and `model` and `reasoning` where the run was
   given them) and `run_stopped` when the runner starts and stops a
