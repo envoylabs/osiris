@@ -337,6 +337,78 @@ fn without_putting_it_back_a_redraw_loses_the_scroll_position() {
     assert_eq!(page.state()["scroll"], 0);
 }
 
+/// The line that gives the focus back, as the page has it.
+const FOCUS_BACK: &str =
+    "    if (on !== null && focusable[on]) { focusable[on].focus({ preventScroll: true }); }\n";
+
+#[test]
+fn a_redraw_keeps_the_keyboard_focus_on_the_row_it_was_on() {
+    let mut page = run(&first());
+    assert_eq!(page.state()["focused"], Value::Null);
+
+    // Opening a row with Enter draws the page again; the row keeps the
+    // focus, so Tab goes on from it.
+    page.act("__focus('I-3')");
+    page.act("__press('I-3', 'Enter')");
+    let s = page.state();
+    assert_eq!(s["focused"], "I-3");
+    assert_eq!(s["details"].as_array().unwrap().len(), 1);
+
+    // So does every later document.
+    show(&mut page, &later());
+    assert_eq!(page.state()["focused"], "I-3");
+
+    // An item drawn twice takes the focus back on the row that opens it,
+    // not on its `(above)` line.
+    page.act("__focus('I-4')");
+    show(&mut page, &first());
+    let s = page.state();
+    assert_eq!(s["focused"], "I-4");
+    assert_eq!(ids(&s)[3], "I-4");
+
+    // A row no longer drawn gives the focus to nothing.
+    page.act("__focus('I-3')");
+    let mut gone = first();
+    gone["items"][2] = json!({"id": "I-5", "goal_start": "Other work.", "state": "ready",
+                              "seat": null, "waits_on": [], "audited_by": []});
+    gone["graph"]["nodes"][3] = json!({"id": "I-5", "state": "ready", "phase": "P-2"});
+    gone["graph"]["edges"][2]["from"] = json!("I-5");
+    show(&mut page, &gone);
+    assert_eq!(page.state()["focused"], Value::Null);
+}
+
+/// The test above would see the focus lost: without the line that
+/// gives it back, the row that had it is taken out and the focus goes
+/// to the body.
+#[test]
+fn without_giving_it_back_a_redraw_loses_the_focus() {
+    let mut page = run_with(&first(), &|script| {
+        assert!(script.contains(FOCUS_BACK));
+        script.replacen(FOCUS_BACK, "", 1)
+    })
+    .unwrap();
+    page.act("__focus('I-3')");
+    assert_eq!(page.state()["focused"], "I-3");
+    page.act("__press('I-3', 'Enter')");
+    assert_eq!(page.state()["focused"], Value::Null);
+}
+
+#[test]
+fn an_item_audited_while_the_reader_looked_away_is_marked() {
+    let mut unaudited = first();
+    unaudited["items"][0]["audited_by"] = json!([]);
+    let mut page = run(&unaudited);
+    page.act("__windowEvent('blur')");
+    show(&mut page, &first());
+    // I-1, the third line, is the one wren audited.
+    let s = page.state();
+    assert_eq!(ids(&s)[2], "I-1");
+    assert_eq!(
+        marked(&s, "lines", "marked"),
+        [false, false, true, false, false, false]
+    );
+}
+
 #[test]
 fn what_changed_while_the_reader_looked_away_is_marked_until_they_look_away_again() {
     let mut page = run(&first());

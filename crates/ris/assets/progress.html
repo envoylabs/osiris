@@ -109,13 +109,16 @@
   "use strict";
   // Everything drawn is read from the latest document given to
   // `showProgress`; the page keeps only the reader's place (the items
-  // opened for their detail, the scroll position) and what the reader
-  // had seen when they last looked away.
+  // opened for their detail, the scroll position, the row with the
+  // keyboard's focus) and what the reader had seen when they last
+  // looked away.
   var page = document.getElementById("page");
   var current = null;
   var opened = {};
   var seen = null;
   var away = false;
+  // The tree's rows a reader can focus, by item id, as last drawn.
+  var focusable = {};
 
   var el = function (tag, cls, text) {
     var e = document.createElement(tag);
@@ -146,11 +149,11 @@
     return Math.floor(s / 86400) + "d";
   };
 
-  // What the reader had seen: each item's state, seat and what it
-  // waits on, and the newest event. An item that differs, or is new,
-  // is marked, and so is an event newer than the newest seen.
+  // What the reader had seen: each item's state, seat, what it waits on
+  // and who audited it, and the newest event. An item that differs, or
+  // is new, is marked, and so is an event newer than the newest seen.
   var signature = function (i) {
-    return [i.state, i.seat || "", i.waits_on.join(",")].join("|");
+    return [i.state, i.seat || "", i.waits_on.join(","), i.audited_by.join(",")].join("|");
   };
   var snapshot = function (doc) {
     var items = {};
@@ -282,6 +285,7 @@
       }
       if (!row) { return; }
       r.tabIndex = 0;
+      focusable[line.id] = r;
       r.setAttribute("aria-expanded", opened[line.id] ? "true" : "false");
       r.classList.toggle("open", Boolean(opened[line.id]));
       r.addEventListener("click", function () { toggle(line.id); });
@@ -383,16 +387,29 @@
     return s;
   };
 
+  // The item whose row has the keyboard's focus, or null.
+  var focusedItem = function () {
+    var on = Object.keys(focusable).filter(function (id) {
+      return focusable[id] === document.activeElement;
+    });
+    return on.length ? on[0] : null;
+  };
+
+  // Every row is drawn again, so the reader's place is put back after:
+  // where the page was scrolled to, and the row that had the focus.
   var draw = function () {
     var top = page.scrollTop;
+    var on = focusedItem();
     head(current);
     page.textContent = "";
+    focusable = {};
     add(page, itemsSection(current));
     add(page, seatsSection(current));
     add(page, decisionsSection(current));
     add(page, failedSection(current));
     add(page, eventsSection(current));
     page.scrollTop = top;
+    if (on !== null && focusable[on]) { focusable[on].focus({ preventScroll: true }); }
   };
 
   // The reader looks away: what the page shows now is what they saw,

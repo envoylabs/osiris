@@ -297,10 +297,13 @@ other ending, read from how its last run ended.
 
 `ris progress` shows the same while the seats work, in a window that
 keeps itself current: the phase and its state in one line, its items as
-the summary draws them (click one for what it waits on, its failed
-checks and its events), each seat running or stopped and why, the
-decisions waiting for you, failed checks, and the latest events. What
-changed while you looked away is marked when you come back. It is
+the summary draws them (click one, or press Enter on it, for what it
+waits on, its failed checks and its events), each seat running or
+stopped and why, the decisions waiting for you, failed checks, and the
+latest events. What changed while you looked away (an item's state,
+seat, what it waits on or who audited it, and new events) is marked
+when you come back. Each redraw keeps your place: where you scrolled
+to, the items you opened, and the row the keyboard is on. It is
 yours alone, and stays until you close the window. It needs a `ris`
 built with its `window` feature (section 5 says how); one built
 without says so, and `ris summary` and `ris status` show the same in

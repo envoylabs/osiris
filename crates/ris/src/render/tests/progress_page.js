@@ -20,6 +20,15 @@ function __line(id) {
 function __open(id) { __fire(__line(id), "click"); }
 function __press(id, key) { __fire(__line(id), "keydown", { key: key }); }
 function __scroll(top) { __page().scrollTop = top; }
+// The reader moves the keyboard's focus to the line that opens `id`.
+function __focus(id) { __line(id).focus(); }
+
+// The id of the tree's line that has the focus, or null when the focus
+// is on no line of the tree as drawn now.
+var __focused = function () {
+  var at = __lines().indexOf(document.activeElement);
+  return at < 0 ? null : __lines()[at].getAttribute("data-id");
+};
 
 var __texts = function (els) { return els.map(function (e) { return e.textContent; }); };
 
@@ -45,6 +54,7 @@ function __state() {
         open: r.classList.contains("open")
       };
     }),
+    focused: __focused(),
     details: __texts(__section("items").having("detail")),
     seats: __texts(__section("seats").having("seat")),
     decisions: __texts(__section("decisions").having("row")),

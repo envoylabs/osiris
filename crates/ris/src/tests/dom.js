@@ -4,6 +4,10 @@
 // bubbles to the element's parents. Emptying an element (setting its
 // text) leaves it nothing to scroll, so its scroll position goes back to
 // the top, as a browser's does once it lays the element out again.
+// Focus is the browser's too: an element with a tabIndex of 0 or more
+// takes it with `focus()`, `document.activeElement` names the one that
+// has it, and when that element is taken out by emptying one it is
+// inside, the focus goes back to the body.
 //
 // `__build(elements, dataId, data)` makes the page's elements from its
 // markup: each is `{ tag, attrs }`, and `data` is the text of the
@@ -47,6 +51,9 @@ Object.defineProperty(El.prototype, "textContent", {
     return this._text + this.childNodes.map(function (c) { return c.textContent; }).join("");
   },
   set: function (text) {
+    if (this.all().indexOf(document.activeElement) >= 0) {
+      document.activeElement = document.body;
+    }
     this.childNodes.forEach(function (c) { c.parentNode = null; });
     this.childNodes = [];
     this._text = String(text);
@@ -70,6 +77,11 @@ El.prototype.getAttribute = function (name) {
 El.prototype.addEventListener = function (type, fn) {
   (this.listeners[type] = this.listeners[type] || []).push(fn);
 };
+// Takes the focus when it can have it; a browser's options (such as
+// `preventScroll`) change nothing here.
+El.prototype.focus = function () {
+  if (this.tabIndex >= 0) { document.activeElement = this; }
+};
 El.prototype.getBoundingClientRect = function () {
   return { top: 0, bottom: 40, left: 0, right: 0, width: 0, height: 0 };
 };
@@ -91,6 +103,7 @@ var __document = { listeners: {} };
 
 var document = {
   body: null,
+  activeElement: null,
   hidden: false,
   getElementById: function (id) { return __ids.hasOwnProperty(id) ? __ids[id] : null; },
   createElement: function (tag) { return new El(tag); },
@@ -117,7 +130,7 @@ function __build(elements, dataId, data) {
     if (e.attrs.hidden !== undefined) { el.hidden = true; }
     if (e.attrs.id !== undefined) { __ids[e.attrs.id] = el; }
     if (!__tags.hasOwnProperty(e.tag)) { __tags[e.tag] = el; }
-    if (e.tag === "body") { document.body = el; }
+    if (e.tag === "body") { document.body = el; document.activeElement = el; }
     if (e.attrs.id === dataId) { el.textContent = data; }
   });
 }
