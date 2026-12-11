@@ -43,7 +43,10 @@ fn open_window(p: &Project) -> Result<Output, CliError> {
     let Err(why) = ris_window::show_live(
         "ris progress",
         ris::render::progress_page(&first),
-        move || latest.get(),
+        vec![ris_window::Live::new(
+            &format!("/{}", ris::progress::ASKS),
+            move || latest.get(),
+        )],
         || say("the progress window is open; it follows the work until you close it"),
     );
     Err(CliError::Other(why))

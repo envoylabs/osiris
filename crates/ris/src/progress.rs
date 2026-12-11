@@ -21,6 +21,11 @@ use crate::schema;
 /// How often the follower looks at the store and the seats' output.
 pub const EVERY: Duration = Duration::from_millis(1000);
 
+/// What the progress page asks the window for, relative to the page's
+/// address: the window serves the document at this path with a leading
+/// slash.
+pub const ASKS: &str = "data";
+
 /// The longest a document stands unbuilt while nothing moves, so what
 /// it says of time (how long a seat has been quiet, whether it looks
 /// stuck, whether a run's process is gone) does not go stale.

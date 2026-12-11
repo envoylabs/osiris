@@ -570,7 +570,9 @@ fn the_page_hands_its_one_function_to_the_following_script() {
     let html = embed(&first());
     let (_, _, script) = parts(&html, DATA);
     let stub = "var __followed = null;\n\
-                function follow(draw, every) { __followed = { draw: draw, every: every }; }\n";
+                function follow(asks, draw, every) {\n\
+                  __followed = { asks: asks, draw: draw, every: every };\n\
+                }\n";
     let mut page = Page::run(&html, DATA, &format!("{HELPERS}{stub}"), script)
         .unwrap_or_else(|e| panic!("the script threw: {e}"));
     assert_eq!(
@@ -579,6 +581,11 @@ fn the_page_hands_its_one_function_to_the_following_script() {
         "true"
     );
     assert_eq!(page.eval("String(__followed.every)").unwrap(), "1000");
+    // It asks where `ris progress` has the window serve the document.
+    assert_eq!(
+        page.eval("String(__followed.asks)").unwrap(),
+        crate::progress::ASKS
+    );
     // Without it, the first document is drawn all the same.
     assert_eq!(run(&first()).state()["title"], "P-2: show the progress");
 }

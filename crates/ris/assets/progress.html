@@ -469,7 +469,7 @@
   // way (`follow`, written into the page beside this script). Opened
   // anywhere else, the asking fails and the page stays as first drawn.
   if (typeof follow === "function") {
-    follow(window.showProgress, 1000);
+    follow("data", window.showProgress, 1000);
   }
 }());
 </script>

@@ -26,6 +26,9 @@ function __state() {
 }
 "#;
 
+/// What the page of these tests asks for.
+const ASKS: &str = "data";
+
 /// A page following its data, every two seconds, noting the `n` of each
 /// document it is given to draw.
 struct Page(Context);
@@ -38,7 +41,9 @@ impl Page {
         page.run(STAND_IN);
         page.run(SCRIPT);
         page.run(&format!("__answers = {answers};"));
-        page.run("follow(function (d) { __drawn.push(d.n); }, 2000);");
+        page.run(&format!(
+            "follow(\"{ASKS}\", function (d) {{ __drawn.push(d.n); }}, 2000);"
+        ));
         page
     }
 
@@ -151,16 +156,49 @@ fn a_draw_that_throws_does_not_stop_the_page_following() {
         answers(&[r#"{"n":1}"#, r#"{"n":2}"#])
     ));
     page.run(
-        "follow(function (d) { if (d.n === 1) throw new Error('drawing'); __drawn.push(d.n); }, 50);",
+        "follow('data', function (d) { if (d.n === 1) throw new Error('drawing'); __drawn.push(d.n); }, 50);",
     );
     page.wait_passes();
     assert_eq!(page.state()["drawn"], serde_json::json!([2]));
 }
 
-/// What the script asks for is what the window serves the data at.
-#[cfg(feature = "window")]
+/// A page following two documents asks for each at its own address and
+/// draws each with its own function: the same text arriving as both is
+/// drawn by both, and a change in one is drawn by that one alone.
 #[test]
-fn the_page_asks_where_the_window_serves_the_data() {
-    assert_eq!(format!("/{ASKS}"), ris_window::DATA_PATH);
-    assert!(SCRIPT.contains(&format!("fetch(\"{ASKS}\"")));
+fn a_page_follows_two_documents_each_at_its_own_address() {
+    let mut page = Page(Context::default());
+    page.run(STAND_IN);
+    page.run(SCRIPT);
+    page.run("var __maps = [];");
+    // Answers are taken in the order the requests are made: the
+    // progress first, then the map, at each round.
+    page.run(&format!(
+        "__answers = {};",
+        answers(&[r#"{"n":1}"#, r#"{"n":1}"#, r#"{"n":1}"#, r#"{"n":2}"#])
+    ));
+    page.run("follow('progress', function (d) { __drawn.push(d.n); }, 1000);");
+    page.run("follow('map', function (d) { __maps.push(d.n); }, 1000);");
+    page.run("__timers.splice(0).forEach(function (t) { t.f(); });");
+    let s = page.state();
+    let asked: Vec<&str> = s["asked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["url"].as_str().unwrap())
+        .collect();
+    assert_eq!(asked, ["progress", "map", "progress", "map"]);
+    assert_eq!(
+        s["drawn"],
+        serde_json::json!([1]),
+        "the progress did not change"
+    );
+    let maps = page
+        .0
+        .eval(Source::from_bytes("JSON.stringify(__maps)"))
+        .unwrap()
+        .to_string(&mut page.0)
+        .unwrap()
+        .to_std_string_escaped();
+    assert_eq!(maps, "[1,2]");
 }

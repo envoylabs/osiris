@@ -8,10 +8,12 @@
 //! and opens nothing, so a test can ask it for the page.
 //!
 //! A page that changes while it is open asks for what is new: beside
-//! the page, [`show_live`] serves [`DATA_PATH`] under the same scheme,
-//! answered each time by a function the caller gives, and the page
-//! fetches it on a timer ([`respond_live`] is the whole of that, as
-//! [`respond`] is for a fixed page). The web view library documents
+//! the page, [`show_live`] serves a set of paths under the same scheme,
+//! each a [`Live`] document answered each time by a function the caller
+//! gives, and the page fetches each on a timer ([`respond_live`] is the
+//! whole of that, as [`respond`] is for a fixed page). A page may
+//! follow more than one document, each at its own path. The web view
+//! library documents
 //! requests by `fetch` to a scheme registered this way, from a page
 //! served under it. The other way, the program handing the page new
 //! data through the web view, was not taken: what sends is the web view
@@ -39,12 +41,37 @@ pub const SCHEME: &str = "ris";
 /// Where the web view finds the page.
 pub const URL: &str = "ris://localhost/";
 
-/// The path, beside the page's, at which a page shown by [`show_live`]
-/// finds its data as it is now.
-pub const DATA_PATH: &str = "/data";
-
 /// What the web view is answered with.
 type Answer = Response<Cow<'static, [u8]>>;
+
+/// One document a page shown by [`show_live`] finds beside itself, as
+/// it is at each request: the path it is served at, and the function
+/// that gives it.
+pub struct Live {
+    path: String,
+    data: Box<dyn Fn() -> String + Send + Sync>,
+}
+
+impl Live {
+    /// A document served at `path`, which begins with `/` as a request's
+    /// path does (`/data` for a page that fetches `data`), answered with
+    /// what `data` gives at that moment.
+    ///
+    /// `data` is called while the window answers the web view, so it
+    /// gives what the program already holds (a document another thread
+    /// keeps current, say) and does not work it out there.
+    pub fn new(path: &str, data: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self {
+            path: path.to_owned(),
+            data: Box::new(data),
+        }
+    }
+
+    /// The path the document is served at.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
 
 /// The answer to one request from the web view: the page for the root
 /// path, and nothing for any other, since the page is self-contained.
@@ -70,19 +97,22 @@ pub fn respond<T>(page: &str, request: &Request<T>) -> Answer {
 }
 
 /// The answer to one request from the web view of a page that changes:
-/// for [`DATA_PATH`], what `data` gives at that moment, as JSON and
-/// never to be kept by the web view; for anything else, what
-/// [`respond`] answers. `data` is called once for each request for the
-/// data and for no other.
-pub fn respond_live<T>(page: &str, data: &dyn Fn() -> String, request: &Request<T>) -> Answer {
-    if request.uri().path() != DATA_PATH {
+/// for the path of one of `live`, what that document's function gives
+/// at that moment, as JSON and never to be kept by the web view; for
+/// anything else, what [`respond`] answers. A document's function is
+/// called once for each request for its path and for no other. The
+/// page's own path is always the page's, and of two documents at one
+/// path the first answers.
+pub fn respond_live<T>(page: &str, live: &[Live], request: &Request<T>) -> Answer {
+    let path = request.uri().path();
+    let Some(asked) = live.iter().find(|l| path != "/" && l.path == path) else {
         return respond(page, request);
-    }
+    };
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "application/json; charset=utf-8")
         .header(CACHE_CONTROL, "no-store")
-        .body(Cow::Owned(data().into_bytes()))
+        .body(Cow::Owned((asked.data)().into_bytes()))
         .expect("a status and two fixed headers make a response")
 }
 
@@ -98,22 +128,18 @@ pub fn show(title: &str, page: String, shown: impl FnOnce()) -> Result<Infallibl
 }
 
 /// As [`show`], for a page that changes while it is open: the page is
-/// also answered at [`DATA_PATH`] with what `data` gives at that
-/// moment, each time it asks.
-///
-/// `data` is called while the window answers the web view, so it gives
-/// what the program already holds (a document another thread keeps
-/// current, say) and does not work it out there.
+/// also answered at the path of each of `live` with what that document
+/// is at that moment, each time it asks.
 pub fn show_live(
     title: &str,
     page: String,
-    data: impl Fn() -> String + Send + Sync + 'static,
+    live: Vec<Live>,
     shown: impl FnOnce(),
 ) -> Result<Infallible, String> {
     let page: Arc<str> = page.into();
     open(
         title,
-        move |request| respond_live(&page, &data, request),
+        move |request| respond_live(&page, &live, request),
         shown,
     )
 }
