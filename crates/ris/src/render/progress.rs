@@ -28,16 +28,19 @@ pub const PROGRESS_EVENTS: usize = 30;
 /// and `reviewed` are what `ris summary` is given: which seats' agents
 /// are running now and what their runs say, read by the caller, and
 /// whether the person's review stands at the tip of the phase's work.
+/// `built_at` is the caller's clock, in milliseconds since the Unix
+/// epoch.
 ///
 /// With no phase open, the phase and its state are null and the items
 /// empty, and the phase the next `ris phase open` opens is given with
 /// what is tagged for it. The seats, the decisions and the events are
-/// there either way.
+/// there either way. No look has failed for a document just built.
 pub fn progress(
     l: &Loaded,
     running: &[AgentName],
     seats: Vec<schema::SummarySeat>,
     reviewed: bool,
+    built_at: u64,
 ) -> schema::Progress {
     let open = l.state.open_phase();
     let scope = Scope::Open(open.map(|p| p.id));
@@ -74,6 +77,9 @@ pub fn progress(
             .filter_map(|e| progress_event(l, e))
             .take(PROGRESS_EVENTS)
             .collect(),
+        built_at,
+        stale_after_seconds: crate::progress::STALE_AFTER.as_secs(),
+        look_error: None,
     }
 }
 

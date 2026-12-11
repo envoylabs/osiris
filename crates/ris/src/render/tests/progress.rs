@@ -43,6 +43,14 @@ fn the_schema_states_the_limits_the_document_has() {
         goal.contains(&format!("cut at {GOAL_START} characters")),
         "{goal}"
     );
+    let stale = said("Progress", "stale_after_seconds");
+    assert!(
+        stale.ends_with(&format!(
+            "In seconds; {}.",
+            crate::progress::STALE_AFTER.as_secs()
+        )),
+        "{stale}"
+    );
 }
 
 #[test]

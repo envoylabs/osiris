@@ -346,12 +346,31 @@ pub(crate) fn started_line(seat: &str) -> String {
     format!("{seat}: started; `ris logs {seat}` follows it")
 }
 
+/// How a seat's start went, as `ris up` watched it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// Its agent was still running when the watch ended.
+    Running,
+    /// It started and had already stopped.
+    Stopped,
+    /// It failed to start.
+    Failed,
+}
+
+/// A seat's start: the seat, how it went, and the line that says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Start {
+    pub(crate) seat: String,
+    pub(crate) outcome: Outcome,
+    pub(crate) line: String,
+}
+
 /// Watch the `ris seat start` processes just spawned for `START_GRACE`,
 /// or until all have exited, and say for each whether it started,
 /// failed (with the first line of what it printed), or already ended.
 pub(crate) fn settle_starts(
     mut starting: Vec<(String, std::process::Child, PathBuf)>,
-) -> Vec<String> {
+) -> Vec<Start> {
     let deadline = std::time::Instant::now() + START_GRACE;
     let mut exited: Vec<Option<std::process::ExitStatus>> = vec![None; starting.len()];
     while std::time::Instant::now() < deadline && exited.iter().any(Option::is_none) {
@@ -365,16 +384,26 @@ pub(crate) fn settle_starts(
     starting
         .iter()
         .zip(exited)
-        .map(|((seat, _, out_file), status)| match status {
-            None => started_line(seat),
-            Some(s) => {
-                let printed = std::fs::read_to_string(out_file).unwrap_or_default();
-                let first = printed.lines().next().unwrap_or("").trim().to_owned();
-                if s.success() {
-                    format!("{seat}: started and already stopped: {first}")
-                } else {
-                    format!("{seat}: failed to start: {first}")
+        .map(|((seat, _, out_file), status)| {
+            let (outcome, line) = match status {
+                None => (Outcome::Running, started_line(seat)),
+                Some(s) => {
+                    let printed = std::fs::read_to_string(out_file).unwrap_or_default();
+                    let first = printed.lines().next().unwrap_or("").trim().to_owned();
+                    if s.success() {
+                        (
+                            Outcome::Stopped,
+                            format!("{seat}: started and already stopped: {first}"),
+                        )
+                    } else {
+                        (Outcome::Failed, format!("{seat}: failed to start: {first}"))
+                    }
                 }
+            };
+            Start {
+                seat: seat.clone(),
+                outcome,
+                line,
             }
         })
         .collect()

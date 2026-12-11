@@ -4,7 +4,7 @@ use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::CliError;
 
 use super::{
-    ToolMissing, held_lines, said, seats_named, tools_missing, tools_missing_said,
+    Outcome, Start, ToolMissing, held_lines, said, seats_named, tools_missing, tools_missing_said,
     works_in_a_worktree,
 };
 
@@ -57,29 +57,36 @@ fn a_builder_always_works_in_a_worktree_and_the_lead_only_with_phase_branches() 
 fn up_says_what_changed_or_that_nothing_did_and_names_the_seats_left_alone() {
     let lines = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        said(&[], &[], &[], true),
+        said(&[], &[], &[], 0, true),
         "nothing to do: the harness matches .osiris/config.toml"
     );
     assert_eq!(
-        said(&lines(&["rook: resumed", "rook: paused"]), &[], &[], true),
+        said(
+            &lines(&["rook: resumed", "rook: paused"]),
+            &[],
+            &[],
+            0,
+            true
+        ),
         "rook: resumed\nrook: paused"
     );
     // Seats left alone are said after either, the retired first.
     assert_eq!(
-        said(&[], &lines(&["kite", "swift"]), &lines(&["wren"]), true),
+        said(&[], &lines(&["kite", "swift"]), &lines(&["wren"]), 0, true),
         "nothing to do: the harness matches .osiris/config.toml\n\
          in the log but not in the file, left alone: kite, swift\n\
          attended (start = false), left alone: wren"
     );
     assert_eq!(
-        said(&lines(&["rook: resumed"]), &[], &lines(&["wren"]), true),
+        said(&lines(&["rook: resumed"]), &[], &lines(&["wren"]), 0, true),
         "rook: resumed\nattended (start = false), left alone: wren"
     );
 }
 
-/// Once a seat has started, `ris up` names how to watch the work: the
-/// progress window where this ris has one, the summary where not. A
-/// start that failed, or that stopped at once, is nothing to watch.
+/// Once a seat's agent is running, `ris up` names how to watch the
+/// work: the progress window where this ris has one, the summary where
+/// not. A start that failed, or that stopped at once, is nothing to
+/// watch. What decides is how many are running, not what a line says.
 #[test]
 fn up_names_how_to_watch_the_work_once_a_seat_has_started() {
     // The line `ris up` writes for a seat that started.
@@ -88,21 +95,32 @@ fn up_names_how_to_watch_the_work_once_a_seat_has_started() {
         crate::cmd::seat::started_line("rook"),
     ];
     assert_eq!(
-        said(&started, &[], &["wren".to_owned()], true),
+        said(&started, &[], &["wren".to_owned()], 1, true),
         "rook: resumed\n\
          rook: started; `ris logs rook` follows it\n  \
          next: `ris progress` follows the work in a window until you close it\n\
          attended (start = false), left alone: wren"
     );
     assert!(
-        said(&started, &[], &[], false)
+        said(&started, &[], &[], 1, false)
             .ends_with("follows it\n  next: `ris summary` shows where the work stands")
     );
     for line in [
         "rook: failed to start: no agent tool",
         "rook: started and already stopped: nothing to claim",
+        // A failure that quotes a tool's words holding a start's.
+        "rook: failed to start: the tool said heron: started; then quit",
     ] {
-        assert!(!said(&[line.to_owned()], &[], &[], true).contains("next:"));
+        assert!(!said(&[line.to_owned()], &[], &[], 0, true).contains("next:"));
+    }
+}
+
+/// A start of `seat` as `ris up` saw it.
+fn start(seat: &str, outcome: Outcome, line: &str) -> Start {
+    Start {
+        seat: seat.to_owned(),
+        outcome,
+        line: line.to_owned(),
     }
 }
 
@@ -183,22 +201,24 @@ fn up_says_what_holds_a_started_seat_on_the_second_tool() {
         "wren",
         "codex",
     );
-    let seats = ["heron".to_owned(), "rook".to_owned(), "wren".to_owned()];
-    let started = [
-        crate::cmd::seat::started_line("heron"),
-        crate::cmd::seat::started_line("rook"),
-        "wren: failed to start: no agent tool".to_owned(),
+    let line = crate::cmd::seat::started_line;
+    let starts = [
+        start("heron", Outcome::Running, &line("heron")),
+        start("rook", Outcome::Running, &line("rook")),
+        start(
+            "wren",
+            Outcome::Failed,
+            "wren: failed to start: no agent tool",
+        ),
     ];
-    let lines = held_lines(&agents, &seats, &started);
-    assert_eq!(lines[0], started[0]);
-    assert_eq!(lines[1], started[1]);
+    let lines = held_lines(&agents, &starts);
+    assert_eq!(lines[0], starts[0].line);
+    assert_eq!(lines[1], starts[1].line);
     let held = ris::adapter::named(Some("codex")).unwrap().held_by();
     assert!(!held.is_empty());
     for (line, held) in lines[2..].iter().zip(held) {
         assert_eq!(line, &format!("rook: on codex: {held}"));
     }
     assert_eq!(lines.len(), 2 + held.len() + 1, "{lines:?}");
-    assert_eq!(lines.last().unwrap(), &started[2]);
-    // The line that names how to watch the work is still found.
-    assert!(said(&lines, &[], &[], false).contains("next: `ris summary`"));
+    assert_eq!(lines.last().unwrap(), &starts[2].line);
 }

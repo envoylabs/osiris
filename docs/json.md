@@ -607,3 +607,11 @@ disagree.
   `seq`, `at`, `kind` (`claim`, `merge`, `finding`, `decision_raised`,
   `decision_taken`, `seat_started` or `seat_stopped`), `by`, the `item`
   or `decision` it is about, and `line`, the event in words.
+- `built_at` is when the document was built, in milliseconds since the
+  Unix epoch, and `stale_after_seconds` how old it may be, by the
+  reader's clock, before the page marks it stale (60: twice the 30
+  seconds a following window ever leaves one unbuilt, so an older one
+  says the window has stopped following). `look_error` is why the
+  window's latest look at the work failed, while no look since has
+  succeeded, the rest being the last document built; null while looks
+  succeed.

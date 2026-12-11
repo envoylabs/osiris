@@ -1006,6 +1006,18 @@ pub struct Progress {
     /// starting or stopping, in the whole log, newest first; at most
     /// 30.
     pub events: Vec<ProgressEvent>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale: twice the longest a window that follows the
+    /// work leaves one unbuilt, so an older one says the window has
+    /// stopped following. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
 }
 
 /// An item as the progress page lists it.

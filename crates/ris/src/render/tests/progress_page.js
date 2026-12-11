@@ -45,6 +45,9 @@ function __state() {
     title: document.getElementById("title").textContent,
     state: document.getElementById("state").textContent,
     branch: document.getElementById("branch").textContent,
+    built: document.getElementById("built").textContent,
+    stale: document.getElementById("built").classList.contains("stale"),
+    look_failed: document.getElementById("built").classList.contains("failed"),
     sections: __page().childNodes.map(function (s) { return s.getAttribute("id"); }),
     lines: __lines().map(function (r) {
       return {

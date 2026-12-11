@@ -303,8 +303,12 @@ stopped and why, the decisions waiting for you, failed checks, and the
 latest events. What changed while you looked away (an item's state,
 seat, what it waits on or who audited it, and new events) is marked
 when you come back. Each redraw keeps your place: where you scrolled
-to, the items you opened, and the row the keyboard is on. It is
-yours alone, and stays until you close the window. It needs a `ris`
+to, the items you opened, and the row the keyboard is on. The header
+says when what you see was built; if a look at the work fails it says
+why, and if nothing newer arrives for a minute it marks the page stale,
+since the window has stopped following: close it and run `ris
+progress` again. It is yours alone, and stays until you close the
+window. It needs a `ris`
 built with its `window` feature (section 5 says how); one built
 without says so, and `ris summary` and `ris status` show the same in
 the terminal. Nothing listens on a port: the page asks the window for

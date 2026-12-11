@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::page_stand_in::{Page, parts};
+use crate::progress::STALE_AFTER;
 
 /// The progress page's helpers for the stand-in.
 const HELPERS: &str = include_str!("progress_page.js");
@@ -114,7 +115,10 @@ fn first() -> Value {
              "item": "I-2", "decision": "D-1", "line": "rook raised D-1 (substantive) about I-2"},
             {"seq": 3, "at": AT - 120_000, "kind": "claim", "by": seat("heron"), "item": "I-1",
              "decision": null, "line": "heron claimed I-1"}
-        ]
+        ],
+        "built_at": AT,
+        "stale_after_seconds": STALE_AFTER.as_secs(),
+        "look_error": null
     })
 }
 
@@ -154,7 +158,10 @@ fn between_phases() -> Value {
         "seats": [],
         "decisions": [],
         "failed_checks": [],
-        "events": []
+        "events": [],
+        "built_at": AT,
+        "stale_after_seconds": STALE_AFTER.as_secs(),
+        "look_error": null
     })
 }
 
@@ -391,6 +398,64 @@ fn without_giving_it_back_a_redraw_loses_the_focus() {
     assert_eq!(page.state()["focused"], "I-3");
     page.act("__press('I-3', 'Enter')");
     assert_eq!(page.state()["focused"], Value::Null);
+}
+
+/// The page's clock, `ms` after the first document was built.
+fn clock_at(page: &mut Page, ms: u64) {
+    page.act(&format!("__clock({})", AT + ms));
+}
+
+#[test]
+fn a_document_older_than_its_bound_is_marked_stale_and_one_within_it_is_not() {
+    let bound = u64::try_from(STALE_AFTER.as_millis()).unwrap();
+    let mut page = run(&first());
+    let s = page.state();
+    assert!(s["built"].as_str().unwrap().starts_with("built "), "{s}");
+    assert_eq!(s["stale"], false);
+
+    // Time passes with nothing new to draw, as when the window has
+    // stopped following: the timer looks at the document's age.
+    clock_at(&mut page, bound);
+    page.act("__tick()");
+    assert_eq!(page.state()["stale"], false);
+    clock_at(&mut page, bound + 1);
+    page.act("__tick()");
+    let s = page.state();
+    assert_eq!(s["stale"], true);
+    let said = s["built"].as_str().unwrap();
+    assert!(said.starts_with("stale: built "), "{said}");
+    assert!(
+        said.contains("close it and run ris progress again"),
+        "{said}"
+    );
+
+    // A newer document is not stale, and one drawn already old is.
+    let mut newer = first();
+    newer["built_at"] = json!(AT + bound);
+    show(&mut page, &newer);
+    assert_eq!(page.state()["stale"], false);
+    clock_at(&mut page, 3 * bound);
+    show(&mut page, &first());
+    assert_eq!(page.state()["stale"], true);
+}
+
+#[test]
+fn a_failed_look_is_named_on_the_page() {
+    let mut doc = first();
+    doc["look_error"] = json!("the store is busy");
+    let mut page = run(&first());
+    assert_eq!(page.state()["look_failed"], false);
+    show(&mut page, &doc);
+    let s = page.state();
+    assert_eq!(s["look_failed"], true);
+    assert_eq!(s["stale"], false);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .ends_with("; the latest look at the work failed: the store is busy"),
+        "{s}"
+    );
 }
 
 #[test]

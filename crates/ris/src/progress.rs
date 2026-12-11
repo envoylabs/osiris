@@ -26,21 +26,66 @@ pub const EVERY: Duration = Duration::from_millis(1000);
 /// stuck, whether a run's process is gone) does not go stale.
 pub const STALE: Duration = Duration::from_secs(30);
 
+/// How old a document may be before the page says it is stale: twice
+/// [`STALE`], which a follower that is still looking never reaches, so
+/// a document this old says the follower has stopped.
+pub const STALE_AFTER: Duration = Duration::from_secs(2 * STALE.as_secs());
+
 /// The latest document, as JSON: set by the follower, and read by the
-/// window each time the page asks.
+/// window each time the page asks. Empty until the first is built.
 #[derive(Clone, Default)]
-pub struct Latest(Arc<Mutex<String>>);
+pub struct Latest(Arc<Mutex<Kept>>);
+
+/// The latest document built, the error of the latest look while no
+/// look since has succeeded, and the two as the JSON the page is given.
+#[derive(Default)]
+struct Kept {
+    doc: Option<schema::Progress>,
+    error: Option<String>,
+    json: String,
+}
+
+impl Kept {
+    /// The JSON again, from the document and the error as they are now.
+    fn write(&mut self) {
+        if let Some(doc) = &mut self.doc {
+            doc.look_error.clone_from(&self.error);
+            self.json = serde_json::to_string(doc).expect("the document serialises");
+        }
+    }
+}
 
 impl Latest {
     pub fn get(&self) -> String {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.kept().json.clone()
     }
 
-    fn set(&self, doc: String) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = doc;
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A document just built: no look has failed since.
+    fn set(&self, doc: schema::Progress) {
+        let mut kept = self.kept();
+        kept.doc = Some(doc);
+        kept.error = None;
+        kept.write();
+    }
+
+    /// A look failed: the document stays, naming why.
+    fn failed(&self, error: String) {
+        let mut kept = self.kept();
+        kept.error = Some(error);
+        kept.write();
+    }
+
+    /// A look succeeded with nothing to build: a failure before it no
+    /// longer stands.
+    fn succeeded(&self) {
+        let mut kept = self.kept();
+        if kept.error.take().is_some() {
+            kept.write();
+        }
     }
 }
 
@@ -85,7 +130,13 @@ pub fn due(last: &Signal, now: &Signal, age: Duration) -> bool {
 fn build(p: &Project) -> Result<(schema::Progress, Vec<AgentName>), CliError> {
     let l = p.load()?;
     let r = crate::status::reads(p, &l);
-    let doc = crate::render::progress(&l, &r.running, r.seats, r.reviewed);
+    let doc = crate::render::progress(
+        &l,
+        &r.running,
+        r.seats,
+        r.reviewed,
+        crate::project::now_millis(),
+    );
     Ok((doc, r.running))
 }
 
@@ -119,11 +170,22 @@ impl Follower {
 
     /// One look at the work, at `now`: the document is built again when
     /// it is [`due`], and the first look always builds it. The document
-    /// built, or `None` when nothing had moved.
+    /// built, or `None` when nothing had moved. A look that fails leaves
+    /// the document as it was, naming why, until a look succeeds.
     ///
     /// What is seen is read before the build, so a change that lands
     /// while the document is being built is seen at the next look.
     pub fn look(&mut self, now: Instant) -> Result<Option<schema::Progress>, CliError> {
+        let looked = self.look_at(now);
+        match &looked {
+            Ok(Some(_)) => {}
+            Ok(None) => self.latest.succeeded(),
+            Err(e) => self.latest.failed(e.to_string()),
+        }
+        looked
+    }
+
+    fn look_at(&mut self, now: Instant) -> Result<Option<schema::Progress>, CliError> {
         let seen = signal(&self.p, &self.running)?;
         if let Some((last, at)) = &self.built
             && !due(last, &seen, now.saturating_duration_since(*at))
@@ -131,8 +193,7 @@ impl Follower {
             return Ok(None);
         }
         let (doc, running) = build(&self.p)?;
-        self.latest
-            .set(serde_json::to_string(&doc).expect("the document serialises"));
+        self.latest.set(doc.clone());
         self.built = Some((seen, now));
         self.running = running;
         Ok(Some(doc))
@@ -141,7 +202,9 @@ impl Follower {
 
 /// Look at the work every `every` until `stop` is set. A look that
 /// fails (the store busy past its wait, a file mid-write) is passed
-/// over: the document stays as it was until a look succeeds.
+/// over: the document stays as it was, naming why, until a look
+/// succeeds. Should the looks stop altogether, the document's age says
+/// so on the page.
 pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
         let _ = follower.look(Instant::now());

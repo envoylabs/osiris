@@ -15,7 +15,7 @@ use ris_core::primitives::MessageKind;
 use super::action::close_checked;
 use super::git::{git, git_identity_missing, rules_changed};
 use super::merge::{RebaseOutlook, rebase_outlook};
-use super::seat::{clear_gone_runs, names_in_log, settle_starts};
+use super::seat::{Outcome, Start, clear_gone_runs, names_in_log, settle_starts};
 use super::setup::{make_worktree, preflight, shown_beside};
 
 /// `ris up`: make the harness match the configuration, doing only the
@@ -71,14 +71,24 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
     // After the cleared runs, so a seat whose process is gone does not
     // count as running when its worktree is brought up.
     changed.extend(bring_up_to_phase(p, &l, &seats));
-    let started = settle_starts(start_stopped(p, &l, &seats)?);
-    changed.extend(held_lines(&p.config.agents, &seats, &started));
+    let starts = settle_starts(start_stopped(p, &l, &seats)?);
+    let running = starts
+        .iter()
+        .filter(|s| s.outcome == Outcome::Running)
+        .count();
+    changed.extend(held_lines(&p.config.agents, &starts));
     let retired: Vec<String> = names_in_log(&l.state)
         .into_iter()
         .filter(|n| !p.config.agents.contains_key(n))
         .collect();
     Ok(Output::of(
-        said(&changed, &retired, &attended, cfg!(feature = "window")),
+        said(
+            &changed,
+            &retired,
+            &attended,
+            running,
+            cfg!(feature = "window"),
+        ),
         &schema::Up {
             changed,
             not_in_file: retired,
@@ -157,29 +167,22 @@ fn tools_missing_said(absent: &[ToolMissing]) -> String {
     text
 }
 
-/// The lines `ris up` printed about starting seats (`started`), and
-/// after each seat's own line what holds that seat, where its agent
-/// tool does not hold it to the per-role list of commands
+/// The lines `ris up` printed about starting seats (`starts`), and
+/// after the line of each seat that started what holds that seat, where
+/// its agent tool does not hold it to the per-role list of commands
 /// (`Adapter::held_by`).
-fn held_lines(
-    agents: &BTreeMap<String, AgentConfig>,
-    seats: &[String],
-    started: &[String],
-) -> Vec<String> {
+fn held_lines(agents: &BTreeMap<String, AgentConfig>, starts: &[Start]) -> Vec<String> {
     let mut out = Vec::new();
-    for line in started {
-        out.push(line.clone());
-        let Some(seat) = seats
-            .iter()
-            .find(|s| line.starts_with(&format!("{s}: started")))
-        else {
+    for start in starts {
+        out.push(start.line.clone());
+        if start.outcome == Outcome::Failed {
             continue;
-        };
-        let Some(adapter) = ris::adapter::named(agents[seat].runner.as_deref()) else {
+        }
+        let Some(adapter) = ris::adapter::named(agents[&start.seat].runner.as_deref()) else {
             continue;
         };
         for held in adapter.held_by() {
-            out.push(format!("{seat}: on {}: {held}", adapter.name()));
+            out.push(format!("{}: on {}: {held}", start.seat, adapter.name()));
         }
     }
     out
@@ -193,17 +196,23 @@ fn works_in_a_worktree(role: Role, phase_branches: bool) -> bool {
 }
 
 /// What `ris up` says: each thing it `changed`, or that there was
-/// nothing to do, and once it has started a seat, how to watch the work
-/// (in a window where this ris has one, `window`); then the seats the
-/// log holds that the file does not (`retired`), and the `attended`
-/// ones, all of which it left alone.
-fn said(changed: &[String], retired: &[String], attended: &[String], window: bool) -> String {
+/// nothing to do, and once it has started a seat whose agent is
+/// `running`, how to watch the work (in a window where this ris has
+/// one, `window`); then the seats the log holds that the file does not
+/// (`retired`), and the `attended` ones, all of which it left alone.
+fn said(
+    changed: &[String],
+    retired: &[String],
+    attended: &[String],
+    running: usize,
+    window: bool,
+) -> String {
     let mut text = if changed.is_empty() {
         "nothing to do: the harness matches .osiris/config.toml".to_owned()
     } else {
         changed.join("\n")
     };
-    if changed.iter().any(|line| line.contains(": started; ")) {
+    if running > 0 {
         text.push_str(if window {
             "\n  next: `ris progress` follows the work in a window until you close it"
         } else {

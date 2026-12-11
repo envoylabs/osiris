@@ -9,6 +9,10 @@
 // has it, and when that element is taken out by emptying one it is
 // inside, the focus goes back to the body.
 //
+// Time is the test's: `Date.now()` reads the clock `__clock(ms)` sets
+// (0 until one does), and a callback given to `setInterval` runs only
+// when the test says time has passed, with `__tick()`.
+//
 // `__build(elements, dataId, data)` makes the page's elements from its
 // markup: each is `{ tag, attrs }`, and `data` is the text of the
 // element with the id `dataId`, which holds the document. A page's own
@@ -161,6 +165,18 @@ function __key(key) {
 function __windowEvent(type) {
   (__window.listeners[type] || []).forEach(function (fn) { fn({ type: type }); });
 }
+
+var __now = 0;
+Date.now = function () { return __now; };
+function __clock(ms) { __now = ms; }
+
+var __timers = [];
+function setInterval(fn) {
+  __timers.push(fn);
+  return __timers.length;
+}
+// Each timer's callback runs once, as time passing would run it.
+function __tick() { __timers.slice().forEach(function (fn) { fn(); }); }
 
 // The page is hidden (minimised, another tab) or shown again.
 function __visibility(hidden) {

@@ -41,6 +41,9 @@
     text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
   }
   header p { margin: 0; color: var(--faint); }
+  /* A document older than a following window ever leaves one, or a
+     look at the work that failed: what is shown may not be now. */
+  header p#built.stale, header p#built.failed { color: var(--deleted); }
   /* The page scrolls here, under the header, and keeps its place when
      a new document is drawn. */
   #page {
@@ -100,6 +103,7 @@
   <h1 id="title">progress</h1>
   <p id="state"></p>
   <p id="branch"></p>
+  <p id="built"></p>
 </header>
 <main id="page" aria-label="The progress of the work"></main>
 <script id="progress-data" type="application/json">/*DATA*/</script>
@@ -141,6 +145,27 @@
     var d = new Date(ms);
     return pad(d.getHours()) + ":" + pad(d.getMinutes());
   };
+
+  // When the document was built, by the reader's clock. A window that
+  // follows the work builds one at least every half of the document's
+  // `stale_after_seconds`, so one older than that says the window has
+  // stopped following, and is marked; so is a look at the work that
+  // failed, with why. Checked at each draw and on a timer, since a
+  // window that has stopped hands the page nothing new to draw.
+  var built = function (doc) {
+    var p = document.getElementById("built");
+    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
+    var at = new Date(doc.built_at);
+    var text = "built " + clock(doc.built_at) + ":" + pad(at.getSeconds());
+    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
+    if (stale) {
+      text = "stale: " + text + "; this window has stopped following the work: " +
+        "close it and run ris progress again";
+    }
+    p.textContent = text;
+    p.classList.toggle("stale", stale);
+    p.classList.toggle("failed", Boolean(doc.look_error));
+  };
   // A span of seconds as `ris status` says it: 45s, 12m, 3h, 2d.
   var ago = function (s) {
     if (s < 60) { return s + "s"; }
@@ -168,6 +193,7 @@
     var state = document.getElementById("state");
     var branch = document.getElementById("branch");
     branch.textContent = doc.phase && doc.phase.branch ? "branch: " + doc.phase.branch : "";
+    built(doc);
     if (doc.phase) {
       title.textContent = doc.phase.id + ": " + doc.phase.goal;
       state.textContent = doc.phase_state ? doc.phase_state.line : "";
@@ -435,6 +461,9 @@
   };
 
   window.showProgress(JSON.parse(document.getElementById("progress-data").textContent));
+
+  // The document's age grows with nothing drawn: look at it each second.
+  setInterval(function () { built(current); }, 1000);
 
   // In the window, each later document is asked for and drawn the same
   // way (`follow`, written into the page beside this script). Opened

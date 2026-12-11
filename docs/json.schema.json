@@ -3008,6 +3008,12 @@
     "Progress": {
       "description": "The progress of the work, for the progress page to draw: built from\nthe log and from what the seats' runs say, with the same types `ris\nsummary --json` uses for the parts it also carries.",
       "properties": {
+        "built_at": {
+          "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "decisions": {
           "description": "The open substantive decisions of every phase, which wait on the\nperson: what `ris decide` walks.",
           "items": {
@@ -3039,6 +3045,13 @@
             "$ref": "#/$defs/ProgressItem"
           },
           "type": "array"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the rest of the document is the last one\nbuilt. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "next_phase": {
           "anyOf": [
@@ -3079,6 +3092,12 @@
             "$ref": "#/$defs/SummarySeat"
           },
           "type": "array"
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale: twice the longest a window that follows the\nwork leaves one unbuilt, so an older one says the window has\nstopped following. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -3090,7 +3109,10 @@
         "seats",
         "decisions",
         "failed_checks",
-        "events"
+        "events",
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
       ],
       "type": "object"
     },
