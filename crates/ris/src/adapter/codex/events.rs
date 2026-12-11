@@ -26,7 +26,9 @@
 //!   in the source's words "emitted only as a completed event once the
 //!   patch succeeds or fails"); `mcp_tool_call` (`server`, `tool`,
 //!   `arguments`, `status` and more; a failed one's `error.message` is
-//!   read where present); `web_search` (`query` and more);
+//!   read where present); `web_search` (`query` and more, its query
+//!   given only as it completes, so a search is shown once then, with
+//!   how it ended where it carries a `status` other than `completed`);
 //!   `todo_list`; `collab_tool_call`; and `error` (`message`; "a
 //!   non-fatal error surfaced as an item").
 //! - The documentation's sample of a command in progress carries
@@ -134,14 +136,20 @@ fn render_item(item: &Value, completed: bool) -> Shown {
             )),
             _ => Shown::Hidden,
         },
-        // Unknown: whether the tool prints a web search as it starts as
-        // well as when it completes; the source read prints it complete,
-        // its query known only then. Shown as it completes, so it is
-        // shown once either way.
+        // A web search is shown once, as it completes, not as it starts:
+        // in the source read its query is known only on completion, so a
+        // line as it starts would name no search. Unknown: whether the
+        // tool gives a search a `status`; the source read gives it none.
+        // Where one is given and is not `completed`, the line says how
+        // the search ended, as a failed MCP call's does.
         (Some("web_search"), false) => Shown::Hidden,
         (Some("web_search"), true) => Shown::Text(format!(
-            "→ WebSearch {}",
-            item["query"].as_str().unwrap_or("")
+            "→ WebSearch {}{}",
+            item["query"].as_str().unwrap_or(""),
+            match item["status"].as_str() {
+                None | Some("completed") => String::new(),
+                status => outcome(status, None),
+            }
         )),
         _ => Shown::AsPrinted,
     }

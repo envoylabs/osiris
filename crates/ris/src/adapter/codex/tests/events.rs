@@ -85,7 +85,8 @@ fn a_missing_key_is_read_as_absent() {
 /// An MCP call and a web search are each shown once, under the names
 /// the drill gives them: the call as it starts, with its arguments cut
 /// short, and again as it completes only when it failed; the search as
-/// it completes, with its query.
+/// it completes, with its query, and how it ended when that was not
+/// normally.
 #[test]
 fn an_mcp_call_and_a_web_search_are_shown_once_under_the_drills_names() {
     let long = "x".repeat(200);
@@ -98,6 +99,10 @@ fn an_mcp_call_and_a_web_search_are_shown_once_under_the_drills_names() {
         r#"{"type":"item.completed","item":{"id":"c","type":"mcp_tool_call","server":"s","tool":"t","status":"failed"}}"#.to_owned(),
         r#"{"type":"item.started","item":{"id":"d","type":"web_search","query":"codex"}}"#.to_owned(),
         r#"{"type":"item.completed","item":{"id":"d","type":"web_search","query":"codex"}}"#.to_owned(),
+        r#"{"type":"item.started","item":{"id":"e","type":"web_search","query":"rust"}}"#.to_owned(),
+        r#"{"type":"item.completed","item":{"id":"e","type":"web_search","query":"rust","status":"completed"}}"#.to_owned(),
+        r#"{"type":"item.started","item":{"id":"f","type":"web_search","query":"osiris"}}"#.to_owned(),
+        r#"{"type":"item.completed","item":{"id":"f","type":"web_search","query":"osiris","status":"failed"}}"#.to_owned(),
     ]
     .join("\n");
     let cut = format!(r#"{{"url":"{}…"#, "x".repeat(71));
@@ -110,6 +115,8 @@ fn an_mcp_call_and_a_web_search_are_shown_once_under_the_drills_names() {
             "→ mcp__s__t".to_owned(),
             "→ mcp__s__t (failed: no message)".to_owned(),
             "→ WebSearch codex".to_owned(),
+            "→ WebSearch rust".to_owned(),
+            "→ WebSearch osiris (failed)".to_owned(),
         ]
     );
 }
