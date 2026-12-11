@@ -66,7 +66,7 @@ fn ris_subcommand(command: &str) -> Option<&str> {
 /// seat's name, the runner's mark on a seat's run, and the project the
 /// mark holds in. A seat that sets or unsets one may act as the person,
 /// as another seat, or as no seat.
-const IDENTITY: &[&str] = &["RIS_AGENT", crate::project::SEAT_MARK, "RIS_ROOT"];
+pub(crate) const IDENTITY: &[&str] = &["RIS_AGENT", crate::project::SEAT_MARK, "RIS_ROOT"];
 
 /// What the shell line `c` does to the variables that decide who is
 /// acting, as faults naming each: one it sets (`NAME=` anywhere, as an

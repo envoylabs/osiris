@@ -195,13 +195,13 @@ pub fn respond(limits: &str, input: &str) -> Verdict {
 pub fn decide(limits: &Limits, call: &Value) -> Verdict {
     let entries: Vec<Entry> = limits.allow.iter().map(|e| entry(e)).collect();
     let Some(tool) = call["tool_name"].as_str() else {
-        return refused("the tool call names no tool".into());
+        return refused(limits.role, "the tool call names no tool".into());
     };
     let command = &call["tool_input"]["command"];
     if tool == "Bash" {
         return match command_text(command) {
             Some(text) => command_verdict(limits.role, &entries, &text, true),
-            None => refused("the tool call carries no command".into()),
+            None => refused(limits.role, "the tool call carries no command".into()),
         };
     }
     if EDIT_TOOLS.contains(&tool) {
@@ -211,10 +211,13 @@ pub fn decide(limits: &Limits, call: &Value) -> Verdict {
     if tool.starts_with("mcp__") && entries.iter().any(|e| names_tool(e, tool)) {
         return Verdict::Allowed;
     }
-    refused(format!(
-        "the tool {tool} is not one a {} seat may use",
-        limits.role.as_str()
-    ))
+    refused(
+        limits.role,
+        format!(
+            "the tool {tool} is not one a {} seat may use",
+            limits.role.as_str()
+        ),
+    )
 }
 
 /// A refusal of what the seat's limits do not allow, in the hook's
@@ -222,15 +225,25 @@ pub fn decide(limits: &Limits, call: &Value) -> Verdict {
 /// where the work cannot be done without what was refused, and then
 /// with the reason recorded in ris and nothing held, not only in the
 /// run's output.
-fn refused(what: String) -> Verdict {
-    Verdict::Refused(format!("refused by osiris: {what}. {GO_ON}"))
+fn refused(role: Role, what: String) -> Verdict {
+    Verdict::Refused(format!("refused by osiris: {what}. {}", go_on(role)))
 }
 
-/// How a seat goes on after a refusal of what its limits do not allow.
-const GO_ON: &str = "Do not work around it. Go on with an allowed command where one \
-     does the work. Where the work cannot be done without what was refused, record that \
-     with `ris seat fault \"what is missing, and what needed it\"`, release the item you \
-     hold with `ris release I-n`, and then stop.";
+/// How a seat of `role` goes on after a refusal of what its limits do
+/// not allow. Only a lead or a builder holds an item, so only they are
+/// told to release one: an auditor or an advisor is refused `ris
+/// release`.
+fn go_on(role: Role) -> String {
+    let release = match role {
+        Role::Lead | Role::Builder => ", release the item you hold with `ris release I-n`,",
+        Role::Auditor | Role::Advisor => "",
+    };
+    format!(
+        "Do not work around it. Go on with an allowed command where one does the work. \
+         Where the work cannot be done without what was refused, record that with \
+         `ris seat fault \"what is missing, and what needed it\"`{release} and then stop."
+    )
+}
 
 /// A refusal of a command for its form, in the hook's words: what in
 /// the form was refused, and to send it again as plain commands. The
@@ -280,12 +293,12 @@ fn command_verdict(role: Role, entries: &[Entry], text: &str, unwrap: bool) -> V
     }
     let words = match shell::words(text) {
         Ok(words) => words,
-        Err(Unreadable::Assignment(name)) if name == "RIS_AGENT" => {
-            return refused_for_form(
-                "RIS_AGENT may not be set in front of a command: your seat is set already, \
-                 so run `ris ...` as it is"
-                    .into(),
-            );
+        Err(Unreadable::Assignment(name)) if crate::drill::IDENTITY.contains(&name.as_str()) => {
+            return refused_for_form(format!(
+                "{name} may not be set in front of a command, and never to act as another \
+                 seat or in another project: your seat and its project are set already, so \
+                 run `ris ...` as it is"
+            ));
         }
         Err(why) => {
             return refused_for_form(format!(
@@ -300,13 +313,16 @@ fn command_verdict(role: Role, entries: &[Entry], text: &str, unwrap: bool) -> V
     if unwrap && let Some(inner) = wrapped(&words) {
         return command_verdict(role, entries, inner, false);
     }
-    refused(format!(
-        "`{}` is not a command a {} seat may run, which are: {}{}",
-        shown(text),
-        role.as_str(),
-        listed(entries),
-        unread_note(entries, &["Bash"]),
-    ))
+    refused(
+        role,
+        format!(
+            "`{}` is not a command a {} seat may run, which are: {}{}",
+            shown(text),
+            role.as_str(),
+            listed(entries),
+            unread_note(entries, &["Bash"]),
+        ),
+    )
 }
 
 /// Whether `entry` allows the command written exactly as `text`.
@@ -448,27 +464,36 @@ fn edit_verdict(
         .iter()
         .any(|e| matches!(e, Entry::Tool(name) if name == "Edit" || name == "Write"))
     {
-        return refused(format!(
-            "a {role} seat does not edit files{}",
-            unread_note(entries, &["Edit", "Write"])
-        ));
+        return refused(
+            limits.role,
+            format!(
+                "a {role} seat does not edit files{}",
+                unread_note(entries, &["Edit", "Write"])
+            ),
+        );
     }
     let files = patch.map(patched).unwrap_or_default();
     if files.is_empty() {
-        return refused("the hook could not read which files this edit changes".into());
+        return refused(
+            limits.role,
+            "the hook could not read which files this edit changes".into(),
+        );
     }
     for file in files {
         let Some(path) = placed(file, cwd) else {
-            return refused(format!(
-                "the hook could not tell where `{}` is",
-                shown(file)
-            ));
+            return refused(
+                limits.role,
+                format!("the hook could not tell where `{}` is", shown(file)),
+            );
         };
         if is_protected(limits, &path) {
-            return refused(format!(
-                "`{}` sets a seat's limits, and no seat edits it",
-                shown(file)
-            ));
+            return refused(
+                limits.role,
+                format!(
+                    "`{}` sets a seat's limits, and no seat edits it",
+                    shown(file)
+                ),
+            );
         }
     }
     Verdict::Allowed

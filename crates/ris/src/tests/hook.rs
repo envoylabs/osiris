@@ -171,6 +171,43 @@ fn ris_agent_set_in_front_of_ris_is_refused() {
     );
 }
 
+/// Every variable that decides who is acting is refused in front of a
+/// command as RIS_AGENT is: never to be set, not merely badly formed.
+#[test]
+fn an_identity_variable_set_in_front_of_ris_is_refused_as_never_to_be_set() {
+    for var in crate::drill::IDENTITY {
+        let said = why(
+            &limits(Role::Builder, &[]),
+            &bash(&format!("{var}=x ris claim I-3")),
+        );
+        assert!(
+            said.contains(&format!("{var} may not be set in front")),
+            "{said}"
+        );
+        assert!(said.contains("never to act as another seat"), "{said}");
+    }
+}
+
+/// Only a seat that claims items is told to release one: an auditor or
+/// an advisor holds none and is refused `ris release`.
+#[test]
+fn only_a_seat_that_holds_items_is_told_to_release_one() {
+    for (role, told) in [
+        (Role::Lead, true),
+        (Role::Builder, true),
+        (Role::Auditor, false),
+        (Role::Advisor, false),
+    ] {
+        let said = why(&limits(role, &[]), &bash("curl example.org"));
+        assert!(said.contains("`ris seat fault"), "{said}");
+        assert!(said.contains("then stop"), "{said}");
+        assert_eq!(said.contains("ris release"), told, "{said}");
+        let prompt = crate::runner::prompt("finch", role);
+        assert!(prompt.contains("`ris seat fault`"), "{prompt}");
+        assert_eq!(prompt.contains("ris release"), told, "{prompt}");
+    }
+}
+
 /// Both tools hold a role to the same commands: an auditor reads
 /// history and writes none, and an advisor runs only `ris`.
 #[test]
