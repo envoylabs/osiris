@@ -27,7 +27,7 @@ pub(crate) fn progress(p: &Project, actor: &Actor) -> Result<Output, CliError> {
 fn open_window(p: &Project) -> Result<Output, CliError> {
     use std::io::Write;
     let mut follower = ris::progress::Follower::new(Project::open(&p.root)?);
-    let Some(first) = follower.look(std::time::Instant::now())? else {
+    let Some(first) = follower.look(ris::progress::Moment::now())? else {
         unreachable!("the first look builds the document");
     };
     let latest = follower.latest();

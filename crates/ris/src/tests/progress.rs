@@ -76,7 +76,7 @@ fn a_change_in_the_store_reaches_what_the_window_hands_the_page() {
     let root = project("change");
     let mut follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
-    let t = Instant::now();
+    let t = Moment::now();
 
     // The first look builds the document: no phase is open yet, and the
     // phase that opens next is named.
@@ -96,6 +96,58 @@ fn a_change_in_the_store_reaches_what_the_window_hands_the_page() {
 
     // Left alone for long enough, it is built again all the same.
     assert!(follower.look(t + second(3) + STALE).unwrap().is_some());
+}
+
+/// The page ages a document by the wall clock. When that runs ahead of
+/// the monotonic clock (set forward, or across a sleep the monotonic
+/// clock does not count), the document is built again once it is
+/// stale by the wall clock, so a window still following never looks as
+/// if it had stopped; within STALE by both clocks it is not.
+#[test]
+fn a_document_stale_by_the_wall_clock_is_built_again() {
+    let root = project("wall");
+    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let latest = follower.latest();
+    let t = Moment::now();
+    assert!(follower.look(t).unwrap().is_some());
+    assert_eq!(handed(&latest)["built_at"], t.wall);
+
+    // A second on by the monotonic clock and almost STALE on by the wall
+    // clock: nothing has moved, and nothing is built.
+    let almost = STALE - second(1);
+    let near = Moment {
+        mono: t.mono + second(1),
+        wall: t.wall + almost.as_millis() as u64,
+    };
+    assert!(follower.look(near).unwrap().is_none());
+
+    // A second more on the monotonic clock, past STALE on the wall
+    // clock: built again, at that wall-clock time.
+    let woke = Moment {
+        mono: t.mono + second(2),
+        wall: t.wall + (STALE + second(1)).as_millis() as u64,
+    };
+    assert!(follower.look(woke).unwrap().is_some());
+    assert_eq!(handed(&latest)["built_at"], woke.wall);
+}
+
+/// A moment's span after another is the longer of its two clocks',
+/// and a clock that went back counts as no time.
+#[test]
+fn a_moment_is_as_late_as_either_clock_says() {
+    let t = Moment {
+        mono: Instant::now(),
+        wall: 1_000_000,
+    };
+    let at = |mono: u64, wall: u64| Moment {
+        mono: t.mono + second(mono),
+        wall,
+    };
+    assert_eq!(at(5, 1_002_000).since(t), second(5));
+    assert_eq!(at(1, 1_090_000).since(t), second(90));
+    assert_eq!(at(3, 10_000).since(t), second(3));
+    assert_eq!((t + second(7)).since(t), second(7));
+    assert_eq!(t.since(t + second(7)), Duration::ZERO);
 }
 
 #[test]
@@ -119,7 +171,7 @@ fn a_running_seat_s_output_growing_builds_the_document_again() {
     std::fs::write(&output, "{\"type\":\"system\"}\n").unwrap();
 
     let mut follower = Follower::new(Project::open(&root).unwrap());
-    let t = Instant::now();
+    let t = Moment::now();
     assert!(follower.look(t).unwrap().is_some());
     // heron is running now, so its output is watched from here: seen
     // for the first time, it counts as a move once.
@@ -165,7 +217,7 @@ fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
     open_phase(&root);
     let mut follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
-    let t = Instant::now();
+    let t = Moment::now();
     assert!(follower.look(t).unwrap().is_some());
     let built = handed(&latest);
     assert_eq!(built["look_error"], Value::Null);
@@ -193,7 +245,7 @@ fn a_look_that_succeeds_clears_a_failure_before_it() {
     let root = project("recovers");
     let mut follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
-    let t = Instant::now();
+    let t = Moment::now();
     assert!(follower.look(t).unwrap().is_some());
 
     // A look that finds nothing moved, after one that failed.

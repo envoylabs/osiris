@@ -130,18 +130,56 @@ pub fn due(last: &Signal, now: &Signal, age: Duration) -> bool {
     last != now || age >= STALE
 }
 
-/// The document as the work stands, read as `ris summary` reads it, and
-/// the seats running.
-fn build(p: &Project) -> Result<(schema::Progress, Vec<AgentName>), CliError> {
+/// A moment by two clocks: the monotonic one the follower times its
+/// looks by, and the wall clock (`wall`, milliseconds since the Unix
+/// epoch) that a document's `built_at` is read from and the page ages
+/// the document by.
+#[derive(Clone, Copy, Debug)]
+pub struct Moment {
+    pub mono: Instant,
+    pub wall: u64,
+}
+
+impl Moment {
+    /// Now, by both clocks.
+    pub fn now() -> Self {
+        Self {
+            mono: Instant::now(),
+            wall: crate::project::now_millis(),
+        }
+    }
+
+    /// How long after `earlier` this is: the longer of the two clocks'
+    /// spans, neither less than nothing. The page ages a document by the
+    /// wall clock, which runs ahead of the monotonic one when it is set
+    /// forward, and on a system whose monotonic clock does not count time
+    /// asleep, across a sleep; a document is as old as either says.
+    pub fn since(self, earlier: Moment) -> Duration {
+        let mono = self.mono.saturating_duration_since(earlier.mono);
+        let wall = Duration::from_millis(self.wall.saturating_sub(earlier.wall));
+        mono.max(wall)
+    }
+}
+
+impl std::ops::Add<Duration> for Moment {
+    type Output = Moment;
+
+    /// `span` later by both clocks.
+    fn add(self, span: Duration) -> Moment {
+        Moment {
+            mono: self.mono + span,
+            wall: self.wall + span.as_millis() as u64,
+        }
+    }
+}
+
+/// The document as the work stands, read as `ris summary` reads it,
+/// built at `wall` (milliseconds since the Unix epoch), and the seats
+/// running.
+fn build(p: &Project, wall: u64) -> Result<(schema::Progress, Vec<AgentName>), CliError> {
     let l = p.load()?;
     let r = crate::status::reads(p, &l);
-    let doc = crate::render::progress(
-        &l,
-        &r.running,
-        r.seats,
-        r.reviewed,
-        crate::project::now_millis(),
-    );
+    let doc = crate::render::progress(&l, &r.running, r.seats, r.reviewed, wall);
     Ok((doc, r.running))
 }
 
@@ -151,7 +189,7 @@ pub struct Follower {
     p: Project,
     latest: Latest,
     /// What was seen before the document was last built, and when.
-    built: Option<(Signal, Instant)>,
+    built: Option<(Signal, Moment)>,
     /// The seats running when it was last built, whose output is
     /// watched.
     running: Vec<AgentName>,
@@ -174,13 +212,15 @@ impl Follower {
     }
 
     /// One look at the work, at `now`: the document is built again when
-    /// it is [`due`], and the first look always builds it. The document
-    /// built, or `None` when nothing had moved. A look that fails leaves
-    /// the document as it was, naming why, until a look succeeds.
+    /// it is [`due`], its age by the longer of the two clocks' spans
+    /// ([`Moment::since`]), and the first look always builds it. The
+    /// document built, or `None` when nothing had moved. A look that
+    /// fails leaves the document as it was, naming why, until a look
+    /// succeeds.
     ///
     /// What is seen is read before the build, so a change that lands
     /// while the document is being built is seen at the next look.
-    pub fn look(&mut self, now: Instant) -> Result<Option<schema::Progress>, CliError> {
+    pub fn look(&mut self, now: Moment) -> Result<Option<schema::Progress>, CliError> {
         let looked = self.look_at(now);
         match &looked {
             Ok(Some(_)) => {}
@@ -190,14 +230,14 @@ impl Follower {
         looked
     }
 
-    fn look_at(&mut self, now: Instant) -> Result<Option<schema::Progress>, CliError> {
+    fn look_at(&mut self, now: Moment) -> Result<Option<schema::Progress>, CliError> {
         let seen = signal(&self.p, &self.running)?;
         if let Some((last, at)) = &self.built
-            && !due(last, &seen, now.saturating_duration_since(*at))
+            && !due(last, &seen, now.since(*at))
         {
             return Ok(None);
         }
-        let (doc, running) = build(&self.p)?;
+        let (doc, running) = build(&self.p, now.wall)?;
         self.latest.set(doc.clone());
         self.built = Some((seen, now));
         self.running = running;
@@ -212,7 +252,7 @@ impl Follower {
 /// so on the page.
 pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
-        let _ = follower.look(Instant::now());
+        let _ = follower.look(Moment::now());
         std::thread::sleep(every);
     }
 }
