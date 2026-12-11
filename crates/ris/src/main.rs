@@ -673,7 +673,7 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             CliError::NotAProject(_) => ErrorKind::NotAProject,
             CliError::AlreadyAProject(_) => ErrorKind::AlreadyAProject,
             CliError::Config(_) => ErrorKind::Config,
-            CliError::UnknownAgent(_) => ErrorKind::UnknownAgent,
+            CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
             CliError::NoActor(_) => ErrorKind::NoActor,
             CliError::Contended => ErrorKind::Contended,
             CliError::Store(_) => ErrorKind::Store,

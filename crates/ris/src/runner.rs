@@ -113,6 +113,7 @@ pub fn run(
     cmd.args(args)
         .current_dir(dir)
         .env("RIS_AGENT", seat)
+        .env(crate::project::SEAT_MARK, seat)
         .env("RIS_ROOT", root);
     if let Some(path) = path_with_ris(std::env::current_exe().ok().as_deref()) {
         cmd.env("PATH", path);

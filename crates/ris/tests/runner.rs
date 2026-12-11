@@ -273,3 +273,61 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     let status = String::from_utf8(r(None, &["status"]).stdout).unwrap();
     assert!(!status.contains("running"), "{status}");
 }
+
+/// An agent tool may run each command in a shell that replays the
+/// person's shell startup, which sets RIS_AGENT=person. The seat's
+/// commands stay the seat's: the stand-in runs ris through a child
+/// shell that exports RIS_AGENT=person, and its claim is recorded as
+/// the seat's while a person's command is refused.
+#[test]
+fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
+    let base = std::env::temp_dir().join(format!("ris-runner-shell-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    let bin = base.join("bin");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("fake-agent");
+    fs::write(
+        &fake,
+        "#!/bin/sh\nexec sh -c 'RIS_AGENT=person; export RIS_AGENT; \
+         printf \"AGENT %s\\n\" \"$RIS_AGENT\"; ris claim I-1 2>&1; ris phase close 2>&1'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("README"), "base\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let r = |agent: Option<&str>, args: &[&str]| ris(&repo, &bin, agent, args);
+    assert!(r(None, &["init", "--local"]).status.success());
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n",
+    )
+    .unwrap();
+    assert!(r(None, &["phase", "open", "runner"]).status.success());
+    assert!(
+        r(None, &["item", "add", "something to do"])
+            .status
+            .success()
+    );
+    assert!(r(None, &["worktree", "rook"]).status.success());
+
+    let out = r(None, &["seat", "start", "rook"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("AGENT person"),
+        "the shell says person: {text}"
+    );
+    assert!(text.contains("claimed I-1"), "{text}");
+    let shown = String::from_utf8(r(None, &["show", "I-1"]).stdout).unwrap();
+    assert!(shown.contains("held by: rook"), "{shown}");
+    // The person's command, from the seat, is the seat's and refused.
+    assert!(text.contains("refused"), "{text}");
+    let log = String::from_utf8(r(None, &["log"]).stdout).unwrap();
+    assert!(!log.contains("phase_closed"), "{log}");
+}

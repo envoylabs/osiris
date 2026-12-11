@@ -518,7 +518,9 @@ preflight = true
 
 # Agent seats. A name is a durable pseudonym for a seat, never a real
 # person's name. Set RIS_AGENT=<name> in an agent's environment,
-# and RIS_AGENT=person in the person's; unset is refused.
+# and RIS_AGENT=person in the person's; unset is refused. A seat
+# started by `ris up` also has RIS_SEAT, its run's mark, which ris
+# reads first; never set it by hand.
 [agents.heron]
 role = \"lead\"
 

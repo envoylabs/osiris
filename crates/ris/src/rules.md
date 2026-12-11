@@ -18,9 +18,12 @@ export RIS_AGENT=<your seat>
 
 With it unset, `ris` refuses every command. Use only your own seat;
 `RIS_AGENT=person` is the person's, never yours. A seat started by
-`ris up` has it set already and finds `ris` on its PATH: run `ris ...`
-as it is, with no `RIS_AGENT=` or path in front, since the seat's
-allow rules match `ris ...`.
+`ris up` has it set already, with `RIS_SEAT` beside it, which marks
+the seat's run: `ris` takes the seat from `RIS_SEAT` first, so a shell
+that replays the person's profile, and with it `RIS_AGENT=person`,
+does not make the seat the person. Such a seat finds `ris` on its
+PATH: run `ris ...` as it is, with no `RIS_AGENT=` or path in front,
+since the seat's allow rules match `ris ...`.
 
 The code is yours. The seats are the maintainers of the project they
 work in, and its long-term quality is up to you: not only that an item

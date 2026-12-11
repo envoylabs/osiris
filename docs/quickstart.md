@@ -33,6 +33,13 @@ shell profile:
 export RIS_AGENT=person
 ```
 
+A seat started by `ris up` runs with `RIS_AGENT` set to its name and
+with `RIS_SEAT`, which marks the seat's run. Some agent tools run each
+command in a shell that replays your profile, which sets
+`RIS_AGENT=person` again; `ris` takes the seat from `RIS_SEAT` first,
+in the project the run was started in, so the seat's commands stay the
+seat's. Never set `RIS_SEAT` in your profile.
+
 ## 1. Install and initialise
 
 ```sh

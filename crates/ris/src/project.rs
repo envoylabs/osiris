@@ -29,6 +29,15 @@ pub const RULES_FILE: &str = "OSIRIS.md";
 /// may take it.
 pub const PERSON: &str = "person";
 
+/// The variable that marks a seat's run: the runner sets it to the
+/// seat's name beside `RIS_AGENT`, and while the project is the one the
+/// run was started in (`RIS_ROOT`) `ris` takes the seat from it,
+/// whatever `RIS_AGENT` says. An agent tool may run each command in a
+/// shell that replays the person's shell startup, which sets
+/// `RIS_AGENT=person` as the refusal for an unset one advises; no shell
+/// startup sets this, so a seat's commands stay the seat's.
+pub const SEAT_MARK: &str = "RIS_SEAT";
+
 /// The agents' rules, generic to any project.
 pub const RULES: &str = include_str!("rules.md");
 
@@ -84,6 +93,9 @@ pub enum CliError {
     Config(String),
     /// `RIS_AGENT` names a seat `config.toml` does not.
     UnknownAgent(String),
+    /// A run's mark ([`SEAT_MARK`]) names a seat `config.toml` does not:
+    /// refused, never read as `RIS_AGENT` in its place.
+    UnknownSeatMark(String),
     /// `RIS_AGENT` is unset: nobody said who is acting. Never taken to
     /// mean the person, so an agent that loses its seat is refused
     /// rather than given the person's powers. Holds the seat names.
@@ -143,6 +155,10 @@ impl std::fmt::Display for CliError {
             Self::UnknownAgent(a) => write!(
                 f,
                 "RIS_AGENT={a} is not a seat in {DIR}/config.toml\n  next: add the seat with `ris seat add`, or set RIS_AGENT={PERSON} to act as the person"
+            ),
+            Self::UnknownSeatMark(a) => write!(
+                f,
+                "refused: {SEAT_MARK}={a} marks a run of a seat that is not in {DIR}/config.toml\n  next: the person adds the seat back with `ris seat add` and starts it with `ris up`; {SEAT_MARK} is set by ris for a seat's run, never by hand"
             ),
             Self::NoActor(seats) => write!(
                 f,
@@ -437,22 +453,18 @@ impl Project {
         })
     }
 
-    /// Who is acting, as `RIS_AGENT` says: `person`, or a configured
-    /// seat. Unset is refused, never taken to mean the person.
+    /// Who is acting, from the environment as [`actor_from`] reads it.
     pub fn actor(&self) -> Result<Actor, CliError> {
-        match env::var("RIS_AGENT") {
-            Ok(name) if name.trim() == PERSON => Ok(Actor::Person),
-            Ok(name) if !name.trim().is_empty() => {
-                let name = name.trim().to_owned();
-                if !self.config.agents.contains_key(&name) {
-                    return Err(CliError::UnknownAgent(name));
-                }
-                Ok(Actor::Agent(AgentName(name)))
-            }
-            _ => Err(CliError::NoActor(
-                self.config.agents.keys().cloned().collect(),
-            )),
-        }
+        let mark = env::var(SEAT_MARK).ok();
+        let run_root = env::var_os("RIS_ROOT").map(PathBuf::from);
+        let agent = env::var("RIS_AGENT").ok();
+        actor_from(
+            mark.as_deref(),
+            run_root.as_deref(),
+            agent.as_deref(),
+            &self.root,
+            &self.config,
+        )
     }
 
     /// Scan free text from the command line under this project's policy.
@@ -496,6 +508,46 @@ impl Project {
     /// The chain head, for display.
     pub fn head(&self) -> Result<(u64, ris_core::ids::Hash), CliError> {
         Ok(self.store.head()?)
+    }
+}
+
+/// Who is acting in the project at `root`, configured by `config`:
+///
+/// - the seat a run's mark (`mark`, [`SEAT_MARK`]) names, while `root`
+///   is the project the run was started in (`run_root`, `RIS_ROOT`),
+///   whatever `agent` says; a mark naming no configured seat is refused;
+/// - otherwise as `RIS_AGENT` (`agent`) says: `person`, or a configured
+///   seat. Unset is refused, never taken to mean the person.
+///
+/// A mark is a run's, and a run is of one project: a command a seat's
+/// run makes against another project (a test's own scratch project,
+/// which it names by leaving `RIS_ROOT` out) is read by `RIS_AGENT`
+/// there.
+pub fn actor_from(
+    mark: Option<&str>,
+    run_root: Option<&Path>,
+    agent: Option<&str>,
+    root: &Path,
+    config: &Config,
+) -> Result<Actor, CliError> {
+    let marked = mark
+        .map(str::trim)
+        .filter(|seat| !seat.is_empty() && run_root == Some(root));
+    if let Some(seat) = marked {
+        if !config.agents.contains_key(seat) {
+            return Err(CliError::UnknownSeatMark(seat.to_owned()));
+        }
+        return Ok(Actor::Agent(AgentName(seat.to_owned())));
+    }
+    match agent.map(str::trim) {
+        Some(PERSON) => Ok(Actor::Person),
+        Some(name) if !name.is_empty() => {
+            if !config.agents.contains_key(name) {
+                return Err(CliError::UnknownAgent(name.to_owned()));
+            }
+            Ok(Actor::Agent(AgentName(name.to_owned())))
+        }
+        _ => Err(CliError::NoActor(config.agents.keys().cloned().collect())),
     }
 }
 
