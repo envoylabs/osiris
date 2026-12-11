@@ -1,8 +1,12 @@
 // The part of the stand-in for a browser that belongs to the page of
-// two views, loaded after the browser's (`dom.js`), the map page's and
-// the progress page's. Those two each say what a reader sees of their
-// own view; the test keeps them as `__mapState` and `__progressState`.
-// The `__` helpers here act on the bar and read the whole page back.
+// three views, loaded after the browser's (`dom.js`) and the map,
+// progress and backlog pages' own. The map and progress helpers each
+// say what a reader sees of their own view; the test keeps them as
+// `__mapState` and `__progressState`, and the backlog's is
+// `__backlogState`. The `__` helpers here act on the bar and read the
+// whole page back.
+
+var __VIEWS = ["progress", "map", "backlog"];
 
 function __tab(name) { return document.getElementById("tab-" + name); }
 
@@ -12,7 +16,7 @@ function __tabClick(name) { __fire(__tab(name), "click"); }
 
 // The control that has the keyboard's focus, or null when none has.
 function __tabFocused() {
-  var on = ["progress", "map"].filter(function (n) {
+  var on = __VIEWS.filter(function (n) {
     return document.activeElement === __tab(n);
   });
   return on.length ? on[0] : null;
@@ -44,12 +48,13 @@ function __work() {
   var line = document.getElementById("map-current");
   var none = document.getElementById("map-none");
   return JSON.stringify({
-    selected: ["progress", "map"].filter(function (n) {
+    selected: __VIEWS.filter(function (n) {
       return __tab(n).getAttribute("aria-selected") === "true";
     }),
     hidden: {
       progress: document.getElementById("progress-view").hidden,
       map: document.getElementById("map-view").hidden,
+      backlog: document.getElementById("backlog-view").hidden,
       drawn: document.getElementById("map-drawn").hidden,
       none: none.hidden
     },

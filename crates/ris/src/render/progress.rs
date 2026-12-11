@@ -108,27 +108,34 @@ fn embed(doc: &serde_json::Value) -> String {
 /// An item as the page lists it: the start of its goal, its state as
 /// the summary shows it, the seat on it and what it waits on.
 fn progress_item(l: &Loaded, i: &Item) -> schema::ProgressItem {
-    let (seat, waits_on) = match &i.state {
-        ItemState::Claimed { agent } => (Some(agent.clone()), Vec::new()),
-        ItemState::Done { .. } | ItemState::Merged { .. } => (i.author.clone(), Vec::new()),
-        ItemState::Blocked { on } => (None, on.iter().map(blocker_id).collect()),
-        ItemState::Ready => (
-            None,
-            l.state
-                .unlanded_dependencies(i)
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-        ),
-        ItemState::Superseded { .. } | ItemState::Retired { .. } => (None, Vec::new()),
+    let seat = match &i.state {
+        ItemState::Claimed { agent } => Some(agent.clone()),
+        ItemState::Done { .. } | ItemState::Merged { .. } => i.author.clone(),
+        _ => None,
     };
     schema::ProgressItem {
         id: i.id,
         goal_start: goal_start(l.text(i.at, "goal")),
         state: shown_state(l, i),
         seat,
-        waits_on,
+        waits_on: waits_on(l, i),
         audited_by: i.audited_by.clone(),
+    }
+}
+
+/// What an item waits on, by id: for a blocked item, the decisions,
+/// items and person actions it is set aside on; for a ready one, its
+/// dependencies not yet merged; nothing for any other.
+pub(super) fn waits_on(l: &Loaded, i: &Item) -> Vec<String> {
+    match &i.state {
+        ItemState::Blocked { on } => on.iter().map(blocker_id).collect(),
+        ItemState::Ready => l
+            .state
+            .unlanded_dependencies(i)
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        _ => Vec::new(),
     }
 }
 

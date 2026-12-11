@@ -33,10 +33,13 @@ pub enum View {
     Progress,
     /// The map of the open phase.
     Map,
+    /// The items outside the open phase.
+    Backlog,
 }
 
 impl View {
-    pub const ALL: &[View] = &[View::Progress, View::Map];
+    /// Every view, in the order the page's bar has them.
+    pub const ALL: &[View] = &[View::Progress, View::Map, View::Backlog];
 
     /// The view's name: as `--view` takes it, as the page's address
     /// keeps it, and as the page's own script names it.
@@ -44,6 +47,7 @@ impl View {
         match self {
             View::Progress => "progress",
             View::Map => "map",
+            View::Backlog => "backlog",
         }
     }
 
@@ -57,6 +61,7 @@ impl View {
         match self {
             View::Progress => "Progress",
             View::Map => "Map",
+            View::Backlog => "Backlog",
         }
     }
 }

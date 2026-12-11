@@ -240,6 +240,160 @@
       ],
       "type": "object"
     },
+    "Backlog": {
+      "description": "The items outside the open phase, for the window's Backlog view to\ndraw: every item that has no phase or is tagged for a phase not yet\nopen, and is not merged, retired or superseded. Built from the log\nalone.",
+      "properties": {
+        "built_at": {
+          "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "groups": {
+          "description": "The items by the phase they wait for: each phase not yet open\nthat has items tagged for it, in phase order, then the items with\nno phase. A group with no items is left out.",
+          "items": {
+            "$ref": "#/$defs/BacklogGroup"
+          },
+          "type": "array"
+        },
+        "items": {
+          "description": "Each item once, in id order.",
+          "items": {
+            "$ref": "#/$defs/BacklogItem"
+          },
+          "type": "array"
+        },
+        "line": {
+          "description": "What the view says at its top: how many items there are, how many\nof them are tagged for a phase not yet open and how many for\nnone.",
+          "type": "string"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the rest of the document is the last one\nbuilt. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "open": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open phase, which an item is brought into; null with none\nopen."
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "open",
+        "line",
+        "items",
+        "groups",
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
+      ],
+      "type": "object"
+    },
+    "BacklogGroup": {
+      "description": "The items tagged for one phase, or for none, as the tree `ris\nsummary` draws of them.",
+      "properties": {
+        "lines": {
+          "description": "The tree's lines, in the order `ris summary` draws them: an item\nthat waits on another of the group's is drawn beneath it.",
+          "items": {
+            "$ref": "#/$defs/TreeLine"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The phase they are tagged for; null for the items with no phase."
+        }
+      },
+      "required": [
+        "phase",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "BacklogItem": {
+      "description": "An item as the Backlog view lists it.",
+      "properties": {
+        "bring_in": {
+          "description": "The command that brings it into the open phase; null with no\nphase open.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "depends_on": {
+          "description": "The items it depends on, merged or not, a replaced one named by\nwhat replaced it, in the order it was added with.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "goal": {
+          "description": "Its goal, whole.",
+          "type": "string"
+        },
+        "goal_start": {
+          "description": "The start of its goal, as the progress page's items carry it.",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The phase it is tagged for; null for none."
+        },
+        "state": {
+          "description": "Its state as `ris summary` shows it: `ready`, `waiting` (ready,\nwith a dependency not yet merged) or `blocked`.",
+          "type": "string"
+        },
+        "waits_on": {
+          "description": "What it waits on, by id, as the progress page's items carry it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "phase",
+        "goal_start",
+        "goal",
+        "state",
+        "waits_on",
+        "depends_on",
+        "bring_in"
+      ],
+      "type": "object"
+    },
     "Blocker": {
       "description": "What an item can be blocked on.",
       "oneOf": [
@@ -5688,6 +5842,29 @@
       ],
       "type": "string"
     },
+    "TreeLine": {
+      "description": "A line of a tree as `ris summary` draws it.",
+      "properties": {
+        "above": {
+          "description": "The node is drawn in full on a line above, under another parent:\nthis line names it only.",
+          "type": "boolean"
+        },
+        "branch": {
+          "description": "What is drawn before the node: the branches of the lines above it\nthat run past it, then its own (`├── ` or `└── `, and `├╌╌ ` or\n`└╌╌ ` where its parent informs it). Empty for a root.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The node it draws, by id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "branch",
+        "above"
+      ],
+      "type": "object"
+    },
     "Up": {
       "description": "`ris up`.",
       "properties": {
@@ -6114,6 +6291,9 @@
         "data"
       ],
       "type": "object"
+    },
+    "page.backlog": {
+      "$ref": "#/$defs/Backlog"
     },
     "page.map": {
       "$ref": "#/$defs/MapLive"

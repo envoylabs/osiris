@@ -687,3 +687,37 @@ nothing.
   the last document built; null while they succeed.
 
 `crates/ris/tests/map_live.rs` pins these keys.
+
+## The items outside the open phase
+
+The Backlog view of the page `ris ui` opens draws the items outside
+the open phase: every item that has no phase or is tagged for a phase
+not yet open, and is not merged, retired or superseded. No command
+prints the document. It is in the schema as `page.backlog`. It is built
+from the log alone, with no call to git, again whenever the log's head
+moves and otherwise every 30 seconds.
+
+- `open` is the open phase, which an item is brought into, or null
+  with none open.
+- `line` is what the view says at its top: how many items there are,
+  and how many of them are tagged for a phase not yet open and how many
+  for none.
+- `items` lists each item once, in id order: `id`, `phase` (the phase
+  it is tagged for, or null), `goal_start` (as the progress document's
+  items carry it), `goal` whole, `state` as `ris summary` shows it
+  (`ready`, `waiting` or `blocked`), `waits_on` (the ids it is set aside
+  on or whose merge it waits for), `depends_on` (every item it depends
+  on, merged or not, a replaced one named by what replaced it) and
+  `bring_in`, the command that brings it into the open phase (`ris item
+  bring-in I-n`), or null with no phase open.
+- `groups` are the items by the phase they wait for: each phase not yet
+  open that has items tagged for it, in phase order, then the items
+  with no phase; a group with no items is left out. Each has its
+  `phase` (null for none) and its `lines`, the tree `ris summary` draws
+  of those items, in its order: `id`, `branch` (what is drawn before the
+  item, as the summary's text draws it; empty for a root) and `above`
+  (the item is drawn in full on a line above, under another parent).
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+`crates/ris/tests/backlog.rs` pins these keys.

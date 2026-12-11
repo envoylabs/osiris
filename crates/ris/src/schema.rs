@@ -1142,6 +1142,85 @@ pub struct ProgressItem {
     pub audited_by: Vec<AgentName>,
 }
 
+/// The items outside the open phase, for the window's Backlog view to
+/// draw: every item that has no phase or is tagged for a phase not yet
+/// open, and is not merged, retired or superseded. Built from the log
+/// alone.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Backlog {
+    /// The open phase, which an item is brought into; null with none
+    /// open.
+    pub open: Option<PhaseId>,
+    /// What the view says at its top: how many items there are, how many
+    /// of them are tagged for a phase not yet open and how many for
+    /// none.
+    pub line: String,
+    /// Each item once, in id order.
+    pub items: Vec<BacklogItem>,
+    /// The items by the phase they wait for: each phase not yet open
+    /// that has items tagged for it, in phase order, then the items with
+    /// no phase. A group with no items is left out.
+    pub groups: Vec<BacklogGroup>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// The items tagged for one phase, or for none, as the tree `ris
+/// summary` draws of them.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BacklogGroup {
+    /// The phase they are tagged for; null for the items with no phase.
+    pub phase: Option<PhaseId>,
+    /// The tree's lines, in the order `ris summary` draws them: an item
+    /// that waits on another of the group's is drawn beneath it.
+    pub lines: Vec<TreeLine>,
+}
+
+/// A line of a tree as `ris summary` draws it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct TreeLine {
+    /// The node it draws, by id.
+    pub id: String,
+    /// What is drawn before the node: the branches of the lines above it
+    /// that run past it, then its own (`├── ` or `└── `, and `├╌╌ ` or
+    /// `└╌╌ ` where its parent informs it). Empty for a root.
+    pub branch: String,
+    /// The node is drawn in full on a line above, under another parent:
+    /// this line names it only.
+    pub above: bool,
+}
+
+/// An item as the Backlog view lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BacklogItem {
+    pub id: ItemId,
+    /// The phase it is tagged for; null for none.
+    pub phase: Option<PhaseId>,
+    /// The start of its goal, as the progress page's items carry it.
+    pub goal_start: String,
+    /// Its goal, whole.
+    pub goal: String,
+    /// Its state as `ris summary` shows it: `ready`, `waiting` (ready,
+    /// with a dependency not yet merged) or `blocked`.
+    pub state: &'static str,
+    /// What it waits on, by id, as the progress page's items carry it.
+    pub waits_on: Vec<String>,
+    /// The items it depends on, merged or not, a replaced one named by
+    /// what replaced it, in the order it was added with.
+    pub depends_on: Vec<ItemId>,
+    /// The command that brings it into the open phase; null with no
+    /// phase open.
+    pub bring_in: Option<String>,
+}
+
 /// A run of one of an item's checks that failed.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct FailedRun {
@@ -1260,6 +1339,7 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
     vec![
         ("progress", g.subschema_for::<Progress>()),
         ("map", g.subschema_for::<MapLive>()),
+        ("backlog", g.subschema_for::<Backlog>()),
     ]
 }
 

@@ -1,9 +1,9 @@
 //! `ris ui`: one window on the work, left open. The window shows one
-//! page with two views, the progress of the work and the map of the
-//! open phase (`ris::render::work_page`); each view asks the window for
-//! its own document on a timer (`ris::follow`), and the window answers
-//! with the latest, which a follower keeps current (`ris::progress`,
-//! `ris::map_live`).
+//! page with three views, the progress of the work, the map of the open
+//! phase and the items outside it (`ris::render::work_page`); each view
+//! asks the window for its own document on a timer (`ris::follow`), and
+//! the window answers with the latest, which a follower keeps current
+//! (`ris::progress`, `ris::map_live`, `ris::backlog`).
 //!
 //! The command starts the window as a process of its own, `ris` run
 //! again to hold it (`ris::ui`), waits until it is shown and gives the
@@ -89,13 +89,28 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
         let never = std::sync::atomic::AtomicBool::new(false);
         ris::map_live::follow(map, ris::progress::EVERY, &never);
     });
+    // The items outside the open phase, the same way again. A first
+    // look that fails leaves a document that says why.
+    let mut backlog = ris::backlog::Follower::new(Project::open(&p.root)?);
+    let _ = backlog.look(ris::progress::Moment::now());
+    let latest_backlog = backlog.latest();
+    let Some(first_backlog) = latest_backlog.document() else {
+        unreachable!("the first look leaves a document, built or not");
+    };
+    std::thread::spawn(move || {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        ris::backlog::follow(backlog, ris::progress::EVERY, &never);
+    });
     let Err(why) = ris_window::show_live(
         "ris",
-        ris::render::work_page(&first, &first_map, view),
+        ris::render::work_page(&first, &first_map, &first_backlog, view),
         vec![
             ris_window::Live::new(&format!("/{}", ris::progress::ASKS), move || latest.get()),
             ris_window::Live::new(&format!("/{}", ris::map_live::ASKS), move || {
                 latest_map.get()
+            }),
+            ris_window::Live::new(&format!("/{}", ris::backlog::ASKS), move || {
+                latest_backlog.get()
             }),
         ],
         || say(ris::map::SHOWN),

@@ -220,16 +220,18 @@ enum Cmd {
         #[arg(long)]
         all: bool,
     },
-    /// One window on the work, left open until you close it, with two
+    /// One window on the work, left open until you close it, with three
     /// views kept current: Progress (the phase and its items, the
     /// seats, the decisions waiting for you, failed checks and the
-    /// latest events) and Map (the open phase's change set, as `ris
-    /// map` draws it). It stays across `ris up` and `ris down` and from
-    /// one phase to the next, and a project has one. The person's, in a
-    /// ris built with the `window` feature. It has no `--json` data.
+    /// latest events), Map (the open phase's change set, as `ris map`
+    /// draws it) and Backlog (the items outside the open phase, and the
+    /// command that brings one in). It stays across `ris up` and `ris
+    /// down` and from one phase to the next, and a project has one. The
+    /// person's, in a ris built with the `window` feature. It has no
+    /// `--json` data.
     Ui {
         /// The view the window opens on.
-        #[arg(long, value_parser = ["progress", "map"], default_value = "progress")]
+        #[arg(long, value_parser = ["progress", "map", "backlog"], default_value = "progress")]
         view: String,
         /// Be the process that holds the window: what `ris ui` starts
         /// and leaves running, so it is not listed in help. Its first

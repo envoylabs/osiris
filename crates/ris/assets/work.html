@@ -6,12 +6,14 @@
 <title>ris</title>
 <style>/*PROGRESS_STYLE*/</style>
 <style>/*MAP_STYLE*/</style>
+<style>/*BACKLOG_STYLE*/</style>
 <style>
-  /* One page, two views: the progress of the work and the map of the
-     open phase. Each view is the page of its own (`progress.html`,
-     `map.html`) with its style, markup and script written in here, so
-     what draws one draws the other. This is only what holds them: a bar
-     across the top to move between them, and the room below it. */
+  /* One page, three views: the progress of the work, the map of the
+     open phase and the items outside it. Each view is the page of its
+     own (`progress.html`, `map.html`, `backlog.html`) with its style,
+     markup and script written in here, so what draws one draws the
+     other. This is only what holds them: a bar across the top to move
+     between them, and the room below it. */
   :root { --top: 40px; }
   #bar {
     position: fixed;
@@ -42,8 +44,9 @@
   }
   #bar button:focus-visible { outline: 1px solid var(--text); outline-offset: 2px; }
   #bar span { margin-left: 8px; color: var(--faint); }
-  /* The progress view is laid out as its own page's body is. */
-  #progress-view {
+  /* The progress and backlog views are laid out as their own pages'
+     bodies are. */
+  #progress-view, #backlog-view {
     position: fixed;
     top: var(--top); left: 0; right: 0; bottom: 0;
     display: flex;
@@ -51,7 +54,8 @@
   }
   /* The map places its own parts against the window, below `--top`. */
   #map-view { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
-  #progress-view[hidden], #map-view[hidden], #map-drawn[hidden], #map-none[hidden] { display: none; }
+  #progress-view[hidden], #map-view[hidden], #backlog-view[hidden],
+  #map-drawn[hidden], #map-none[hidden] { display: none; }
   #map-none {
     position: fixed;
     top: calc(var(--top) + 12px); left: 12px; right: 12px;
@@ -69,6 +73,7 @@
 <nav id="bar" role="tablist" aria-label="Views of the work">
   <button id="tab-progress" type="button" role="tab" aria-selected="true" aria-controls="progress-view">Progress</button>
   <button id="tab-map" type="button" role="tab" aria-selected="false" aria-controls="map-view" tabindex="-1">Map</button>
+  <button id="tab-backlog" type="button" role="tab" aria-selected="false" aria-controls="backlog-view" tabindex="-1">Backlog</button>
   <span>&#x2190; &#x2192; move between them</span>
 </nav>
 <div id="progress-view" role="tabpanel" aria-labelledby="tab-progress">
@@ -80,21 +85,26 @@
 <!--MAP_BODY-->
 </div>
 </div>
+<div id="backlog-view" role="tabpanel" aria-labelledby="tab-backlog" hidden>
+<!--BACKLOG_BODY-->
+</div>
 <script id="progress-data" type="application/json">/*PROGRESS_DATA*/</script>
+<script id="backlog-data" type="application/json">/*BACKLOG_DATA*/</script>
 <script id="work-map-data" type="application/json">/*MAP_DATA*/</script>
 <script>/*D3*/</script>
 <script>/*FOLLOW*/</script>
 <script>/*PROGRESS_SCRIPT*/</script>
 <script>/*MAP_SCRIPT*/</script>
+<script>/*BACKLOG_SCRIPT*/</script>
 <script>
 (function () {
   "use strict";
-  // The two views, and which is shown. The progress view draws and
-  // follows its own document, as its own page does. The map's document
-  // is held here: the map is drawn only while its view is shown, since
-  // it is fitted to the room it has, and a view that is not shown has
-  // none.
-  var VIEWS = ["progress", "map"];
+  // The views, in the bar's order, and which is shown. The progress
+  // and backlog views each draw and follow their own document, as
+  // their own pages do. The map's document is held here: the map is
+  // drawn only while its view is shown, since it is fitted to the room
+  // it has, and a view that is not shown has none.
+  var VIEWS = ["progress", "map", "backlog"];
   var byId = function (id) { return document.getElementById(id); };
   var where = window.location || { hash: "" };
   var shown = null;

@@ -77,6 +77,18 @@ impl Kind {
     }
 }
 
+/// A line of the tree: its node, what is drawn before it, and whether
+/// the node was drawn in full on a line above, under another parent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub node: Node,
+    /// The branches of the lines above it that run past it (`│   ` or
+    /// blank), then its own: `├── ` or `└── `, and `├╌╌ ` or `└╌╌ `
+    /// where its parent informs it. Empty for a root.
+    pub branch: String,
+    pub above: bool,
+}
+
 /// The nodes and the edges between them.
 pub struct Graph {
     /// Every node, linked or not.
@@ -98,7 +110,7 @@ impl Graph {
     pub fn of_scope(l: &Loaded, scope: Scope) -> Self {
         let s = &l.state;
         let whole = scope != Scope::All;
-        let nodes = if whole {
+        let nodes: BTreeSet<Node> = if whole {
             phase_nodes(l, scope)
         } else {
             let mut nodes = BTreeSet::new();
@@ -124,6 +136,19 @@ impl Graph {
             );
             nodes
         };
+        Self::linking(l, nodes, whole)
+    }
+
+    /// The graph of `items` alone, each of them shown, linked or not:
+    /// the tree `ris summary` draws, of those items and the links among
+    /// them only.
+    pub fn of_items(l: &Loaded, items: impl IntoIterator<Item = ItemId>) -> Self {
+        Self::linking(l, items.into_iter().map(Node::Item).collect(), true)
+    }
+
+    /// `nodes` with the links among them; `whole` as [`Graph::whole`].
+    fn linking(l: &Loaded, nodes: BTreeSet<Node>, whole: bool) -> Self {
+        let s = &l.state;
         let mut edges: BTreeMap<Node, Vec<(Node, Kind)>> = BTreeMap::new();
         for &n in &nodes {
             let Node::Item(item) = n else { continue };
@@ -219,41 +244,55 @@ impl Graph {
         out.join("\n")
     }
 
-    /// Every drawn line, uncut in number. Roots (shown nodes with no
-    /// parent) are walked first; then any shown node the walk missed is
-    /// walked as a root. Only a cycle has no root, and the log can hold
-    /// one written before supersede refused them; without this second
-    /// pass its nodes and edges would vanish from the drawing.
+    /// Every drawn line, uncut in number, each node labelled by `label`
+    /// and one drawn above named only.
     fn lines(&self, label: &dyn Fn(Node) -> String) -> Vec<String> {
+        self.rows()
+            .iter()
+            .map(|r| {
+                let text = if r.above {
+                    format!("{}  (above)", r.node)
+                } else {
+                    label(r.node)
+                };
+                cut(&format!("{}{text}", r.branch), WIDTH)
+            })
+            .collect()
+    }
+
+    /// The tree's lines in the order they are drawn. Roots (shown nodes
+    /// with no parent) are walked first; then any shown node the walk
+    /// missed is walked as a root. Only a cycle has no root, and the log
+    /// can hold one written before supersede refused them; without this
+    /// second pass its nodes and edges would vanish from the drawing.
+    pub fn rows(&self) -> Vec<Row> {
         let linked = self.shown();
         let has_parent: BTreeSet<Node> = self
             .edges
             .values()
             .flat_map(|c| c.iter().map(|(n, _)| *n))
             .collect();
-        let mut lines = Vec::new();
+        let mut rows = Vec::new();
         let mut drawn = BTreeSet::new();
         for &root in linked.iter().filter(|n| !has_parent.contains(n)) {
-            self.walk(label, root, None, "", true, &mut drawn, &mut lines);
+            self.walk(root, None, "", true, &mut drawn, &mut rows);
         }
         for &node in &linked {
             if !drawn.contains(&node) {
-                self.walk(label, node, None, "", true, &mut drawn, &mut lines);
+                self.walk(node, None, "", true, &mut drawn, &mut rows);
             }
         }
-        lines
+        rows
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
-        label: &dyn Fn(Node) -> String,
         node: Node,
         via: Option<Kind>,
         prefix: &str,
         last: bool,
         drawn: &mut BTreeSet<Node>,
-        lines: &mut Vec<String>,
+        rows: &mut Vec<Row>,
     ) {
         let (branch, carry) = match (via, last) {
             (None, _) => ("", ""),
@@ -262,27 +301,25 @@ impl Graph {
             (Some(Kind::Informs), false) => ("├╌╌ ", "│   "),
             (Some(Kind::Informs), true) => ("└╌╌ ", "    "),
         };
-        let seen = !drawn.insert(node);
-        let text = if seen {
-            format!("{node}  (above)")
-        } else {
-            label(node)
-        };
-        lines.push(cut(&format!("{prefix}{branch}{text}"), WIDTH));
-        if seen {
+        let above = !drawn.insert(node);
+        rows.push(Row {
+            node,
+            branch: format!("{prefix}{branch}"),
+            above,
+        });
+        if above {
             return;
         }
         let children = self.edges.get(&node).cloned().unwrap_or_default();
         let next = format!("{prefix}{carry}");
         for (k, (child, kind)) in children.iter().enumerate() {
             self.walk(
-                label,
                 *child,
                 Some(*kind),
                 &next,
                 k + 1 == children.len(),
                 drawn,
-                lines,
+                rows,
             );
         }
     }

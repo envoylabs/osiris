@@ -378,8 +378,9 @@ itself current. It starts the window and gives you the prompt back;
 the window stays until you close it, across `ris up` and `ris down`
 and from one phase to the next. A project has one: `ris ui` while it
 is open says so and opens no second, and one that was killed leaves
-nothing to clear. It opens on its Progress view (`--view map` opens it
-on the other): the phase and its state in one line, its items as
+nothing to clear. It opens on its Progress view (`--view map` or
+`--view backlog` opens it on another): the phase and its state in one
+line, its items as
 the summary draws them (click one, or press Enter on it, for what it
 waits on, its failed checks and its events), each seat running or
 stopped and why, the decisions waiting for you, failed checks, and the
@@ -397,8 +398,10 @@ The same window has a second view, Map: the map of the open phase, as
 open phase, opens this window on that view, or says it is open; the
 map of a git range or an earlier phase is fixed, and still opens as a
 page of its own. The bar at the top moves between
-Progress and Map (click one, or with the keyboard on the bar press the
-left or right arrow), and the page's address keeps which is shown. The
+the views (click one, or press the left or right arrow, wherever you
+are on the page but in a field or in a box the arrow scrolls sideways,
+such as a diff with a long line), and the page's address keeps which is
+shown. The
 map is drawn again when a merge moves the phase's branch or an auditor
 records a risk judgement, and for nothing else; a redraw keeps your
 place where the new map still has it: the file picked and where its
@@ -408,6 +411,17 @@ the commit, the item whose merge put the branch there and when, and
 when a judgement was last taken in. If a look at the work fails, or
 nothing has looked for a minute, the line says the view is not current
 and why. With no phase open the view says so.
+
+The third view, Backlog, lists the items outside the open phase: those
+tagged for a later phase, under that phase, then those in no phase,
+each drawn as the summary draws its tree, with whether it is ready or
+what it waits on. A line at its top counts them. Click one, or press
+Enter on it, for its whole goal, what it depends on and the command
+that brings it into the open phase (`ris item bring-in`); the window
+changes nothing itself. It is kept current from the log, and a redraw
+keeps the items you opened, where you scrolled to and the row the
+keyboard is on. With no phase open, the items tagged for the next one
+are listed here as well as under Progress.
 
 The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built

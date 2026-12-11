@@ -1,13 +1,13 @@
-//! The page of two views, run: the page `compose` writes is taken apart
-//! and its three scripts (the progress view's, the map's and the
-//! shell's) run in a JavaScript engine against the stand-in for the
-//! browser (`crate::page_stand_in`), with the helpers of the two pages
-//! it is made of and its own (`work_page.js`). d3 is a stub there, as it
-//! is for the map page: the list, the pane and the views are run, the
-//! graph's drawing is not. The script that asks the window for
-//! documents (`crate::follow`) is tested on its own; here a stand-in
-//! keeps what each view hands it, and the test hands each later
-//! document over as that script would.
+//! The page of three views, run: the page `compose` writes is taken
+//! apart and its four scripts (the progress view's, the map's, the
+//! backlog's and the shell's) run in a JavaScript engine against the
+//! stand-in for the browser (`crate::page_stand_in`), with the helpers
+//! of the pages it is made of and its own (`work_page.js`). d3 is a
+//! stub there, as it is for the map page: the list, the pane and the
+//! views are run, the graph's drawing is not. The script that asks the
+//! window for documents (`crate::follow`) is tested on its own; here a
+//! stand-in keeps what each view hands it, and the test hands each
+//! later document over as that script would.
 
 use std::collections::BTreeMap;
 
@@ -21,6 +21,7 @@ use crate::page_stand_in::Page;
 
 const MAP_HELPERS: &str = include_str!("../../tests/map_page.js");
 const PROGRESS_HELPERS: &str = include_str!("progress_page.js");
+const BACKLOG_HELPERS: &str = include_str!("backlog_page.js");
 const HELPERS: &str = include_str!("work_page.js");
 
 /// The following script's stand-in: it keeps what each view hands it,
@@ -53,6 +54,38 @@ fn progress(goal: &str) -> Value {
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
                   "edges": [], "unlinked": 1},
         "seats": [], "decisions": [], "failed_checks": [], "events": [],
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    })
+}
+
+/// The items outside the open phase P-2: I-5 tagged for P-3, whose goal
+/// starts with `goal`, and in no phase I-6 and I-7, which waits on I-6.
+fn backlog(goal: &str) -> Value {
+    let item = |id: &str, phase: Value, start: &str, waits_on: &[&str]| {
+        json!({
+            "id": id, "phase": phase, "goal_start": start,
+            "goal": format!("{start} And the rest of it."),
+            "state": if waits_on.is_empty() { "ready" } else { "waiting" },
+            "waits_on": waits_on, "depends_on": waits_on,
+            "bring_in": format!("ris item bring-in {id}")
+        })
+    };
+    json!({
+        "open": "P-2",
+        "line": "3 item(s) outside the open phase, P-2: \
+                 1 tagged for a phase not yet open, 2 in no phase",
+        "items": [
+            item("I-5", json!("P-3"), goal, &[]),
+            item("I-6", Value::Null, "First.", &[]),
+            item("I-7", Value::Null, "After I-6.", &["I-6"])
+        ],
+        "groups": [
+            {"phase": "P-3", "lines": [{"id": "I-5", "branch": "", "above": false}]},
+            {"phase": null, "lines": [
+                {"id": "I-6", "branch": "", "above": false},
+                {"id": "I-7", "branch": "└── ", "above": false}
+            ]}
+        ],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null
     })
 }
@@ -155,40 +188,50 @@ fn first_map() -> Value {
 }
 
 /// The page's own scripts, in the order they run: the progress view's,
-/// the map's and the shell's, which are its last three script elements.
+/// the map's, the backlog's and the shell's, which are its last four
+/// script elements.
 fn scripts(html: &str) -> Vec<&str> {
     let mut last: Vec<&str> = html
         .rsplit("<script>")
-        .take(3)
+        .take(4)
         .map(|s| &s[..s.find("</script>").expect("a closed script")])
         .collect();
     last.reverse();
     last
 }
 
-/// The page with `progress` and `map` as its first documents, opened at
-/// the address `address` (what follows `#`, with it, or nothing), at
-/// the time `AT`, after its scripts have run.
+/// The page with `progress` and `map` as its first documents, and the
+/// backlog of most tests, opened at the address `address` (what
+/// follows `#`, with it, or nothing), at the time `AT`, after its
+/// scripts have run.
 fn open(progress: &Value, map: &Value, address: &str) -> Page {
     open_on(progress, map, address, View::Progress)
 }
 
 /// As `open`, for a page written to open on `view`.
 fn open_on(progress: &Value, map: &Value, address: &str, view: View) -> Page {
-    let html = compose(progress, map, view);
+    open_all(progress, map, &backlog("Later work."), address, view)
+}
+
+/// As `open_on`, with `backlog` as the Backlog view's first document.
+fn open_all(progress: &Value, map: &Value, backlog: &Value, address: &str, view: View) -> Page {
+    let html = compose(progress, map, backlog, view);
     let mut page = Page::run(&html, "work-map-data", MAP_HELPERS, "")
         .unwrap_or_else(|e| panic!("the stand-in: {e}"));
     page.act("var __mapState = __state;");
     page.act(PROGRESS_HELPERS);
     page.act("var __progressState = __state;");
+    page.act(BACKLOG_HELPERS);
     page.act(HELPERS);
     page.act(FOLLOW);
-    // The stand-in fills one element with its document; the other is
+    // The stand-in fills one element with its document; the others are
     // filled here.
-    page.act(&format!(
-        "document.getElementById('progress-data').textContent = {};",
-        Value::String(progress.to_string())
-    ));
+    for (id, doc) in [("progress-data", progress), ("backlog-data", backlog)] {
+        page.act(&format!(
+            "document.getElementById('{id}').textContent = {};",
+            Value::String(doc.to_string())
+        ));
+    }
     page.act(&format!(
         "window.location.hash = {};",
         Value::String(address.to_owned())
@@ -196,11 +239,12 @@ fn open_on(progress: &Value, map: &Value, address: &str, view: View) -> Page {
     page.act(&format!("__clock({AT});"));
     // The map's drawings are counted from before the shell runs, which
     // is what first has the map drawn.
-    let [progress_view, map_view, shell] = scripts(&html)[..] else {
-        panic!("the page has its three scripts");
+    let [progress_view, map_view, backlog_view, shell] = scripts(&html)[..] else {
+        panic!("the page has its four scripts");
     };
     page.act(progress_view);
     page.act(map_view);
+    page.act(backlog_view);
     page.act("__counted();");
     page.act(shell);
     page
@@ -263,13 +307,17 @@ fn only_the_template_s_own_places_are_filled() {
     let html = compose(
         &progress("/*MAP_DATA*/ <!--MAP_BODY-->"),
         &first_map(),
+        &backlog("/*BACKLOG_DATA*/ <!--BACKLOG_BODY-->"),
         View::Progress,
     );
     assert_eq!(html.matches("id=\"work-map-data\"").count(), 1);
     assert_eq!(html.matches("id=\"map-head\"").count(), 1);
+    assert_eq!(html.matches("id=\"backlog-head\"").count(), 1);
     for marker in [
         "/*PROGRESS_STYLE*/",
         "/*MAP_STYLE*/",
+        "/*BACKLOG_STYLE*/",
+        "/*BACKLOG_SCRIPT*/",
         "/*D3*/",
         "/*FOLLOW*/",
     ] {
@@ -277,26 +325,34 @@ fn only_the_template_s_own_places_are_filled() {
     }
 }
 
-/// The page holds each of the two pages' parts once, the script that
+/// The page holds each of the three pages' parts once, the script that
 /// asks the window for documents, and no element of the map page that
 /// would have the map drawn before its view is shown.
 #[test]
-fn the_page_is_made_of_the_two_pages_parts() {
-    let html = compose(&progress("show the work"), &first_map(), View::Progress);
+fn the_page_is_made_of_the_three_pages_parts() {
+    let html = compose(
+        &progress("show the work"),
+        &first_map(),
+        &backlog("Later work."),
+        View::Progress,
+    );
     for id in [
         "progress-head",
         "page",
         "map-head",
         "list-rows",
         "pane-body",
+        "backlog-head",
+        "backlog",
     ] {
         assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
     }
     assert!(html.contains(crate::follow::SCRIPT));
     assert!(html.contains("var drawMap = function (doc, open) {"));
     assert!(html.contains("window.showProgress = function (doc) {"));
+    assert!(html.contains("window.showBacklog = function (doc) {"));
     assert!(!html.contains("id=\"map-data\""));
-    // An id is one element's, across both pages' markup and the shell's.
+    // An id is one element's, across the pages' markup and the shell's.
     let (markup, _, _) = crate::page_stand_in::parts(&html, "work-map-data");
     let mut ids: Vec<String> = crate::page_stand_in::elements(markup)
         .iter()
@@ -326,6 +382,7 @@ fn the_test_documents_fit_the_schema() {
     fits("progress", &progress("show the work"));
     fits("map", &first_map());
     fits("map", &value(&no_map(AT)));
+    fits("backlog", &backlog("Later work."));
 }
 
 #[test]
@@ -336,6 +393,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     assert_eq!(w["selected"], json!(["progress"]));
     assert_eq!(w["hidden"]["progress"], false);
     assert_eq!(w["hidden"]["map"], true);
+    assert_eq!(w["hidden"]["backlog"], true);
     assert_eq!(w["address"], at("progress"));
     assert_eq!(
         read(&mut page, "__progressState()")["title"],
@@ -346,7 +404,14 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
 
     // Each view asks where `ris ui` has the window serve it.
     let asked = read(&mut page, "JSON.stringify(Object.keys(__follows).sort())");
-    assert_eq!(asked, json!([crate::map_live::ASKS, crate::progress::ASKS]));
+    assert_eq!(
+        asked,
+        json!([
+            crate::backlog::ASKS,
+            crate::map_live::ASKS,
+            crate::progress::ASKS
+        ])
+    );
 
     // The map's view, shown: its document is drawn, once.
     page.act("__tabClick('map');");
@@ -407,6 +472,20 @@ fn the_page_opens_on_the_view_its_address_names() {
     assert_eq!(draws(&mut page), 1);
     let mut page = open_on(&p, &m, &at("progress"), View::Map);
     assert_eq!(work(&mut page)["selected"], json!(["progress"]));
+
+    // The backlog, by its address and as the view written in.
+    for (address, view) in [
+        (at("backlog"), View::Progress),
+        (String::new(), View::Backlog),
+    ] {
+        let mut page = open_on(&p, &m, &address, view);
+        let w = work(&mut page);
+        assert_eq!(w["selected"], json!(["backlog"]), "{address} {view:?}");
+        assert_eq!(w["hidden"]["backlog"], false);
+        assert_eq!(w["hidden"]["progress"], true);
+        assert_eq!(w["address"], at("backlog"));
+        assert_eq!(draws(&mut page), 0, "the map is not drawn");
+    }
 }
 
 /// Set to a fragment that is an element's id, the address would move
@@ -429,24 +508,28 @@ fn the_address_of_a_view_is_no_element_s_id() {
     }
     // The check itself finds an element by an id in the markup and by
     // one a script drew, so a view whose address were either would fail.
-    for id in ["map", "progress-view", "items"] {
+    for id in ["map", "progress-view", "items", "backlog"] {
         let found = page.eval(&format!("String(__named('{id}') !== null)"));
         assert_eq!(found.unwrap(), "true", "{id}");
     }
 }
 
-/// Where the keyboard's focus can be in each view, as code that puts it
-/// there: nowhere (the reader clicked where nothing takes it), on the
-/// view's control in the bar, and on a row the view drew.
-const PLACES: [(&str, &str, &str); 3] = [
-    ("nowhere", "__blur();", "__blur();"),
-    (
-        "on the control",
-        "__tab('progress').focus();",
-        "__tab('map').focus();",
-    ),
-    ("on a row", "__focus('I-1');", "__rows()[0].focus();"),
-];
+/// Where the keyboard's focus can be in each view: nowhere (the reader
+/// clicked where nothing takes it), on the view's control in the bar,
+/// and on a row the view drew.
+const PLACES: [&str; 3] = ["nowhere", "on the control", "on a row"];
+
+/// Code that puts the keyboard's focus at `place` in the view `view`.
+fn focus_in(view: &str, place: &str) -> String {
+    match (place, view) {
+        ("nowhere", _) => "__blur();".to_owned(),
+        ("on the control", v) => format!("__tab('{v}').focus();"),
+        ("on a row", "progress") => "__focus('I-1');".to_owned(),
+        ("on a row", "map") => "__rows()[0].focus();".to_owned(),
+        ("on a row", "backlog") => "__backlogRow('I-6').focus();".to_owned(),
+        other => panic!("no such place: {other:?}"),
+    }
+}
 
 /// Which view is shown, which control has the focus, and the address.
 fn switched(page: &mut Page) -> (Value, Value, Value) {
@@ -461,21 +544,29 @@ fn switched(page: &mut Page) -> (Value, Value, Value) {
 #[test]
 fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     let mut page = open(&progress("show the work"), &first_map(), "");
-    // Either arrow moves to the other view and back, past the last being
-    // the first, wherever the focus is; the focus goes along to the
-    // control of the view shown.
-    let progress_shown = (json!("progress"), json!("progress"), json!(at("progress")));
-    let map_shown = (json!("map"), json!("map"), json!(at("map")));
-    for (place, in_progress, in_map) in PLACES {
-        for (there, back) in [("ArrowRight", "ArrowLeft"), ("ArrowLeft", "ArrowRight")] {
-            page.act(in_progress);
-            page.act(&format!("__key('{there}');"));
-            assert_eq!(switched(&mut page), map_shown, "{there}, focus {place}");
-            page.act(in_map);
-            page.act(&format!("__key('{back}');"));
-            assert_eq!(switched(&mut page), progress_shown, "{back}, focus {place}");
+    // Each arrow moves through the three views in order and round
+    // again, either way, wherever the focus is in the view it leaves;
+    // the focus goes along to the control of the view shown.
+    let shown = |v: &str| (json!(v), json!(v), json!(at(v)));
+    for place in PLACES {
+        for (key, order) in [
+            ("ArrowRight", ["map", "backlog", "progress"]),
+            ("ArrowLeft", ["backlog", "map", "progress"]),
+        ] {
+            let mut from = "progress";
+            for to in order {
+                page.act(&focus_in(from, place));
+                page.act(&format!("__key('{key}');"));
+                assert_eq!(
+                    switched(&mut page),
+                    shown(to),
+                    "{key} from {from}, focus {place}"
+                );
+                from = to;
+            }
         }
     }
+    let progress_shown = shown("progress");
 
     // Any other key, or an arrow with a modifier, moves nothing.
     page.act("__key('a'); __key('ArrowDown');");
@@ -494,9 +585,9 @@ fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     assert_eq!(w["address"], at("map"));
     // Only the view shown is reached by the Tab key.
     assert_eq!(
-        page.eval("[__tab('progress').tabIndex, __tab('map').tabIndex].join()")
+        page.eval("__VIEWS.map(function (v) { return __tab(v).tabIndex; }).join()")
             .unwrap(),
-        "-1,0"
+        "-1,0,-1"
     );
 }
 
@@ -749,4 +840,145 @@ fn with_no_phase_open_the_map_view_says_so_and_draws_the_next_phase_s_map() {
     let w = work(&mut page);
     assert_eq!(w["hidden"]["drawn"], true);
     assert_eq!(w["none"], "no phase is open, so there is no map to draw");
+}
+
+/// The page opened on its Backlog view, with `backlog` as its first
+/// document.
+fn on_backlog(backlog: &Value) -> Page {
+    open_all(
+        &progress("show the work"),
+        &first_map(),
+        backlog,
+        &at("backlog"),
+        View::Progress,
+    )
+}
+
+fn backlog_state(page: &mut Page) -> Value {
+    read(page, "__backlogState()")
+}
+
+/// The text of each line the view drew, trimmed at its end.
+fn texts(state: &Value) -> Vec<String> {
+    state["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["text"].as_str().unwrap().trim_end().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_backlog_view_draws_its_document() {
+    let mut page = on_backlog(&backlog("Later work."));
+    let s = backlog_state(&mut page);
+    assert_eq!(
+        s["line"],
+        "3 item(s) outside the open phase, P-2: 1 tagged for a phase not yet open, 2 in no phase"
+    );
+    // The phase's items first, under it, then those with none, each
+    // group as the summary's tree.
+    assert_eq!(s["groups"], json!(["tagged for P-3", "in no phase"]));
+    assert_eq!(
+        texts(&s),
+        [
+            "I-5  ready  Later work.",
+            "I-6  ready  First.",
+            "└── I-7  waiting on I-6  After I-6."
+        ]
+    );
+    assert_eq!(s["details"], json!([]));
+    assert_eq!(s["stale"], false);
+    assert_eq!(s["failed"], false);
+
+    // A document carrying the error of a failed look says so.
+    let mut failed = backlog("Later work.");
+    failed["look_error"] = json!("the store is busy");
+    hand(&mut page, "backlog", &failed);
+    let s = backlog_state(&mut page);
+    assert_eq!(s["failed"], true);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .contains("the latest look at the work failed: the store is busy"),
+        "{s}"
+    );
+}
+
+/// A row opens for its detail and closes again with a click, Enter or
+/// Space: its whole goal, what it depends on, and the command that
+/// brings it into the open phase, which the page names and never runs.
+#[test]
+fn a_backlog_row_opens_and_closes() {
+    let mut page = on_backlog(&backlog("Later work."));
+    page.act("__fire(__backlogRow('I-7'), 'click');");
+    let s = backlog_state(&mut page);
+    assert_eq!(s["rows"][2]["open"], true);
+    assert_eq!(
+        s["details"],
+        json!([[
+            "After I-6. And the rest of it.",
+            "depends on I-6",
+            "brought into P-2 by: ris item bring-in I-7"
+        ]])
+    );
+    // Enter closes it from the keyboard, and Space opens another; the
+    // focus stays on the row, and the view shown stays the backlog.
+    page.act("__backlogRow('I-7').focus(); __key('Enter');");
+    let s = backlog_state(&mut page);
+    assert_eq!(s["details"], json!([]));
+    assert_eq!(s["focused"], "I-7");
+    page.act("__backlogRow('I-5').focus(); __key(' ');");
+    let s = backlog_state(&mut page);
+    assert_eq!(s["details"][0][1], "depends on nothing");
+    assert_eq!(work(&mut page)["selected"], json!(["backlog"]));
+
+    // With no phase open there is none to bring an item into.
+    let mut closed = backlog("Later work.");
+    closed["open"] = Value::Null;
+    for item in closed["items"].as_array_mut().unwrap() {
+        item["bring_in"] = Value::Null;
+    }
+    hand(&mut page, "backlog", &closed);
+    assert_eq!(
+        backlog_state(&mut page)["details"][0][2],
+        "no phase is open to bring it into"
+    );
+}
+
+/// A later document is drawn in place of the first with the reader's
+/// place kept: the rows opened, the scroll position and the row with
+/// the keyboard's focus, where each is still there.
+#[test]
+fn a_later_backlog_is_drawn_with_the_reader_s_place_kept() {
+    let mut page = on_backlog(&backlog("Later work."));
+    page.act("__fire(__backlogRow('I-6'), 'click');");
+    page.act("__backlogList().scrollTop = 80; __backlogRow('I-7').focus();");
+
+    // I-5 is brought in and leaves; the rest stays.
+    let mut later = backlog("Later work.");
+    later["line"] = json!(
+        "2 item(s) outside the open phase, P-2: 0 tagged for a phase not yet open, 2 in no phase"
+    );
+    later["items"].as_array_mut().unwrap().remove(0);
+    later["groups"].as_array_mut().unwrap().remove(0);
+    hand(&mut page, "backlog", &later);
+    let s = backlog_state(&mut page);
+    assert_eq!(s["line"], later["line"]);
+    assert_eq!(s["groups"], json!(["in no phase"]));
+    assert_eq!(s["rows"][0]["open"], true, "{s}");
+    assert_eq!(s["details"][0][0], "First. And the rest of it.");
+    assert_eq!(s["scroll"], 80);
+    assert_eq!(s["focused"], "I-7");
+
+    // The opened item gone too: nothing is open, and the rest is kept.
+    let mut gone = later.clone();
+    gone["items"].as_array_mut().unwrap().remove(0);
+    gone["groups"][0]["lines"] = json!([{"id": "I-7", "branch": "", "above": false}]);
+    hand(&mut page, "backlog", &gone);
+    let s = backlog_state(&mut page);
+    assert_eq!(texts(&s), ["I-7  waiting on I-6  After I-6."]);
+    assert_eq!(s["details"], json!([]));
+    assert_eq!(s["focused"], "I-7");
 }

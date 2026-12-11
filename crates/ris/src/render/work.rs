@@ -1,16 +1,16 @@
-//! The page `ris ui` opens: the progress of the work and the map
-//! of the open phase as two views of one page, each drawn from its own
-//! document.
+//! The page `ris ui` opens: the progress of the work, the map of the
+//! open phase and the items outside it, as three views of one page,
+//! each drawn from its own document.
 //!
 //! The drawing is not written twice. The page is put together from the
-//! parts of the two pages that each draw one document (the progress
-//! page's and the map page's: style, markup and script) inside a shell
-//! that holds a bar to move between the views. So the view of the map
-//! here and the page `ris map` writes are drawn by the same script, and
-//! a change to one is a change to both.
+//! parts of the pages that each draw one document (the progress page's,
+//! the map page's and the backlog page's: style, markup and script)
+//! inside a shell that holds a bar to move between the views. So the
+//! view of the map here and the page `ris map` writes are drawn by the
+//! same script, and a change to one is a change to both.
 //!
 //! Each of those pages is written so its parts can stand beside the
-//! other's: its style names its own elements by id, and its script
+//! others': its style names its own elements by id, and its script
 //! reads its first document from an element that only its own page
 //! need hold.
 
@@ -73,39 +73,55 @@ fn fill(template: &str, places: &[(&str, &str)]) -> String {
     }
 }
 
-/// The page, self-contained, with `progress` and `map` as the first
-/// document of each view, opening on `view` where its address names
-/// none. In the window each view then asks for its own later documents
-/// (`crate::follow`), at `crate::progress::ASKS` and
-/// `crate::map_live::ASKS`.
-pub fn work_page(progress: &schema::Progress, map: &schema::MapLive, view: View) -> String {
+/// The backlog page's template, whose parts are the page's Backlog
+/// view.
+const BACKLOG_PAGE: &str = include_str!("../../assets/backlog.html");
+
+/// The page, self-contained, with `progress`, `map` and `backlog` as
+/// the first document of each view, opening on `view` where its address
+/// names none. In the window each view then asks for its own later
+/// documents (`crate::follow`), at `crate::progress::ASKS`,
+/// `crate::map_live::ASKS` and `crate::backlog::ASKS`.
+pub fn work_page(
+    progress: &schema::Progress,
+    map: &schema::MapLive,
+    backlog: &schema::Backlog,
+    view: View,
+) -> String {
     compose(
         &serde_json::to_value(progress).expect("the document serialises"),
         &serde_json::to_value(map).expect("the document serialises"),
+        &serde_json::to_value(backlog).expect("the document serialises"),
         view,
     )
 }
 
-/// The page with the two documents written in: each as JSON in a script
-/// element the page reads back, with `<` written as its escape so no
-/// text in a document can end the element.
-pub(super) fn compose(progress: &Value, map: &Value, view: View) -> String {
+/// The page with the three documents written in: each as JSON in a
+/// script element the page reads back, with `<` written as its escape
+/// so no text in a document can end the element.
+pub(super) fn compose(progress: &Value, map: &Value, backlog: &Value, view: View) -> String {
     let embedded = |doc: &Value| doc.to_string().replace('<', "\\u003c");
-    let (progress_page, map_page) = (parts(super::progress::PAGE), parts(crate::map::PAGE));
+    let progress_page = parts(super::progress::PAGE);
+    let map_page = parts(crate::map::PAGE);
+    let backlog_page = parts(BACKLOG_PAGE);
     fill(
         SHELL,
         &[
             ("/*PROGRESS_STYLE*/", progress_page.style),
             ("/*MAP_STYLE*/", map_page.style),
+            ("/*BACKLOG_STYLE*/", backlog_page.style),
             ("/*VIEW*/", view.as_str()),
             ("<!--PROGRESS_BODY-->", progress_page.body),
             ("<!--MAP_BODY-->", map_page.body),
+            ("<!--BACKLOG_BODY-->", backlog_page.body),
             ("/*PROGRESS_DATA*/", &embedded(progress)),
             ("/*MAP_DATA*/", &embedded(map)),
+            ("/*BACKLOG_DATA*/", &embedded(backlog)),
             ("/*D3*/", crate::map::D3),
             ("/*FOLLOW*/", crate::follow::SCRIPT),
             ("/*PROGRESS_SCRIPT*/", progress_page.script),
             ("/*MAP_SCRIPT*/", map_page.script),
+            ("/*BACKLOG_SCRIPT*/", backlog_page.script),
         ],
     )
 }
