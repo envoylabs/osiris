@@ -131,6 +131,60 @@ fn a_stream_reads_as_what_was_said_and_done() {
     assert_eq!(render_line("plain text").unwrap(), "plain text");
 }
 
+/// Rate-limit lines of the shape Claude Code prints, kept from runs:
+/// while the limit allows the run they are bookkeeping, so a seat's
+/// last activity is what it did before them.
+const RATE_LIMITS_ALLOWED: &str =
+    include_str!("../../../tests/fixtures/claude/rate_limits_allowed.jsonl");
+/// A warning that a limit is near, then the limit reached.
+const RATE_LIMITS_NEAR: &str =
+    include_str!("../../../tests/fixtures/claude/rate_limits_near.jsonl");
+
+#[test]
+fn a_rate_limit_that_allows_the_run_is_bookkeeping() {
+    let shown: Vec<String> = RATE_LIMITS_ALLOWED
+        .lines()
+        .filter_map(render_line)
+        .collect();
+    assert_eq!(shown, ["Running the checks.\n→ Bash cargo test"]);
+    assert_eq!(
+        crate::runner::last_activity(&Claude, RATE_LIMITS_ALLOWED, 60).as_deref(),
+        Some("→ Bash cargo test")
+    );
+    assert_eq!(run_end(RATE_LIMITS_ALLOWED), RunEnd::NoResult);
+}
+
+#[test]
+fn a_rate_limit_near_or_reached_is_said_in_words() {
+    let shown: Vec<String> = RATE_LIMITS_NEAR.lines().filter_map(render_line).collect();
+    assert_eq!(
+        shown,
+        [
+            "→ Bash ris done I-3",
+            "! near the usage limit: 91% of the five-hour limit used",
+            "! usage limit reached: the five-hour limit",
+        ]
+    );
+    // A status not seen yet is shown by its own name, not hidden.
+    let other = |info: &str| {
+        render_line(&format!(
+            r#"{{"type":"rate_limit_event","rate_limit_info":{info}}}"#
+        ))
+    };
+    assert_eq!(
+        other(r#"{"status":"something_new","rateLimitType":"seven_day"}"#).as_deref(),
+        Some("! rate limit something_new: the seven-day limit")
+    );
+    assert_eq!(
+        other(r#"{"status":"allowed_warning"}"#).as_deref(),
+        Some("! near the usage limit: the usage limit")
+    );
+    assert_eq!(
+        other("{}").as_deref(),
+        Some("! rate limit with no status: the usage limit")
+    );
+}
+
 /// The adapter's command line is its parts put together from the
 /// inputs every tool is given: nothing is allowed, denied or made
 /// writable that the inputs do not say.

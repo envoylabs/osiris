@@ -200,7 +200,36 @@ pub fn render_line(line: &str) -> Option<String> {
             v["subtype"].as_str().unwrap_or("result")
         )),
         Some("user" | "system") => None,
+        Some("rate_limit_event") => rate_limit(&v["rate_limit_info"]),
         _ => Some(line.to_owned()),
+    }
+}
+
+/// A rate-limit line in a few words, `None` while the limit allows the
+/// run with nothing to say. Claude Code prints one several times in a
+/// run, of type `rate_limit_event`, its `rate_limit_info` holding a
+/// `status` (seen in runs: `allowed`, `allowed_warning` and `rejected`),
+/// the `rateLimitType` it concerns (seen: `five_hour`) and, with a
+/// warning, the `utilization` of that limit as a fraction. Any status
+/// but `allowed` is shown, one not seen yet by its own name.
+fn rate_limit(info: &Value) -> Option<String> {
+    let limit = info["rateLimitType"]
+        .as_str()
+        .map_or_else(|| "usage".to_owned(), |t| t.replace('_', "-"));
+    match info["status"].as_str() {
+        Some("allowed") => None,
+        Some("allowed_warning") => Some(match info["utilization"].as_f64() {
+            Some(used) => format!(
+                "! near the usage limit: {:.0}% of the {limit} limit used",
+                used * 100.0
+            ),
+            None => format!("! near the usage limit: the {limit} limit"),
+        }),
+        Some("rejected") => Some(format!("! usage limit reached: the {limit} limit")),
+        status => Some(format!(
+            "! rate limit {}: the {limit} limit",
+            status.unwrap_or("with no status")
+        )),
     }
 }
 
