@@ -345,7 +345,19 @@ the checks and the rules. Each run's output is kept under
 
 A seat on the OpenAI agent CLI is held differently, because that tool
 has no list of allowed commands: a command inside its sandbox runs
-unasked. Such a seat is held by the sandbox and the rules alone. It
+unasked. Such a seat is held by the sandbox, and on top of it by a
+hook osiris gives the tool: before each tool call the tool runs
+`ris seat hook`, which refuses a command outside the role's list, a
+command that is more than one plain command (a pipe, a redirection, a
+substitution, a variable set in front, such as `RIS_AGENT`), and an
+edit to a file that sets a seat's limits. The list is the one a seat
+on Claude Code is held to. Of `[runner.allow]`, which is written in
+Claude Code's syntax, the hook reads `Bash(command)`,
+`Bash(command *)` and a tool's name alone; an entry of any other form
+allows nothing for such a seat, and a refusal names it. The hook is a
+guardrail and not the boundary: by the tool's documentation a hook
+that fails is reported and the tool call goes on, and some tool paths
+skip hooks. The sandbox is the boundary. The seat
 writes its own directory, the store and what git needs to commit; the
 files that set its limits are read-only; and it reaches no host beyond
 `[runner] network`. The read-only files rest on a feature that tool

@@ -4148,6 +4148,26 @@
       ],
       "type": "object"
     },
+    "SeatHook": {
+      "description": "`ris seat hook`: the verdict on one tool call. An agent tool runs\nthe command without `--json` and reads the answer in its own shape.",
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Why the call is refused; null when it is allowed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "allowed",
+        "reason"
+      ],
+      "type": "object"
+    },
     "SeatLine": {
       "properties": {
         "line": {
@@ -5612,6 +5632,9 @@
     "data.seat_fault": {
       "$ref": "#/$defs/SeatRef"
     },
+    "data.seat_hook": {
+      "$ref": "#/$defs/SeatHook"
+    },
     "data.seat_pause": {
       "$ref": "#/$defs/SeatsSet"
     },
@@ -5708,6 +5731,9 @@
             },
             {
               "$ref": "#/$defs/data.seat_fault"
+            },
+            {
+              "$ref": "#/$defs/data.seat_hook"
             },
             {
               "$ref": "#/$defs/data.phase_open"

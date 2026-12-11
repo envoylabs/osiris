@@ -6,17 +6,32 @@
 //!
 //! The tool has no list of allowed commands: its rules govern only a
 //! command that leaves its sandbox, and a command inside the sandbox
-//! runs unasked. So a seat here is held by the sandbox and the rules
-//! file, and not to the per-role command list of D-32: `[runner.allow]`
-//! is in Claude Code's syntax and does not apply. `HELD_BY` says so
+//! runs unasked. So a seat here is held by the sandbox, which is the
+//! boundary, and on top of it by a hook osiris supplies
+//! (`crate::hook`): the tool calls `ris seat hook` before each tool
+//! call, and the hook refuses a command outside the per-role list of
+//! D-32, the same list the first adapter renders, with the project's
+//! `[runner.allow]` as far as the hook reads Claude Code's syntax. The
+//! hook is a guardrail and fails open: the tool's documentation says a
+//! hook run that fails is reported and the tool call continues, and
+//! that some tool paths can opt out of the hook path. `HELD_BY` says so
 //! wherever `ris up` and `ris status` name such a seat.
+//!
+//! The hook is defined on the command line, as the profile is: a seat
+//! cannot write it there, and the person's own configuration for the
+//! tool is left unwritten. The tool skips a hook nobody has reviewed,
+//! unless the run has `--dangerously-bypass-hook-trust`, the flag its
+//! documentation gives for automation that vets its hooks itself; the
+//! run has it. The flag trusts every hook the run loads, so the
+//! directory a project's hooks would be read from (`.codex`) is
+//! read-only to the seat in the profile.
 //!
 //! # What this is built to
 //!
 //! The tool's own help (codex-cli 0.175.0), its settings schema for that
 //! version and its documentation (the pages Non-interactive mode, Config
 //! basics, Advanced config, Agent approvals and security, Permissions,
-//! and Custom instructions with AGENTS.md), read on 2026-12-09. Nothing
+//! Hooks, and Custom instructions with AGENTS.md), read on 2026-12-09. Nothing
 //! here was run against the tool: every test uses a stand-in program.
 //!
 //! - An unattended run is `codex exec [OPTIONS] [PROMPT]`. `--json`
@@ -64,13 +79,25 @@
 //!   `AGENTS.md`, else the names in `project_doc_fallback_filenames`;
 //!   "Codex includes at most one file per directory", joined up to
 //!   `project_doc_max_bytes` (32768 by default).
+//! - Hooks are a `hooks.json` file in `CODEX_HOME`, in a trusted
+//!   project's `.codex` directory or in the system location, or inline
+//!   under `[hooks]` in `config.toml`. Under an event's name
+//!   (`PreToolUse`, before a tool call) is a list of groups, each a
+//!   `matcher`, a regular expression on the tool's name, and its
+//!   `hooks`, each `{ type = "command", command = "...", timeout = N }`
+//!   with the timeout in seconds (600 by default). The feature is listed
+//!   stable and on, and `--dangerously-bypass-hook-trust` is a flag of
+//!   `codex exec`. What a hook is given and answers is in `crate::hook`.
 //!
 //! # What is not established
 //!
 //! Each needs a run of the tool, and each is marked `Unknown:` where it
 //! is handled:
 //!
-//! - whether `-c` can carry a whole `[permissions]` table;
+//! - whether `-c` can carry a whole `[permissions]` table, or a hook;
+//! - whether a hook's command is given to a shell, whether it runs
+//!   inside the sandbox and with the run's environment, and what an
+//!   exit code other than 0 or 2 does;
 //! - whether a single file, or a path that does not exist yet, may be an
 //!   entry of the `filesystem` table;
 //! - whether a seat can commit from a linked worktree under a profile;
@@ -87,6 +114,7 @@ use toml::{Table, Value};
 use super::{Adapter, Inputs};
 use crate::config::RunnerConfig;
 use crate::drill::ToolUse;
+use crate::hook::Limits;
 use crate::runner::RunEnd;
 
 pub mod events;
@@ -122,9 +150,16 @@ impl Adapter for Codex {
             inputs.network,
             home.as_deref(),
         );
+        let held = Limits {
+            role: inputs.role,
+            allow: super::claude::allowlist(inputs.role, inputs.checks, inputs.allow),
+            protected: inputs.protected.to_vec(),
+            closed: TOOL_DIRS.iter().map(|d| (*d).to_owned()).collect(),
+        };
         codex_args(
             &with_rules(inputs.prompt),
             &limits,
+            &hook_command(&held),
             !inputs.network.is_empty(),
             inputs.model,
         )
@@ -157,8 +192,9 @@ impl Adapter for Codex {
 
 /// What holds a seat on this tool, as `ris up` and `ris status` say it.
 const HELD_BY: &[&str] = &[
-    "held by the tool's sandbox and the rules file, with no list of allowed commands: \
-     a command inside the sandbox runs unasked, and [runner.allow] does not apply",
+    "held by the tool's sandbox, and by a hook that refuses a command outside its role's list \
+     and fails open: where the hook fails or the tool does not call it, \
+     a command inside the sandbox runs unasked",
     "the files that set its limits are read-only by a permissions profile, \
      which the tool marks beta",
     "[runner] network limits the commands it runs through the tool's network proxy, \
@@ -265,9 +301,50 @@ pub fn profile(
     out
 }
 
+/// How long the tool waits for the hook, in seconds, in place of its
+/// default of 600: the hook reads its input, decides and answers,
+/// reading no file.
+const HOOK_TIMEOUT_SECONDS: i64 = 30;
+
+/// The command the tool runs before each tool call: `ris` itself, as a
+/// seat runs it, with the seat's limits as one word (`crate::hook`).
+///
+/// Unknown: whether the command is given to a shell, whether it runs
+/// inside the sandbox, and whether it has the run's environment. The
+/// command is three plain words, needs no file and reads nothing from
+/// its environment but the PATH `ris` is found on, which the runner sets
+/// for the run.
+pub fn hook_command(held: &Limits) -> String {
+    format!("ris seat hook {}", held.encoded())
+}
+
+/// The tool's hooks setting: `command` run before every tool call.
+///
+/// The matcher is a regular expression on the tool's name and takes
+/// every name. The documentation names three kinds of call a hook is
+/// run for (a shell command, a file edit, an MCP tool); the hook refuses
+/// a tool of any other name, so one the tool adds is refused until the
+/// hook is taught it.
+///
+/// Unknown: what an exit code other than 0 or 2 does. The hook exits 0
+/// with its answer on standard output whenever it runs to an answer.
+pub fn hooks(command: &str) -> Table {
+    let mut hook = Table::new();
+    hook.insert("type".into(), Value::String("command".into()));
+    hook.insert("command".into(), Value::String(command.to_owned()));
+    hook.insert("timeout".into(), Value::Integer(HOOK_TIMEOUT_SECONDS));
+    let mut group = Table::new();
+    group.insert("matcher".into(), Value::String(".*".into()));
+    group.insert("hooks".into(), Value::Array(vec![Value::Table(hook)]));
+    let mut out = Table::new();
+    out.insert("PreToolUse".into(), Value::Array(vec![Value::Table(group)]));
+    out
+}
+
 /// The tool's command line for an unattended run under `limits`: JSON
 /// events, the person's own settings not loaded, no session files, never
-/// asking for approval, and `proxy` turning on the network proxy that
+/// asking for approval, `hook` run before each tool call without a
+/// review by hand, and `proxy` turning on the network proxy that
 /// enforces the profile's list of hosts.
 ///
 /// The program runs in the seat's directory, which is then its
@@ -275,15 +352,28 @@ pub fn profile(
 /// pointer file counts as a repository; `--skip-git-repo-check` starts
 /// the run either way, and in a project with no git at all.
 ///
-/// Unknown: whether `-c` can carry a whole table. The profile goes as
-/// one inline TOML table, since the value of `-c` is parsed as TOML.
-pub fn codex_args(prompt: &str, limits: &Table, proxy: bool, model: Option<&str>) -> Vec<String> {
+/// Unknown: whether `-c` can carry a whole table. The profile and the
+/// hooks each go as one inline TOML table, since the value of `-c` is
+/// parsed as TOML.
+///
+/// Unknown: whether hooks run in an unattended run. The feature is
+/// listed stable and on, and the flag that loads a hook nobody has
+/// reviewed is a flag of `codex exec`, which is why it is taken that
+/// they do. Were they not to, the seat is held by the sandbox alone.
+pub fn codex_args(
+    prompt: &str,
+    limits: &Table,
+    hook: &str,
+    proxy: bool,
+    model: Option<&str>,
+) -> Vec<String> {
     let mut args: Vec<String> = [
         "exec",
         "--json",
         "--ignore-user-config",
         "--ephemeral",
         "--skip-git-repo-check",
+        "--dangerously-bypass-hook-trust",
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -301,6 +391,7 @@ pub fn codex_args(prompt: &str, limits: &Table, proxy: bool, model: Option<&str>
         format!("approval_policy={}", Value::String("never".into())),
         format!("default_permissions={}", Value::String(PROFILE.into())),
         format!("permissions.{PROFILE}={}", Value::Table(limits.clone())),
+        format!("hooks={}", Value::Table(hooks(hook))),
         format!("project_doc_fallback_filenames={fallback}"),
     ] {
         args.push("-c".into());

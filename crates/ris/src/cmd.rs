@@ -7,6 +7,7 @@ pub(crate) mod audit;
 pub(crate) mod check;
 pub(crate) mod decision;
 pub(crate) mod git;
+pub(crate) mod hook;
 pub(crate) mod install;
 pub(crate) mod item;
 pub(crate) mod log;

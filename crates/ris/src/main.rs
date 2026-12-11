@@ -512,6 +512,14 @@ enum SeatCmd {
         /// What is missing, and the command or path that needed it.
         what: String,
     },
+    /// Answer an agent tool's hook: read one tool call as JSON from
+    /// standard input and refuse it when it is outside the limits. Run
+    /// by the agent tool of a seat it has no list of allowed commands
+    /// for, never by hand.
+    Hook {
+        /// The seat's limits, as `ris seat start` wrote them.
+        limits: String,
+    },
 }
 
 #[derive(Args)]
@@ -904,8 +912,9 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
 }
 
 /// The commands that need no project, each run where it is asked for:
-/// `ris init`, the rules printed, the schema, and the map of a git
-/// range in a directory that is not a project. `None` for every other.
+/// `ris init`, the rules printed, the schema, an agent tool's hook
+/// answered, and the map of a git range in a directory that is not a
+/// project. `None` for every other.
 fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
     match command {
         Cmd::Init { local } => Some(cmd::setup::init(cwd, *local)),
@@ -919,6 +928,9 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
             cmd::map::range_anywhere(cwd, spec, html.as_deref(), *list, *steps),
         ),
         Cmd::Schema => Some(Ok(cmd::setup::schema())),
+        Cmd::Seat {
+            action: SeatCmd::Hook { limits },
+        } => Some(Ok(cmd::hook::hook(limits))),
         _ => None,
     }
 }
@@ -932,6 +944,7 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),
         SeatCmd::Fault { what } => cmd::seat::fault(p, actor, what),
+        SeatCmd::Hook { .. } => unreachable!("the hook is answered above, with no project"),
     }
 }
 

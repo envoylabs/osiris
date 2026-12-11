@@ -688,6 +688,15 @@ pub struct SeatStopped {
     pub log: String,
 }
 
+/// `ris seat hook`: the verdict on one tool call. An agent tool runs
+/// the command without `--json` and reads the answer in its own shape.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatHook {
+    pub allowed: bool,
+    /// Why the call is refused; null when it is allowed.
+    pub reason: Option<String>,
+}
+
 /// `ris seat pause` and `ris seat resume`: one of `paused` and
 /// `resumed`, the seats named.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1098,6 +1107,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("seat pause", g.subschema_for::<SeatsSet>()),
         ("seat resume", g.subschema_for::<SeatsSet>()),
         ("seat fault", g.subschema_for::<SeatRef>()),
+        ("seat hook", g.subschema_for::<SeatHook>()),
         ("phase open", g.subschema_for::<PhaseOpened>()),
         ("phase review", g.subschema_for::<PhaseReviewed>()),
         ("phase close", g.subschema_for::<PhaseClosed>()),

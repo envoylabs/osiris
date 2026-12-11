@@ -152,13 +152,21 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
         &strings(&["index.crates.io"]),
         None,
     );
-    let args = codex_args("do the work", &limits, true, Some("some-model"));
+    let args = codex_args(
+        "do the work",
+        &limits,
+        "ris seat hook 7b7d",
+        true,
+        Some("some-model"),
+    );
     assert_eq!(args[0], "exec");
     for flag in [
         "--json",
         "--ignore-user-config",
         "--ephemeral",
         "--skip-git-repo-check",
+        // The hook is loaded with no review by hand.
+        "--dangerously-bypass-hook-trust",
     ] {
         assert!(args.iter().any(|a| a == flag), "{flag} in {args:?}");
     }
@@ -185,6 +193,14 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
         settings(&args).iter().all(|s| !s.contains('\n')),
         "{args:?}"
     );
+    // The hook is run before every tool call, whatever the tool's name.
+    let before = &setting(&args, "hooks")["PreToolUse"];
+    assert_eq!(before.as_array().unwrap().len(), 1);
+    assert_eq!(before[0]["matcher"].as_str(), Some(".*"));
+    let hook = &before[0]["hooks"][0];
+    assert_eq!(hook["type"].as_str(), Some("command"));
+    assert_eq!(hook["command"].as_str(), Some("ris seat hook 7b7d"));
+    assert!(hook["timeout"].as_integer().unwrap() < 600);
 
     // The older sandbox settings turn profiles off, so none is passed.
     for flag in ["--sandbox", "-s", "--add-dir", "--full-auto"] {
@@ -196,8 +212,42 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
     );
 
     // With no model named, none is asked for.
-    let args = codex_args("do the work", &limits, false, None);
+    let args = codex_args("do the work", &limits, "ris seat hook 7b7d", false, None);
     assert!(!args.iter().any(|a| a == "-m"), "{args:?}");
+}
+
+/// The hook's command is `ris` as a seat runs it, with the seat's
+/// limits as one word that needs no quoting, and the limits are the
+/// role's list as the first adapter renders it.
+#[test]
+fn the_hook_s_command_carries_the_role_s_list() {
+    let checks = ChecksConfig::parse("[checks.test]\ncommand = \"cargo test\"\n").unwrap();
+    let protected = paths(&["/repo/.osiris/config.toml"]);
+    let args = Codex.args(&Inputs {
+        prompt: "do the work",
+        role: Role::Builder,
+        checks: &checks,
+        allow: &strings(&["Bash(make *)"]),
+        write: &[],
+        protected: &protected,
+        network: &[],
+        model: None,
+    });
+    let command = setting(&args, "hooks")["PreToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let words: Vec<&str> = command.split(' ').collect();
+    assert_eq!(words[..3], ["ris", "seat", "hook"]);
+    assert_eq!(words.len(), 4, "{command}");
+    let held = Limits::decoded(words[3]).expect("the limits are read back");
+    assert_eq!(held.role, Role::Builder);
+    assert_eq!(
+        held.allow,
+        super::super::claude::allowlist(Role::Builder, &checks, &strings(&["Bash(make *)"]))
+    );
+    assert_eq!(held.protected, protected);
+    assert_eq!(held.closed, [".codex", ".agents"]);
 }
 
 /// A path with a quote or a backslash in it is still one TOML key, read
@@ -206,7 +256,7 @@ fn the_command_line_is_an_unattended_run_under_the_profile() {
 fn a_path_with_a_quote_in_it_survives_the_command_line() {
     let odd = "/repo/it's a \"dir\"\\x";
     let limits = profile(true, &strings(&[odd]), &[], &[], None);
-    let args = codex_args("p", &limits, false, None);
+    let args = codex_args("p", &limits, "ris seat hook 7b7d", false, None);
     assert_eq!(
         setting(&args, "permissions.osiris")["filesystem"][odd].as_str(),
         Some("write")
@@ -234,14 +284,15 @@ fn the_program_is_the_tool_s_own() {
     assert!(Codex.found_before_start());
 }
 
-/// What holds such a seat is said: the sandbox with no command list,
+/// What holds such a seat is said: the sandbox, a hook that fails open,
 /// the beta feature the read-only paths rest on and the experimental
 /// one the list of hosts rests on.
 #[test]
 fn what_holds_a_seat_is_said() {
     let held = Codex.held_by().join("\n");
-    assert!(held.contains("no list of allowed commands"), "{held}");
-    assert!(held.contains("[runner.allow] does not apply"), "{held}");
+    assert!(held.contains("held by the tool's sandbox"), "{held}");
+    assert!(held.contains("a hook that refuses a command outside its role's list"));
+    assert!(held.contains("fails open"), "{held}");
     assert!(held.contains("beta"), "{held}");
     assert!(held.contains("experimental"), "{held}");
 }

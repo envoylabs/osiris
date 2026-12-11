@@ -451,6 +451,10 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     // stop recorded by hand, pauses and resumes, the logs.
     r.ok(None, &["worktree", "rook"]);
     r.ok(heron, &["seat", "fault", "cannot reach the registry"]);
+    // An agent tool's hook, asked with limits it cannot read: a refusal
+    // is its answer, and a successful run.
+    let refused = r.ok(None, &["seat", "hook", "not-the-limits"]);
+    assert_eq!(refused["allowed"], false, "{refused}");
     let stop = |seat: &str| fs::write(r.repo.join(format!(".osiris/stop-{seat}")), "").unwrap();
     stop("rook");
     let stopped = r.ok(None, &["seat", "start", "rook", "--quiet"]);

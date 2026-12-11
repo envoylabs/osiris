@@ -9,9 +9,10 @@
 //! machine has installed.
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
@@ -62,6 +63,38 @@ impl World {
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// What the hook's `command` prints when the tool asks it about the
+    /// shell command `asked`, in the documented shape. The hook runs as
+    /// the tool would run it: outside any project, with no seat named,
+    /// given the call on standard input. It succeeds whatever it says.
+    fn hook_answer(&self, command: &str, asked: &str) -> String {
+        let words: Vec<&str> = command.split(' ').collect();
+        assert_eq!(words[0], "ris", "{command}");
+        let mut hook = Command::new(env!("CARGO_BIN_EXE_ris"))
+            .args(&words[1..])
+            .current_dir(&self.home)
+            .env_remove("RIS_AGENT")
+            .env_remove("RIS_ROOT")
+            .env("PATH", &self.bin)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let call = serde_json::json!({
+            "session_id": "s", "cwd": self.repo, "hook_event_name": "PreToolUse",
+            "tool_name": "Bash", "tool_use_id": "t",
+            "tool_input": { "command": asked },
+        });
+        hook.stdin
+            .take()
+            .unwrap()
+            .write_all(call.to_string().as_bytes())
+            .unwrap();
+        let out = hook.wait_with_output().unwrap();
+        assert!(out.status.success(), "the hook answers: {asked}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 }
 
@@ -134,6 +167,20 @@ fn profile_in(args: &[&str]) -> toml::Table {
         .clone()
 }
 
+/// The command of the hook the stand-in was given, from the hooks
+/// setting parsed as the tool parses the value of `-c`: as TOML.
+fn hook_in(args: &[&str]) -> String {
+    let value = args
+        .iter()
+        .find_map(|a| a.strip_prefix("hooks="))
+        .unwrap_or_else(|| panic!("a hook is given: {args:?}"));
+    format!("v = {value}").parse::<toml::Table>().unwrap()["v"]["PreToolUse"][0]["hooks"][0]
+        ["command"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 /// The paths of a profile's filesystem table that are given as `how`.
 fn given(profile: &toml::Table, how: &str) -> Vec<String> {
     profile["filesystem"]
@@ -189,8 +236,33 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     for theirs in ["--allowedTools", "--settings", "--permission-mode"] {
         assert!(!args.contains(&theirs), "{theirs} in {args:?}");
     }
-    // `[runner.allow]` is in the first tool's syntax and reaches nothing.
-    assert!(!text.contains("Bash(cargo *)"), "{text}");
+    // The hook is loaded with no review by hand, and holds the seat to
+    // its role's list with the project's `[runner.allow]`.
+    assert!(
+        args.contains(&"--dangerously-bypass-hook-trust"),
+        "{args:?}"
+    );
+    let hook = hook_in(&args);
+    assert_eq!(w.hook_answer(&hook, "ris claim I-1"), "");
+    assert_eq!(w.hook_answer(&hook, "cargo build -p ris"), "");
+    let refused: Value =
+        serde_json::from_str(&w.hook_answer(&hook, "RIS_AGENT=person ris decide D-1 0")).unwrap();
+    assert_eq!(
+        refused["hookSpecificOutput"]["permissionDecision"], "deny",
+        "{refused}"
+    );
+    let refused: Value = serde_json::from_str(&w.hook_answer(&hook, "curl example.org")).unwrap();
+    assert_eq!(
+        refused["hookSpecificOutput"]["hookEventName"], "PreToolUse",
+        "{refused}"
+    );
+    assert!(
+        refused["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .contains("not a command a builder seat may run"),
+        "{refused}"
+    );
     let prompt = args.last().unwrap();
     assert!(prompt.contains("RIS_AGENT is set to rook"), "{prompt}");
     assert!(prompt.contains("`ris rules`"), "{prompt}");
@@ -256,7 +328,7 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     // `ris status` says what holds each seat on the tool.
     let status = w.ok(&["status"]);
     assert!(
-        status.contains("on codex: held by the tool's sandbox and the rules file"),
+        status.contains("on codex: held by the tool's sandbox, and by a hook that refuses"),
         "{status}"
     );
     let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
@@ -392,7 +464,7 @@ fn up_says_what_holds_a_seat_it_starts_on_the_second_tool() {
         .unwrap_or_else(|| panic!("rook started: {said}"));
     assert!(
         lines[started + 1]
-            .starts_with("rook: on codex: held by the tool's sandbox and the rules file"),
+            .starts_with("rook: on codex: held by the tool's sandbox, and by a hook that refuses"),
         "{said}"
     );
     assert!(

@@ -223,9 +223,13 @@ line of output per envelope, and ends once no seat is running; without
   the tool's own words, or null; `runner`, the name of the runner
   adapter the seat's next run uses (`claude` or `codex`); and
   `held_by`, what holds the seat on that agent tool, a line each, where
-  that is not the per-role list of commands: empty for `claude`, and
-  for `codex` the sandbox with no list of commands and the two features
-  of that tool its limits rest on.
+  that is not the per-role list of commands alone: empty for `claude`,
+  and for `codex` the sandbox with a hook that refuses a command
+  outside the list and fails open, and the two features of that tool
+  its limits rest on.
+- `ris seat hook`: `allowed`, and `reason`, why the tool call is
+  refused, or null. An agent tool runs it without `--json` and reads
+  the answer in the tool's own shape, which this is not.
 - `ris phase open`: `brought_in`, the items that were tagged for the
   phase and are in it, or `moved_on`, the same items when `--move-on`
   moved their tags to the phase after (the other is empty); and
