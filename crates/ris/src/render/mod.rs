@@ -24,7 +24,7 @@ pub use report::{Tally, report, report_data, tally};
 pub use show::show;
 pub use summary::{phase_state, summary};
 
-use ris_core::ids::{Actor, AgentName, PhaseId};
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{
     Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, Item, ItemState, Message,
     PhaseState,
@@ -165,6 +165,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         waiting_on: None,
         decisions: None,
         check_runs: None,
+        messages: None,
     };
     match &i.state {
         ItemState::Claimed { agent } => v.agent = Some(agent.clone()),
@@ -596,6 +597,54 @@ fn message_json(l: &Loaded, m: &Message) -> schema::Message {
     }
 }
 
+/// How much of a message's text a list of messages shows, in
+/// characters; `ris show M-n` gives the whole.
+pub const MESSAGE_START: usize = 100;
+
+/// One message as a line of a list: its id, kind, sender and the start
+/// of its text, its line breaks read as spaces so it stays one line.
+fn message_line(l: &Loaded, m: &Message) -> String {
+    let text = l.text(m.at, "body").split_whitespace().collect::<Vec<_>>();
+    format!(
+        "{} {:?} from {}: {}",
+        m.id,
+        m.kind,
+        m.from,
+        crate::graph::cut(&text.join(" "), MESSAGE_START)
+    )
+}
+
+/// The messages about `item` that `reader` did not send, newest first.
+/// An item stands for every item it replaced, so a message about one
+/// of those is about it too.
+fn messages_about<'a>(l: &'a Loaded, item: ItemId, reader: &Actor) -> Vec<&'a Message> {
+    let lineage = l.state.lineage(item);
+    l.state
+        .messages
+        .iter()
+        .rev()
+        .filter(|m| m.about.is_some_and(|i| lineage.contains(&i)) && &m.from != reader)
+        .collect()
+}
+
+/// Whether a message is current for the seat it was sent to: it is
+/// about an item that is not merged, retired or superseded, or it was
+/// sent since the open phase opened. The rest were answered by the
+/// work, or belong to a phase that has closed.
+fn is_current(l: &Loaded, m: &Message) -> bool {
+    let since_open = l.state.open_phase().is_some_and(|p| m.at > p.at);
+    let about_open_work = m
+        .about
+        .and_then(|i| l.state.items.get(&i))
+        .is_some_and(|i| {
+            !matches!(
+                i.state,
+                ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
+            )
+        });
+    since_open || about_open_work
+}
+
 /// `ris ready`: what may be claimed now, in id order. A seat sees only
 /// the open phase's items, since it may claim no other. The person sees
 /// those first and then the backlog, the items carried over from
@@ -641,13 +690,14 @@ look:    ris eli5 D-n (a decision's full case)    ris show <id>    ris ready    
 ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<hash> evidence
 ";
 
-/// `ris inbox`: for the person, the decision queue; for an agent, its
-/// messages and the items it holds.
+/// `ris inbox`: for the person, the decision queue; for an agent, the
+/// items it holds and its current messages, with the rest counted, or
+/// with `every` all of them.
 ///
 /// `checks` is what running the person's action checks did before
 /// this, which goes ahead of the text and into the data.
-pub fn inbox(l: &Loaded, actor: &Actor, checks: Vec<String>) -> Output {
-    let (text, mut data) = inbox_in(l, actor, Scope::All);
+pub fn inbox(l: &Loaded, actor: &Actor, every: bool, checks: Vec<String>) -> Output {
+    let (text, mut data) = inbox_in(l, actor, Scope::All, every);
     let text = with_checks(text, &checks);
     match &mut data {
         schema::Inbox::Person { checks: c, .. } | schema::Inbox::Seat { checks: c, .. } => {
@@ -666,9 +716,10 @@ fn with_checks(text: String, checks: &[String]) -> String {
     }
 }
 
-/// The inbox with the person's decisions limited to `scope`. Messages,
-/// held items and person actions are not phase work and always show.
-fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope) -> (String, schema::Inbox) {
+/// The inbox with the person's decisions limited to `scope`. Held items
+/// and person actions are not phase work and always show; a seat's
+/// messages are its current ones, or with `every` all of them.
+fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope, every: bool) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
             let open: Vec<&Decision> = l
@@ -711,11 +762,15 @@ fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope) -> (String, schema::Inbox) 
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name),
+        Actor::Agent(name) => agent_inbox(l, name, every),
     }
 }
 
-fn agent_inbox(l: &Loaded, name: &AgentName) -> (String, schema::Inbox) {
+/// A seat's inbox: the items it holds, then its current messages,
+/// newest first, then one line counting the earlier ones and naming
+/// the flag that shows them; with `every`, the earlier ones follow,
+/// newest first, in place of the count.
+fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::Inbox) {
     let held: Vec<&Item> = l
         .state
         .items
@@ -723,6 +778,11 @@ fn agent_inbox(l: &Loaded, name: &AgentName) -> (String, schema::Inbox) {
         .filter(|i| matches!(&i.state, ItemState::Claimed { agent } if agent == name))
         .collect();
     let messages: Vec<&Message> = l.state.messages.iter().filter(|m| &m.to == name).collect();
+    let (current, earlier): (Vec<&Message>, Vec<&Message>) = messages
+        .iter()
+        .rev()
+        .copied()
+        .partition(|m| is_current(l, m));
     let mut s = String::new();
     if held.is_empty() {
         s.push_str("holding nothing; see `ris ready`\n");
@@ -731,25 +791,46 @@ fn agent_inbox(l: &Loaded, name: &AgentName) -> (String, schema::Inbox) {
             s.push_str(&format!("holding {}\n", item_line(l, i)));
         }
     }
+    let line = |m: &Message| {
+        format!(
+            "{} {:?} from {}{}: {}\n",
+            m.id,
+            m.kind,
+            m.from,
+            m.about.map(|i| format!(" about {i}")).unwrap_or_default(),
+            l.text(m.at, "body")
+        )
+    };
+    let which = match l.state.open_phase() {
+        Some(p) => format!("about no open item and sent before {} opened", p.id),
+        None => "about no open item".to_owned(),
+    };
     if messages.is_empty() {
         s.push_str("no messages");
-    } else {
-        for m in &messages {
-            s.push_str(&format!(
-                "{} {:?} from {}{}: {}\n",
-                m.id,
-                m.kind,
-                m.from,
-                m.about.map(|i| format!(" about {i}")).unwrap_or_default(),
-                l.text(m.at, "body")
-            ));
+    } else if current.is_empty() {
+        s.push_str("no current messages\n");
+    }
+    for m in &current {
+        s.push_str(&line(m));
+    }
+    if !earlier.is_empty() && every {
+        s.push_str(&format!("earlier, {which}:\n"));
+        for m in &earlier {
+            s.push_str(&line(m));
         }
+    } else if !earlier.is_empty() {
+        s.push_str(&format!(
+            "{} earlier message(s), {which}: `ris inbox --all` shows them",
+            earlier.len()
+        ));
     }
     (
         s.trim_end().to_owned(),
         schema::Inbox::Seat {
             holding: held.iter().map(|i| item_json(l, i)).collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
+            current: current.iter().map(|m| m.id).collect(),
+            earlier: earlier.len(),
             checks: None,
         },
     )

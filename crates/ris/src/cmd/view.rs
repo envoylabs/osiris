@@ -7,8 +7,9 @@ use ris_core::ids::Actor;
 
 use super::action::close_checked;
 
-/// `ris show <id>`: one record in full, or one piece of evidence.
-pub(crate) fn show(p: &Project, id: &str) -> Result<Output, CliError> {
+/// `ris show <id>`: one record in full, as `actor` reads it, or one
+/// piece of evidence.
+pub(crate) fn show(p: &Project, actor: &Actor, id: &str) -> Result<Output, CliError> {
     // Evidence: E-<hex> or E<hex>, the full hash or a unique
     // prefix of at least 8 characters. The stored output is
     // printed as it is.
@@ -18,7 +19,7 @@ pub(crate) fn show(p: &Project, id: &str) -> Result<Output, CliError> {
         .filter(|h| h.len() >= 8 && h.chars().all(|c| c.is_ascii_hexdigit()));
     match hex {
         Some(hex) => show_evidence(p, &hex.to_ascii_lowercase()),
-        None => render::show(&p.load()?, id).map_err(CliError::Other),
+        None => render::show(&p.load()?, id, actor).map_err(CliError::Other),
     }
 }
 

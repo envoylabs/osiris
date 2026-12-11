@@ -332,6 +332,19 @@
         "item": {
           "$ref": "#/$defs/ItemId"
         },
+        "messages": {
+          "description": "The messages about the item, or about an item it replaced, that\nthe claiming seat did not send, newest first, at most 8.",
+          "items": {
+            "$ref": "#/$defs/BriefMessage"
+          },
+          "type": "array"
+        },
+        "messages_left_out": {
+          "description": "Older messages about the item the brief left out; `ris show I-n`\nlists them all.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "project": {
           "$ref": "#/$defs/BriefProject"
         },
@@ -348,7 +361,9 @@
         "depends_on",
         "actions",
         "decisions",
-        "decisions_left_out"
+        "decisions_left_out",
+        "messages",
+        "messages_left_out"
       ],
       "type": "object"
     },
@@ -395,6 +410,26 @@
       "required": [
         "item",
         "state"
+      ],
+      "type": "object"
+    },
+    "BriefMessage": {
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Actor"
+        },
+        "id": {
+          "$ref": "#/$defs/MessageId"
+        },
+        "kind": {
+          "description": "`handoff`, `interfacechanged`, `question` or `finding`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "from"
       ],
       "type": "object"
     },
@@ -1703,6 +1738,19 @@
                 "null"
               ]
             },
+            "current": {
+              "description": "The ids of the current messages, newest first: those about\nan item that is not merged, retired or superseded, and those\nsent since the open phase opened. The text shows only these\nunless `--all` is given.",
+              "items": {
+                "$ref": "#/$defs/MessageId"
+              },
+              "type": "array"
+            },
+            "earlier": {
+              "description": "How many of `messages` are not current.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "holding": {
               "items": {
                 "$ref": "#/$defs/Item"
@@ -1710,6 +1758,7 @@
               "type": "array"
             },
             "messages": {
+              "description": "Every message sent to the seat, oldest first.",
               "items": {
                 "$ref": "#/$defs/Message"
               },
@@ -1718,7 +1767,9 @@
           },
           "required": [
             "holding",
-            "messages"
+            "messages",
+            "current",
+            "earlier"
           ],
           "type": "object"
         }
@@ -1849,6 +1900,16 @@
         },
         "id": {
           "$ref": "#/$defs/ItemId"
+        },
+        "messages": {
+          "description": "The messages about it, or about an item it replaced, that the\nreader did not send, newest first; in `ris show I-n` only.",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "phase": {
           "anyOf": [

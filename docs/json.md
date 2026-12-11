@@ -187,6 +187,19 @@ line of output per envelope, and ends once no seat is running; without
   retired item.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
+- `ris inbox` as a seat: `holding`, the items it has claimed;
+  `messages`, every message sent to it, oldest first; `current`, the
+  ids of those that are current, newest first: about an item not yet
+  merged, retired or superseded, or sent since the open phase opened;
+  and `earlier`, how many of `messages` are not current. The text shows
+  the current ones and counts the rest, or with `--all` shows the rest
+  after them; the JSON is the same either way.
+- `ris claim I-n` (the brief) carries `messages`, the messages about
+  the item or an item it replaced that the claiming seat did not send,
+  newest first, at most eight, each its `id`, `kind` and `from`, and
+  `messages_left_out`, how many older ones it left out. `ris show I-n`
+  carries the same messages in full under `messages`, every one, as
+  the seat or person running it reads them.
 - `ris audit`: `queue`, the open phase's done and merged items the
   caller has still to review, each with its `id`, `phase`, `goal`,
   `state` and `checks`; with `--all`, earlier phases' too. With an

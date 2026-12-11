@@ -82,7 +82,7 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
     match command {
         Cmd::Ready
-        | Cmd::Inbox
+        | Cmd::Inbox { .. }
         | Cmd::Show { .. }
         | Cmd::Summary { .. }
         | Cmd::Report

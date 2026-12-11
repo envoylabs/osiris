@@ -51,9 +51,15 @@ ris done I-7                    # runs the item's checks; output becomes evidenc
 git commit -m "feat(scope): summary" -m "Item: I-7
 Agent: <your seat>"
 ris merge I-7                   # runs every project check and merges
-ris inbox                       # messages to you; read between items
+ris inbox                       # messages to you, newest first; read between items
 # A claim refused with "paused by the person" means stop and wait.
 ```
+
+- Your brief lists the messages others sent about the item, newest
+  first. Read each in full (`ris show M-n`) before you start: a
+  handoff about the item is how another seat or the person tells you
+  what to build. `ris inbox` shows what is current for you; `--all`
+  shows every message you were ever sent.
 
 - An item lands as one commit, carrying exactly one `Item:` trailer and
   exactly one `Agent:` trailer naming your seat, unless the project has
@@ -993,6 +999,8 @@ I-2 ready  (phase P-1)
   depends on: I-1 (all merged)
   decisions:
     D-3   rocksdb or sqlite?  → sqlite now, bench rocksdb later  (agent wren, I-2)
+  messages, newest first; `ris show M-n` gives one in full:
+    M-1 Question from agent wren: is the fold's interface settled?
 [exit 0]
 
 $ ris show D-2

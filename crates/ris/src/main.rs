@@ -194,8 +194,15 @@ enum Cmd {
         #[arg(long)]
         commit: Option<String>,
     },
-    /// The person's decision queue, or an agent's messages and items.
-    Inbox,
+    /// The person's decision queue, or an agent's items and current
+    /// messages: those about an item not yet merged, retired or
+    /// superseded, and those sent since the open phase opened, newest
+    /// first.
+    Inbox {
+        /// A seat's earlier messages too, after the current ones.
+        #[arg(long)]
+        all: bool,
+    },
     /// Send a typed message to an agent.
     Send {
         to: String,
@@ -856,14 +863,14 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             why,
             ..
         } => cmd::audit::risk(p, actor, path, risk.map(Into::into), why.as_deref()),
-        Cmd::Inbox => cmd::message::inbox(p, actor),
+        Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all),
         Cmd::Send {
             to,
             kind,
             about,
             body,
         } => cmd::message::send(p, actor, to, (*kind).into(), *about, body),
-        Cmd::Show { id } => cmd::view::show(p, id),
+        Cmd::Show { id } => cmd::view::show(p, actor, id),
         Cmd::Action { action } => person_action(p, actor, action),
         Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
         Cmd::Progress => cmd::progress::progress(p, actor),

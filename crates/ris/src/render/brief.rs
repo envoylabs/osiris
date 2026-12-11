@@ -9,18 +9,21 @@
 //!    loads them through its rules file, so inlining would put the same
 //!    text in context twice.
 //! 2. **project:** the open phase and its goal, and the seat's role.
-//! 3. **item:** its goal, checks, dependencies, and the decisions that
-//!    touch it (raised about it or about an item it depends on, or
-//!    about an item either of those replaced).
+//! 3. **item:** its goal, checks, dependencies, the messages about it
+//!    that the claiming seat did not send, and the decisions that touch
+//!    it (raised about it or about an item it depends on, or about an
+//!    item either of those replaced).
 //!
-//! The text form is capped at [`BRIEF_MAX`] bytes. Decisions are cut
-//! first, oldest first, with a line saying how many were left out and
-//! where to read them; the rules, project and the item's own goal are
-//! never cut.
+//! The text form is capped at [`BRIEF_MAX`] bytes. Messages are listed
+//! newest first, at most [`BRIEF_MESSAGES`] of them, each cut to the
+//! start of its text; the older ones are counted, with where to read
+//! them. Decisions are cut first, oldest first, with a line saying how
+//! many were left out and where to read them; the rules, project and
+//! the item's own goal are never cut.
 
 use std::collections::BTreeSet;
 
-use ris_core::ids::ItemId;
+use ris_core::ids::{Actor, ItemId};
 use ris_core::primitives::{Decision, DecisionState, ItemState};
 use sha2::{Digest, Sha256};
 
@@ -30,6 +33,9 @@ use crate::schema;
 /// The most a brief's text form may take, in bytes.
 pub const BRIEF_MAX: usize = 4096;
 
+/// The most messages a brief lists.
+pub const BRIEF_MESSAGES: usize = 8;
+
 /// The rules as the brief names them: a path relative to the project
 /// root, or `None` when the project has no rules file and the built-in
 /// rules (`ris rules`) are meant; and their content.
@@ -38,9 +44,15 @@ pub struct Rules<'a> {
     pub content: &'a str,
 }
 
-/// The brief for `item`, claimed by a seat with `role`, as text and as
-/// JSON.
-pub fn brief(l: &Loaded, item: ItemId, role: &str, rules: &Rules) -> (String, schema::Brief) {
+/// The brief for `item`, claimed by `reader`, a seat with `role`, as
+/// text and as JSON.
+pub fn brief(
+    l: &Loaded,
+    item: ItemId,
+    reader: &Actor,
+    role: &str,
+    rules: &Rules,
+) -> (String, schema::Brief) {
     let i = &l.state.items[&item];
     let rules_hash: String = Sha256::digest(rules.content.as_bytes())
         .iter()
@@ -137,6 +149,23 @@ pub fn brief(l: &Loaded, item: ItemId, role: &str, rules: &Rules) -> (String, sc
         actions_json.push(schema::BriefAction { id: *a, kind: how });
     }
 
+    // What other seats and the person said about the item, newest
+    // first: a handoff about it is read where the work starts.
+    let about = super::messages_about(l, item, reader);
+    let listed = &about[..about.len().min(BRIEF_MESSAGES)];
+    if !listed.is_empty() {
+        head.push_str("  messages, newest first; `ris show M-n` gives one in full:\n");
+    }
+    for m in listed {
+        head.push_str(&format!("  {}\n", super::message_line(l, m)));
+    }
+    if about.len() > listed.len() {
+        head.push_str(&format!(
+            "  and {} older message(s): ris show {item}\n",
+            about.len() - listed.len()
+        ));
+    }
+
     let mut lines = Vec::new();
     let mut decisions_json = Vec::new();
     for d in &decisions {
@@ -211,6 +240,15 @@ pub fn brief(l: &Loaded, item: ItemId, role: &str, rules: &Rules) -> (String, sc
         actions: actions_json,
         decisions: decisions_json,
         decisions_left_out: lines.len() - kept,
+        messages: listed
+            .iter()
+            .map(|m| schema::BriefMessage {
+                id: m.id,
+                kind: format!("{:?}", m.kind).to_lowercase(),
+                from: m.from.clone(),
+            })
+            .collect(),
+        messages_left_out: about.len() - listed.len(),
     };
     (text.trim_end().to_owned(), data)
 }

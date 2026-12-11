@@ -76,6 +76,10 @@ pub struct Item {
     /// Each run of one of its checks; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_runs: Option<Vec<CheckRun>>,
+    /// The messages about it, or about an item it replaced, that the
+    /// reader did not send, newest first; in `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<Message>>,
 }
 
 /// One run of a check against an item.
@@ -223,7 +227,15 @@ pub enum Inbox {
     },
     Seat {
         holding: Vec<Item>,
+        /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
+        /// The ids of the current messages, newest first: those about
+        /// an item that is not merged, retired or superseded, and those
+        /// sent since the open phase opened. The text shows only these
+        /// unless `--all` is given.
+        current: Vec<MessageId>,
+        /// How many of `messages` are not current.
+        earlier: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         checks: Option<Vec<String>>,
     },
@@ -442,6 +454,20 @@ pub struct Brief {
     pub decisions: Vec<BriefDecision>,
     /// Older decisions the brief had no room for.
     pub decisions_left_out: usize,
+    /// The messages about the item, or about an item it replaced, that
+    /// the claiming seat did not send, newest first, at most 8.
+    pub messages: Vec<BriefMessage>,
+    /// Older messages about the item the brief left out; `ris show I-n`
+    /// lists them all.
+    pub messages_left_out: usize,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BriefMessage {
+    pub id: MessageId,
+    /// `handoff`, `interfacechanged`, `question` or `finding`.
+    pub kind: String,
+    pub from: Actor,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

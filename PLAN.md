@@ -800,7 +800,12 @@ spends its effort on loading less, and only what is relevant.
   interface you use changed (here is the diff)", a question to an item's
   owner. No broadcasts and no free chat. Agents read their inbox at
   natural points (before starting an item, after a check runs), not
-  mid-task.
+  mid-task. The inbox shows what is current, newest first: messages
+  about an item not yet merged, retired or superseded, and those sent
+  since the open phase opened; the rest are counted, and `--all` shows
+  them. An item's brief, as `ris claim` and `ris show` print it, lists
+  the messages about the item that the reader did not send, so a
+  handoff is read where the work starts.
 - **Answers instead of raw material.** `ris ready` returns a few lines;
   the agent never loads a status document to work out what is next.
 - **Decisions are memoized reasoning.** A recorded decision with its

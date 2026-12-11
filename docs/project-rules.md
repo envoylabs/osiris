@@ -30,7 +30,8 @@ the rendered file as it is: no check of yours reads it.
   nothing new, and end the session. The person brings seats back with
   `ris up`.
 - Read your inbox before starting an item and after a check runs, not
-  mid-task.
+  mid-task, and the messages your brief lists before you start the
+  item it is for.
 - Adding a crate is substantive. Prefer an existing crate to writing
   the thing yourself; raise the dependency rather than working around
   it.

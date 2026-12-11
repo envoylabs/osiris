@@ -153,7 +153,7 @@ pub fn summary(
     use crate::graph::Node;
     let scope = Scope::of(l, all);
     let state = phase_state(l, running, reviewed);
-    let (queue_text, queue) = inbox_in(l, actor, scope);
+    let (queue_text, queue) = inbox_in(l, actor, scope, all);
     let (rep_text, rep) = report_in(l, scope);
     let (rdy_text, rdy) = ready_in(l, scope);
     let graph = crate::graph::Graph::of_scope(l, scope);

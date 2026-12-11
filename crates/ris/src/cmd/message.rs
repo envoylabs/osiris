@@ -9,11 +9,12 @@ use ris_core::primitives::MessageKind;
 
 use super::action::close_checked;
 
-/// `ris inbox`: the person's decision queue, or an agent's messages and
-/// items. The person's runs the checks of their open actions first.
-pub(crate) fn inbox(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+/// `ris inbox`: the person's decision queue, or an agent's items and
+/// current messages, with `all` every message. The person's runs the
+/// checks of their open actions first.
+pub(crate) fn inbox(p: &mut Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
     let closed = close_checked(p, actor)?;
-    Ok(render::inbox(&p.load()?, actor, closed))
+    Ok(render::inbox(&p.load()?, actor, all, closed))
 }
 
 /// `ris send`: a typed message to one seat.
