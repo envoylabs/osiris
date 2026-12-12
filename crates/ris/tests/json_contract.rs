@@ -140,7 +140,7 @@ fn every_outcome_is_one_envelope_and_the_data_keys_are_pinned() {
                 "seats",
             ],
         ),
-        (&["status"], &["seats"]),
+        (&["status"], &["follow_ups", "seats"]),
         (
             &["report"],
             &[
@@ -170,6 +170,7 @@ fn every_outcome_is_one_envelope_and_the_data_keys_are_pinned() {
                 "depends_on",
                 "goal",
                 "id",
+                "messages",
                 "phase",
                 "state",
             ],

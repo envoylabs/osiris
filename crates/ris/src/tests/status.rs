@@ -22,10 +22,21 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         }),
         faults: vec!["cannot write the build cache".into()],
         stopped: None,
+        next: None,
+        runner: "claude".into(),
+        model: Some("opus".into()),
+        runs_name_model: true,
+        reasoning: "medium".into(),
+        person_setup: true,
+        held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../heron");
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "{text}");
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(
+        lines[3].trim_start(),
+        "on claude with the person's setup, reasoning medium, model opus"
+    );
     assert_eq!(
         lines[2].trim_start(),
         "setup fault: cannot write the build cache"
@@ -46,25 +57,45 @@ fn a_stop_s_reason_is_the_first_that_holds() {
     let limit = || RunEnd::UsageLimit {
         resets: Some("3:20am (UTC)".into()),
     };
-    let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds).reason;
+    let work = || vec!["I-3".to_owned(), "I-5".to_owned()];
+    let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds, work()).reason;
+    let idle =
+        |end, faulted, paused, holds| stopped(end, faulted, paused, holds, Vec::new()).reason;
     // The limit is the run's own ending, whatever else holds.
     assert_eq!(reason(limit(), true, true, true), "usage_limit");
     assert_eq!(reason(RunEnd::Finished, true, true, false), "setup_fault");
     assert_eq!(reason(RunEnd::Error, false, true, true), "paused");
-    assert_eq!(
-        reason(RunEnd::Finished, false, false, false),
-        "nothing_left"
-    );
+    // Finished holding nothing: with work it could claim, and with none.
+    assert_eq!(reason(RunEnd::Finished, false, false, false), "work_ready");
+    assert_eq!(idle(RunEnd::Finished, false, false, false), "nothing_left");
     // Finished while still holding an item, or cut off: ended.
     assert_eq!(reason(RunEnd::Finished, false, false, true), "ended");
     assert_eq!(reason(RunEnd::NoResult, false, false, false), "ended");
     assert_eq!(reason(RunEnd::Error, false, false, false), "ended");
     // Only the limit carries a reset time.
     assert_eq!(
-        stopped(limit(), false, false, false).resets.as_deref(),
+        stopped(limit(), false, false, false, work())
+            .resets
+            .as_deref(),
         Some("3:20am (UTC)")
     );
-    assert_eq!(stopped(RunEnd::Finished, true, false, false).resets, None);
+    assert_eq!(
+        stopped(RunEnd::Finished, true, false, false, work()).resets,
+        None
+    );
+    // Only a stop with work ready names the work.
+    assert_eq!(
+        stopped(RunEnd::Finished, false, false, false, work()).ready,
+        work()
+    );
+    for end in [limit(), RunEnd::Error, RunEnd::NoResult] {
+        assert!(stopped(end, false, false, false, work()).ready.is_empty());
+    }
+    assert!(
+        stopped(RunEnd::Finished, false, true, false, work())
+            .ready
+            .is_empty()
+    );
 }
 
 #[test]
@@ -85,12 +116,37 @@ fn a_stopped_seat_says_why_beside_it() {
         stopped: Some(Stopped {
             reason: "usage_limit",
             resets: Some("3:20am (UTC)".into()),
+            ready: Vec::new(),
         }),
+        next: Some("ris up rook".into()),
+        runner: "claude".into(),
+        model: None,
+        runs_name_model: true,
+        reasoning: "medium".into(),
+        person_setup: true,
+        held_by: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
-    assert_eq!(text.lines().count(), 1, "{text}");
+    assert_eq!(text.lines().count(), 2, "{text}");
+    // A seat on a tool that holds it otherwise says by what, a line
+    // each beneath the one naming the tool.
+    let held = Seat {
+        runner: "codex".into(),
+        runs_name_model: false,
+        held_by: vec!["held by its sandbox".into(), "a beta feature".into()],
+        ..s.clone()
+    };
+    let said = seat_lines(&held, "../rook");
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 4, "{said}");
+    assert!(lines[1].trim_start().starts_with("on codex with"), "{said}");
+    assert_eq!(lines[2].trim_start(), "on codex: held by its sandbox");
+    assert_eq!(lines[3].trim_start(), "on codex: a beta feature");
     assert!(
-        text.ends_with("idle  stopped: usage limit, resets 3:20am (UTC)"),
+        text.lines()
+            .next()
+            .unwrap()
+            .ends_with("idle  stopped: usage limit, resets 3:20am (UTC)"),
         "{text}"
     );
     for (reason, words) in [
@@ -102,12 +158,109 @@ fn a_stopped_seat_says_why_beside_it() {
         s.stopped = Some(Stopped {
             reason,
             resets: None,
+            ready: Vec::new(),
         });
         let text = seat_lines(&s, "../rook");
-        assert!(text.ends_with(&format!("stopped: {words}")), "{text}");
+        let first = text.lines().next().unwrap();
+        assert!(first.ends_with(&format!("stopped: {words}")), "{text}");
+        assert!(!text.contains("next:"), "{text}");
     }
+
+    // Stopped with work ready: the work named, and beneath it what to do.
+    s.stopped = Some(Stopped {
+        reason: "work_ready",
+        resets: None,
+        ready: vec!["I-3".into(), "I-5".into()],
+    });
+    let text = seat_lines(&s, "../rook");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(
+        lines[0].ends_with("idle  stopped: work ready for it: I-3, I-5"),
+        "{text}"
+    );
+    assert_eq!(
+        lines[1].trim_start(),
+        "next: `ris logs rook` shows why it stopped, `ris up rook` starts it again"
+    );
+    // An attended seat is the person's to run: no command is given.
+    s.next = None;
+    let text = seat_lines(&s, "../rook");
+    assert!(!text.contains("next:"), "{text}");
+
     s.stopped = None;
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
+}
+
+/// Every seat says which agent tool runs it, whether with the person's
+/// own setup for it, at which reasoning level, and on which model: the
+/// one its binding asks for, or the tool's default, which `ris logs`
+/// names for a tool whose output says it and which is recorded nowhere
+/// for one whose output does not. On each adapter, with a model and
+/// without, with a level and without, and with the setup and without.
+#[test]
+fn every_seat_says_its_runner_and_its_model() {
+    let seat = |runner: &str, model: Option<&str>| {
+        let adapter = crate::adapter::named(Some(runner)).unwrap();
+        let binding = crate::config::AgentConfig {
+            role: Role::Builder,
+            runner: Some(runner.to_owned()),
+            model: None,
+            reasoning: (runner == "codex").then(|| "xhigh".to_owned()),
+            person_setup: (runner == "codex").then_some(false),
+            allow_read: Vec::new(),
+            allow_write: Vec::new(),
+            start: true,
+        };
+        Seat {
+            seat: "rook".into(),
+            role: Role::Builder,
+            worktree: None,
+            branch: Some("rook".into()),
+            claim: None,
+            ahead: Some(0),
+            behind: Some(0),
+            uncommitted: Some(0),
+            paused: false,
+            running: false,
+            activity: None,
+            faults: Vec::new(),
+            stopped: None,
+            next: None,
+            runner: runner.into(),
+            model: model.map(str::to_owned),
+            runs_name_model: adapter.names_model(),
+            reasoning: binding.reasoning_level().to_owned(),
+            person_setup: crate::config::RunnerConfig::default().loads_person_setup(&binding),
+            held_by: Vec::new(),
+        }
+    };
+    let said = |s: Seat| {
+        seat_lines(&s, "../rook")
+            .lines()
+            .nth(1)
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(
+        said(seat("claude", Some("claude-opus-5-5"))),
+        "on claude with the person's setup, reasoning medium, model claude-opus-5-5"
+    );
+    assert_eq!(
+        said(seat("codex", Some("gpt-5.5"))),
+        "on codex without the person's setup, reasoning xhigh, model gpt-5.5"
+    );
+    assert_eq!(
+        said(seat("claude", None)),
+        "on claude with the person's setup, reasoning medium, model: the tool's default; \
+         `ris logs rook` names the one a run used"
+    );
+    assert_eq!(
+        said(seat("codex", None)),
+        "on codex without the person's setup, reasoning xhigh, model: the tool's default, \
+         which its runs do not record; name one in the seat's binding to know it"
+    );
 }
 
 /// A seat's line in the summary: running and on what, or why it
@@ -125,6 +278,11 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         stopped: stopped.map(|reason| Stopped {
             reason,
             resets: None,
+            ready: if reason == "work_ready" {
+                vec!["I-3".into()]
+            } else {
+                Vec::new()
+            },
         }),
         attended: false,
         next: Some("ris up rook".into()),
@@ -142,6 +300,11 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         (
             "paused",
             "stopped: paused by the person, idle; `ris up rook`",
+        ),
+        (
+            "work_ready",
+            "stopped: work ready for it: I-3, idle; \
+             `ris logs rook` shows why it stopped, `ris up rook` starts it again",
         ),
         (
             "nothing_left",
@@ -179,4 +342,40 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     s.attended = true;
     s.next = None;
     assert_eq!(summary_line(&s), "rook       attended, idle");
+}
+
+/// Follow-ups waiting are taken up by a running seat at its next item;
+/// with none running, by the seats `ris up` starts. A running auditor
+/// takes none up: its queue is `ris audit`.
+#[test]
+fn the_follow_up_line_says_who_takes_them_up() {
+    use crate::schema::SummarySeat;
+    assert_eq!(follow_ups_line(0, true), "");
+    assert_eq!(
+        follow_ups_line(2, true),
+        "2 taken decision(s) wait for a follow-up (`ris decision follow-ups`): \
+         a running seat takes them up at its next item\n"
+    );
+    assert_eq!(
+        follow_ups_line(1, false),
+        "1 taken decision(s) wait for a follow-up (`ris decision follow-ups`): \
+         no seat is running to take them up: `ris up` starts the seats\n"
+    );
+    let seat = |role: Role, running: bool| SummarySeat {
+        seat: "rook".into(),
+        role,
+        running,
+        claim: None,
+        activity: None,
+        stopped: None,
+        attended: false,
+        next: None,
+    };
+    let running = crate::render::follower_running;
+    assert!(running(&[seat(Role::Builder, true)]));
+    assert!(running(&[seat(Role::Lead, true)]));
+    assert!(running(&[seat(Role::Advisor, true)]));
+    assert!(!running(&[seat(Role::Auditor, true)]));
+    assert!(!running(&[seat(Role::Builder, false)]));
+    assert!(!running(&[]));
 }

@@ -6,10 +6,10 @@ use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::{Choice, Command};
 use ris_core::ids::{Actor, DecisionId, ItemId};
-use ris_core::primitives::DecisionClass;
+use ris_core::primitives::{DecisionClass, FollowUp};
 
 use super::id_list;
-use crate::{DecisionExplain, DecisionRaise};
+use crate::{DecisionExplain, DecisionFollowed, DecisionRaise};
 
 /// `ris eli5`: a decision's full case.
 pub(crate) fn eli5(p: &Project, decision: DecisionId) -> Result<Output, CliError> {
@@ -114,6 +114,76 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
     Ok(Output::of(text, &schema::DecisionRef { decision: id }))
 }
 
+/// `ris decision follow-ups`: the queue of taken decisions nothing is
+/// recorded as following from yet.
+pub(crate) fn follow_ups(p: &Project) -> Result<Output, CliError> {
+    Ok(render::follow_ups(&p.load()?))
+}
+
+/// `ris decision follow`: take a decision's follow-up.
+pub(crate) fn follow(
+    p: &mut Project,
+    actor: &Actor,
+    decision: DecisionId,
+) -> Result<Output, CliError> {
+    let (l, _) = p.run(&Command::FollowUpTake {
+        decision,
+        by: actor.clone(),
+    })?;
+    Ok(render::follow_up_ref(
+        &l,
+        &l.state.decisions[&decision],
+        format!(
+            "{decision} follow-up taken; `ris eli5 {decision}` gives it in full\n  \
+             next: add what carries it out with `ris item add --carries {decision}`, then \
+             `ris decision followed {decision} --item I-n`, or `--none \"<why>\"`"
+        ),
+    ))
+}
+
+/// `ris decision unfollow`: give a held follow-up back to the queue.
+pub(crate) fn unfollow(
+    p: &mut Project,
+    actor: &Actor,
+    decision: DecisionId,
+) -> Result<Output, CliError> {
+    let (l, _) = p.run(&Command::FollowUpReturn {
+        decision,
+        by: actor.clone(),
+    })?;
+    Ok(render::follow_up_ref(
+        &l,
+        &l.state.decisions[&decision],
+        format!("{decision} follow-up given back to the queue"),
+    ))
+}
+
+/// `ris decision followed`: record the items that carry a decision
+/// out, or that none is needed and why.
+pub(crate) fn followed(
+    p: &mut Project,
+    actor: &Actor,
+    f: &DecisionFollowed,
+) -> Result<Output, CliError> {
+    let why = f.none.as_deref().map(|w| p.text("why", w)).transpose()?;
+    let (l, _) = p.run(&Command::FollowUpRecord {
+        decision: f.decision,
+        by: actor.clone(),
+        items: f.items.clone(),
+        why,
+    })?;
+    let text = if f.items.is_empty() {
+        format!("{} followed up: none needed", f.decision)
+    } else {
+        format!("{} followed up by {}", f.decision, id_list(&f.items))
+    };
+    Ok(render::follow_up_ref(
+        &l,
+        &l.state.decisions[&f.decision],
+        text,
+    ))
+}
+
 /// `ris decide` with no decision: walk the queue of open substantive
 /// decisions, or with `json` print it.
 pub(crate) fn queue(p: &mut Project, actor: &Actor, json: bool) -> Result<Output, CliError> {
@@ -145,7 +215,7 @@ pub(crate) fn decide(
         }
         (Some(_), Some(_)) => unreachable!("clap refuses --choose with --other"),
     };
-    let (_, events) = p.run(&Command::Decide {
+    let (l, events) = p.run(&Command::Decide {
         decision,
         by: actor.clone(),
         chosen,
@@ -158,22 +228,27 @@ pub(crate) fn decide(
             _ => None,
         })
         .collect();
+    let d = &l.state.decisions[&decision];
+    let queued = matches!(d.follow_up, FollowUp::Queued);
     let picked = match choose {
         Some(n) => format!("option {n}"),
         None => "your own answer, recorded as a new option".to_owned(),
     };
+    let follow_up = render::taken_follow_up(&l, d, ris::status::follower_running(p, &l));
     Ok(Output::of(
         format!(
-            "{decision} taken: {picked}{}",
+            "{decision} taken: {picked}{}{follow_up}",
             if unblocked.is_empty() {
                 String::new()
             } else {
                 format!("; ready again: {}", id_list(&unblocked))
-            }
+            },
         ),
         &schema::Decide::Taken {
             decision,
             unblocked,
+            carried_by: l.state.carried_by(decision).to_vec(),
+            queued,
         },
     ))
 }

@@ -33,11 +33,18 @@ shell profile:
 export RIS_AGENT=person
 ```
 
+A seat started by `ris up` runs with `RIS_AGENT` set to its name and
+with `RIS_SEAT`, which marks the seat's run. Some agent tools run each
+command in a shell that replays your profile, which sets
+`RIS_AGENT=person` again; `ris` takes the seat from `RIS_SEAT` first,
+in the project the run was started in, so the seat's commands stay the
+seat's. Never set `RIS_SEAT` in your profile.
+
 ## 1. Install and initialise
 
 ```sh
 cargo install --path crates/ris        # from the osiris repository
-                                       # --features window: `ris map` in a native window
+                                       # --features window: `ris ui` and `ris map` in a native window
 cd your-repo
 ris init --local
 ```
@@ -92,22 +99,30 @@ denylist = ["your surname", "client name"]
 
 [agents.heron]
 role = "lead"
+runner = "claude"                      # the agent tool: claude or codex
 
 [agents.rook]
 role = "builder"
+runner = "claude"
 model = "claude-sonnet-5-5"            # optional: a full model name, not an alias
+reasoning = "high"                     # optional: the reasoning level; medium if none
 
 [agents.wren]
 role = "auditor"
+runner = "claude"
+allow_read = ["Bash(rg *)"]            # optional: what this seat alone may read with
 
 [runner]
 write = ["~/.cargo"]                   # more paths agents may write, e.g. a build cache
 network = ["*.crates.io"]              # hosts agents may reach, e.g. a registry
 quiet_after_seconds = 600              # ris status marks a seat quiet for longer possibly stuck
 preflight = true                       # ris up checks the seats can run the checks first
+person_setup = true                    # seats load your own setup for their tool (the default)
 
 [runner.allow]
-builder = ["Bash(cargo *)"]            # more tool permissions, in the agent tool's syntax
+read = ["Bash(cat *)", "Bash(ls *)"]   # every seat may read with these
+write = ["Bash(make *)"]               # every writing seat may write with these
+builder = ["Bash(cargo *)"]            # the seats of a role, in Claude Code's syntax
 lead = ["Bash(cargo *)"]
 ```
 
@@ -116,6 +131,89 @@ lead = ["Bash(cargo *)"]
 what is written, and an alias moves to a newer model when one ships, so
 runs on different days would not be comparable. Two seats may name the
 same model.
+
+`reasoning` is the level the agent tool reasons at, in that tool's own
+naming. Where a binding names none, `medium` is passed: every run is
+given a level chosen in the project, never the tool's own default or
+your own settings for the tool, so a seat that ran at another level
+before runs at medium until its binding names one. For Claude Code the
+levels are those of its `--effort` (`low`, `medium`, `high`, `xhigh`,
+`max`), and a binding naming another is refused when the configuration
+is read. For the OpenAI agent CLI the levels depend on the model, and
+the level is passed as written, as its `model_reasoning_effort`. Each
+run's start in the log records the level it was given, beside its
+runner and model.
+
+`runner` names a seat's agent tool. `runner = "claude"` is Claude Code,
+and a seat with no `runner` line is read the same way. One other is
+built: `runner = "codex"` starts the seat on the OpenAI agent CLI, the
+program `codex`, which `ris up` looks for on PATH before it starts
+anything. `model` is then a name that tool takes. `[runner] program` is
+Claude Code's and is not read for such a seat; `[runner] write` and
+`network` are, and so are the allow lists, which the hook that holds
+such a seat reads (how is said further on, with what holds a seat).
+
+What a seat may use is its role's built-in list (reading, `ris`, and
+for a writing seat edits, `git` and the project's checks) and what the
+allow lists add, each entry in Claude Code's syntax: `Bash(command *)`
+for a command, a tool's name alone for a tool. `[runner.allow]` `read`
+is for every seat, `write` for every writing seat, and a role's name
+for the seats of that role; a seat's own `allow_read` and `allow_write`
+are for that seat alone, and `allow_write` on a seat that never writes
+(an auditor or an advisor) is refused when the configuration is read.
+Nothing is allowed that no list names. A seat on the OpenAI agent CLI
+reads files with shell commands, since that tool has no reading tools
+of its own, and none is built in: until a command is listed for it
+under read, `ris up` does not start it, names it, and gives the command
+that lists the usual ones (`cat`, `ls`, `head`, `tail`, `wc`, `nl`,
+`sed -n`, `rg`, `grep`), and the other seats start. A listed command is
+allowed with any arguments, one that runs a program included (`rg
+--pre`): the lists are a guardrail, and the sandbox is the boundary.
+
+`person_setup` says whether a seat's agent tool loads your own setup
+for that tool. By default it does, on every tool: a seat on Claude Code
+starts with your settings, plugins, hooks, MCP servers and skills, and
+a seat on the OpenAI agent CLI with your `config.toml`. So a seat works
+with what you have already chosen for the tool, and a hook or plugin of
+yours acts on the seat's session too: one that rewrites a command's
+output can hide work from it. `person_setup = false`, in a seat's
+binding or in `[runner]` for every seat whose binding says nothing,
+leaves your setup out. On Claude Code that is `--setting-sources
+project,local`, `--strict-mcp-config` and `--disable-slash-commands`:
+the login, the rules (`CLAUDE.md`) and osiris's own settings are still
+read, and a project's own MCP servers and skills are left out with
+yours. On the OpenAI agent CLI it is `--ignore-user-config`. What osiris
+sets for a seat holds over your setup either way, since it is given on
+the command line; but a `sandbox_mode` in that tool's `config.toml`
+turns off the permissions profile that holds the seat, so `ris seat
+start` refuses such a seat, names the key, and says to set
+`person_setup = false` for it or take the key out. `ris logs` names at
+the top of a Claude Code run the plugins and MCP servers it loaded; the
+OpenAI agent CLI's output names neither, and `ris logs` says so.
+
+A seat's binding is set without editing the file by hand, and each of
+these leaves the rest of the file as it is, comments included:
+
+```sh
+ris seat add finch --role builder --runner codex --model gpt-5.5 --reasoning high
+ris seat set finch --runner claude --model claude-opus-5-5
+ris seat set finch --reasoning xhigh
+ris seat set finch --person-setup false
+ris seat set finch --default-model     # take the model out: the tool's default
+ris seat set finch --add-read 'Bash(cat *)' --add-read 'Bash(rg *)'
+ris seat set finch --remove-read 'Bash(rg *)'
+ris seat allow --add-read 'Bash(ls *)' # for every seat, in [runner.allow]
+ris seat name-runners                  # write runner = "claude" where a seat names none
+```
+
+`ris seat add` writes a `runner` line on every seat it adds, `claude`
+where no `--runner` is given. `ris seat set` changes one seat's lines,
+from its next run, and `ris seat allow` the project-wide lists, adding
+a `[runner.allow]` table where the file has none. `ris seat add`, `ris
+seat set` and `ris seat allow` say so when a seat on the OpenAI agent
+CLI still has nothing to read with. A seat written in another form than
+its own `[agents.<name>]` table, one key a line, is refused with the key
+to change by hand.
 
 A seat you run yourself, interactively beside the unattended ones, is
 marked `start = false`. `ris up` gives it a worktree if it has none and
@@ -284,9 +382,100 @@ said and how long ago its output last changed. A seat quiet for longer
 than `[runner] quiet_after_seconds` is marked possibly stuck; `ris logs
 <seat>` shows where it stopped. For a seat that has run and is not
 running, it says why it stopped, beside the seat: nothing left to
-claim, paused by the person, a setup fault, the agent tool's usage
-limit (with the time it resets, when the tool says), or ended for any
-other ending, read from how its last run ended.
+claim, work ready for it (its run finished holding nothing while the
+open phase has items it could claim, which it names, with `ris logs
+<seat>` to see why and `ris up <seat>` to start it again), paused by
+the person, a setup fault, the agent tool's usage limit (with the time
+it resets, when the tool says), or ended for any other ending, read
+from how its last run ended.
+
+Beneath each seat, `ris status` names the agent tool that runs it,
+whether with your own setup for that tool, the reasoning level its next
+run is given, and the model its binding in `.osiris/config.toml` asks
+for. A seat whose
+binding names no model runs on the tool's own default. Claude Code
+names the model in its output, and `ris logs <seat>` shows it at the
+top of the run, beside what the binding asked for where they differ.
+The OpenAI agent CLI's output names no model, so for a seat on that
+tool with no model in its binding the model is recorded nowhere: name
+one in the binding to know it.
+
+`ris ui` shows the same while the seats work, in a window that keeps
+itself current. It starts the window and gives you the prompt back;
+the window stays until you close it, across `ris up` and `ris down`
+and from one phase to the next. A project has one: `ris ui` while it
+is open says so and opens no second, and one that was killed leaves
+nothing to clear. It opens on its Progress view (`--view map`,
+`--view backlog` or `--view decisions` opens it on another): the phase
+and its state in one line, its items as
+the summary draws them (click one, or press Enter on it, for what it
+waits on, its failed checks and its events), each seat running or
+stopped and why, the decisions waiting for you, failed checks, and the
+latest events. What changed while you looked away (an item's state,
+seat, what it waits on or who audited it, and new events) is marked
+when you come back. Each redraw keeps your place: where you scrolled
+to, the items you opened, and the row the keyboard is on. The header
+says when what you see was built; if a look at the work fails it says
+why, and if nothing newer arrives for a minute it marks the page stale,
+since the window has stopped following: close it and run `ris ui`
+again.
+
+The same window has a second view, Map: the map of the open phase, as
+`ris map` draws it, kept current. `ris map` at a terminal, for the
+open phase, opens this window on that view, or says it is open; the
+map of a git range or an earlier phase is fixed, and still opens as a
+page of its own. The bar at the top moves between
+the views (click one, or press the left or right arrow, wherever you
+are on the page but in a field or in a box the arrow scrolls sideways,
+such as a diff with a long line), and the page's address keeps which is
+shown. The
+map is drawn again when a merge moves the phase's branch or an auditor
+records a risk judgement, and for nothing else; a redraw keeps your
+place where the new map still has it: the file picked and where its
+diff is scrolled to, the rows you expanded, and which of the list, the
+graph and the calls you were on. A line at its top says what is drawn:
+the commit, the item whose merge put the branch there and when, and
+when a judgement was last taken in. If a look at the work fails, or
+nothing has looked for a minute, the line says the view is not current
+and why. With no phase open the view says so.
+
+The third view, Backlog, lists the items outside the open phase: those
+tagged for a later phase, under that phase, then those in no phase,
+each drawn as the summary draws its tree, with whether it is ready or
+what it waits on. A line at its top counts them. Click one, or press
+Enter on it, for its whole goal, what it depends on and the command
+that brings it into the open phase (`ris item bring-in`); the window
+changes nothing itself. It is kept current from the log, and a redraw
+keeps the items you opened, where you scrolled to and the row the
+keyboard is on. With no phase open, the items tagged for the next one
+are listed here as well as under Progress.
+
+The fourth view, Decisions, is for reading back over what was decided
+and why: every decision taken, in every phase, the newest first, under
+a heading for the phase that was open when each was taken, with a line
+at the top counting them. Three filters above the list narrow it
+together: the kind (mechanical, substantive or both), the phase (one
+phase, the decisions taken with no phase open, or all) and who took it
+(you, one seat, or anyone); beside them, how many are listed out of how
+many there are. Press `f` to reach the filters, and Tab between them.
+Beside the list it shows one in full:
+whether it was mechanical or substantive, the item it is about, the
+question, the options with the one chosen marked (or the answer given
+outside them), who took it and when, the rationale, and the case
+attached with `ris decision explain`, as `ris eli5` gives it. A text
+removed from the log reads `[text removed]`. Click a decision in the
+list, or press `n` and `p` for the next and the previous one listed
+(the bar names the keys while the view is shown); when a filter leaves
+out the decision shown, the first listed is shown. The page's address
+keeps the filters and the decision shown, so the page opens as you left
+it, and a redraw keeps them and where you scrolled to. There is no
+search: the list is read through.
+
+The window is yours alone, and stays until you close it. It needs a `ris`
+built with its `window` feature (section 5 says how); one built
+without says so, and `ris summary` and `ris status` show the same in
+the terminal. Nothing listens on a port: the page asks the window for
+its data, and the window answers from the store, which it only reads.
 
 A worktree is brought up to the phase branch only when that loses
 nothing: its branch has no commits of its own, its seat holds no claimed
@@ -317,9 +506,38 @@ It can never write the files that set its limits: the configuration,
 the checks and the rules. Each run's output is kept under
 `.osiris/runs/`, and its start and stop are in the log.
 
+A seat on the OpenAI agent CLI is held differently, because that tool
+has no list of allowed commands: a command inside its sandbox runs
+unasked. Such a seat is held by the sandbox, and on top of it by a
+hook osiris gives the tool: before each tool call the tool runs
+`ris seat hook`, which refuses a command outside the seat's list, a
+command that is more than one plain command (a pipe, a redirection, a
+substitution, a variable set in front, such as `RIS_AGENT`), and an
+edit to a file that sets a seat's limits. The list is the one a seat
+on Claude Code is held to: its role's, with what the allow lists add
+for it. Of the allow lists, which are written in
+Claude Code's syntax, the hook reads `Bash(command)`,
+`Bash(command *)` and a tool's name alone; an entry of any other form
+allows nothing for such a seat, and a refusal names it. The hook is a
+guardrail and not the boundary: by the tool's documentation a hook
+that fails is reported and the tool call goes on, and some tool paths
+skip hooks. The sandbox is the boundary. The seat
+writes its own directory, the store and what git needs to commit; the
+files that set its limits are read-only; and it reaches no host beyond
+`[runner] network`. The read-only files rest on a feature that tool
+marks beta, and the list of hosts on one it marks experimental, which
+limits the commands the seat runs and not the tool's own web search.
+`ris up` says this when it starts such a seat and `ris status` beneath
+each one. The adapter is built to the tool's documentation and has not
+been run against the tool: its source lists what is not established.
+Until the tool's output is read, `ris logs` shows such a seat's run as
+the tool printed it, and `ris status` says of a stopped one only that
+its run ended.
+
 A fourth role, `advisor` (`ris seat add kite --role advisor`), is for
-an assistant working beside you: it reads, adds items, sends messages
-and raises decisions for you, and `ris` refuses it everything else.
+an assistant working beside you: it reads, adds items, sends messages,
+raises decisions for you and follows up the ones you have taken (section
+5), and `ris` refuses it everything else.
 
 To run an agent yourself instead, start it in its seat's directory with
 its name set: `cd ../your-repo-rook && RIS_AGENT=rook claude`.
@@ -357,6 +575,23 @@ records it as `ris decide D-n --other "..."` does. Taking one returns the items 
 aside to ready: a seat still running takes them, and `ris up` starts
 the seats that have stopped.
 
+Your answer then has to become work, and `ris decide` says how it
+will. A decision about an item still in the work, answered by one of
+its offered options, is carried out by that item, and `ris decide`
+says `carried out by I-n`. Any other (one about no item, or answered
+in your own words) waits in the follow-up queue, `ris decision
+follow-ups`, and `ris decide` says who takes it up: a seat already
+running at its next item, or, with none running, the seats `ris up`
+starts. The seats read the queue as they read their inbox: one takes
+a decision's follow-up, reads it in full, adds the items it needs that
+`ris` does not hold yet, each naming the decision (`ris item add
+--carries D-n`), and records them, or records that nothing needs
+building and why. A builder or the lead does this in any project; an
+advisor seat, where there is one, does too, so a project with no
+advisor needs nothing more. The summary and `ris status` count the
+decisions still waiting, and the report shows under each substantive
+decision what follows from it.
+
 The summary opens with the phase's state in one line, for a glance:
 that all of its items are merged and it is ready to review with `ris
 phase review`, then once reviewed that it is ready to close with `ris
@@ -364,7 +599,8 @@ phase close`, or how many of the phase's items are merged, how many are in progr
 with which seats, how many are set aside and how many not started,
 then whatever waits on you with the command for it (open decisions:
 `ris decide`; a seat's setup fault: `ris status`, then `ris up
-<seat>`), and, when items remain and no seat is running, that `ris up`
+<seat>`), how many taken decisions wait for a seat to follow them up,
+and, when items remain and no seat is running, that `ris up`
 starts them. Superseded and retired items are not counted.
 
 Below that line the summary is one picture of the open phase and
@@ -421,8 +657,12 @@ it in your browser and prints where it is; if the browser does not
 open, it says so and you open the file yourself. A `ris` built with
 its `window` feature (`cargo build --release -p ris --features window`;
 put the same command in `build` under `[install]` and the installed
-`ris` has it) opens the page in a native window of its own instead:
-`ris map` returns once the page is shown, and the window stays until
+`ris` has it) uses a native window instead, and `ris map` returns once
+it is shown. For the open phase's map that is the window on the work
+(`ris ui`, section 4), opened on its Map view, where the map is kept
+current as the phase goes; if that window is already open, `ris map`
+says so. The map of a git range or of an earlier phase does not
+change, and opens as a page in a window of its own, which stays until
 you close it. That build needs the system's web view: on macOS it is
 part of the system, and on Linux it is the package
 `libwebkit2gtk-4.1-dev`. The page needs no
@@ -432,7 +672,10 @@ the highest first, each with its lines added and removed and the
 reasons for its level. The graph is the other view: hover a file for
 its path and numbers, drag it, scroll to zoom. In either, click a file
 to read its diff for the phase in a pane beside it (click another file
-to swap it, Esc or the pane's button to close it). `ris map` also
+to swap it, Esc or the pane's button to close it). Code is coloured by
+its syntax, there and in the calls view below, for every language the
+highlighter knows by a file's name (far more than the four the map
+reads inside); a file of any other is drawn plain. `ris map` also
 lists the changed files with their risk, the highest first; that list
 is all a seat gets, and all you get when the output is piped, since
 nothing is opened then. `ris map --list` prints the same list as the

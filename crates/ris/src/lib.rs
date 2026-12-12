@@ -1,26 +1,41 @@
 //! The shell of osiris: the `ris` binary's library. Hosts the pure core,
 //! owns the filesystem, the store and the clock, and renders output.
 
+pub mod adapter;
+pub mod backlog;
 pub mod checks;
+pub mod colour;
 pub mod config;
 pub mod connect;
 pub mod decide;
+pub mod decisions;
 pub mod drill;
 pub mod evidence;
 pub mod exits;
 pub mod export;
+pub mod follow;
 pub mod graph;
+pub mod hook;
 pub mod import;
 pub mod install;
+pub mod log_follower;
 pub mod map;
+pub mod map_live;
 pub mod onmain;
 pub mod preflight;
+pub mod progress;
 pub mod project;
 pub mod render;
 pub mod review;
 pub mod rules_file;
 pub mod runner;
 pub mod schema;
+pub mod shell;
 pub mod status;
 pub mod style;
 pub mod syntax;
+pub mod ui;
+
+#[cfg(test)]
+#[path = "tests/page_stand_in.rs"]
+pub(crate) mod page_stand_in;

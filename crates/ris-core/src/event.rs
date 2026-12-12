@@ -234,6 +234,41 @@ pub enum Structure {
         by: Actor,
         chosen: usize,
     },
+    /// An item carries out decisions, named when it was added. Written
+    /// with its `ItemAdded`.
+    ItemCarries {
+        item: ItemId,
+        decisions: Vec<DecisionId>,
+    },
+    /// A substantive decision was taken with no item in the work to
+    /// carry it, or answered outside its options: it waits for a
+    /// follow-up. Written with its `DecisionTaken`. A decision taken
+    /// before this event kind existed has none, and counts as followed
+    /// up.
+    FollowUpQueued {
+        decision: DecisionId,
+    },
+    /// A seat, or the person, took a queued decision's follow-up: no
+    /// one else takes it while they hold it.
+    FollowUpTaken {
+        decision: DecisionId,
+        by: Actor,
+    },
+    /// The holder gave a follow-up back to the queue.
+    FollowUpReturned {
+        decision: DecisionId,
+        by: Actor,
+    },
+    /// What follows from a taken decision: the items that carry it out,
+    /// or, with none, that nothing is to be queued, the text part then
+    /// carrying `why`. Written with the `DecisionTaken` of a decision
+    /// about an item still in the work, answered by an offered option,
+    /// naming that item.
+    FollowedUp {
+        decision: DecisionId,
+        by: Actor,
+        items: Vec<ItemId>,
+    },
     /// The full case for an open decision. The text part carries
     /// `summary`, `why`, and `option.{n}.pro.{k}` and `option.{n}.con.{k}`
     /// for the counts given here, one entry per option.

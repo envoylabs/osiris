@@ -62,6 +62,7 @@ fn scripted(store: &mut SqliteStore) {
             goal: t("first"),
             checks: vec![CheckId("test".into())],
             depends_on: vec![],
+            carries: vec![],
         },
         &mut s,
     )
@@ -138,6 +139,7 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                 goal: t("contested"),
                 checks: vec![],
                 depends_on: vec![],
+                carries: vec![],
             },
             &mut s,
         )
@@ -365,6 +367,7 @@ fn append_path_has_headroom() {
                 goal: t("an item with a goal of ordinary length, say this long"),
                 checks: vec![CheckId("test".into())],
                 depends_on: vec![],
+                carries: vec![],
             }
         };
         let events = seal(&state, apply(&state, &c).unwrap(), NOW, &mut salt);

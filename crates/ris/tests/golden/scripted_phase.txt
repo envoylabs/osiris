@@ -31,9 +31,12 @@ export RIS_AGENT=<your seat>
 
 With it unset, `ris` refuses every command. Use only your own seat;
 `RIS_AGENT=person` is the person's, never yours. A seat started by
-`ris up` has it set already and finds `ris` on its PATH: run `ris ...`
-as it is, with no `RIS_AGENT=` or path in front, since the seat's
-allow rules match `ris ...`.
+`ris up` has it set already, with `RIS_SEAT` beside it, which marks
+the seat's run: `ris` takes the seat from `RIS_SEAT` first, so a shell
+that replays the person's profile, and with it `RIS_AGENT=person`,
+does not make the seat the person. Such a seat finds `ris` on its
+PATH: run `ris ...` as it is, with no `RIS_AGENT=` or path in front,
+since the seat's allow rules match `ris ...`.
 
 The code is yours. The seats are the maintainers of the project they
 work in, and its long-term quality is up to you: not only that an item
@@ -51,9 +54,16 @@ ris done I-7                    # runs the item's checks; output becomes evidenc
 git commit -m "feat(scope): summary" -m "Item: I-7
 Agent: <your seat>"
 ris merge I-7                   # runs every project check and merges
-ris inbox                       # messages to you; read between items
+ris inbox                       # messages to you, newest first; read between items
+ris decision follow-ups         # taken decisions waiting for their work; read between items
 # A claim refused with "paused by the person" means stop and wait.
 ```
+
+- Your brief lists the messages others sent about the item, newest
+  first. Read each in full (`ris show M-n`) before you start: a
+  handoff about the item is how another seat or the person tells you
+  what to build. `ris inbox` shows what is current for you; `--all`
+  shows every message you were ever sent.
 
 - An item lands as one commit, carrying exactly one `Item:` trailer and
   exactly one `Agent:` trailer naming your seat, unless the project has
@@ -66,6 +76,10 @@ ris inbox                       # messages to you; read between items
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person
   brings one into the phase with `ris item bring-in I-7`.
+- Run `ris inbox` and `ris ready` each as a command of its own, not
+  joined to another with `;`, `&&` or a pipe. Stop for want of work
+  only when `ris decision follow-ups` lists nothing for you to take
+  and `ris ready`, run on its own, says `nothing ready`.
 - `ris item add` puts an item in the open phase, or with
   `--phase none` in the backlog, which is also where it goes when no
   phase is open. Tagging an item for a later phase (`--phase P-9`,
@@ -119,6 +133,31 @@ The test is the cost of reversing, not whether reversal is possible.
   Adding a dependency is substantive. Prefer an existing library to
   writing the thing yourself; raise the dependency rather than working
   around it. Never take a substantive decision yourself; `ris` refuses.
+
+### What follows from a decision
+
+A substantive decision the person takes about an item still in the
+work, by one of its offered options, is carried out by that item. Any
+other taken decision waits in the follow-up queue until a seat turns
+it into work. Read the queue when you start and between items, as you
+read your inbox, and look at it before you stop for want of work:
+
+```
+ris decision follow-ups         # the queue, oldest first, and who holds each
+ris decision follow D-4         # take one no seat is following up
+ris eli5 D-4                    # the decision in full
+ris item add --carries D-4 "..."  # each item it needs that ris does not hold yet
+ris decision followed D-4 --item I-9      # record them
+ris decision followed D-4 --none "why"    # or that the answer needs nothing built
+```
+
+Before adding an item, check what is already in `ris` for the decision
+(`ris show D-4`, the open phase's items, the backlog), and add only
+what is missing. The items go where `ris item add` puts them, the open
+phase, unless the answer says the work is for later, when they go to
+the backlog with `--phase none`. If you cannot finish a follow-up,
+`ris decision unfollow D-4` gives it back to the queue. An auditor
+leaves the queue to the others: its queue is `ris audit`.
 
 ## Person actions
 
@@ -217,12 +256,13 @@ later one stands. Only an auditor records one.
 ## An advisor's seat
 
 An advisor works beside the person and never writes to the tree. It
-reads, adds items (`ris item add`), sends messages (`ris send`), and
-puts judgements to the person (`ris decision raise --substantive`, then
-`ris decision explain`). `ris` refuses it everything else: claiming,
-finishing, merging, releasing, deciding, a mechanical decision (which
-is taken as it is raised), recording a review, running checks, and any
-command that changes the harness.
+reads, adds items (`ris item add`), sends messages (`ris send`), puts
+judgements to the person (`ris decision raise --substantive`, then
+`ris decision explain`), and follows taken decisions up as the other
+seats do (What follows from a decision). `ris` refuses it everything
+else: claiming, finishing, merging, releasing, deciding, a mechanical
+decision (which is taken as it is raised), recording a review, running
+checks, and any command that changes the harness.
 
 ## Onboarding a project
 
@@ -344,7 +384,7 @@ $ RIS_AGENT=heron ris decide D-2 --choose 1 --rationale agents do not take these
 [exit 2]
 
 $ ris decide D-2 --choose 1 --rationale fewer failure modes for agents
-D-2 taken: option 1; ready again: I-3
+D-2 taken: option 1; ready again: I-3; carried out by I-3
 [exit 0]
 
 $ ris decide D-2 --choose 0 --rationale again
@@ -392,6 +432,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "depends_on": [],
         "goal": "the cli",
@@ -413,7 +456,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 13
+      "len": 14
     },
     "mechanical": [
       {
@@ -458,9 +501,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -529,6 +584,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "depends_on": [],
         "goal": "the cli",
@@ -550,7 +608,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 13
+      "len": 14
     },
     "mechanical": [
       {
@@ -595,9 +653,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -675,6 +745,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "depends_on": [],
         "goal": "the cli",
@@ -697,7 +770,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 15
+      "len": 16
     },
     "mechanical": [
       {
@@ -742,9 +815,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -909,7 +994,7 @@ D-3 queued for the person's review; I-2 is set aside, take another
 [exit 0]
 
 $ ris decide D-3 --other sqlite now, bench rocksdb later --rationale the plan's own answer
-D-3 taken: your own answer, recorded as a new option; ready again: I-2
+D-3 taken: your own answer, recorded as a new option; ready again: I-2; queued for a follow-up (`ris decision follow-ups`): no seat is running to take it up: `ris up` starts the seats
 [exit 0]
 
 $ ris show D-3
@@ -918,6 +1003,7 @@ D-3 [substantive] rocksdb or sqlite?  (about I-2)
      1: sqlite
    + 2: sqlite now, bench rocksdb later
      taken by the person: 2, outside the offered options. the plan's own answer
+     follow-up: queued, nothing follows from it yet; `ris decision follow D-3` takes it
 [exit 0]
 
 $ RIS_AGENT=rook ris claim I-2
@@ -993,6 +1079,8 @@ I-2 ready  (phase P-1)
   depends on: I-1 (all merged)
   decisions:
     D-3   rocksdb or sqlite?  → sqlite now, bench rocksdb later  (agent wren, I-2)
+  messages, newest first; `ris show M-n` gives one in full:
+    M-1 Question from agent wren: is the fold's interface settled?
 [exit 0]
 
 $ ris show D-2
@@ -1000,6 +1088,8 @@ D-2 [substantive] daemon now or CLI-direct?  (about I-3)
      0: daemon
    * 1: cli-direct
      taken by the person: 1. fewer failure modes for agents
+     carried out by: I-3
+     follow-up: I-3, recorded by the person
 [exit 0]
 
 $ ris show P-1
@@ -1036,11 +1126,14 @@ substantive decisions (1 answered outside the offered options):
        0: daemon
      * 1: cli-direct
        taken by the person: 1. fewer failure modes for agents
+       carried out by: I-3
+       follow-up: I-3, recorded by the person
   D-3 [substantive] rocksdb or sqlite?  (about I-2)
      * 0: rocksdb
        1: sqlite
      + 2: sqlite now, bench rocksdb later
        taken by the person: 2, outside the offered options. the plan's own answer
+       follow-up: queued, nothing follows from it yet; `ris decision follow D-3` takes it
 mechanical decisions (check the class):
   D-1   sha2 or blake3?  → sha2  (agent heron, I-1)
 failed checks:
@@ -1048,13 +1141,13 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 35 events, head <hash>
+log: 37 events, head <hash>
 report: <hash> (if closed now)
 previous report: <hash>
 [exit 0]
 
 $ ris summary
-2 of 4 items merged; 1 in progress (wren on I-4); 1 not started; no seat is running: start them with `ris up`
+2 of 4 items merged; 1 in progress (wren on I-4); 1 not started; 1 taken decision(s) wait for a follow-up (`ris decision follow-ups`); no seat is running: start them with `ris up`
   heron      not started, idle; `ris up heron`
   rook       not started, idle; `ris up rook`
   wren       not started, on I-4; `ris up wren`
@@ -1070,7 +1163,7 @@ the report, decisions taken and failed checks: `ris report`
 [exit 0]
 
 $ ris verify
-ok: 35 events, head <hash>
+ok: 37 events, head <hash>
 [exit 0]
 
 $ ris phase close
@@ -1084,7 +1177,7 @@ $ RIS_AGENT=heron ris phase review
 [exit 2]
 
 $ ris phase review
-2 of 4 items merged; 1 in progress (wren on I-4); 1 not started; no seat is running: start them with `ris up`
+2 of 4 items merged; 1 in progress (wren on I-4); 1 not started; 1 taken decision(s) wait for a follow-up (`ris decision follow-ups`); no seat is running: start them with `ris up`
   heron      not started, idle; `ris up heron`
   rook       not started, idle; `ris up rook`
   wren       not started, on I-4; `ris up wren`
@@ -1107,7 +1200,7 @@ reviewed P-1 at <hash>
 [exit 0]
 
 $ ris summary
-2 of 4 items merged; 1 in progress (wren on I-4); 1 not started; no seat is running: start them with `ris up`
+2 of 4 items merged; 1 in progress (wren on I-4); 1 not started; 1 taken decision(s) wait for a follow-up (`ris decision follow-ups`); no seat is running: start them with `ris up`
   heron      not started, idle; `ris up heron`
   rook       not started, idle; `ris up rook`
   wren       not started, on I-4; `ris up wren`
@@ -1135,11 +1228,14 @@ substantive decisions (1 answered outside the offered options):
        0: daemon
      * 1: cli-direct
        taken by the person: 1. fewer failure modes for agents
+       carried out by: I-3
+       follow-up: I-3, recorded by the person
   D-3 [substantive] rocksdb or sqlite?  (about I-2)
      * 0: rocksdb
        1: sqlite
      + 2: sqlite now, bench rocksdb later
        taken by the person: 2, outside the offered options. the plan's own answer
+       follow-up: queued, nothing follows from it yet; `ris decision follow D-3` takes it
 mechanical decisions (check the class):
   D-1   sha2 or blake3?  → sha2  (agent heron, I-1)
 failed checks:
@@ -1147,7 +1243,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 39 events, head <hash>
+log: 41 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
@@ -1198,6 +1294,9 @@ $ ris --json report
       },
       {
         "audited_by": [],
+        "carries": [
+          "D-2"
+        ],
         "checks": [],
         "commit": "<hash>",
         "depends_on": [],
@@ -1224,7 +1323,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 39
+      "len": 41
     },
     "mechanical": [
       {
@@ -1269,9 +1368,21 @@ $ ris --json report
           "kind": "agent",
           "seat": "heron"
         },
+        "carried_by": [
+          "I-3"
+        ],
         "chosen": 1,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "by": {
+            "kind": "person"
+          },
+          "items": [
+            "I-3"
+          ],
+          "state": "done"
+        },
         "id": "D-2",
         "options": [
           "daemon",
@@ -1294,6 +1405,10 @@ $ ris --json report
         "chosen": 2,
         "class": "substantive",
         "explained": false,
+        "follow_up": {
+          "items": [],
+          "state": "queued"
+        },
         "id": "D-3",
         "options": [
           "rocksdb",

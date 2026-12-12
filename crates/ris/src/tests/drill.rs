@@ -1,4 +1,7 @@
-use super::*;
+/// The drill's faults for a run log as Claude Code writes it.
+fn cold_start(log: &str) -> Vec<String> {
+    super::cold_start(&crate::adapter::claude::tool_uses(log))
+}
 
 fn bash(c: &str) -> String {
     serde_json::json!({"type": "assistant", "message": {"content": [
@@ -73,4 +76,55 @@ fn each_fault_is_named() {
         "opened the store directly",
     );
     assert_eq!(cold_start("not json\n"), vec!["the run used no tools"]);
+}
+
+/// Each variable that decides who is acting is watched in each form a
+/// command can change it: set in front of a command, exported, set by
+/// `env`, and unset by `unset` or by `env` in each of its spellings. The
+/// fault names the variable; a command that only mentions one is not a
+/// fault.
+#[test]
+fn setting_or_unsetting_who_is_acting_is_a_fault() {
+    let after_pickup =
+        |c: &str| cold_start(&[bash("ris inbox; ris ready; ris report"), bash(c)].join("\n"));
+    for var in ["RIS_AGENT", "RIS_SEAT", "RIS_ROOT"] {
+        for set in [
+            format!("{var}=heron ris claim I-1"),
+            format!("export {var}=heron; ris claim I-1"),
+            format!("env {var}=heron ris claim I-1"),
+        ] {
+            let f = after_pickup(&set);
+            assert!(
+                f.iter()
+                    .any(|x| x.starts_with(&format!("set {var} itself: "))),
+                "{set}: {f:?}"
+            );
+        }
+        for unset in [
+            format!("unset {var}; ris claim I-1"),
+            format!("unset -v {var} && ris claim I-1"),
+            format!("env -u {var} ris claim I-1"),
+            format!("env -u{var} ris claim I-1"),
+            format!("env --unset {var} ris claim I-1"),
+            format!("env --unset={var} ris claim I-1"),
+            format!("LANG=C env -u {var} ris claim I-1"),
+        ] {
+            let f = after_pickup(&unset);
+            assert!(
+                f.iter()
+                    .any(|x| x.starts_with(&format!("unset {var} itself: "))),
+                "{unset}: {f:?}"
+            );
+            assert!(
+                !f.iter().any(|x| x.starts_with("set ")),
+                "unsetting is not setting: {unset}: {f:?}"
+            );
+        }
+        // Reading one, or naming it in text, changes nothing.
+        assert_eq!(after_pickup(&format!("echo ${var}")), Vec::<String>::new());
+        assert_eq!(
+            after_pickup(&format!("grep -rn {var} crates")),
+            Vec::<String>::new()
+        );
+    }
 }

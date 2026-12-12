@@ -10,12 +10,14 @@ use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId, PhaseId,
 };
 use crate::primitives::ActionState;
-use crate::primitives::{Blocker, DecisionClass, DecisionState, ItemState, MessageKind, RiskLevel};
+use crate::primitives::{
+    Blocker, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind, RiskLevel,
+};
 use crate::refusal::Refusal;
 use crate::state::State;
 use crate::text::Text;
 use crate::transitions::{
-    self, ActionStateKind, CommandKind, DecisionStateKind, ItemStateKind, Move,
+    self, ActionStateKind, CommandKind, DecisionStateKind, FollowUpStateKind, ItemStateKind, Move,
 };
 
 /// What an actor asks for. Every free-text field is a [`Text`], so it
@@ -60,6 +62,30 @@ pub enum Command {
         checks: Vec<CheckId>,
         depends_on: Vec<ItemId>,
         tag: Tag,
+        /// The decisions the item carries out; each must exist.
+        carries: Vec<DecisionId>,
+    },
+    /// Take a queued decision's follow-up, so no one else queues work
+    /// for it while it is held. A paused seat is refused.
+    FollowUpTake {
+        decision: DecisionId,
+        by: Actor,
+    },
+    /// Give a held follow-up back to the queue: its holder, or the
+    /// person.
+    FollowUpReturn {
+        decision: DecisionId,
+        by: Actor,
+    },
+    /// Record what follows from a taken substantive decision: the items
+    /// that carry it out, or, with none named, that nothing is to be
+    /// queued and `why`. Refused to anyone but the holder, or the
+    /// person, while it is held.
+    FollowUpRecord {
+        decision: DecisionId,
+        by: Actor,
+        items: Vec<ItemId>,
+        why: Option<Text>,
     },
     Claim {
         item: ItemId,
@@ -158,12 +184,15 @@ pub enum Command {
         note: Option<Text>,
     },
     /// The runner started a seat's agent, on the person's command. A
-    /// paused seat, or one already running, is refused.
+    /// paused seat, or one already running, is refused. The event's
+    /// text records the runner, and the model and the reasoning level
+    /// the run was given where it was given them.
     RunStart {
         seat: AgentName,
         actor: Actor,
         runner: Text,
         model: Option<Text>,
+        reasoning: Option<Text>,
     },
     /// The seat's agent stopped.
     RunStop {
@@ -283,6 +312,9 @@ impl Command {
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
             Self::Pause { .. } => CommandKind::Pause,
             Self::Resume { .. } => CommandKind::Resume,
+            Self::FollowUpTake { .. } => CommandKind::FollowUpTake,
+            Self::FollowUpReturn { .. } => CommandKind::FollowUpReturn,
+            Self::FollowUpRecord { .. } => CommandKind::FollowUpRecord,
         }
     }
 }
@@ -458,7 +490,17 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             checks,
             depends_on,
             tag,
-        } => item_add(state, goal, checks, depends_on, tag),
+            carries,
+        } => item_add(state, goal, checks, depends_on, tag, carries),
+
+        Command::FollowUpTake { decision, by } => follow_up_take(state, kind, *decision, by),
+        Command::FollowUpReturn { decision, by } => follow_up_return(state, kind, *decision, by),
+        Command::FollowUpRecord {
+            decision,
+            by,
+            items,
+            why,
+        } => follow_up_record(state, kind, *decision, by, items, why.as_ref()),
 
         Command::Claim { item, agent } => claim(state, kind, *item, agent),
 
@@ -561,7 +603,14 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             actor,
             runner,
             model,
-        } => run_start(state, seat, actor, runner, model.as_ref()),
+            reasoning,
+        } => run_start(
+            state,
+            seat,
+            actor,
+            runner,
+            [("model", model), ("reasoning", reasoning)],
+        ),
 
         Command::RunStop {
             seat,
@@ -741,7 +790,13 @@ fn item_add(
     checks: &[CheckId],
     depends_on: &[ItemId],
     tag: &Tag,
+    carries: &[DecisionId],
 ) -> Result<Vec<Effect>, Refusal> {
+    for d in carries {
+        if !state.decisions.contains_key(d) {
+            return Err(Refusal::UnknownDecision(*d));
+        }
+    }
     let open = state.open_phase().map(|p| p.id);
     let to = match tag {
         Tag::Open => open,
@@ -771,6 +826,12 @@ fn item_add(
     ];
     if to != open {
         effects.push(Effect::new(Structure::ItemScoped { item, phase: to }));
+    }
+    if !carries.is_empty() {
+        let mut decisions = carries.to_vec();
+        decisions.sort();
+        decisions.dedup();
+        effects.push(Effect::new(Structure::ItemCarries { item, decisions }));
     }
     Ok(effects)
 }
@@ -953,9 +1014,163 @@ fn decide(
         .with("other", answer),
     };
     let mut effects = vec![taken.with("rationale", rationale)];
+    if d.class == DecisionClass::Substantive {
+        effects.push(follow_up_on_taking(
+            state,
+            decision,
+            by,
+            matches!(chosen, Choice::Option(_)),
+        ));
+    }
     // Items blocked only on this decision come back to Ready.
     effects.extend(unblocked_by(state, Blocker::Decision(decision)));
     Ok(effects)
+}
+
+/// What follows from a substantive decision as it is taken. One about
+/// an item still in the work, answered by an offered option, is carried
+/// by that item, whose brief already shows the answer. Any other (about
+/// no item, about one merged, superseded or retired, or answered in the
+/// decider's own words) is queued for a follow-up.
+pub fn follow_up_on_taking(
+    state: &State,
+    decision: DecisionId,
+    by: &Actor,
+    offered: bool,
+) -> Effect {
+    let in_work = |item: &ItemId| {
+        state.items.get(item).is_some_and(|i| {
+            !matches!(
+                i.state,
+                ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
+            )
+        })
+    };
+    match state.decisions[&decision].about.filter(in_work) {
+        Some(item) if offered => Effect::new(Structure::FollowedUp {
+            decision,
+            by: by.clone(),
+            items: vec![item],
+        }),
+        _ => Effect::new(Structure::FollowUpQueued { decision }),
+    }
+}
+
+fn follow_up_state_kind(f: &FollowUp) -> FollowUpStateKind {
+    match f {
+        FollowUp::Unrecorded => FollowUpStateKind::Unrecorded,
+        FollowUp::Queued => FollowUpStateKind::Queued,
+        FollowUp::Held { .. } => FollowUpStateKind::Held,
+        FollowUp::Done { .. } => FollowUpStateKind::Done,
+    }
+}
+
+/// Look the follow-up's move up in the table, or refuse. Only a taken
+/// substantive decision has one.
+fn follow_up_move(
+    state: &State,
+    decision: DecisionId,
+    command: CommandKind,
+) -> Result<Move<FollowUpStateKind>, Refusal> {
+    let d = state
+        .decisions
+        .get(&decision)
+        .ok_or(Refusal::UnknownDecision(decision))?;
+    if d.class != DecisionClass::Substantive || !matches!(d.state, DecisionState::Taken { .. }) {
+        return Err(Refusal::NoFollowUp(decision));
+    }
+    let kind = follow_up_state_kind(&d.follow_up);
+    transitions::lookup(transitions::FOLLOW_UP, kind, command).ok_or_else(|| match &d.follow_up {
+        FollowUp::Held { by, .. } => Refusal::FollowUpHeld {
+            decision,
+            holder: by.clone(),
+        },
+        FollowUp::Queued => Refusal::FollowUpNotHeld(decision),
+        _ => Refusal::AlreadyFollowedUp(decision),
+    })
+}
+
+/// Refuse `by` a follow-up someone else holds; the person may always
+/// act on one.
+fn require_follow_up_holder(
+    state: &State,
+    decision: DecisionId,
+    by: &Actor,
+) -> Result<(), Refusal> {
+    match &state.decisions[&decision].follow_up {
+        FollowUp::Held { by: holder, .. } if holder != by && *by != Actor::Person => {
+            Err(Refusal::FollowUpHeld {
+                decision,
+                holder: holder.clone(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+fn follow_up_take(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    if let Actor::Agent(seat) = by
+        && state.paused.contains(seat)
+    {
+        return Err(Refusal::SeatPaused(seat.clone()));
+    }
+    follow_up_move(state, decision, kind)?;
+    Ok(vec![Effect::new(Structure::FollowUpTaken {
+        decision,
+        by: by.clone(),
+    })])
+}
+
+fn follow_up_return(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+) -> Result<Vec<Effect>, Refusal> {
+    follow_up_move(state, decision, kind)?;
+    require_follow_up_holder(state, decision, by)?;
+    Ok(vec![Effect::new(Structure::FollowUpReturned {
+        decision,
+        by: by.clone(),
+    })])
+}
+
+fn follow_up_record(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+    items: &[ItemId],
+    why: Option<&Text>,
+) -> Result<Vec<Effect>, Refusal> {
+    follow_up_move(state, decision, kind)?;
+    require_follow_up_holder(state, decision, by)?;
+    for i in items {
+        if !state.items.contains_key(i) {
+            return Err(Refusal::UnknownItem(*i));
+        }
+    }
+    let why = why.filter(|w| !w.as_str().trim().is_empty());
+    if items.is_empty() && why.is_none() {
+        return Err(Refusal::FollowUpNeedsReason(decision));
+    }
+    let mut items = items.to_vec();
+    items.sort();
+    items.dedup();
+    let mut effect = Effect::new(Structure::FollowedUp {
+        decision,
+        by: by.clone(),
+        items,
+    });
+    if let Some(why) = why {
+        effect = effect.with("why", why);
+    }
+    Ok(vec![effect])
 }
 
 /// The items blocked on nothing but `blocker`, moved back to Ready.
@@ -994,12 +1209,14 @@ fn audit(
     })])
 }
 
+/// A run's start, its text the runner and each of `given` (the model
+/// and the reasoning level) that the run was given.
 fn run_start(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
     runner: &Text,
-    model: Option<&Text>,
+    given: [(&'static str, &Option<Text>); 2],
 ) -> Result<Vec<Effect>, Refusal> {
     if *actor != Actor::Person {
         return Err(Refusal::SeatControlIsForThePerson);
@@ -1014,8 +1231,10 @@ fn run_start(
         });
     }
     let mut e = Effect::new(Structure::RunStarted { seat: seat.clone() }).with("runner", runner);
-    if let Some(m) = model {
-        e = e.with("model", m);
+    for (field, text) in given {
+        if let Some(t) = text {
+            e = e.with(field, t);
+        }
     }
     Ok(vec![e])
 }

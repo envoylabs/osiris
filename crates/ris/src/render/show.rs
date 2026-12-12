@@ -1,26 +1,28 @@
 //! `ris show <id>`: one record in full.
 
-use ris_core::ids::PhaseId;
+use ris_core::ids::{Actor, PhaseId};
 use ris_core::primitives::{Decision, Item, ItemState, PhaseState};
 
 use super::{
-    Output, action_block, action_json, comma_list, decision_block, decision_json, decision_line,
-    item_json, item_line, message_json, phase_line, phase_state_name, shown_state,
+    Output, action_block, action_json, blocker_id, comma_list, decision_block, decision_json,
+    decision_line, item_json, item_line, message_json, message_line, messages_about, phase_line,
+    phase_state_name, shown_state,
 };
 use crate::project::Loaded;
 use crate::schema;
 use crate::style;
 
-/// `ris show <id>`: one record in full. `id` is an item, decision,
-/// phase or message id; anything else is an error naming the forms.
-pub fn show(l: &Loaded, id: &str) -> Result<Output, String> {
+/// `ris show <id>`: one record in full, as `reader` sees it. `id` is an
+/// item, decision, phase or message id; anything else is an error
+/// naming the forms.
+pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
     if let Ok(item) = id.parse::<ris_core::ids::ItemId>() {
         let i = l
             .state
             .items
             .get(&item)
             .ok_or_else(|| format!("no item {item}"))?;
-        return Ok(show_item(l, i));
+        return Ok(show_item(l, i, reader));
     }
     if let Ok(decision) = id.parse::<ris_core::ids::DecisionId>() {
         let d = l
@@ -102,7 +104,9 @@ pub fn show(l: &Loaded, id: &str) -> Result<Output, String> {
     ))
 }
 
-fn show_item(l: &Loaded, i: &Item) -> Output {
+/// An item in full, with the messages about it that `reader` did not
+/// send.
+fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
     let mut s = format!(
         "{} {}  ({})\n  {}\n",
         i.id,
@@ -133,18 +137,14 @@ fn show_item(l: &Loaded, i: &Item) -> Output {
             }
         ));
     }
+    if !i.carries.is_empty() {
+        s.push_str(&format!("  carries out: {}\n", comma_list(&i.carries)));
+    }
     match &i.state {
         ItemState::Claimed { agent } => s.push_str(&format!("  held by: {agent}\n")),
         ItemState::Blocked { on } => s.push_str(&format!(
             "  blocked on: {}\n",
-            on.iter()
-                .map(|b| match b {
-                    ris_core::primitives::Blocker::Decision(d) => d.to_string(),
-                    ris_core::primitives::Blocker::Item(i) => i.to_string(),
-                    ris_core::primitives::Blocker::Action(a) => a.to_string(),
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
+            on.iter().map(blocker_id).collect::<Vec<_>>().join(", ")
         )),
         ItemState::Done { evidence } | ItemState::Merged { evidence, .. } => {
             s.push_str(&format!("  evidence: {}\n", comma_list(evidence)));
@@ -171,6 +171,13 @@ fn show_item(l: &Loaded, i: &Item) -> Output {
         s.push_str("  decisions:\n");
         for d in &decisions {
             s.push_str(&format!("    {}\n", decision_line(l, d)));
+        }
+    }
+    let messages = messages_about(l, i.id, reader);
+    if !messages.is_empty() {
+        s.push_str("  messages, newest first; `ris show M-n` gives one in full:\n");
+        for m in &messages {
+            s.push_str(&format!("    {}\n", message_line(l, m)));
         }
     }
     if !i.check_runs.is_empty() {
@@ -200,5 +207,6 @@ fn show_item(l: &Loaded, i: &Item) -> Output {
             })
             .collect(),
     );
+    data.messages = Some(messages.iter().map(|m| message_json(l, m)).collect());
     Output::of(s.trim_end(), &schema::Show::Item(Box::new(data)))
 }

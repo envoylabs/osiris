@@ -20,6 +20,10 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         role: Role::Builder,
         runner: None,
         model: Some("a-model".to_owned()),
+        reasoning: Some("high".to_owned()),
+        person_setup: None,
+        allow_read: Vec::new(),
+        allow_write: Vec::new(),
         start: true,
     };
     let mut runner = RunnerConfig::default();
@@ -43,19 +47,22 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         git: Some(&git),
     };
     let checks = ChecksConfig::default();
-    let args = agent_args("rook", &cfg, &runner, &checks, &places);
+    let claude = ris::adapter::named(None).unwrap();
+    let args = agent_args(claude, "rook", &cfg, &runner, &checks, &places);
 
-    // The prompt is the seat's own, and the model the one it names.
+    // The prompt is the seat's own, and the model and the reasoning
+    // level the ones it names.
     assert_eq!(
         after(&args, "-p"),
         ris::runner::prompt("rook", Role::Builder)
     );
     assert_eq!(after(&args, "--model"), "a-model");
+    assert_eq!(after(&args, "--effort"), "high");
 
     // Allowed: what the role is, with the project's additions for that
     // role and for no other.
     let allowed = after(&args, "--allowedTools");
-    for rule in ris::runner::allowlist(Role::Builder, &checks, &[]) {
+    for rule in ris::adapter::claude::allowlist(Role::Builder, &checks, &[]) {
         assert!(allowed.contains(&rule), "{rule} is not in {allowed}");
     }
     assert!(allowed.contains("Bash(make:*)"), "{allowed}");
@@ -102,15 +109,18 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         runner.network
     );
 
-    // A seat with no model named asks for none, and one that only reads
-    // is given no git directory to write.
+    // A seat with no model named asks for none, one with no reasoning
+    // level named runs at medium, and one that only reads is given no
+    // git directory to write.
     let reader = AgentConfig {
         role: Role::Auditor,
         model: None,
-        ..cfg
+        reasoning: None,
+        ..cfg.clone()
     };
-    let args = agent_args("wren", &reader, &runner, &checks, &places);
+    let args = agent_args(claude, "wren", &reader, &runner, &checks, &places);
     assert!(!args.contains(&"--model".to_owned()), "{args:?}");
+    assert_eq!(after(&args, "--effort"), "medium");
     assert!(after(&args, "--allowedTools").contains("only-an-auditor"));
     let settings: serde_json::Value = serde_json::from_str(after(&args, "--settings")).unwrap();
     let write = list(&settings["sandbox"]["filesystem"]["allowWrite"]);
@@ -118,4 +128,150 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         !write.iter().any(|w| w.starts_with("repo/.git")),
         "{write:?}"
     );
+
+    // On the other tool the level goes as a setting, as written, and
+    // medium where the binding names none.
+    let codex = ris::adapter::named(Some("codex")).unwrap();
+    let on_codex = AgentConfig {
+        runner: Some("codex".to_owned()),
+        reasoning: Some("xhigh".to_owned()),
+        ..cfg.clone()
+    };
+    let effort = |args: &[String]| -> Vec<String> {
+        args.windows(2)
+            .filter(|w| w[0] == "-c" && w[1].starts_with("model_reasoning_effort="))
+            .map(|w| w[1].clone())
+            .collect()
+    };
+    let args = agent_args(codex, "finch", &on_codex, &runner, &checks, &places);
+    assert_eq!(effort(&args), ["model_reasoning_effort=\"xhigh\""]);
+    let unset = AgentConfig {
+        reasoning: None,
+        ..on_codex
+    };
+    let args = agent_args(codex, "finch", &unset, &runner, &checks, &places);
+    assert_eq!(effort(&args), ["model_reasoning_effort=\"medium\""]);
+}
+
+/// Whether a seat's tool loads the person's own setup: as the seat's
+/// binding says, else as `[runner]` says, else loaded. On each adapter,
+/// with the key on, off and unset in each place, the seat's own winning.
+#[test]
+fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
+    let places = Places {
+        root: Path::new("repo"),
+        rules: Path::new("repo/OSIRIS.md"),
+        dir: Path::new("repo-rook"),
+        git: None,
+    };
+    let checks = ChecksConfig::default();
+    // What shows each adapter's run leaves the person's setup out.
+    let claude = ris::adapter::named(Some("claude")).unwrap();
+    let codex = ris::adapter::named(Some("codex")).unwrap();
+    let left_out = |adapter: &dyn ris::adapter::Adapter, args: &[String]| match adapter.name() {
+        "claude" => args.iter().any(|a| a == "--setting-sources"),
+        _ => args.iter().any(|a| a == "--ignore-user-config"),
+    };
+    for adapter in [claude, codex] {
+        for (seat, runner, loaded) in [
+            (None, None, true),
+            (None, Some(true), true),
+            (None, Some(false), false),
+            (Some(true), None, true),
+            (Some(false), None, false),
+            (Some(true), Some(false), true),
+            (Some(false), Some(true), false),
+        ] {
+            let cfg = AgentConfig {
+                role: Role::Builder,
+                runner: Some(adapter.name().to_owned()),
+                model: None,
+                reasoning: None,
+                person_setup: seat,
+                allow_read: Vec::new(),
+                allow_write: Vec::new(),
+                start: true,
+            };
+            let runner_cfg = RunnerConfig {
+                person_setup: runner,
+                ..RunnerConfig::default()
+            };
+            assert_eq!(runner_cfg.loads_person_setup(&cfg), loaded);
+            let args = agent_args(adapter, "rook", &cfg, &runner_cfg, &checks, &places);
+            assert_eq!(
+                left_out(adapter, &args),
+                !loaded,
+                "{} with the seat's {seat:?} and the runner's {runner:?}: {args:?}",
+                adapter.name()
+            );
+        }
+    }
+}
+
+/// A seat's own read entry reaches its run and no other seat's, on each
+/// adapter: in Claude Code's allowed tools, and in the limits the other
+/// tool's hook holds the seat to. A project-wide read entry reaches
+/// every seat's.
+#[test]
+fn a_seat_s_own_entry_is_in_its_run_alone() {
+    let places = Places {
+        root: Path::new("repo"),
+        rules: Path::new("repo/OSIRIS.md"),
+        dir: Path::new("repo-rook"),
+        git: None,
+    };
+    let checks = ChecksConfig::default();
+    let mut runner = RunnerConfig::default();
+    runner
+        .allow
+        .insert("read".to_owned(), vec!["Bash(cat *)".to_owned()]);
+    // What a run is allowed, as its command line carries it.
+    let allowed = |args: &[String]| -> String {
+        match args.iter().position(|a| a == "--allowedTools") {
+            Some(at) => args[at + 1].clone(),
+            None => {
+                let hook = args
+                    .iter()
+                    .find_map(|a| a.strip_prefix("hooks="))
+                    .expect("the hook is given");
+                let command = format!("v = {hook}").parse::<toml::Table>().unwrap()["v"]
+                    ["PreToolUse"][0]["hooks"][0]["command"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let limits = command.rsplit(' ').next().unwrap();
+                ris::hook::Limits::decoded(limits).unwrap().allow.join(",")
+            }
+        }
+    };
+    for adapter in ["claude", "codex"] {
+        let seat = |allow_read: &[&str]| AgentConfig {
+            role: Role::Builder,
+            runner: Some(adapter.to_owned()),
+            model: None,
+            reasoning: None,
+            person_setup: None,
+            allow_read: allow_read.iter().map(|s| (*s).to_owned()).collect(),
+            allow_write: Vec::new(),
+            start: true,
+        };
+        let tool = ris::adapter::named(Some(adapter)).unwrap();
+        let own = agent_args(
+            tool,
+            "rook",
+            &seat(&["Bash(rg *)"]),
+            &runner,
+            &checks,
+            &places,
+        );
+        let other = agent_args(tool, "finch", &seat(&[]), &runner, &checks, &places);
+        assert!(allowed(&own).contains("Bash(rg *)"), "{adapter}: {own:?}");
+        assert!(
+            !allowed(&other).contains("Bash(rg *)"),
+            "{adapter}: {other:?}"
+        );
+        for args in [&own, &other] {
+            assert!(allowed(args).contains("Bash(cat *)"), "{adapter}: {args:?}");
+        }
+    }
 }

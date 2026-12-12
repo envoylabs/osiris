@@ -7,7 +7,8 @@
 //! same declaration and cannot drift. [`document`] assembles the schema
 //! for format 1: the envelope, the error, and each command's data under
 //! `$defs` as `data.<command>`, with spaces in a command written `_`
-//! (`data.phase_open`). `ris schema` prints it, and it is committed at
+//! (`data.phase_open`), and the document each page draws as
+//! `page.<page>`. `ris schema` prints it, and it is committed at
 //! [`PATH`]; a test regenerates it and fails when the file differs.
 //!
 //! The schema describes what `ris` writes. Within a format, keys are
@@ -69,12 +70,19 @@ pub struct Item {
     /// The unmerged items a ready item depends on, when there are any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<Vec<ItemId>>,
+    /// The decisions it carries out, in id order; absent when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub carries: Vec<DecisionId>,
     /// The decisions about it; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decisions: Option<Vec<Decision>>,
     /// Each run of one of its checks; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_runs: Option<Vec<CheckRun>>,
+    /// The messages about it, or about an item it replaced, that the
+    /// reader did not send, newest first; in `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub messages: Option<Vec<Message>>,
 }
 
 /// One run of a check against an item.
@@ -114,6 +122,32 @@ pub struct Decision {
     /// `ris show D-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raised_at_event: Option<u64>,
+    /// The items that carry it out, named when they were added or in
+    /// its follow-up, in id order; absent when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub carried_by: Vec<ItemId>,
+    /// What follows from it once taken; absent for a decision that is
+    /// open, mechanical, or was taken before follow-ups were recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow_up: Option<FollowUp>,
+}
+
+/// What follows from a taken substantive decision.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FollowUp {
+    /// `queued` (nothing follows from it yet), `held` (someone is
+    /// following it up) or `done`; `unrecorded` only where a command's
+    /// answer names a decision with nothing recorded.
+    pub state: &'static str,
+    /// Who holds it, when held; who recorded it, when done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<Actor>,
+    /// The items recorded as carrying it out, when done; empty when
+    /// none is needed, with `why`.
+    pub items: Vec<ItemId>,
+    /// Why no item is needed, when done with none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A person action.
@@ -222,7 +256,15 @@ pub enum Inbox {
     },
     Seat {
         holding: Vec<Item>,
+        /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
+        /// The ids of the current messages, newest first: those about
+        /// an item that is not merged, retired or superseded, and those
+        /// sent since the open phase opened. The text shows only these
+        /// unless `--all` is given.
+        current: Vec<MessageId>,
+        /// How many of `messages` are not current.
+        earlier: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         checks: Option<Vec<String>>,
     },
@@ -347,6 +389,9 @@ pub struct PhaseState {
     /// The open substantive decisions of the phase, which wait on the
     /// person.
     pub open_decisions: Vec<DecisionId>,
+    /// How many taken decisions, of any phase, wait for a follow-up:
+    /// what `ris decision follow-ups` lists, held by a seat or not.
+    pub follow_ups: usize,
     /// Seats with a setup fault reported in their latest run.
     pub faults: Vec<AgentName>,
     /// Seats whose agent is running.
@@ -441,6 +486,20 @@ pub struct Brief {
     pub decisions: Vec<BriefDecision>,
     /// Older decisions the brief had no room for.
     pub decisions_left_out: usize,
+    /// The messages about the item, or about an item it replaced, that
+    /// the claiming seat did not send, newest first, at most 8.
+    pub messages: Vec<BriefMessage>,
+    /// Older messages about the item the brief left out; `ris show I-n`
+    /// lists them all.
+    pub messages_left_out: usize,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BriefMessage {
+    pub id: MessageId,
+    /// `handoff`, `interfacechanged`, `question` or `finding`.
+    pub kind: String,
+    pub from: Actor,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -553,6 +612,21 @@ pub struct DecisionRef {
     pub decision: DecisionId,
 }
 
+/// `ris decision follow-ups`: the taken substantive decisions with no
+/// follow-up recorded, oldest taken first, held or not.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FollowUps {
+    pub follow_ups: Vec<Decision>,
+}
+
+/// `ris decision follow`, `unfollow` and `followed`: the decision and
+/// its follow-up after the command.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FollowUpRef {
+    pub decision: DecisionId,
+    pub follow_up: FollowUp,
+}
+
 /// `ris decide`: a named decision taken, the walk's outcome, or with
 /// `--json` and no decision the queue.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -562,6 +636,13 @@ pub enum Decide {
         decision: DecisionId,
         /// Items the decision alone had set aside, ready again.
         unblocked: Vec<ItemId>,
+        /// The items recorded as carrying it out as it was taken: the
+        /// item it is about, when that is still in the work and an
+        /// offered option was chosen. Empty otherwise.
+        carried_by: Vec<ItemId>,
+        /// Whether it waits in the follow-up queue (`ris decision
+        /// follow-ups`) for a seat to add what follows from it.
+        queued: bool,
     },
     Walk {
         taken: Vec<DecisionId>,
@@ -650,6 +731,59 @@ pub struct SeatRef {
 pub struct SeatAdded {
     pub seat: String,
     pub role: Role,
+    /// The runner adapter written for it, by name: the one given, or
+    /// `claude` where none was.
+    pub runner: String,
+    /// The model written for it, in the agent tool's own naming; null
+    /// where none was given and it runs on the tool's default.
+    pub model: Option<String>,
+    /// The reasoning level its runs are given: the one written for it,
+    /// or `medium` where none was given.
+    pub reasoning: String,
+    /// Whether its runs load the person's own setup for its agent tool.
+    pub person_setup: bool,
+}
+
+/// `ris seat set`: the seat's binding as it now stands.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatBound {
+    pub seat: String,
+    /// The runner adapter it names, by name.
+    pub runner: String,
+    /// The model it names; null where it names none and runs on the
+    /// tool's default.
+    pub model: Option<String>,
+    /// The reasoning level its runs are given: the one it names, or
+    /// `medium` where it names none.
+    pub reasoning: String,
+    /// Whether its runs load the person's own setup for its agent tool.
+    pub person_setup: bool,
+    /// What it alone may use to read, beside the project-wide and its
+    /// role's lists.
+    pub allow_read: Vec<String>,
+    /// What it alone may use to write.
+    pub allow_write: Vec<String>,
+}
+
+/// `ris seat allow`: the project-wide allow lists as they now stand.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Allowed {
+    /// What every seat may use to read (`[runner.allow] read`).
+    pub read: Vec<String>,
+    /// What every writing seat may use to write (`[runner.allow]
+    /// write`).
+    pub write: Vec<String>,
+}
+
+/// `ris seat name-runners`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RunnersNamed {
+    /// The seats whose bindings named no runner and now name `runner`,
+    /// in name order; empty when every binding named one.
+    pub seats: Vec<String>,
+    /// The runner written for them, which is how a binding naming none
+    /// is read.
+    pub runner: String,
 }
 
 /// `ris seat start`: the run it waited for, once it has stopped.
@@ -659,6 +793,15 @@ pub struct SeatStopped {
     /// The agent's exit status; null when a signal ended it.
     pub status: Option<i32>,
     pub log: String,
+}
+
+/// `ris seat hook`: the verdict on one tool call. An agent tool runs
+/// the command without `--json` and reads the answer in its own shape.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SeatHook {
+    pub allowed: bool,
+    /// Why the call is refused; null when it is allowed.
+    pub reason: Option<String>,
 }
 
 /// `ris seat pause` and `ris seat resume`: one of `paused` and
@@ -759,6 +902,9 @@ pub struct PhaseClosed {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Status {
     pub seats: Vec<SeatStatus>,
+    /// How many taken decisions wait for a follow-up: what `ris
+    /// decision follow-ups` lists, held by a seat or not.
+    pub follow_ups: usize,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -778,6 +924,23 @@ pub struct SeatStatus {
     /// For a seat not running that has run: why it stopped. Null while
     /// it runs and before its first run.
     pub stopped: Option<crate::status::Stopped>,
+    /// The runner adapter the seat's next run uses, by name.
+    pub runner: String,
+    /// The model the seat's binding asks for, in the agent tool's own
+    /// naming; null where the binding names none and the seat runs on
+    /// the tool's default.
+    pub model: Option<String>,
+    /// The reasoning level the seat's next run is given, in the agent
+    /// tool's own naming: its binding's, or `medium` where the binding
+    /// names none.
+    pub reasoning: String,
+    /// Whether the seat's next run loads the person's own setup for its
+    /// agent tool: as its binding says, else as `[runner] person_setup`
+    /// says, else true.
+    pub person_setup: bool,
+    /// What holds the seat on that agent tool, a line each, where that
+    /// is not the per-role list of commands; empty where it is.
+    pub held_by: Vec<String>,
 }
 
 /// `ris scan`, clean. A hit is the `leak` error instead.
@@ -846,6 +1009,11 @@ pub struct Map {
     /// The calls around the phase's changed functions, for the page's
     /// view of one function; empty when no file is read inside.
     pub call_graph: crate::map::CallGraph,
+    /// The colours of the code the page draws, by path: the coloured
+    /// spans of each line of a file's diff and of each function
+    /// `call_graph` gives in full. A file whose language is not known,
+    /// or with nothing coloured, is left out; empty when `base` is null.
+    pub colours: std::collections::BTreeMap<String, crate::colour::LineColours>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -868,6 +1036,46 @@ pub struct MapTests {
     pub changed: usize,
     pub added: u64,
     pub removed: u64,
+}
+
+/// The open phase's map kept current, for a page to draw
+/// (`crate::map_live`): every key `ris map` gives, and beside them what
+/// the document was computed from. With no phase open there is no map,
+/// and none of `ris map`'s keys.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MapLive {
+    /// Whether a phase is open. With none, `ris map`'s keys are absent.
+    pub open: bool,
+    #[serde(flatten)]
+    pub map: Option<Map>,
+    /// The item whose merge put the phase's branch at `tip`; null when
+    /// no merge recorded in the log did (the branch has no item merged
+    /// yet, or was moved by hand), and with no phase open.
+    pub tip_item: Option<ItemId>,
+    /// When that merge was recorded, in milliseconds since the Unix
+    /// epoch, as the log's times are; null where `tip_item` is.
+    pub tip_merged_at: Option<u64>,
+    /// When the latest risk judgement the map carries was recorded, in
+    /// milliseconds since the Unix epoch; null with none.
+    pub judged_at: Option<u64>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch. It is built again only when the phase's branch moves, a
+    /// risk judgement is recorded, or a phase opens or closes, so its
+    /// age says nothing of whether it is current: `looked_at` does.
+    pub built_at: u64,
+    /// When what follows the work last looked at it and found this
+    /// document still the map, in milliseconds since the Unix epoch:
+    /// `built_at` when it was built, and later at most every half of
+    /// `stale_after_seconds` while looks succeed.
+    pub looked_at: u64,
+    /// How long ago `looked_at` may be, by the reader's clock, before
+    /// the page says the document is not current: longer than that, and
+    /// what follows the work has stopped looking. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the latest look at the work failed, or the latest build of
+    /// the map, while none since has succeeded: the rest of the
+    /// document is the last one built. Null while they succeed.
+    pub look_error: Option<String>,
 }
 
 // ---- the error ----
@@ -936,6 +1144,230 @@ pub struct FailedCheck {
     pub evidence: String,
 }
 
+// ---- what a page draws ----
+
+/// The progress of the work, for the progress page to draw: built from
+/// the log and from what the seats' runs say, with the same types `ris
+/// summary --json` uses for the parts it also carries.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Progress {
+    /// The open phase; null with none open.
+    pub phase: Option<PhaseHead>,
+    /// The open phase's state in one line and as counts, as `ris
+    /// summary` gives it; null with no phase open.
+    pub phase_state: Option<PhaseState>,
+    /// With no phase open, the phase the next `ris phase open` opens
+    /// and the items tagged for it; null with a phase open.
+    pub next_phase: Option<NextPhase>,
+    /// The open phase's items that are neither superseded nor retired,
+    /// in id order; empty with no phase open.
+    pub items: Vec<ProgressItem>,
+    /// What waits on what in the open phase: the tree `ris summary`
+    /// draws, with the open decisions and person actions attached.
+    pub graph: Graph,
+    /// Every seat, as `ris summary` gives it.
+    pub seats: Vec<SummarySeat>,
+    /// The open substantive decisions of every phase, which wait on the
+    /// person: what `ris decide` walks.
+    pub decisions: Vec<Decision>,
+    /// Every failed run of a check on the open phase's items, newest
+    /// first.
+    pub failed_checks: Vec<FailedRun>,
+    /// The latest claims, merges, findings, decisions and seats
+    /// starting or stopping, in the whole log, newest first; at most
+    /// 30.
+    pub events: Vec<ProgressEvent>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale: twice the longest a window that follows the
+    /// work leaves one unbuilt, so an older one says the window has
+    /// stopped following. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// An item as the progress page lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ProgressItem {
+    pub id: ItemId,
+    /// The start of its goal: its first sentence, cut at 120
+    /// characters and ending in `…` when cut.
+    pub goal_start: String,
+    /// Its state as `ris summary` shows it: `ready`, `waiting` (ready,
+    /// with a dependency not yet merged), `claimed`, `blocked`, `done`
+    /// or `merged`.
+    pub state: &'static str,
+    /// The seat holding it while claimed, and the seat that did it once
+    /// done or merged; null otherwise.
+    pub seat: Option<AgentName>,
+    /// What it waits on, by id: for a blocked item, the decisions,
+    /// items and person actions it is set aside on; for a waiting one,
+    /// its dependencies not yet merged. Empty otherwise.
+    pub waits_on: Vec<String>,
+    /// The seats that have reviewed it, in order; empty while no
+    /// auditor has.
+    pub audited_by: Vec<AgentName>,
+}
+
+/// The items outside the open phase, for the window's Backlog view to
+/// draw: every item that has no phase or is tagged for a phase not yet
+/// open, and is not merged, retired or superseded. Built from the log
+/// alone.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Backlog {
+    /// The open phase, which an item is brought into; null with none
+    /// open.
+    pub open: Option<PhaseId>,
+    /// What the view says at its top: how many items there are, how many
+    /// of them are tagged for a phase not yet open and how many for
+    /// none.
+    pub line: String,
+    /// Each item once, in id order.
+    pub items: Vec<BacklogItem>,
+    /// The items by the phase they wait for: each phase not yet open
+    /// that has items tagged for it, in phase order, then the items with
+    /// no phase. A group with no items is left out.
+    pub groups: Vec<BacklogGroup>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// The items tagged for one phase, or for none, as the tree `ris
+/// summary` draws of them.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BacklogGroup {
+    /// The phase they are tagged for; null for the items with no phase.
+    pub phase: Option<PhaseId>,
+    /// The tree's lines, in the order `ris summary` draws them: an item
+    /// that waits on another of the group's is drawn beneath it.
+    pub lines: Vec<TreeLine>,
+}
+
+/// A line of a tree as `ris summary` draws it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct TreeLine {
+    /// The node it draws, by id.
+    pub id: String,
+    /// What is drawn before the node: the branches of the lines above it
+    /// that run past it, then its own (`├── ` or `└── `, and `├╌╌ ` or
+    /// `└╌╌ ` where its parent informs it). Empty for a root.
+    pub branch: String,
+    /// The node is drawn in full on a line above, under another parent:
+    /// this line names it only.
+    pub above: bool,
+}
+
+/// An item as the Backlog view lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct BacklogItem {
+    pub id: ItemId,
+    /// The phase it is tagged for; null for none.
+    pub phase: Option<PhaseId>,
+    /// The start of its goal, as the progress page's items carry it.
+    pub goal_start: String,
+    /// Its goal, whole.
+    pub goal: String,
+    /// Its state as `ris summary` shows it: `ready`, `waiting` (ready,
+    /// with a dependency not yet merged) or `blocked`.
+    pub state: &'static str,
+    /// What it waits on, by id, as the progress page's items carry it.
+    pub waits_on: Vec<String>,
+    /// The items it depends on, merged or not, a replaced one named by
+    /// what replaced it, in the order it was added with.
+    pub depends_on: Vec<ItemId>,
+    /// The command that brings it into the open phase; null with no
+    /// phase open.
+    pub bring_in: Option<String>,
+}
+
+/// The decisions taken, for the window's Decisions view to draw: every
+/// decision taken, in every phase. Built from the log alone.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Decisions {
+    /// What the view says at its top: how many decisions have been
+    /// taken, and how many of them were substantive and how many
+    /// mechanical.
+    pub line: String,
+    /// Every decision taken, the newest first.
+    pub decisions: Vec<TakenDecision>,
+    /// Every phase the log has, the newest first, for the view to
+    /// narrow its list to one and to head each phase's decisions with.
+    pub phases: Vec<PhaseHead>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// A decision taken, with its case: what `ris eli5 --json` gives for it,
+/// and when it was taken.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct TakenDecision {
+    /// When it was taken, in milliseconds since the Unix epoch; 0 when
+    /// unknown.
+    pub taken_at: u64,
+    /// The phase that was open when it was taken; null when none was.
+    pub phase: Option<PhaseId>,
+    pub decision: Decision,
+    /// Null when no explanation is recorded.
+    pub explanation: Option<Explanation>,
+}
+
+/// A run of one of an item's checks that failed.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FailedRun {
+    pub item: ItemId,
+    pub check: CheckId,
+    pub evidence: EvidenceId,
+    /// When it ran, in milliseconds since the Unix epoch; 0 when
+    /// unknown.
+    pub at: u64,
+    /// A later run of the same check on the same item passed.
+    pub passed_since: bool,
+}
+
+/// One event of the log, as the progress page lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ProgressEvent {
+    /// Its position in the log.
+    pub seq: u64,
+    /// When it was written, in milliseconds since the Unix epoch; 0
+    /// when unknown.
+    pub at: u64,
+    /// `claim`, `merge`, `finding`, `decision_raised`,
+    /// `decision_taken`, `seat_started` or `seat_stopped`.
+    pub kind: &'static str,
+    /// Who did it: the seat that claimed, merged, sent, started or
+    /// stopped, or who raised or took the decision. Null for a merge of
+    /// an item no seat claimed.
+    pub by: Option<Actor>,
+    /// The item it is about, where there is one.
+    pub item: Option<ItemId>,
+    /// The decision it is about, for a decision raised or taken.
+    pub decision: Option<DecisionId>,
+    /// The event in words, on one line.
+    pub line: String,
+}
+
 // ---- the document ----
 
 /// Every command, as its subcommand path, with the schema of its
@@ -950,11 +1382,15 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("logs", g.subschema_for::<Logs>()),
         ("rules", g.subschema_for::<Rules>()),
         ("seat add", g.subschema_for::<SeatAdded>()),
+        ("seat set", g.subschema_for::<SeatBound>()),
+        ("seat name-runners", g.subschema_for::<RunnersNamed>()),
+        ("seat allow", g.subschema_for::<Allowed>()),
         ("seat start", g.subschema_for::<SeatStopped>()),
         ("seat stopped", g.subschema_for::<SeatRef>()),
         ("seat pause", g.subschema_for::<SeatsSet>()),
         ("seat resume", g.subschema_for::<SeatsSet>()),
         ("seat fault", g.subschema_for::<SeatRef>()),
+        ("seat hook", g.subschema_for::<SeatHook>()),
         ("phase open", g.subschema_for::<PhaseOpened>()),
         ("phase review", g.subschema_for::<PhaseReviewed>()),
         ("phase close", g.subschema_for::<PhaseClosed>()),
@@ -972,6 +1408,10 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("action done", g.subschema_for::<ActionDone>()),
         ("decision raise", g.subschema_for::<DecisionRef>()),
         ("decision explain", g.subschema_for::<DecisionRef>()),
+        ("decision follow-ups", g.subschema_for::<FollowUps>()),
+        ("decision follow", g.subschema_for::<FollowUpRef>()),
+        ("decision unfollow", g.subschema_for::<FollowUpRef>()),
+        ("decision followed", g.subschema_for::<FollowUpRef>()),
         ("eli5", g.subschema_for::<Case>()),
         ("decide", g.subschema_for::<Decide>()),
         ("check", g.subschema_for::<Checks>()),
@@ -1007,12 +1447,26 @@ pub fn data_name(command: &str) -> String {
     format!("data.{}", command.replace(' ', "_"))
 }
 
+/// Every document a page of `ris` draws, by the page's name, with its
+/// schema. Each is under `$defs` as `page.<name>`. A page's document is
+/// not an envelope: it is built for the page, not printed by a
+/// command.
+pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
+    vec![
+        ("progress", g.subschema_for::<Progress>()),
+        ("map", g.subschema_for::<MapLive>()),
+        ("backlog", g.subschema_for::<Backlog>()),
+        ("decisions", g.subschema_for::<Decisions>()),
+    ]
+}
+
 /// The JSON Schema of the `--json` contract, format 1.
 pub fn document() -> Value {
     let mut g = SchemaSettings::draft2020_12()
         .for_serialize()
         .into_generator();
     let commands = commands(&mut g);
+    let pages = pages(&mut g);
     let error = g.subschema_for::<Error>();
     let mut defs = g.take_definitions(true);
     let mut any = Vec::new();
@@ -1020,6 +1474,9 @@ pub fn document() -> Value {
         let name = data_name(command);
         any.push(json!({ "$ref": format!("#/$defs/{name}") }));
         defs.insert(name, schema.to_value());
+    }
+    for (page, schema) in pages {
+        defs.insert(format!("page.{page}"), schema.to_value());
     }
     defs.insert(
         "envelope.success".to_owned(),
@@ -1053,7 +1510,8 @@ pub fn document() -> Value {
         "description": "Every outcome of every ris command run with --json is one envelope \
                         on stdout; a stream prints one envelope per line. The data of each \
                         command is under $defs as data.<command>, with _ for a space in the \
-                        command. Objects are open: within a format keys are added, never \
+                        command. The document a page of ris draws is under $defs as \
+                        page.<page>. Objects are open: within a format keys are added, never \
                         removed, renamed or reshaped.",
         "oneOf": [
             { "$ref": "#/$defs/envelope.success" },

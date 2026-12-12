@@ -65,6 +65,13 @@ pub enum CommandKind {
     ActionDone,
     /// The person giving an open action a check that closes it.
     SetActionCheck,
+    /// Taking a queued decision's follow-up, so no one else takes it.
+    FollowUpTake,
+    /// Giving a held follow-up back to the queue.
+    FollowUpReturn,
+    /// Recording what follows from a taken decision: the items that
+    /// carry it out, or that nothing is to be queued.
+    FollowUpRecord,
 }
 
 impl CommandKind {
@@ -98,6 +105,9 @@ impl CommandKind {
         Self::RunStop,
         Self::SetupFault,
         Self::JudgeRisk,
+        Self::FollowUpTake,
+        Self::FollowUpReturn,
+        Self::FollowUpRecord,
     ];
 }
 
@@ -261,6 +271,39 @@ pub const ACTION: &[(ActionStateKind, CommandKind, Move<ActionStateKind>)] = {
     &[
         (S::Open, C::ActionDone, Move::To(S::Done)),
         (S::Open, C::SetActionCheck, Move::Stay),
+    ]
+};
+
+/// The shape of a taken substantive decision's follow-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FollowUpStateKind {
+    /// Nothing recorded: taken before follow-ups were recorded.
+    Unrecorded,
+    Queued,
+    Held,
+    Done,
+}
+
+impl FollowUpStateKind {
+    pub const ALL: &[FollowUpStateKind] = &[Self::Unrecorded, Self::Queued, Self::Held, Self::Done];
+}
+
+/// Commands that act on a taken substantive decision's follow-up, from
+/// each state. Who may act on a held one is checked beside the table:
+/// its holder, or the person.
+pub const FOLLOW_UP: &[(FollowUpStateKind, CommandKind, Move<FollowUpStateKind>)] = {
+    use CommandKind as C;
+    use FollowUpStateKind as S;
+    &[
+        (S::Queued, C::FollowUpTake, Move::To(S::Held)),
+        (S::Queued, C::FollowUpRecord, Move::To(S::Done)),
+        (S::Held, C::FollowUpReturn, Move::To(S::Queued)),
+        (S::Held, C::FollowUpRecord, Move::To(S::Done)),
+        // A decision taken before follow-ups were recorded counts as
+        // followed up, and is never queued; what followed from it may
+        // still be recorded.
+        (S::Unrecorded, C::FollowUpRecord, Move::To(S::Done)),
+        // Done: nothing. A further item names the decision when added.
     ]
 };
 

@@ -50,3 +50,103 @@ fn the_rules_say_a_test_does_not_depend_on_its_machine() {
         assert!(said.contains(part), "missing {part:?} in:\n{tests}");
     }
 }
+
+/// A project with the seats rook and wren.
+fn two_seats() -> Config {
+    Config::parse("[agents.rook]\nrole = \"builder\"\n[agents.wren]\nrole = \"auditor\"\n").unwrap()
+}
+
+fn agent(name: &str) -> Actor {
+    Actor::Agent(AgentName(name.to_owned()))
+}
+
+/// A seat's command run in a shell that replayed the person's startup
+/// carries RIS_AGENT=person, or whatever that startup set: the run's
+/// mark keeps it the seat's, so a person-only command is refused as
+/// the seat's.
+#[test]
+fn a_runs_mark_names_the_seat_whatever_ris_agent_says() {
+    let root = Path::new("project");
+    let config = two_seats();
+    for said in [Some("person"), Some("wren"), Some("kite"), Some(""), None] {
+        assert_eq!(
+            actor_from(Some("rook"), Some(root), said, root, &config).unwrap(),
+            agent("rook"),
+            "RIS_AGENT {said:?}"
+        );
+    }
+}
+
+/// A mark naming no seat is refused, and is not passed over for
+/// RIS_AGENT: the person's name is no seat's.
+#[test]
+fn a_mark_naming_no_seat_is_refused() {
+    let root = Path::new("project");
+    let config = two_seats();
+    for mark in ["kite", "person"] {
+        let refused = actor_from(Some(mark), Some(root), Some("person"), root, &config);
+        match refused {
+            Err(CliError::UnknownSeatMark(name)) => assert_eq!(name, mark),
+            other => panic!("{mark}: {other:?}"),
+        }
+    }
+    let said = CliError::UnknownSeatMark("kite".into()).to_string();
+    assert!(said.starts_with("refused: RIS_SEAT=kite"), "{said}");
+}
+
+/// With no mark, or a blank one, RIS_AGENT is read as it always was.
+#[test]
+fn with_no_mark_ris_agent_says_who_is_acting() {
+    let root = Path::new("project");
+    let config = two_seats();
+    for mark in [None, Some(""), Some("  ")] {
+        let actor = |said| actor_from(mark, Some(root), said, root, &config);
+        assert_eq!(actor(Some("person")).unwrap(), Actor::Person);
+        assert_eq!(actor(Some(" rook ")).unwrap(), agent("rook"));
+        assert!(matches!(
+            actor(Some("kite")),
+            Err(CliError::UnknownAgent(name)) if name == "kite"
+        ));
+        assert!(matches!(actor(None), Err(CliError::NoActor(_))));
+        assert!(matches!(actor(Some(" ")), Err(CliError::NoActor(_))));
+    }
+}
+
+/// A run is of one project: in another, which a seat's run reaches by
+/// leaving RIS_ROOT out or naming that project in it (as every test
+/// that starts ris in its own scratch project does), RIS_AGENT says
+/// who is acting.
+#[test]
+fn a_mark_counts_only_in_the_project_its_run_was_started_in() {
+    let root = Path::new("scratch");
+    let config = two_seats();
+    for run_root in [None, Some(Path::new("project"))] {
+        assert_eq!(
+            actor_from(Some("rook"), run_root, Some("person"), root, &config).unwrap(),
+            Actor::Person,
+            "run root {run_root:?}"
+        );
+    }
+}
+
+/// The rules put the follow-up queue in the loop: read when a seat
+/// starts and between items, looked at before it stops for want of
+/// work, and worked by taking, adding and recording a follow-up.
+#[test]
+fn the_rules_put_the_follow_up_queue_in_the_loop() {
+    let said = RULES.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "ris decision follow-ups # taken decisions waiting for their work; read between items",
+        "Stop for want of work only when `ris decision follow-ups` lists nothing for you to take",
+        "Read the queue when you start and between items",
+        "ris decision follow D-4",
+        "ris item add --carries D-4",
+        "ris decision followed D-4 --item I-9",
+        "ris decision followed D-4 --none",
+        "add only what is missing",
+        "unless the answer says the work is for later",
+        "An auditor leaves the queue to the others",
+    ] {
+        assert!(said.contains(part), "the rules do not say: {part}");
+    }
+}

@@ -47,6 +47,14 @@ output as it is written, each with `seat` and `line` as `data`. Without
 seat, `ris logs --follow` streams every seat's output the same way, one
 line of output per envelope, and ends once no seat is running; without
 `--follow` it is one document whose `lines` are each `seat` and `line`.
+Where a run's output names the model the tool used, as Claude Code's
+does, a run's first line is `model: <model>`, followed in brackets by
+the model its seat's binding asked for where that differs, or by the
+tool's default where the binding named none; and the next is
+`plugins: <names>; MCP servers: <names>`, what the run loaded of the
+person's own setup (`none` for an empty list). For a tool whose output
+names neither, as the OpenAI agent CLI's does not, a run's first line
+is `plugins and MCP servers: not named in this tool's output`.
 
 ## Values
 
@@ -86,7 +94,9 @@ line of output per envelope, and ends once no seat is running; without
   retired ones left out), `merged`, `in_progress` (claimed, or done and not yet
   merged; each an `item` and the `seat` on it), `set_aside` (the
   blocked items' ids), `not_started`, `open_decisions` (the phase's
-  open substantive decisions, which wait on the person), `faults` (the
+  open substantive decisions, which wait on the person), `follow_ups`
+  (how many taken decisions, of any phase, wait for a follow-up, held
+  by a seat or not: what `ris decision follow-ups` lists), `faults` (the
   seats with a setup fault), `running` (the seats whose agent is
   running; a run whose process is gone is not counted) and
   `ready_to_close` (every item merged, and at least one) and
@@ -187,6 +197,19 @@ line of output per envelope, and ends once no seat is running; without
   retired item.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
+- `ris inbox` as a seat: `holding`, the items it has claimed;
+  `messages`, every message sent to it, oldest first; `current`, the
+  ids of those that are current, newest first: about an item not yet
+  merged, retired or superseded, or sent since the open phase opened;
+  and `earlier`, how many of `messages` are not current. The text shows
+  the current ones and counts the rest, or with `--all` shows the rest
+  after them; the JSON is the same either way.
+- `ris claim I-n` (the brief) carries `messages`, the messages about
+  the item or an item it replaced that the claiming seat did not send,
+  newest first, at most eight, each its `id`, `kind` and `from`, and
+  `messages_left_out`, how many older ones it left out. `ris show I-n`
+  carries the same messages in full under `messages`, every one, as
+  the seat or person running it reads them.
 - `ris audit`: `queue`, the open phase's done and merged items the
   caller has still to review, each with its `id`, `phase`, `goal`,
   `state` and `checks`; with `--all`, earlier phases' too. With an
@@ -194,7 +217,8 @@ line of output per envelope, and ends once no seat is running; without
   --risk <low|medium|high> --why "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
-- `ris status`: `seats`, each with its role, place, branch, claim,
+- `ris status`: `follow_ups`, how many taken decisions wait for a
+  follow-up, as the phase state counts them; and `seats`, each with its role, place, branch, claim,
   `paused`, `running` and `activity`: for a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
@@ -204,10 +228,42 @@ line of output per envelope, and ends once no seat is running; without
   has run, why it stopped (null otherwise): `reason`, the first of
   `usage_limit` (the agent tool's last result says it hit its usage
   limit), `setup_fault` (it reported one in that run), `paused` (by the
-  person), `nothing_left` (its run finished normally holding no item)
-  and `ended` (anything else: killed, an error, or a stop while holding
-  an item); and `resets`, for `usage_limit`, when the limit resets in
-  the tool's own words, or null.
+  person), `work_ready` (its run finished normally holding no item
+  while the open phase has an item it could claim: ready, with every
+  dependency merged, for a lead or a builder), `nothing_left` (its run
+  finished normally holding no item, with none it could claim) and
+  `ended` (anything else: killed, an error, or a stop while holding an
+  item); `resets`, for `usage_limit`, when the limit resets in the
+  tool's own words, or null; and `ready`, for `work_ready`, the ids of
+  the items it could claim, in id order, and empty for any other
+  reason; `runner`, the name of the runner adapter the seat's next run
+  uses (`claude` or `codex`); `model`, the
+  model the seat's binding asks for, in the tool's own naming, or null
+  where the binding names none and the seat runs on the tool's
+  default; `reasoning`, the reasoning level the seat's next run is
+  given, its binding's or `medium` where the binding names none;
+  `person_setup`, whether that run loads the person's own setup for its
+  agent tool (as the binding says, else as `[runner] person_setup`
+  says, else true); and `held_by`, what holds the seat on that agent tool, a line each, where
+  that is not the per-role list of commands alone: empty for `claude`,
+  and for `codex` the sandbox with a hook that refuses a command
+  outside the list and fails open, and the two features of that tool
+  its limits rest on.
+- `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
+  for it (`claude` where none was given), `model`, the model written
+  for it, or null where none was given, `reasoning`, the level its
+  runs are given (`medium` where none was given), and `person_setup`,
+  whether its runs load the person's own setup for its tool. `ris seat
+  set`: the seat's binding as it now stands, `seat`, `runner`, `model`
+  (null where it names none), `reasoning`, `person_setup`, and its own
+  allow lists, `allow_read` and `allow_write`. `ris seat allow`: the
+  project-wide allow lists as they now stand, `read` (every seat's) and
+  `write` (every writing seat's). `ris seat name-runners`: `seats`, those whose
+  bindings named no runner and now name `runner`, in name order, empty
+  when every binding named one.
+- `ris seat hook`: `allowed`, and `reason`, why the tool call is
+  refused, or null. An agent tool runs it without `--json` and reads
+  the answer in the tool's own shape, which this is not.
 - `ris phase open`: `brought_in`, the items that were tagged for the
   phase and are in it, or `moved_on`, the same items when `--move-on`
   moved their tags to the phase after (the other is empty); and
@@ -237,12 +293,51 @@ line of output per envelope, and ends once no seat is running; without
   `ris decide D-n --choose <k>`, or with
   `ris decide D-n --other "<an answer that is none of the options>"`,
   which it should always offer; `--rationale` is optional. Either
-  gives `decision` and `unblocked`, the items the decision alone had
-  set aside. An answer outside the options is recorded as one more
+  gives `decision`; `unblocked`, the items the decision alone had
+  set aside; `carried_by`, the items recorded as carrying it out as it
+  was taken (the item it is about, when that is still in the work and
+  an offered option was chosen; empty otherwise); and `queued`, whether
+  it waits in the follow-up queue for a seat to add what follows from
+  it. An answer outside the options is recorded as one more
   option: `chosen` is its number, one past those offered, and `other`
   its text.
+- What follows from a taken substantive decision. A decision record
+  carries `carried_by`, the items that carry it out, in id order, when
+  there are any, and `follow_up` once it is taken: `state` (`queued`,
+  nothing follows from it yet; `held`, someone is following it up;
+  `done`), `by` (the holder, or who recorded it), `items` (those
+  recorded as carrying it out, empty when none is needed) and `why`
+  (when none is needed). `follow_up` is absent for an open or
+  mechanical decision, and for one taken before follow-ups were
+  recorded, which counts as followed up. An item record carries
+  `carries`, the decisions it carries out, when there are any. `ris
+  decide` writes, with the `decision_taken` of a decision about an item
+  still in the work (not merged, superseded or retired) answered by an
+  offered option, a `followed_up` event naming that item, since the
+  item's brief already shows the answer; for any other it writes
+  `follow_up_queued`. `ris item add --carries D-n` (repeatable) writes
+  an `item_carries` event (`item`, `decisions`) after the item's
+  `item_added`; a decision that does not exist is refused with
+  `unknown_decision`. `ris decision follow-ups` gives `follow_ups`, the
+  queued and held decisions, oldest taken first, each a decision
+  record. `ris decision follow D-n` (event `follow_up_taken`), `ris
+  decision unfollow D-n` (`follow_up_returned`) and `ris decision
+  followed D-n --item I-n ...` or `--none "<why>"` (`followed_up`, its
+  text part carrying `why` when no item is named) each give `decision`
+  and its `follow_up` as it now stands. Any seat may follow a decision
+  up, the advisor included, and so may the person, who may also record
+  or give back one another holds. The refusals: `{"no_follow_up":
+  "D-n"}` for a decision that is open or mechanical,
+  `{"follow_up_held": {"decision", "holder"}}` for a follow-up another
+  holds, `{"follow_up_not_held": "D-n"}` for giving back one nobody
+  holds, `{"already_followed_up": "D-n"}` for one recorded already or
+  taken before follow-ups were recorded, `{"follow_up_needs_reason":
+  "D-n"}` for a record with no item and no reason, and `seat_paused`
+  for a paused seat taking one.
 - `ris watch`: every event as it is appended, including `run_started`
-  and `run_stopped` when the runner starts and stops a seat's agent,
+  (its text `runner`, and `model` and `reasoning` where the run was
+  given them) and `run_stopped` when the runner starts and stops a
+  seat's agent,
   `setup_fault` (with `seat`) when a seat reports a fault in its
   setup, and `risk_judged` (with `phase`, `seat` and `level`) when an
   auditor records a risk judgement.
@@ -324,7 +419,9 @@ type="application/json">`, and draws nothing that is not in it, so any
 other renderer draws the same map from either source. `ris map` with
 no flags, run by the person at a terminal, writes that page to
 `.osiris/map.html` and opens it, in a window of its own or in the
-browser; with `--json` or
+browser; for the open phase's map, where `ris` is built with a window,
+it writes no page and shows the map in the window on the work (`ris
+ui`), on its Map view, where it is kept current; with `--json` or
 `--list`, run by a seat, or with output that is not a terminal,
 nothing is written or opened. `ris map --list --json` gives the same
 document as `ris map --json`. It follows the
@@ -366,6 +463,12 @@ or reshaped.
   ],
   "diffs": {
     "src/store.rs": "diff --git a/src/store.rs b/src/store.rs\nindex ...\n--- a/src/store.rs\n+++ b/src/store.rs\n@@ -1,4 +1,5 @@\n use std::fs;\n+use std::io;\n ..."
+  },
+  "colours": {
+    "src/store.rs": {
+      "old": {},
+      "new": {"1": [[0, 3, "keyword"]], "2": [[0, 3, "keyword"]]}
+    }
   }
 }
 ```
@@ -531,5 +634,161 @@ or reshaped.
   line saying the files differ, and no hunk. Bytes that are not UTF-8
   are replaced. The page draws a clicked node's entry in a pane beside
   the graph, so another renderer can draw the same pane.
+- `colours` holds the colours of the code a page draws, by `path`. An
+  entry has `old` and `new`, each an object from a line's number (from
+  1, as a string) to that line's coloured spans: `old` numbers the file
+  at `base` and holds the lines the file's diff removes, and `new`
+  numbers the file at `tip` and holds the lines its diff adds or keeps
+  as context and the lines of each function `call_graph` gives in
+  full. A span is `[start, end, kind]`: it starts at `start`, ends
+  before `end`, counted in UTF-16 code units from the start of the
+  line, and `kind` is `keyword`, `string`, `comment`, `number`, `type`
+  or `function`. Spans are in order and do not overlap; what lies
+  between them has no colour of its own. A token is read from the whole
+  file on its side, so a comment or string that spans lines is coloured
+  on each. The language is found from the file's name; a file whose
+  language is not known has no entry, a line with nothing coloured has
+  none, and the object is empty when `base` is null.
 
 `crates/ris/tests/map.rs` pins these keys.
+
+## The progress document
+
+The progress of the work is one JSON object that the progress page
+draws (`ris ui` opens the page in a window, which hands it a new
+document whenever the log or a seat's run has moved). No command prints
+it: `ris ui` has no `--json` data. It is in the schema as `Progress`,
+so another renderer can draw the same picture, and where `ris summary
+--json` carries a part the same types are used, so the two cannot
+disagree.
+
+- `phase` is the open phase and `phase_state` its state in one line and
+  as counts, as `ris summary` gives them; both are null with no phase
+  open. Then `next_phase` names the phase the next `ris phase open`
+  opens and the items tagged for it; it is null while a phase is open.
+- `items` are the open phase's items that are neither superseded nor
+  retired, in id order: `id`, `goal_start` (the goal's first sentence,
+  cut at 120 characters), `state` as `ris summary` shows it (`ready`,
+  `waiting`, `claimed`, `blocked`, `done` or `merged`), `seat` (who
+  holds it, or who did it), `waits_on` (the ids it is set aside on or
+  whose merge it waits for) and `audited_by`.
+- `graph` is what waits on what in the open phase, the tree `ris
+  summary` draws, with the open decisions and person actions attached.
+- `seats` is every seat as `ris summary` gives it: running or stopped
+  and why, its last activity and what it holds.
+- `decisions` are the open substantive decisions of every phase, which
+  wait on the person.
+- `failed_checks` are the failed runs of checks on the open phase's
+  items, newest first: `item`, `check`, `evidence`, `at` (milliseconds
+  since the Unix epoch, 0 when unknown) and `passed_since`, true when a
+  later run of the same check on the same item passed.
+- `events` are the latest of the whole log, newest first, at most 30:
+  `seq`, `at`, `kind` (`claim`, `merge`, `finding`, `decision_raised`,
+  `decision_taken`, `seat_started` or `seat_stopped`), `by`, the `item`
+  or `decision` it is about, and `line`, the event in words.
+- `built_at` is when the document was built, in milliseconds since the
+  Unix epoch, and `stale_after_seconds` how old it may be, by the
+  reader's clock, before the page marks it stale (60: twice the 30
+  seconds a following window ever leaves one unbuilt, so an older one
+  says the window has stopped following). `look_error` is why the
+  window's latest look at the work failed, while no look since has
+  succeeded, the rest being the last document built; null while looks
+  succeed.
+
+## The open phase's map, kept current
+
+The open phase's map is also kept as a document for a page that
+follows the work to draw: the Map view of the page `ris ui`
+opens. No command prints it. It is in the schema as
+`page.map`, and it is the map document above with keys added and none
+removed or changed, so what draws `ris map --json` draws this.
+
+It is built again only when what a map shows can have changed: the
+phase's branch moved (a merge), a risk judgement was recorded, or a
+phase opened or closed. A claim, a message and a seat's output build
+nothing.
+
+- `open` says whether a phase is open. With none, the document holds no
+  map: none of the map document's keys is there.
+- `tip`, the map document's own key, is the commit at the tip of the
+  phase's branch. `tip_item` is the item whose merge put it there and
+  `tip_merged_at` when the log recorded that merge, in milliseconds
+  since the Unix epoch; both are null when no recorded merge did (no
+  item is merged yet, or the branch was moved by hand).
+- `judged_at` is when the latest risk judgement the map carries was
+  recorded, or null with none.
+- `built_at` is when the document was built. Its age says nothing of
+  whether it is current, since nothing rebuilds it while the map would
+  be the same. `looked_at` says that: when what follows the work last
+  looked and found the document still the map, which it writes at most
+  every 30 seconds. `stale_after_seconds` (60) is how long ago that may
+  be, by the reader's clock, before the page says the view is not
+  current. A document that differs from the last only in `looked_at`
+  has nothing new to draw.
+- `look_error` is why the latest look at the work, or the latest build
+  of the map, failed, while none since has succeeded, the rest being
+  the last document built; null while they succeed.
+
+`crates/ris/tests/map_live.rs` pins these keys.
+
+## The items outside the open phase
+
+The Backlog view of the page `ris ui` opens draws the items outside
+the open phase: every item that has no phase or is tagged for a phase
+not yet open, and is not merged, retired or superseded. No command
+prints the document. It is in the schema as `page.backlog`. It is built
+from the log alone, with no call to git, again whenever the log's head
+moves and otherwise every 30 seconds.
+
+- `open` is the open phase, which an item is brought into, or null
+  with none open.
+- `line` is what the view says at its top: how many items there are,
+  and how many of them are tagged for a phase not yet open and how many
+  for none.
+- `items` lists each item once, in id order: `id`, `phase` (the phase
+  it is tagged for, or null), `goal_start` (as the progress document's
+  items carry it), `goal` whole, `state` as `ris summary` shows it
+  (`ready`, `waiting` or `blocked`), `waits_on` (the ids it is set aside
+  on or whose merge it waits for), `depends_on` (every item it depends
+  on, merged or not, a replaced one named by what replaced it) and
+  `bring_in`, the command that brings it into the open phase (`ris item
+  bring-in I-n`), or null with no phase open.
+- `groups` are the items by the phase they wait for: each phase not yet
+  open that has items tagged for it, in phase order, then the items
+  with no phase; a group with no items is left out. Each has its
+  `phase` (null for none) and its `lines`, the tree `ris summary` draws
+  of those items, in its order: `id`, `branch` (what is drawn before the
+  item, as the summary's text draws it; empty for a root) and `above`
+  (the item is drawn in full on a line above, under another parent).
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+`crates/ris/tests/backlog.rs` pins these keys.
+
+## The decisions taken
+
+The Decisions view of the page `ris ui` opens reads back over the
+decisions taken, in every phase. No command prints the document. It is
+in the schema as `page.decisions`. It is built from the log alone, by
+the code `ris eli5` prints a decision with, again whenever the log's
+head moves and otherwise every 30 seconds. An open decision is not in
+it.
+
+- `line` is what the view says at its top: how many decisions have
+  been taken, and how many of them were substantive and how many
+  mechanical.
+- `decisions` lists every decision taken, the newest first: `taken_at`,
+  when it was taken, in milliseconds since the Unix epoch (0 when
+  unknown), `phase`, the phase that was open when it was taken (null
+  when none was), and `decision` and `explanation` as `ris eli5 --json`
+  gives them. A text removed from the log reads `[text removed]`, as
+  `ris show` prints it.
+- `phases` lists every phase the log has, the newest first, each as
+  `ris report --json` gives its phase: `id`, `goal`, `state` and
+  `branch`.
+  The view narrows its list to one of them, and heads each phase's
+  decisions with its id and goal.
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+`crates/ris/tests/decisions.rs` pins these keys.

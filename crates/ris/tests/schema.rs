@@ -16,7 +16,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Waits until told to stop, as an agent at work does.
 const AGENT: &str = "#!/bin/sh\nprintf 'hello from %s\\n' \"$RIS_AGENT\"\n\
@@ -160,7 +160,17 @@ fn every_command_s_real_output_fits_the_committed_schema() {
          [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
     )
     .unwrap();
-    r.ok(None, &["seat", "add", "rook", "--role", "builder"]);
+    let added = r.ok(None, &["seat", "add", "rook", "--role", "builder"]);
+    assert_eq!(added["runner"], "claude", "{added}");
+    let named = r.ok(None, &["seat", "name-runners"]);
+    assert_eq!(named["seats"], json!(["heron", "wren"]), "{named}");
+    let bound = r.ok(None, &["seat", "set", "rook", "--model", "some-model"]);
+    assert_eq!(bound["model"], "some-model", "{bound}");
+    let bound = r.ok(None, &["seat", "set", "rook", "--add-read", "Bash(rg *)"]);
+    assert_eq!(bound["allow_read"], json!(["Bash(rg *)"]), "{bound}");
+    let allowed = r.ok(None, &["seat", "allow", "--add-read", "Bash(cat *)"]);
+    assert_eq!(allowed["read"], json!(["Bash(cat *)"]), "{allowed}");
+    assert_eq!(allowed["write"], json!([]), "{allowed}");
 
     // A phase, its items and what is said about them.
     r.ok(None, &["phase", "open", "fit the schema"]);
@@ -268,6 +278,17 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         ],
     );
     assert_eq!(taken["unblocked"], serde_json::json!(["I-1"]), "{taken}");
+    // Answered outside its options, D-2 waits for a follow-up.
+    let follow_ups = r.ok(heron, &["decision", "follow-ups"]);
+    assert_eq!(follow_ups["follow_ups"][0]["id"], "D-2", "{follow_ups}");
+    let held = r.ok(heron, &["decision", "follow", "D-2"]);
+    assert_eq!(held["follow_up"]["state"], "held", "{held}");
+    r.ok(heron, &["decision", "unfollow", "D-2"]);
+    let done = r.ok(
+        heron,
+        &["decision", "followed", "D-2", "--none", "I-1 carries it"],
+    );
+    assert_eq!(done["follow_up"]["state"], "done", "{done}");
     r.ok(heron, &["claim", "I-1"]);
 
     // Person actions: one that closes itself by its check, one done by
@@ -451,6 +472,10 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     // stop recorded by hand, pauses and resumes, the logs.
     r.ok(None, &["worktree", "rook"]);
     r.ok(heron, &["seat", "fault", "cannot reach the registry"]);
+    // An agent tool's hook, asked with limits it cannot read: a refusal
+    // is its answer, and a successful run.
+    let refused = r.ok(None, &["seat", "hook", "not-the-limits"]);
+    assert_eq!(refused["allowed"], false, "{refused}");
     let stop = |seat: &str| fs::write(r.repo.join(format!(".osiris/stop-{seat}")), "").unwrap();
     stop("rook");
     let stopped = r.ok(None, &["seat", "start", "rook", "--quiet"]);

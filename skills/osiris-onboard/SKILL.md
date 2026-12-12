@@ -30,10 +30,25 @@ rules hold throughout:
 4. Draft the harness in `.osiris/config.toml` for the person to
    approve: an `[agents.<name>]` table per seat (pseudonyms, never a
    real name; one lead and one auditor at least, builders as wanted;
-   `role`, and `model` if they name one), and the `[runner]` lines the
+   `role`, `runner` (`claude` or `codex`, the agent tool that runs the
+   seat), and `model` if they name one), and the `[runner]` lines the
    project needs (`write` for the build tool's cache, `[runner.allow]`
-   for its build and test commands). Show the draft; write it once they
-   approve. The file is theirs: they change it, and `ris up` applies it.
+   for its build and test commands, by role or as `write` for every
+   writing seat). A seat on `codex` reads files with shell commands and
+   has none built in: list the ones it reads with under `[runner.allow]`
+   `read` (every seat) or the seat's own `allow_read`, for example
+   `Bash(cat *)`, `Bash(ls *)`, `Bash(head *)`, `Bash(tail *)`,
+   `Bash(wc *)`, `Bash(nl *)`, `Bash(sed -n *)`, `Bash(rg *)` and
+   `Bash(grep *)`, or `ris up` will not start it; say that a listed
+   command runs with any arguments, so the lists are a guardrail and the
+   sandbox the boundary. Tell them that a seat loads their
+   own setup for its tool by default (their settings, plugins, hooks,
+   MCP servers and skills, or the OpenAI agent CLI's `config.toml`), so
+   a hook or plugin of theirs acts on every seat's session, and that
+   `person_setup = false` in a seat's table, or in `[runner]` for every
+   seat, leaves it out; ask which they want. Show the draft; write it
+   once they approve. The file is theirs: they change it, and `ris up`
+   applies it.
 
 ## 2. Checks
 
@@ -133,3 +148,14 @@ role. The main checkout is the person's and stays on the main line; the
 phase branch is checked out nowhere and moves only by merges. The
 auditor reads merged work from the phase branch and never writes. Tell the person that `ris summary` is where they check in
 and `ris down` stops the seats.
+
+Each standing decision imported with an answer is a taken decision
+about no item, so it waits in the follow-up queue (`ris decision
+follow-ups`), and `ris summary` counts it there. The seats work that
+queue as the rules say: for each, one records the items already in
+the import that carry it out, adds any that are missing with `ris item
+add --carries D-n`, or, where the code already follows the decision,
+records that none is needed and why. The lead and builders do this in
+any project, and an advisor seat too where there is one, so a project
+with no advisor needs nothing more. Tell the person the queue will
+empty as the seats start.

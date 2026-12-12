@@ -489,6 +489,10 @@ enum Structure {                              // an event's structural part
     SeatPaused { seat }, SeatResumed { seat },
     DecisionRaised { decision, class, by, about, options, recommended },
     DecisionTaken { decision, by, chosen },
+    ItemCarries { item, decisions },          // an item names the decisions it carries out
+    FollowUpQueued { decision },              // taken, with nothing in the work carrying it
+    FollowUpTaken { decision, by }, FollowUpReturned { decision, by },
+    FollowedUp { decision, by, items },       // the items that carry it, or none, with why
     DecisionExplained { decision, by, pros, cons },
     CheckRan { item, check, passed, evidence },
     MessageSent { message, from, to, kind, about },
@@ -586,10 +590,49 @@ Functional core, imperative shell; hexagonal between components.
   that prefer tools.
 - **Agent runners:** one adapter per agent tool. Start an agent on an
   item with a worktree, an environment and the applicable rules; stream
-  its output; report done or failed. Vendor independence lives here.
+  its output; report done or failed. Vendor independence lives here:
+  the runner works out what is the same for every tool (the prompt,
+  where a seat may and may never write, starting the program and
+  keeping its output), and an adapter, picked by the seat's `runner`
+  field, puts it into its tool's terms: the program, the command line
+  with permissions and sandbox in the tool's syntax, the rules files
+  the tool loads, and how its output is read back. Two adapters are
+  built: Claude Code's, and the OpenAI agent CLI's (`runner = "codex"`
+  on a seat). The second tool has no list of allowed commands, so its
+  seats are held by its sandbox (D-146) and, on top of it, by a hook
+  osiris supplies: the tool runs `ris seat hook` before each tool call,
+  and the hook refuses a command outside the role's list, the same list
+  the first adapter renders. The hook is a guardrail that fails open
+  and the sandbox is the boundary;
+  `ris up` and `ris status` say so of each; its output is not yet read
+  back, and is shown as the tool prints it.
+  A seat's binding names its runner, its model and its reasoning level
+  (medium where it names none), and whether its tool loads the person's
+  own setup for that tool (D-187): by default it does, on every tool,
+  so a seat has the settings, plugins, hooks, MCP servers and skills
+  the person has already chosen, and a hook or plugin of theirs acts on
+  the seat's session. `person_setup = false`, in a binding or in
+  `[runner]` for every seat whose binding says nothing, leaves it out
+  (D-190 for Claude Code's flags). What osiris sets for a seat holds
+  over the person's setup either way; where something there would undo
+  it (a `sandbox_mode` in the OpenAI agent CLI's `config.toml` turns the
+  seat's permissions profile off), the seat is refused before it starts
+  (D-191). `ris logs` names at the top of a run the model it used and
+  the plugins and MCP servers it loaded, where the tool's output says.
+  What a seat may use is its role's built-in list and what the allow
+  lists add: `[runner.allow]` `read` for every seat and `write` for
+  every writing seat, a role's list, and a seat's own `allow_read` and
+  `allow_write` (`write` refused on a seat that never writes). Nothing
+  is built in beyond the role's list (D-185): a seat on the OpenAI agent
+  CLI, which reads files with shell commands, is not started by `ris up`
+  until a command to read with is listed for it, and is named with the
+  command that lists them. The lists are a guardrail; a listed command
+  runs with any arguments, and the sandbox is the boundary.
   `ris status` reads how a seat's last run ended and says why it
-  stopped: nothing left to claim, paused by the person, a setup fault,
-  or the agent tool's usage limit with the time it resets.
+  stopped: nothing left to claim, work ready for it (a run that
+  finished holding nothing while the open phase had items it could
+  claim, which it names), paused by the person, a setup fault, or the
+  agent tool's usage limit with the time it resets.
 - **Rules, rendered per tool:** one source, rendered into whatever each
   agent tool reads (`CLAUDE.md`, `AGENTS.md`, and so on).
 - **Human interface:** the CLI's `inbox` and `report` first, or a local
@@ -616,7 +659,11 @@ Functional core, imperative shell; hexagonal between components.
   which the command line builds without) and is held by `ris` run again
   as a process of its own, which serves the page to it under a scheme
   of its own, with no port and no server, and stays until the window is
-  closed, so `ris map` returns as soon as the page is shown. A seat's
+  closed, so `ris map` returns as soon as the page is shown. That page
+  is for a map that is fixed: a git range's, or an earlier phase's. The
+  open phase's map changes, so where `ris` has a window `ris map` shows
+  it in the window on the work (`ris ui`, below), on its Map view,
+  which keeps it current. A seat's
   never opens anything,
   and `ris map --list` prints the files ranked with their reasons. The
   page has three views of the one document: the ranked list, which it
@@ -636,7 +683,38 @@ Functional core, imperative shell; hexagonal between components.
   function most of the repository calls or is called by is said once
   for a file and adds nothing to a function's level. The list gives
   the direct marks first and the one-step marks as a count. A file of
-  another language stays at file level.
+  another language stays at file level. Separately from that reading,
+  the code the page draws (a diff's lines, a function's lines) is
+  coloured by its syntax: the colours are worked out when the map is
+  built, from the whole file on each side of the diff, by a highlighter
+  with definitions for many more languages (syntect, with the
+  definitions two-face adds), and travel in the document, so the page
+  stays self-contained.
+  The progress of the work is a second document and a second page of
+  the same kind: one function builds, from the log and the seats'
+  runs, the open phase and its state, its items, each seat, the
+  decisions waiting, failed checks and the latest events, with the
+  types `ris summary --json` uses; `ris ui`, the person's, opens its
+  page in a window and keeps it current. A page that changes asks for
+  what is new: the window serves, beside the page and under the same
+  scheme, the document as it is at each request, and the page fetches
+  it on a timer, so still no port is opened. The window's process keeps
+  that document current on a thread that only reads the store. The
+  page has a second view, the map of the open phase, drawn by the map
+  page's own script from a document of its own, served at its own path
+  and built again only when a merge moves the phase's branch or a risk
+  judgement is recorded; a third, the items outside the open phase
+  with the command that brings each in, built from the log alone by the
+  summary's own tree; and a fourth, every decision taken with its case,
+  to read through, built from the log alone by the code `ris eli5`
+  prints one with. `ris ui` starts the window as a process of its
+  own and gives the prompt back; the window stays until it is closed,
+  across `ris up` and `ris down` and from one phase to the next, since
+  what it shows is followed from the store. A project has one: the
+  window's process holds a lock on a file in `.osiris` for as long as
+  it lives, which the operating system releases however it ends, so a
+  second `ris ui` says one is open and a window that died leaves
+  nothing to clear.
 - **Language:** Rust for the core, daemon and CLI.
 
 ## Runtime and environments
@@ -777,7 +855,12 @@ spends its effort on loading less, and only what is relevant.
   interface you use changed (here is the diff)", a question to an item's
   owner. No broadcasts and no free chat. Agents read their inbox at
   natural points (before starting an item, after a check runs), not
-  mid-task.
+  mid-task. The inbox shows what is current, newest first: messages
+  about an item not yet merged, retired or superseded, and those sent
+  since the open phase opened; the rest are counted, and `--all` shows
+  them. An item's brief, as `ris claim` and `ris show` print it, lists
+  the messages about the item that the reader did not send, so a
+  handoff is read where the work starts.
 - **Answers instead of raw material.** `ris ready` returns a few lines;
   the agent never loads a status document to work out what is next.
 - **Decisions are memoized reasoning.** A recorded decision with its

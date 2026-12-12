@@ -1193,6 +1193,7 @@ pub fn document(
         edges: edges.into_iter().collect(),
         diffs: BTreeMap::new(),
         call_graph: CallGraph::default(),
+        colours: BTreeMap::new(),
     }
 }
 
@@ -1224,7 +1225,8 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-fn git_line(dir: &Path, args: &[&str]) -> Result<String, String> {
+/// What `git` with `args` prints in `dir`, trimmed.
+pub(crate) fn git_line(dir: &Path, args: &[&str]) -> Result<String, String> {
     git(dir, args).map(|b| String::from_utf8_lossy(&b).trim().to_owned())
 }
 
@@ -1511,7 +1513,40 @@ fn build_in(
         }
     }
     annotate(&mut map, &tree, config);
+    map.colours = colours(dir, range, &map)?;
     Ok(map)
+}
+
+/// The colours of the code the page draws of `map`
+/// ([`crate::colour`]). A token is known only from the whole file, so
+/// each file with a diff, or with a function the calls view shows in
+/// full, is read whole from git at each end of the range: the removed
+/// lines are the base's, every other line the tip's. Only files whose
+/// names a syntax definition is found for are read.
+fn colours(
+    dir: &Path,
+    range: &Range,
+    map: &crate::schema::Map,
+) -> Result<BTreeMap<String, crate::colour::LineColours>, CliError> {
+    let Some(base) = &range.base else {
+        return Ok(BTreeMap::new());
+    };
+    let shown = map
+        .call_graph
+        .functions
+        .iter()
+        .filter(|f| f.lines.is_some());
+    let paths: BTreeSet<&str> = map
+        .diffs
+        .keys()
+        .map(String::as_str)
+        .chain(shown.map(|f| f.path.as_str()))
+        .filter(|path| crate::colour::known(path))
+        .collect();
+    let paths: Vec<&str> = paths.into_iter().collect();
+    let old = read_blobs(dir, base, &paths)?;
+    let new = read_blobs(dir, &range.tip, &paths)?;
+    Ok(crate::colour::of_map(map, &old, &new))
 }
 
 /// The graph document for `range` without its diffs: the nodes, the
@@ -1618,9 +1653,9 @@ fn unified_diff(dir: &Path, base: &str, tip: &str, path: &str) -> Result<String,
 
 /// The page's template: the vendored d3 build goes in at `/*D3*/` and
 /// the document at `/*DATA*/`.
-const PAGE: &str = include_str!("../assets/map.html");
+pub(crate) const PAGE: &str = include_str!("../assets/map.html");
 /// d3's minified build, vendored so the page opens with no network.
-const D3: &str = include_str!("../assets/d3/d3.v7.9.0.min.js");
+pub(crate) const D3: &str = include_str!("../assets/d3/d3.v7.9.0.min.js");
 
 /// One self-contained page drawing `doc`. The document is embedded
 /// whole, as JSON in a script element a renderer reads back; `<` is
@@ -1662,6 +1697,9 @@ pub enum Show<'a> {
         shown: &'a str,
         opener: &'a Opener,
     },
+    /// Nothing is written: the map is shown in the window on the work,
+    /// and this is the line that says how that went.
+    Window(&'a str),
 }
 
 /// Whether `ris map` writes the page to its fixed file and opens it:
@@ -1681,6 +1719,9 @@ pub enum Form {
     /// The page, written to its fixed file and opened, in a window of
     /// its own or in the browser.
     Open,
+    /// The window on the work (`ris ui`), on its Map view, where the
+    /// open phase's map is kept current: opened, or said to be open.
+    Window,
     /// The ranked list with each file's reasons (`--list`).
     List,
     /// The text form.
@@ -1690,11 +1731,17 @@ pub enum Form {
 /// What `ris map` gives: `--html` writes the page there; otherwise the
 /// page is opened only where [`opens_page`] says, which is never with
 /// `--list`; `--list` prints the list; and anything else is the text.
-pub fn form(actor: &Actor, json: bool, html: bool, list: bool, terminal: bool) -> Form {
+///
+/// `live` says the map asked for is the open phase's and this `ris` has
+/// a window: that map is shown in the window on the work, which keeps
+/// it current, and not as a page of its own that would go stale. The
+/// map of a range or of an earlier phase is fixed, and is opened as a
+/// page of its own.
+pub fn form(actor: &Actor, json: bool, html: bool, list: bool, terminal: bool, live: bool) -> Form {
     if html {
         Form::Write
     } else if !list && opens_page(actor, json, false, terminal) {
-        Form::Open
+        if live { Form::Window } else { Form::Open }
     } else if list {
         Form::List
     } else {
@@ -1764,10 +1811,18 @@ impl Opener {
     /// program could not be started, or it reported a failure. A window
     /// is left running once it says the page is shown.
     pub fn open(&self, file: &Path) -> Result<(), String> {
+        self.start(Some(file))
+    }
+
+    /// Start the program, with `file` after its arguments when there is
+    /// one, or say in a few words why it did not start or what it
+    /// reported. A program that stays is left running once it says the
+    /// page is shown.
+    pub fn start(&self, file: Option<&Path>) -> Result<(), String> {
         let mut command = Command::new(&self.program);
         command
             .args(&self.args)
-            .arg(file)
+            .args(file)
             .stdin(Stdio::null())
             .stderr(Stdio::null());
         let started =
@@ -1940,6 +1995,7 @@ pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
                 )),
             }
         }
+        Show::Window(said) => text.push_str(said),
         Show::Text => text.push_str(
             "  next: `ris map --html map.html` draws it as a page; \
              the person's `ris map` at a terminal opens it",

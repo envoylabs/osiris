@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use ris::config::{AgentConfig, ChecksConfig, RunnerConfig};
+use ris::adapter::{Adapter, Inputs};
+use ris::config::{AgentConfig, Change, ChecksConfig, ListChange, RunnerConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
@@ -13,32 +14,250 @@ use ris_core::ids::{Actor, AgentName};
 use super::agent_only;
 use super::git::git;
 
-/// `ris seat add`: write a new seat into `.osiris/config.toml`. The
-/// person's.
-pub(crate) fn add(p: &Project, actor: &Actor, name: &str, role: &str) -> Result<Output, CliError> {
-    if *actor != Actor::Person {
-        return Err(CliError::Other(
-            "seats are the person's to add; run ris seat add with RIS_AGENT=person".into(),
-        ));
+/// What a seat's commands on the configuration are refused with: seats
+/// and their bindings are the person's.
+fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
+    if *actor == Actor::Person {
+        return Ok(());
     }
+    Err(CliError::Other(format!(
+        "seats are the person's to add and bind; run ris seat {command} with RIS_AGENT=person"
+    )))
+}
+
+/// `ris seat add`: write a new seat into `.osiris/config.toml`, naming
+/// its runner (Claude Code's where `given` names none), and its model,
+/// reasoning level and whether it loads the person's setup where
+/// `given` names them. The person's.
+pub(crate) fn add(
+    p: &Project,
+    actor: &Actor,
+    name: &str,
+    role: &str,
+    given: &Change,
+) -> Result<Output, CliError> {
+    person_only(actor, "add")?;
     let role = ris::config::Role::parse(role).expect("clap admits only role names");
     let l = p.load()?;
     let retired = names_in_log(&l.state);
     let path = p.root.join(ris::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&path)?;
-    let out = ris::config::Config::with_seat(&text, name, role, &retired)
+    let binding = ris::config::Binding {
+        role,
+        runner: given.runner.unwrap_or(ris::adapter::names()[0]),
+        model: given.model.flatten(),
+        reasoning: given.reasoning,
+        person_setup: given.person_setup,
+    };
+    let out = ris::config::Config::with_seat(&text, name, &binding, &retired)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
-    std::fs::write(&path, out)?;
+    std::fs::write(&path, &out)?;
     let next = if !role.writes() {
         format!("start it in the main checkout with RIS_AGENT={name}")
     } else {
         format!("`ris worktree {name}`, then start it there with RIS_AGENT={name}")
     };
+    let b = bound(&out, name)?;
+    let mut said = format!("seat {name} added, {}\n  next: {next}", b.words());
+    if let Some(note) = &b.reads_nothing {
+        said.push_str(&format!("\n{note}"));
+    }
     Ok(Output::of(
-        format!("seat {name} added\n  next: {next}"),
+        said,
         &schema::SeatAdded {
             seat: name.to_owned(),
             role,
+            runner: b.runner,
+            model: b.model,
+            reasoning: b.reasoning,
+            person_setup: b.person_setup,
+        },
+    ))
+}
+
+/// `ris seat set`: change the runner, the model, the reasoning level,
+/// whether it loads the person's setup, or its own read and write lists,
+/// of a seat already in `.osiris/config.toml`, its lines alone. The
+/// person's.
+pub(crate) fn set(
+    p: &Project,
+    actor: &Actor,
+    seat: &str,
+    change: &Change,
+) -> Result<Output, CliError> {
+    person_only(actor, "set")?;
+    if change.is_empty() {
+        return Err(CliError::Other(format!(
+            "nothing to set\n  next: `ris seat set {seat}` with --runner, --model, \
+             --default-model, --reasoning, --person-setup, --add-read, --remove-read, \
+             --add-write or --remove-write"
+        )));
+    }
+    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let out = ris::config::Config::with_binding(&text, seat, change)
+        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    std::fs::write(&path, &out)?;
+    let b = bound(&out, seat)?;
+    let mut said = format!(
+        "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts",
+        b.words()
+    );
+    for (name, list) in [("read", &b.allow_read), ("write", &b.allow_write)] {
+        if !list.is_empty() {
+            said.push_str(&format!(
+                "\n{seat} alone may {name} with: {}",
+                list.join(", ")
+            ));
+        }
+    }
+    if let Some(note) = &b.reads_nothing {
+        said.push_str(&format!("\n{note}"));
+    }
+    Ok(Output::of(
+        said,
+        &schema::SeatBound {
+            seat: seat.to_owned(),
+            runner: b.runner,
+            model: b.model,
+            reasoning: b.reasoning,
+            person_setup: b.person_setup,
+            allow_read: b.allow_read,
+            allow_write: b.allow_write,
+        },
+    ))
+}
+
+/// `ris seat allow`: change the project-wide allow lists in
+/// `.osiris/config.toml` (`[runner.allow]` `read`, for every seat, and
+/// `write`, for every writing seat), those keys alone. Says which seats
+/// on a tool that reads by shell command still have nothing to read
+/// with. The person's.
+pub(crate) fn allow(
+    p: &Project,
+    actor: &Actor,
+    read: &ListChange,
+    write: &ListChange,
+) -> Result<Output, CliError> {
+    person_only(actor, "allow")?;
+    if read.is_empty() && write.is_empty() {
+        return Err(CliError::Other(
+            "nothing to change\n  next: `ris seat allow` with --add-read, --remove-read, \
+             --add-write or --remove-write"
+                .into(),
+        ));
+    }
+    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let out = ris::config::Config::with_allowed(&text, read, write)
+        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    std::fs::write(&path, &out)?;
+    let config = ris::config::Config::parse(&out).map_err(CliError::Config)?;
+    let list = |key: &str| config.runner.allow.get(key).cloned().unwrap_or_default();
+    let (read, write) = (
+        list(ris::config::ALLOW_READ),
+        list(ris::config::ALLOW_WRITE),
+    );
+    let shown = |l: &[String]| {
+        if l.is_empty() {
+            "nothing".to_owned()
+        } else {
+            l.join(", ")
+        }
+    };
+    let mut said = format!(
+        "every seat may read with: {}\nevery writing seat may write with: {}",
+        shown(&read),
+        shown(&write)
+    );
+    for seat in config.agents.keys() {
+        if let Some(note) = reads_nothing(&config, seat) {
+            said.push_str(&format!("\n{note}"));
+        }
+    }
+    Ok(Output::of(said, &schema::Allowed { read, write }))
+}
+
+/// What is said of `seat` when it is on a tool that reads by shell
+/// command and nothing it may read with is a command
+/// (`ris::adapter::reads_nothing`); `None` otherwise.
+fn reads_nothing(config: &ris::config::Config, seat: &str) -> Option<String> {
+    let cfg = &config.agents[seat];
+    let adapter = ris::adapter::named(cfg.runner.as_deref())?;
+    ris::adapter::reads_nothing(adapter, &config.runner.read_entries(cfg))
+        .then(|| ris::adapter::reads_nothing_said(seat, adapter.name()))
+}
+
+/// A seat's binding as the configuration `text` now holds it, with
+/// what is unset read as a run reads it: the runner, the model, the
+/// reasoning level and whether it loads the person's setup; its own
+/// allow lists; and what is said of it when it has nothing to read
+/// with.
+struct Bound {
+    runner: String,
+    model: Option<String>,
+    reasoning: String,
+    person_setup: bool,
+    allow_read: Vec<String>,
+    allow_write: Vec<String>,
+    reads_nothing: Option<String>,
+}
+
+impl Bound {
+    /// The binding in a few words, as `ris seat add` and `ris seat set`
+    /// say it.
+    fn words(&self) -> String {
+        ris::render::binding_words(
+            &self.runner,
+            self.person_setup,
+            &self.reasoning,
+            self.model.as_deref(),
+        )
+    }
+}
+
+/// `seat`'s binding in the configuration `text`.
+fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
+    let config = ris::config::Config::parse(text).map_err(CliError::Config)?;
+    let cfg = &config.agents[seat];
+    Ok(Bound {
+        runner: cfg
+            .runner
+            .clone()
+            .unwrap_or_else(|| ris::adapter::names()[0].to_owned()),
+        model: cfg.model.clone(),
+        reasoning: cfg.reasoning_level().to_owned(),
+        person_setup: config.runner.loads_person_setup(cfg),
+        allow_read: cfg.allow_read.clone(),
+        allow_write: cfg.allow_write.clone(),
+        reads_nothing: reads_nothing(&config, seat),
+    })
+}
+
+/// `ris seat name-runners`: write `runner = "claude"` into every seat's
+/// binding in `.osiris/config.toml` that names no runner, which is how
+/// such a binding is read, and change nothing else. The person's.
+pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
+    person_only(actor, "name-runners")?;
+    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&path)?;
+    let (out, seats) = ris::config::Config::with_runners_named(&text)
+        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    let runner = ris::adapter::names()[0];
+    let said = if seats.is_empty() {
+        "every seat's binding names its runner; nothing changed".to_owned()
+    } else {
+        std::fs::write(&path, out)?;
+        format!(
+            "runner = \"{runner}\" written for {}; no other line changed",
+            seats.join(", ")
+        )
+    };
+    Ok(Output::of(
+        said,
+        &schema::RunnersNamed {
+            seats,
+            runner: runner.to_owned(),
         },
     ))
 }
@@ -160,6 +379,26 @@ pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
     names.into_iter().collect()
 }
 
+/// Refused, before anything runs, when a seat that loads the person's
+/// own setup for its tool would load something there (`undone`) that
+/// undoes the limits osiris gives it (D-191), with the two ways out.
+fn refuse_setup_undoing_limits(
+    seat: &str,
+    runner: &str,
+    undone: &[String],
+) -> Result<(), CliError> {
+    if undone.is_empty() {
+        return Ok(());
+    }
+    Err(CliError::Config(format!(
+        "seat {seat} loads the person's own setup for {runner}, which would undo the limits \
+         that hold it: {}\n  \
+         next: `ris seat set {seat} --person-setup false`, or take {} out of that setup",
+        undone.join("; "),
+        if undone.len() == 1 { "it" } else { "them" }
+    )))
+}
+
 /// `ris seat start`: run a seat's agent through the runner and record
 /// its start and stop around it.
 pub(crate) fn start(
@@ -174,10 +413,15 @@ pub(crate) fn start(
         .get(seat)
         .cloned()
         .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
-    if let Some(r) = cfg.runner.as_deref().filter(|r| *r != "claude") {
-        return Err(CliError::Config(format!(
-            "seat {seat} names runner `{r}`; the only runner adapter is `claude`"
-        )));
+    let adapter = ris::adapter::named(cfg.runner.as_deref()).ok_or_else(|| {
+        CliError::Config(format!(
+            "seat {seat} names runner `{}`; the runner adapters are: {}",
+            cfg.runner.as_deref().unwrap_or_default(),
+            ris::adapter::names().join(", ")
+        ))
+    })?;
+    if p.config.runner.loads_person_setup(&cfg) {
+        refuse_setup_undoing_limits(seat, adapter.name(), &adapter.setup_undoes_limits())?;
     }
     let l = p.load()?;
     let dir = ris::status::seats(p, &l)
@@ -201,6 +445,7 @@ pub(crate) fn start(
         ris::runner::GitDirs { common, own }
     });
     let args = agent_args(
+        adapter,
         seat,
         &cfg,
         &p.config.runner,
@@ -217,12 +462,13 @@ pub(crate) fn start(
     let (l, _) = p.run(&Command::RunStart {
         seat: name.clone(),
         actor: actor.clone(),
-        runner: p.text("runner", "claude")?,
+        runner: p.text("runner", adapter.name())?,
         model: cfg
             .model
             .as_deref()
             .map(|m| p.text("model", m))
             .transpose()?,
+        reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
     })?;
     let at = l.state.running[&name];
     let log = p
@@ -235,12 +481,12 @@ pub(crate) fn start(
         .unwrap_or(&log)
         .display()
         .to_string();
-    let program = p.config.runner.program.clone();
+    let program = adapter.program(&p.config.runner);
     // The run holds a lock for as long as this process lives, so `ris
     // up` can tell a run whose process is gone (killed, or the machine
     // restarted) from a live one: the operating system releases the
     // lock however the process ends. The file names the process.
-    let lock_path = run_lock_file(p, seat);
+    let lock_path = ris::status::run_lock_file(p, seat);
     if let Some(runs) = lock_path.parent() {
         std::fs::create_dir_all(runs)?;
     }
@@ -258,8 +504,15 @@ pub(crate) fn start(
     })?;
     drop(held);
     let status = result.map_err(|e| {
+        // `[runner] program` is read only by an adapter that takes its
+        // program from it.
+        let or_set = if program == p.config.runner.program {
+            ", or set [runner] program in .osiris/config.toml"
+        } else {
+            ""
+        };
         CliError::Other(format!(
-            "could not run `{program}` for {seat}: {e}\n  next: install it, or set [runner] program in .osiris/config.toml"
+            "could not run `{program}` for {seat}: {e}\n  next: install it{or_set}"
         ))
     })?;
     Ok(Output::of(
@@ -286,12 +539,14 @@ struct Places<'a> {
 }
 
 /// The arguments a seat's agent tool is started with, worked out from
-/// the configuration and the `places` alone: its prompt, the commands
-/// its role and the project's checks allow it (with the project's own
-/// additions for the role), the edits it is denied, its sandbox (where
-/// it may write, with the project's additions, what it may never write,
-/// and the hosts it may reach), and its model.
+/// the configuration and the `places` alone and put into the tool's
+/// terms by its `adapter`: its prompt, the commands its role and the
+/// project's checks allow it (with the project's own additions for the
+/// role), the edits it is denied, its sandbox (where it may write, with
+/// the project's additions, what it may never write, and the hosts it
+/// may reach), and its model.
 fn agent_args(
+    adapter: &dyn Adapter,
     seat: &str,
     cfg: &AgentConfig,
     runner: &RunnerConfig,
@@ -303,21 +558,23 @@ fn agent_args(
         .map(|w| w.display().to_string())
         .collect();
     write.extend(runner.write.iter().cloned());
-    let extra = runner
-        .allow
-        .get(&cfg.role.to_string())
-        .cloned()
-        .unwrap_or_default();
-    let allow = ris::runner::allowlist(cfg.role, checks, &extra);
+    let allowed = runner.allowed(cfg);
     let mut protected = ris::runner::protected(places.root, places.rules, places.dir);
     if let Some(g) = places.git {
         protected.extend(ris::runner::git_protected(g, places.dir));
     }
-    let deny = ris::runner::deny_edits(&protected);
-    let protected: Vec<String> = protected.iter().map(|w| w.display().to_string()).collect();
-    let settings = ris::runner::sandbox_settings(&write, &protected, &runner.network);
-    let prompt = ris::runner::prompt(seat, cfg.role);
-    ris::runner::claude_args(&prompt, &allow, &deny, &settings, cfg.model.as_deref())
+    adapter.args(&Inputs {
+        prompt: &ris::runner::prompt(seat, cfg.role),
+        role: cfg.role,
+        checks,
+        allow: &allowed,
+        write: &write,
+        protected: &protected,
+        network: &runner.network,
+        model: cfg.model.as_deref(),
+        reasoning: cfg.reasoning_level(),
+        person_setup: runner.loads_person_setup(cfg),
+    })
 }
 
 /// How long `ris up` watches the seats it started before saying they
@@ -325,12 +582,36 @@ fn agent_args(
 /// well within it.
 const START_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// The line that says a seat's agent started and is running.
+pub(crate) fn started_line(seat: &str) -> String {
+    format!("{seat}: started; `ris logs {seat}` follows it")
+}
+
+/// How a seat's start went, as `ris up` watched it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// Its agent was still running when the watch ended.
+    Running,
+    /// It started and had already stopped.
+    Stopped,
+    /// It failed to start.
+    Failed,
+}
+
+/// A seat's start: the seat, how it went, and the line that says so.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Start {
+    pub(crate) seat: String,
+    pub(crate) outcome: Outcome,
+    pub(crate) line: String,
+}
+
 /// Watch the `ris seat start` processes just spawned for `START_GRACE`,
 /// or until all have exited, and say for each whether it started,
 /// failed (with the first line of what it printed), or already ended.
 pub(crate) fn settle_starts(
     mut starting: Vec<(String, std::process::Child, PathBuf)>,
-) -> Vec<String> {
+) -> Vec<Start> {
     let deadline = std::time::Instant::now() + START_GRACE;
     let mut exited: Vec<Option<std::process::ExitStatus>> = vec![None; starting.len()];
     while std::time::Instant::now() < deadline && exited.iter().any(Option::is_none) {
@@ -344,41 +625,29 @@ pub(crate) fn settle_starts(
     starting
         .iter()
         .zip(exited)
-        .map(|((seat, _, out_file), status)| match status {
-            None => format!("{seat}: started; `ris logs {seat}` follows it"),
-            Some(s) => {
-                let printed = std::fs::read_to_string(out_file).unwrap_or_default();
-                let first = printed.lines().next().unwrap_or("").trim().to_owned();
-                if s.success() {
-                    format!("{seat}: started and already stopped: {first}")
-                } else {
-                    format!("{seat}: failed to start: {first}")
+        .map(|((seat, _, out_file), status)| {
+            let (outcome, line) = match status {
+                None => (Outcome::Running, started_line(seat)),
+                Some(s) => {
+                    let printed = std::fs::read_to_string(out_file).unwrap_or_default();
+                    let first = printed.lines().next().unwrap_or("").trim().to_owned();
+                    if s.success() {
+                        (
+                            Outcome::Stopped,
+                            format!("{seat}: started and already stopped: {first}"),
+                        )
+                    } else {
+                        (Outcome::Failed, format!("{seat}: failed to start: {first}"))
+                    }
                 }
+            };
+            Start {
+                seat: seat.clone(),
+                outcome,
+                line,
             }
         })
         .collect()
-}
-
-/// The lock a seat's live run holds, which also names its process.
-fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
-    p.root
-        .join(ris::project::DIR)
-        .join("runs")
-        .join(format!("{seat}.lock"))
-}
-
-/// Whether the process holding a seat's run is alive: whether its run
-/// lock is still held. In doubt (no lock file, as for a run started
-/// before run locks were kept, or a lock that cannot be tried), alive:
-/// a live run must never be cleared.
-pub(crate) fn run_alive(p: &Project, seat: &str) -> bool {
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .open(run_lock_file(p, seat))
-    else {
-        return true;
-    };
-    !matches!(file.try_lock(), Ok(()))
 }
 
 /// Clear each named seat's run whose process is gone: the log says it
@@ -393,7 +662,7 @@ pub(crate) fn clear_gone_runs(
     let mut lines = Vec::new();
     for seat in named {
         let name = AgentName(seat.clone());
-        if !l.state.running.contains_key(&name) || run_alive(p, seat) {
+        if !l.state.running.contains_key(&name) || ris::status::run_alive(p, seat) {
             continue;
         }
         match p.run(&Command::RunStop {

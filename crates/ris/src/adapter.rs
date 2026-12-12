@@ -1,0 +1,254 @@
+//! Runner adapters: what differs between one agent tool and another
+//! (D-27).
+//!
+//! The runner (`crate::runner`) works out what is the same for every
+//! tool: the prompt, where a seat may write and what it may never
+//! write, and how a run is started and its output kept. An adapter
+//! turns those into its own tool's terms: the program, the command line
+//! (permissions and sandbox in the tool's syntax), the rules files the
+//! tool loads by name, and how the tool's output is read back.
+//!
+//! A seat's adapter is the one its `runner` field names; with none
+//! named it is the first here. Two adapters: Claude Code's, and the
+//! OpenAI agent CLI's. Adding a tool is adding a module beside them and
+//! a line in `ALL`.
+
+use std::path::PathBuf;
+
+use crate::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
+use crate::drill::ToolUse;
+use crate::runner::RunEnd;
+
+pub mod claude;
+pub mod codex;
+
+/// What every adapter is given to start a seat's agent, the same for
+/// every tool.
+pub struct Inputs<'a> {
+    /// What the agent is told when it starts.
+    pub prompt: &'a str,
+    /// The seat's role, which sets what its agent may do.
+    pub role: Role,
+    /// The project's checks, which a writing seat may run.
+    pub checks: &'a ChecksConfig,
+    /// What the project's configuration allows the seat beyond its role's
+    /// built-in list and the checks (`RunnerConfig::allowed`): the
+    /// project-wide lists, its role's and its own, in Claude Code's
+    /// syntax.
+    pub allow: &'a [String],
+    /// Where the agent may write besides its own directory.
+    pub write: &'a [String],
+    /// What the agent must never write, with its file tools or its
+    /// shell.
+    pub protected: &'a [PathBuf],
+    /// The hosts the agent may reach.
+    pub network: &'a [String],
+    /// The model to ask for, in the tool's own naming; `None` for the
+    /// tool's default.
+    pub model: Option<&'a str>,
+    /// The reasoning level to run at, in the tool's own naming: the
+    /// seat's binding's, or [`DEFAULT_REASONING`] where it names none.
+    pub reasoning: &'a str,
+    /// Whether the tool loads the person's own setup for it (their
+    /// settings, plugins, hooks, MCP servers and skills), as
+    /// `crate::config::RunnerConfig::loads_person_setup` says for the
+    /// seat.
+    pub person_setup: bool,
+}
+
+/// What a run loaded of the person's own setup for its tool, as the
+/// run's output names it: its plugins and MCP servers, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Setup {
+    pub plugins: Vec<String>,
+    pub mcp_servers: Vec<String>,
+}
+
+/// The reasoning level a seat runs at when its binding names none. Each
+/// adapter passes it, so the level a run was given is chosen in the
+/// project and recorded, never the tool's own default or the person's
+/// settings for the tool.
+pub const DEFAULT_REASONING: &str = "medium";
+
+/// One agent tool, as the runner drives it and reads it.
+pub trait Adapter: Sync {
+    /// The name a seat's `runner` field picks this adapter by, and the
+    /// name a run's record carries.
+    fn name(&self) -> &'static str;
+
+    /// The program to start, found on PATH.
+    fn program(&self, runner: &RunnerConfig) -> String;
+
+    /// The command line for an unattended run: anything outside what
+    /// `inputs` allow is refused rather than asked, since nobody is
+    /// there to answer.
+    fn args(&self, inputs: &Inputs) -> Vec<String>;
+
+    /// The rules files the tool loads from a directory, by name.
+    fn rules_files(&self) -> &'static [&'static str];
+
+    /// One line of a run's output as text: what was said and which tool
+    /// was used, anything not understood shown as it is; `None` for a
+    /// bookkeeping line with nothing to read.
+    fn render_line(&self, line: &str) -> Option<String>;
+
+    /// How a run ended, from its whole output.
+    fn run_end(&self, text: &str) -> RunEnd;
+
+    /// Every tool use in a run's output, in order, in the drill's terms
+    /// (`crate::drill`).
+    fn tool_uses(&self, log: &str) -> Vec<ToolUse>;
+
+    /// The model a run used, as the lines `text` of its output name it;
+    /// `None` where they name none. Always `None` for a tool whose
+    /// output never names one (`names_model`).
+    fn run_model(&self, _text: &str) -> Option<String> {
+        None
+    }
+
+    /// Whether this tool's output names the model a run used, so that
+    /// the model of a seat whose binding names none is still known
+    /// after a run.
+    fn names_model(&self) -> bool {
+        false
+    }
+
+    /// The reasoning levels the tool takes, where they are the same for
+    /// every model, so that a binding naming another is refused when
+    /// the configuration is read; `None` where they depend on the model
+    /// and a level is passed as written.
+    fn reasoning_levels(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+
+    /// The plugins and MCP servers a run loaded, as the lines `text` of
+    /// its output name them; `None` where they name none. Always `None`
+    /// for a tool whose output never says (`names_setup`).
+    fn run_setup(&self, _text: &str) -> Option<Setup> {
+        None
+    }
+
+    /// Whether this tool's output names the plugins and MCP servers a
+    /// run loaded.
+    fn names_setup(&self) -> bool {
+        false
+    }
+
+    /// Whether the tool reads files by shell command, having no reading
+    /// tools of its own, so that a seat on it reads nothing unless a
+    /// command to read with is listed for it (`reads_nothing`).
+    fn reads_by_shell(&self) -> bool {
+        false
+    }
+
+    /// What in the person's own setup for this tool would undo the
+    /// limits osiris gives a seat, were the seat to load it, a line
+    /// each; empty where nothing would. Read from where the tool keeps
+    /// that setup, so `ris seat start` can refuse such a seat before it
+    /// runs.
+    fn setup_undoes_limits(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// What holds a seat on this tool, a line each, where that is not
+    /// the per-role list of commands every seat is otherwise held to
+    /// (D-32). `ris up` says it of each such seat it starts and `ris
+    /// status` of each such seat. Empty for a tool that holds a seat to
+    /// the list.
+    fn held_by(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Whether `ris up` looks for the program on PATH before it starts
+    /// anything and refuses the seat without it. Otherwise a seat whose
+    /// program is missing is found when it starts, and `ris up` says
+    /// that it failed to start.
+    fn found_before_start(&self) -> bool {
+        false
+    }
+}
+
+/// The commands a seat on a tool that reads by shell command needs to
+/// read the tree, as entries of an allow list. None is built in (D-185):
+/// these are what `ris up` and the docs name, for the person to list.
+pub const READ_COMMANDS: &[&str] = &[
+    "Bash(cat *)",
+    "Bash(ls *)",
+    "Bash(head *)",
+    "Bash(tail *)",
+    "Bash(wc *)",
+    "Bash(nl *)",
+    "Bash(sed -n *)",
+    "Bash(rg *)",
+    "Bash(grep *)",
+];
+
+/// Whether a seat on `adapter`, allowed `read` to read with, has nothing
+/// to read files with: its tool reads by shell command and no entry in
+/// `read` is a command (`Bash(...)`).
+pub fn reads_nothing(adapter: &dyn Adapter, read: &[&str]) -> bool {
+    adapter.reads_by_shell() && !read.iter().any(|e| e.starts_with("Bash("))
+}
+
+/// What is said of a seat that has nothing to read files with
+/// (`reads_nothing`), on `runner`: why, and the command that lists the
+/// commands it needs for it alone.
+pub fn reads_nothing_said(seat: &str, runner: &str) -> String {
+    let adds: Vec<String> = READ_COMMANDS
+        .iter()
+        .map(|c| format!("--add-read '{c}'"))
+        .collect();
+    format!(
+        "seat {seat} is on {runner}, which reads files with shell commands, and nothing it may \
+         read with is a command\n  next: `ris seat set {seat} {}`, or the same with `ris seat \
+         allow` for every seat",
+        adds.join(" ")
+    )
+}
+
+/// Every adapter. The first is the one a seat gets when it names none.
+static ALL: &[&dyn Adapter] = &[&claude::Claude, &codex::Codex];
+
+/// Every adapter's name, in the order of `ALL`.
+pub fn names() -> Vec<&'static str> {
+    ALL.iter().map(|a| a.name()).collect()
+}
+
+/// The adapter a seat's `runner` field names, unset meaning the first;
+/// `None` when no adapter has that name.
+pub fn named(runner: Option<&str>) -> Option<&'static dyn Adapter> {
+    match runner {
+        None => ALL.first().copied(),
+        Some(name) => ALL.iter().copied().find(|a| a.name() == name),
+    }
+}
+
+/// The adapter that reads a seat's latest run: the one the run's own
+/// record names (`recorded`, the runner of its `run_started` event),
+/// since a seat's `runner` field may have changed since that run. A
+/// run with no record to read, or one naming no adapter here, is read
+/// by the seat's adapter, and by the first for a seat naming none that
+/// exists.
+pub fn reading(seat: &AgentConfig, recorded: Option<&str>) -> &'static dyn Adapter {
+    recorded
+        .and_then(|name| named(Some(name)))
+        .or_else(|| named(seat.runner.as_deref()))
+        .unwrap_or(ALL[0])
+}
+
+/// The rules files any adapter's tool loads from a directory, each name
+/// once. Seats on different tools share one tree, so what protects one
+/// tool's rules files protects every tool's.
+pub fn rules_files() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for name in ALL.iter().flat_map(|a| a.rules_files().iter().copied()) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "tests/adapter.rs"]
+mod tests;

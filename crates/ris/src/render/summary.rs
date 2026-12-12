@@ -2,11 +2,12 @@
 //! in a line.
 
 use ris_core::ids::{Actor, AgentName, DecisionId};
-use ris_core::primitives::{DecisionClass, Item, ItemState};
+use ris_core::primitives::{DecisionClass, ItemState};
 
 use super::report::report_in;
 use super::{
-    Output, Scope, branch_line, inbox_in, item_json, item_line, ready_in, state_counts, with_checks,
+    Output, Scope, branch_line, inbox_in, item_line, next_phase, next_phase_json, ready_in,
+    state_counts, with_checks,
 };
 use crate::project::Loaded;
 use crate::schema;
@@ -14,9 +15,10 @@ use crate::style;
 
 /// The open phase's state, counted, and said in one line: what
 /// `ris summary` opens with. `running` is the seats whose agent is
-/// running now; `reviewed`, whether the person's review stands at the
-/// tip of the phase's work now ([`crate::review::stands`]). `None` with
-/// no phase open.
+/// running now, and `follower` whether one of them follows decisions up
+/// ([`super::follower_running`]); `reviewed`, whether the person's
+/// review stands at the tip of the phase's work now
+/// ([`crate::review::stands`]). `None` with no phase open.
 ///
 /// Every item of the phase that is neither superseded nor retired is in
 /// exactly one of
@@ -26,6 +28,7 @@ use crate::style;
 pub fn phase_state(
     l: &Loaded,
     running: &[AgentName],
+    follower: bool,
     reviewed: bool,
 ) -> Option<schema::PhaseState> {
     let phase = l.state.open_phase()?.id;
@@ -102,12 +105,27 @@ pub fn phase_state(
             open_decisions.len()
         ));
     }
+    // With no seat running, the line ends by saying so and how to start
+    // them, which says who takes the follow-ups up as well.
+    let idle = items > 0 && !ready_to_close && running.is_empty();
+    let follow_ups = l.state.follow_ups().len();
+    if follow_ups > 0 {
+        let taker = if idle {
+            String::new()
+        } else {
+            format!(": {}", super::follow_up_taker(follower, "them"))
+        };
+        parts.push(format!(
+            "{follow_ups} taken decision(s) wait for a follow-up \
+             (`ris decision follow-ups`){taker}"
+        ));
+    }
     for seat in &faults {
         parts.push(format!(
             "a setup fault on {seat} waits on you: `ris status` says what, then `ris up {seat}`"
         ));
     }
-    if items > 0 && !ready_to_close && running.is_empty() {
+    if idle {
         parts.push("no seat is running: start them with `ris up`".to_owned());
     }
     Some(schema::PhaseState {
@@ -119,6 +137,7 @@ pub fn phase_state(
         set_aside,
         not_started,
         open_decisions,
+        follow_ups,
         faults,
         running: running.to_vec(),
         ready_to_close,
@@ -151,8 +170,8 @@ pub fn summary(
 ) -> Output {
     use crate::graph::Node;
     let scope = Scope::of(l, all);
-    let state = phase_state(l, running, reviewed);
-    let (queue_text, queue) = inbox_in(l, actor, scope);
+    let state = phase_state(l, running, super::follower_running(&seats), reviewed);
+    let (queue_text, queue) = inbox_in(l, actor, scope, all);
     let (rep_text, rep) = report_in(l, scope);
     let (rdy_text, rdy) = ready_in(l, scope);
     let graph = crate::graph::Graph::of_scope(l, scope);
@@ -182,10 +201,7 @@ pub fn summary(
     // With no phase open, what the next one starts with: the items
     // tagged for it, which the text lists and the count below leaves
     // out.
-    let next = l.state.open_phase().is_none().then(|| {
-        let phase = l.state.next_phase_id();
-        (phase, l.state.tagged(phase).collect::<Vec<&Item>>())
-    });
+    let next = next_phase(l);
     let listed = next
         .as_ref()
         .map_or(0, |(_, items)| if all { 0 } else { items.len() });
@@ -282,10 +298,7 @@ pub fn summary(
             all,
             phase_state: state,
             seats,
-            next_phase: next.map(|(phase, items)| schema::NextPhase {
-                phase,
-                items: items.iter().map(|i| item_json(l, i)).collect(),
-            }),
+            next_phase: next.map(|(phase, items)| next_phase_json(l, phase, &items)),
             carried_over: schema::CarriedOver {
                 items: carried_items,
                 decisions: carried_decisions,

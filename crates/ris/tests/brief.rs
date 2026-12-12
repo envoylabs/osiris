@@ -148,6 +148,47 @@ fn the_brief_has_a_fixed_size_and_says_what_it_left_out() {
     assert_eq!(data["project"]["role"], "lead");
 }
 
+/// An item whose goal comes near the cap on its own still shows the
+/// claiming seat the messages about it and where to read its decisions.
+#[test]
+fn a_long_goal_leaves_the_messages_and_the_decisions_pointer_in_the_brief() {
+    let dir = project("long-goal");
+    let goal = format!("A long goal. {}", "every word of it is needed ".repeat(150));
+    ok(&dir, None, &["item", "add", &goal]);
+    let heron = Some("heron");
+    ok(&dir, heron, &["claim", "I-1"]);
+    for n in 0..4 {
+        mechanical(&dir, "I-1", &format!("{n}: a choice made while building"));
+    }
+    ok(&dir, heron, &["release", "I-1"]);
+    ok(
+        &dir,
+        Some("wren"),
+        &[
+            "send",
+            "heron",
+            "--kind",
+            "handoff",
+            "--about",
+            "I-1",
+            "the facts the item is built to",
+        ],
+    );
+
+    let brief = ok(&dir, heron, &["claim", "I-1"]);
+    let body = brief.strip_prefix("claimed I-1\n").unwrap();
+    assert!(
+        body.len() <= ris::render::brief::BRIEF_MAX,
+        "{} bytes",
+        body.len()
+    );
+    assert!(
+        brief.contains("M-1 Handoff from agent wren: the facts the item is built to"),
+        "{brief}"
+    );
+    assert!(brief.contains("older decision(s): ris show I-1"), "{brief}");
+}
+
 #[test]
 fn a_decision_about_a_superseded_item_is_in_its_replacements_brief() {
     let dir = project("supersede");

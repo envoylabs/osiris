@@ -19,6 +19,17 @@
     --risk: #ffb300;
     --pane: min(52vw, 860px);
     --pane-ground: #080a14;
+    /* Code by its syntax: light enough to read on the pane's ground and
+       on the tints behind added and removed lines. */
+    --code-keyword: #c9a2ff;
+    --code-string: #ffe08a;
+    --code-comment: #8b95bd;
+    --code-number: #ffa26b;
+    --code-type: #6fe7f0;
+    --code-function: #8fb4ff;
+    /* How much of the window's top belongs to a page that holds this
+       one's parts (`crate::render::work_page`); none of it here. */
+    --top: 0px;
   }
   html, body { height: 100%; margin: 0; }
   body {
@@ -31,24 +42,28 @@
   svg:active { cursor: grabbing; }
   /* With the pane open the graph keeps the rest of the window. */
   body.paned svg { width: calc(100vw - var(--pane)); }
-  body.paned header { max-width: calc(100vw - var(--pane) - 50px); }
-  header, #legend, #tip {
+  body.paned #map-head { max-width: calc(100vw - var(--pane) - 50px); }
+  #map-head, #legend, #tip {
     position: fixed;
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: 6px;
     padding: 8px 12px;
   }
-  header { top: 12px; left: 12px; max-width: 70vw; }
-  header h1 {
+  #map-head { top: calc(var(--top) + 12px); left: 12px; max-width: 70vw; }
+  #map-head h1 {
     margin: 0 0 2px;
     font-size: 14px;
     font-weight: 600;
     color: var(--modified);
     text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
   }
-  header p { margin: 0; color: var(--faint); }
-  header b { color: var(--text); font-weight: 500; }
+  #map-head p { margin: 0; color: var(--faint); }
+  #map-head b { color: var(--text); font-weight: 500; }
+  /* What is drawn, where a page that follows the work says it: empty,
+     and so of no height, in a page of one fixed document. */
+  #map-head p#map-current { color: var(--text); }
+  #map-head p#map-current.stale, #map-head p#map-current.failed { color: var(--deleted); }
   #legend { bottom: 12px; left: 12px; max-width: 64ch; color: var(--faint); }
   #legend div { display: flex; align-items: center; gap: 8px; }
   #legend i {
@@ -99,7 +114,7 @@
   /* The diff pane: one file's change, beside the graph. */
   #pane {
     position: fixed;
-    top: 0; right: 0; bottom: 0;
+    top: var(--top); right: 0; bottom: 0;
     width: var(--pane);
     display: none;
     flex-direction: column;
@@ -179,6 +194,14 @@
   .diff .hunk .gutter { background: #0a1626; }
   .diff .hunk .code { color: var(--modified); padding: 2px 16px 2px 0; }
   .diff .note .code { color: var(--faint); font-style: italic; }
+  /* A token takes its kind's colour on any row; the rest of the line
+     keeps the row's own. */
+  .diff .code .keyword { color: var(--code-keyword); }
+  .diff .code .string { color: var(--code-string); }
+  .diff .code .comment { color: var(--code-comment); font-style: italic; }
+  .diff .code .number { color: var(--code-number); }
+  .diff .code .type { color: var(--code-type); }
+  .diff .code .function { color: var(--code-function); }
   #pane-body p { margin: 0; padding: 14px; color: var(--faint); }
 
   /* Two views of one document: the list and the graph. */
@@ -308,8 +331,9 @@
 </style>
 </head>
 <body class="listing">
-<header>
-  <h1 id="title">change set</h1>
+<header id="map-head">
+  <p id="map-current"></p>
+  <h1 id="map-title">change set</h1>
   <p id="range"></p>
   <p id="totals"></p>
   <p id="tests"></p>
@@ -324,6 +348,7 @@
     <thead><tr><th>risk</th><th>file</th><th>lines</th><th>why</th></tr></thead>
     <tbody id="list-rows"></tbody>
   </table>
+  <p id="list-none" hidden>No source file changed in the phase.</p>
 </section>
 <section id="calls" aria-label="One function, with what calls it and what it calls">
   <p id="calls-note"></p>
@@ -372,18 +397,29 @@
 <script id="map-data" type="application/json">/*DATA*/</script>
 <script>/*D3*/</script>
 <script>
-(function () {
+// The map drawn from one document, in place of whatever was drawn
+// before. The page holds nothing the document does not: everything
+// drawn is read from it here. `open` is which files' rows the reader
+// has expanded, by path, which outlasts a document: `marks` for a row's
+// marked lines and `steps` for its lines one step from an effect.
+// What is returned is the map as drawn, for the page's controls to act
+// on and for the reader's place to be read from and put back.
+var drawMap = function (doc, open) {
   "use strict";
-  // The page holds nothing the document does not: everything drawn is
-  // read from it here.
-  var doc = JSON.parse(document.getElementById("map-data").textContent);
+  // What an earlier document drew goes, and the pane closes: the
+  // reader's place is put back by the caller, where it still exists.
+  ["links", "nodes", "list-rows", "calls-columns", "calls-note"].forEach(function (id) {
+    document.getElementById(id).textContent = "";
+  });
+  document.body.classList.toggle("paned", false);
+  document.getElementById("tip").style.display = "none";
   var nodes = doc.nodes.map(function (n) { return Object.assign({ id: n.path }, n); });
   var links = doc.edges.map(function (e) {
     return { source: e.from, target: e.to, kind: e.kind };
   });
 
   var short = function (sha) { return sha ? sha.slice(0, 10) : "unknown"; };
-  document.getElementById("title").textContent =
+  document.getElementById("map-title").textContent =
     (doc.phase ? doc.phase + ": " : "") + "change set over the source";
   document.getElementById("range").textContent =
     short(doc.base) + " .. " + short(doc.tip) + " (" + doc.tip_ref + ")";
@@ -419,6 +455,7 @@
   var base = function (path) { return path.slice(path.lastIndexOf("/") + 1); };
 
   var svg = d3.select("#map");
+  svg.classed("dim", false);
   var view = d3.select("#view");
   var width = window.innerWidth, height = window.innerHeight;
 
@@ -511,7 +548,7 @@
       x1 = Math.max(x1, n.x + box.x + box.width); y1 = Math.max(y1, n.y + box.y + box.height);
     });
     var pad = 24;
-    var top = document.querySelector("header").getBoundingClientRect().bottom;
+    var top = document.getElementById("map-head").getBoundingClientRect().bottom;
     var w = width - 2 * pad, h = height - top - 2 * pad;
     var k = Math.min(w / Math.max(x1 - x0, 1), h / Math.max(y1 - y0, 1), 2);
     var tx = pad + (w - k * (x1 - x0)) / 2 - k * x0;
@@ -600,7 +637,28 @@
     s.textContent = text;
     return s;
   };
-  var row = function (cls, was, now, sign, text) {
+  // A line's code. `spans` are the document's colours for the line:
+  // each `[start, end, kind]` over its text, in order. A span is drawn
+  // in its kind's colour and what lies between in the row's own; with
+  // none, or with spans that do not fit the text, the line is drawn
+  // whole in the row's colour.
+  var code = function (text, spans) {
+    var c = span("code", text);
+    var fits = spans !== undefined && spans.length > 0 && spans.every(function (s, i) {
+      return s[0] < s[1] && s[1] <= text.length && s[0] >= (i === 0 ? 0 : spans[i - 1][1]);
+    });
+    if (!fits) { return c; }
+    c.textContent = "";
+    var at = 0;
+    spans.forEach(function (s) {
+      if (s[0] > at) { c.appendChild(span("", text.slice(at, s[0]))); }
+      c.appendChild(span("tok " + s[2], text.slice(s[0], s[1])));
+      at = s[1];
+    });
+    if (at < text.length) { c.appendChild(span("", text.slice(at))); }
+    return c;
+  };
+  var row = function (cls, was, now, sign, text, spans) {
     var r = document.createElement("div");
     r.className = "row " + cls;
     var gutter = span("gutter", "");
@@ -608,8 +666,14 @@
     gutter.appendChild(span("num", now));
     r.appendChild(gutter);
     r.appendChild(span("sign", sign));
-    r.appendChild(span("code", text));
+    r.appendChild(code(text, spans));
     return r;
+  };
+  // The document's colours for a file: its lines' spans by line number,
+  // in the file as it was (`old`) and as it is (`new`).
+  var coloursOf = function (path) {
+    var c = (doc.colours || {})[path] || {};
+    return { old: c.old || {}, now: c["new"] || {} };
   };
   var say = function (text) {
     var p = document.createElement("p");
@@ -618,9 +682,11 @@
   };
   // A unified diff as rows: the file header is left out (the pane's
   // head names the file), each hunk header starts the old and new line
-  // numbers, and each line after it is added, removed or context.
+  // numbers, and each line after it is added, removed or context. A
+  // removed line takes its colours from the file as it was, by its old
+  // number; any other from the file as it is, by its new one.
   var HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
-  var rows = function (text) {
+  var rows = function (text, colours) {
     var out = document.createElement("div");
     out.className = "diff";
     var all = text.split("\n");
@@ -639,14 +705,14 @@
       }
       var mark = l.charAt(0), rest = l.slice(1);
       if (mark === "+") {
-        out.appendChild(row("add", "", now, "+", rest)); now += 1;
+        out.appendChild(row("add", "", now, "+", rest, colours.now[now])); now += 1;
       } else if (mark === "-") {
-        out.appendChild(row("del", was, "", "-", rest)); was += 1;
+        out.appendChild(row("del", was, "", "-", rest, colours.old[was])); was += 1;
       } else if (mark === "\\") {
         // Git's remark that the file does not end in a newline.
         out.appendChild(row("note", "", "", "", rest.trim()));
       } else {
-        out.appendChild(row("ctx", was, now, "", rest)); was += 1; now += 1;
+        out.appendChild(row("ctx", was, now, "", rest, colours.now[now])); was += 1; now += 1;
       }
     });
     return out;
@@ -676,7 +742,7 @@
     } else if (text === undefined) {
       say("The document holds no diff for this file.");
     } else {
-      var diff = rows(text);
+      var diff = rows(text, coloursOf(n.path));
       if (diff.childNodes.length === 0) {
         say("No line changed: the file is empty, or only its mode changed.");
       } else {
@@ -791,7 +857,7 @@
     if (marks.length + away > 0) {
       var detail = document.createElement("tr");
       detail.className = "marks";
-      detail.hidden = true;
+      detail.hidden = !open.marks[n.path];
       var td = document.createElement("td");
       td.colSpan = 4;
       // A line in a function opens the calls view on that function.
@@ -821,7 +887,7 @@
       if (away > 0) {
         var folded = document.createElement("div");
         folded.className = "steps";
-        folded.hidden = true;
+        folded.hidden = !open.steps[n.path];
         var most = ", which most of the repository calls or is called by";
         var plural = function (count) { return count === 1 ? "" : "s"; };
         steps.forEach(function (o) {
@@ -855,14 +921,17 @@
         var unfold = document.createElement("button");
         unfold.type = "button";
         unfold.className = "expand";
-        unfold.setAttribute("aria-expanded", "false");
         var count = away + " one step from an effect";
-        unfold.textContent = "▸ " + count;
+        var unfolded = function () {
+          unfold.setAttribute("aria-expanded", String(!folded.hidden));
+          unfold.textContent = (folded.hidden ? "▸ " : "▾ ") + count;
+        };
+        unfolded();
         unfold.addEventListener("click", function (event) {
           event.stopPropagation();
           folded.hidden = !folded.hidden;
-          unfold.setAttribute("aria-expanded", String(!folded.hidden));
-          unfold.textContent = (folded.hidden ? "▸ " : "▾ ") + count;
+          open.steps[n.path] = !folded.hidden;
+          unfolded();
         });
         td.appendChild(unfold);
         td.appendChild(folded);
@@ -872,27 +941,26 @@
       var toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "expand";
-      toggle.setAttribute("aria-expanded", "false");
       var label = marks.length + " marked" +
         (away > 0 ? ", " + away + " one step away" : "");
-      toggle.textContent = "▸ " + label;
+      var expanded = function () {
+        toggle.setAttribute("aria-expanded", String(!detail.hidden));
+        toggle.textContent = (detail.hidden ? "▸ " : "▾ ") + label;
+      };
+      expanded();
       toggle.addEventListener("click", function (event) {
         // Expanding is not picking: the pane stays as it is.
         event.stopPropagation();
         detail.hidden = !detail.hidden;
-        toggle.setAttribute("aria-expanded", String(!detail.hidden));
-        toggle.textContent = (detail.hidden ? "▸ " : "▾ ") + label;
+        open.marks[n.path] = !detail.hidden;
+        expanded();
       });
       file.appendChild(document.createElement("br"));
       file.appendChild(toggle);
     }
   });
   var list = document.getElementById("list");
-  if (listed.size === 0) {
-    var none = document.createElement("p");
-    none.textContent = "No source file changed in the phase.";
-    list.appendChild(none);
-  }
+  document.getElementById("list-none").hidden = listed.size > 0;
   // The calls view: one function laid out left to right as execution
   // flows: what calls it, the function, what it calls, and the effects
   // reached. Each box shows the function's own lines, the phase's
@@ -921,9 +989,10 @@
       f.sites.forEach(function (s) { sites.set(s.line, (sites.get(s.line) || []).concat([s.kind])); });
       var body = document.createElement("div");
       body.className = "diff box-body";
+      var colours = coloursOf(f.path).now;
       f.lines.forEach(function (text, i) {
         var at = f.start + i;
-        var r = row(changed.has(at) ? "add" : "ctx", "", at, changed.has(at) ? "+" : "", text);
+        var r = row(changed.has(at) ? "add" : "ctx", "", at, changed.has(at) ? "+" : "", text, colours[at]);
         if (sites.has(at)) { r.appendChild(span("site", sites.get(at).join(", "))); }
         body.appendChild(r);
       });
@@ -997,30 +1066,29 @@
   // The list and the calls view start below the header, whose height
   // depends on the window.
   var placeList = function () {
-    var top = (document.querySelector("header").getBoundingClientRect().bottom + 12) + "px";
+    var top = (document.getElementById("map-head").getBoundingClientRect().bottom + 12) + "px";
     list.style.top = top;
     callsView.style.top = top;
   };
   placeList();
 
-  // The page opens on the list; the graph and the calls are the others.
-  var views = {
-    list: document.getElementById("view-list"),
-    graph: document.getElementById("view-graph"),
-    calls: document.getElementById("view-calls")
-  };
+  // Three views of the document: the list, the graph and the calls.
+  var views = ["list", "graph", "calls"];
   var showView = function (name) {
     document.body.classList.toggle("listing", name === "list");
     document.body.classList.toggle("calling", name === "calls");
-    Object.keys(views).forEach(function (k) {
-      views[k].setAttribute("aria-pressed", String(k === name));
+    views.forEach(function (k) {
+      document.getElementById("view-" + k).setAttribute("aria-pressed", String(k === name));
     });
   };
-  views.list.addEventListener("click", function () { showView("list"); });
-  views.graph.addEventListener("click", function () { showView("graph"); });
-  views.calls.addEventListener("click", function () {
-    // With nothing picked yet, the first changed function of the
-    // highest-ranked file that has one.
+  var shownView = function () {
+    return views.filter(function (k) {
+      return document.getElementById("view-" + k).getAttribute("aria-pressed") === "true";
+    })[0];
+  };
+  // The calls view, asked for by its button. With nothing picked yet,
+  // the first changed function of the highest-ranked file that has one.
+  var openCalls = function () {
     if (focused === null) {
       var first = null;
       (doc.ranked || []).some(function (path) {
@@ -1035,21 +1103,98 @@
         "No changed function the map reads: pick a marked line in the list.";
     }
     showView("calls");
-  });
+  };
   // A drag ends without a click, so moving a node does not open it.
   node.on("click", function (event, n) {
     if (!event.defaultPrevented) { pick(n); }
   });
-  document.getElementById("pane-close").addEventListener("click", function () { pick(null); });
-  window.addEventListener("keydown", function (event) {
-    if (event.key === "Escape" && picked !== null) { pick(null); }
-  });
 
-  window.addEventListener("resize", function () {
-    room();
-    fit();
-    placeList();
+  // The list's row that has the keyboard's focus, as its file's path.
+  var focusedRow = function () {
+    var at = null;
+    listed.forEach(function (tr, n) { if (tr === document.activeElement) { at = n.path; } });
+    return at;
+  };
+  return {
+    showView: showView,
+    openCalls: openCalls,
+    close: function () { if (picked !== null) { pick(null); } },
+    // The window, or the header, changed size.
+    resized: function () { room(); fit(); placeList(); },
+    // Nothing of this drawing moves again: another takes its place.
+    stop: function () { sim.stop(); },
+    // The reader's place: the view, the file picked and where its diff
+    // is scrolled to, the function the calls view is on, where the list
+    // and the calls are scrolled to, and the row with the focus.
+    place: function () {
+      return {
+        view: shownView(),
+        picked: picked === null ? null : picked.path,
+        pane: [paneBody.scrollTop, paneBody.scrollLeft],
+        focused: focused === null ? null : focused.id,
+        list: list.scrollTop,
+        calls: callsView.scrollTop,
+        row: focusedRow()
+      };
+    },
+    // The place put back, as far as this document still has it: a file
+    // or a function that is gone is left closed, and a calls view with
+    // no function to show gives way to the list.
+    put: function (place) {
+      if (place.focused !== null && byId.has(place.focused)) {
+        focus(place.focused);
+        callsView.scrollTop = place.calls;
+      }
+      showView(place.view === "calls" && focused === null ? "list" : place.view);
+      var n = place.picked === null ? undefined : byPath.get(place.picked);
+      if (n) {
+        pick(n);
+        paneBody.scrollTop = place.pane[0];
+        paneBody.scrollLeft = place.pane[1];
+      }
+      list.scrollTop = place.list;
+      var row = place.row === null ? undefined : byPath.get(place.row);
+      if (row && listed.has(row)) { listed.get(row).focus({ preventScroll: true }); }
+    }
+  };
+};
+
+// The page's side of the map: its controls, which act on the map as
+// last drawn, and the one way a document reaches it.
+(function () {
+  "use strict";
+  var live = null;
+  var open = { marks: {}, steps: {} };
+  var on = function (id, act) {
+    document.getElementById(id).addEventListener("click", function () {
+      if (live !== null) { act(live); }
+    });
+  };
+  on("view-list", function (map) { map.showView("list"); });
+  on("view-graph", function (map) { map.showView("graph"); });
+  on("view-calls", function (map) { map.openCalls(); });
+  on("pane-close", function (map) { map.close(); });
+  window.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && live !== null) { live.close(); }
   });
+  // The window changed size, or a page that holds this one changed what
+  // stands above the map.
+  window.fitMap = function () { if (live !== null) { live.resized(); } };
+  window.addEventListener("resize", window.fitMap);
+
+  // Draw `doc`. A later document is drawn in place of the one before
+  // it, with the reader's place kept where the new one still has it.
+  window.showMap = function (doc) {
+    var place = live === null ? null : live.place();
+    if (live !== null) { live.stop(); }
+    live = drawMap(doc, open);
+    if (place !== null) { live.put(place); }
+  };
+
+  // A page of one fixed document holds it, and it is drawn at once; a
+  // page that follows the work hands each document over itself.
+  var held = document.getElementById("map-data");
+  if (held !== null) { window.showMap(JSON.parse(held.textContent)); }
 }());
 </script>
 </body>

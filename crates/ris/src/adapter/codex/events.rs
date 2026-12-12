@@ -1,0 +1,441 @@
+//! Reading a run of the OpenAI agent CLI: the events `codex exec
+//! --json` prints, one JSON object a line, read as `ris logs`, `ris
+//! status` and the cold-start drill read a run of Claude Code.
+//!
+//! # What this is built to
+//!
+//! The tool's public source at tag `rust-v0.175.0`, the version the
+//! adapter is built to (the files `codex-rs/exec/src/exec_events.rs`,
+//! `codex-rs/exec/src/lib.rs` and `codex-rs/protocol/src/error.rs`),
+//! read on 2026-12-11, and its documentation page Non-interactive mode,
+//! read on 2026-12-09. Nothing here was run against the tool: the tests
+//! read lines of this shape kept as fixtures.
+//!
+//! - Each line is one object with a string `type`: `thread.started`
+//!   (`thread_id`), `turn.started`, `turn.completed` (`usage`, token
+//!   counts), `turn.failed` (`error`, an object with `message`), `error`
+//!   (`message`; in the source's words "an unrecoverable error emitted
+//!   directly by the event stream"), and `item.started`, `item.updated`
+//!   and `item.completed`, each with an `item`.
+//! - An item has `id` and `type`, with its type's keys beside them:
+//!   `agent_message` (`text`, the agent's reply); `reasoning` (`text`);
+//!   `command_execution` (`command`, the command line, and
+//!   `aggregated_output`, `exit_code` and `status`: `in_progress`,
+//!   `completed`, `failed` or `declined`); `file_change` (`changes`, each
+//!   a `path` and a `kind` of `add`, `delete` or `update`, and `status`;
+//!   in the source's words "emitted only as a completed event once the
+//!   patch succeeds or fails"); `mcp_tool_call` (`server`, `tool`,
+//!   `arguments`, `status` and more; a failed one's `error.message` is
+//!   read where present); `web_search` (`query` and more, its query
+//!   given only as it completes, so a search is shown once then, with
+//!   how it ended where it carries a `status` other than `completed`);
+//!   `todo_list`; `collab_tool_call`; and `error` (`message`; "a
+//!   non-fatal error surfaced as an item").
+//! - The documentation's sample of a command in progress carries
+//!   neither `exit_code` nor `aggregated_output`, and its usage no
+//!   `cache_write_input_tokens`: every key but `type` is read as one that
+//!   may be absent, and a line of a type not read here is shown as the
+//!   tool printed it.
+//! - The program exits with status 1 when its turn failed or an error
+//!   that is not retried was reported, and otherwise normally: a
+//!   finished run ends in `turn.completed`, a failed one in `turn.failed`
+//!   or `error`.
+//! - No line names the model the run used: `thread.started` carries only
+//!   `thread_id`, in the source and in a run of codex-cli 0.175.0 in this
+//!   project. So the adapter reads no model (`Adapter::run_model`), and a
+//!   seat's model is known only where its binding names one.
+//! - A usage limit's message begins, in every form, "You’ve hit your
+//!   usage limit" (with a typographic apostrophe), and ends "Try again at
+//!   TIME." or "or try again at TIME." when the tool knows when the limit
+//!   resets, and "try again later." when it does not.
+//!
+//! # What is not established
+//!
+//! Each needs a run of the tool, and each is marked `Unknown:` where it
+//! is handled: whether a usage limit arrives in `turn.failed` or in
+//! `error`; how TIME is written; whether anything but these lines
+//! reaches the output; whether one run of a seat is one turn; and how
+//! the command line of a command is quoted.
+
+use serde_json::{Value, json};
+
+use crate::drill::ToolUse;
+use crate::runner::RunEnd;
+
+/// One line of a run's output as text: what the agent said, each
+/// command it ran and file it changed, and how its turn ended; anything
+/// not read here shown as the tool printed it. `None` for a line with
+/// nothing to read: the thread and turn starting, the agent's
+/// reasoning, its to-do list, and an item's updates.
+pub fn render_line(line: &str) -> Option<String> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Some(line.to_owned());
+    };
+    let shown = match v["type"].as_str() {
+        Some("thread.started" | "turn.started" | "item.updated") => Shown::Hidden,
+        Some("turn.completed") => Shown::Text("== turn completed ==".to_owned()),
+        Some("turn.failed") => Shown::Text(format!(
+            "== turn failed: {} ==",
+            v["error"]["message"].as_str().unwrap_or("no message")
+        )),
+        Some("error") => Shown::Text(format!(
+            "== error: {} ==",
+            v["message"].as_str().unwrap_or("no message")
+        )),
+        Some("item.started") => render_item(&v["item"], false),
+        Some("item.completed") => render_item(&v["item"], true),
+        _ => Shown::AsPrinted,
+    };
+    match shown {
+        Shown::Text(text) => Some(text),
+        Shown::Hidden => None,
+        Shown::AsPrinted => Some(line.to_owned()),
+    }
+}
+
+/// What a line shows.
+enum Shown {
+    Text(String),
+    Hidden,
+    AsPrinted,
+}
+
+/// An item's line, as it starts or (`completed`) as it completes. Each
+/// item is shown once: a command or an MCP call as it starts, so a
+/// seat's last activity is what it is running, and again as it
+/// completes only when it did not complete normally, with how it ended;
+/// anything else as it completes.
+fn render_item(item: &Value, completed: bool) -> Shown {
+    match (item["type"].as_str(), completed) {
+        (Some("reasoning" | "todo_list"), _) => Shown::Hidden,
+        (Some("command_execution"), false) => Shown::Text(format!("→ Bash {}", command(item))),
+        (Some("command_execution"), true) => match item["status"].as_str() {
+            Some("completed") => Shown::Hidden,
+            status => Shown::Text(format!(
+                "→ Bash {}{}",
+                command(item),
+                outcome(status, item["exit_code"].as_i64())
+            )),
+        },
+        (Some("agent_message" | "file_change" | "error"), false) => Shown::Hidden,
+        (Some("agent_message"), true) => item["text"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map_or(Shown::Hidden, |t| Shown::Text(t.to_owned())),
+        (Some("file_change"), true) => changes(item),
+        (Some("error"), true) => Shown::Text(format!(
+            "error: {}",
+            item["message"].as_str().unwrap_or("no message")
+        )),
+        (Some("mcp_tool_call"), false) => Shown::Text(mcp_call(item)),
+        (Some("mcp_tool_call"), true) => match item["status"].as_str() {
+            Some("failed") => Shown::Text(format!(
+                "{} (failed: {})",
+                mcp_call(item),
+                item["error"]["message"].as_str().unwrap_or("no message")
+            )),
+            _ => Shown::Hidden,
+        },
+        // A web search is shown once, as it completes, not as it starts:
+        // in the source read its query is known only on completion, so a
+        // line as it starts would name no search. Unknown: whether the
+        // tool gives a search a `status`; the source read gives it none.
+        // Where one is given and is not `completed`, the line says how
+        // the search ended, as a failed MCP call's does.
+        (Some("web_search"), false) => Shown::Hidden,
+        (Some("web_search"), true) => Shown::Text(format!(
+            "→ WebSearch {}{}",
+            item["query"].as_str().unwrap_or(""),
+            match item["status"].as_str() {
+                None | Some("completed") => String::new(),
+                status => outcome(status, None),
+            }
+        )),
+        _ => Shown::AsPrinted,
+    }
+}
+
+/// The most characters of an MCP call's arguments shown on its line.
+const ARGUMENTS_SHOWN: usize = 80;
+
+/// An MCP call's line, under the name the drill gives it:
+/// `→ mcp__SERVER__TOOL {"q":"x"}`, its arguments as compact JSON, cut
+/// short with `…` past `ARGUMENTS_SHOWN` characters and left off when
+/// there are none.
+fn mcp_call(item: &Value) -> String {
+    let name = mcp_name(item);
+    let arguments = &item["arguments"];
+    if arguments.is_null() {
+        return format!("→ {name}");
+    }
+    let text = arguments.to_string();
+    if text.chars().count() <= ARGUMENTS_SHOWN {
+        return format!("→ {name} {text}");
+    }
+    let cut: String = text.chars().take(ARGUMENTS_SHOWN - 1).collect();
+    format!("→ {name} {cut}…")
+}
+
+/// An MCP call's tool as the drill names it: `mcp__SERVER__TOOL`.
+fn mcp_name(item: &Value) -> String {
+    format!(
+        "mcp__{}__{}",
+        item["server"].as_str().unwrap_or(""),
+        item["tool"].as_str().unwrap_or("")
+    )
+}
+
+/// How a command that did not complete normally ended, as words after
+/// it: ` (failed, exit 101)`, ` (declined)`, ` (exit 2)`; empty when
+/// neither is known.
+fn outcome(status: Option<&str>, exit: Option<i64>) -> String {
+    let words: Vec<String> = status
+        .map(str::to_owned)
+        .into_iter()
+        .chain(exit.map(|code| format!("exit {code}")))
+        .collect();
+    if words.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", words.join(", "))
+    }
+}
+
+/// A file change's lines, one per file: `→ Edit src/lib.rs (update)`,
+/// with `failed` beside the kind when the patch failed. A change with
+/// no files is shown as printed.
+fn changes(item: &Value) -> Shown {
+    let failed = item["status"] == "failed";
+    let lines: Vec<String> = item["changes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let path = c["path"].as_str()?;
+            let kind = c["kind"].as_str().unwrap_or("change");
+            Some(if failed {
+                format!("→ Edit {path} ({kind}, failed)")
+            } else {
+                format!("→ Edit {path} ({kind})")
+            })
+        })
+        .collect();
+    if lines.is_empty() {
+        Shown::AsPrinted
+    } else {
+        Shown::Text(lines.join("\n"))
+    }
+}
+
+/// A command item's command as the agent asked for it (`script`).
+fn command(item: &Value) -> String {
+    script(item["command"].as_str().unwrap_or(""))
+}
+
+/// The shells the tool's command line may name before the script it
+/// runs.
+const SHELLS: &[&str] = &["bash", "zsh", "sh"];
+
+/// The script a command line runs. The tool gives a command as the
+/// shell it runs and the script, the documentation's sample being `bash
+/// -lc ls`: for a shell in `SHELLS`, by name or by path, with `-c` or
+/// `-lc` and one word after it, that word, read as a POSIX shell reads
+/// it. Any other command line is kept whole.
+///
+/// Unknown: how the tool quotes a script with spaces or quotes in it;
+/// the documentation's sample has none. A word in single quotes, in
+/// double quotes or with backslashes is read as a shell reads it, so a
+/// line quoted by any of those rules gives its script.
+pub fn script(line: &str) -> String {
+    let mut rest = line.trim_start();
+    let mut next_word = || {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let word = &rest[..end];
+        rest = rest[end..].trim_start();
+        word
+    };
+    let shell = next_word();
+    let flag = next_word();
+    let shell_name = shell.rsplit('/').next().unwrap_or(shell);
+    if !SHELLS.contains(&shell_name) || !["-c", "-lc"].contains(&flag) {
+        return line.to_owned();
+    }
+    one_word(rest).unwrap_or_else(|| line.to_owned())
+}
+
+/// `text` as one shell word with its quoting taken off, as a POSIX shell
+/// reads it: inside single quotes every character as it is; inside
+/// double quotes a backslash escaping only `$`, `` ` ``, `"`, `\` and a
+/// newline; outside quotes a backslash escaping any character, a
+/// backslash before a newline joining the lines. `None` for text that
+/// is not exactly one word: empty, unquoted space within it, or a quote
+/// left open.
+fn one_word(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut word = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => loop {
+                match chars.next()? {
+                    '\'' => break,
+                    c => word.push(c),
+                }
+            },
+            '"' => loop {
+                match chars.next()? {
+                    '"' => break,
+                    '\\' => match chars.next()? {
+                        '\n' => {}
+                        c @ ('$' | '`' | '"' | '\\') => word.push(c),
+                        c => {
+                            word.push('\\');
+                            word.push(c);
+                        }
+                    },
+                    c => word.push(c),
+                }
+            },
+            '\\' => match chars.next()? {
+                '\n' => {}
+                c => word.push(c),
+            },
+            c if c.is_whitespace() => return None,
+            c => word.push(c),
+        }
+    }
+    Some(word)
+}
+
+/// How a run ended, from its whole output `text`: the last line that
+/// ends a turn or the run (`turn.completed`, `turn.failed` or `error`).
+/// A run that ended in a failure stopped on a usage limit when any
+/// failure of its last turn says so ("You’ve hit your usage limit");
+/// the reset time is the text after "try again at", in the tool's
+/// words.
+///
+/// Unknown: whether a usage limit arrives in `turn.failed` or in
+/// `error`, so both are read; how TIME is written, so it is kept as the
+/// tool wrote it; and whether one run is one turn, so the run's ending
+/// is its last turn's.
+pub fn run_end(text: &str) -> RunEnd {
+    let records: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let Some(last) = records.iter().rev().find(|v| ends(v)) else {
+        return RunEnd::NoResult;
+    };
+    if failure(last).is_none() {
+        return RunEnd::Finished;
+    }
+    // The failures of the last turn: from the end back to where it began
+    // or a turn before it completed.
+    let failures: Vec<&str> = records
+        .iter()
+        .rev()
+        .take_while(|v| !matches!(v["type"].as_str(), Some("turn.started" | "turn.completed")))
+        .filter_map(failure)
+        .collect();
+    match failures.iter().find(|said| names_a_limit(said)) {
+        Some(said) => RunEnd::UsageLimit {
+            resets: resets(said),
+        },
+        None => RunEnd::Error,
+    }
+}
+
+/// Whether a line ends a turn or the run.
+fn ends(v: &Value) -> bool {
+    matches!(
+        v["type"].as_str(),
+        Some("turn.completed" | "turn.failed" | "error")
+    )
+}
+
+/// A failure's text, for a line that reports one: a failed turn or an
+/// error; an empty text for one that carries none. `None` for any other
+/// line.
+fn failure(v: &Value) -> Option<&str> {
+    match v["type"].as_str() {
+        Some("turn.failed") => Some(v["error"]["message"].as_str().unwrap_or("")),
+        Some("error") => Some(v["message"].as_str().unwrap_or("")),
+        _ => None,
+    }
+}
+
+/// Whether a failure's text says a usage limit was hit. Matched without
+/// the apostrophe the tool writes as a typographic one.
+fn names_a_limit(said: &str) -> bool {
+    said.to_lowercase().contains("usage limit")
+}
+
+/// When a usage limit resets, in the tool's words: the text after "try
+/// again at", with its full stop taken off. `None` when the tool did
+/// not say ("try again later").
+fn resets(said: &str) -> Option<String> {
+    ["try again at ", "Try again at "]
+        .iter()
+        .find_map(|words| said.find(words).map(|at| at + words.len()))
+        .map(|from| said[from..].trim().trim_end_matches('.').trim())
+        .filter(|r| !r.is_empty())
+        .map(str::to_owned)
+}
+
+/// Every tool use in a run's output, in order, in the drill's terms:
+/// a command as `Bash` with the script it ran (`script`), each changed
+/// file as `Edit` with its `file_path`, a call to an MCP tool as
+/// `mcp__SERVER__TOOL` with its arguments, and a web search as
+/// `WebSearch` with its query. An item is counted once, where it is
+/// first seen: a command starts and completes under one `id`. Lines that
+/// are not the tool's events are skipped.
+pub fn tool_uses(log: &str) -> Vec<ToolUse> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut uses = Vec::new();
+    for v in log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
+    {
+        let item = &v["item"];
+        if let Some(id) = item["id"].as_str() {
+            if seen.iter().any(|s| s == id) {
+                continue;
+            }
+            seen.push(id.to_owned());
+        }
+        uses.extend(item_uses(item));
+    }
+    uses
+}
+
+/// The tool uses one item stands for; none for what is not a tool's
+/// use (a message, reasoning, a to-do list, an error).
+fn item_uses(item: &Value) -> Vec<ToolUse> {
+    let used = |name: String, input: Value| ToolUse { name, input };
+    match item["type"].as_str() {
+        Some("command_execution") => {
+            vec![used("Bash".into(), json!({ "command": command(item) }))]
+        }
+        Some("file_change") => item["changes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["path"].as_str())
+            .map(|path| used("Edit".into(), json!({ "file_path": path })))
+            .collect(),
+        Some("mcp_tool_call") => vec![used(mcp_name(item), item["arguments"].clone())],
+        Some("web_search") => vec![used(
+            "WebSearch".into(),
+            json!({ "query": item["query"].clone() }),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/events.rs"]
+mod tests;

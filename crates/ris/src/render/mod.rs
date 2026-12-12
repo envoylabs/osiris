@@ -8,24 +8,32 @@
 //! functions are long because they are procedural, a line of output at
 //! a time, and are not broken up for their length.
 //!
-//! One file for each output: the report, the summary, `ris show` and
-//! the brief of a claim; what several of them share, and the shorter
-//! outputs (ready, the inbox, a decision's case, the review queue), are
-//! here.
+//! One file for each output: the report, the summary, `ris show`, the
+//! brief of a claim and the progress page's document; what several of
+//! them share, and the shorter outputs (ready, the inbox, a decision's
+//! case, the review queue), are here.
 
+mod backlog;
 pub mod brief;
+mod decisions;
+mod progress;
 mod report;
 mod show;
 mod summary;
+mod work;
 
+pub use backlog::backlog;
+pub use decisions::decisions;
+pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
 pub use report::{Tally, report, report_data, tally};
 pub use show::show;
 pub use summary::{phase_state, summary};
+pub use work::work_page;
 
-use ris_core::ids::{Actor, AgentName, PhaseId};
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{
-    Action, ActionState, Decision, DecisionClass, DecisionState, Item, ItemState, Message,
-    PhaseState,
+    Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
+    ItemState, Message, PhaseState,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -161,8 +169,10 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         superseded_by: None,
         retired_reason: None,
         waiting_on: None,
+        carries: i.carries.clone(),
         decisions: None,
         check_runs: None,
+        messages: None,
     };
     match &i.state {
         ItemState::Claimed { agent } => v.agent = Some(agent.clone()),
@@ -246,6 +256,43 @@ fn phase_state_name(state: &PhaseState) -> &'static str {
     match state {
         PhaseState::Open => "open",
         PhaseState::Closed { .. } => "closed",
+    }
+}
+
+/// A phase as data: its id, goal and state, and the name its branch
+/// was given when it opened.
+fn phase_head(l: &Loaded, phase: &ris_core::primitives::Phase) -> schema::PhaseHead {
+    schema::PhaseHead {
+        id: phase.id,
+        goal: l.text(phase.at, "goal").to_owned(),
+        state: phase_state_name(&phase.state),
+        branch: l.branch_given(phase).map(str::to_owned),
+    }
+}
+
+/// With no phase open, the phase the next `ris phase open` opens and
+/// the items tagged for it; `None` with a phase open.
+fn next_phase(l: &Loaded) -> Option<(PhaseId, Vec<&Item>)> {
+    l.state.open_phase().is_none().then(|| {
+        let phase = l.state.next_phase_id();
+        (phase, l.state.tagged(phase).collect())
+    })
+}
+
+/// [`next_phase`] as data.
+fn next_phase_json(l: &Loaded, phase: PhaseId, items: &[&Item]) -> schema::NextPhase {
+    schema::NextPhase {
+        phase,
+        items: items.iter().map(|i| item_json(l, i)).collect(),
+    }
+}
+
+/// What an item is set aside on, by its id.
+fn blocker_id(b: &Blocker) -> String {
+    match b {
+        Blocker::Decision(d) => d.to_string(),
+        Blocker::Item(i) => i.to_string(),
+        Blocker::Action(a) => a.to_string(),
     }
 }
 
@@ -366,6 +413,8 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         rationale: None,
         other: None,
         raised_at_event: None,
+        carried_by: l.state.carried_by(d.id).to_vec(),
+        follow_up: follow_up_json(l, &d.follow_up),
     };
     if let DecisionState::Taken { by, chosen, at } = &d.state {
         v.taken_by = Some(by.clone());
@@ -376,6 +425,155 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         }
     }
     v
+}
+
+/// `ris decision follow-ups`: the taken substantive decisions nothing
+/// is recorded as following from yet, oldest taken first, each with
+/// its question, its answer and who is following it up.
+pub fn follow_ups(l: &Loaded) -> Output {
+    let queue = l.state.follow_ups();
+    let mut s = String::new();
+    if queue.is_empty() {
+        s.push_str("no follow-ups: every taken decision has what follows from it recorded\n");
+    }
+    for d in &queue {
+        s.push_str(&format!(
+            "{}{}  {}\n",
+            d.id,
+            d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
+            l.text(d.at, "question")
+        ));
+        if let DecisionState::Taken { by, chosen, at } = &d.state {
+            let answer = if *chosen >= d.options {
+                l.text(*at, "other")
+            } else {
+                l.text(d.at, &format!("option.{chosen}"))
+            };
+            s.push_str(&format!("   answer ({by}): {answer}\n"));
+        }
+        match &d.follow_up {
+            FollowUp::Held { by, .. } => s.push_str(&format!("   followed up by {by}\n")),
+            _ => s.push_str(&format!(
+                "   no one is following it up; `ris decision follow {}` takes it\n",
+                d.id
+            )),
+        }
+    }
+    if !queue.is_empty() {
+        s.push_str(
+            "`ris eli5 D-n` gives one in full; add what carries it out with \
+             `ris item add --carries D-n`, then `ris decision followed D-n --item I-n`, \
+             or `--none \"<why>\"`\n",
+        );
+    }
+    Output::of(
+        s.trim_end(),
+        &schema::FollowUps {
+            follow_ups: queue.iter().map(|d| decision_json(l, d)).collect(),
+        },
+    )
+}
+
+/// Whether a seat that follows decisions up is running among `seats`:
+/// any seat but an auditor, whose queue is `ris audit`.
+pub fn follower_running(seats: &[schema::SummarySeat]) -> bool {
+    seats
+        .iter()
+        .any(|s| s.running && s.role != crate::config::Role::Auditor)
+}
+
+/// Who takes up a follow-up waiting in the queue, `what` naming it ("it"
+/// or "them"): a seat already running, at its next item, or, with none
+/// running, the seats `ris up` starts.
+pub fn follow_up_taker(running: bool, what: &str) -> String {
+    if running {
+        format!("a running seat takes {what} up at its next item")
+    } else {
+        format!("no seat is running to take {what} up: `ris up` starts the seats")
+    }
+}
+
+/// What `ris decide` adds after a decision it took: that the item it is
+/// about carries it out, or that it waits in the follow-up queue and
+/// who takes it up there (`running`: whether a seat that follows
+/// decisions up is running). Nothing for a decision with neither.
+pub fn taken_follow_up(l: &Loaded, d: &Decision, running: bool) -> String {
+    let carried = l.state.carried_by(d.id);
+    match &d.follow_up {
+        FollowUp::Queued => format!(
+            "; queued for a follow-up (`ris decision follow-ups`): {}",
+            follow_up_taker(running, "it")
+        ),
+        _ if !carried.is_empty() => format!("; carried out by {}", comma_list(carried)),
+        _ => String::new(),
+    }
+}
+
+/// What `ris decision follow`, `unfollow` and `followed` print: `text`,
+/// and the decision's follow-up as it now stands.
+pub fn follow_up_ref(l: &Loaded, d: &Decision, text: String) -> Output {
+    Output::of(
+        text,
+        &schema::FollowUpRef {
+            decision: d.id,
+            follow_up: follow_up_json(l, &d.follow_up).unwrap_or(schema::FollowUp {
+                state: "unrecorded",
+                by: None,
+                items: Vec::new(),
+                why: None,
+            }),
+        },
+    )
+}
+
+/// A decision's follow-up as JSON; none while nothing is recorded.
+pub(crate) fn follow_up_json(l: &Loaded, f: &FollowUp) -> Option<schema::FollowUp> {
+    let (state, by, items, why) = match f {
+        FollowUp::Unrecorded => return None,
+        FollowUp::Queued => ("queued", None, Vec::new(), None),
+        FollowUp::Held { by, .. } => ("held", Some(by.clone()), Vec::new(), None),
+        FollowUp::Done { by, items, at } => (
+            "done",
+            Some(by.clone()),
+            items.clone(),
+            items.is_empty().then(|| l.text(*at, "why").to_owned()),
+        ),
+    };
+    Some(schema::FollowUp {
+        state,
+        by,
+        items,
+        why,
+    })
+}
+
+/// A decision's follow-up and the items that carry it, as the lines
+/// under it in its block; nothing for a decision with neither.
+fn follow_up_lines(l: &Loaded, d: &Decision) -> String {
+    let mut s = String::new();
+    let carried = l.state.carried_by(d.id);
+    if !carried.is_empty() {
+        s.push_str(&format!("     carried out by: {}\n", comma_list(carried)));
+    }
+    match &d.follow_up {
+        FollowUp::Unrecorded => {}
+        FollowUp::Queued => s.push_str(&format!(
+            "     follow-up: queued, nothing follows from it yet; `ris decision follow {}` takes it\n",
+            d.id
+        )),
+        FollowUp::Held { by, .. } => {
+            s.push_str(&format!("     follow-up: held by {by}\n"));
+        }
+        FollowUp::Done { by, items, at } if items.is_empty() => s.push_str(&format!(
+            "     follow-up: none needed, recorded by {by}: {}\n",
+            l.text(*at, "why")
+        )),
+        FollowUp::Done { by, items, .. } => s.push_str(&format!(
+            "     follow-up: {}, recorded by {by}\n",
+            comma_list(items)
+        )),
+    }
+    s
 }
 
 /// `ris eli5`: the full case for a decision. The question, then each
@@ -470,6 +668,18 @@ pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
         l.text(e.at, "why")
     ));
     s.push_str(&format!("explained by {}\n", e.by));
+    if let DecisionState::Taken { by, chosen, at } = &d.state {
+        let answer = if *chosen >= d.options {
+            l.text(*at, "other")
+        } else {
+            l.text(d.at, &format!("option.{chosen}"))
+        };
+        s.push_str(&format!(
+            "\ntaken by {by}: {chosen}: {answer}. {}\n",
+            l.text(*at, "rationale")
+        ));
+        s.push_str(&follow_up_lines(l, d));
+    }
     (
         s,
         schema::Case {
@@ -526,6 +736,7 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
         )),
         DecisionState::Superseded(by) => s.push_str(&format!("     superseded by {by}\n")),
     }
+    s.push_str(&follow_up_lines(l, d));
     s
 }
 
@@ -554,6 +765,73 @@ fn message_json(l: &Loaded, m: &Message) -> schema::Message {
         kind: format!("{:?}", m.kind).to_lowercase(),
         about: m.about,
         body: l.text(m.at, "body").to_owned(),
+    }
+}
+
+/// How much of a message's text a list of messages shows, in
+/// characters; `ris show M-n` gives the whole.
+pub const MESSAGE_START: usize = 100;
+
+/// One message as a line of a list: its id, kind, sender and the start
+/// of its text, its line breaks read as spaces so it stays one line.
+fn message_line(l: &Loaded, m: &Message) -> String {
+    let text = l.text(m.at, "body").split_whitespace().collect::<Vec<_>>();
+    format!(
+        "{} {:?} from {}: {}",
+        m.id,
+        m.kind,
+        m.from,
+        crate::graph::cut(&text.join(" "), MESSAGE_START)
+    )
+}
+
+/// The messages about `item` that `reader` did not send, newest first.
+/// An item stands for every item it replaced, so a message about one
+/// of those is about it too.
+fn messages_about<'a>(l: &'a Loaded, item: ItemId, reader: &Actor) -> Vec<&'a Message> {
+    let lineage = l.state.lineage(item);
+    l.state
+        .messages
+        .iter()
+        .rev()
+        .filter(|m| m.about.is_some_and(|i| lineage.contains(&i)) && &m.from != reader)
+        .collect()
+}
+
+/// Whether a message is current for the seat it was sent to: it is
+/// about an item that is not merged, retired or superseded, or it was
+/// sent since the open phase opened. The rest were answered by the
+/// work, or belong to a phase that has closed.
+fn is_current(l: &Loaded, m: &Message) -> bool {
+    let since_open = l.state.open_phase().is_some_and(|p| m.at > p.at);
+    let about_open_work = m
+        .about
+        .and_then(|i| l.state.items.get(&i))
+        .is_some_and(|i| {
+            !matches!(
+                i.state,
+                ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
+            )
+        });
+    since_open || about_open_work
+}
+
+/// A seat's binding in a few words, as `ris seat add` and `ris seat
+/// set` say it: the runner adapter that drives it, whether with the
+/// person's own setup for that tool, the reasoning level its runs are
+/// given, and the model it asks for or that it runs on the tool's
+/// default.
+pub fn binding_words(
+    runner: &str,
+    person_setup: bool,
+    reasoning: &str,
+    model: Option<&str>,
+) -> String {
+    let setup = if person_setup { "with" } else { "without" };
+    let on = format!("on {runner} {setup} the person's setup, reasoning {reasoning}");
+    match model {
+        Some(model) => format!("{on}, model {model}"),
+        None => format!("{on}, on the tool's default model"),
     }
 }
 
@@ -602,13 +880,14 @@ look:    ris eli5 D-n (a decision's full case)    ris show <id>    ris ready    
 ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<hash> evidence
 ";
 
-/// `ris inbox`: for the person, the decision queue; for an agent, its
-/// messages and the items it holds.
+/// `ris inbox`: for the person, the decision queue; for an agent, the
+/// items it holds and its current messages, with the rest counted, or
+/// with `every` all of them.
 ///
 /// `checks` is what running the person's action checks did before
 /// this, which goes ahead of the text and into the data.
-pub fn inbox(l: &Loaded, actor: &Actor, checks: Vec<String>) -> Output {
-    let (text, mut data) = inbox_in(l, actor, Scope::All);
+pub fn inbox(l: &Loaded, actor: &Actor, every: bool, checks: Vec<String>) -> Output {
+    let (text, mut data) = inbox_in(l, actor, Scope::All, every);
     let text = with_checks(text, &checks);
     match &mut data {
         schema::Inbox::Person { checks: c, .. } | schema::Inbox::Seat { checks: c, .. } => {
@@ -627,9 +906,10 @@ fn with_checks(text: String, checks: &[String]) -> String {
     }
 }
 
-/// The inbox with the person's decisions limited to `scope`. Messages,
-/// held items and person actions are not phase work and always show.
-fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope) -> (String, schema::Inbox) {
+/// The inbox with the person's decisions limited to `scope`. Held items
+/// and person actions are not phase work and always show; a seat's
+/// messages are its current ones, or with `every` all of them.
+fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope, every: bool) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
             let open: Vec<&Decision> = l
@@ -672,11 +952,15 @@ fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope) -> (String, schema::Inbox) 
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name),
+        Actor::Agent(name) => agent_inbox(l, name, every),
     }
 }
 
-fn agent_inbox(l: &Loaded, name: &AgentName) -> (String, schema::Inbox) {
+/// A seat's inbox: the items it holds, then its current messages,
+/// newest first, then one line counting the earlier ones and naming
+/// the flag that shows them; with `every`, the earlier ones follow,
+/// newest first, in place of the count.
+fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::Inbox) {
     let held: Vec<&Item> = l
         .state
         .items
@@ -684,6 +968,11 @@ fn agent_inbox(l: &Loaded, name: &AgentName) -> (String, schema::Inbox) {
         .filter(|i| matches!(&i.state, ItemState::Claimed { agent } if agent == name))
         .collect();
     let messages: Vec<&Message> = l.state.messages.iter().filter(|m| &m.to == name).collect();
+    let (current, earlier): (Vec<&Message>, Vec<&Message>) = messages
+        .iter()
+        .rev()
+        .copied()
+        .partition(|m| is_current(l, m));
     let mut s = String::new();
     if held.is_empty() {
         s.push_str("holding nothing; see `ris ready`\n");
@@ -692,25 +981,46 @@ fn agent_inbox(l: &Loaded, name: &AgentName) -> (String, schema::Inbox) {
             s.push_str(&format!("holding {}\n", item_line(l, i)));
         }
     }
+    let line = |m: &Message| {
+        format!(
+            "{} {:?} from {}{}: {}\n",
+            m.id,
+            m.kind,
+            m.from,
+            m.about.map(|i| format!(" about {i}")).unwrap_or_default(),
+            l.text(m.at, "body")
+        )
+    };
+    let which = match l.state.open_phase() {
+        Some(p) => format!("about no open item and sent before {} opened", p.id),
+        None => "about no open item".to_owned(),
+    };
     if messages.is_empty() {
         s.push_str("no messages");
-    } else {
-        for m in &messages {
-            s.push_str(&format!(
-                "{} {:?} from {}{}: {}\n",
-                m.id,
-                m.kind,
-                m.from,
-                m.about.map(|i| format!(" about {i}")).unwrap_or_default(),
-                l.text(m.at, "body")
-            ));
+    } else if current.is_empty() {
+        s.push_str("no current messages\n");
+    }
+    for m in &current {
+        s.push_str(&line(m));
+    }
+    if !earlier.is_empty() && every {
+        s.push_str(&format!("earlier, {which}:\n"));
+        for m in &earlier {
+            s.push_str(&line(m));
         }
+    } else if !earlier.is_empty() {
+        s.push_str(&format!(
+            "{} earlier message(s), {which}: `ris inbox --all` shows them",
+            earlier.len()
+        ));
     }
     (
         s.trim_end().to_owned(),
         schema::Inbox::Seat {
             holding: held.iter().map(|i| item_json(l, i)).collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
+            current: current.iter().map(|m| m.id).collect(),
+            earlier: earlier.len(),
             checks: None,
         },
     )

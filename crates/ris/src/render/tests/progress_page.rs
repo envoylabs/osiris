@@ -1,0 +1,609 @@
+//! The progress page's script, run: the page `embed` writes is taken
+//! apart into its markup, its document and its script, and the script
+//! runs in a JavaScript engine against the stand-in for the browser
+//! (`crate::page_stand_in`) with the page's own helpers
+//! (`progress_page.js`). Each test gives it one document and then a
+//! changed one, through the function a window would call. The script
+//! that asks the window for documents (`crate::follow`) is tested on its
+//! own; here, only that the page carries it and hands it that function.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::page_stand_in::{Page, parts};
+use crate::progress::STALE_AFTER;
+
+/// The progress page's helpers for the stand-in.
+const HELPERS: &str = include_str!("progress_page.js");
+
+/// The id of the element that holds the first document.
+const DATA: &str = "progress-data";
+
+/// The page with `doc` as its first document, its script replaced by
+/// `change` of it.
+fn run_with(doc: &Value, change: &dyn Fn(&str) -> String) -> Result<Page, String> {
+    let html = embed(doc);
+    let (_, _, script) = parts(&html, DATA);
+    Page::run(&html, DATA, HELPERS, &change(script))
+}
+
+/// The page with `doc` as its first document.
+fn run(doc: &Value) -> Page {
+    run_with(doc, &str::to_owned).unwrap_or_else(|e| panic!("the script threw: {e}"))
+}
+
+/// Give the page a later document, as a window does.
+fn show(page: &mut Page, doc: &Value) {
+    page.act(&format!("window.showProgress({doc})"));
+}
+
+/// A time in the log: a fixed one, so nothing here reads the clock.
+const AT: u64 = 1_765_000_000_000;
+
+fn evidence(n: u8) -> String {
+    format!("E-{}", format!("{n:02x}").repeat(32))
+}
+
+fn seat(name: &str) -> Value {
+    json!({"kind": "agent", "seat": name})
+}
+
+/// A phase with four items: one merged, one set aside on a decision,
+/// one claimed whose check fails, and one waiting on it; two seats, one
+/// running and one stopped; the latest three events.
+fn first() -> Value {
+    json!({
+        "phase": {"id": "P-2", "goal": "show the progress", "state": "open", "branch": null},
+        "phase_state": {
+            "phase": "P-2",
+            "line": "1 of 4 items merged; 1 in progress (heron on I-3); 1 set aside; 1 not started",
+            "items": 4, "merged": 1,
+            "in_progress": [{"item": "I-3", "seat": "heron"}],
+            "set_aside": ["I-2"], "not_started": 1,
+            "open_decisions": ["D-1"], "follow_ups": 0, "faults": [], "running": ["heron"],
+            "ready_to_close": false, "reviewed": false
+        },
+        "next_phase": null,
+        "items": [
+            {"id": "I-1", "goal_start": "The work.", "state": "merged", "seat": "heron",
+             "waits_on": [], "audited_by": ["wren"]},
+            {"id": "I-2", "goal_start": "Set aside on a decision.", "state": "blocked",
+             "seat": null, "waits_on": ["D-1"], "audited_by": []},
+            {"id": "I-3", "goal_start": "Cannot pass.", "state": "claimed", "seat": "heron",
+             "waits_on": [], "audited_by": []},
+            {"id": "I-4", "goal_start": "After I-1 and I-3.", "state": "waiting", "seat": null,
+             "waits_on": ["I-3"], "audited_by": []}
+        ],
+        "graph": {
+            "nodes": [
+                {"id": "D-1", "state": "open"},
+                {"id": "I-1", "state": "merged", "phase": "P-2"},
+                {"id": "I-2", "state": "blocked", "phase": "P-2"},
+                {"id": "I-3", "state": "claimed", "phase": "P-2"},
+                {"id": "I-4", "state": "waiting", "phase": "P-2"}
+            ],
+            "edges": [
+                {"from": "D-1", "to": "I-2", "kind": "blocks"},
+                {"from": "I-1", "to": "I-4", "kind": "met"},
+                {"from": "I-3", "to": "I-4", "kind": "blocks"}
+            ],
+            "unlinked": 0
+        },
+        "seats": [
+            {"seat": "heron", "role": "lead", "running": true, "claim": "I-3",
+             "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
+             "stopped": null, "attended": false, "next": null},
+            {"seat": "wren", "role": "auditor", "running": false, "claim": null,
+             "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": []},
+             "attended": false, "next": "ris up wren"}
+        ],
+        "decisions": [
+            {"id": "D-1", "class": "substantive", "by": seat("rook"), "about": "I-2",
+             "question": "which store?", "options": ["a", "b"], "recommended": 0,
+             "state": "open", "explained": false}
+        ],
+        "failed_checks": [
+            {"item": "I-3", "check": "bad", "evidence": evidence(1), "at": AT,
+             "passed_since": false},
+            {"item": "I-1", "check": "fixed", "evidence": evidence(2), "at": AT - 60_000,
+             "passed_since": true}
+        ],
+        "events": [
+            {"seq": 12, "at": AT, "kind": "merge", "by": seat("heron"), "item": "I-1",
+             "decision": null, "line": "heron merged I-1"},
+            {"seq": 9, "at": AT - 60_000, "kind": "decision_raised", "by": seat("rook"),
+             "item": "I-2", "decision": "D-1", "line": "rook raised D-1 (substantive) about I-2"},
+            {"seq": 3, "at": AT - 120_000, "kind": "claim", "by": seat("heron"), "item": "I-1",
+             "decision": null, "line": "heron claimed I-1"}
+        ],
+        "built_at": AT,
+        "stale_after_seconds": STALE_AFTER.as_secs(),
+        "look_error": null
+    })
+}
+
+/// The same phase later: I-3 has merged, and rook has claimed I-4.
+fn later() -> Value {
+    let mut doc = first();
+    doc["phase_state"]["line"] =
+        json!("2 of 4 items merged; 1 in progress (rook on I-4); 1 set aside");
+    doc["items"][2]["state"] = json!("merged");
+    doc["failed_checks"][0]["passed_since"] = json!(true);
+    doc["items"][3] = json!({"id": "I-4", "goal_start": "After I-1 and I-3.", "state": "claimed",
+                             "seat": "rook", "waits_on": [], "audited_by": []});
+    doc["graph"]["nodes"][3]["state"] = json!("merged");
+    doc["graph"]["nodes"][4]["state"] = json!("claimed");
+    doc["graph"]["edges"][2]["kind"] = json!("met");
+    let mut events = vec![
+        json!({"seq": 15, "at": AT + 60_000, "kind": "claim", "by": seat("rook"), "item": "I-4",
+               "decision": null, "line": "rook claimed I-4"}),
+        json!({"seq": 14, "at": AT + 30_000, "kind": "merge", "by": seat("heron"), "item": "I-3",
+               "decision": null, "line": "heron merged I-3"}),
+    ];
+    events.extend(doc["events"].as_array().unwrap().iter().cloned());
+    doc["events"] = Value::Array(events);
+    doc
+}
+
+/// No phase open, and one item tagged for the next.
+fn between_phases() -> Value {
+    json!({
+        "phase": null, "phase_state": null,
+        "next_phase": {"phase": "P-3", "items": [
+            {"id": "I-5", "phase": "P-3", "goal": "the first work", "state": "ready",
+             "checks": [], "depends_on": [], "audited_by": []}
+        ]},
+        "items": [],
+        "graph": {"nodes": [], "edges": [], "unlinked": 0},
+        "seats": [],
+        "decisions": [],
+        "failed_checks": [],
+        "events": [],
+        "built_at": AT,
+        "stale_after_seconds": STALE_AFTER.as_secs(),
+        "look_error": null
+    })
+}
+
+/// The first document with a third seat, a builder whose run finished
+/// holding nothing while the phase had work it could claim.
+fn work_ready() -> Value {
+    let mut doc = first();
+    doc["seats"].as_array_mut().unwrap().push(json!({
+        "seat": "rook", "role": "builder", "running": false, "claim": null,
+        "activity": null,
+        "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"]},
+        "attended": false, "next": "ris up rook"
+    }));
+    doc
+}
+
+fn ids(state: &Value) -> Vec<String> {
+    state["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].as_str().unwrap_or("").to_owned())
+        .collect()
+}
+
+fn marked(state: &Value, list: &str, flag: &str) -> Vec<bool> {
+    state[list]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l[flag].as_bool().unwrap())
+        .collect()
+}
+
+/// The documents the tests give the page are documents the schema
+/// allows, so a test cannot pass on a shape `progress` never builds.
+#[test]
+fn the_test_documents_fit_the_schema() {
+    let schema = crate::schema::document();
+    let def = json!({
+        "$schema": schema["$schema"],
+        "$ref": "#/$defs/page.progress",
+        "$defs": schema["$defs"],
+    });
+    let validator = jsonschema::validator_for(&def).expect("the schema compiles");
+    for doc in [first(), later(), between_phases(), work_ready()] {
+        let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+#[test]
+fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_events() {
+    let s = run(&first()).state();
+    assert_eq!(s["title"], "P-2: show the progress");
+    assert_eq!(
+        s["state"],
+        "1 of 4 items merged; 1 in progress (heron on I-3); 1 set aside; 1 not started"
+    );
+    assert_eq!(s["branch"], "");
+    assert_eq!(
+        s["sections"],
+        json!(["items", "seats", "decisions", "failed", "events"])
+    );
+    // The summary's tree: each root in the graph's order with what waits
+    // on it beneath, and a node with two parents drawn once in full.
+    assert_eq!(ids(&s), ["D-1", "I-2", "I-1", "I-4", "I-3", "I-4"]);
+    let lines: Vec<String> = s["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["text"].as_str().unwrap().trim().to_owned())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "D-1  open  which store?",
+            "└── I-2  blocked  Set aside on a decision.",
+            "I-1  merged (heron)  The work.",
+            "└── I-4  waiting  After I-1 and I-3.",
+            "I-3  claimed (heron)  Cannot pass.",
+            "└── I-4  (above)",
+        ]
+    );
+    assert_eq!(marked(&s, "lines", "marked"), [false; 6]);
+    assert_eq!(
+        s["seats"],
+        json!([
+            "heron lead running, on I-3last 2m ago: Bash: cargo test",
+            "wren auditor stopped: nothing left to claim, idle; ris up wren"
+        ])
+    );
+    assert_eq!(s["decisions"], json!(["D-1 about I-2  which store?"]));
+
+    // A seat that stopped with work ready for it says so, naming it.
+    let ready = run(&work_ready()).state();
+    assert_eq!(
+        ready["seats"][2],
+        "rook builder stopped: work ready for it: I-6, I-7, idle; ris up rook"
+    );
+
+    let failed = s["failed"].as_array().unwrap();
+    assert!(
+        failed[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("I-3 bad failed (")
+    );
+    assert!(
+        failed[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("I-1 fixed failed, passed since")
+    );
+    assert_eq!(marked(&s, "failed", "passed"), [false, true]);
+    let events: Vec<&str> = s["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(events.len(), 3);
+    for (text, line) in events.iter().zip([
+        "heron merged I-1",
+        "rook raised D-1 (substantive) about I-2",
+        "heron claimed I-1",
+    ]) {
+        assert!(text.ends_with(line), "{text}");
+    }
+    assert_eq!(marked(&s, "events", "fresh"), [false; 3]);
+}
+
+/// The first document is drawn by the function every later one goes
+/// through: giving the page its own first document again draws the
+/// same page.
+#[test]
+fn the_first_draw_and_a_later_one_take_the_same_path() {
+    let mut page = run(&first());
+    let drawn = page.state();
+    show(&mut page, &first());
+    assert_eq!(page.state(), drawn);
+    show(&mut page, &later());
+    let s = page.state();
+    assert_eq!(
+        s["state"],
+        "2 of 4 items merged; 1 in progress (rook on I-4); 1 set aside"
+    );
+    assert!(
+        s["lines"][3]["text"]
+            .as_str()
+            .unwrap()
+            .contains("I-4  claimed (rook)")
+    );
+}
+
+#[test]
+fn a_redraw_keeps_the_scroll_position_and_the_items_opened_for_their_detail() {
+    let mut page = run(&first());
+    page.act("__open('I-2')");
+    page.act("__press('I-3', 'Enter')");
+    page.act("__scroll(240)");
+    let s = page.state();
+    assert_eq!(s["details"].as_array().unwrap().len(), 2);
+    assert!(s["details"][0].as_str().unwrap().contains("waits on D-1"));
+    assert!(s["details"][1].as_str().unwrap().contains("bad failed"));
+
+    show(&mut page, &later());
+    let s = page.state();
+    assert_eq!(s["scroll"], 240);
+    let open: Vec<&str> = s["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| l["open"] == true)
+        .map(|l| l["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(open, ["I-2", "I-3"]);
+    // I-3's detail is drawn from the later document: it has merged.
+    assert!(
+        s["details"][1]
+            .as_str()
+            .unwrap()
+            .contains("heron merged I-3")
+    );
+
+    page.act("__open('I-2')");
+    assert_eq!(page.state()["details"].as_array().unwrap().len(), 1);
+}
+
+/// The test above would see a lost place: without the line that puts
+/// the scroll position back, a redraw leaves the page at its top.
+#[test]
+fn without_putting_it_back_a_redraw_loses_the_scroll_position() {
+    let mut page = run_with(&first(), &|script| {
+        assert!(script.contains("    page.scrollTop = top;\n"));
+        script.replacen("    page.scrollTop = top;\n", "", 1)
+    })
+    .unwrap();
+    page.act("__scroll(240)");
+    show(&mut page, &later());
+    assert_eq!(page.state()["scroll"], 0);
+}
+
+/// The line that gives the focus back, as the page has it.
+const FOCUS_BACK: &str =
+    "    if (on !== null && focusable[on]) { focusable[on].focus({ preventScroll: true }); }\n";
+
+#[test]
+fn a_redraw_keeps_the_keyboard_focus_on_the_row_it_was_on() {
+    let mut page = run(&first());
+    assert_eq!(page.state()["focused"], Value::Null);
+
+    // Opening a row with Enter draws the page again; the row keeps the
+    // focus, so Tab goes on from it.
+    page.act("__focus('I-3')");
+    page.act("__press('I-3', 'Enter')");
+    let s = page.state();
+    assert_eq!(s["focused"], "I-3");
+    assert_eq!(s["details"].as_array().unwrap().len(), 1);
+
+    // So does every later document.
+    show(&mut page, &later());
+    assert_eq!(page.state()["focused"], "I-3");
+
+    // An item drawn twice takes the focus back on the row that opens it,
+    // not on its `(above)` line.
+    page.act("__focus('I-4')");
+    show(&mut page, &first());
+    let s = page.state();
+    assert_eq!(s["focused"], "I-4");
+    assert_eq!(ids(&s)[3], "I-4");
+
+    // A row no longer drawn gives the focus to nothing.
+    page.act("__focus('I-3')");
+    let mut gone = first();
+    gone["items"][2] = json!({"id": "I-5", "goal_start": "Other work.", "state": "ready",
+                              "seat": null, "waits_on": [], "audited_by": []});
+    gone["graph"]["nodes"][3] = json!({"id": "I-5", "state": "ready", "phase": "P-2"});
+    gone["graph"]["edges"][2]["from"] = json!("I-5");
+    show(&mut page, &gone);
+    assert_eq!(page.state()["focused"], Value::Null);
+}
+
+/// The test above would see the focus lost: without the line that
+/// gives it back, the row that had it is taken out and the focus goes
+/// to the body.
+#[test]
+fn without_giving_it_back_a_redraw_loses_the_focus() {
+    let mut page = run_with(&first(), &|script| {
+        assert!(script.contains(FOCUS_BACK));
+        script.replacen(FOCUS_BACK, "", 1)
+    })
+    .unwrap();
+    page.act("__focus('I-3')");
+    assert_eq!(page.state()["focused"], "I-3");
+    page.act("__press('I-3', 'Enter')");
+    assert_eq!(page.state()["focused"], Value::Null);
+}
+
+/// The page's clock, `ms` after the first document was built.
+fn clock_at(page: &mut Page, ms: u64) {
+    page.act(&format!("__clock({})", AT + ms));
+}
+
+#[test]
+fn a_document_older_than_its_bound_is_marked_stale_and_one_within_it_is_not() {
+    let bound = u64::try_from(STALE_AFTER.as_millis()).unwrap();
+    let mut page = run(&first());
+    let s = page.state();
+    assert!(s["built"].as_str().unwrap().starts_with("built "), "{s}");
+    assert_eq!(s["stale"], false);
+
+    // Time passes with nothing new to draw, as when the window has
+    // stopped following: the timer looks at the document's age.
+    clock_at(&mut page, bound);
+    page.act("__tick()");
+    assert_eq!(page.state()["stale"], false);
+    clock_at(&mut page, bound + 1);
+    page.act("__tick()");
+    let s = page.state();
+    assert_eq!(s["stale"], true);
+    let said = s["built"].as_str().unwrap();
+    assert!(said.starts_with("stale: built "), "{said}");
+    assert!(said.contains("close it and run ris ui again"), "{said}");
+
+    // A newer document is not stale, and one drawn already old is.
+    let mut newer = first();
+    newer["built_at"] = json!(AT + bound);
+    show(&mut page, &newer);
+    assert_eq!(page.state()["stale"], false);
+    clock_at(&mut page, 3 * bound);
+    show(&mut page, &first());
+    assert_eq!(page.state()["stale"], true);
+}
+
+#[test]
+fn a_failed_look_is_named_on_the_page() {
+    let mut doc = first();
+    doc["look_error"] = json!("the store is busy");
+    let mut page = run(&first());
+    assert_eq!(page.state()["look_failed"], false);
+    show(&mut page, &doc);
+    let s = page.state();
+    assert_eq!(s["look_failed"], true);
+    assert_eq!(s["stale"], false);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .ends_with("; the latest look at the work failed: the store is busy"),
+        "{s}"
+    );
+}
+
+#[test]
+fn an_item_audited_while_the_reader_looked_away_is_marked() {
+    let mut unaudited = first();
+    unaudited["items"][0]["audited_by"] = json!([]);
+    let mut page = run(&unaudited);
+    page.act("__windowEvent('blur')");
+    show(&mut page, &first());
+    // I-1, the third line, is the one wren audited.
+    let s = page.state();
+    assert_eq!(ids(&s)[2], "I-1");
+    assert_eq!(
+        marked(&s, "lines", "marked"),
+        [false, false, true, false, false, false]
+    );
+}
+
+#[test]
+fn what_changed_while_the_reader_looked_away_is_marked_until_they_look_away_again() {
+    let mut page = run(&first());
+    page.act("__windowEvent('blur')");
+    show(&mut page, &later());
+    let s = page.state();
+    // I-3 has merged and I-4 is claimed; the second I-4 line is the
+    // `(above)` one, which carries no mark.
+    assert_eq!(
+        marked(&s, "lines", "marked"),
+        [false, false, false, true, true, false]
+    );
+    assert_eq!(
+        marked(&s, "events", "fresh"),
+        [true, true, false, false, false]
+    );
+    // Back again, the marks stay, so the reader sees them.
+    page.act("__windowEvent('focus')");
+    assert_eq!(page.state(), s);
+    // Looking away again takes what is shown as seen.
+    page.act("__windowEvent('blur')");
+    let s = page.state();
+    assert_eq!(marked(&s, "lines", "marked"), [false; 6]);
+    assert_eq!(marked(&s, "events", "fresh"), [false; 5]);
+}
+
+/// A page hidden (minimised, behind another) is looked away from, as a
+/// window that loses focus is.
+#[test]
+fn a_hidden_page_counts_as_looked_away_from() {
+    let mut page = run(&first());
+    page.act("__visibility(true)");
+    show(&mut page, &later());
+    page.act("__visibility(false)");
+    let s = page.state();
+    assert_eq!(
+        marked(&s, "lines", "marked"),
+        [false, false, false, true, true, false]
+    );
+}
+
+#[test]
+fn with_no_phase_open_the_page_says_so_and_lists_what_is_tagged_for_the_next() {
+    let s = run(&between_phases()).state();
+    assert_eq!(s["title"], "no phase is open");
+    assert_eq!(
+        s["state"],
+        "1 item(s) tagged for P-3, which has them when it opens"
+    );
+    assert_eq!(s["lines"].as_array().unwrap().len(), 1);
+    assert_eq!(s["lines"][0]["text"], "I-5 ready the first work");
+    assert_eq!(s["decisions"], json!([]));
+}
+
+/// Text in the document is drawn as text: a goal that closes the
+/// script element and opens markup neither ends the page's data nor
+/// becomes an element.
+#[test]
+fn text_that_looks_like_markup_is_drawn_as_text() {
+    let mut doc = first();
+    let goal = "</script><script>window.bad = true</script>";
+    doc["items"][0]["goal_start"] = json!(goal);
+    let mut page = run(&doc);
+    assert_eq!(page.eval("String(window.bad)").unwrap(), "undefined");
+    assert!(
+        page.state()["lines"][2]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with(goal)
+    );
+}
+
+/// The page carries the script that asks the window for each later
+/// document, in an element of its own ahead of the page's script, and a
+/// document holding the script's placeholder does not take its place.
+#[test]
+fn the_page_carries_the_script_that_asks_for_each_later_document() {
+    let mut doc = first();
+    doc["items"][0]["goal_start"] = json!("/*FOLLOW*/");
+    let html = embed(&doc);
+    let follows = html
+        .find(&format!("<script>{}</script>", crate::follow::SCRIPT))
+        .expect("the following script, in an element of its own");
+    let (_, data, script) = parts(&html, DATA);
+    assert!(html.find(script).unwrap() > follows);
+    assert!(data.contains("/*FOLLOW*/"));
+}
+
+/// Where the following script is there, as in the window, the page
+/// hands it the one function every document goes through; where it is
+/// not, the page draws its first document and asks for nothing.
+#[test]
+fn the_page_hands_its_one_function_to_the_following_script() {
+    let html = embed(&first());
+    let (_, _, script) = parts(&html, DATA);
+    let stub = "var __followed = null;\n\
+                function follow(asks, draw, every) {\n\
+                  __followed = { asks: asks, draw: draw, every: every };\n\
+                }\n";
+    let mut page = Page::run(&html, DATA, &format!("{HELPERS}{stub}"), script)
+        .unwrap_or_else(|e| panic!("the script threw: {e}"));
+    assert_eq!(
+        page.eval("String(__followed.draw === window.showProgress)")
+            .unwrap(),
+        "true"
+    );
+    assert_eq!(page.eval("String(__followed.every)").unwrap(), "1000");
+    // It asks where `ris ui` has the window serve the document.
+    assert_eq!(
+        page.eval("String(__followed.asks)").unwrap(),
+        crate::progress::ASKS
+    );
+    // Without it, the first document is drawn all the same.
+    assert_eq!(run(&first()).state()["title"], "P-2: show the progress");
+}

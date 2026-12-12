@@ -1,0 +1,146 @@
+//! `ris ui`: one window on the work, left open. The window shows one
+//! page with four views, the progress of the work, the map of the open
+//! phase, the items outside it and the decisions taken
+//! (`ris::render::work_page`); each view asks the window for its own
+//! document on a timer (`ris::follow`), and the window answers with the
+//! latest, which a follower keeps current (`ris::progress`,
+//! `ris::map_live`, and `ris::log_follower` for `ris::backlog` and
+//! `ris::decisions`).
+//!
+//! The command starts the window as a process of its own, `ris` run
+//! again to hold it (`ris::ui`), waits until it is shown and gives the
+//! prompt back. There is one window for a project.
+
+use ris::project::{CliError, Project};
+use ris::render::Output;
+use ris::ui::View;
+use ris_core::ids::Actor;
+
+/// `ris ui`: the person's. Start the window on `view` and leave it
+/// open, or say why not: a seat never opens one, a project has one, and
+/// a ris built without a window has none. It has no `--json` data.
+pub(crate) fn ui(p: &Project, actor: &Actor, view: View) -> Result<Output, CliError> {
+    start(p, actor, view).map_err(CliError::Other)?;
+    Ok(Output::of(
+        format!(
+            "the window on the work is open on its {} view; it follows the work until you close it",
+            view.title()
+        ),
+        &serde_json::Value::Null,
+    ))
+}
+
+/// Start the window's process on `view` and wait until the window is
+/// shown, or say why there is none.
+pub(crate) fn start(p: &Project, actor: &Actor, view: View) -> Result<(), String> {
+    let open = ris::ui::held(&ris::ui::lock_file(p));
+    ris::ui::may_start(actor, open, cfg!(feature = "window"))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("this ris cannot name itself to run again: {e}"))?;
+    ris::ui::holder(&exe, view)
+        .start(None)
+        .map_err(|why| format!("the window did not open: {why}"))
+}
+
+/// `ris ui --hold`: be the process that holds the window, on `view`,
+/// until it is closed. What `ris ui` runs, and never a seat. Its first
+/// line of output is what `ris ui` waits for: `ris::map::SHOWN`, or why
+/// there is no window.
+pub(crate) fn hold(p: &Project, actor: &Actor, view: View) -> Result<Output, CliError> {
+    ris::ui::may_start(actor, false, cfg!(feature = "window")).map_err(CliError::Other)?;
+    // Why there is no window, where what started this reads it.
+    hold_window(p, view).inspect_err(|why| say(why.to_string().lines().next().unwrap_or("")))
+}
+
+/// A line of output. A reader that has gone is not this command's
+/// failure: `ris ui` reads the first line and leaves.
+fn say(line: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+}
+
+/// Take the project's one window, open it on the work as it stands with
+/// a follower keeping each view's document current on a thread of its
+/// own, and stay until the window is closed.
+#[cfg(feature = "window")]
+fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
+    // Held until this process ends, however it ends.
+    let Some(_lock) = ris::ui::take(&ris::ui::lock_file(p))? else {
+        return Err(CliError::Other(ris::ui::ALREADY_OPEN.to_owned()));
+    };
+    let mut follower = ris::progress::Follower::new(Project::open(&p.root)?);
+    let Some(first) = follower.look(ris::progress::Moment::now())? else {
+        unreachable!("the first look builds the document");
+    };
+    let latest = follower.latest();
+    std::thread::spawn(move || {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        ris::progress::follow(follower, ris::progress::EVERY, &never);
+    });
+    // The map of the open phase, followed the same way on a thread of
+    // its own. A first build that fails is not this command's failure:
+    // the map's view says why, and the progress is shown all the same.
+    let mut map = ris::map_live::Follower::new(Project::open(&p.root)?);
+    let _ = map.look(ris::progress::Moment::now());
+    let latest_map = map.latest();
+    let Some(first_map) = latest_map.document() else {
+        unreachable!("the first look leaves a document, built or not");
+    };
+    std::thread::spawn(move || {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        ris::map_live::follow(map, ris::progress::EVERY, &never);
+    });
+    // The items outside the open phase and the decisions taken, each
+    // built from the log alone and followed the same way.
+    let (first_backlog, latest_backlog) =
+        follow_log(ris::backlog::follower(Project::open(&p.root)?));
+    let (first_decisions, latest_decisions) =
+        follow_log(ris::decisions::follower(Project::open(&p.root)?));
+    let page = ris::render::work_page(&first, &first_map, &first_backlog, &first_decisions, view);
+    let Err(why) = ris_window::show_live(
+        "ris",
+        page,
+        vec![
+            ris_window::Live::new(&format!("/{}", ris::progress::ASKS), move || latest.get()),
+            ris_window::Live::new(&format!("/{}", ris::map_live::ASKS), move || {
+                latest_map.get()
+            }),
+            ris_window::Live::new(&format!("/{}", ris::backlog::ASKS), move || {
+                latest_backlog.get()
+            }),
+            ris_window::Live::new(&format!("/{}", ris::decisions::ASKS), move || {
+                latest_decisions.get()
+            }),
+        ],
+        || say(ris::map::SHOWN),
+    );
+    Err(CliError::Other(why))
+}
+
+/// Look once with `follower`, then leave it following the log on a
+/// thread of its own. The document that look left, built or carrying
+/// why not, and what the window hands the page from then on. A first
+/// look that fails is not this command's failure: the view says why.
+#[cfg(feature = "window")]
+fn follow_log<D>(mut follower: ris::log_follower::Follower<D>) -> (D, ris::progress::Latest<D>)
+where
+    D: ris::progress::Followed + Clone + Send + 'static,
+{
+    let _ = follower.look(ris::progress::Moment::now());
+    let latest = follower.latest();
+    let Some(first) = latest.document() else {
+        unreachable!("the first look leaves a document, built or not");
+    };
+    std::thread::spawn(move || {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        ris::log_follower::follow(follower, ris::progress::EVERY, &never);
+    });
+    (first, latest)
+}
+
+/// `may_start` has refused a ris built without a window before this.
+#[cfg(not(feature = "window"))]
+fn hold_window(_: &Project, _: View) -> Result<Output, CliError> {
+    unreachable!("a ris built without a window is refused one before it holds one")
+}

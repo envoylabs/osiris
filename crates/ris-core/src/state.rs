@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::event::{Event, Structure};
 use crate::ids::{DecisionId, Hash, ItemId, MessageId, PhaseId};
 use crate::primitives::{
-    Blocker, CheckRun, Decision, DecisionState, Item, ItemState, Message, Phase, PhaseState,
+    Blocker, CheckRun, Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase,
+    PhaseState,
 };
 
 /// Everything the log says, as of its last event.
@@ -85,6 +86,9 @@ pub struct Index {
     /// For each item, the person actions that block or inform it, in
     /// the order raised.
     pub actions_about: BTreeMap<ItemId, Vec<crate::ids::ActionId>>,
+    /// For each decision, the items that carry it out, in id order.
+    #[serde(default)]
+    pub carried_by: BTreeMap<DecisionId, Vec<ItemId>>,
 }
 
 /// The index disagrees with a scan of the items and decisions: a bug in
@@ -249,6 +253,9 @@ impl State {
             if let ItemState::Superseded { by } = i.state {
                 ix.replaced.entry(by).or_default().push(i.id);
             }
+            for d in &i.carries {
+                ix.carried_by.entry(*d).or_default().push(i.id);
+            }
         }
         for d in self.decisions.values() {
             if let Some(a) = d.about {
@@ -308,6 +315,30 @@ impl State {
         self.decisions
             .values()
             .filter(|d| matches!(d.state, DecisionState::Open))
+    }
+
+    /// Items that carry out `decision`, in id order.
+    pub fn carried_by(&self, decision: DecisionId) -> &[ItemId] {
+        self.index
+            .carried_by
+            .get(&decision)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The follow-up queue: taken decisions with nothing recorded as
+    /// following from them, whether or not someone holds the follow-up,
+    /// oldest taken first.
+    pub fn follow_ups(&self) -> Vec<&Decision> {
+        let mut queue: Vec<&Decision> = self
+            .decisions
+            .values()
+            .filter(|d| matches!(d.follow_up, FollowUp::Queued | FollowUp::Held { .. }))
+            .collect();
+        queue.sort_by_key(|d| match d.state {
+            DecisionState::Taken { at, .. } => at,
+            _ => d.at,
+        });
+        queue
     }
 
     pub fn next_phase_id(&self) -> PhaseId {
@@ -476,6 +507,7 @@ impl State {
                     about: *about,
                     state: DecisionState::Open,
                     explained: None,
+                    follow_up: FollowUp::Unrecorded,
                 };
                 self.decision_raised(raised);
             }
@@ -498,6 +530,38 @@ impl State {
                 by,
                 chosen,
             } => self.decision_taken(seq, *decision, by, *chosen)?,
+            Structure::ItemCarries { item, decisions } => {
+                for d in decisions {
+                    self.decision_mut(seq, *d)?;
+                    self.carry(seq, *item, *d)?;
+                }
+            }
+            Structure::FollowUpQueued { decision } => {
+                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Queued;
+            }
+            Structure::FollowUpTaken { decision, by } => {
+                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Held {
+                    by: by.clone(),
+                    at: seq,
+                };
+            }
+            Structure::FollowUpReturned { decision, .. } => {
+                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Queued;
+            }
+            Structure::FollowedUp {
+                decision,
+                by,
+                items,
+            } => {
+                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Done {
+                    by: by.clone(),
+                    items: items.clone(),
+                    at: seq,
+                };
+                for i in items {
+                    self.carry(seq, *i, *decision)?;
+                }
+            }
             Structure::CheckRan {
                 item,
                 check,
@@ -554,6 +618,7 @@ impl State {
                 author: None,
                 audited_by: Vec::new(),
                 state: ItemState::Ready,
+                carries: Vec::new(),
             },
         );
         for d in depends_on {
@@ -649,6 +714,21 @@ impl State {
         };
         // The move back to Ready is its own event, emitted by apply.
         self.clear_blocker(Blocker::Decision(decision));
+        Ok(())
+    }
+
+    /// Record that `item` carries out `decision`, once, keeping both
+    /// lists in id order as a scan of the items gives them.
+    fn carry(&mut self, seq: u64, item: ItemId, decision: DecisionId) -> Result<(), FoldError> {
+        let i = self.item_mut(seq, item)?;
+        if i.carries.contains(&decision) {
+            return Ok(());
+        }
+        i.carries.push(decision);
+        i.carries.sort();
+        let by = self.index.carried_by.entry(decision).or_default();
+        by.push(item);
+        by.sort();
         Ok(())
     }
 

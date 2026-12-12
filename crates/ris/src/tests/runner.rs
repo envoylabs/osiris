@@ -1,128 +1,10 @@
 use super::*;
 
-fn checks() -> ChecksConfig {
-    ChecksConfig::parse("[checks.test]\ncommand = \"cargo test\"\n").unwrap()
-}
+use crate::adapter::claude::{Claude, deny_edits};
 
-/// A result record as Claude Code writes it, with only the keys read.
-fn result(is_error: bool, said: &str) -> String {
-    serde_json::json!({
-        "type": "result",
-        "subtype": "success",
-        "is_error": is_error,
-        "result": said,
-    })
-    .to_string()
-}
-
-#[test]
-fn a_run_s_end_is_read_from_its_last_result_record() {
-    let start = r#"{"type":"system","subtype":"init"}"#;
-    // The usage limit, with when it resets in the tool's own words.
-    let limit = result(true, "You've hit your 5-hour limit · resets 3:20am (UTC)");
-    assert_eq!(
-        run_end(&format!("{start}\n{limit}\n")),
-        RunEnd::UsageLimit {
-            resets: Some("3:20am (UTC)".into())
-        }
-    );
-    // Said without a time, it is still the limit.
-    assert_eq!(
-        run_end(&result(true, "Usage limit reached.")),
-        RunEnd::UsageLimit { resets: None }
-    );
-    assert_eq!(run_end(&result(true, "API Error: 500")), RunEnd::Error);
-    // A finished run, though its text mentions a limit.
-    assert_eq!(
-        run_end(&result(
-            false,
-            "I stopped: you've hit your limit of patience"
-        )),
-        RunEnd::Finished
-    );
-    // The last result counts; output after it that is not JSON is
-    // passed over.
-    let done = result(false, "nothing left");
-    assert_eq!(
-        run_end(&format!("{limit}\n{done}\nplain text\n")),
-        RunEnd::Finished
-    );
-    // Cut off before any result, or a program that writes none.
-    assert_eq!(run_end(&format!("{start}\n")), RunEnd::NoResult);
-    assert_eq!(run_end("hello from rook\n"), RunEnd::NoResult);
-}
-
-#[test]
-fn an_auditor_cannot_edit_and_a_builder_can_run_its_checks() {
-    let a = allowlist(Role::Auditor, &checks(), &[]);
-    assert!(a.contains(&"Bash(ris *)".to_owned()));
-    assert!(
-        !a.iter()
-            .any(|t| t == "Edit" || t == "Write" || t == "Bash(git *)")
-    );
-    assert!(!a.contains(&"Bash(cargo test)".to_owned()));
-    let b = allowlist(Role::Builder, &checks(), &["Bash(cargo *)".to_owned()]);
-    for t in [
-        "Edit",
-        "Write",
-        "Bash(git *)",
-        "Bash(cargo test)",
-        "Bash(cargo *)",
-    ] {
-        assert!(b.contains(&t.to_owned()), "{t}");
-    }
-    // Additions add; they never duplicate.
-    let again = allowlist(Role::Builder, &checks(), &["Edit".to_owned()]);
-    assert_eq!(again.iter().filter(|t| *t == "Edit").count(), 1);
-}
-
-#[test]
-fn the_sandbox_has_no_way_out() {
-    let s: serde_json::Value =
-        serde_json::from_str(&sandbox_settings(&["x".into()], &["y".into()], &[])).unwrap();
-    assert_eq!(s["sandbox"]["filesystem"]["denyWrite"], json!(["y"]));
-    assert_eq!(s["sandbox"]["enabled"], true);
-    assert_eq!(s["sandbox"]["failIfUnavailable"], true);
-    assert_eq!(s["sandbox"]["allowUnsandboxedCommands"], false);
-    assert_eq!(s["sandbox"]["network"]["allowedDomains"], json!([]));
-}
-
-#[test]
-fn claude_is_refused_rather_than_asked() {
-    let args = claude_args(
-        "go",
-        &["Read".into(), "Bash(ris *)".into()],
-        &["Edit(//r/c)".into()],
-        "{}",
-        Some("m"),
-    );
-    assert!(
-        args.windows(2)
-            .any(|w| w[0] == "--disallowedTools" && w[1] == "Edit(//r/c)")
-    );
-    let has = |a: &str, b: &str| args.windows(2).any(|w| w[0] == a && w[1] == b);
-    assert!(has("-p", "go"));
-    assert!(has("--permission-mode", "dontAsk"));
-    assert!(has("--permission-prompts", "none"));
-    assert!(has("--allowedTools", "Read,Bash(ris *)"));
-    assert!(has("--settings", "{}"));
-    assert!(has("--model", "m"));
-    assert!(!args.iter().any(|a| a.contains("skip-permissions")));
-}
-
-#[test]
-fn a_stream_reads_as_what_was_said_and_done() {
-    let said = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"claiming I-3"},{"type":"tool_use","name":"Bash","input":{"command":"ris claim I-3"}}]}}"#;
-    assert_eq!(
-        render_line(said).unwrap(),
-        "claiming I-3\n→ Bash ris claim I-3"
-    );
-    assert_eq!(render_line(r#"{"type":"system","subtype":"init"}"#), None);
-    assert_eq!(
-        render_line(r#"{"type":"result","subtype":"success"}"#).unwrap(),
-        "== success =="
-    );
-    assert_eq!(render_line("plain text").unwrap(), "plain text");
+/// The last activity of a run as Claude Code writes it.
+fn last_activity(text: &str, width: usize) -> Option<String> {
+    super::last_activity(&Claude, text, width)
 }
 
 /// The last activity is the last thing a run did, skipping
@@ -200,6 +82,98 @@ fn a_line_written_in_two_parts_is_read_once_whole() {
     assert_eq!(lines_from(&file, at, true), (vec!["cut"], file.len()));
 }
 
+/// The model a run's output names, beside what its binding asked for
+/// where that differs or was none; alone where the run's record cannot
+/// be read; nothing where the output names none.
+#[test]
+fn the_model_line_says_what_was_used_beside_what_was_asked() {
+    let used = Some("claude-opus-5-5");
+    assert_eq!(
+        model_line(used, Some(Some("claude-opus-5-5"))).as_deref(),
+        Some("model: claude-opus-5-5")
+    );
+    assert_eq!(
+        model_line(used, Some(Some("opus"))).as_deref(),
+        Some("model: claude-opus-5-5 (its binding asked for opus)")
+    );
+    assert_eq!(
+        model_line(used, Some(None)).as_deref(),
+        Some("model: claude-opus-5-5 (the tool's default: its binding names none)")
+    );
+    assert_eq!(
+        model_line(used, None).as_deref(),
+        Some("model: claude-opus-5-5")
+    );
+    assert_eq!(model_line(None, Some(Some("opus"))), None);
+    assert_eq!(model_line(None, Some(None)), None);
+}
+
+/// `ris logs` puts the model and what the run loaded of the person's
+/// setup at the top of a run, once, however the run's lines arrive; a
+/// run whose output has not named them yet has neither. A run of a tool
+/// whose output names neither says so at its top.
+#[test]
+fn a_run_that_names_its_model_shows_it_first_and_once() {
+    let init = r#"{"type":"system","subtype":"init","model":"claude-fable-5-2","plugins":[{"name":"notes","path":"cache/notes"}],"mcp_servers":[]}"#;
+    let said =
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"claiming I-3"}]}}"#;
+    let mut named = false;
+    let first = shown_lines(&Claude, &[init, said], Some(None), &mut named);
+    assert_eq!(
+        first,
+        [
+            "model: claude-fable-5-2 (the tool's default: its binding names none)",
+            "plugins: notes; MCP servers: none",
+            "claiming I-3"
+        ]
+    );
+    assert!(named);
+    let later = shown_lines(&Claude, &[said], Some(None), &mut named);
+    assert_eq!(later, ["claiming I-3"]);
+
+    // A run whose output names none shows only its lines, and leaves
+    // the top to be shown should a later line name it.
+    let mut named = false;
+    assert_eq!(
+        shown_lines(&Claude, &[said], Some(Some("opus")), &mut named),
+        ["claiming I-3"]
+    );
+    assert!(!named);
+    assert_eq!(
+        shown_lines(&Claude, &[], None, &mut named),
+        Vec::<String>::new()
+    );
+    assert!(!named);
+
+    // The other tool's output names neither, and says so once.
+    let codex = crate::adapter::named(Some("codex")).unwrap();
+    let ran = r#"{"type":"item.completed","item":{"id":"0","type":"agent_message","text":"done"}}"#;
+    let mut named = false;
+    assert_eq!(
+        shown_lines(codex, &[ran], Some(None), &mut named),
+        [
+            "plugins and MCP servers: not named in this tool's output",
+            "done"
+        ]
+    );
+    assert!(named);
+    assert_eq!(shown_lines(codex, &[ran], Some(None), &mut named), ["done"]);
+}
+
+/// The setup line names each plugin and MCP server, or none of either.
+#[test]
+fn the_setup_line_names_what_was_loaded() {
+    let setup = crate::adapter::Setup {
+        plugins: vec!["a".into(), "b".into()],
+        mcp_servers: vec!["docs".into()],
+    };
+    assert_eq!(setup_line(Some(&setup)), "plugins: a, b; MCP servers: docs");
+    assert_eq!(
+        setup_line(Some(&crate::adapter::Setup::default())),
+        "plugins: none; MCP servers: none"
+    );
+}
+
 #[test]
 fn the_files_that_set_limits_are_denied_by_absolute_path() {
     let p = protected(
@@ -224,7 +198,7 @@ fn the_files_that_set_limits_are_denied_by_absolute_path() {
         Path::new("/r-rook"),
     );
     for base in ["/r", "/r-rook"] {
-        for f in RULES_FILES {
+        for f in crate::adapter::rules_files() {
             let want = Path::new(base).join(f);
             assert!(p.contains(&want), "{} in {p:?}", want.display());
         }
@@ -245,11 +219,58 @@ fn each_role_is_told_when_to_stop() {
             p.contains("`ris inbox`, `ris ready` and `ris report`, run first"),
             "{p}"
         );
+        // Each of them on its own, so a seat reads what each printed.
+        assert!(
+            p.contains(
+                "run first, each as a command of its own and not joined to \
+                 another with `;`, `&&` or a pipe"
+            ),
+            "{p}"
+        );
         assert!(p.contains("refused because you are paused"), "{p}");
         assert!(!p.contains("person action"), "{p}");
     }
+    // A seat that takes work stops for want of it only on its queue's
+    // word, read from the command run alone.
+    for role in [Role::Lead, Role::Builder] {
+        let p = prompt("rook", role);
+        assert!(
+            p.contains(
+                "Stop for want of work only when `ris decision follow-ups` lists \
+                 nothing for you to take and `ris ready`, run as a command \
+                 of its own, says `nothing ready`"
+            ),
+            "{p}"
+        );
+        assert!(!p.contains("nothing left for you"), "{p}");
+    }
+    assert!(
+        prompt("wren", Role::Auditor)
+            .contains("only when `ris audit`, run as a command of its own, lists nothing")
+    );
     assert!(prompt("wren", Role::Auditor).contains("Never write to the tree"));
     assert!(prompt("kite", Role::Advisor).contains("never write to the tree"));
+}
+
+/// Every seat but the auditor reads the follow-up queue and follows up
+/// what no seat is following; the auditor's queue is `ris audit`.
+#[test]
+fn the_seats_that_follow_decisions_up_are_told_the_queue() {
+    for role in [Role::Lead, Role::Builder, Role::Advisor] {
+        let p = prompt("rook", role);
+        assert!(p.contains("`ris decision follow-ups`"), "{p}");
+        assert!(
+            p.contains("follow up each taken decision no seat is following up"),
+            "{p}"
+        );
+    }
+    for role in [Role::Lead, Role::Builder] {
+        let p = prompt("rook", role);
+        assert!(p.contains("When you start and between items"), "{p}");
+        assert!(p.contains("`ris item add --carries`"), "{p}");
+        assert!(p.contains("`ris decision followed`"), "{p}");
+    }
+    assert!(!prompt("wren", Role::Auditor).contains("follow-ups"));
 }
 
 #[test]
@@ -276,8 +297,6 @@ fn writers_are_told_the_decision_rule_and_the_auditor_its_scope() {
 
 #[test]
 fn an_advisor_reads_and_runs_ris_and_nothing_more() {
-    let a = allowlist(Role::Advisor, &checks(), &[]);
-    assert_eq!(a, READ.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
     let g = GitDirs {
         common: PathBuf::from("/r/.git"),
         own: None,

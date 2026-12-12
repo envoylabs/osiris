@@ -1,63 +1,26 @@
 //! The runner: starts a seat's agent unattended, in the seat's own
 //! directory, with its name set, and records when it starts and stops.
 //!
-//! What an unattended agent may do is drawn here, per role, and
-//! rendered for the agent tool (D-32): the allowlist below plus the
-//! project's own check commands and whatever `[runner.allow]` adds;
-//! anything else is refused rather than asked, since nobody is there to
-//! answer. The tool's sandbox confines the shell to the seat's
-//! directory, plus the two places `ris` and `git` must write from a
-//! worktree: the shared `.osiris/` and the repository's git directory.
+//! What an unattended agent may do is drawn per role and rendered for
+//! the agent tool (D-32): a built-in allowlist plus the project's own
+//! check commands and whatever `[runner.allow]` adds; anything else is
+//! refused rather than asked, since nobody is there to answer. The
+//! tool's sandbox confines the shell to the seat's directory, plus the
+//! two places `ris` and `git` must write from a worktree: the shared
+//! `.osiris/` and the repository's git directory.
 //!
-//! One adapter so far, for Claude Code (D-27). An adapter turns the
-//! same inputs (prompt, allowlist, writable paths, network hosts, model)
-//! into its tool's command line; adding a tool is adding one.
+//! What is here is the same for every agent tool: the prompt, the paths
+//! a seat may and may never write, starting the program and keeping its
+//! output. What differs by tool (its command line, its permissions and
+//! sandbox in its own syntax, the rules files it loads, and how its
+//! output is read) is its adapter's (`crate::adapter`, D-27).
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde_json::json;
-
-use crate::config::{ChecksConfig, Role};
-
-/// Tool permissions every role has: reading, and `ris` itself.
-const READ: &[&str] = &["Read", "Grep", "Glob", "Bash(ris *)"];
-/// What writing seats add: edits, and git.
-const WRITE: &[&str] = &["Edit", "Write", "Bash(git *)"];
-/// What an auditor adds: reading history, never writing it.
-const AUDIT: &[&str] = &[
-    "Bash(git log *)",
-    "Bash(git diff *)",
-    "Bash(git show *)",
-    "Bash(git status)",
-];
-
-/// The tool permissions for a role: the built-in list, the project's
-/// check commands for a writing seat, then the configured additions.
-pub fn allowlist(role: Role, checks: &ChecksConfig, extra: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = READ.iter().map(|s| (*s).to_owned()).collect();
-    match role {
-        Role::Lead | Role::Builder => {
-            out.extend(WRITE.iter().map(|s| (*s).to_owned()));
-            out.extend(
-                checks
-                    .checks
-                    .values()
-                    .map(|c| format!("Bash({})", c.command)),
-            );
-        }
-        Role::Auditor => out.extend(AUDIT.iter().map(|s| (*s).to_owned())),
-        // Reading and `ris` only: everything it does goes through ris.
-        Role::Advisor => {}
-    }
-    for e in extra {
-        if !out.contains(e) {
-            out.push(e.clone());
-        }
-    }
-    out
-}
+use crate::adapter::Adapter;
+use crate::config::Role;
 
 /// What the agent is told when it starts. Its rules arrive through its
 /// rules file; this is only the loop for its role and when to stop.
@@ -68,14 +31,20 @@ pub fn prompt(seat: &str, role: Role) -> String {
          as it is, never with RIS_AGENT or a path in front, since the allow \
          rules match `ris ...`. Your rules file has the rules; follow them. \
          Learn the state from `ris inbox`, `ris ready` and `ris report`, run \
-         first, and from no status document. "
+         first, each as a command of its own and not joined to another with \
+         `;`, `&&` or a pipe, and from no status document. "
     );
     let work = match role {
         Role::Lead | Role::Builder => {
             "Work the loop: read `ris inbox`, take the next item from `ris ready` \
              with `ris claim` (its output is your brief), do it, run `ris done`, \
              commit once with the Item and Agent trailers, then `ris merge`. \
-             Repeat. Raise decisions and items as the rules say, and never \
+             Repeat. When you start and between items, also read `ris decision \
+             follow-ups`, and follow up each taken decision no seat is following \
+             up, as the rules say: `ris decision follow`, add the items it needs \
+             that ris does not hold yet with `ris item add --carries`, and record \
+             them with `ris decision followed`. \
+             Raise decisions and items as the rules say, and never \
              take a substantive decision: adding to a contract or format \
              (a new event, a new JSON key) is mechanical, while removing, \
              renaming or changing the meaning of what is there is \
@@ -88,6 +57,8 @@ pub fn prompt(seat: &str, role: Role) -> String {
              what needs doing with `ris item add`, send what a seat should \
              know with `ris send`, and put judgements to the person with \
              `ris decision raise --substantive` and `ris decision explain`. \
+             Read `ris decision follow-ups` too, and follow up each taken \
+             decision no seat is following up, as the rules say. \
              Never claim, finish, merge or decide, and never write to the tree. "
         }
         Role::Auditor => {
@@ -99,44 +70,41 @@ pub fn prompt(seat: &str, role: Role) -> String {
              `ris audit <item>`. Never write to the tree. "
         }
     };
+    // A seat stops for want of work only on its queue's own word, read
+    // from the command run alone.
+    let out_of_work = match role {
+        Role::Lead | Role::Builder => {
+            "Stop for want of work only when `ris decision follow-ups` lists \
+             nothing for you to take and `ris ready`, run as a command of \
+             its own, says `nothing ready`; "
+        }
+        Role::Auditor => {
+            "Stop for want of work only when `ris audit`, run as a command of \
+             its own, lists nothing; "
+        }
+        Role::Advisor => {
+            "Stop when there is nothing left for you, `ris decision follow-ups` \
+             among it; "
+        }
+    };
+    // Only a seat that claims items holds one to release.
+    let release = match role {
+        Role::Lead | Role::Builder => ", release the item you hold with `ris release`,",
+        Role::Auditor | Role::Advisor => "",
+    };
     format!(
-        "{common}{work}Stop when there is nothing left for you, or when a \
-         command is refused because you are paused. If a command is refused as \
-         not allowed, do not work around it: say what you needed, and stop."
+        "{common}{work}{out_of_work}stop too when a command is refused because \
+         you are paused. If a command is refused as not allowed, do not work \
+         around it: go on with an allowed command where one does the work. \
+         Where the work cannot be done without what was refused, record that \
+         with `ris seat fault`{release} and then stop."
     )
 }
 
-/// The agent tool's sandbox settings, as JSON: on, with no way out,
-/// writing only where the seat works and where `ris` and `git` must,
-/// and never to `protected`.
-pub fn sandbox_settings(write: &[String], protected: &[String], network: &[String]) -> String {
-    json!({
-        "sandbox": {
-            "enabled": true,
-            "failIfUnavailable": true,
-            "allowUnsandboxedCommands": false,
-            "filesystem": { "allowWrite": write, "denyWrite": protected },
-            "network": { "allowedDomains": network },
-        }
-    })
-    .to_string()
-}
-
-/// The rules files an agent tool loads from a directory, by name: what
-/// osiris writes (`OSIRIS.md`, and `CLAUDE.local.md` importing it) and
-/// what a project may use instead (`AGENTS.md`, `CLAUDE.md`, and
-/// `.claude/CLAUDE.md`).
-pub const RULES_FILES: &[&str] = &[
-    "AGENTS.md",
-    "CLAUDE.md",
-    ".claude/CLAUDE.md",
-    crate::project::LOCAL_IMPORT_FILE,
-    crate::project::RULES_FILE,
-];
-
 /// The files that set an agent's limits, which it must never write:
 /// the configuration (its allowlist, sandbox and denylist), the
-/// checks, and every rules file an agent loads, in the main checkout,
+/// checks, and every rules file an agent tool loads
+/// (`crate::adapter::rules_files`), in the main checkout,
 /// in the seat's own directory and inside `.osiris/`, whether or not it
 /// exists, so a seat can neither edit the rules in force nor create a
 /// file that would take precedence. The store and evidence beside them
@@ -150,58 +118,11 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
         rules.to_path_buf(),
     ];
     for base in [root, dir] {
-        out.extend(RULES_FILES.iter().map(|f| base.join(f)));
+        out.extend(crate::adapter::rules_files().iter().map(|f| base.join(f)));
     }
     out.sort();
     out.dedup();
     out
-}
-
-/// Deny rules for the agent tool's own file tools, by absolute path.
-/// Deny rules are checked before allow rules.
-pub fn deny_edits(protected: &[PathBuf]) -> Vec<String> {
-    protected
-        .iter()
-        .map(|p| format!("Edit(/{})", p.display()))
-        .collect()
-}
-
-/// Claude Code's command line for an unattended run: print mode,
-/// streamed JSON, refused rather than asked outside the allowlist.
-pub fn claude_args(
-    prompt: &str,
-    allow: &[String],
-    deny: &[String],
-    settings: &str,
-    model: Option<&str>,
-) -> Vec<String> {
-    let mut args: Vec<String> = [
-        "-p",
-        prompt,
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--permission-mode",
-        "dontAsk",
-        "--permission-prompts",
-        "none",
-        "--allowedTools",
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect();
-    args.push(allow.join(","));
-    if !deny.is_empty() {
-        args.push("--disallowedTools".into());
-        args.push(deny.join(","));
-    }
-    args.push("--settings".into());
-    args.push(settings.to_owned());
-    if let Some(m) = model {
-        args.push("--model".into());
-        args.push(m.to_owned());
-    }
-    args
 }
 
 /// Run `program` with `args` in `dir` as `seat`, copying each line it
@@ -224,6 +145,7 @@ pub fn run(
     cmd.args(args)
         .current_dir(dir)
         .env("RIS_AGENT", seat)
+        .env(crate::project::SEAT_MARK, seat)
         .env("RIS_ROOT", root);
     if let Some(path) = path_with_ris(std::env::current_exe().ok().as_deref()) {
         cmd.env("PATH", path);
@@ -266,71 +188,41 @@ pub fn lines_from(text: &str, from: usize, to_end: bool) -> (Vec<&str>, usize) {
     (rest[..take].lines().collect(), from + take)
 }
 
-/// One line of a run's output as text: the agent tool's stream JSON
-/// turned into what was said and which tool was used, anything else
-/// shown as it is; `None` for bookkeeping lines with nothing to read.
-pub fn render_line(line: &str) -> Option<String> {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
-        return Some(line.to_owned());
-    };
-    match v["type"].as_str() {
-        Some("assistant") => {
-            let parts: Vec<String> = v["message"]["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|c| match c["type"].as_str() {
-                    Some("text") => c["text"].as_str().map(str::to_owned),
-                    Some("tool_use") => Some(format!(
-                        "→ {} {}",
-                        c["name"].as_str().unwrap_or("tool"),
-                        c["input"]["command"]
-                            .as_str()
-                            .or(c["input"]["file_path"].as_str())
-                            .unwrap_or("")
-                    )),
-                    _ => None,
-                })
-                .collect();
-            (!parts.is_empty()).then(|| parts.join("\n"))
-        }
-        Some("result") => Some(format!(
-            "== {} ==",
-            v["subtype"].as_str().unwrap_or("result")
-        )),
-        Some("user" | "system") => None,
-        _ => Some(line.to_owned()),
-    }
-}
-
 /// The file of a seat's latest run in `runs` (`<seat>-<n>.jsonl`, the
 /// highest `n`), or `None` when it has not run.
 pub fn latest_run(runs: &Path, seat: &str) -> Option<PathBuf> {
-    let prefix = format!("{seat}-");
     std::fs::read_dir(runs)
         .ok()?
         .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let n: u64 = name
-                .strip_prefix(&prefix)?
-                .strip_suffix(".jsonl")?
-                .parse()
-                .ok()?;
-            Some((n, e.path()))
-        })
+        .filter_map(|e| Some((run_number(&e.path(), seat)?, e.path())))
         .max()
         .map(|(_, path)| path)
 }
 
-/// What a run last did, from its output: the last line of the last
-/// record with anything to read (a tool it ran, or what it said), on
-/// one line and cut to `width` characters. `None` before it has said
-/// anything. Only complete lines count: a running seat's file may end
-/// in a record still being written, which would show as raw JSON.
-pub fn last_activity(text: &str, width: usize) -> Option<String> {
+/// The number in the name of `seat`'s run file `file`
+/// (`<seat>-<n>.jsonl`): the sequence number of the event that recorded
+/// the run's start. `None` for any other file.
+pub fn run_number(file: &Path, seat: &str) -> Option<u64> {
+    file.file_name()?
+        .to_str()?
+        .strip_prefix(&format!("{seat}-"))?
+        .strip_suffix(".jsonl")?
+        .parse()
+        .ok()
+}
+
+/// What a run last did, from its output as `reads` reads it: the last
+/// line of the last record with anything to read (a tool it ran, or
+/// what it said), on one line and cut to `width` characters. `None`
+/// before it has said anything. Only complete lines count: a running
+/// seat's file may end in a record still being written, which would
+/// show as it is.
+pub fn last_activity(reads: &dyn Adapter, text: &str, width: usize) -> Option<String> {
     let (complete, _) = lines_from(text, 0, false);
-    let shown = complete.into_iter().rev().find_map(render_line)?;
+    let shown = complete
+        .into_iter()
+        .rev()
+        .find_map(|line| reads.render_line(line))?;
     let last = shown.lines().rev().find(|l| !l.trim().is_empty())?.trim();
     Some(if last.chars().count() > width {
         let cut: String = last.chars().take(width.saturating_sub(1)).collect();
@@ -340,8 +232,91 @@ pub fn last_activity(text: &str, width: usize) -> Option<String> {
     })
 }
 
-/// How a finished run ended, from the agent tool's last result record
-/// in its output.
+/// The line `ris logs` shows at the top of a run whose output names the
+/// model it used (`used`): that model, and beside it what the run was
+/// started with where that differs (an alias of the tool's, or a model
+/// the tool did not give) or was none. `asked` is the model the run's
+/// record says it was started with, `Some(None)` for the tool's
+/// default, and `None` when the record cannot be read, in which case
+/// the model is named alone. `None` where the output names no model.
+pub fn model_line(used: Option<&str>, asked: Option<Option<&str>>) -> Option<String> {
+    let used = used?;
+    Some(match asked {
+        Some(Some(a)) if a != used => format!("model: {used} (its binding asked for {a})"),
+        Some(None) => format!("model: {used} (the tool's default: its binding names none)"),
+        _ => format!("model: {used}"),
+    })
+}
+
+/// The line `ris logs` shows at the top of a run for what it loaded of
+/// the person's own setup for its tool: the plugins and MCP servers its
+/// output names, or, for a tool whose output names neither (`None`),
+/// that it does not.
+pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
+    let listed = |names: &[String]| {
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    match setup {
+        Some(s) => format!(
+            "plugins: {}; MCP servers: {}",
+            listed(&s.plugins),
+            listed(&s.mcp_servers)
+        ),
+        None => "plugins and MCP servers: not named in this tool's output".to_owned(),
+    }
+}
+
+/// The lines `ris logs` shows at the top of a run, from `lines`, the
+/// run's next lines: the model the run used (`model_line`) and what it
+/// loaded of the person's setup (`setup_line`), as its output names
+/// them. For a tool whose output names them, nothing until it does; for
+/// one whose output names neither, the line that says so, once there
+/// are lines. `asked` is as `model_line` takes it.
+fn top_lines(reads: &dyn Adapter, lines: &[&str], asked: Option<Option<&str>>) -> Vec<String> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    if !reads.names_model() && !reads.names_setup() {
+        return vec![setup_line(None)];
+    }
+    let text = lines.join("\n");
+    let mut out: Vec<String> = model_line(reads.run_model(&text).as_deref(), asked)
+        .into_iter()
+        .collect();
+    match reads.run_setup(&text) {
+        Some(setup) => out.push(setup_line(Some(&setup))),
+        None if !reads.names_setup() && !out.is_empty() => out.push(setup_line(None)),
+        None => {}
+    }
+    out
+}
+
+/// What `ris logs` shows of `lines`, the next lines of a run, read by
+/// `reads`: each as the adapter renders it, after the lines for the top
+/// of the run (`top_lines`) where these lines give them and `named` says
+/// they have not been shown yet, which `named` then records. `asked` is
+/// as `model_line` takes it.
+pub fn shown_lines(
+    reads: &dyn Adapter,
+    lines: &[&str],
+    asked: Option<Option<&str>>,
+    named: &mut bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if !*named {
+        out = top_lines(reads, lines, asked);
+        *named = !out.is_empty();
+    }
+    out.extend(lines.iter().filter_map(|line| reads.render_line(line)));
+    out
+}
+
+/// How a finished run ended, as the agent tool's adapter reads it from
+/// the run's output.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunEnd {
     /// No result record: the run was cut off before the tool reported
@@ -355,36 +330,6 @@ pub enum RunEnd {
     Error,
     /// The tool finished the run normally.
     Finished,
-}
-
-/// How a run ended, from its whole output `text`: the last record
-/// whose `type` is `result`. A usage limit is an error result whose
-/// text says the limit was hit, as Claude Code writes it ("You've hit
-/// your 5-hour limit · resets 3:20am (UTC)"); the reset time
-/// is the text after "resets".
-pub fn run_end(text: &str) -> RunEnd {
-    let Some(result) = text.lines().rev().find_map(|line| {
-        let v = serde_json::from_str::<serde_json::Value>(line).ok()?;
-        (v["type"] == "result").then_some(v)
-    }) else {
-        return RunEnd::NoResult;
-    };
-    if result["is_error"] != true {
-        return RunEnd::Finished;
-    }
-    let said = result["result"].as_str().unwrap_or("");
-    let lower = said.to_lowercase();
-    if lower.contains("usage limit") || (lower.contains("hit your") && lower.contains("limit")) {
-        let resets = ["resets ", "Resets "]
-            .iter()
-            .find_map(|word| said.find(word).map(|at| at + word.len()))
-            .map(|from| said[from..].trim().trim_end_matches('.'))
-            .filter(|r| !r.is_empty())
-            .map(str::to_owned);
-        RunEnd::UsageLimit { resets }
-    } else {
-        RunEnd::Error
-    }
 }
 
 /// Where a seat's git data lives: the repository's common git

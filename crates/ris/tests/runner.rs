@@ -132,6 +132,18 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert_eq!(after("--permission-mode"), "dontAsk");
     assert_eq!(after("--permission-prompts"), "none");
     assert_eq!(after("--model"), "some-model");
+    // Its binding names no reasoning level, so it runs at medium; and
+    // nothing in the config says whether it loads the person's setup,
+    // so it does, as a seat always has on this tool: nothing leaves it
+    // out.
+    assert_eq!(after("--effort"), "medium");
+    for flag in [
+        "--setting-sources",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+    ] {
+        assert!(!args.contains(&flag), "{flag} in {args:?}");
+    }
     let allow = after("--allowedTools");
     for t in [
         "Edit",
@@ -229,6 +241,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert_eq!(started["structure"]["seat"], "rook");
     assert_eq!(started["text"]["runner"], "claude");
     assert_eq!(started["text"]["model"], "some-model");
+    assert_eq!(started["text"]["reasoning"], "medium");
     let stopped = events
         .iter()
         .find(|e| e["structure"]["event"] == "run_stopped")
@@ -272,4 +285,205 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert!(!out.status.success());
     let status = String::from_utf8(r(None, &["status"]).stdout).unwrap();
     assert!(!status.contains("running"), "{status}");
+}
+
+/// An agent tool may run each command in a shell that replays the
+/// person's shell startup, which sets RIS_AGENT=person. The seat's
+/// commands stay the seat's: the stand-in runs ris through a child
+/// shell that exports RIS_AGENT=person, and its claim is recorded as
+/// the seat's while a person's command is refused.
+#[test]
+fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
+    let base = std::env::temp_dir().join(format!("ris-runner-shell-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let repo = base.join("repo");
+    let bin = base.join("bin");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("fake-agent");
+    fs::write(
+        &fake,
+        "#!/bin/sh\nexec sh -c 'RIS_AGENT=person; export RIS_AGENT; \
+         printf \"AGENT %s\\n\" \"$RIS_AGENT\"; ris claim I-1 2>&1; ris phase close 2>&1'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("README"), "base\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let r = |agent: Option<&str>, args: &[&str]| ris(&repo, &bin, agent, args);
+    assert!(r(None, &["init", "--local"]).status.success());
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n",
+    )
+    .unwrap();
+    assert!(r(None, &["phase", "open", "runner"]).status.success());
+    assert!(
+        r(None, &["item", "add", "something to do"])
+            .status
+            .success()
+    );
+    assert!(r(None, &["worktree", "rook"]).status.success());
+
+    let out = r(None, &["seat", "start", "rook"]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("AGENT person"),
+        "the shell says person: {text}"
+    );
+    assert!(text.contains("claimed I-1"), "{text}");
+    let shown = String::from_utf8(r(None, &["show", "I-1"]).stdout).unwrap();
+    assert!(shown.contains("held by: rook"), "{shown}");
+    // The person's command, from the seat, is the seat's and refused.
+    assert!(text.contains("refused"), "{text}");
+    let log = String::from_utf8(r(None, &["log"]).stdout).unwrap();
+    assert!(!log.contains("phase_closed"), "{log}");
+}
+
+/// `ris status` names each seat's runner and the model its binding asks
+/// for, or the tool's default; `ris logs` names the model a run's output
+/// says it used at the top of the run, beside what the binding asked
+/// for, and a run whose output names none has no such line. The
+/// stand-in prints lines of the shape Claude Code writes.
+#[test]
+fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
+    let base = std::env::temp_dir().join(format!("ris-runner-model-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let repo = base.join("repo");
+    let bin = base.join("bin");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("fake-agent");
+    let agent = |init: bool| {
+        let mut script = String::from("#!/bin/sh\n");
+        if init {
+            script.push_str(
+                "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\
+                 \"session_id\":\"s-1\",\"model\":\"claude-fable-5-2\",\
+                 \"plugins\":[{\"name\":\"notes\",\"path\":\"cache/notes\"}],\
+                 \"mcp_servers\":[{\"name\":\"docs\",\"status\":\"connected\"}]}'\n",
+            );
+        }
+        script.push_str(
+            "printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"content\":\
+             [{\"type\":\"text\",\"text\":\"nothing for me\"}]}}'\n\
+             printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}'\n",
+        );
+        fs::write(&fake, script).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    agent(true);
+
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("README"), "base\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let r = |args: &[&str]| {
+        let out = ris(&repo, &bin, None, args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    r(&["init", "--local"]);
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.wren]\nrole = \"auditor\"\nmodel = \"opus\"\nreasoning = \"high\"\n\
+         [agents.kite]\nrole = \"advisor\"\n",
+    )
+    .unwrap();
+    r(&["phase", "open", "runner"]);
+
+    // Before any run: the binding's model and level, or the tool's
+    // default model and medium.
+    let status = r(&["status"]);
+    assert!(
+        status.contains("on claude with the person's setup, reasoning high, model opus"),
+        "{status}"
+    );
+    assert!(
+        status.contains(
+            "on claude with the person's setup, reasoning medium, model: the tool's default; \
+             `ris logs kite` names the one a run used"
+        ),
+        "{status}"
+    );
+    let json: Value = serde_json::from_str(&r(&["--json", "status"])).unwrap();
+    let seat = |name: &str| {
+        json["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["seat"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(seat("wren")["model"], "opus");
+    assert_eq!(seat("wren")["runner"], "claude");
+    assert_eq!(seat("wren")["reasoning"], "high");
+    assert_eq!(seat("kite")["model"], Value::Null);
+    assert_eq!(seat("kite")["runner"], "claude");
+    assert_eq!(seat("kite")["reasoning"], "medium");
+
+    // A run names the model it used, first, beside what was asked for.
+    // Its record says the level it was given.
+    r(&["seat", "start", "wren"]);
+    r(&["seat", "start", "kite"]);
+    let levels: Vec<String> = r(&["log"])
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["structure"]["event"] == "run_started")
+        .map(|e| e["text"]["reasoning"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(levels, ["high", "medium"]);
+    let shown = r(&["logs", "wren"]);
+    assert_eq!(
+        shown.lines().collect::<Vec<_>>(),
+        [
+            "model: claude-fable-5-2 (its binding asked for opus)",
+            "plugins: notes; MCP servers: docs",
+            "nothing for me",
+            "== success =="
+        ],
+        "{shown}"
+    );
+    let shown = r(&["logs", "kite"]);
+    assert_eq!(
+        shown.lines().next(),
+        Some("model: claude-fable-5-2 (the tool's default: its binding names none)"),
+        "{shown}"
+    );
+    let json: Value = serde_json::from_str(&r(&["--json", "logs", "wren"])).unwrap();
+    assert_eq!(
+        json["data"]["lines"][0],
+        "model: claude-fable-5-2 (its binding asked for opus)"
+    );
+    let all = r(&["logs"]);
+    for line in [
+        "kite | model: claude-fable-5-2 (the tool's default: its binding names none)",
+        "wren | model: claude-fable-5-2 (its binding asked for opus)",
+    ] {
+        assert!(all.lines().any(|l| l == line), "{line} in {all}");
+    }
+
+    // A run whose output names no model starts with what it said.
+    agent(false);
+    r(&["seat", "start", "wren"]);
+    let shown = r(&["logs", "wren"]);
+    assert_eq!(shown.lines().next(), Some("nothing for me"), "{shown}");
+    assert!(!shown.contains("model:"), "{shown}");
 }

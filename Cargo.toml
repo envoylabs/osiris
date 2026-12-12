@@ -35,6 +35,10 @@ tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 tree-sitter-go = "0.25"
 tree-sitter-clojure-orchard = "0.2"
+# Colours code in the map page (D-149): the highlighter, on its default
+# regex engine, and the syntax definitions it does not bundle.
+syntect = { version = "5", default-features = false, features = ["parsing", "regex-onig"] }
+two-face = "0.4"
 # Runs the map page's script in a test, with no browser (D-115).
 boa_engine = "0.22"
 # The map page's window (D-138): the system's web view, and the window

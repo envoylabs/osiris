@@ -184,7 +184,7 @@ fn programs_in(command: &str) -> Vec<String> {
 
 /// Whether `program` is found: a path that exists, or a name in one of
 /// the directories of `path` (PATH as a seat inherits it).
-fn on_path(program: &str, path: Option<&str>) -> bool {
+pub fn on_path(program: &str, path: Option<&str>) -> bool {
     if program.contains('/') {
         return Path::new(program).exists();
     }

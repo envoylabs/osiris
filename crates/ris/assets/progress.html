@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ris progress</title>
+<style>
+  :root {
+    --ground: #06070d;
+    --panel: rgba(12, 14, 26, 0.86);
+    --line: #1c2140;
+    --text: #cdd6ff;
+    --faint: #6b7499;
+    --modified: #00e5ff;
+    --added: #39ff88;
+    --deleted: #ff3d6e;
+    --outside: #ff2bd6;
+    --risk: #ffb300;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: radial-gradient(ellipse at 50% 40%, #0d1024 0%, var(--ground) 70%);
+    color: var(--text);
+    font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    overflow: hidden;
+  }
+  /* Every rule below the body's is for an element of this page by its
+     id, or inside one, so the page's parts can stand in a page that
+     holds another's (`crate::render::work_page`). */
+  #progress-head, #page section {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 12px;
+  }
+  #progress-head { flex: none; margin: 12px 12px 0; }
+  #progress-head h1 {
+    margin: 0 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--modified);
+    text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+  }
+  #progress-head p { margin: 0; color: var(--faint); }
+  /* A document older than a following window ever leaves one, or a
+     look at the work that failed: what is shown may not be now. */
+  #progress-head p#built.stale, #progress-head p#built.failed { color: var(--deleted); }
+  /* The page scrolls here, under the header, and keeps its place when
+     a new document is drawn. */
+  #page {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    margin: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 12px;
+    align-content: start;
+  }
+  #items { grid-row: span 4; }
+  @media (max-width: 900px) {
+    #page { grid-template-columns: minmax(0, 1fr); }
+    #items { grid-row: auto; }
+  }
+  #page section h2 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--faint); }
+  #page section p { margin: 0; color: var(--faint); }
+  #page .quiet { color: var(--faint); }
+  #page .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #page .tree .row { cursor: pointer; }
+  #page .tree .row:hover, #page .tree .row:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
+  #page .tree .row.open { background: rgba(0, 229, 255, 0.13); }
+  #page .branch { color: #2b3566; white-space: pre; }
+  #page .id { color: var(--text); font-weight: 600; }
+  /* What changed since the reader last looked. */
+  #page .mark { display: inline-block; width: 2ch; color: var(--outside); text-shadow: 0 0 6px rgba(255, 43, 214, 0.8); }
+  #page .state.ready, #page .state.done { color: var(--text); }
+  #page .state.claimed { color: var(--modified); }
+  #page .state.merged { color: var(--added); }
+  #page .state.blocked { color: var(--deleted); }
+  #page .state.waiting, #page .state.open { color: var(--risk); }
+  #page .state.for.you { color: var(--outside); }
+  #page .detail {
+    margin: 2px 0 8px 4ch;
+    padding: 4px 10px;
+    border-left: 2px solid var(--modified);
+    color: var(--faint);
+  }
+  #page .detail div { white-space: normal; }
+  #page .detail .goal { color: var(--text); }
+  #page .seat .name { color: var(--text); font-weight: 600; }
+  #page .seat .running { color: var(--added); }
+  #page .seat .stopped { color: var(--deleted); }
+  #page .seat .stuck { color: var(--risk); }
+  #page .seat .last { color: var(--faint); padding-left: 2ch; }
+  #page .failed { color: var(--deleted); }
+  #page .failed.passed { color: var(--faint); }
+  #page .event .time, #page .failed .time { color: var(--faint); }
+  #page .event.new { color: var(--text); }
+  #page .event:not(.new) { color: var(--faint); }
+</style>
+</head>
+<body>
+<header id="progress-head">
+  <h1 id="title">progress</h1>
+  <p id="state"></p>
+  <p id="branch"></p>
+  <p id="built"></p>
+</header>
+<main id="page" aria-label="The progress of the work"></main>
+<script id="progress-data" type="application/json">/*DATA*/</script>
+<script>/*FOLLOW*/</script>
+<script>
+(function () {
+  "use strict";
+  // Everything drawn is read from the latest document given to
+  // `showProgress`; the page keeps only the reader's place (the items
+  // opened for their detail, the scroll position, the row with the
+  // keyboard's focus) and what the reader had seen when they last
+  // looked away.
+  var page = document.getElementById("page");
+  var current = null;
+  var opened = {};
+  var seen = null;
+  var away = false;
+  // The tree's rows a reader can focus, by item id, as last drawn.
+  var focusable = {};
+
+  var el = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined) { e.textContent = text; }
+    return e;
+  };
+  var add = function (parent, child) { parent.appendChild(child); return child; };
+  var section = function (id, heading) {
+    var s = el("section");
+    s.setAttribute("id", id);
+    add(s, el("h2", "", heading));
+    return s;
+  };
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  // A time in the log, as the reader's clock shows it; the log says 0
+  // for a time it does not know.
+  var clock = function (ms) {
+    if (!ms) { return "--:--"; }
+    var d = new Date(ms);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  };
+
+  // When the document was built, by the reader's clock. A window that
+  // follows the work builds one at least every half of the document's
+  // `stale_after_seconds`, so one older than that says the window has
+  // stopped following, and is marked; so is a look at the work that
+  // failed, with why. Checked at each draw and on a timer, since a
+  // window that has stopped hands the page nothing new to draw.
+  var built = function (doc) {
+    var p = document.getElementById("built");
+    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
+    var at = new Date(doc.built_at);
+    var text = "built " + clock(doc.built_at) + ":" + pad(at.getSeconds());
+    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
+    if (stale) {
+      text = "stale: " + text + "; this window has stopped following the work: " +
+        "close it and run ris ui again";
+    }
+    p.textContent = text;
+    p.classList.toggle("stale", stale);
+    p.classList.toggle("failed", Boolean(doc.look_error));
+  };
+  // A span of seconds as `ris status` says it: 45s, 12m, 3h, 2d.
+  var ago = function (s) {
+    if (s < 60) { return s + "s"; }
+    if (s < 3600) { return Math.floor(s / 60) + "m"; }
+    if (s < 86400) { return Math.floor(s / 3600) + "h"; }
+    return Math.floor(s / 86400) + "d";
+  };
+
+  // What the reader had seen: each item's state, seat, what it waits on
+  // and who audited it, and the newest event. An item that differs, or
+  // is new, is marked, and so is an event newer than the newest seen.
+  var signature = function (i) {
+    return [i.state, i.seat || "", i.waits_on.join(","), i.audited_by.join(",")].join("|");
+  };
+  var snapshot = function (doc) {
+    var items = {};
+    doc.items.forEach(function (i) { items[i.id] = signature(i); });
+    return { items: items, seq: doc.events.length ? doc.events[0].seq : 0 };
+  };
+  var changed = function (i) { return seen.items[i.id] !== signature(i); };
+  var isNew = function (e) { return e.seq > seen.seq; };
+
+  var head = function (doc) {
+    var title = document.getElementById("title");
+    var state = document.getElementById("state");
+    var branch = document.getElementById("branch");
+    branch.textContent = doc.phase && doc.phase.branch ? "branch: " + doc.phase.branch : "";
+    built(doc);
+    if (doc.phase) {
+      title.textContent = doc.phase.id + ": " + doc.phase.goal;
+      state.textContent = doc.phase_state ? doc.phase_state.line : "";
+      return;
+    }
+    var next = doc.next_phase;
+    title.textContent = "no phase is open";
+    state.textContent = next.items.length === 0
+      ? "nothing is tagged for " + next.phase
+      : next.items.length + " item(s) tagged for " + next.phase + ", which has them when it opens";
+  };
+
+  // The summary's tree, line by line, from the graph: roots (nodes with
+  // no parent) in the graph's order, then any node the walk missed; a
+  // node with two parents in full under the first and `(above)` under
+  // the others.
+  var treeLines = function (graph) {
+    var children = {};
+    var hasParent = {};
+    graph.edges.forEach(function (e) {
+      (children[e.from] = children[e.from] || []).push(e);
+      hasParent[e.to] = true;
+    });
+    var drawn = {};
+    var out = [];
+    var walk = function (id, kind, prefix, last) {
+      var branch = "";
+      var carry = "";
+      if (kind) {
+        branch = (last ? "└" : "├") + (kind === "informs" ? "╌╌ " : "── ");
+        carry = last ? "    " : "│   ";
+      }
+      var above = drawn[id] === true;
+      drawn[id] = true;
+      out.push({ id: id, branch: prefix + branch, above: above });
+      if (above) { return; }
+      var kids = children[id] || [];
+      kids.forEach(function (e, k) { walk(e.to, e.kind, prefix + carry, k + 1 === kids.length); });
+    };
+    graph.nodes.forEach(function (n) { if (!hasParent[n.id]) { walk(n.id, null, "", true); } });
+    graph.nodes.forEach(function (n) { if (!drawn[n.id]) { walk(n.id, null, "", true); } });
+    return out;
+  };
+
+  var toggle = function (id) {
+    opened[id] = !opened[id];
+    draw();
+  };
+
+  // An item opened for its detail: the start of its goal, what it waits
+  // on, who audited it, its failed checks and what happened to it.
+  var detail = function (doc, row) {
+    var d = el("div", "detail");
+    add(d, el("div", "goal", row.goal_start));
+    if (row.waits_on.length) { add(d, el("div", "", "waits on " + row.waits_on.join(", "))); }
+    if (row.state === "done" || row.state === "merged") {
+      add(d, el("div", "", row.audited_by.length
+        ? "audited by " + row.audited_by.join(", ")
+        : "not audited yet"));
+    }
+    doc.failed_checks.filter(function (f) { return f.item === row.id; }).forEach(function (f) {
+      add(d, el("div", "", clock(f.at) + " " + f.check + " failed" +
+        (f.passed_since ? ", passed since" : "")));
+    });
+    doc.events.filter(function (e) { return e.item === row.id; }).forEach(function (e) {
+      add(d, el("div", "", clock(e.at) + " " + e.line));
+    });
+    return d;
+  };
+
+  var itemsSection = function (doc) {
+    var s = section("items", "items");
+    var tree = add(s, el("div", "tree"));
+    if (!doc.phase) {
+      doc.next_phase.items.forEach(function (i) {
+        var r = add(tree, el("div", "row"));
+        add(r, el("span", "id", i.id));
+        add(r, el("span", "state " + i.state, " " + i.state + " "));
+        add(r, el("span", "", i.goal));
+      });
+      return s;
+    }
+    var rows = {};
+    doc.items.forEach(function (i) { rows[i.id] = i; });
+    var nodes = {};
+    doc.graph.nodes.forEach(function (n) { nodes[n.id] = n; });
+    var questions = {};
+    doc.decisions.forEach(function (d) { questions[d.id] = d.question; });
+    var lines = treeLines(doc.graph);
+    if (lines.length === 0) {
+      add(s, el("p", "", "no items in this phase yet"));
+      return s;
+    }
+    lines.forEach(function (line) {
+      var row = rows[line.id];
+      var node = nodes[line.id];
+      var r = add(tree, el("div", "row"));
+      r.setAttribute("data-id", line.id);
+      add(r, el("span", "mark", row && !line.above && changed(row) ? "●" : " "));
+      add(r, el("span", "branch", line.branch));
+      add(r, el("span", "id", line.id));
+      if (line.above) {
+        add(r, el("span", "quiet", "  (above)"));
+        return;
+      }
+      var state = row ? row.state : node.state;
+      add(r, el("span", "state " + state, "  " + state));
+      if (row) {
+        if (row.seat) { add(r, el("span", "", " (" + row.seat + ")")); }
+        add(r, el("span", "", "  " + row.goal_start));
+      } else if (questions[line.id]) {
+        add(r, el("span", "", "  " + questions[line.id]));
+      } else if (node.phase) {
+        add(r, el("span", "quiet", "  [" + node.phase + "]"));
+      }
+      if (!row) { return; }
+      r.tabIndex = 0;
+      focusable[line.id] = r;
+      r.setAttribute("aria-expanded", opened[line.id] ? "true" : "false");
+      r.classList.toggle("open", Boolean(opened[line.id]));
+      r.addEventListener("click", function () { toggle(line.id); });
+      r.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggle(line.id);
+        }
+      });
+      if (opened[line.id]) { add(tree, detail(doc, row)); }
+    });
+    return s;
+  };
+
+  var stopWords = function (st) {
+    switch (st.reason) {
+      case "usage_limit": return st.resets ? "usage limit, resets " + st.resets : "usage limit";
+      case "setup_fault": return "setup fault";
+      case "paused": return "paused by the person";
+      case "work_ready": return "work ready for it: " + st.ready.join(", ");
+      case "nothing_left": return "nothing left to claim";
+      default: return "ended";
+    }
+  };
+
+  var seatsSection = function (doc) {
+    var s = section("seats", "seats");
+    doc.seats.forEach(function (seat) {
+      var r = add(s, el("div", "seat"));
+      var line = add(r, el("div", "row"));
+      add(line, el("span", "name", seat.seat));
+      add(line, el("span", "quiet", " " + seat.role + " "));
+      var doing = seat.claim ? "on " + seat.claim : "idle";
+      if (seat.running) {
+        add(line, el("span", "running", "running, " + doing));
+        var a = seat.activity;
+        if (a && a.stuck) {
+          add(line, el("span", "stuck", "; possibly stuck: quiet " + ago(a.quiet_seconds)));
+        }
+        if (a) {
+          add(r, el("div", "row last", "last " + ago(a.quiet_seconds) + " ago: " +
+            (a.last || "(nothing said yet)")));
+        }
+        return;
+      }
+      if (seat.stopped) {
+        add(line, el("span", "stopped", "stopped: " + stopWords(seat.stopped) + ", " + doing));
+      } else {
+        add(line, el("span", "quiet", (seat.attended ? "attended, " : "not started, ") + doing));
+      }
+      if (seat.next) { add(line, el("span", "quiet", "; " + seat.next)); }
+    });
+    return s;
+  };
+
+  var decisionsSection = function (doc) {
+    var s = section("decisions", "decisions waiting for you");
+    if (doc.decisions.length === 0) {
+      add(s, el("p", "", "none"));
+      return s;
+    }
+    doc.decisions.forEach(function (d) {
+      var r = add(s, el("div", "row"));
+      add(r, el("span", "id", d.id));
+      add(r, el("span", "quiet", d.about ? " about " + d.about : ""));
+      add(r, el("span", "", "  " + d.question));
+    });
+    add(s, el("p", "", "ris decide walks them; ris eli5 D-n gives a decision's case"));
+    return s;
+  };
+
+  var failedSection = function (doc) {
+    var s = section("failed", "failed checks");
+    if (doc.failed_checks.length === 0) {
+      add(s, el("p", "", "none"));
+      return s;
+    }
+    doc.failed_checks.forEach(function (f) {
+      var r = add(s, el("div", "row failed" + (f.passed_since ? " passed" : "")));
+      add(r, el("span", "time", clock(f.at) + " "));
+      add(r, el("span", "", f.item + " " + f.check + " failed" +
+        (f.passed_since ? ", passed since" : "") + " (" + f.evidence.slice(0, 10) + ")"));
+    });
+    return s;
+  };
+
+  var eventsSection = function (doc) {
+    var s = section("events", "latest");
+    if (doc.events.length === 0) {
+      add(s, el("p", "", "nothing yet"));
+      return s;
+    }
+    doc.events.forEach(function (e) {
+      var fresh = isNew(e);
+      var r = add(s, el("div", "row event" + (fresh ? " new" : "")));
+      add(r, el("span", "mark", fresh ? "●" : " "));
+      add(r, el("span", "time", clock(e.at) + " "));
+      add(r, el("span", "", e.line));
+    });
+    return s;
+  };
+
+  // The item whose row has the keyboard's focus, or null.
+  var focusedItem = function () {
+    var on = Object.keys(focusable).filter(function (id) {
+      return focusable[id] === document.activeElement;
+    });
+    return on.length ? on[0] : null;
+  };
+
+  // Every row is drawn again, so the reader's place is put back after:
+  // where the page was scrolled to, and the row that had the focus.
+  var draw = function () {
+    var top = page.scrollTop;
+    var on = focusedItem();
+    head(current);
+    page.textContent = "";
+    focusable = {};
+    add(page, itemsSection(current));
+    add(page, seatsSection(current));
+    add(page, decisionsSection(current));
+    add(page, failedSection(current));
+    add(page, eventsSection(current));
+    page.scrollTop = top;
+    if (on !== null && focusable[on]) { focusable[on].focus({ preventScroll: true }); }
+  };
+
+  // The reader looks away: what the page shows now is what they saw,
+  // and what changes from here on is marked until they look away again.
+  var lookAway = function () {
+    if (away || current === null) { return; }
+    away = true;
+    seen = snapshot(current);
+    draw();
+  };
+  window.addEventListener("blur", lookAway);
+  window.addEventListener("focus", function () { away = false; });
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { lookAway(); } else { away = false; }
+  });
+
+  // The one way a document reaches the page, for the first draw and
+  // every later one.
+  window.showProgress = function (doc) {
+    current = doc;
+    if (seen === null) { seen = snapshot(doc); }
+    draw();
+  };
+
+  window.showProgress(JSON.parse(document.getElementById("progress-data").textContent));
+
+  // The document's age grows with nothing drawn: look at it each second.
+  setInterval(function () { built(current); }, 1000);
+
+  // In the window, each later document is asked for and drawn the same
+  // way (`follow`, written into the page beside this script). Opened
+  // anywhere else, the asking fails and the page stays as first drawn.
+  if (typeof follow === "function") {
+    follow("progress", window.showProgress, 1000);
+  }
+}());
+</script>
+</body>
+</html>

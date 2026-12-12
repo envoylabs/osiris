@@ -176,6 +176,7 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
     assert_eq!(before["totals"]["changed"], 0, "{before}");
     assert_eq!(node(&before, "src/old.rs")["status"], "unchanged");
     assert_eq!(before["diffs"], json!({}), "nothing changed: {before}");
+    assert_eq!(before["colours"], json!({}), "nothing drawn: {before}");
 
     work(&dir);
     let tip = git(&dir, &["rev-parse", "phase/P-1"]);
@@ -188,6 +189,7 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
         [
             "base",
             "call_graph",
+            "colours",
             "diffs",
             "edges",
             "nodes",
@@ -407,6 +409,27 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
         old.ends_with("\n--- a/src/old.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-pub fn gone() {}\n"),
         "{old}"
     );
+    // Colours: the spans of the lines a diff draws, read from git on
+    // each side. A removed line is numbered and coloured in the file at
+    // the base, an added or kept one in the file at the tip.
+    let wire = &doc["colours"]["src/wire.rs"];
+    assert_eq!(keys(&wire["old"]), ["2"], "{wire}");
+    assert_eq!(wire["old"]["2"], json!([[0, 6, "comment"]]), "// one");
+    assert_eq!(keys(&wire["new"]), ["1", "2", "3"], "{wire}");
+    assert_eq!(wire["new"]["2"], json!([[0, 6, "comment"]]), "// two");
+    assert_eq!(wire["new"]["3"], json!([[0, 8, "comment"]]), "// three");
+    let frame = wire["new"]["1"].as_array().unwrap();
+    assert!(frame.contains(&json!([0, 3, "keyword"])), "pub: {frame:?}");
+    // A deleted file has only its old side, an added one only its new.
+    let gone = &doc["colours"]["src/old.rs"];
+    assert_eq!(keys(&gone["old"]), ["1"], "{gone}");
+    assert_eq!(gone["new"], json!({}), "{gone}");
+    assert_eq!(doc["colours"]["src/net.rs"]["old"], json!({}));
+    // Only files the document draws code of are coloured.
+    for path in keys(&doc["colours"]) {
+        assert!(doc["diffs"].get(path).is_some(), "{path} has no diff");
+    }
+
     // A diff's marked lines are the node's numbers.
     for n in doc["nodes"].as_array().unwrap() {
         let path = n["path"].as_str().unwrap();

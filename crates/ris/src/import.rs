@@ -198,6 +198,7 @@ pub fn plan(
                 goal,
                 checks: checks.for_item(it.checks.as_deref()),
                 depends_on: depends,
+                carries: Vec::new(),
             });
         }
     }

@@ -177,12 +177,17 @@ fn default_worktrees() -> String {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerConfig {
-    /// The agent tool's program, found on PATH. Its adapter is chosen
-    /// by this name; `claude` is the only adapter so far.
+    /// Claude Code's program, found on PATH: what the `claude` adapter
+    /// starts. The adapter itself is chosen by a seat's `runner` field
+    /// (`crate::adapter`), not by this name.
     #[serde(default = "default_program")]
     pub program: String,
-    /// More tool permissions per role, in the agent tool's own syntax,
-    /// for example `builder = ["Bash(cargo *)"]`.
+    /// More tool permissions per role, in Claude Code's syntax, for
+    /// example `builder = ["Bash(cargo *)"]`. For a seat on a tool with
+    /// no list of allowed commands, the hook that holds it reads a
+    /// command (`Bash(command)`, `Bash(command *)`) and a tool's name
+    /// alone, and an entry of any other form allows nothing there
+    /// (`crate::hook`).
     #[serde(default)]
     pub allow: BTreeMap<String, Vec<String>>,
     /// Network hosts the sandbox lets an agent reach. Empty: none.
@@ -204,10 +209,67 @@ pub struct RunnerConfig {
     /// build needs none of that, such as one with vendored dependencies.
     #[serde(default = "default_true")]
     pub preflight: bool,
+    /// Whether a seat's agent tool loads the person's own setup for that
+    /// tool (their settings, plugins, hooks, MCP servers and skills), for
+    /// every seat whose binding does not say. Unset: loaded (D-187).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_setup: Option<bool>,
 }
 
 fn default_quiet_after_seconds() -> u64 {
     600
+}
+
+/// The key of `[runner.allow]` whose entries every seat may use to read.
+pub const ALLOW_READ: &str = "read";
+/// The key of `[runner.allow]` whose entries every writing seat may use
+/// to write.
+pub const ALLOW_WRITE: &str = "write";
+
+impl RunnerConfig {
+    /// Whether `seat`'s agent tool loads the person's own setup for that
+    /// tool: as its binding says, else as this table says for every
+    /// seat, else loaded (D-187).
+    pub fn loads_person_setup(&self, seat: &AgentConfig) -> bool {
+        seat.person_setup.or(self.person_setup).unwrap_or(true)
+    }
+
+    /// What the configuration allows `seat` beyond its role's built-in
+    /// list and the project's checks, each entry once: the project-wide
+    /// read entries, the project-wide write entries for a seat that
+    /// writes, its role's list, and its own read and write entries.
+    pub fn allowed(&self, seat: &AgentConfig) -> Vec<String> {
+        let none = Vec::new();
+        let list = |key: &str| self.allow.get(key).unwrap_or(&none);
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |entries: &[String]| {
+            for e in entries {
+                if !out.contains(e) {
+                    out.push(e.clone());
+                }
+            }
+        };
+        add(list(ALLOW_READ));
+        if seat.role.writes() {
+            add(list(ALLOW_WRITE));
+        }
+        add(list(seat.role.as_str()));
+        add(&seat.allow_read);
+        add(&seat.allow_write);
+        out
+    }
+
+    /// The entries `seat` may read with: the project-wide read entries and
+    /// its own.
+    pub fn read_entries<'a>(&'a self, seat: &'a AgentConfig) -> Vec<&'a str> {
+        self.allow
+            .get(ALLOW_READ)
+            .into_iter()
+            .flatten()
+            .chain(&seat.allow_read)
+            .map(String::as_str)
+            .collect()
+    }
 }
 
 impl Default for RunnerConfig {
@@ -219,6 +281,7 @@ impl Default for RunnerConfig {
             write: Vec::new(),
             quiet_after_seconds: default_quiet_after_seconds(),
             preflight: true,
+            person_setup: None,
         }
     }
 }
@@ -260,13 +323,32 @@ impl Default for Config {
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub role: Role,
-    /// The runner adapter that drives this seat, when runners exist.
+    /// The runner adapter that drives this seat, by its name
+    /// (`crate::adapter`). Unset: the adapter for Claude Code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
     /// The model the runner asks for, in the agent tool's own naming.
     /// Unset: the tool's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The reasoning level the agent runs at, in the agent tool's own
+    /// naming. Unset: `medium` (`crate::adapter::DEFAULT_REASONING`),
+    /// which the runner passes all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
+    /// Whether the seat's agent tool loads the person's own setup for
+    /// that tool. Unset: as `[runner] person_setup` says, and loaded
+    /// where that says nothing either (`RunnerConfig::loads_person_setup`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_setup: Option<bool>,
+    /// Tools and commands this seat alone may use to read, in the
+    /// syntax `[runner.allow]` takes (`Bash(cat *)`, `Grep`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_read: Vec<String>,
+    /// Tools and commands this seat alone may use to write, in the same
+    /// syntax. Refused on a seat whose role never writes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_write: Vec<String>,
     /// Whether `ris up` starts this seat's agent and `ris down` stops
     /// it. `false` marks an attended seat, one a person runs
     /// interactively beside the unattended ones: up still gives it a
@@ -277,6 +359,36 @@ pub struct AgentConfig {
 
 fn is_true(b: &bool) -> bool {
     *b
+}
+
+impl AgentConfig {
+    /// The reasoning level the seat's runs are given: its binding's, or
+    /// `medium` where it names none.
+    pub fn reasoning_level(&self) -> &str {
+        self.reasoning
+            .as_deref()
+            .unwrap_or(crate::adapter::DEFAULT_REASONING)
+    }
+
+    /// Refused when the seat's agent tool takes the same reasoning
+    /// levels for every model and the binding names another, naming
+    /// those it takes. A tool whose levels depend on the model, and a
+    /// runner no adapter has (refused when the seat starts), are not
+    /// checked here.
+    pub fn reasoning_taken(&self) -> Result<(), String> {
+        let Some(adapter) = crate::adapter::named(self.runner.as_deref()) else {
+            return Ok(());
+        };
+        let level = self.reasoning_level();
+        match adapter.reasoning_levels() {
+            Some(levels) if !levels.contains(&level) => Err(format!(
+                "reasoning `{level}` is not a level the {} runner takes; it takes {}",
+                adapter.name(),
+                levels.join(", ")
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// What a seat does.
@@ -353,6 +465,18 @@ impl Config {
                 ));
             }
         }
+        for (name, seat) in &c.agents {
+            seat.reasoning_taken()
+                .map_err(|e| format!("config.toml: seat {name}: {e}"))?;
+            if !seat.role.writes() && !seat.allow_write.is_empty() {
+                return Err(format!(
+                    "config.toml: seat {name} is an {}, which never writes, and allow_write \
+                     gives it {}; take allow_write off the seat",
+                    seat.role,
+                    seat.allow_write.join(", ")
+                ));
+            }
+        }
         Ok(c)
     }
 
@@ -393,14 +517,16 @@ impl Config {
 
     /// `text` (the file as it stands) with a seat added, comments and
     /// layout untouched: the seat is appended as its own table, after
-    /// every top-level key. Refused when the name is not a plain
-    /// lowercase word, is already a seat, was a seat once (`retired`:
-    /// names in the log, since a name is never given to another seat),
-    /// or fails the scan or the denylist.
+    /// every top-level key, naming its role, its runner and, where
+    /// given, its model. Refused when the name is not a plain lowercase
+    /// word, is already a seat, was a seat once (`retired`: names in the
+    /// log, since a name is never given to another seat), or fails the
+    /// scan or the denylist, and when no runner adapter has the name
+    /// `runner`.
     pub fn with_seat(
         text: &str,
         name: &str,
-        role: Role,
+        binding: &Binding,
         retired: &[String],
     ) -> Result<String, String> {
         let plain = name.len() <= 32
@@ -428,11 +554,118 @@ impl Config {
                 "{name} was a seat before and is in the log; a name is never given to another seat"
             ));
         }
+        runner_known(binding.runner)?;
         let mut out = text.trim_end().to_owned();
-        out.push_str(&format!("\n\n[agents.{name}]\nrole = \"{role}\"\n"));
+        out.push_str(&format!(
+            "\n\n[agents.{name}]\nrole = \"{}\"\nrunner = {}\n",
+            binding.role,
+            toml_string(binding.runner)
+        ));
+        if let Some(model) = binding.model {
+            out.push_str(&format!("model = {}\n", toml_string(model)));
+        }
+        if let Some(level) = binding.reasoning {
+            out.push_str(&format!("reasoning = {}\n", toml_string(level)));
+        }
+        if let Some(on) = binding.person_setup {
+            out.push_str(&format!("person_setup = {on}\n"));
+        }
         let parsed = Self::parse(&out)?;
         parsed.check_agent_names()?;
         Ok(out)
+    }
+
+    /// `text` with seat `name`'s binding changed as `change` says and the
+    /// rest of the file as it was, comments included. Refused when `name`
+    /// is not a seat, when no runner adapter has the name of the runner
+    /// given, when the seat's tool does not take the reasoning level it
+    /// would then name, and when the seat's binding is not written as a
+    /// table of its own (`with_key` says how).
+    pub fn with_binding(text: &str, name: &str, change: &Change) -> Result<String, String> {
+        let Some(seat) = Self::parse(text)?.agents.remove(name) else {
+            return Err(format!("{name} is not a seat in config.toml"));
+        };
+        let string = |s: &str| toml::Value::String(s.to_owned());
+        let mut out = text.to_owned();
+        if let Some(runner) = change.runner {
+            runner_known(runner)?;
+            out = with_key(&out, name, "runner", Some(string(runner)))?;
+        }
+        if let Some(model) = change.model {
+            out = with_key(&out, name, "model", model.map(string))?;
+        }
+        if let Some(level) = change.reasoning {
+            out = with_key(&out, name, "reasoning", Some(string(level)))?;
+        }
+        if let Some(on) = change.person_setup {
+            out = with_key(&out, name, "person_setup", Some(toml::Value::Boolean(on)))?;
+        }
+        for (key, list, now) in [
+            ("allow_read", &change.read, &seat.allow_read),
+            ("allow_write", &change.write, &seat.allow_write),
+        ] {
+            if !list.is_empty() {
+                out = with_key(&out, name, key, list_value(list.applied(now)))?;
+            }
+        }
+        Self::parse(&out)?;
+        Ok(out)
+    }
+
+    /// `text` with the project-wide allow lists changed (`[runner.allow]`
+    /// `read`, which every seat gets, and `write`, which every writing
+    /// seat gets), and the rest of the file as it was, comments included.
+    /// A `[runner.allow]` table the file does not have is added at its
+    /// end; a list left empty is taken out.
+    pub fn with_allowed(
+        text: &str,
+        read: &ListChange,
+        write: &ListChange,
+    ) -> Result<String, String> {
+        let runner = Self::parse(text)?.runner;
+        let none = Vec::new();
+        let mut out = text.to_owned();
+        for (key, list) in [(ALLOW_READ, read), (ALLOW_WRITE, write)] {
+            if list.is_empty() {
+                continue;
+            }
+            let now = runner.allow.get(key).unwrap_or(&none);
+            out = with_table_key(
+                &out,
+                &["runner", "allow"],
+                key,
+                list_value(list.applied(now)),
+                &|| {
+                    format!(
+                        "[runner.allow] in config.toml is not a table with one key a line; \
+                         change its {key} by hand"
+                    )
+                },
+            )?;
+        }
+        Self::parse(&out)?;
+        Ok(out)
+    }
+
+    /// `text` with the line `runner = "claude"`, the runner a binding
+    /// with none is read as, written into every seat's binding that
+    /// names no runner, and the seats it was written for, in name order.
+    /// A seat that names one is left as it is, and
+    /// so is the rest of the file, comments included.
+    pub fn with_runners_named(text: &str) -> Result<(String, Vec<String>), String> {
+        let unnamed: Vec<String> = Self::parse(text)?
+            .agents
+            .into_iter()
+            .filter(|(_, a)| a.runner.is_none())
+            .map(|(name, _)| name)
+            .collect();
+        let first = toml::Value::String(crate::adapter::names()[0].to_owned());
+        let mut out = text.to_owned();
+        for name in &unnamed {
+            out = with_key(&out, name, "runner", Some(first.clone()))?;
+        }
+        Self::parse(&out)?;
+        Ok((out, unnamed))
     }
 
     /// The template `ris init` writes.
@@ -480,6 +713,21 @@ worktrees = \"../{repo}-{seat}\"
 quiet_after_seconds = 600
 preflight = true
 
+# What seats may use beyond their role's built-in list and the project's
+# checks, in Claude Code's syntax: Bash(command *) for a command, a tool's
+# name alone for a tool. read is allowed to every seat, write to every
+# writing seat, and a role's name (builder = [...]) to the seats of that
+# role; a seat's own lists are below. Nothing is allowed that no list
+# names. A seat on codex reads files with shell commands, and `ris up`
+# does not start it until a command is listed for it under read: take
+# the comment marks off these to list the usual ones for every seat, or
+# use `ris seat allow --add-read ...`. A listed command is allowed with
+# any arguments, one that runs a program included (rg --pre): the lists
+# are a guardrail, and the sandbox is the boundary.
+# [runner.allow]
+# read = [\"Bash(cat *)\", \"Bash(ls *)\", \"Bash(head *)\", \"Bash(tail *)\", \"Bash(wc *)\", \"Bash(nl *)\", \"Bash(sed -n *)\", \"Bash(rg *)\", \"Bash(grep *)\"]
+# write = []
+
 # The person's ris, rebuilt from the last merged commit (which passed
 # every check) and installed on your PATH, by `ris install` and on your
 # next command after a merge. For a project that builds ris itself. The
@@ -512,13 +760,264 @@ preflight = true
 
 # Agent seats. A name is a durable pseudonym for a seat, never a real
 # person's name. Set RIS_AGENT=<name> in an agent's environment,
-# and RIS_AGENT=person in the person's; unset is refused.
+# and RIS_AGENT=person in the person's; unset is refused. A seat
+# started by `ris up` also has RIS_SEAT, its run's mark, which ris
+# reads first; never set it by hand.
+#
+# runner names the agent tool that runs a seat: claude (Claude Code) or
+# codex (the OpenAI agent CLI). model, where given, is the model that
+# tool is asked for, in its own naming; without one the seat runs on the
+# tool's default. reasoning, where given, is the reasoning level it runs
+# at (for claude: low, medium, high, xhigh or max); without one, medium
+# is passed. person_setup says whether the seat's tool loads your own
+# setup for that tool (your settings, plugins, hooks, MCP servers and
+# skills); without it, [runner] person_setup decides for every seat, and
+# with neither it is loaded, so a hook or plugin of yours acts on the
+# seat's session. A seat's own allow lists are for that seat alone, in
+# the syntax of [runner.allow]:
+#   allow_read = [\"Bash(cat *)\", \"Bash(rg *)\"]
+#   allow_write = [\"Bash(make *)\"]
+# (allow_write on a writing seat only). `ris seat add` writes a seat's
+# binding and `ris seat set` changes it, leaving the rest of this file as
+# it is.
 [agents.heron]
 role = \"lead\"
+runner = \"claude\"
 
 [agents.wren]
 role = \"auditor\"
+runner = \"claude\"
 ";
+}
+
+/// What `ris seat add` writes for a new seat: its role, the runner
+/// adapter that drives it, by name, and the model it asks for and the
+/// reasoning level it runs at, in the tool's own naming, where it names
+/// them.
+pub struct Binding<'a> {
+    pub role: Role,
+    pub runner: &'a str,
+    pub model: Option<&'a str>,
+    pub reasoning: Option<&'a str>,
+    /// Whether it loads the person's own setup for its tool; `None`
+    /// writes nothing, and `[runner]` or the default decides.
+    pub person_setup: Option<bool>,
+}
+
+/// A change to a seat's binding, as `ris seat set` gives it: each part
+/// that is `Some` or not empty is changed, and the rest of the binding
+/// is left as it is.
+#[derive(Clone, Debug, Default)]
+pub struct Change<'a> {
+    /// The runner adapter, by name.
+    pub runner: Option<&'a str>,
+    /// The model; `Some(None)` takes it out, so the seat runs on the
+    /// tool's default.
+    pub model: Option<Option<&'a str>>,
+    /// The reasoning level.
+    pub reasoning: Option<&'a str>,
+    /// Whether it loads the person's own setup for its tool.
+    pub person_setup: Option<bool>,
+    /// Entries added to and taken from its own read list.
+    pub read: ListChange<'a>,
+    /// Entries added to and taken from its own write list.
+    pub write: ListChange<'a>,
+}
+
+impl Change<'_> {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.runner.is_none()
+            && self.model.is_none()
+            && self.reasoning.is_none()
+            && self.person_setup.is_none()
+            && self.read.is_empty()
+            && self.write.is_empty()
+    }
+}
+
+/// Entries added to an allow list and entries taken from it.
+#[derive(Clone, Debug, Default)]
+pub struct ListChange<'a> {
+    pub add: Vec<&'a str>,
+    pub remove: Vec<&'a str>,
+}
+
+impl ListChange<'_> {
+    /// Whether it changes nothing.
+    pub fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+
+    /// `list` with this change made: the entries taken out, then those
+    /// added that it does not already hold, at its end. Taking out an
+    /// entry the list does not hold changes nothing.
+    pub fn applied(&self, list: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = list
+            .iter()
+            .filter(|e| !self.remove.contains(&e.as_str()))
+            .cloned()
+            .collect();
+        for e in &self.add {
+            if !out.iter().any(|o| o == e) {
+                out.push((*e).to_owned());
+            }
+        }
+        out
+    }
+}
+
+/// An allow list as the value of its key: `None`, which takes the key
+/// out, where it is empty.
+fn list_value(list: Vec<String>) -> Option<toml::Value> {
+    (!list.is_empty())
+        .then(|| toml::Value::Array(list.into_iter().map(toml::Value::String).collect()))
+}
+
+/// Refused unless a runner adapter has the name `runner`, naming the
+/// adapters there are.
+pub fn runner_known(runner: &str) -> Result<(), String> {
+    let names = crate::adapter::names();
+    if names.contains(&runner) {
+        return Ok(());
+    }
+    Err(format!(
+        "no runner adapter is named `{runner}`; the runner adapters are: {}",
+        names.join(", ")
+    ))
+}
+
+/// `s` as a TOML string, quoted and escaped.
+fn toml_string(s: &str) -> String {
+    toml::Value::String(s.to_owned()).to_string()
+}
+
+/// `text` with the key `key` of seat `name`'s table set to `value`, or
+/// removed with `None` (`with_table_key`). A seat written in another
+/// form than a table `[agents.<name>]` with one key a line (an inline
+/// table, dotted keys, a value over several lines) is left to be changed
+/// by hand.
+fn with_key(
+    text: &str,
+    name: &str,
+    key: &str,
+    value: Option<toml::Value>,
+) -> Result<String, String> {
+    with_table_key(text, &["agents", name], key, value, &|| {
+        format!(
+            "seat {name} in config.toml is not a table [agents.{name}] with one key a line; \
+             change its {key} by hand"
+        )
+    })
+}
+
+/// `text` with the key `key` of the table at `path` (`["agents",
+/// "rook"]`, `["runner", "allow"]`) set to `value`, or removed with
+/// `None`, by changing that table's lines alone (`edit_lines`). The
+/// result is read back, and refused with `by_hand` unless it is the
+/// document `text` holds with that one key changed.
+fn with_table_key(
+    text: &str,
+    path: &[&str],
+    key: &str,
+    value: Option<toml::Value>,
+    by_hand: &dyn Fn() -> String,
+) -> Result<String, String> {
+    let mut want: toml::Table = toml::from_str(text).map_err(|e| format!("config.toml: {e}"))?;
+    let mut table = &mut want;
+    for part in path {
+        table = table
+            .entry(*part)
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or_else(by_hand)?;
+    }
+    let line = value.as_ref().map(toml::Value::to_string);
+    match value {
+        Some(v) => {
+            table.insert(key.to_owned(), v);
+        }
+        None => {
+            table.remove(key);
+        }
+    }
+    let out = edit_lines(text, &path.join("."), key, line.as_deref());
+    match toml::from_str::<toml::Table>(&out) {
+        Ok(got) if got == want => Ok(out),
+        _ => Err(by_hand()),
+    }
+}
+
+/// `text` with the key `key` of the table `[<table>]` set to the TOML
+/// value `value`, as a line `key = value`, or its line taken out with
+/// `None`. The key's line is replaced where the table has one; otherwise
+/// the line goes after the table's last key, before any blank line or
+/// comment leading into the next table. A table with no header in the
+/// text is added at its end, holding that line alone. Every other line
+/// stays as it was.
+fn edit_lines(text: &str, table: &str, key: &str, value: Option<&str>) -> String {
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
+    let Some(start) = lines
+        .iter()
+        .position(|l| table_of(l).as_deref() == Some(table))
+    else {
+        return match value {
+            Some(v) => format!("{}\n\n[{table}]\n{key} = {v}\n", text.trim_end()),
+            None => text.to_owned(),
+        };
+    };
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| table_of(l).is_some())
+        .map_or(lines.len(), |i| start + 1 + i);
+    let at = (start + 1..end).find(|&i| key_of(&lines[i]) == Some(key));
+    match (at, value) {
+        (Some(i), Some(v)) => lines[i] = format!("{key} = {v}\n"),
+        (Some(i), None) => {
+            lines.remove(i);
+        }
+        (None, Some(v)) => {
+            let last = (start + 1..end)
+                .rev()
+                .find(|&i| key_of(&lines[i]).is_some())
+                .unwrap_or(start);
+            if !lines[last].ends_with('\n') {
+                lines[last].push('\n');
+            }
+            lines.insert(last + 1, format!("{key} = {v}\n"));
+        }
+        (None, None) => {}
+    }
+    lines.concat()
+}
+
+/// The name of the table a header line opens (`[agents.rook]` gives
+/// `agents.rook`), with the spaces around its dots and the quotes
+/// around its keys taken off; `None` for any other line. An array of
+/// tables (`[[x]]`) opens one too.
+fn table_of(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix('[')?;
+    let rest = rest.strip_prefix('[').unwrap_or(rest);
+    let inside = &rest[..rest.find(']')?];
+    Some(
+        inside
+            .split('.')
+            .map(|k| k.trim().trim_matches('"'))
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
+/// The key a line sets (`runner = "codex"` gives `runner`), with the
+/// quotes around a quoted key taken off; `None` for a blank line, a
+/// comment and a header.
+fn key_of(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    if t.is_empty() || t.starts_with('#') || t.starts_with('[') {
+        return None;
+    }
+    let (key, _) = t.split_once('=')?;
+    Some(key.trim().trim_matches('"'))
 }
 
 /// `path` with `.` dropped and each `..` taking off the component

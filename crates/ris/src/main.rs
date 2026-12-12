@@ -194,8 +194,15 @@ enum Cmd {
         #[arg(long)]
         commit: Option<String>,
     },
-    /// The person's decision queue, or an agent's messages and items.
-    Inbox,
+    /// The person's decision queue, or an agent's items and current
+    /// messages: those about an item not yet merged, retired or
+    /// superseded, and those sent since the open phase opened, newest
+    /// first.
+    Inbox {
+        /// A seat's earlier messages too, after the current ones.
+        #[arg(long)]
+        all: bool,
+    },
     /// Send a typed message to an agent.
     Send {
         to: String,
@@ -212,6 +219,26 @@ enum Cmd {
         /// Every phase's work, not only the open phase's.
         #[arg(long)]
         all: bool,
+    },
+    /// One window on the work, left open until you close it, with four
+    /// views kept current: Progress (the phase and its items, the
+    /// seats, the decisions waiting for you, failed checks and the
+    /// latest events), Map (the open phase's change set, as `ris map`
+    /// draws it), Backlog (the items outside the open phase, and the
+    /// command that brings one in) and Decisions (every decision taken,
+    /// to read through with its case). It stays across `ris up` and
+    /// `ris down` and from one phase to the next, and a project has one.
+    /// The person's, in a ris built with the `window` feature. It has no
+    /// `--json` data.
+    Ui {
+        /// The view the window opens on.
+        #[arg(long, value_parser = ["progress", "map", "backlog", "decisions"], default_value = "progress")]
+        view: String,
+        /// Be the process that holds the window: what `ris ui` starts
+        /// and leaves running, so it is not listed in help. Its first
+        /// line of output says the window is shown, or why not.
+        #[arg(long, hide = true)]
+        hold: bool,
     },
     /// The phase report.
     Report,
@@ -271,7 +298,10 @@ enum Cmd {
     Install,
     /// Import items, standing decisions and open questions from a TOML
     /// file into the open phase. The whole file is validated first; see `ris import
-    /// --help` and the onboarding skill for the format.
+    /// --help` and the onboarding skill for the format. Not listed in
+    /// help, which must fit one screen: it is run once, when a project
+    /// is onboarded, and the onboarding skill and the rules name it.
+    #[command(hide = true)]
     Import {
         file: PathBuf,
         /// Validate and report, writing nothing.
@@ -465,12 +495,67 @@ enum ActionCmd {
 
 #[derive(Subcommand)]
 enum SeatCmd {
-    /// Add a seat: a durable pseudonym, never a real person's name.
+    /// Add a seat: a durable pseudonym, never a real person's name. Its
+    /// binding names its runner, `claude` where none is given. The
+    /// person's only.
     Add {
         name: String,
         #[arg(long, value_parser = ["lead", "builder", "auditor", "advisor"])]
         role: String,
+        /// The agent tool that runs it, by its runner adapter's name:
+        /// claude (Claude Code) or codex (the OpenAI agent CLI).
+        #[arg(long)]
+        runner: Option<String>,
+        /// The model that tool is asked for, in the tool's own naming;
+        /// without one, the tool's default.
+        #[arg(long)]
+        model: Option<String>,
+        /// The reasoning level it runs at, in the tool's own naming (for
+        /// claude: low, medium, high, xhigh or max); without one, medium.
+        #[arg(long)]
+        reasoning: Option<String>,
+        /// Whether its tool loads your own setup for that tool (your
+        /// settings, plugins, hooks, MCP servers and skills); without
+        /// it, as [runner] person_setup says, and loaded where that
+        /// says nothing.
+        #[arg(long, value_name = "true|false")]
+        person_setup: Option<bool>,
     },
+    /// Set the runner, the model, the reasoning level or whether it
+    /// loads your own setup, in a seat's binding in
+    /// .osiris/config.toml, changing that seat's lines alone. The
+    /// person's only.
+    Set {
+        seat: String,
+        /// The agent tool that runs it, by its runner adapter's name.
+        #[arg(long)]
+        runner: Option<String>,
+        /// The model that tool is asked for, in the tool's own naming.
+        #[arg(long, conflicts_with = "default_model")]
+        model: Option<String>,
+        /// Take the model out, so the seat runs on the tool's default.
+        #[arg(long)]
+        default_model: bool,
+        /// The reasoning level it runs at, in the tool's own naming.
+        #[arg(long)]
+        reasoning: Option<String>,
+        /// Whether its tool loads your own setup for that tool.
+        #[arg(long, value_name = "true|false")]
+        person_setup: Option<bool>,
+        #[command(flatten)]
+        lists: ListFlags,
+    },
+    /// Add entries to, or take them from, the project-wide allow lists
+    /// in [runner.allow]: read, which every seat may use, and write,
+    /// which every writing seat may use. The person's only.
+    Allow {
+        #[command(flatten)]
+        lists: ListFlags,
+    },
+    /// Write runner = "claude" into every seat's binding that names no
+    /// runner, which is how such a binding is read; no other line
+    /// changes. The person's only.
+    NameRunners,
     /// Start a seat's agent unattended through the runner, in its own
     /// directory, and wait for it to stop. The person's only.
     Start {
@@ -495,6 +580,52 @@ enum SeatCmd {
         /// What is missing, and the command or path that needed it.
         what: String,
     },
+    /// Answer an agent tool's hook: read one tool call as JSON from
+    /// standard input and refuse it when it is outside the limits. Run
+    /// by the agent tool of a seat it has no list of allowed commands
+    /// for, never by hand.
+    Hook {
+        /// The seat's limits, as `ris seat start` wrote them.
+        limits: String,
+    },
+}
+
+/// Entries added to and taken from a read list and a write list, each in
+/// the syntax `[runner.allow]` takes: `Bash(command *)` for a command, a
+/// tool's name alone for a tool.
+#[derive(Args)]
+struct ListFlags {
+    /// Add an entry to the read list. Repeatable.
+    #[arg(long = "add-read", value_name = "ENTRY")]
+    add_read: Vec<String>,
+    /// Take an entry from the read list. Repeatable.
+    #[arg(long = "remove-read", value_name = "ENTRY")]
+    remove_read: Vec<String>,
+    /// Add an entry to the write list. Repeatable.
+    #[arg(long = "add-write", value_name = "ENTRY")]
+    add_write: Vec<String>,
+    /// Take an entry from the write list. Repeatable.
+    #[arg(long = "remove-write", value_name = "ENTRY")]
+    remove_write: Vec<String>,
+}
+
+impl ListFlags {
+    /// The changes to the read list and to the write list.
+    fn changes(&self) -> (ris::config::ListChange<'_>, ris::config::ListChange<'_>) {
+        fn refs(v: &[String]) -> Vec<&str> {
+            v.iter().map(String::as_str).collect()
+        }
+        (
+            ris::config::ListChange {
+                add: refs(&self.add_read),
+                remove: refs(&self.remove_read),
+            },
+            ris::config::ListChange {
+                add: refs(&self.add_write),
+                remove: refs(&self.remove_write),
+            },
+        )
+    }
 }
 
 #[derive(Args)]
@@ -521,6 +652,10 @@ struct ItemAdd {
     /// An item this one cannot start before. Repeatable.
     #[arg(long = "depends")]
     depends_on: Vec<ItemId>,
+    /// A decision this item carries out. Repeatable. Take the
+    /// decision's follow-up first (`ris decision follow D-n`).
+    #[arg(long = "carries")]
+    carries: Vec<DecisionId>,
     /// The phase to tag it for: the open one, a later one by its
     /// number (the person's and the advisor's to name), or `none` for
     /// the backlog. Without this, the open phase; none when no phase
@@ -536,6 +671,34 @@ enum DecisionCmd {
     /// is about, pros and cons per option, and why the recommendation
     /// holds. Its raiser or the person; again to replace it.
     Explain(DecisionExplain),
+    /// The follow-up queue: substantive decisions taken with nothing
+    /// recorded as following from them, oldest first, each with its
+    /// question, its answer and who is following it up.
+    FollowUps,
+    /// Take a decision's follow-up, before adding the items that carry
+    /// it out (`ris item add --carries D-n`): no one else takes it
+    /// while you hold it.
+    Follow {
+        decision: DecisionId,
+    },
+    /// Give a follow-up you hold back to the queue.
+    Unfollow {
+        decision: DecisionId,
+    },
+    /// Record what follows from a taken decision: the items that carry
+    /// it out, or that none is needed and why.
+    Followed(DecisionFollowed),
+}
+
+#[derive(Args)]
+struct DecisionFollowed {
+    decision: DecisionId,
+    /// An item that carries the decision out. Repeatable.
+    #[arg(long = "item", required_unless_present = "none")]
+    items: Vec<ItemId>,
+    /// Nothing is to be queued for it: why, in one line.
+    #[arg(long, conflicts_with = "items")]
+    none: Option<String>,
 }
 
 #[derive(Args)]
@@ -648,7 +811,7 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             CliError::NotAProject(_) => ErrorKind::NotAProject,
             CliError::AlreadyAProject(_) => ErrorKind::AlreadyAProject,
             CliError::Config(_) => ErrorKind::Config,
-            CliError::UnknownAgent(_) => ErrorKind::UnknownAgent,
+            CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
             CliError::NoActor(_) => ErrorKind::NoActor,
             CliError::Contended => ErrorKind::Contended,
             CliError::Store(_) => ErrorKind::Store,
@@ -769,6 +932,9 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
     if let Cmd::Window { file } = &cli.command {
         return cmd::map::window(&actor, file);
     }
+    if let Cmd::Ui { view, hold: true } = &cli.command {
+        return cmd::ui::hold(&p, &actor, window_view(view));
+    }
     // D-48: the person's ris catches up with the last merge before it
     // does anything else. A seat's never does: it runs in a sandbox.
     if actor == Actor::Person
@@ -816,6 +982,10 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
             DecisionCmd::Raise(d) => cmd::decision::raise(p, actor, d),
+            DecisionCmd::FollowUps => cmd::decision::follow_ups(p),
+            DecisionCmd::Follow { decision } => cmd::decision::follow(p, actor, *decision),
+            DecisionCmd::Unfollow { decision } => cmd::decision::unfollow(p, actor, *decision),
+            DecisionCmd::Followed(f) => cmd::decision::followed(p, actor, f),
         },
         Cmd::Decide {
             decision,
@@ -846,16 +1016,17 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             why,
             ..
         } => cmd::audit::risk(p, actor, path, risk.map(Into::into), why.as_deref()),
-        Cmd::Inbox => cmd::message::inbox(p, actor),
+        Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all),
         Cmd::Send {
             to,
             kind,
             about,
             body,
         } => cmd::message::send(p, actor, to, (*kind).into(), *about, body),
-        Cmd::Show { id } => cmd::view::show(p, id),
+        Cmd::Show { id } => cmd::view::show(p, actor, id),
         Cmd::Action { action } => person_action(p, actor, action),
         Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
+        Cmd::Ui { view, .. } => cmd::ui::ui(p, actor, window_view(view)),
         Cmd::Report => Ok(render::report(&p.load()?)),
         Cmd::Map {
             phase,
@@ -885,9 +1056,15 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
     }
 }
 
+/// The view `--view` names; the argument's parser takes no other name.
+fn window_view(name: &str) -> ris::ui::View {
+    ris::ui::View::parse(name).expect("a view --view takes")
+}
+
 /// The commands that need no project, each run where it is asked for:
-/// `ris init`, the rules printed, the schema, and the map of a git
-/// range in a directory that is not a project. `None` for every other.
+/// `ris init`, the rules printed, the schema, an agent tool's hook
+/// answered, and the map of a git range in a directory that is not a
+/// project. `None` for every other.
 fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
     match command {
         Cmd::Init { local } => Some(cmd::setup::init(cwd, *local)),
@@ -901,6 +1078,9 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
             cmd::map::range_anywhere(cwd, spec, html.as_deref(), *list, *steps),
         ),
         Cmd::Schema => Some(Ok(cmd::setup::schema())),
+        Cmd::Seat {
+            action: SeatCmd::Hook { limits },
+        } => Some(Ok(cmd::hook::hook(limits))),
         _ => None,
     }
 }
@@ -908,12 +1088,58 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
 /// `ris seat <action>`.
 fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Output, CliError> {
     match action {
-        SeatCmd::Add { name, role } => cmd::seat::add(p, actor, name, role),
+        SeatCmd::Add {
+            name,
+            role,
+            runner,
+            model,
+            reasoning,
+            person_setup,
+        } => {
+            let given = ris::config::Change {
+                runner: runner.as_deref(),
+                model: model.as_deref().map(Some),
+                reasoning: reasoning.as_deref(),
+                person_setup: *person_setup,
+                ..ris::config::Change::default()
+            };
+            cmd::seat::add(p, actor, name, role, &given)
+        }
+        SeatCmd::Set {
+            seat,
+            runner,
+            model,
+            default_model,
+            reasoning,
+            person_setup,
+            lists,
+        } => {
+            let (read, write) = lists.changes();
+            let change = ris::config::Change {
+                runner: runner.as_deref(),
+                model: match (model, default_model) {
+                    (Some(m), _) => Some(Some(m.as_str())),
+                    (None, true) => Some(None),
+                    (None, false) => None,
+                },
+                reasoning: reasoning.as_deref(),
+                person_setup: *person_setup,
+                read,
+                write,
+            };
+            cmd::seat::set(p, actor, seat, &change)
+        }
+        SeatCmd::Allow { lists } => {
+            let (read, write) = lists.changes();
+            cmd::seat::allow(p, actor, &read, &write)
+        }
+        SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
         SeatCmd::Start { seat, quiet } => cmd::seat::start(p, actor, seat, *quiet || json),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),
         SeatCmd::Fault { what } => cmd::seat::fault(p, actor, what),
+        SeatCmd::Hook { .. } => unreachable!("the hook is answered above, with no project"),
     }
 }
 

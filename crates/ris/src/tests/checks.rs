@@ -56,12 +56,15 @@ fn a_command_stopped_at_its_limit_reports_no_fault_when_the_kill_works() {
         Limited::TimedOut { kill_fault } => assert_eq!(kill_fault, None),
         Limited::Finished(..) => panic!("sleep 30 ended within 200ms"),
     }
-    match run_limited(&dir, "echo hi", std::time::Duration::from_secs(10)).unwrap() {
+    // A limit only a broken run reaches, even on a machine running
+    // other seats' full test runs: a command that ends is not waited
+    // for past its end.
+    match run_limited(&dir, "echo hi", std::time::Duration::from_secs(180)).unwrap() {
         Limited::Finished(passed, out) => {
             assert!(passed);
             assert_eq!(out, b"hi\n");
         }
-        Limited::TimedOut { .. } => panic!("echo ran past 10s"),
+        Limited::TimedOut { .. } => panic!("echo ran past 180s"),
     }
 }
 

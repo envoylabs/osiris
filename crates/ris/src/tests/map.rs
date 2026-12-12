@@ -1021,14 +1021,63 @@ fn list_prints_the_list_and_never_opens_the_page() {
     let seat = Actor::Agent(ris_core::ids::AgentName("heron".to_owned()));
     // The person at a terminal with no flags gets the page opened, and
     // with --list, at the same terminal, the list and no page.
-    assert_eq!(form(&Actor::Person, false, false, false, true), Form::Open);
-    assert_eq!(form(&Actor::Person, false, false, true, true), Form::List);
-    assert_eq!(form(&Actor::Person, true, false, true, true), Form::List);
-    assert_eq!(form(&seat, false, false, true, false), Form::List);
+    let fixed = false;
+    assert_eq!(
+        form(&Actor::Person, false, false, false, true, fixed),
+        Form::Open
+    );
+    assert_eq!(
+        form(&Actor::Person, false, false, true, true, fixed),
+        Form::List
+    );
+    assert_eq!(
+        form(&Actor::Person, true, false, true, true, fixed),
+        Form::List
+    );
+    assert_eq!(form(&seat, false, false, true, false, fixed), Form::List);
     // --html writes the page whatever else; otherwise the text form.
-    assert_eq!(form(&Actor::Person, false, true, false, true), Form::Write);
-    assert_eq!(form(&Actor::Person, false, false, false, false), Form::Text);
-    assert_eq!(form(&seat, false, false, false, true), Form::Text);
+    assert_eq!(
+        form(&Actor::Person, false, true, false, true, fixed),
+        Form::Write
+    );
+    assert_eq!(
+        form(&Actor::Person, false, false, false, false, fixed),
+        Form::Text
+    );
+    assert_eq!(form(&seat, false, false, false, true, fixed), Form::Text);
+}
+
+/// The open phase's map, in a ris with a window, is shown in the window
+/// on the work, where it is kept current, exactly where a fixed map's
+/// page would be opened; every other form is as for a fixed map.
+#[test]
+fn the_open_phase_s_map_is_shown_in_the_window_on_the_work() {
+    let seat = Actor::Agent(ris_core::ids::AgentName("heron".to_owned()));
+    let (live, fixed) = (true, false);
+    let person = &Actor::Person;
+    // The person at a terminal, with no output flag.
+    assert_eq!(form(person, false, false, false, true, live), Form::Window);
+    // The map of a range or an earlier phase, or a ris with no window.
+    assert_eq!(form(person, false, false, false, true, fixed), Form::Open);
+    // --list, --html and --json are unchanged, and so is output that is
+    // piped or captured, and a seat's.
+    for (json, html, list, terminal) in [
+        (false, false, true, true),
+        (false, true, false, true),
+        (false, true, true, true),
+        (true, false, false, true),
+        (true, false, true, true),
+        (false, false, false, false),
+    ] {
+        assert_eq!(
+            form(person, json, html, list, terminal, live),
+            form(person, json, html, list, terminal, fixed),
+            "json {json}, html {html}, list {list}, terminal {terminal}"
+        );
+        assert_ne!(form(person, json, html, list, terminal, live), Form::Window);
+    }
+    assert_eq!(form(&seat, false, false, false, true, live), Form::Text);
+    assert_eq!(form(&seat, false, false, true, true, live), Form::List);
 }
 
 #[test]

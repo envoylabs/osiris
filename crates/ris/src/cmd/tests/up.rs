@@ -1,9 +1,53 @@
 use std::collections::BTreeMap;
 
-use ris::config::{AgentConfig, Role};
+use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::CliError;
 
-use super::{said, seats_named, works_in_a_worktree};
+use super::{
+    Outcome, Start, ToolMissing, cannot_read, held_lines, said, seats_named, tools_missing,
+    tools_missing_said, works_in_a_worktree,
+};
+
+/// The seats on a tool that reads by shell command with no command to
+/// read with are named, each with what to run; one with its own read
+/// command, one given one project-wide, and one on a tool with reading
+/// tools of its own, are not.
+#[test]
+fn a_seat_with_nothing_to_read_with_is_named_and_the_others_are_not() {
+    let mut agents = agents(&[
+        ("finch", Role::Builder),
+        ("kite", Role::Builder),
+        ("rook", Role::Builder),
+        ("wren", Role::Auditor),
+    ]);
+    for seat in ["finch", "kite", "wren"] {
+        agents.get_mut(seat).unwrap().runner = Some("codex".to_owned());
+    }
+    agents.get_mut("kite").unwrap().allow_read = vec!["Bash(cat *)".to_owned()];
+    let seats: Vec<String> = agents.keys().cloned().collect();
+    let none = RunnerConfig::default();
+    let unread = cannot_read(&agents, &none, &seats);
+    let named: Vec<&str> = unread.iter().map(|(s, _)| s.as_str()).collect();
+    assert_eq!(named, ["finch", "wren"]);
+    assert!(
+        unread[0]
+            .1
+            .starts_with("finch: not started: seat finch is on codex, which reads files"),
+        "{}",
+        unread[0].1
+    );
+    assert!(
+        unread[0]
+            .1
+            .contains("`ris seat set finch --add-read 'Bash(cat *)'")
+    );
+    // A project-wide read command reaches every seat.
+    let mut every = RunnerConfig::default();
+    every
+        .allow
+        .insert("read".to_owned(), vec!["Bash(ls *)".to_owned()]);
+    assert!(cannot_read(&agents, &every, &seats).is_empty());
+}
 
 fn agents(seats: &[(&str, Role)]) -> BTreeMap<String, AgentConfig> {
     seats
@@ -15,6 +59,10 @@ fn agents(seats: &[(&str, Role)]) -> BTreeMap<String, AgentConfig> {
                     role: *role,
                     runner: None,
                     model: None,
+                    reasoning: None,
+                    person_setup: None,
+                    allow_read: Vec::new(),
+                    allow_write: Vec::new(),
                     start: true,
                 },
             )
@@ -54,22 +102,168 @@ fn a_builder_always_works_in_a_worktree_and_the_lead_only_with_phase_branches() 
 fn up_says_what_changed_or_that_nothing_did_and_names_the_seats_left_alone() {
     let lines = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        said(&[], &[], &[]),
+        said(&[], &[], &[], 0, true),
         "nothing to do: the harness matches .osiris/config.toml"
     );
     assert_eq!(
-        said(&lines(&["rook: resumed", "rook: started"]), &[], &[]),
-        "rook: resumed\nrook: started"
+        said(
+            &lines(&["rook: resumed", "rook: paused"]),
+            &[],
+            &[],
+            0,
+            true
+        ),
+        "rook: resumed\nrook: paused"
     );
     // Seats left alone are said after either, the retired first.
     assert_eq!(
-        said(&[], &lines(&["kite", "swift"]), &lines(&["wren"])),
+        said(&[], &lines(&["kite", "swift"]), &lines(&["wren"]), 0, true),
         "nothing to do: the harness matches .osiris/config.toml\n\
          in the log but not in the file, left alone: kite, swift\n\
          attended (start = false), left alone: wren"
     );
     assert_eq!(
-        said(&lines(&["rook: resumed"]), &[], &lines(&["wren"])),
+        said(&lines(&["rook: resumed"]), &[], &lines(&["wren"]), 0, true),
         "rook: resumed\nattended (start = false), left alone: wren"
     );
+}
+
+/// Once a seat's agent is running, `ris up` names how to watch the
+/// work: the progress window where this ris has one, the summary where
+/// not. A start that failed, or that stopped at once, is nothing to
+/// watch. What decides is how many are running, not what a line says.
+#[test]
+fn up_names_how_to_watch_the_work_once_a_seat_has_started() {
+    // The line `ris up` writes for a seat that started.
+    let started = vec![
+        "rook: resumed".to_owned(),
+        crate::cmd::seat::started_line("rook"),
+    ];
+    assert_eq!(
+        said(&started, &[], &["wren".to_owned()], 1, true),
+        "rook: resumed\n\
+         rook: started; `ris logs rook` follows it\n  \
+         next: `ris ui` opens a window that follows the work until you close it\n\
+         attended (start = false), left alone: wren"
+    );
+    assert!(
+        said(&started, &[], &[], 1, false)
+            .ends_with("follows it\n  next: `ris summary` shows where the work stands")
+    );
+    for line in [
+        "rook: failed to start: no agent tool",
+        "rook: started and already stopped: nothing to claim",
+        // A failure that quotes a tool's words holding a start's.
+        "rook: failed to start: the tool said heron: started; then quit",
+    ] {
+        assert!(!said(&[line.to_owned()], &[], &[], 0, true).contains("next:"));
+    }
+}
+
+/// A start of `seat` as `ris up` saw it.
+fn start(seat: &str, outcome: Outcome, line: &str) -> Start {
+    Start {
+        seat: seat.to_owned(),
+        outcome,
+        line: line.to_owned(),
+    }
+}
+
+/// The seats as `agents` gives them, with `seat` moved to `runner`.
+fn on(
+    mut agents: BTreeMap<String, AgentConfig>,
+    seat: &str,
+    runner: &str,
+) -> BTreeMap<String, AgentConfig> {
+    agents.get_mut(seat).unwrap().runner = Some(runner.to_owned());
+    agents
+}
+
+/// A seat on the second tool is refused before anything starts when
+/// that tool's program is not found, with what to do next. A seat on
+/// the first tool is not looked for here, an attended seat is started
+/// by nobody, and a seat not among those named is not this command's.
+#[test]
+fn a_seat_whose_tool_is_looked_for_and_not_found_is_refused() {
+    let agents = on(
+        agents(&[("rook", Role::Builder), ("heron", Role::Lead)]),
+        "rook",
+        "codex",
+    );
+    let runner = RunnerConfig::default();
+    let all = ["heron".to_owned(), "rook".to_owned()];
+    // A directory this test makes, holding nothing: no program is in it.
+    let empty = std::env::temp_dir().join(format!("ris-up-no-tool-{}", std::process::id()));
+    std::fs::create_dir_all(&empty).unwrap();
+    let empty = std::fs::canonicalize(&empty).unwrap();
+    let path = empty.to_str().unwrap();
+
+    let absent = tools_missing(&agents, &runner, &all, Some(path));
+    assert_eq!(
+        absent,
+        [ToolMissing {
+            seat: "rook".into(),
+            runner: "codex",
+            program: "codex".into(),
+        }]
+    );
+    assert_eq!(
+        tools_missing_said(&absent),
+        "seat rook has runner = \"codex\", whose program `codex` is not on PATH\n  \
+         next: install it, or take the runner line off the seat in .osiris/config.toml, \
+         then `ris up`"
+    );
+    // With no PATH at all it is not found either.
+    assert_eq!(tools_missing(&agents, &runner, &all, None).len(), 1);
+    // Not named, so not started by this command.
+    assert!(tools_missing(&agents, &runner, &["heron".to_owned()], Some(path)).is_empty());
+    // Attended: the person starts it, and finds out then.
+    let mut attended = agents.clone();
+    attended.get_mut("rook").unwrap().start = false;
+    assert!(tools_missing(&attended, &runner, &all, Some(path)).is_empty());
+
+    // Found once a file of that name is on the path.
+    std::fs::write(empty.join("codex"), "").unwrap();
+    assert!(tools_missing(&agents, &runner, &all, Some(path)).is_empty());
+    std::fs::remove_dir_all(&empty).unwrap();
+}
+
+/// After the line that says a seat started, `ris up` says what holds a
+/// seat whose tool does not hold it to the command list. A seat on the
+/// first tool, and a seat that failed to start, get no such line.
+#[test]
+fn up_says_what_holds_a_started_seat_on_the_second_tool() {
+    let agents = on(
+        on(
+            agents(&[
+                ("rook", Role::Builder),
+                ("heron", Role::Lead),
+                ("wren", Role::Auditor),
+            ]),
+            "rook",
+            "codex",
+        ),
+        "wren",
+        "codex",
+    );
+    let line = crate::cmd::seat::started_line;
+    let starts = [
+        start("heron", Outcome::Running, &line("heron")),
+        start("rook", Outcome::Running, &line("rook")),
+        start(
+            "wren",
+            Outcome::Failed,
+            "wren: failed to start: no agent tool",
+        ),
+    ];
+    let lines = held_lines(&agents, &starts);
+    assert_eq!(lines[0], starts[0].line);
+    assert_eq!(lines[1], starts[1].line);
+    let held = ris::adapter::named(Some("codex")).unwrap().held_by();
+    assert!(!held.is_empty());
+    for (line, held) in lines[2..].iter().zip(held) {
+        assert_eq!(line, &format!("rook: on codex: {held}"));
+    }
+    assert_eq!(lines.len(), 2 + held.len() + 1, "{lines:?}");
+    assert_eq!(lines.last().unwrap(), &starts[2].line);
 }

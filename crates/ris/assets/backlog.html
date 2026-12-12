@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ris backlog</title>
+<style>
+  :root {
+    --ground: #06070d;
+    --panel: rgba(12, 14, 26, 0.86);
+    --line: #1c2140;
+    --text: #cdd6ff;
+    --faint: #6b7499;
+    --modified: #00e5ff;
+    --added: #39ff88;
+    --deleted: #ff3d6e;
+    --outside: #ff2bd6;
+    --risk: #ffb300;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: radial-gradient(ellipse at 50% 40%, #0d1024 0%, var(--ground) 70%);
+    color: var(--text);
+    font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    overflow: hidden;
+  }
+  /* Every rule below the body's is for an element of this page by its
+     id, or inside one, so the page's parts can stand in a page that
+     holds another's (`crate::render::work_page`). */
+  #backlog-head, #backlog section {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 12px;
+  }
+  #backlog-head { flex: none; margin: 12px 12px 0; }
+  #backlog-head h1 {
+    margin: 0 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--modified);
+    text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+  }
+  #backlog-head p { margin: 0; color: var(--faint); }
+  /* A document older than a following window ever leaves one, or a
+     look at the work that failed: what is shown may not be now. */
+  #backlog-head p#backlog-built.stale, #backlog-head p#backlog-built.failed { color: var(--deleted); }
+  /* The list scrolls here, under the header, and keeps its place when
+     a new document is drawn. */
+  #backlog {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    margin: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #backlog section h2 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--faint); }
+  #backlog .quiet { color: var(--faint); }
+  #backlog .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #backlog .tree .row[tabindex] { cursor: pointer; }
+  #backlog .tree .row:hover, #backlog .tree .row:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
+  #backlog .tree .row.open { background: rgba(0, 229, 255, 0.13); }
+  #backlog .branch { color: #2b3566; white-space: pre; }
+  #backlog .id { color: var(--text); font-weight: 600; }
+  #backlog .state.ready { color: var(--text); }
+  #backlog .state.waiting { color: var(--risk); }
+  #backlog .state.blocked { color: var(--deleted); }
+  #backlog .detail {
+    margin: 2px 0 8px 4ch;
+    padding: 4px 10px;
+    border-left: 2px solid var(--modified);
+    color: var(--faint);
+  }
+  #backlog .detail div { white-space: normal; }
+  #backlog .detail .goal { color: var(--text); white-space: pre-wrap; }
+  #backlog .detail .command { color: var(--modified); user-select: all; }
+</style>
+</head>
+<body>
+<header id="backlog-head">
+  <h1 id="backlog-title">backlog</h1>
+  <p id="backlog-line"></p>
+  <p id="backlog-built"></p>
+</header>
+<main id="backlog" aria-label="The items outside the open phase"></main>
+<script id="backlog-data" type="application/json">/*DATA*/</script>
+<script>/*FOLLOW*/</script>
+<script>
+(function () {
+  "use strict";
+  // Everything drawn is read from the latest document given to
+  // `showBacklog`; the page keeps only the reader's place: the items
+  // opened for their detail, the scroll position and the row with the
+  // keyboard's focus. It changes nothing: bringing an item into the
+  // open phase is a command, which an opened item names.
+  var list = document.getElementById("backlog");
+  var current = null;
+  var opened = {};
+  // The rows a reader can focus, by item id, as last drawn.
+  var focusable = {};
+
+  var el = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined) { e.textContent = text; }
+    return e;
+  };
+  var add = function (parent, child) { parent.appendChild(child); return child; };
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+
+  // When the document was built, by the reader's clock, marked when it
+  // is older than a following window ever leaves one, or when the
+  // latest look at the work failed, as the progress view marks its own.
+  var built = function (doc) {
+    var p = document.getElementById("backlog-built");
+    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
+    var at = new Date(doc.built_at);
+    var text = "built " + pad(at.getHours()) + ":" + pad(at.getMinutes()) + ":" +
+      pad(at.getSeconds());
+    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
+    if (stale) {
+      text = "stale: " + text + "; this window has stopped following the work: " +
+        "close it and run ris ui again";
+    }
+    p.textContent = text;
+    p.classList.toggle("stale", stale);
+    p.classList.toggle("failed", Boolean(doc.look_error));
+  };
+
+  // Whether an item is ready, or what it waits on.
+  var standing = function (item) {
+    return item.waits_on.length ? item.state + " on " + item.waits_on.join(", ") : item.state;
+  };
+
+  // An item opened for its detail: its whole goal, what it depends on,
+  // and the command that brings it into the open phase.
+  var detail = function (doc, item) {
+    var d = el("div", "detail");
+    add(d, el("div", "goal", item.goal));
+    add(d, el("div", "", item.depends_on.length
+      ? "depends on " + item.depends_on.join(", ")
+      : "depends on nothing"));
+    if (item.bring_in) {
+      var c = add(d, el("div", "", "brought into " + doc.open + " by: "));
+      add(c, el("span", "command", item.bring_in));
+    } else {
+      add(d, el("div", "", "no phase is open to bring it into"));
+    }
+    return d;
+  };
+
+  var toggle = function (id) {
+    opened[id] = !opened[id];
+    draw();
+  };
+
+  // One phase's items, or those of none, as the summary's tree draws
+  // them; a row opens for its detail with a click, Enter or Space.
+  var groupSection = function (doc, items, group) {
+    var s = el("section", "group");
+    add(s, el("h2", "", group.phase ? "tagged for " + group.phase : "in no phase"));
+    var tree = add(s, el("div", "tree"));
+    group.lines.forEach(function (line) {
+      var item = items[line.id];
+      var r = add(tree, el("div", "row"));
+      r.setAttribute("data-id", line.id);
+      add(r, el("span", "branch", line.branch));
+      add(r, el("span", "id", line.id));
+      if (line.above || !item) {
+        add(r, el("span", "quiet", "  (above)"));
+        return;
+      }
+      add(r, el("span", "state " + item.state, "  " + standing(item)));
+      add(r, el("span", "", "  " + item.goal_start));
+      r.tabIndex = 0;
+      focusable[line.id] = r;
+      r.setAttribute("aria-expanded", opened[line.id] ? "true" : "false");
+      r.classList.toggle("open", Boolean(opened[line.id]));
+      r.addEventListener("click", function () { toggle(line.id); });
+      r.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          toggle(line.id);
+        }
+      });
+      if (opened[line.id]) { add(tree, detail(doc, item)); }
+    });
+    return s;
+  };
+
+  // The item whose row has the keyboard's focus, or null.
+  var focusedItem = function () {
+    var on = Object.keys(focusable).filter(function (id) {
+      return focusable[id] === document.activeElement;
+    });
+    return on.length ? on[0] : null;
+  };
+
+  // Every row is drawn again, so the reader's place is put back after:
+  // where the list was scrolled to, and the row that had the focus.
+  var draw = function () {
+    var top = list.scrollTop;
+    var on = focusedItem();
+    document.getElementById("backlog-line").textContent = current.line;
+    built(current);
+    list.textContent = "";
+    focusable = {};
+    var items = {};
+    current.items.forEach(function (i) { items[i.id] = i; });
+    current.groups.forEach(function (g) { add(list, groupSection(current, items, g)); });
+    list.scrollTop = top;
+    if (on !== null && focusable[on]) { focusable[on].focus({ preventScroll: true }); }
+  };
+
+  // The one way a document reaches the page, for the first draw and
+  // every later one.
+  window.showBacklog = function (doc) {
+    current = doc;
+    draw();
+  };
+
+  window.showBacklog(JSON.parse(document.getElementById("backlog-data").textContent));
+
+  // The document's age grows with nothing drawn: look at it each second.
+  setInterval(function () { built(current); }, 1000);
+
+  // In the window, each later document is asked for and drawn the same
+  // way. Opened anywhere else, the asking fails and the page stays as
+  // first drawn.
+  if (typeof follow === "function") {
+    follow("backlog", window.showBacklog, 1000);
+  }
+}());
+</script>
+</body>
+</html>

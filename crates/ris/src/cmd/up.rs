@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ris::config::{AgentConfig, Role};
+use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
@@ -15,7 +15,7 @@ use ris_core::primitives::MessageKind;
 use super::action::close_checked;
 use super::git::{git, git_identity_missing, rules_changed};
 use super::merge::{RebaseOutlook, rebase_outlook};
-use super::seat::{clear_gone_runs, names_in_log, settle_starts};
+use super::seat::{Outcome, Start, clear_gone_runs, names_in_log, settle_starts};
 use super::setup::{make_worktree, preflight, shown_beside};
 
 /// `ris up`: make the harness match the configuration, doing only the
@@ -31,6 +31,13 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         ));
     }
     let seats = seats_named(&p.config.agents, named)?;
+    // Before anything changes: is each seat's agent tool there, where
+    // its adapter has that looked for?
+    let path = std::env::var("PATH").ok();
+    let absent = tools_missing(&p.config.agents, &p.config.runner, &seats, path.as_deref());
+    if !absent.is_empty() {
+        return Err(CliError::Config(tools_missing_said(&absent)));
+    }
     // Before any seat starts: can the writing seats run the checks?
     // A seat that cannot would find out mid-item, unattended.
     if seats
@@ -53,6 +60,14 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
     // running it decides when it moves, pauses and runs.
     let (seats, attended): (Vec<String>, Vec<String>) =
         seats.into_iter().partition(|s| p.config.agents[s].start);
+    // A seat with nothing to read files with is named and left alone;
+    // the others start.
+    let unread = cannot_read(&p.config.agents, &p.config.runner, &seats);
+    let seats: Vec<String> = seats
+        .into_iter()
+        .filter(|s| !unread.iter().any(|(u, _)| u == s))
+        .collect();
+    changed.extend(unread.into_iter().map(|(_, said)| said));
     changed.extend(resume_paused(p, actor, &l, &seats)?);
     // A run the log holds whose process is gone is cleared, so the seat
     // is started again below rather than counted as running for good.
@@ -64,13 +79,24 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
     // After the cleared runs, so a seat whose process is gone does not
     // count as running when its worktree is brought up.
     changed.extend(bring_up_to_phase(p, &l, &seats));
-    changed.extend(settle_starts(start_stopped(p, &l, &seats)?));
+    let starts = settle_starts(start_stopped(p, &l, &seats)?);
+    let running = starts
+        .iter()
+        .filter(|s| s.outcome == Outcome::Running)
+        .count();
+    changed.extend(held_lines(&p.config.agents, &starts));
     let retired: Vec<String> = names_in_log(&l.state)
         .into_iter()
         .filter(|n| !p.config.agents.contains_key(n))
         .collect();
     Ok(Output::of(
-        said(&changed, &retired, &attended),
+        said(
+            &changed,
+            &retired,
+            &attended,
+            running,
+            cfg!(feature = "window"),
+        ),
         &schema::Up {
             changed,
             not_in_file: retired,
@@ -97,6 +123,101 @@ fn seats_named(
     })
 }
 
+/// A seat `ris up` would start whose agent tool is not there: the seat,
+/// its runner adapter's name and the program that adapter starts.
+#[derive(Debug, PartialEq, Eq)]
+struct ToolMissing {
+    seat: String,
+    runner: &'static str,
+    program: String,
+}
+
+/// The `seats` that `ris up` starts (not the attended ones) whose
+/// agent tool's program is not found on `path`, for each adapter that
+/// has it looked for before anything starts
+/// (`Adapter::found_before_start`).
+fn tools_missing(
+    agents: &BTreeMap<String, AgentConfig>,
+    runner: &RunnerConfig,
+    seats: &[String],
+    path: Option<&str>,
+) -> Vec<ToolMissing> {
+    seats
+        .iter()
+        .filter_map(|seat| {
+            let cfg = agents.get(seat).filter(|cfg| cfg.start)?;
+            let adapter =
+                ris::adapter::named(cfg.runner.as_deref()).filter(|a| a.found_before_start())?;
+            let program = adapter.program(runner);
+            (!ris::preflight::on_path(&program, path)).then(|| ToolMissing {
+                seat: seat.clone(),
+                runner: adapter.name(),
+                program,
+            })
+        })
+        .collect()
+}
+
+/// The `seats` on an agent tool that reads files by shell command with
+/// no command allowed them to read with (`ris::adapter::reads_nothing`),
+/// each with the line `ris up` says of it: such a seat is not started,
+/// since it could read nothing of the tree.
+fn cannot_read(
+    agents: &BTreeMap<String, AgentConfig>,
+    runner: &RunnerConfig,
+    seats: &[String],
+) -> Vec<(String, String)> {
+    seats
+        .iter()
+        .filter_map(|seat| {
+            let cfg = agents.get(seat)?;
+            let adapter = ris::adapter::named(cfg.runner.as_deref())?;
+            ris::adapter::reads_nothing(adapter, &runner.read_entries(cfg)).then(|| {
+                let said = ris::adapter::reads_nothing_said(seat, adapter.name());
+                (seat.clone(), format!("{seat}: not started: {said}"))
+            })
+        })
+        .collect()
+}
+
+/// The refusal for seats whose agent tool is not there, with what to do
+/// next.
+fn tools_missing_said(absent: &[ToolMissing]) -> String {
+    let mut text = String::new();
+    for m in absent {
+        text.push_str(&format!(
+            "seat {} has runner = \"{}\", whose program `{}` is not on PATH\n",
+            m.seat, m.runner, m.program
+        ));
+    }
+    text.push_str(
+        "  next: install it, or take the runner line off the seat in .osiris/config.toml, \
+         then `ris up`",
+    );
+    text
+}
+
+/// The lines `ris up` printed about starting seats (`starts`), and
+/// after the line of each seat that started what holds that seat, where
+/// its agent tool does not hold it to the per-role list of commands
+/// (`Adapter::held_by`).
+fn held_lines(agents: &BTreeMap<String, AgentConfig>, starts: &[Start]) -> Vec<String> {
+    let mut out = Vec::new();
+    for start in starts {
+        out.push(start.line.clone());
+        if start.outcome == Outcome::Failed {
+            continue;
+        }
+        let Some(adapter) = ris::adapter::named(agents[&start.seat].runner.as_deref()) else {
+            continue;
+        };
+        for held in adapter.held_by() {
+            out.push(format!("{}: on {}: {held}", start.seat, adapter.name()));
+        }
+    }
+    out
+}
+
 /// Whether a seat of `role` works in a worktree of its own: a builder
 /// always, and the lead too with phase branches on, since the main
 /// checkout then holds no phase work.
@@ -105,14 +226,29 @@ fn works_in_a_worktree(role: Role, phase_branches: bool) -> bool {
 }
 
 /// What `ris up` says: each thing it `changed`, or that there was
-/// nothing to do; then the seats the log holds that the file does not
+/// nothing to do, and once it has started a seat whose agent is
+/// `running`, how to watch the work (in a window where this ris has
+/// one, `window`); then the seats the log holds that the file does not
 /// (`retired`), and the `attended` ones, all of which it left alone.
-fn said(changed: &[String], retired: &[String], attended: &[String]) -> String {
+fn said(
+    changed: &[String],
+    retired: &[String],
+    attended: &[String],
+    running: usize,
+    window: bool,
+) -> String {
     let mut text = if changed.is_empty() {
         "nothing to do: the harness matches .osiris/config.toml".to_owned()
     } else {
         changed.join("\n")
     };
+    if running > 0 {
+        text.push_str(if window {
+            "\n  next: `ris ui` opens a window that follows the work until you close it"
+        } else {
+            "\n  next: `ris summary` shows where the work stands"
+        });
+    }
     if !retired.is_empty() {
         text.push_str(&format!(
             "\nin the log but not in the file, left alone: {}",
@@ -434,7 +570,7 @@ fn rebase_over_rules(
         // either: its sandbox refuses the file. That one is the person's.
         if files
             .iter()
-            .any(|f| ris::runner::RULES_FILES.contains(&f.as_str()))
+            .any(|f| ris::adapter::rules_files().contains(&f.as_str()))
         {
             return left(format!(
                 "its commits conflict with {phase} in a rules file (in {})\n  \

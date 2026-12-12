@@ -9,7 +9,8 @@ use crate::{Cmd, DecisionCmd, ItemCmd, SeatCmd};
 /// auditor reviews and never writes to the tree, so it cannot take,
 /// finish or merge an item, and has no worktree. An advisor works
 /// beside the person: it reads, adds items, sends messages and raises
-/// decisions for the person, and is refused everything else, by a list
+/// decisions for the person, follows taken decisions up, and is refused
+/// everything else, by a list
 /// of what it may do rather than of what it may not, so a command added
 /// later is refused to it until it is listed. A lead and a builder may
 /// do everything; the core separately refuses anyone auditing an item
@@ -77,12 +78,13 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 
 /// What an advisor may not do with `command`, or `None` when it may:
 /// read, add an item, send a message, raise a substantive decision and
-/// explain it. A mechanical decision is taken as it is raised, which is
+/// explain it, and follow a taken decision up, as anyone who may add
+/// an item may. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
     match command {
         Cmd::Ready
-        | Cmd::Inbox
+        | Cmd::Inbox { .. }
         | Cmd::Show { .. }
         | Cmd::Summary { .. }
         | Cmd::Report
@@ -109,7 +111,12 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             action: ItemCmd::Add(_) | ItemCmd::Phase { .. },
         }
         | Cmd::Decision {
-            action: DecisionCmd::Explain(_),
+            action:
+                DecisionCmd::Explain(_)
+                | DecisionCmd::FollowUps
+                | DecisionCmd::Follow { .. }
+                | DecisionCmd::Unfollow { .. }
+                | DecisionCmd::Followed(_),
         } => None,
         Cmd::Decision {
             action: DecisionCmd::Raise(d),

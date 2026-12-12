@@ -2,6 +2,8 @@
 //! seen by a running watcher, each event verified and printed as one
 //! JSON line.
 
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -82,7 +84,7 @@ fn a_watcher_sees_what_another_process_appends() {
     let mut seen = Vec::new();
     while seen.is_empty() {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < common::DEADLINE,
             "the watcher printed nothing"
         );
         ok(&dir, &["item", "add", "probe"]);
@@ -99,7 +101,7 @@ fn a_watcher_sees_what_another_process_appends() {
     let last = logged + 2;
     while seen.last().unwrap().0 < last {
         let line = rx
-            .recv_timeout(Duration::from_secs(10))
+            .recv_timeout(common::DEADLINE)
             .expect("the watcher printed the new events");
         seen.push(event(line));
     }

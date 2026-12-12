@@ -4,8 +4,32 @@
 #![allow(dead_code)]
 
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+/// The longest a test waits for a condition that a working `ris` meets
+/// in well under a second. Seats run their checks at the same time,
+/// each a full workspace test run, and on a machine loaded that way a
+/// bound of seconds is passed by tests that would have succeeded; this
+/// one is long enough that only a condition that never holds reaches
+/// it. A wait ends as soon as its condition holds.
+pub const DEADLINE: Duration = Duration::from_secs(180);
+
+/// Wait until `done` holds, looking again every 50 ms, or fail naming
+/// `what` once [`DEADLINE`] has passed.
+pub fn until(what: &str, done: impl FnMut() -> bool) {
+    until_within(what, DEADLINE, done);
+}
+
+/// As [`until`], failing once `bound` has passed.
+pub fn until_within(what: &str, bound: Duration, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < bound, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
 
 /// A fixed git identity for the `ris` a test runs. `ris` itself makes
 /// commits (the closing merge, the rebase inside `ris merge`), and a
@@ -125,4 +149,22 @@ pub fn validate_output(args: &[&str], stdout: &str) {
             }
         }
     }
+}
+
+/// Check the document a page draws against `page.<page>` of the
+/// schema, with every object closed. Panics, naming what does not fit,
+/// when it does not.
+pub fn validate_page(page: &str, document: &Value) {
+    let schema = closed_schema();
+    let def = json!({
+        "$schema": schema["$schema"],
+        "$ref": format!("#/$defs/page.{page}"),
+        "$defs": schema["$defs"],
+    });
+    let said = errors(&def, document);
+    assert!(
+        said.is_empty(),
+        "not page.{page} of the schema:\n  {}\n{document:#}",
+        said.join("\n  ")
+    );
 }

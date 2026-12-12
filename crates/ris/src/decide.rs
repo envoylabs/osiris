@@ -283,13 +283,18 @@ pub fn walk(
             out.flush()?;
             let rationale = input.line()?;
             let rationale = p.text("rationale", &rationale)?;
-            p.run(&Command::Decide {
+            let (l, _) = p.run(&Command::Decide {
                 decision: *id,
                 by: actor.clone(),
                 chosen,
                 rationale,
             })?;
-            writeln!(out, "{id} taken: {picked}")?;
+            let follow_up = render::taken_follow_up(
+                &l,
+                &l.state.decisions[id],
+                crate::status::follower_running(p, &l),
+            );
+            writeln!(out, "{id} taken: {picked}{follow_up}")?;
             taken.push(*id);
             break;
         }

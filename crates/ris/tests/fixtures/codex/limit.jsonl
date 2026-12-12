@@ -1,0 +1,15 @@
+{"type":"thread.started","thread_id":"thread_1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"**Reading the inbox first**"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"bash -lc 'ris inbox'","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc 'ris inbox'","aggregated_output":"holding nothing; see `ris ready`\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"bash -lc 'ris ready && ris report'","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"bash -lc 'ris ready && ris report'","aggregated_output":"I-1 ready    something to do\n","exit_code":0,"status":"completed"}}
+{"type":"item.updated","item":{"id":"item_3","type":"todo_list","items":[{"text":"claim I-1","completed":false}]}}
+{"type":"item.started","item":{"id":"item_4","type":"command_execution","command":"bash -lc 'ris claim I-1'","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_4","type":"command_execution","command":"bash -lc 'ris claim I-1'","aggregated_output":"claimed I-1\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_5","type":"agent_message","text":"Claimed I-1; adding the function it asks for."}}
+{"type":"item.completed","item":{"id":"item_6","type":"file_change","changes":[{"path":"src/lib.rs","kind":"update"},{"path":"src/tests/lib.rs","kind":"add"}],"status":"completed"}}
+{"type":"item.started","item":{"id":"item_7","type":"command_execution","command":"bash -lc 'cargo test'","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_7","type":"command_execution","command":"bash -lc 'cargo test'","aggregated_output":"error: could not compile\n","exit_code":101,"status":"failed"}}
+{"type":"turn.failed","error":{"message":"You’ve hit your usage limit. Try again at 3:20 PM."}}

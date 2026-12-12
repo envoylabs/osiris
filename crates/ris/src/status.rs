@@ -18,6 +18,7 @@ use serde::Serialize;
 use ris_core::ids::AgentName;
 use ris_core::primitives::ItemState;
 
+use crate::adapter::Adapter;
 use crate::config::Role;
 use crate::project::{Loaded, Project};
 use crate::render::Output;
@@ -34,7 +35,7 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// One seat's position.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Seat {
     pub seat: String,
     pub role: Role,
@@ -61,6 +62,28 @@ pub struct Seat {
     pub faults: Vec<String>,
     /// For a seat not running that has run: why it stopped.
     pub stopped: Option<Stopped>,
+    /// The command that starts a seat that is not running, as `ris
+    /// summary` gives it; `None` while it runs and for an attended seat,
+    /// which `ris up` does not start.
+    pub next: Option<String>,
+    /// The runner adapter its next run uses, by name; the name its
+    /// `runner` field gives when no adapter has it.
+    pub runner: String,
+    /// The model its binding asks for, in the tool's own naming; `None`
+    /// for the tool's default.
+    pub model: Option<String>,
+    /// Whether that tool's output names the model a run used
+    /// (`Adapter::names_model`), so that a default is known after a run.
+    pub runs_name_model: bool,
+    /// The reasoning level its next run is given: its binding's, or
+    /// `medium` where it names none.
+    pub reasoning: String,
+    /// Whether its next run loads the person's own setup for its tool
+    /// (`crate::config::RunnerConfig::loads_person_setup`).
+    pub person_setup: bool,
+    /// What holds it on that agent tool, a line each, where that is
+    /// not the per-role list of commands (`Adapter::held_by`).
+    pub held_by: Vec<String>,
 }
 
 /// What a running seat last did, read from its run's output file.
@@ -79,30 +102,68 @@ pub struct Activity {
 /// run ended and from the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Stopped {
-    /// `usage_limit`, `setup_fault`, `paused`, `nothing_left` or
-    /// `ended`.
+    /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
+    /// `nothing_left` or `ended`.
     pub reason: &'static str,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
     pub resets: Option<String>,
+    /// For `work_ready`: the open phase's items the seat could claim
+    /// now, in id order; empty for any other reason.
+    pub ready: Vec<String>,
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
 /// limit, which its last result says; a setup fault the seat reported
 /// in that run; a pause by the person; a run that finished normally
-/// holding no item, which is how a seat stops once nothing is left for
-/// it to claim; and otherwise `ended` (killed, an error, or a stop while
-/// still holding an item).
-pub fn stopped(end: crate::runner::RunEnd, faulted: bool, paused: bool, holds: bool) -> Stopped {
+/// holding no item while the open phase has items it could claim
+/// (`claimable`), which is `work_ready`, since a seat is to stop for
+/// want of work only when there is none; the same with none, which is
+/// how a seat stops once nothing is left for it; and otherwise `ended`
+/// (killed, an error, or a stop while still holding an item).
+pub fn stopped(
+    end: crate::runner::RunEnd,
+    faulted: bool,
+    paused: bool,
+    holds: bool,
+    claimable: Vec<String>,
+) -> Stopped {
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
         RunEnd::UsageLimit { resets } => ("usage_limit", resets),
         _ if faulted => ("setup_fault", None),
         _ if paused => ("paused", None),
+        RunEnd::Finished if !holds && !claimable.is_empty() => ("work_ready", None),
         RunEnd::Finished if !holds => ("nothing_left", None),
         _ => ("ended", None),
     };
-    Stopped { reason, resets }
+    let ready = if reason == "work_ready" {
+        claimable
+    } else {
+        Vec::new()
+    };
+    Stopped {
+        reason,
+        resets,
+        ready,
+    }
+}
+
+/// The open phase's items a seat in `role` could claim now, in id
+/// order: what `ris ready` lists for it, which is the items that are
+/// ready with every dependency merged, for a role that takes items.
+pub fn claimable(l: &Loaded, role: Role) -> Vec<String> {
+    let Some(open) = l.state.open_phase().map(|p| p.id) else {
+        return Vec::new();
+    };
+    if !role.writes() {
+        return Vec::new();
+    }
+    l.state
+        .ready()
+        .filter(|i| i.phase == Some(open))
+        .map(|i| i.id.to_string())
+        .collect()
 }
 
 /// A stop's reason in a few words, as the status line says it.
@@ -112,37 +173,81 @@ pub fn stopped_words(s: &Stopped) -> String {
         ("usage_limit", None) => "usage limit".into(),
         ("setup_fault", _) => "setup fault".into(),
         ("paused", _) => "paused by the person".into(),
+        ("work_ready", _) => format!("work ready for it: {}", s.ready.join(", ")),
         ("nothing_left", _) => "nothing left to claim".into(),
         _ => "ended".into(),
     }
 }
 
-/// A seat's stop, from its latest run file in `runs`; `None` when it
-/// has never run or the file cannot be read.
-fn stop_of(runs: &Path, seat: &str, faulted: bool, paused: bool, holds: bool) -> Option<Stopped> {
+/// A seat's stop, from its latest run file in `runs` as `reads` reads
+/// it; `None` when it has never run or the file cannot be read.
+fn stop_of(
+    runs: &Path,
+    seat: &str,
+    reads: &dyn Adapter,
+    faulted: bool,
+    paused: bool,
+    holds: bool,
+    claimable: Vec<String>,
+) -> Option<Stopped> {
     let path = crate::runner::latest_run(runs, seat)?;
     let text = std::fs::read_to_string(path).ok()?;
     Some(stopped(
-        crate::runner::run_end(&text),
+        reads.run_end(&text),
         faulted,
         paused,
         holds,
+        claimable,
     ))
+}
+
+/// The adapter that reads `seat`'s latest run in `runs`: the one its
+/// `run_started` event names, whose sequence number the run's file
+/// carries, and the seat's own (`cfg`) when it has not run or the
+/// record cannot be read. A seat moved to another tool since its last
+/// run still has that run read as the tool that wrote it.
+pub fn reads_latest(
+    l: &Loaded,
+    runs: &Path,
+    seat: &str,
+    cfg: &crate::config::AgentConfig,
+) -> &'static dyn Adapter {
+    let recorded = crate::runner::latest_run(runs, seat)
+        .and_then(|file| crate::runner::run_number(&file, seat))
+        .and_then(|n| l.log_text(n, "runner"));
+    crate::adapter::reading(cfg, recorded)
+}
+
+/// The model the run of `seat` kept in `file` was started with, as its
+/// `run_started` event records it: `Some(None)` for a run started on
+/// the tool's default, and `None` when the record cannot be read.
+pub fn run_asked(l: &Loaded, file: &Path, seat: &str) -> Option<Option<String>> {
+    let n = crate::runner::run_number(file, seat)?;
+    // Every `run_started` event names its runner, so a record without
+    // one is no run's record.
+    l.log_text(n, "runner")?;
+    Some(l.log_text(n, "model").map(str::to_owned))
 }
 
 /// How long a seat's last activity line may be on screen.
 const ACTIVITY_WIDTH: usize = 60;
 
-/// A running seat's activity, from its latest run file: the file's last
-/// modification is when its output last changed. `None` when it has no
-/// run file or the file cannot be read.
-pub fn activity(runs: &Path, seat: &str, quiet_after: u64, now: SystemTime) -> Option<Activity> {
+/// A running seat's activity, from its latest run file as `reads` reads
+/// it: the file's last modification is when its output last changed.
+/// `None` when it has no run file or the file cannot be read.
+pub fn activity(
+    runs: &Path,
+    seat: &str,
+    reads: &dyn Adapter,
+    quiet_after: u64,
+    now: SystemTime,
+) -> Option<Activity> {
     let path = crate::runner::latest_run(runs, seat)?;
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
     let text = std::fs::read_to_string(&path).ok()?;
     let quiet = now.duration_since(modified).unwrap_or(Duration::ZERO);
     Some(Activity {
-        last: crate::runner::last_activity(&text, ACTIVITY_WIDTH),
+        last: crate::runner::last_activity(reads, &text, ACTIVITY_WIDTH),
         quiet_seconds: quiet.as_secs(),
         stuck: quiet > Duration::from_secs(quiet_after),
     })
@@ -213,11 +318,14 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let phase_branch = phase_branch(p, l).or_else(|| here.clone());
     let runs = p.root.join(crate::project::DIR).join("runs");
     let now = SystemTime::now();
+    let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
         .agents
         .iter()
         .map(|(name, cfg)| {
             let claim = claim_of(l, name);
+            let reads = reads_latest(l, &runs, name, cfg);
+            let adapter = crate::adapter::named(cfg.runner.as_deref());
             // Its own worktree if it writes and has one. Otherwise an
             // auditor, an advisor, and a lead working at width one, use
             // the main checkout; a builder without one has nowhere to
@@ -261,7 +369,15 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let stopped = if running {
                 None
             } else {
-                stop_of(&runs, name, !faults.is_empty(), paused, claim.is_some())
+                stop_of(
+                    &runs,
+                    name,
+                    reads,
+                    !faults.is_empty(),
+                    paused,
+                    claim.is_some(),
+                    claimable(l, cfg.role),
+                )
             };
             Seat {
                 seat: name.clone(),
@@ -275,13 +391,95 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 paused,
                 running,
                 activity: running
-                    .then(|| activity(&runs, name, p.config.runner.quiet_after_seconds, now))
+                    .then(|| activity(&runs, name, reads, quiet_after, now))
                     .flatten(),
                 faults,
                 stopped,
+                next: next_of(name, running, cfg),
+                runner: adapter
+                    .map(|a| a.name().to_owned())
+                    .or_else(|| cfg.runner.clone())
+                    .unwrap_or_default(),
+                model: cfg.model.clone(),
+                runs_name_model: adapter.is_some_and(|a| a.names_model()),
+                reasoning: cfg.reasoning_level().to_owned(),
+                person_setup: p.config.runner.loads_person_setup(cfg),
+                held_by: adapter
+                    .into_iter()
+                    .flat_map(|a| a.held_by())
+                    .map(|line| (*line).to_owned())
+                    .collect(),
             }
         })
         .collect()
+}
+
+/// The lock a seat's live run holds, which also names its process.
+pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
+    p.root
+        .join(crate::project::DIR)
+        .join("runs")
+        .join(format!("{seat}.lock"))
+}
+
+/// Whether the process holding a seat's run is alive: whether its run
+/// lock is still held. In doubt (no lock file, as for a run started
+/// before run locks were kept, or a lock that cannot be tried), alive:
+/// a live run must never be cleared.
+pub fn run_alive(p: &Project, seat: &str) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .open(run_lock_file(p, seat))
+    else {
+        return true;
+    };
+    !matches!(file.try_lock(), Ok(()))
+}
+
+/// Whether a seat that follows decisions up is running now: any seat
+/// but an auditor, whose queue is `ris audit`, whose run still has its
+/// process.
+pub fn follower_running(p: &Project, l: &Loaded) -> bool {
+    l.state.running.keys().any(|seat| {
+        p.config
+            .agents
+            .get(&seat.0)
+            .is_some_and(|c| c.role != Role::Auditor)
+            && run_alive(p, &seat.0)
+    })
+}
+
+/// What a picture of the work reads beside the log, as `ris summary`
+/// and the progress page both take it.
+pub struct Reads {
+    /// The seats whose agent is running now.
+    pub running: Vec<AgentName>,
+    /// Every seat, as the summary shows it.
+    pub seats: Vec<crate::schema::SummarySeat>,
+    /// Whether the person's review stands at the tip of the phase's
+    /// work now.
+    pub reviewed: bool,
+}
+
+/// Read the seats' runs and the review, for the work as `l` holds it.
+pub fn reads(p: &Project, l: &Loaded) -> Reads {
+    // A run whose process is gone stays in the log as running until
+    // `ris up` clears it; it is not counted here.
+    let running: Vec<AgentName> = l
+        .state
+        .running
+        .keys()
+        .filter(|seat| run_alive(p, &seat.0))
+        .cloned()
+        .collect();
+    let seats = summary_seats(p, l, &|seat| run_alive(p, seat));
+    // As the close reads it: the review stands at the tip now.
+    let reviewed = crate::review::stands(l, crate::review::tip(p, l).as_ref());
+    Reads {
+        running,
+        seats,
+        reviewed,
+    }
 }
 
 /// The item `seat` holds, if any.
@@ -309,12 +507,14 @@ pub fn summary_seats(
 ) -> Vec<crate::schema::SummarySeat> {
     let runs = p.root.join(crate::project::DIR).join("runs");
     let now = SystemTime::now();
+    let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
         .agents
         .iter()
         .map(|(name, cfg)| {
             let seat = AgentName(name.clone());
             let claim = claim_of(l, name);
+            let reads = reads_latest(l, &runs, name, cfg);
             let running = l.state.running.contains_key(&seat) && alive(name);
             let faulted = l.state.faults.get(&seat).is_some_and(|f| !f.is_empty());
             let stopped = if running {
@@ -323,9 +523,11 @@ pub fn summary_seats(
                 stop_of(
                     &runs,
                     name,
+                    reads,
                     faulted,
                     l.state.paused.contains(&seat),
                     claim.is_some(),
+                    claimable(l, cfg.role),
                 )
             };
             crate::schema::SummarySeat {
@@ -333,16 +535,29 @@ pub fn summary_seats(
                 role: cfg.role,
                 running,
                 activity: running
-                    .then(|| activity(&runs, name, p.config.runner.quiet_after_seconds, now))
+                    .then(|| activity(&runs, name, reads, quiet_after, now))
                     .flatten(),
                 stopped,
                 attended: !cfg.start,
-                // `ris up` starts no attended seat: the person runs it.
-                next: (!running && cfg.start).then(|| format!("ris up {name}")),
+                next: next_of(name, running, cfg),
                 claim,
             }
         })
         .collect()
+}
+
+/// The command that starts the seat `name` when it is not running;
+/// `None` while it runs, and for an attended seat, since `ris up`
+/// starts none: the person runs it.
+fn next_of(name: &str, running: bool, cfg: &crate::config::AgentConfig) -> Option<String> {
+    (!running && cfg.start).then(|| format!("ris up {name}"))
+}
+
+/// What to do for `seat`, stopped with work ready for it, `next` being
+/// the command that starts it: a seat stops so when it took what it was
+/// shown for an empty list, and its run says why.
+fn work_ready_next(seat: &str, next: &str) -> String {
+    format!("`ris logs {seat}` shows why it stopped, `{next}` starts it again")
 }
 
 /// A seat's line in `ris summary`: its name, whether it is running and
@@ -377,6 +592,7 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
             Some("setup_fault") => {
                 format!("; `ris status` says what is missing: allow it in [runner], then `{next}`")
             }
+            Some("work_ready") => format!("; {}", work_ready_next(&s.seat, next)),
             Some("nothing_left") => format!("; `{next}` once there is more for it"),
             Some("ended") => format!(
                 "; `ris logs {}` shows how it ended, `{next}` starts it again",
@@ -401,9 +617,34 @@ fn shown(p: &Project, path: &Path) -> String {
     crate::config::relative(&p.root, path).display().to_string()
 }
 
+/// Which agent tool runs a seat, whether with the person's own setup
+/// for it, at which reasoning level and on which model: the model its
+/// binding asks for, or that it runs on the tool's own default, which
+/// is known after a run only where the tool's output names it.
+fn runs_on(s: &Seat) -> String {
+    let setup = if s.person_setup { "with" } else { "without" };
+    let on = format!(
+        "on {} {setup} the person's setup, reasoning {}",
+        s.runner, s.reasoning
+    );
+    match (&s.model, s.runs_name_model) {
+        (Some(model), _) => format!("{on}, model {model}"),
+        (None, true) => format!(
+            "{on}, model: the tool's default; `ris logs {}` names the one a run used",
+            s.seat
+        ),
+        (None, false) => format!(
+            "{on}, model: the tool's default, which its runs do not record; \
+             name one in the seat's binding to know it"
+        ),
+    }
+}
+
 /// A seat as text, `place` being its worktree as shown: everything
-/// about the seat on its first line, and for a running seat its last
-/// activity on a second line beneath it.
+/// about the seat on its first line; for a running seat its last
+/// activity beneath it; for one that stopped with work ready for it,
+/// what to do; its setup faults; then the agent tool that runs it and
+/// the model, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
     let mut line = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
     if let Some(b) = &s.branch {
@@ -441,8 +682,19 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             a.last.as_deref().unwrap_or("(nothing said yet)")
         ));
     }
+    if let (Some("work_ready"), Some(next)) = (s.stopped.as_ref().map(|st| st.reason), &s.next) {
+        line.push_str(&format!(
+            "\n{:<10} next: {}",
+            "",
+            work_ready_next(&s.seat, next)
+        ));
+    }
     for f in &s.faults {
         line.push_str(&format!("\n{:<10} setup fault: {f}", ""));
+    }
+    line.push_str(&format!("\n{:<10} {}", "", runs_on(s)));
+    for held in &s.held_by {
+        line.push_str(&format!("\n{:<10} on {}: {held}", "", s.runner));
     }
     line
 }
@@ -467,6 +719,11 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
              next: allow it in [runner] in .osiris/config.toml, then `ris up <seat>`\n",
         );
     }
+    let follow_ups = l.state.follow_ups().len();
+    text.push_str(&follow_ups_line(
+        follow_ups,
+        seats.iter().any(|s| s.running && s.role != Role::Auditor),
+    ));
     text.push_str("--\n+n -n: commits ahead of and behind the phase branch");
     let rows = seats
         .iter()
@@ -484,9 +741,33 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             activity: s.activity.clone(),
             faults: s.faults.clone(),
             stopped: s.stopped.clone(),
+            runner: s.runner.clone(),
+            model: s.model.clone(),
+            reasoning: s.reasoning.clone(),
+            person_setup: s.person_setup,
+            held_by: s.held_by.clone(),
         })
         .collect();
-    Output::of(text, &crate::schema::Status { seats: rows })
+    Output::of(
+        text,
+        &crate::schema::Status {
+            seats: rows,
+            follow_ups,
+        },
+    )
+}
+
+/// The line `ris status` gives the follow-up queue: how many taken
+/// decisions wait in it and who takes them up (`follower`: whether a
+/// seat that follows decisions up is running). Nothing when none wait.
+pub fn follow_ups_line(waiting: usize, follower: bool) -> String {
+    if waiting == 0 {
+        return String::new();
+    }
+    format!(
+        "{waiting} taken decision(s) wait for a follow-up (`ris decision follow-ups`): {}\n",
+        crate::render::follow_up_taker(follower, "them")
+    )
 }
 
 #[cfg(test)]
