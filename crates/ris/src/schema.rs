@@ -389,6 +389,9 @@ pub struct PhaseState {
     /// The open substantive decisions of the phase, which wait on the
     /// person.
     pub open_decisions: Vec<DecisionId>,
+    /// How many taken decisions, of any phase, wait for a follow-up:
+    /// what `ris decision follow-ups` lists, held by a seat or not.
+    pub follow_ups: usize,
     /// Seats with a setup fault reported in their latest run.
     pub faults: Vec<AgentName>,
     /// Seats whose agent is running.
@@ -633,6 +636,13 @@ pub enum Decide {
         decision: DecisionId,
         /// Items the decision alone had set aside, ready again.
         unblocked: Vec<ItemId>,
+        /// The items recorded as carrying it out as it was taken: the
+        /// item it is about, when that is still in the work and an
+        /// offered option was chosen. Empty otherwise.
+        carried_by: Vec<ItemId>,
+        /// Whether it waits in the follow-up queue (`ris decision
+        /// follow-ups`) for a seat to add what follows from it.
+        queued: bool,
     },
     Walk {
         taken: Vec<DecisionId>,
@@ -892,6 +902,9 @@ pub struct PhaseClosed {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Status {
     pub seats: Vec<SeatStatus>,
+    /// How many taken decisions wait for a follow-up: what `ris
+    /// decision follow-ups` lists, held by a seat or not.
+    pub follow_ups: usize,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

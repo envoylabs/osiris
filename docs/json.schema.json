@@ -1150,8 +1150,19 @@
       "anyOf": [
         {
           "properties": {
+            "carried_by": {
+              "description": "The items recorded as carrying it out as it was taken: the\nitem it is about, when that is still in the work and an\noffered option was chosen. Empty otherwise.",
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            },
             "decision": {
               "$ref": "#/$defs/DecisionId"
+            },
+            "queued": {
+              "description": "Whether it waits in the follow-up queue (`ris decision\nfollow-ups`) for a seat to add what follows from it.",
+              "type": "boolean"
             },
             "unblocked": {
               "description": "Items the decision alone had set aside, ready again.",
@@ -1163,7 +1174,9 @@
           },
           "required": [
             "decision",
-            "unblocked"
+            "unblocked",
+            "carried_by",
+            "queued"
           ],
           "type": "object"
         },
@@ -3405,6 +3418,12 @@
           },
           "type": "array"
         },
+        "follow_ups": {
+          "description": "How many taken decisions, of any phase, wait for a follow-up:\nwhat `ris decision follow-ups` lists, held by a seat or not.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "in_progress": {
           "description": "Claimed, or done and not yet merged, each with the seat on it.",
           "items": {
@@ -3473,6 +3492,7 @@
         "set_aside",
         "not_started",
         "open_decisions",
+        "follow_ups",
         "faults",
         "running",
         "ready_to_close",
@@ -5107,6 +5127,12 @@
     "Status": {
       "description": "`ris status`.",
       "properties": {
+        "follow_ups": {
+          "description": "How many taken decisions wait for a follow-up: what `ris\ndecision follow-ups` lists, held by a seat or not.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "seats": {
           "items": {
             "$ref": "#/$defs/SeatStatus"
@@ -5115,7 +5141,8 @@
         }
       },
       "required": [
-        "seats"
+        "seats",
+        "follow_ups"
       ],
       "type": "object"
     },

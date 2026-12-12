@@ -236,7 +236,8 @@ fn each_role_is_told_when_to_stop() {
         let p = prompt("rook", role);
         assert!(
             p.contains(
-                "Stop for want of work only when `ris ready`, run as a command \
+                "Stop for want of work only when `ris decision follow-ups` lists \
+                 nothing for you to take and `ris ready`, run as a command \
                  of its own, says `nothing ready`"
             ),
             "{p}"
@@ -249,6 +250,27 @@ fn each_role_is_told_when_to_stop() {
     );
     assert!(prompt("wren", Role::Auditor).contains("Never write to the tree"));
     assert!(prompt("kite", Role::Advisor).contains("never write to the tree"));
+}
+
+/// Every seat but the auditor reads the follow-up queue and follows up
+/// what no seat is following; the auditor's queue is `ris audit`.
+#[test]
+fn the_seats_that_follow_decisions_up_are_told_the_queue() {
+    for role in [Role::Lead, Role::Builder, Role::Advisor] {
+        let p = prompt("rook", role);
+        assert!(p.contains("`ris decision follow-ups`"), "{p}");
+        assert!(
+            p.contains("follow up each taken decision no seat is following up"),
+            "{p}"
+        );
+    }
+    for role in [Role::Lead, Role::Builder] {
+        let p = prompt("rook", role);
+        assert!(p.contains("When you start and between items"), "{p}");
+        assert!(p.contains("`ris item add --carries`"), "{p}");
+        assert!(p.contains("`ris decision followed`"), "{p}");
+    }
+    assert!(!prompt("wren", Role::Auditor).contains("follow-ups"));
 }
 
 #[test]

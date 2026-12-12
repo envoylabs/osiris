@@ -148,3 +148,14 @@ role. The main checkout is the person's and stays on the main line; the
 phase branch is checked out nowhere and moves only by merges. The
 auditor reads merged work from the phase branch and never writes. Tell the person that `ris summary` is where they check in
 and `ris down` stops the seats.
+
+Each standing decision imported with an answer is a taken decision
+about no item, so it waits in the follow-up queue (`ris decision
+follow-ups`), and `ris summary` counts it there. The seats work that
+queue as the rules say: for each, one records the items already in
+the import that carry it out, adds any that are missing with `ris item
+add --carries D-n`, or, where the code already follows the decision,
+records that none is needed and why. The lead and builders do this in
+any project, and an advisor seat too where there is one, so a project
+with no advisor needs nothing more. Tell the person the queue will
+empty as the seats start.

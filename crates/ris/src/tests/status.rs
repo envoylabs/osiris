@@ -343,3 +343,39 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     s.next = None;
     assert_eq!(summary_line(&s), "rook       attended, idle");
 }
+
+/// Follow-ups waiting are taken up by a running seat at its next item;
+/// with none running, by the seats `ris up` starts. A running auditor
+/// takes none up: its queue is `ris audit`.
+#[test]
+fn the_follow_up_line_says_who_takes_them_up() {
+    use crate::schema::SummarySeat;
+    assert_eq!(follow_ups_line(0, true), "");
+    assert_eq!(
+        follow_ups_line(2, true),
+        "2 taken decision(s) wait for a follow-up (`ris decision follow-ups`): \
+         a running seat takes them up at its next item\n"
+    );
+    assert_eq!(
+        follow_ups_line(1, false),
+        "1 taken decision(s) wait for a follow-up (`ris decision follow-ups`): \
+         no seat is running to take them up: `ris up` starts the seats\n"
+    );
+    let seat = |role: Role, running: bool| SummarySeat {
+        seat: "rook".into(),
+        role,
+        running,
+        claim: None,
+        activity: None,
+        stopped: None,
+        attended: false,
+        next: None,
+    };
+    let running = crate::render::follower_running;
+    assert!(running(&[seat(Role::Builder, true)]));
+    assert!(running(&[seat(Role::Lead, true)]));
+    assert!(running(&[seat(Role::Advisor, true)]));
+    assert!(!running(&[seat(Role::Auditor, true)]));
+    assert!(!running(&[seat(Role::Builder, false)]));
+    assert!(!running(&[]));
+}

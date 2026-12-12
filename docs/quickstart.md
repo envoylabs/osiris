@@ -535,8 +535,9 @@ the tool printed it, and `ris status` says of a stopped one only that
 its run ended.
 
 A fourth role, `advisor` (`ris seat add kite --role advisor`), is for
-an assistant working beside you: it reads, adds items, sends messages
-and raises decisions for you, and `ris` refuses it everything else.
+an assistant working beside you: it reads, adds items, sends messages,
+raises decisions for you and follows up the ones you have taken (section
+5), and `ris` refuses it everything else.
 
 To run an agent yourself instead, start it in its seat's directory with
 its name set: `cd ../your-repo-rook && RIS_AGENT=rook claude`.
@@ -574,6 +575,23 @@ records it as `ris decide D-n --other "..."` does. Taking one returns the items 
 aside to ready: a seat still running takes them, and `ris up` starts
 the seats that have stopped.
 
+Your answer then has to become work, and `ris decide` says how it
+will. A decision about an item still in the work, answered by one of
+its offered options, is carried out by that item, and `ris decide`
+says `carried out by I-n`. Any other (one about no item, or answered
+in your own words) waits in the follow-up queue, `ris decision
+follow-ups`, and `ris decide` says who takes it up: a seat already
+running at its next item, or, with none running, the seats `ris up`
+starts. The seats read the queue as they read their inbox: one takes
+a decision's follow-up, reads it in full, adds the items it needs that
+`ris` does not hold yet, each naming the decision (`ris item add
+--carries D-n`), and records them, or records that nothing needs
+building and why. A builder or the lead does this in any project; an
+advisor seat, where there is one, does too, so a project with no
+advisor needs nothing more. The summary and `ris status` count the
+decisions still waiting, and the report shows under each substantive
+decision what follows from it.
+
 The summary opens with the phase's state in one line, for a glance:
 that all of its items are merged and it is ready to review with `ris
 phase review`, then once reviewed that it is ready to close with `ris
@@ -581,7 +599,8 @@ phase close`, or how many of the phase's items are merged, how many are in progr
 with which seats, how many are set aside and how many not started,
 then whatever waits on you with the command for it (open decisions:
 `ris decide`; a seat's setup fault: `ris status`, then `ris up
-<seat>`), and, when items remain and no seat is running, that `ris up`
+<seat>`), how many taken decisions wait for a seat to follow them up,
+and, when items remain and no seat is running, that `ris up`
 starts them. Superseded and retired items are not counted.
 
 Below that line the summary is one picture of the open phase and

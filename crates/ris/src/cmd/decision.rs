@@ -6,7 +6,7 @@ use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::{Choice, Command};
 use ris_core::ids::{Actor, DecisionId, ItemId};
-use ris_core::primitives::DecisionClass;
+use ris_core::primitives::{DecisionClass, FollowUp};
 
 use super::id_list;
 use crate::{DecisionExplain, DecisionFollowed, DecisionRaise};
@@ -215,7 +215,7 @@ pub(crate) fn decide(
         }
         (Some(_), Some(_)) => unreachable!("clap refuses --choose with --other"),
     };
-    let (_, events) = p.run(&Command::Decide {
+    let (l, events) = p.run(&Command::Decide {
         decision,
         by: actor.clone(),
         chosen,
@@ -228,33 +228,27 @@ pub(crate) fn decide(
             _ => None,
         })
         .collect();
-    let queued = events.iter().any(|e| {
-        matches!(
-            e.structure,
-            ris_core::event::Structure::FollowUpQueued { .. }
-        )
-    });
+    let d = &l.state.decisions[&decision];
+    let queued = matches!(d.follow_up, FollowUp::Queued);
     let picked = match choose {
         Some(n) => format!("option {n}"),
         None => "your own answer, recorded as a new option".to_owned(),
     };
+    let follow_up = render::taken_follow_up(&l, d, ris::status::follower_running(p, &l));
     Ok(Output::of(
         format!(
-            "{decision} taken: {picked}{}{}",
+            "{decision} taken: {picked}{}{follow_up}",
             if unblocked.is_empty() {
                 String::new()
             } else {
                 format!("; ready again: {}", id_list(&unblocked))
             },
-            if queued {
-                "; queued for a follow-up (`ris decision follow-ups`)"
-            } else {
-                ""
-            }
         ),
         &schema::Decide::Taken {
             decision,
             unblocked,
+            carried_by: l.state.carried_by(decision).to_vec(),
+            queued,
         },
     ))
 }

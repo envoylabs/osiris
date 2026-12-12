@@ -60,7 +60,7 @@ fn first() -> Value {
             "items": 4, "merged": 1,
             "in_progress": [{"item": "I-3", "seat": "heron"}],
             "set_aside": ["I-2"], "not_started": 1,
-            "open_decisions": ["D-1"], "faults": [], "running": ["heron"],
+            "open_decisions": ["D-1"], "follow_ups": 0, "faults": [], "running": ["heron"],
             "ready_to_close": false, "reviewed": false
         },
         "next_phase": null,

@@ -15,9 +15,10 @@ use crate::style;
 
 /// The open phase's state, counted, and said in one line: what
 /// `ris summary` opens with. `running` is the seats whose agent is
-/// running now; `reviewed`, whether the person's review stands at the
-/// tip of the phase's work now ([`crate::review::stands`]). `None` with
-/// no phase open.
+/// running now, and `follower` whether one of them follows decisions up
+/// ([`super::follower_running`]); `reviewed`, whether the person's
+/// review stands at the tip of the phase's work now
+/// ([`crate::review::stands`]). `None` with no phase open.
 ///
 /// Every item of the phase that is neither superseded nor retired is in
 /// exactly one of
@@ -27,6 +28,7 @@ use crate::style;
 pub fn phase_state(
     l: &Loaded,
     running: &[AgentName],
+    follower: bool,
     reviewed: bool,
 ) -> Option<schema::PhaseState> {
     let phase = l.state.open_phase()?.id;
@@ -103,12 +105,27 @@ pub fn phase_state(
             open_decisions.len()
         ));
     }
+    // With no seat running, the line ends by saying so and how to start
+    // them, which says who takes the follow-ups up as well.
+    let idle = items > 0 && !ready_to_close && running.is_empty();
+    let follow_ups = l.state.follow_ups().len();
+    if follow_ups > 0 {
+        let taker = if idle {
+            String::new()
+        } else {
+            format!(": {}", super::follow_up_taker(follower, "them"))
+        };
+        parts.push(format!(
+            "{follow_ups} taken decision(s) wait for a follow-up \
+             (`ris decision follow-ups`){taker}"
+        ));
+    }
     for seat in &faults {
         parts.push(format!(
             "a setup fault on {seat} waits on you: `ris status` says what, then `ris up {seat}`"
         ));
     }
-    if items > 0 && !ready_to_close && running.is_empty() {
+    if idle {
         parts.push("no seat is running: start them with `ris up`".to_owned());
     }
     Some(schema::PhaseState {
@@ -120,6 +137,7 @@ pub fn phase_state(
         set_aside,
         not_started,
         open_decisions,
+        follow_ups,
         faults,
         running: running.to_vec(),
         ready_to_close,
@@ -152,7 +170,7 @@ pub fn summary(
 ) -> Output {
     use crate::graph::Node;
     let scope = Scope::of(l, all);
-    let state = phase_state(l, running, reviewed);
+    let state = phase_state(l, running, super::follower_running(&seats), reviewed);
     let (queue_text, queue) = inbox_in(l, actor, scope, all);
     let (rep_text, rep) = report_in(l, scope);
     let (rdy_text, rdy) = ready_in(l, scope);

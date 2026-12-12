@@ -58,7 +58,7 @@ pub fn progress(
         .collect();
     schema::Progress {
         phase: open.map(|p| phase_head(l, p)),
-        phase_state: phase_state(l, running, reviewed),
+        phase_state: phase_state(l, running, super::follower_running(&seats), reviewed),
         next_phase: next_phase(l).map(|(phase, items)| next_phase_json(l, phase, &items)),
         items: items.iter().map(|i| progress_item(l, i)).collect(),
         graph: crate::graph::Graph::of_scope(l, scope).json(l),

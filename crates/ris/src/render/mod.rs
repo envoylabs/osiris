@@ -474,6 +474,41 @@ pub fn follow_ups(l: &Loaded) -> Output {
     )
 }
 
+/// Whether a seat that follows decisions up is running among `seats`:
+/// any seat but an auditor, whose queue is `ris audit`.
+pub fn follower_running(seats: &[schema::SummarySeat]) -> bool {
+    seats
+        .iter()
+        .any(|s| s.running && s.role != crate::config::Role::Auditor)
+}
+
+/// Who takes up a follow-up waiting in the queue, `what` naming it ("it"
+/// or "them"): a seat already running, at its next item, or, with none
+/// running, the seats `ris up` starts.
+pub fn follow_up_taker(running: bool, what: &str) -> String {
+    if running {
+        format!("a running seat takes {what} up at its next item")
+    } else {
+        format!("no seat is running to take {what} up: `ris up` starts the seats")
+    }
+}
+
+/// What `ris decide` adds after a decision it took: that the item it is
+/// about carries it out, or that it waits in the follow-up queue and
+/// who takes it up there (`running`: whether a seat that follows
+/// decisions up is running). Nothing for a decision with neither.
+pub fn taken_follow_up(l: &Loaded, d: &Decision, running: bool) -> String {
+    let carried = l.state.carried_by(d.id);
+    match &d.follow_up {
+        FollowUp::Queued => format!(
+            "; queued for a follow-up (`ris decision follow-ups`): {}",
+            follow_up_taker(running, "it")
+        ),
+        _ if !carried.is_empty() => format!("; carried out by {}", comma_list(carried)),
+        _ => String::new(),
+    }
+}
+
 /// What `ris decision follow`, `unfollow` and `followed` print: `text`,
 /// and the decision's follow-up as it now stands.
 pub fn follow_up_ref(l: &Loaded, d: &Decision, text: String) -> Output {

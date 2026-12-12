@@ -42,6 +42,7 @@ git commit -m "feat(scope): summary" -m "Item: I-7
 Agent: <your seat>"
 ris merge I-7                   # runs every project check and merges
 ris inbox                       # messages to you, newest first; read between items
+ris decision follow-ups         # taken decisions waiting for their work; read between items
 # A claim refused with "paused by the person" means stop and wait.
 ```
 
@@ -64,7 +65,8 @@ ris inbox                       # messages to you, newest first; read between it
   brings one into the phase with `ris item bring-in I-7`.
 - Run `ris inbox` and `ris ready` each as a command of its own, not
   joined to another with `;`, `&&` or a pipe. Stop for want of work
-  only when `ris ready`, run on its own, says `nothing ready`.
+  only when `ris decision follow-ups` lists nothing for you to take
+  and `ris ready`, run on its own, says `nothing ready`.
 - `ris item add` puts an item in the open phase, or with
   `--phase none` in the backlog, which is also where it goes when no
   phase is open. Tagging an item for a later phase (`--phase P-9`,
@@ -118,6 +120,31 @@ The test is the cost of reversing, not whether reversal is possible.
   Adding a dependency is substantive. Prefer an existing library to
   writing the thing yourself; raise the dependency rather than working
   around it. Never take a substantive decision yourself; `ris` refuses.
+
+### What follows from a decision
+
+A substantive decision the person takes about an item still in the
+work, by one of its offered options, is carried out by that item. Any
+other taken decision waits in the follow-up queue until a seat turns
+it into work. Read the queue when you start and between items, as you
+read your inbox, and look at it before you stop for want of work:
+
+```
+ris decision follow-ups         # the queue, oldest first, and who holds each
+ris decision follow D-4         # take one no seat is following up
+ris eli5 D-4                    # the decision in full
+ris item add --carries D-4 "..."  # each item it needs that ris does not hold yet
+ris decision followed D-4 --item I-9      # record them
+ris decision followed D-4 --none "why"    # or that the answer needs nothing built
+```
+
+Before adding an item, check what is already in `ris` for the decision
+(`ris show D-4`, the open phase's items, the backlog), and add only
+what is missing. The items go where `ris item add` puts them, the open
+phase, unless the answer says the work is for later, when they go to
+the backlog with `--phase none`. If you cannot finish a follow-up,
+`ris decision unfollow D-4` gives it back to the queue. An auditor
+leaves the queue to the others: its queue is `ris audit`.
 
 ## Person actions
 
@@ -216,12 +243,13 @@ later one stands. Only an auditor records one.
 ## An advisor's seat
 
 An advisor works beside the person and never writes to the tree. It
-reads, adds items (`ris item add`), sends messages (`ris send`), and
-puts judgements to the person (`ris decision raise --substantive`, then
-`ris decision explain`). `ris` refuses it everything else: claiming,
-finishing, merging, releasing, deciding, a mechanical decision (which
-is taken as it is raised), recording a review, running checks, and any
-command that changes the harness.
+reads, adds items (`ris item add`), sends messages (`ris send`), puts
+judgements to the person (`ris decision raise --substantive`, then
+`ris decision explain`), and follows taken decisions up as the other
+seats do (What follows from a decision). `ris` refuses it everything
+else: claiming, finishing, merging, releasing, deciding, a mechanical
+decision (which is taken as it is raised), recording a review, running
+checks, and any command that changes the harness.
 
 ## Onboarding a project
 

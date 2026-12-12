@@ -39,7 +39,12 @@ pub fn prompt(seat: &str, role: Role) -> String {
             "Work the loop: read `ris inbox`, take the next item from `ris ready` \
              with `ris claim` (its output is your brief), do it, run `ris done`, \
              commit once with the Item and Agent trailers, then `ris merge`. \
-             Repeat. Raise decisions and items as the rules say, and never \
+             Repeat. When you start and between items, also read `ris decision \
+             follow-ups`, and follow up each taken decision no seat is following \
+             up, as the rules say: `ris decision follow`, add the items it needs \
+             that ris does not hold yet with `ris item add --carries`, and record \
+             them with `ris decision followed`. \
+             Raise decisions and items as the rules say, and never \
              take a substantive decision: adding to a contract or format \
              (a new event, a new JSON key) is mechanical, while removing, \
              renaming or changing the meaning of what is there is \
@@ -52,6 +57,8 @@ pub fn prompt(seat: &str, role: Role) -> String {
              what needs doing with `ris item add`, send what a seat should \
              know with `ris send`, and put judgements to the person with \
              `ris decision raise --substantive` and `ris decision explain`. \
+             Read `ris decision follow-ups` too, and follow up each taken \
+             decision no seat is following up, as the rules say. \
              Never claim, finish, merge or decide, and never write to the tree. "
         }
         Role::Auditor => {
@@ -67,14 +74,18 @@ pub fn prompt(seat: &str, role: Role) -> String {
     // from the command run alone.
     let out_of_work = match role {
         Role::Lead | Role::Builder => {
-            "Stop for want of work only when `ris ready`, run as a command of \
+            "Stop for want of work only when `ris decision follow-ups` lists \
+             nothing for you to take and `ris ready`, run as a command of \
              its own, says `nothing ready`; "
         }
         Role::Auditor => {
             "Stop for want of work only when `ris audit`, run as a command of \
              its own, lists nothing; "
         }
-        Role::Advisor => "Stop when there is nothing left for you; ",
+        Role::Advisor => {
+            "Stop when there is nothing left for you, `ris decision follow-ups` \
+             among it; "
+        }
     };
     // Only a seat that claims items holds one to release.
     let release = match role {

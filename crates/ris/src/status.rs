@@ -436,6 +436,19 @@ pub fn run_alive(p: &Project, seat: &str) -> bool {
     !matches!(file.try_lock(), Ok(()))
 }
 
+/// Whether a seat that follows decisions up is running now: any seat
+/// but an auditor, whose queue is `ris audit`, whose run still has its
+/// process.
+pub fn follower_running(p: &Project, l: &Loaded) -> bool {
+    l.state.running.keys().any(|seat| {
+        p.config
+            .agents
+            .get(&seat.0)
+            .is_some_and(|c| c.role != Role::Auditor)
+            && run_alive(p, &seat.0)
+    })
+}
+
 /// What a picture of the work reads beside the log, as `ris summary`
 /// and the progress page both take it.
 pub struct Reads {
@@ -706,6 +719,11 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
              next: allow it in [runner] in .osiris/config.toml, then `ris up <seat>`\n",
         );
     }
+    let follow_ups = l.state.follow_ups().len();
+    text.push_str(&follow_ups_line(
+        follow_ups,
+        seats.iter().any(|s| s.running && s.role != Role::Auditor),
+    ));
     text.push_str("--\n+n -n: commits ahead of and behind the phase branch");
     let rows = seats
         .iter()
@@ -730,7 +748,26 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             held_by: s.held_by.clone(),
         })
         .collect();
-    Output::of(text, &crate::schema::Status { seats: rows })
+    Output::of(
+        text,
+        &crate::schema::Status {
+            seats: rows,
+            follow_ups,
+        },
+    )
+}
+
+/// The line `ris status` gives the follow-up queue: how many taken
+/// decisions wait in it and who takes them up (`follower`: whether a
+/// seat that follows decisions up is running). Nothing when none wait.
+pub fn follow_ups_line(waiting: usize, follower: bool) -> String {
+    if waiting == 0 {
+        return String::new();
+    }
+    format!(
+        "{waiting} taken decision(s) wait for a follow-up (`ris decision follow-ups`): {}\n",
+        crate::render::follow_up_taker(follower, "them")
+    )
 }
 
 #[cfg(test)]

@@ -72,11 +72,168 @@ fn project(name: &str) -> PathBuf {
         }
         ok(&dir, "heron", &args);
     }
+    // What `ris decide` says follows: the item carries D-1; D-2 waits in
+    // the queue, and with no seat running, `ris up` starts one to take it.
     let taken = ok(&dir, "person", &["decide", "D-1", "--choose", "1"]);
-    assert!(!taken.contains("follow-up"), "{taken}");
+    assert_eq!(
+        taken.trim(),
+        "D-1 taken: option 1; ready again: I-1; carried out by I-1"
+    );
     let taken = ok(&dir, "person", &["decide", "D-2", "--choose", "0"]);
-    assert!(taken.contains("queued for a follow-up"), "{taken}");
+    assert_eq!(
+        taken.trim(),
+        "D-2 taken: option 0; queued for a follow-up (`ris decision follow-ups`): \
+         no seat is running to take it up: `ris up` starts the seats"
+    );
     dir
+}
+
+/// A substantive decision raised by heron, about `about` or no item.
+fn raise(dir: &Path, about: Option<&str>) {
+    let mut args = vec![
+        "decision",
+        "raise",
+        "--substantive",
+        "--question",
+        "and now?",
+        "--option",
+        "yes",
+        "--option",
+        "no",
+    ];
+    if let Some(item) = about {
+        args.extend(["--about", item]);
+    }
+    ok(dir, "heron", &args);
+}
+
+#[test]
+fn ris_decide_says_in_its_json_whether_the_item_carries_it_or_it_waits() {
+    let dir = project("decide-json");
+    // D-1 put I-1 back to ready: heron takes it again to raise about it.
+    ok(&dir, "heron", &["claim", "I-1"]);
+    raise(&dir, Some("I-1"));
+    raise(&dir, None);
+    let carried = json(&dir, "person", &["decide", "D-3", "--choose", "0"]);
+    assert_eq!(carried["data"]["carried_by"], serde_json::json!(["I-1"]));
+    assert_eq!(carried["data"]["queued"], false);
+    let queued = json(&dir, "person", &["decide", "D-4", "--choose", "1"]);
+    assert_eq!(queued["data"]["carried_by"], serde_json::json!([]));
+    assert_eq!(queued["data"]["queued"], true);
+    // Answered outside its options, a decision about the item is queued
+    // too: what follows from an answer of the person's own is not known.
+    ok(&dir, "heron", &["claim", "I-1"]);
+    raise(&dir, Some("I-1"));
+    let other = json(
+        &dir,
+        "person",
+        &["decide", "D-5", "--other", "neither", "--rationale", "r"],
+    );
+    assert_eq!(other["data"]["queued"], true);
+}
+
+/// The count of taken decisions waiting for a follow-up, held or not, in
+/// `ris summary`, `ris status` and the progress document; none once
+/// each has its follow-up recorded.
+#[test]
+fn summary_status_and_the_progress_document_count_the_follow_ups_waiting() {
+    let dir = project("count");
+    let waiting = "1 taken decision(s) wait for a follow-up (`ris decision follow-ups`): \
+                   no seat is running to take them up: `ris up` starts the seats";
+    let count = |dir: &Path| {
+        let summary = json(dir, "person", &["summary"]);
+        let status = json(dir, "person", &["status"]);
+        let l = ris::project::Project::open(dir).unwrap().load().unwrap();
+        let progress = ris::render::progress(&l, &[], Vec::new(), false, 7);
+        (
+            summary["data"]["phase_state"]["follow_ups"].clone(),
+            status["data"]["follow_ups"].clone(),
+            progress.phase_state.unwrap().follow_ups,
+        )
+    };
+    assert_eq!(count(&dir), (1.into(), 1.into(), 1));
+    // The summary's line ends by saying no seat is running and how to
+    // start them, so the count does not say it again.
+    let summary = ok(&dir, "person", &["summary"]);
+    assert!(
+        summary.contains(
+            "1 taken decision(s) wait for a follow-up (`ris decision follow-ups`); \
+             no seat is running: start them with `ris up`"
+        ),
+        "{summary}"
+    );
+    let status = ok(&dir, "person", &["status"]);
+    assert!(status.contains(waiting), "{status}");
+
+    // Held by a seat, it still waits.
+    ok(&dir, "heron", &["decision", "follow", "D-2"]);
+    assert_eq!(count(&dir), (1.into(), 1.into(), 1));
+
+    ok(
+        &dir,
+        "heron",
+        &["decision", "followed", "D-2", "--none", "done"],
+    );
+    assert_eq!(count(&dir), (0.into(), 0.into(), 0));
+    let summary = ok(&dir, "person", &["summary"]);
+    assert!(!summary.contains("wait for a follow-up"), "{summary}");
+    let status = ok(&dir, "person", &["status"]);
+    assert!(!status.contains("wait for a follow-up"), "{status}");
+}
+
+/// `ris report` gives each substantive decision of the phase with what
+/// follows from it: the items that carry it out, that none is needed
+/// and why, or that nothing is recorded yet.
+#[test]
+fn the_report_says_what_follows_from_each_substantive_decision() {
+    let dir = project("report");
+    raise(&dir, None);
+    ok(&dir, "person", &["decide", "D-3", "--choose", "0"]);
+    ok(&dir, "heron", &["decision", "follow", "D-2"]);
+    ok(
+        &dir,
+        "heron",
+        &["item", "add", "go this way", "--carries", "D-2"],
+    );
+    ok(
+        &dir,
+        "heron",
+        &["decision", "followed", "D-2", "--item", "I-2"],
+    );
+    raise(&dir, None);
+    ok(&dir, "person", &["decide", "D-4", "--choose", "1"]);
+    ok(
+        &dir,
+        "wren",
+        &["decision", "followed", "D-4", "--none", "nothing to build"],
+    );
+
+    let report = ok(&dir, "person", &["report"]);
+    let block = |id: &str| -> String {
+        let start = report.find(&format!("  {id} [substantive]")).unwrap();
+        let rest = &report[start + 2..];
+        let end = rest.find("\n  D-").unwrap_or(rest.len());
+        rest[..end].to_owned()
+    };
+    // Carried by the item it is about, as it was taken.
+    assert!(block("D-1").contains("carried out by: I-1"), "{report}");
+    // Followed up by an item added for it.
+    let d2 = block("D-2");
+    assert!(d2.contains("carried out by: I-2"), "{d2}");
+    assert!(
+        d2.contains("follow-up: I-2, recorded by agent heron"),
+        "{d2}"
+    );
+    // Nothing recorded yet.
+    assert!(
+        block("D-3").contains("follow-up: queued, nothing follows from it yet"),
+        "{report}"
+    );
+    // None needed, and why.
+    assert!(
+        block("D-4").contains("follow-up: none needed, recorded by agent wren: nothing to build"),
+        "{report}"
+    );
 }
 
 fn queue(dir: &Path) -> Vec<String> {

@@ -94,7 +94,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   retired ones left out), `merged`, `in_progress` (claimed, or done and not yet
   merged; each an `item` and the `seat` on it), `set_aside` (the
   blocked items' ids), `not_started`, `open_decisions` (the phase's
-  open substantive decisions, which wait on the person), `faults` (the
+  open substantive decisions, which wait on the person), `follow_ups`
+  (how many taken decisions, of any phase, wait for a follow-up, held
+  by a seat or not: what `ris decision follow-ups` lists), `faults` (the
   seats with a setup fault), `running` (the seats whose agent is
   running; a run whose process is gone is not counted) and
   `ready_to_close` (every item merged, and at least one) and
@@ -215,7 +217,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   --risk <low|medium|high> --why "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
-- `ris status`: `seats`, each with its role, place, branch, claim,
+- `ris status`: `follow_ups`, how many taken decisions wait for a
+  follow-up, as the phase state counts them; and `seats`, each with its role, place, branch, claim,
   `paused`, `running` and `activity`: for a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
@@ -290,8 +293,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   `ris decide D-n --choose <k>`, or with
   `ris decide D-n --other "<an answer that is none of the options>"`,
   which it should always offer; `--rationale` is optional. Either
-  gives `decision` and `unblocked`, the items the decision alone had
-  set aside. An answer outside the options is recorded as one more
+  gives `decision`; `unblocked`, the items the decision alone had
+  set aside; `carried_by`, the items recorded as carrying it out as it
+  was taken (the item it is about, when that is still in the work and
+  an offered option was chosen; empty otherwise); and `queued`, whether
+  it waits in the follow-up queue for a seat to add what follows from
+  it. An answer outside the options is recorded as one more
   option: `chosen` is its number, one past those offered, and `other`
   its text.
 - What follows from a taken substantive decision. A decision record

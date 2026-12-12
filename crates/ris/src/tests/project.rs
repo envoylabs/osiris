@@ -128,3 +128,25 @@ fn a_mark_counts_only_in_the_project_its_run_was_started_in() {
         );
     }
 }
+
+/// The rules put the follow-up queue in the loop: read when a seat
+/// starts and between items, looked at before it stops for want of
+/// work, and worked by taking, adding and recording a follow-up.
+#[test]
+fn the_rules_put_the_follow_up_queue_in_the_loop() {
+    let said = RULES.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "ris decision follow-ups # taken decisions waiting for their work; read between items",
+        "Stop for want of work only when `ris decision follow-ups` lists nothing for you to take",
+        "Read the queue when you start and between items",
+        "ris decision follow D-4",
+        "ris item add --carries D-4",
+        "ris decision followed D-4 --item I-9",
+        "ris decision followed D-4 --none",
+        "add only what is missing",
+        "unless the answer says the work is for later",
+        "An auditor leaves the queue to the others",
+    ] {
+        assert!(said.contains(part), "the rules do not say: {part}");
+    }
+}

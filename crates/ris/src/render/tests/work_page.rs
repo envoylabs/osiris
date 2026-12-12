@@ -47,7 +47,7 @@ fn progress(goal: &str) -> Value {
         "phase_state": {
             "phase": "P-2", "line": "0 of 1 items merged; 1 not started",
             "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
-            "open_decisions": [], "faults": [], "running": [],
+            "open_decisions": [], "follow_ups": 0, "faults": [], "running": [],
             "ready_to_close": false, "reviewed": false
         },
         "next_phase": null,
