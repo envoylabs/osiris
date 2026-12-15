@@ -13,6 +13,28 @@ fn seat(runner: Option<&str>) -> AgentConfig {
     }
 }
 
+/// Every adapter names the folder its tool reads a user's skills from,
+/// under the home directory, so `ris skill --install` has somewhere to
+/// write for each tool it finds.
+#[test]
+fn every_adapter_names_its_user_skills_folder() {
+    for a in all() {
+        let dir = std::path::Path::new(a.skills_dir());
+        assert!(
+            !a.skills_dir().is_empty(),
+            "{} names no skills folder",
+            a.name()
+        );
+        assert!(
+            dir.components()
+                .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "{}: {} is not a folder under the home directory",
+            a.name(),
+            a.skills_dir()
+        );
+    }
+}
+
 /// A seat that names no runner gets Claude Code's adapter, as does one
 /// that names it; a name no adapter has gets none.
 #[test]

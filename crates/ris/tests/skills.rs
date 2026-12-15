@@ -5,7 +5,10 @@
 //! them. A skill folder that is not compiled in fails the unit test
 //! beside `crates/ris/src/skills.rs`, so every skill is read here.
 
+mod common;
+
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -113,6 +116,147 @@ fn an_unknown_name_is_refused_with_the_names_there_are() {
     for skill in SHIPPED {
         assert!(err.contains(skill.name), "{err}");
     }
+}
+
+/// A project whose runner is `fake-agent`, a home directory and a PATH
+/// holding only that program, all made by the test, so that exactly
+/// one agent tool (Claude Code's adapter, which runs the configured
+/// program) is found and the machine's own home is never touched.
+struct Home {
+    repo: PathBuf,
+    home: PathBuf,
+    bin: PathBuf,
+}
+
+impl Home {
+    fn new(name: &str) -> Self {
+        let base = scratch(name);
+        let (repo, home, bin) = (base.join("repo"), base.join("home"), base.join("bin"));
+        for d in [&repo, &home, &bin] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let fake = bin.join("fake-agent");
+        fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        ok(&repo, Some("person"), &["init", "--local"]);
+        fs::write(
+            repo.join(".osiris/config.toml"),
+            "denylist = [\"example client\"]\n[runner]\nprogram = \"fake-agent\"\n\
+             [agents.rook]\nrole = \"builder\"\n",
+        )
+        .unwrap();
+        Self { repo, home, bin }
+    }
+
+    fn ris(&self, agent: &str, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ris"))
+            .args(args)
+            .current_dir(&self.repo)
+            .env("RIS_AGENT", agent)
+            .env_remove("RIS_ROOT")
+            .env_remove("RIS_SEAT")
+            .env("NO_COLOR", "1")
+            .env("HOME", &self.home)
+            .env("PATH", &self.bin)
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, agent: &str, args: &[&str]) -> String {
+        let out = self.ris(agent, args);
+        assert!(
+            out.status.success(),
+            "{agent}: ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// `ris --json <args>`, checked against the committed schema.
+    fn json(&self, agent: &str, args: &[&str]) -> Value {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let v: Value = serde_json::from_str(&self.ok(agent, &all)).unwrap();
+        common::validate(&all, &v);
+        v["data"].clone()
+    }
+
+    fn skill_md(&self, folder: &str, name: &str) -> PathBuf {
+        self.home.join(folder).join(name).join("SKILL.md")
+    }
+}
+
+#[test]
+fn install_writes_each_skill_for_the_tools_found_and_only_those() {
+    let h = Home::new("install");
+    // A skill of the person's own, which the install leaves alone.
+    let theirs = h.skill_md(".claude/skills", "their-own");
+    fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    fs::write(&theirs, "theirs\n").unwrap();
+
+    let out = h.ok("person", &["skill", "--install"]);
+    assert!(out.contains("claude: wrote"), "{out}");
+    assert!(out.contains("codex: codex not found on PATH"), "{out}");
+    for skill in SHIPPED {
+        let written = fs::read_to_string(h.skill_md(".claude/skills", skill.name)).unwrap();
+        assert_eq!(written, skill.text, "{}", skill.name);
+    }
+    assert!(
+        !h.home.join(".agents").exists(),
+        "nothing for a tool not found"
+    );
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs\n");
+
+    // Again: nothing to write, and it says so.
+    let out = h.ok("person", &["skill", "--install"]);
+    assert!(
+        out.contains("claude: every skill in ~/.claude/skills is as shipped, nothing written"),
+        "{out}"
+    );
+    let data = h.json("person", &["skill", "--install"]);
+    assert_eq!(data["tools"][0]["wrote"], serde_json::json!([]), "{data}");
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "theirs\n");
+}
+
+#[test]
+fn check_finds_a_changed_skill_and_install_replaces_it() {
+    let h = Home::new("check");
+    h.ok("person", &["skill", "--install"]);
+    let name = SHIPPED[0].name;
+    let path = h.skill_md(".claude/skills", name);
+    fs::write(&path, "changed by hand\n").unwrap();
+    fs::write(path.with_file_name("extra.md"), "beside it\n").unwrap();
+
+    // A seat may check; it writes nothing.
+    let out = h.ok("rook", &["skill", "--install", "--check"]);
+    assert!(out.contains(&format!("{name} not as shipped")), "{out}");
+    assert!(out.contains("next: `ris skill --install`"), "{out}");
+    let data = h.json("rook", &["skill", "--install", "--check"]);
+    assert_eq!(data["check"], true, "{data}");
+    assert_eq!(
+        data["tools"][0]["differs"],
+        serde_json::json!([name]),
+        "{data}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "changed by hand\n");
+
+    // A seat may not install.
+    let out = h.ris("rook", &["skill", "--install"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("only the person"));
+
+    // The person's install replaces the folder, what was beside it too.
+    let data = h.json("person", &["skill", "--install"]);
+    assert_eq!(
+        data["tools"][0]["wrote"],
+        serde_json::json!([name]),
+        "{data}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), SHIPPED[0].text);
+    assert!(!path.with_file_name("extra.md").exists());
+    let out = h.ok("person", &["skill", "--install", "--check"]);
+    assert!(!out.contains("next:"), "{out}");
 }
 
 #[test]

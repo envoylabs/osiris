@@ -5357,6 +5357,57 @@
       ],
       "type": "object"
     },
+    "SkillTool": {
+      "description": "One agent tool's user skills folder, as `ris skill --install` and\n`ris up` find it.",
+      "properties": {
+        "differs": {
+          "description": "The shipped skills whose folder there was not as shipped.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "description": "The tool's user skills folder, relative to the home directory.",
+          "type": "string"
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "missing": {
+          "description": "The shipped skills with no folder there, before anything was\nwritten; empty for a tool not found.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "program": {
+          "description": "The program looked for on PATH.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "The adapter's name, as a seat's `runner` names it.",
+          "type": "string"
+        },
+        "wrote": {
+          "description": "The skills written: with `--install`, those missing and those\nthat differed; always empty with `--check` and from `ris up`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tool",
+        "program",
+        "found",
+        "folder",
+        "missing",
+        "differs",
+        "wrote"
+      ],
+      "type": "object"
+    },
     "Skills": {
       "anyOf": [
         {
@@ -5390,6 +5441,26 @@
             "name",
             "description",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`--install`, or with `--check` what it would write.",
+          "properties": {
+            "check": {
+              "description": "Whether this was `--check`, which writes nothing.",
+              "type": "boolean"
+            },
+            "tools": {
+              "items": {
+                "$ref": "#/$defs/SkillTool"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "check",
+            "tools"
           ],
           "type": "object"
         }
@@ -6649,12 +6720,20 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "skills_behind": {
+          "description": "The agent tools found on PATH whose user skills folder lacks a\nskill osiris ships or holds one not as shipped; nothing is\nwritten, and `ris skill --install` puts them right.",
+          "items": {
+            "$ref": "#/$defs/SkillTool"
+          },
+          "type": "array"
         }
       },
       "required": [
         "changed",
         "not_in_file",
-        "attended"
+        "attended",
+        "skills_behind"
       ],
       "type": "object"
     },

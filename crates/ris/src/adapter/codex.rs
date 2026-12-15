@@ -189,6 +189,10 @@ impl Adapter for Codex {
         RULES_FILES
     }
 
+    fn skills_dir(&self) -> &'static str {
+        SKILLS_DIR
+    }
+
     fn render_line(&self, line: &str) -> Option<String> {
         events::render_line(line)
     }
@@ -281,6 +285,14 @@ const HELD_BY: &[&str] = &[
     "[runner] network limits the commands it runs through the tool's network proxy, \
      which the tool marks experimental, and not the tool's own web search",
 ];
+
+/// Where the tool reads a user's own skills, under the home directory:
+/// `.agents/skills`, given for the user scope under "Where Codex loads
+/// local skills" in its skills documentation
+/// (developers.openai.com/codex/skills) as read 2026-12-15 when this
+/// was planned. Not checked against the page when it was written here,
+/// which could not be fetched; reading that section checks it.
+const SKILLS_DIR: &str = ".agents/skills";
 
 /// The instruction files the tool loads from a directory, by name: its
 /// override file, which takes precedence over `AGENTS.md` where both

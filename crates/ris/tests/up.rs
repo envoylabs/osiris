@@ -70,6 +70,9 @@ impl Rig {
             self.bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
+        // A home of the test's own, so the skills `ris up` checks for are
+        // in a folder the test controls and never the machine's.
+        let home = self.bin.with_file_name("home");
         Command::new(env!("CARGO_BIN_EXE_ris"))
             .args(args)
             .current_dir(&self.repo)
@@ -77,6 +80,7 @@ impl Rig {
             .env_remove("RIS_ROOT")
             .env("NO_COLOR", "1")
             .env("PATH", path)
+            .env("HOME", home)
             .output()
             .unwrap()
     }
@@ -278,8 +282,20 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
         assert!(out.contains(&format!("{seat}: started")), "{out}");
     }
     rig.until("all three running", |r| running(r).len() == 3);
+    // The runner's program is on PATH and the test's home holds no
+    // skills: up says so, writes nothing, and names the command.
+    assert!(
+        out.contains("skills osiris ships are missing or differ for claude (.claude/skills:"),
+        "{out}"
+    );
+    assert!(
+        out.contains("next: `ris skill --install` writes them"),
+        "{out}"
+    );
+    assert!(!rig.bin.with_file_name("home").join(".claude").exists());
+    rig.ok(None, &["skill", "--install"]);
 
-    // Again: nothing to do.
+    // Again, with the skills in place: nothing to do.
     let out = rig.ok(None, &["up"]);
     assert_eq!(
         out.trim(),

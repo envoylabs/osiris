@@ -89,20 +89,50 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .into_iter()
         .filter(|n| !p.config.agents.contains_key(n))
         .collect();
+    let behind = skills_behind(p);
+    let mut text = said(
+        &changed,
+        &retired,
+        &attended,
+        running,
+        cfg!(feature = "window"),
+    );
+    if let Some(line) = ris::skills::behind_line(&behind) {
+        text.push('\n');
+        text.push_str(&line);
+    }
     Ok(Output::of(
-        said(
-            &changed,
-            &retired,
-            &attended,
-            running,
-            cfg!(feature = "window"),
-        ),
+        text,
         &schema::Up {
             changed,
             not_in_file: retired,
             attended,
+            skills_behind: behind
+                .iter()
+                .map(|t| schema::SkillTool::of(t, &[]))
+                .collect(),
         },
     ))
+}
+
+/// The agent tools found on PATH whose user skills folder lacks a skill
+/// osiris ships or holds one not as shipped, the same check as `ris
+/// skill --install --check`. It writes nothing, and says nothing where
+/// the home directory is unknown or a folder cannot be read: `ris skill
+/// --install --check` says why.
+fn skills_behind(p: &Project) -> Vec<ris::skills::ToolSkills> {
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+        return Vec::new();
+    };
+    let path = std::env::var("PATH").ok();
+    ris::skills::check(Path::new(&home), &p.config.runner, path.as_deref())
+        .map(|tools| {
+            tools
+                .into_iter()
+                .filter(|t| t.found && !t.current())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The seats a command is for: those `named`, each of which must be a

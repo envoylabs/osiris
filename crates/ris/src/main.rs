@@ -108,7 +108,17 @@ enum Cmd {
     #[command(hide = true)]
     Skill {
         /// The skill to print; every skill is listed when none is named.
+        #[arg(conflicts_with = "install")]
         name: Option<String>,
+        /// Write the skills into the user skills folder of each agent
+        /// tool found on PATH, replacing the folders of their names and
+        /// leaving every other alone. The person's.
+        #[arg(long)]
+        install: bool,
+        /// With `--install`: write nothing, and say for each tool found
+        /// which skills are missing or differ. Anyone may run it.
+        #[arg(long, requires = "install")]
+        check: bool,
     },
     /// Add an agent seat to .osiris/config.toml (the person's), or
     /// report a fault in your own seat's setup (`ris seat fault`).
@@ -960,7 +970,8 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
     let (p, actor, json) = (&mut p, &actor, cli.json);
 
     match &cli.command {
-        Cmd::Init { .. } | Cmd::Schema | Cmd::Skill { .. } | Cmd::Window { .. } => unreachable!(),
+        Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),
+        Cmd::Skill { check, .. } => cmd::skill::install(p, actor, *check),
 
         Cmd::Rules { render, to, check } => {
             let (Some(source), Some(to)) = (render, to) else {
@@ -1086,8 +1097,14 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
             cmd::map::range_anywhere(cwd, spec, html.as_deref(), *list, *steps),
         ),
         Cmd::Schema => Some(Ok(cmd::setup::schema())),
-        Cmd::Skill { name: None } => Some(Ok(cmd::skill::list())),
-        Cmd::Skill { name: Some(name) } => Some(cmd::skill::show(name)),
+        Cmd::Skill {
+            name: None,
+            install: false,
+            ..
+        } => Some(Ok(cmd::skill::list())),
+        Cmd::Skill {
+            name: Some(name), ..
+        } => Some(cmd::skill::show(name)),
         Cmd::Seat {
             action: SeatCmd::Hook { limits },
         } => Some(Ok(cmd::hook::hook(limits))),

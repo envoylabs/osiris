@@ -98,6 +98,11 @@ pub trait Adapter: Sync {
     /// The rules files the tool loads from a directory, by name.
     fn rules_files(&self) -> &'static [&'static str];
 
+    /// The folder the tool reads a user's skills from, relative to the
+    /// home directory, from the tool's own documentation. `ris skill
+    /// --install` writes the skills osiris ships there.
+    fn skills_dir(&self) -> &'static str;
+
     /// One line of a run's output as text: what was said and which tool
     /// was used, anything not understood shown as it is; `None` for a
     /// bookkeeping line with nothing to read.
@@ -225,6 +230,11 @@ pub fn reads_nothing_said(seat: &str, runner: &str) -> String {
 
 /// Every adapter. The first is the one a seat gets when it names none.
 static ALL: &[&dyn Adapter] = &[&claude::Claude, &codex::Codex];
+
+/// Every adapter, the one a seat naming none gets first.
+pub fn all() -> &'static [&'static dyn Adapter] {
+    ALL
+}
 
 /// Every adapter's name, in the order of `ALL`.
 pub fn names() -> Vec<&'static str> {

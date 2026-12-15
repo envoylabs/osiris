@@ -56,6 +56,52 @@ fn front_matter_is_read_only_between_its_markers() {
 }
 
 #[test]
+fn a_skill_stands_missing_differing_or_current() {
+    let skill = &SHIPPED[0];
+    let as_shipped = OnDisk {
+        skill_md: Some(skill.text.to_owned()),
+        others: false,
+    };
+    assert_eq!(standing(skill, None), Standing::Missing);
+    assert_eq!(standing(skill, Some(&as_shipped)), Standing::Current);
+    let edited = OnDisk {
+        skill_md: Some("edited".into()),
+        ..as_shipped.clone()
+    };
+    assert_eq!(standing(skill, Some(&edited)), Standing::Differs);
+    let beside = OnDisk {
+        others: true,
+        ..as_shipped.clone()
+    };
+    assert_eq!(standing(skill, Some(&beside)), Standing::Differs);
+    assert_eq!(standing(skill, Some(&OnDisk::default())), Standing::Differs);
+}
+
+fn tool(found: bool, missing: &[&'static str], differs: &[&'static str]) -> ToolSkills {
+    ToolSkills {
+        tool: "claude",
+        program: "claude".into(),
+        found,
+        folder: ".claude/skills",
+        missing: missing.to_vec(),
+        differs: differs.to_vec(),
+    }
+}
+
+#[test]
+fn up_names_only_tools_found_that_are_behind() {
+    assert_eq!(behind_line(&[tool(true, &[], &[])]), None);
+    assert_eq!(behind_line(&[tool(false, &["a"], &[])]), None);
+    let line = behind_line(&[tool(true, &["a"], &["b"])]).expect("a line");
+    assert_eq!(
+        line,
+        "skills osiris ships are missing or differ for claude (.claude/skills: a missing; b not as shipped)\n  \
+         next: `ris skill --install` writes them"
+    );
+    assert_eq!(tool(true, &["a"], &["b"]).behind(), vec!["a", "b"]);
+}
+
+#[test]
 fn a_name_is_found_and_an_unknown_one_is_not() {
     assert_eq!(
         named("osiris-onboard").map(|s| s.name),

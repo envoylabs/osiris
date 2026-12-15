@@ -300,7 +300,17 @@ is `plugins and MCP servers: not named in this tool's output`.
   a name, `name`, `description` and `text`, the skill's `SKILL.md` as
   shipped, front matter and all. A name that is no skill is the error
   `other`, whose message lists the names. Runs in a project or not, and
-  for every role.
+  for every role. With `--install`, the person's, in a project: `check`
+  (false) and `tools`, one entry for each agent tool's adapter, `{"tool",
+  "program", "found", "folder", "missing", "differs", "wrote"}`: the
+  program looked for on PATH and whether it was found, the tool's user
+  skills folder relative to the home directory, the shipped skills
+  missing there and those there but not as shipped (both empty for a
+  tool not found), and the skills written. With `--check` added,
+  anyone's, `check` is true and `wrote` is empty: nothing is written.
+  `ris up` gives the same entries as `skills_behind`, for each tool
+  found whose folder is missing a skill or holds one not as shipped,
+  with `wrote` empty; it writes none.
 - `ris decide` with no decision: `queue`, the open substantive
   decisions oldest first, whatever phase raised them, each entry the
   `data` that `ris eli5 D-n` gives (`decision`, and `explanation` or

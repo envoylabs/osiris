@@ -149,6 +149,12 @@ phase branch is checked out nowhere and moves only by merges. The
 auditor reads merged work from the phase branch and never writes. Tell the person that `ris summary` is where they check in
 and `ris down` stops the seats.
 
+The skills osiris ships, this one among them, are compiled into `ris`:
+a seat reads one with `ris skill <name>`, whatever its agent tool has
+loaded. For the person's own sessions, and a seat that loads their
+setup, `ris skill --install` writes them into the user skills folder of
+each agent tool on PATH; `ris up` says when that folder is behind.
+
 Each standing decision imported with an answer is a taken decision
 about no item, so it waits in the follow-up queue (`ris decision
 follow-ups`), and `ris summary` counts it there. The seats work that

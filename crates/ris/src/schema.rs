@@ -727,6 +727,49 @@ pub enum Skills {
         /// The skill's `SKILL.md` as shipped, front matter and all.
         text: String,
     },
+    /// `--install`, or with `--check` what it would write.
+    Tools {
+        /// Whether this was `--check`, which writes nothing.
+        check: bool,
+        tools: Vec<SkillTool>,
+    },
+}
+
+/// One agent tool's user skills folder, as `ris skill --install` and
+/// `ris up` find it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SkillTool {
+    /// The adapter's name, as a seat's `runner` names it.
+    pub tool: String,
+    /// The program looked for on PATH.
+    pub program: String,
+    pub found: bool,
+    /// The tool's user skills folder, relative to the home directory.
+    pub folder: String,
+    /// The shipped skills with no folder there, before anything was
+    /// written; empty for a tool not found.
+    pub missing: Vec<String>,
+    /// The shipped skills whose folder there was not as shipped.
+    pub differs: Vec<String>,
+    /// The skills written: with `--install`, those missing and those
+    /// that differed; always empty with `--check` and from `ris up`.
+    pub wrote: Vec<String>,
+}
+
+impl SkillTool {
+    /// A tool as the check found it, with the skills written.
+    pub fn of(t: &crate::skills::ToolSkills, wrote: &[&str]) -> Self {
+        let owned = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect();
+        SkillTool {
+            tool: t.tool.to_owned(),
+            program: t.program.clone(),
+            found: t.found,
+            folder: t.folder.to_owned(),
+            missing: owned(&t.missing),
+            differs: owned(&t.differs),
+            wrote: owned(wrote),
+        }
+    }
 }
 
 /// A skill osiris ships, as `ris skill` lists it.
@@ -846,6 +889,10 @@ pub struct Up {
     pub changed: Vec<String>,
     pub not_in_file: Vec<String>,
     pub attended: Vec<String>,
+    /// The agent tools found on PATH whose user skills folder lacks a
+    /// skill osiris ships or holds one not as shipped; nothing is
+    /// written, and `ris skill --install` puts them right.
+    pub skills_behind: Vec<SkillTool>,
 }
 
 /// `ris down`.

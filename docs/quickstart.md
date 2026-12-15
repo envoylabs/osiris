@@ -330,6 +330,14 @@ lists them with what each is for, and `ris skill <name>` prints one.
 The command reads no state, works outside a project, and every role
 may run it.
 
+For your own sessions, and a seat whose binding loads your setup, `ris
+skill --install` writes the skills into the user skills folder of each
+agent tool it finds on PATH (`~/.claude/skills` for Claude Code,
+`~/.agents/skills` for the OpenAI agent CLI), replacing the folders of
+their names and leaving every other alone; `--check` added says what
+it would write and writes nothing. Run it again when the skills change:
+`ris up` says, in a line, when a tool's folder is behind.
+
 Seats work only the open phase's items. An item's phase is a tag: the
 open phase, a later one by its number, or none, which is the backlog.
 An item added while a phase is open is that phase's unless `--phase`

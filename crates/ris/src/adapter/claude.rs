@@ -50,6 +50,10 @@ impl Adapter for Claude {
         RULES_FILES
     }
 
+    fn skills_dir(&self) -> &'static str {
+        SKILLS_DIR
+    }
+
     fn render_line(&self, line: &str) -> Option<String> {
         render_line(line)
     }
@@ -166,6 +170,13 @@ pub fn sandbox_settings(write: &[String], protected: &[String], network: &[Strin
     })
     .to_string()
 }
+
+/// Where Claude Code reads a user's own skills, under the home
+/// directory. Its skills documentation (code.claude.com/docs/en/skills,
+/// read 2026-12-15), under "Choose where skills load": "Personal |
+/// `~/.claude/skills/<skill-name>/SKILL.md` | All your projects on this
+/// machine".
+const SKILLS_DIR: &str = ".claude/skills";
 
 /// The rules files Claude Code loads from a directory, by name: what
 /// osiris writes (`OSIRIS.md`, and `CLAUDE.local.md` importing it) and
