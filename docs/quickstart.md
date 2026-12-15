@@ -321,8 +321,14 @@ ris item retire I-7 I-8 --reason "..." # out of the work for good, with nothing 
 
 Every phase gets an item to bring the docs up to date, and `ris phase
 close` waits for it (turn it off with `docs_item = false`). The
-osiris-onboard skill (`skills/osiris-onboard`) drafts the import file
-from an existing project's backlog.
+osiris-onboard skill (`ris skill osiris-onboard` prints it) drafts the
+import file from an existing project's backlog.
+
+The skills osiris ships are compiled into `ris`, so a seat on any agent
+tool reads one the same way, whatever its tool has loaded: `ris skill`
+lists them with what each is for, and `ris skill <name>` prints one.
+The command reads no state, works outside a project, and every role
+may run it.
 
 Seats work only the open phase's items. An item's phase is a tag: the
 open phase, a later one by its number, or none, which is the backlog.

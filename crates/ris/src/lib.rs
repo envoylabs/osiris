@@ -31,6 +31,7 @@ pub mod rules_file;
 pub mod runner;
 pub mod schema;
 pub mod shell;
+pub mod skills;
 pub mod status;
 pub mod style;
 pub mod syntax;

@@ -5124,6 +5124,62 @@
       ],
       "type": "object"
     },
+    "SkillEntry": {
+      "description": "A skill osiris ships, as `ris skill` lists it.",
+      "properties": {
+        "description": {
+          "description": "What it is for, from its front matter.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "type": "object"
+    },
+    "Skills": {
+      "anyOf": [
+        {
+          "properties": {
+            "skills": {
+              "items": {
+                "$ref": "#/$defs/SkillEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "skills"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "text": {
+              "description": "The skill's `SKILL.md` as shipped, front matter and all.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "text"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "`ris skill`: the skills osiris ships, or with a name that skill's\ntext."
+    },
     "Status": {
       "description": "`ris status`.",
       "properties": {
@@ -6556,6 +6612,9 @@
     "data.show": {
       "$ref": "#/$defs/Show"
     },
+    "data.skill": {
+      "$ref": "#/$defs/Skills"
+    },
     "data.status": {
       "$ref": "#/$defs/Status"
     },
@@ -6616,6 +6675,9 @@
             },
             {
               "$ref": "#/$defs/data.rules"
+            },
+            {
+              "$ref": "#/$defs/data.skill"
             },
             {
               "$ref": "#/$defs/data.seat_add"

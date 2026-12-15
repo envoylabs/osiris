@@ -286,6 +286,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   writes nothing and gives `source`, `checked` (the rules file) and
   `current`, which is true: a file that is not what the two render is
   the error `check_failed`, exit status 3.
+- `ris skill`: `skills`, the skills osiris ships, each `{"name",
+  "description"}`, the description from the skill's front matter. With
+  a name, `name`, `description` and `text`, the skill's `SKILL.md` as
+  shipped, front matter and all. A name that is no skill is the error
+  `other`, whose message lists the names. Runs in a project or not, and
+  for every role.
 - `ris decide` with no decision: `queue`, the open substantive
   decisions oldest first, whatever phase raised them, each entry the
   `data` that `ris eli5 D-n` gives (`decision`, and `explanation` or

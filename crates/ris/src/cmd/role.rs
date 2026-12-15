@@ -94,6 +94,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Eli5 { .. }
         | Cmd::Rules { render: None, .. }
         | Cmd::Rules { check: true, .. }
+        | Cmd::Skill { .. }
         | Cmd::Logs { .. }
         | Cmd::Log { .. }
         | Cmd::Watch { .. }

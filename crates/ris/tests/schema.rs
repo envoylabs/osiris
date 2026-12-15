@@ -144,6 +144,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.fails(&r.repo, person, &["ready"], "not_a_project");
     r.ok(None, &["schema"]);
     r.ok(None, &["rules"]);
+    r.ok(None, &["skill"]);
+    r.ok(None, &["skill", "osiris-onboard"]);
     r.ok(None, &["init", "--local"]);
     r.fails(&r.repo, person, &["init", "--local"], "already_a_project");
     r.fails(&r.repo, None, &["ready"], "no_actor");

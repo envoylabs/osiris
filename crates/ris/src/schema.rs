@@ -713,6 +713,30 @@ pub enum Rules {
     },
 }
 
+/// `ris skill`: the skills osiris ships, or with a name that skill's
+/// text.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Skills {
+    List {
+        skills: Vec<SkillEntry>,
+    },
+    Text {
+        name: String,
+        description: String,
+        /// The skill's `SKILL.md` as shipped, front matter and all.
+        text: String,
+    },
+}
+
+/// A skill osiris ships, as `ris skill` lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SkillEntry {
+    pub name: String,
+    /// What it is for, from its front matter.
+    pub description: String,
+}
+
 /// `ris worktree`.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Worktree {
@@ -1381,6 +1405,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("down", g.subschema_for::<Down>()),
         ("logs", g.subschema_for::<Logs>()),
         ("rules", g.subschema_for::<Rules>()),
+        ("skill", g.subschema_for::<Skills>()),
         ("seat add", g.subschema_for::<SeatAdded>()),
         ("seat set", g.subschema_for::<SeatBound>()),
         ("seat name-runners", g.subschema_for::<RunnersNamed>()),

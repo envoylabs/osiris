@@ -102,6 +102,14 @@ enum Cmd {
         #[arg(long, requires = "render")]
         check: bool,
     },
+    /// List the skills osiris ships, or with a name print that skill.
+    /// Reads no state, so it runs anywhere and for every role. Not
+    /// listed in help: the rules name it.
+    #[command(hide = true)]
+    Skill {
+        /// The skill to print; every skill is listed when none is named.
+        name: Option<String>,
+    },
     /// Add an agent seat to .osiris/config.toml (the person's), or
     /// report a fault in your own seat's setup (`ris seat fault`).
     Seat {
@@ -952,7 +960,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
     let (p, actor, json) = (&mut p, &actor, cli.json);
 
     match &cli.command {
-        Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),
+        Cmd::Init { .. } | Cmd::Schema | Cmd::Skill { .. } | Cmd::Window { .. } => unreachable!(),
 
         Cmd::Rules { render, to, check } => {
             let (Some(source), Some(to)) = (render, to) else {
@@ -1062,7 +1070,7 @@ fn window_view(name: &str) -> ris::ui::View {
 }
 
 /// The commands that need no project, each run where it is asked for:
-/// `ris init`, the rules printed, the schema, an agent tool's hook
+/// `ris init`, the rules printed, the schema, the skills, an agent tool's hook
 /// answered, and the map of a git range in a directory that is not a
 /// project. `None` for every other.
 fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
@@ -1078,6 +1086,8 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
             cmd::map::range_anywhere(cwd, spec, html.as_deref(), *list, *steps),
         ),
         Cmd::Schema => Some(Ok(cmd::setup::schema())),
+        Cmd::Skill { name: None } => Some(Ok(cmd::skill::list())),
+        Cmd::Skill { name: Some(name) } => Some(cmd::skill::show(name)),
         Cmd::Seat {
             action: SeatCmd::Hook { limits },
         } => Some(Ok(cmd::hook::hook(limits))),

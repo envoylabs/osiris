@@ -264,12 +264,19 @@ else: claiming, finishing, merging, releasing, deciding, a mechanical
 decision (which is taken as it is raised), recording a review, running
 checks, and any command that changes the harness.
 
+## Skills
+
+Osiris ships skills, procedures for a kind of work, and every seat
+reads them the same way, whatever its agent tool has loaded: `ris
+skill` lists them with what each is for, and `ris skill <name>` prints
+one. Follow a skill as its text says.
+
 ## Onboarding a project
 
 To load an existing project's backlog and standing decisions, follow
-the osiris-onboard skill (in the osiris repository under
-`skills/osiris-onboard`): checks first, then what the log already
-holds, then an import file kept in `.osiris/`, checked with `ris import
+the osiris-onboard skill (`ris skill osiris-onboard`): checks first,
+then what the log already holds, then an import file kept in
+`.osiris/`, checked with `ris import
 --dry-run`, approved by the person, then imported. Never record a
 decision the project has not made; import an undecided question open,
 for the person to answer.
