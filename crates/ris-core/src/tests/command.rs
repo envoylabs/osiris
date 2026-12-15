@@ -1096,6 +1096,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         seat: agent("rook"),
         actor: Actor::Person,
         status: Some(0),
+        usage: None,
     };
     h.must(stop.clone());
     assert_eq!(h.run(stop), Err(Refusal::NotRunning(agent("rook"))));
@@ -1107,6 +1108,59 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         h.run(start(Actor::Person)),
         Err(Refusal::SeatPaused(agent("rook")))
     );
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
+    let mut h = with_phase_and_item();
+    h.must(Command::RunStart {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+    });
+    let run = h.log.last().unwrap().seq;
+    let usage = crate::primitives::RunUsage {
+        partial: false,
+        models: vec![
+            crate::primitives::ModelTokens {
+                input: 8,
+                output: Some(744),
+                ..Default::default()
+            },
+            crate::primitives::ModelTokens::default(),
+        ],
+        turns: Some(6),
+        messages: 3,
+        tool_calls: 2,
+        largest_prompt: Some(159_085),
+    };
+    let before = h.log.len();
+    h.must(Command::RunStop {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: Some(crate::command::RunUsed {
+            usage: usage.clone(),
+            models: vec![Some(t("a-model")), None],
+        }),
+    });
+    let written = &h.log[before..];
+    assert_eq!(written.len(), 2, "the stop and one record of its use");
+    assert!(matches!(written[0].structure, Structure::RunStopped { .. }));
+    assert_eq!(
+        written[1].structure,
+        Structure::RunUsed {
+            seat: agent("rook"),
+            run,
+            usage,
+        }
+    );
+    let said = |field| written[1].text_field(field).map(|t| t.as_str().to_owned());
+    assert_eq!(said("model.0").as_deref(), Some("a-model"));
+    assert_eq!(said("model.1"), None);
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 

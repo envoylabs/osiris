@@ -36,7 +36,7 @@ use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId,
 };
-use crate::primitives::{Blocker, DecisionClass, MessageKind, RiskLevel};
+use crate::primitives::{Blocker, DecisionClass, MessageKind, RiskLevel, RunUsage};
 use crate::text::Text;
 
 /// The event format version. Events are versioned from the first
@@ -188,6 +188,16 @@ pub enum Structure {
     RunStopped {
         seat: AgentName,
         status: Option<i32>,
+    },
+    /// What a seat's run used, as its agent tool reported it, written
+    /// with the `RunStopped` of a run whose output reports any use.
+    /// `run` is the `RunStarted` event of the run, whose sequence number
+    /// its run file carries. The text part carries `model.{n}` for each
+    /// of `usage.models` whose model the output names.
+    RunUsed {
+        seat: AgentName,
+        run: u64,
+        usage: RunUsage,
     },
     /// A seat reported a fault in its setup: something its sandbox or
     /// permissions do not let it do, for the person to fix in the

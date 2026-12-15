@@ -15,6 +15,8 @@
 
 use std::path::PathBuf;
 
+use ris_core::primitives::RunUsage;
+
 use crate::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
@@ -62,6 +64,15 @@ pub struct Inputs<'a> {
 pub struct Setup {
     pub plugins: Vec<String>,
     pub mcp_servers: Vec<String>,
+}
+
+/// What a run used, as its output reports it (`Adapter::run_usage`):
+/// the numbers, and the name of each model in `usage.models`, in its
+/// order, where the output names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Used {
+    pub usage: RunUsage,
+    pub models: Vec<Option<String>>,
 }
 
 /// The reasoning level a seat runs at when its binding names none. Each
@@ -132,6 +143,12 @@ pub trait Adapter: Sync {
     /// run loaded.
     fn names_setup(&self) -> bool {
         false
+    }
+
+    /// What a run used and how large it was, from its whole output
+    /// `text`; `None` where the output reports no use at all.
+    fn run_usage(&self, _text: &str) -> Option<Used> {
+        None
     }
 
     /// Whether the tool reads files by shell command, having no reading

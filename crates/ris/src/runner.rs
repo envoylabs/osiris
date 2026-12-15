@@ -199,6 +199,12 @@ pub fn latest_run(runs: &Path, seat: &str) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
+/// The file in `runs` of the run of `seat` whose start the event at
+/// sequence number `run` recorded (`<seat>-<n>.jsonl`).
+pub fn run_file(runs: &Path, seat: &str, run: u64) -> PathBuf {
+    runs.join(format!("{seat}-{run}.jsonl"))
+}
+
 /// The number in the name of `seat`'s run file `file`
 /// (`<seat>-<n>.jsonl`): the sequence number of the event that recorded
 /// the run's start. `None` for any other file.
@@ -268,6 +274,58 @@ pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
         ),
         None => "plugins and MCP servers: not named in this tool's output".to_owned(),
     }
+}
+
+/// The lines `ris logs` shows at the top of a run that has stopped for
+/// what it used, as the log records it: its size and length, then a
+/// line for each model's tokens. A number the run's output did not give
+/// is said to be not known.
+pub fn usage_lines(used: &crate::status::RunUse) -> Vec<String> {
+    let mut size = vec![
+        format!("{} messages", used.messages),
+        format!("{} tool calls", used.tool_calls),
+    ];
+    size.extend(used.turns.map(|t| format!("{t} turns")));
+    size.extend(
+        used.largest_prompt
+            .map(|t| format!("largest prompt {t} tokens")),
+    );
+    size.extend(
+        used.length_ms
+            .map(|ms| format!("ran {}", crate::status::ago(ms / 1000))),
+    );
+    let mut out = vec![format!("used: {}", size.join(", "))];
+    if used.partial {
+        out.push(
+            "  partial: the run ended with no closing report of its use, so its output tokens \
+             and spend are not known"
+                .to_owned(),
+        );
+    }
+    out.extend(used.models.iter().map(model_use_line));
+    out
+}
+
+/// One model's tokens in a run, on one line.
+fn model_use_line(m: &crate::status::ModelUse) -> String {
+    let t = &m.tokens;
+    let mut parts = vec![
+        format!("input {}", t.input),
+        t.output
+            .map_or_else(|| "output not known".to_owned(), |o| format!("output {o}")),
+        format!("cache read {}", t.cache_read),
+        format!("cache write {}", t.cache_write),
+    ];
+    parts.extend(t.reasoning_output.map(|r| format!("reasoning output {r}")));
+    parts.push(t.spend_nano_usd.map_or_else(
+        || "spend not reported".to_owned(),
+        |n| format!("spend ${:.4}", n as f64 / 1e9),
+    ));
+    format!(
+        "  {}: {}",
+        m.model.as_deref().unwrap_or("model not named"),
+        parts.join(", ")
+    )
 }
 
 /// The lines `ris logs` shows at the top of a run, from `lines`, the

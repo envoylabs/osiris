@@ -248,7 +248,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   that is not the per-role list of commands alone: empty for `claude`,
   and for `codex` the sandbox with a hook that refuses a command
   outside the list and fails open, and the two features of that tool
-  its limits rest on.
+  its limits rest on; and `last_run`, what the seat's latest run that
+  has stopped used, as its `run_used` event records it (below), or null
+  before a run has stopped and where that run's output reported no use:
+  `run`, the sequence number of the event that started it, which its
+  file under `.osiris/runs` carries; `length_ms`, from its start to the
+  record of its use, or null where either event's time is unknown;
+  `partial`, `turns`, `messages`, `tool_calls` and `largest_prompt` as
+  the event has them; and `models`, each with `model`, its name in the
+  tool's own naming or null where the run's output names none, and
+  `tokens`, the event's counts for it.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -343,8 +352,22 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris watch`: every event as it is appended, including `run_started`
   (its text `runner`, and `model` and `reasoning` where the run was
   given them) and `run_stopped` when the runner starts and stops a
-  seat's agent,
-  `setup_fault` (with `seat`) when a seat reports a fault in its
+  seat's agent, and after `run_stopped`, for a run whose output reports
+  any use, `run_used`: `seat`; `run`, the sequence number of the run's
+  `run_started`; and `usage`, with `partial` (the run ended with no
+  closing report of its use, so its numbers are summed from its
+  messages and its output tokens and spend are null), `models` (one
+  entry a model, each with `input`, `output`, `cache_read`,
+  `cache_write`, `reasoning_output` and `spend_nano_usd`, the spend the
+  tool reported in billionths of a US dollar; a count the tool does not
+  report is null, never zero), `turns`, `messages` (each counted once),
+  `tool_calls` and `largest_prompt` (one message's input, cache read
+  and cache write tokens together); its text carries `model.{n}`, the
+  name of `models[n]` where the run's output names it. What each count
+  includes is the agent tool's: for `codex` whether the cache counts
+  are part of `input` and `reasoning_output` part of `output` is not
+  established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
+  says so; `setup_fault` (with `seat`) when a seat reports a fault in its
   setup, and `risk_judged` (with `phase`, `seat` and `level`) when an
   auditor records a risk judgement.
 

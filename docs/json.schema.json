@@ -3030,6 +3030,83 @@
         }
       ]
     },
+    "ModelTokens": {
+      "additionalProperties": false,
+      "description": "The tokens one model used in a run, by kind, as the tool names\nthem. What each kind includes is the tool's, and each adapter's notes\nsay what is known of it.",
+      "properties": {
+        "cache_read": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "description": "`None` where it is not known: a run with no closing report.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reasoning_output": {
+          "description": "Reasoning output tokens, for a tool that reports them apart from\nits output tokens; `None` for one that does not.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "spend_nano_usd": {
+          "description": "The spend the tool reported, in billionths of a US dollar; `None`\nwhere it reports none. ris holds no prices and works none out.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "reasoning_output",
+        "spend_nano_usd"
+      ],
+      "type": "object"
+    },
+    "ModelUse": {
+      "description": "The tokens one model used in a run.",
+      "properties": {
+        "model": {
+          "description": "The model, in the agent tool's own naming; null where the run's\noutput names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "$ref": "#/$defs/ModelTokens"
+        }
+      },
+      "required": [
+        "model",
+        "tokens"
+      ],
+      "type": "object"
+    },
     "NextPhase": {
       "description": "The phase that opens next, and what is tagged for it.",
       "properties": {
@@ -4677,6 +4754,133 @@
       ],
       "description": "`ris rules`: the rules, or with `--render` what was rendered."
     },
+    "RunUsage": {
+      "additionalProperties": false,
+      "description": "What one run of a seat's agent used and how large it was, as its\nagent tool reported it in the run's output. Recorded once, when the\nrun stops, in a `run_used` event; a run whose output reports no use\nat all has none. A number the output does not give is `None`, never\nzero.",
+      "properties": {
+        "largest_prompt": {
+          "description": "The largest prompt of the run: for one message, its input, cache\nread and cache write tokens together. `None` for a tool that does\nnot report a message's use.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "description": "The model's messages in the output, each counted once.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "models": {
+          "description": "The tokens by model, one entry a model, in the order the adapter\nreads them. The event's text part carries each model's name as\n`model.{n}`, where the output names it.",
+          "items": {
+            "$ref": "#/$defs/ModelTokens"
+          },
+          "type": "array"
+        },
+        "partial": {
+          "description": "The run ended without the tool's closing report of its use, so\nthese numbers are summed from its messages, and its output tokens\nand spend are not known.",
+          "type": "boolean"
+        },
+        "tool_calls": {
+          "description": "The tool calls in the output.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns": {
+          "description": "The turns the tool reports for the run; `None` for a tool that\nreports none, or a run with no closing report.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "partial",
+        "models",
+        "turns",
+        "messages",
+        "tool_calls",
+        "largest_prompt"
+      ],
+      "type": "object"
+    },
+    "RunUse": {
+      "description": "What one run of a seat used, as the log records it when the run\nstops (the `run_used` event), with how long it ran.",
+      "properties": {
+        "largest_prompt": {
+          "description": "The largest prompt of one message: its input, cache read and\ncache write tokens together; null where the tool does not report\na message's use.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "length_ms": {
+          "description": "Milliseconds from the run's start to the record of its use, from\nthe two events' times; null where either time is unknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "description": "The model's messages, each counted once.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "models": {
+          "description": "The tokens by model.",
+          "items": {
+            "$ref": "#/$defs/ModelUse"
+          },
+          "type": "array"
+        },
+        "partial": {
+          "description": "The run ended without its tool's closing report of its use: its\nnumbers are summed from its messages, with no output tokens or\nspend.",
+          "type": "boolean"
+        },
+        "run": {
+          "description": "The run, by the sequence number of the event that recorded its\nstart, which its output file under `.osiris/runs` carries.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool_calls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns": {
+          "description": "The turns the tool reports; null where it reports none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "run",
+        "length_ms",
+        "partial",
+        "models",
+        "turns",
+        "messages",
+        "tool_calls",
+        "largest_prompt"
+      ],
+      "type": "object"
+    },
     "RunnersNamed": {
       "description": "`ris seat name-runners`.",
       "properties": {
@@ -4915,6 +5119,17 @@
           },
           "type": "array"
         },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunUse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the seat's latest run that has stopped used and how long it\nran, as the log records it when a run stops. Null before a run\nhas stopped, and for a run whose output reported no use."
+        },
         "model": {
           "description": "The model the seat's binding asks for, in the agent tool's own\nnaming; null where the binding names none and the seat runs on\nthe tool's default.",
           "type": [
@@ -4986,6 +5201,7 @@
         "activity",
         "faults",
         "stopped",
+        "last_run",
         "runner",
         "model",
         "reasoning",
@@ -5707,6 +5923,34 @@
             "event",
             "seat",
             "status"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What a seat's run used, as its agent tool reported it, written\nwith the `RunStopped` of a run whose output reports any use.\n`run` is the `RunStarted` event of the run, whose sequence number\nits run file carries. The text part carries `model.{n}` for each\nof `usage.models` whose model the output names.",
+          "properties": {
+            "event": {
+              "const": "run_used",
+              "type": "string"
+            },
+            "run": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "usage": {
+              "$ref": "#/$defs/RunUsage"
+            }
+          },
+          "required": [
+            "event",
+            "seat",
+            "run",
+            "usage"
           ],
           "type": "object"
         },

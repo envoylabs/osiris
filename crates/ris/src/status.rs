@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
+use ris_core::event::Structure;
 use ris_core::ids::AgentName;
 use ris_core::primitives::ItemState;
 
@@ -62,6 +63,8 @@ pub struct Seat {
     pub faults: Vec<String>,
     /// For a seat not running that has run: why it stopped.
     pub stopped: Option<Stopped>,
+    /// What its latest stopped run used, as the log records it.
+    pub last_run: Option<RunUse>,
     /// The command that starts a seat that is not running, as `ris
     /// summary` gives it; `None` while it runs and for an attended seat,
     /// which `ris up` does not start.
@@ -96,6 +99,89 @@ pub struct Activity {
     pub quiet_seconds: u64,
     /// Quiet for longer than `[runner] quiet_after_seconds`.
     pub stuck: bool,
+}
+
+/// What one run of a seat used, as the log records it when the run
+/// stops (the `run_used` event), with how long it ran.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct RunUse {
+    /// The run, by the sequence number of the event that recorded its
+    /// start, which its output file under `.osiris/runs` carries.
+    pub run: u64,
+    /// Milliseconds from the run's start to the record of its use, from
+    /// the two events' times; null where either time is unknown.
+    pub length_ms: Option<u64>,
+    /// The run ended without its tool's closing report of its use: its
+    /// numbers are summed from its messages, with no output tokens or
+    /// spend.
+    pub partial: bool,
+    /// The tokens by model.
+    pub models: Vec<ModelUse>,
+    /// The turns the tool reports; null where it reports none.
+    pub turns: Option<u64>,
+    /// The model's messages, each counted once.
+    pub messages: u64,
+    pub tool_calls: u64,
+    /// The largest prompt of one message: its input, cache read and
+    /// cache write tokens together; null where the tool does not report
+    /// a message's use.
+    pub largest_prompt: Option<u64>,
+}
+
+/// The tokens one model used in a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct ModelUse {
+    /// The model, in the agent tool's own naming; null where the run's
+    /// output names none.
+    pub model: Option<String>,
+    pub tokens: ris_core::primitives::ModelTokens,
+}
+
+/// What the latest run of `seat` that has stopped used, as its
+/// `run_used` event records it; `None` where the seat has stopped no
+/// run, or its latest stopped run recorded no use.
+pub fn last_run_use(l: &Loaded, seat: &str) -> Option<RunUse> {
+    let name = AgentName(seat.to_owned());
+    let running = l.state.running.get(&name).copied();
+    let started = l.log.iter().rev().find(|e| {
+        Some(e.seq) != running
+            && matches!(&e.structure, Structure::RunStarted { seat: s } if *s == name)
+    })?;
+    run_use(l, seat, started.seq)
+}
+
+/// What the run of `seat` whose start the event at `run` recorded used,
+/// as its `run_used` event records it; `None` where none does.
+pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
+    let (event, usage) = l.log.iter().rev().find_map(|e| match &e.structure {
+        Structure::RunUsed {
+            seat: s,
+            run: r,
+            usage,
+        } if s.0 == seat && *r == run => Some((e, usage)),
+        _ => None,
+    })?;
+    let started = l.event(run).map_or(0, |e| e.at);
+    Some(RunUse {
+        run,
+        length_ms: (started != 0 && event.at != 0).then(|| event.at.saturating_sub(started)),
+        partial: usage.partial,
+        models: usage
+            .models
+            .iter()
+            .enumerate()
+            .map(|(n, tokens)| ModelUse {
+                model: l
+                    .log_text(event.seq, &format!("model.{n}"))
+                    .map(str::to_owned),
+                tokens: tokens.clone(),
+            })
+            .collect(),
+        turns: usage.turns,
+        messages: usage.messages,
+        tool_calls: usage.tool_calls,
+        largest_prompt: usage.largest_prompt,
+    })
 }
 
 /// Why a seat that is not running stopped, read from how its latest
@@ -395,6 +481,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flatten(),
                 faults,
                 stopped,
+                last_run: last_run_use(l, name),
                 next: next_of(name, running, cfg),
                 runner: adapter
                     .map(|a| a.name().to_owned())
@@ -741,6 +828,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             activity: s.activity.clone(),
             faults: s.faults.clone(),
             stopped: s.stopped.clone(),
+            last_run: s.last_run.clone(),
             runner: s.runner.clone(),
             model: s.model.clone(),
             reasoning: s.reasoning.clone(),

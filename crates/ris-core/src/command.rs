@@ -11,7 +11,7 @@ use crate::ids::{
 };
 use crate::primitives::ActionState;
 use crate::primitives::{
-    Blocker, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind, RiskLevel,
+    Blocker, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind, RiskLevel, RunUsage,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -19,6 +19,15 @@ use crate::text::Text;
 use crate::transitions::{
     self, ActionStateKind, CommandKind, DecisionStateKind, FollowUpStateKind, ItemStateKind, Move,
 };
+
+/// What a run used, as a run's stop records it: the numbers, and the
+/// name of each of `usage.models`, in its order, where the run's output
+/// names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunUsed {
+    pub usage: RunUsage,
+    pub models: Vec<Option<Text>>,
+}
 
 /// What an actor asks for. Every free-text field is a [`Text`], so it
 /// has already passed the confidentiality scan.
@@ -194,11 +203,13 @@ pub enum Command {
         model: Option<Text>,
         reasoning: Option<Text>,
     },
-    /// The seat's agent stopped.
+    /// The seat's agent stopped. `usage` is what the run used, where its
+    /// output reports any.
     RunStop {
         seat: AgentName,
         actor: Actor,
         status: Option<i32>,
+        usage: Option<RunUsed>,
     },
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
@@ -616,18 +627,8 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             seat,
             actor,
             status,
-        } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::SeatControlIsForThePerson);
-            }
-            if !state.running.contains_key(seat) {
-                return Err(Refusal::NotRunning(seat.clone()));
-            }
-            Ok(vec![Effect::new(Structure::RunStopped {
-                seat: seat.clone(),
-                status: *status,
-            })])
-        }
+            usage,
+        } => run_stop(state, seat, actor, *status, usage.as_ref()),
 
         Command::SetupFault { seat, what } => Ok(vec![
             Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
@@ -1237,6 +1238,42 @@ fn run_start(
         }
     }
     Ok(vec![e])
+}
+
+/// A run's stop, and what it used where its output reports any: the
+/// use as an event of its own beside the stop, naming the run by the
+/// event that started it, with each model's name in its text.
+fn run_stop(
+    state: &State,
+    seat: &AgentName,
+    actor: &Actor,
+    status: Option<i32>,
+    used: Option<&RunUsed>,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::SeatControlIsForThePerson);
+    }
+    let Some(run) = state.running.get(seat) else {
+        return Err(Refusal::NotRunning(seat.clone()));
+    };
+    let mut effects = vec![Effect::new(Structure::RunStopped {
+        seat: seat.clone(),
+        status,
+    })];
+    if let Some(used) = used {
+        let mut e = Effect::new(Structure::RunUsed {
+            seat: seat.clone(),
+            run: *run,
+            usage: used.usage.clone(),
+        });
+        for (n, model) in used.models.iter().enumerate() {
+            if let Some(name) = model {
+                e = e.with(&format!("model.{n}"), name);
+            }
+        }
+        effects.push(e);
+    }
+    Ok(effects)
 }
 
 fn judge_risk(

@@ -337,3 +337,57 @@ fn a_running_seats_last_activity_is_the_command_it_is_running() {
         None
     );
 }
+
+#[test]
+fn a_run_gives_its_turns_tokens_as_reported_and_no_spend() {
+    let used = run_usage(FINISHED).expect("a completed turn reports its use");
+    assert_eq!(used.models, [None], "the tool names no model");
+    let u = used.usage;
+    assert!(!u.partial);
+    assert_eq!(
+        u.models,
+        [ModelTokens {
+            input: 24763,
+            output: Some(122),
+            cache_read: 24448,
+            cache_write: 0,
+            reasoning_output: Some(0),
+            spend_nano_usd: None,
+        }]
+    );
+    assert_eq!(u.turns, None, "the tool reports no count of turns");
+    assert_eq!(u.messages, 1);
+    // One command, started and completed under one id.
+    assert_eq!(u.tool_calls, 1);
+    assert_eq!(u.largest_prompt, None);
+}
+
+#[test]
+fn turns_are_summed_and_a_count_not_reported_is_not_given() {
+    let turn = |input: u64| {
+        serde_json::json!({
+            "type": "turn.completed",
+            "usage": {"input_tokens": input, "cached_input_tokens": 1,
+                      "cache_write_input_tokens": 2, "output_tokens": 3}
+        })
+        .to_string()
+    };
+    let run = [turn(10), turn(20)].join("\n");
+    let t = &run_usage(&run).unwrap().usage.models[0];
+    assert_eq!(
+        (t.input, t.cache_read, t.cache_write, t.output),
+        (30, 2, 4, Some(6))
+    );
+    assert_eq!(t.reasoning_output, None);
+}
+
+#[test]
+fn a_run_with_no_completed_turn_records_no_use() {
+    let run = [
+        r#"{"type":"thread.started","thread_id":"t"}"#,
+        r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hi"}}"#,
+        r#"{"type":"turn.failed","error":{"message":"stopped"}}"#,
+    ]
+    .join("\n");
+    assert_eq!(run_usage(&run), None);
+}

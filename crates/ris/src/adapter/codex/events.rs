@@ -54,9 +54,11 @@
 //! Each needs a run of the tool, and each is marked `Unknown:` where it
 //! is handled: whether a usage limit arrives in `turn.failed` or in
 //! `error`; how TIME is written; whether anything but these lines
-//! reaches the output; whether one run of a seat is one turn; and how
-//! the command line of a command is quoted.
+//! reaches the output; whether one run of a seat is one turn; how
+//! the command line of a command is quoted; and what a turn's token
+//! counts include of one another (`run_usage`).
 
+use ris_core::primitives::{ModelTokens, RunUsage};
 use serde_json::{Value, json};
 
 use crate::drill::ToolUse;
@@ -434,6 +436,77 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
         )],
         _ => Vec::new(),
     }
+}
+
+/// What a run used and how large it was, from its whole output `text`:
+/// the `usage` of each `turn.completed`, summed, since the source
+/// describes it as the use "during a turn". The tool names no model and
+/// reports no spend, no count of the model's turns, and no message's
+/// use, so the one entry of tokens has no model's name, and the turns,
+/// the spend and the largest prompt are not given. The messages are the
+/// `agent_message` items, each once by its `id`, and the tool calls are
+/// those `tool_uses` reads. `None` for an output with no
+/// `turn.completed`.
+///
+/// The counts are recorded as the tool names them: `input_tokens` as
+/// input, `cached_input_tokens` as cache read, `cache_write_input_tokens`
+/// as cache write, `output_tokens` as output and `reasoning_output_tokens`
+/// as reasoning output, each with no sum taken across them.
+///
+/// Unknown: whether `cached_input_tokens` and `cache_write_input_tokens`
+/// are part of `input_tokens` or in addition to it, and whether
+/// `reasoning_output_tokens` is part of `output_tokens`. The source's
+/// comments (`codex-rs/exec/src/exec_events.rs`) say only what each
+/// counts, "used during the turn", and in one run `input_tokens` was
+/// 2,213,638 with `cached_input_tokens` 2,176,512.
+pub fn run_usage(text: &str) -> Option<super::super::Used> {
+    let records: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    let turns: Vec<&Value> = records
+        .iter()
+        .filter(|v| v["type"] == "turn.completed")
+        .map(|v| &v["usage"])
+        .collect();
+    if turns.is_empty() {
+        return None;
+    }
+    let sum = |key: &str| turns.iter().filter_map(|u| u[key].as_u64()).sum::<u64>();
+    let reported = |key: &str| turns.iter().any(|u| u[key].is_u64());
+    let tokens = ModelTokens {
+        input: sum("input_tokens"),
+        output: Some(sum("output_tokens")),
+        cache_read: sum("cached_input_tokens"),
+        cache_write: sum("cache_write_input_tokens"),
+        reasoning_output: reported("reasoning_output_tokens")
+            .then(|| sum("reasoning_output_tokens")),
+        spend_nano_usd: None,
+    };
+    Some(super::super::Used {
+        usage: RunUsage {
+            partial: false,
+            models: vec![tokens],
+            turns: None,
+            messages: agent_messages(&records),
+            tool_calls: tool_uses(text).len() as u64,
+            largest_prompt: None,
+        },
+        models: vec![None],
+    })
+}
+
+/// The agent's messages in a run: its `agent_message` items, each once
+/// by its `id`, an item with none counted where it is seen.
+fn agent_messages(records: &[Value]) -> u64 {
+    let mut seen = std::collections::BTreeSet::new();
+    records
+        .iter()
+        .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
+        .map(|v| &v["item"])
+        .filter(|item| item["type"] == "agent_message")
+        .filter(|item| item["id"].as_str().is_none_or(|id| seen.insert(id)))
+        .count() as u64
 }
 
 #[cfg(test)]

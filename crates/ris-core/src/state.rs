@@ -471,6 +471,9 @@ impl State {
             Structure::RunStopped { seat, .. } => {
                 self.running.remove(seat);
             }
+            // A record of what a run used, read from the log by the run it
+            // names; nothing in the state depends on it.
+            Structure::RunUsed { .. } => {}
             Structure::SeatPaused { seat } => {
                 self.paused.insert(seat.clone());
             }

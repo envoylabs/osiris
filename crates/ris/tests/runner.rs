@@ -487,3 +487,115 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     assert_eq!(shown.lines().next(), Some("nothing for me"), "{shown}");
     assert!(!shown.contains("model:"), "{shown}");
 }
+
+#[test]
+fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
+    let base = std::env::temp_dir().join(format!("ris-runner-usage-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let repo = base.join("repo");
+    let bin = base.join("bin");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    // The stand-in prints the run the test wrote, so its JSON needs no
+    // quoting for the shell.
+    let output = base.join("output.jsonl");
+    let fake = bin.join("fake-agent");
+    fs::write(&fake, format!("#!/bin/sh\ncat '{}'\n", output.display())).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    // One message on two lines, each with a block of its own and the
+    // same usage, as Claude Code writes one.
+    let message = |block: Value| {
+        serde_json::json!({
+            "type": "assistant",
+            "message": {"id": "m1", "model": "a-model", "content": [block],
+                        "usage": {"input_tokens": 2, "output_tokens": 1,
+                                  "cache_read_input_tokens": 100,
+                                  "cache_creation_input_tokens": 50}}
+        })
+    };
+    let said = message(serde_json::json!({"type": "text", "text": "checking"}));
+    let ran = message(serde_json::json!({"type": "tool_use", "name": "Bash", "input": {}}));
+    let result = serde_json::json!({
+        "type": "result", "subtype": "success", "is_error": false, "num_turns": 4,
+        "modelUsage": {"a-model": {"inputTokens": 2, "outputTokens": 40,
+                                   "cacheReadInputTokens": 100,
+                                   "cacheCreationInputTokens": 50, "costUSD": 0.5}}
+    });
+    fs::write(&output, format!("{said}\n{ran}\n{result}\n")).unwrap();
+
+    git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("README"), "base\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    let r = |args: &[&str]| {
+        let out = ris(&repo, &bin, None, args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    r(&["init", "--local"]);
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.wren]\nrole = \"auditor\"\n",
+    )
+    .unwrap();
+    r(&["phase", "open", "usage"]);
+    let events = |kind: &str| -> Vec<Value> {
+        r(&["log"])
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|e| e["structure"]["event"] == kind)
+            .collect()
+    };
+    let last_run = || -> Value {
+        let json: Value = serde_json::from_str(&r(&["--json", "status"])).unwrap();
+        json["data"]["seats"][0]["last_run"].clone()
+    };
+    assert_eq!(last_run(), Value::Null, "no run has stopped");
+
+    r(&["seat", "start", "wren"]);
+    let used = events("run_used");
+    assert_eq!(used.len(), 1, "one record of the run's use");
+    let started = &events("run_started")[0];
+    assert_eq!(used[0]["structure"]["run"], started["seq"]);
+    assert_eq!(used[0]["text"]["model.0"], "a-model");
+    let usage = &used[0]["structure"]["usage"];
+    assert_eq!(usage["partial"], false);
+    assert_eq!(usage["turns"], 4);
+    assert_eq!(usage["messages"], 1, "a message on two lines is one");
+    assert_eq!(usage["largest_prompt"], 152);
+    assert_eq!(usage["models"][0]["output"], 40);
+    assert_eq!(usage["models"][0]["spend_nano_usd"], 500_000_000);
+
+    let shown = last_run();
+    assert_eq!(shown["run"], started["seq"]);
+    assert_eq!(shown["models"][0]["model"], "a-model");
+    assert_eq!(shown["models"][0]["tokens"]["cache_read"], 100);
+    assert!(shown["length_ms"].is_u64(), "{shown}");
+    let logs = r(&["logs", "wren"]);
+    let top: Vec<&str> = logs.lines().take(2).collect();
+    assert!(
+        top[0].starts_with("used: 1 messages, 1 tool calls, 4 turns, largest prompt 152 tokens"),
+        "{logs}"
+    );
+    assert_eq!(
+        top[1],
+        "  a-model: input 2, output 40, cache read 100, cache write 50, spend $0.5000"
+    );
+
+    // A run whose output reports no use records none, not zeros, and
+    // status says so of the seat's latest run.
+    fs::write(&output, "not the tool's output\n").unwrap();
+    r(&["seat", "start", "wren"]);
+    assert_eq!(events("run_used").len(), 1);
+    assert_eq!(last_run(), Value::Null);
+    assert!(!r(&["logs", "wren"]).contains("used:"));
+}

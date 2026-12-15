@@ -201,6 +201,10 @@ impl Adapter for Codex {
         events::tool_uses(log)
     }
 
+    fn run_usage(&self, text: &str) -> Option<super::Used> {
+        events::run_usage(text)
+    }
+
     fn held_by(&self) -> &'static [&'static str] {
         HELD_BY
     }

@@ -8,7 +8,7 @@ use ris::config::{AgentConfig, Change, ChecksConfig, ListChange, RunnerConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
-use ris_core::command::Command;
+use ris_core::command::{Command, RunUsed};
 use ris_core::ids::{Actor, AgentName};
 
 use super::agent_only;
@@ -265,10 +265,12 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
 /// `ris seat stopped`: record that a seat's agent stopped when its
 /// process is gone without ris seeing it end.
 pub(crate) fn stopped(p: &mut Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
+    let usage = gone_run_used(p, &p.load()?, seat)?;
     p.run(&Command::RunStop {
         seat: AgentName(seat.to_owned()),
         actor: actor.clone(),
         status: None,
+        usage,
     })?;
     Ok(Output::of(
         format!("{seat} recorded as stopped"),
@@ -471,11 +473,7 @@ pub(crate) fn start(
         reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
     })?;
     let at = l.state.running[&name];
-    let log = p
-        .root
-        .join(ris::project::DIR)
-        .join("runs")
-        .join(format!("{seat}-{at}.jsonl"));
+    let log = ris::runner::run_file(&runs_dir(p), seat, at);
     let shown_log = log
         .strip_prefix(&p.root)
         .unwrap_or(&log)
@@ -497,10 +495,12 @@ pub(crate) fn start(
     std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
     let status = result.as_ref().ok().copied().flatten();
+    let usage = run_used(p, adapter, &log)?;
     p.run(&Command::RunStop {
         seat: name,
         actor: actor.clone(),
         status,
+        usage,
     })?;
     drop(held);
     let status = result.map_err(|e| {
@@ -665,10 +665,12 @@ pub(crate) fn clear_gone_runs(
         if !l.state.running.contains_key(&name) || ris::status::run_alive(p, seat) {
             continue;
         }
+        let usage = gone_run_used(p, l, seat)?;
         match p.run(&Command::RunStop {
             seat: name,
             actor: actor.clone(),
             status: None,
+            usage,
         }) {
             Ok(_) => lines.push(format!(
                 "{seat}: its last run ended without being recorded (its process is gone); cleared"
@@ -680,6 +682,51 @@ pub(crate) fn clear_gone_runs(
         }
     }
     Ok(lines)
+}
+
+/// Where the project keeps its runs' output.
+fn runs_dir(p: &Project) -> PathBuf {
+    p.root.join(ris::project::DIR).join("runs")
+}
+
+/// What a run's stop records of its use (`Command::RunStop`): what the
+/// run kept in `log` used, as `reads` reads its output, with each
+/// model's name as text. `None` where the file cannot be read or its
+/// output reports no use.
+fn run_used(p: &Project, reads: &dyn Adapter, log: &Path) -> Result<Option<RunUsed>, CliError> {
+    let Some(used) = std::fs::read_to_string(log)
+        .ok()
+        .and_then(|text| reads.run_usage(&text))
+    else {
+        return Ok(None);
+    };
+    let names = used
+        .models
+        .iter()
+        .map(|m| m.as_deref().map(|name| p.text("model", name)).transpose())
+        .collect::<Result<_, _>>()?;
+    Ok(Some(RunUsed {
+        usage: used.usage,
+        models: names,
+    }))
+}
+
+/// What the run of `seat` that the log `l` says is running used, for a
+/// stop recorded after its process is gone: read from its run file by
+/// the adapter its start recorded. `None` where it is not running.
+fn gone_run_used(
+    p: &Project,
+    l: &ris::project::Loaded,
+    seat: &str,
+) -> Result<Option<RunUsed>, CliError> {
+    let (Some(at), Some(cfg)) = (
+        l.state.running.get(&AgentName(seat.to_owned())),
+        p.config.agents.get(seat),
+    ) else {
+        return Ok(None);
+    };
+    let reads = ris::adapter::reading(cfg, l.log_text(*at, "runner"));
+    run_used(p, reads, &ris::runner::run_file(&runs_dir(p), seat, *at))
 }
 
 #[cfg(test)]

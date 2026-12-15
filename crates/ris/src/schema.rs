@@ -948,6 +948,10 @@ pub struct SeatStatus {
     /// For a seat not running that has run: why it stopped. Null while
     /// it runs and before its first run.
     pub stopped: Option<crate::status::Stopped>,
+    /// What the seat's latest run that has stopped used and how long it
+    /// ran, as the log records it when a run stops. Null before a run
+    /// has stopped, and for a run whose output reported no use.
+    pub last_run: Option<crate::status::RunUse>,
     /// The runner adapter the seat's next run uses, by name.
     pub runner: String,
     /// The model the seat's binding asks for, in the agent tool's own

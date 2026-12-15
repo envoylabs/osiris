@@ -338,3 +338,53 @@ pub enum MessageKind {
     /// An auditor's finding on an item.
     Finding,
 }
+
+/// What one run of a seat's agent used and how large it was, as its
+/// agent tool reported it in the run's output. Recorded once, when the
+/// run stops, in a `run_used` event; a run whose output reports no use
+/// at all has none. A number the output does not give is `None`, never
+/// zero.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunUsage {
+    /// The run ended without the tool's closing report of its use, so
+    /// these numbers are summed from its messages, and its output tokens
+    /// and spend are not known.
+    pub partial: bool,
+    /// The tokens by model, one entry a model, in the order the adapter
+    /// reads them. The event's text part carries each model's name as
+    /// `model.{n}`, where the output names it.
+    pub models: Vec<ModelTokens>,
+    /// The turns the tool reports for the run; `None` for a tool that
+    /// reports none, or a run with no closing report.
+    pub turns: Option<u64>,
+    /// The model's messages in the output, each counted once.
+    pub messages: u64,
+    /// The tool calls in the output.
+    pub tool_calls: u64,
+    /// The largest prompt of the run: for one message, its input, cache
+    /// read and cache write tokens together. `None` for a tool that does
+    /// not report a message's use.
+    pub largest_prompt: Option<u64>,
+}
+
+/// The tokens one model used in a run, by kind, as the tool names
+/// them. What each kind includes is the tool's, and each adapter's notes
+/// say what is known of it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelTokens {
+    pub input: u64,
+    /// `None` where it is not known: a run with no closing report.
+    pub output: Option<u64>,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    /// Reasoning output tokens, for a tool that reports them apart from
+    /// its output tokens; `None` for one that does not.
+    pub reasoning_output: Option<u64>,
+    /// The spend the tool reported, in billionths of a US dollar; `None`
+    /// where it reports none. ris holds no prices and works none out.
+    pub spend_nano_usd: Option<u64>,
+}
