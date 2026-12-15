@@ -426,8 +426,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   name of `models[n]` where the run's output names it and the name
   passes the checks every text passes; a name they refuse is left out
   and the model's numbers kept, so the run's stop is still recorded.
-  What each count
-  includes is the agent tool's: for `codex` whether the cache counts
+  What each count includes is the agent tool's: for `codex` whether the cache counts
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
@@ -436,7 +435,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   `command`: `seat_add`, `seat_set`, `seat_allow` or
   `seat_name_runners`) when one of the person's commands changes the
   configuration, naming the command and no value from the
-  configuration. `item_scoped` carries `by`, the actor who tagged the
+  configuration, and only where the command changed the file.
+  `run_started` carries `by`, the actor who started the run, absent on
+  events written before it existed. `item_scoped` carries `by`, the actor who tagged the
   item or brought it in, and `item_ready` carries `by`, the actor who
   released it; each is absent where the harness wrote the event (an
   item added with a tag, a phase opening or closing, blockers that

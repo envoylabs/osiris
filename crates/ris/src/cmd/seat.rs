@@ -15,9 +15,21 @@ use ris_core::primitives::ConfigCommand;
 use super::agent_only;
 use super::git::git;
 
-/// Record that the person's `command` changed the configuration, by its
-/// name alone, so the person's steps can be counted.
-fn record_change(p: &mut Project, actor: &Actor, command: ConfigCommand) -> Result<(), CliError> {
+/// Write the configuration `after` to `path` where it differs from
+/// `before`, what the file held, and record that the person's `command`
+/// changed it, by the command's name alone, so the person's steps can be
+/// counted. A command that changes nothing writes and records nothing.
+fn change_config(
+    p: &mut Project,
+    actor: &Actor,
+    path: &Path,
+    (before, after): (&str, &str),
+    command: ConfigCommand,
+) -> Result<(), CliError> {
+    if before == after {
+        return Ok(());
+    }
+    std::fs::write(path, after)?;
     p.run(&Command::ConfigChange {
         command,
         actor: actor.clone(),
@@ -62,8 +74,7 @@ pub(crate) fn add(
     };
     let out = ris::config::Config::with_seat(&text, name, &binding, &retired)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
-    std::fs::write(&path, &out)?;
-    record_change(p, actor, ConfigCommand::SeatAdd)?;
+    change_config(p, actor, &path, (&text, &out), ConfigCommand::SeatAdd)?;
     let next = if !role.writes() {
         format!("start it in the main checkout with RIS_AGENT={name}")
     } else {
@@ -109,8 +120,7 @@ pub(crate) fn set(
     let text = std::fs::read_to_string(&path)?;
     let out = ris::config::Config::with_binding(&text, seat, change)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
-    std::fs::write(&path, &out)?;
-    record_change(p, actor, ConfigCommand::SeatSet)?;
+    change_config(p, actor, &path, (&text, &out), ConfigCommand::SeatSet)?;
     let b = bound(&out, seat)?;
     let mut said = format!(
         "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts",
@@ -164,8 +174,7 @@ pub(crate) fn allow(
     let text = std::fs::read_to_string(&path)?;
     let out = ris::config::Config::with_allowed(&text, read, write)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
-    std::fs::write(&path, &out)?;
-    record_change(p, actor, ConfigCommand::SeatAllow)?;
+    change_config(p, actor, &path, (&text, &out), ConfigCommand::SeatAllow)?;
     let config = ris::config::Config::parse(&out).map_err(CliError::Config)?;
     let list = |key: &str| config.runner.allow.get(key).cloned().unwrap_or_default();
     let (read, write) = (
@@ -261,8 +270,13 @@ pub(crate) fn name_runners(p: &mut Project, actor: &Actor) -> Result<Output, Cli
     let said = if seats.is_empty() {
         "every seat's binding names its runner; nothing changed".to_owned()
     } else {
-        std::fs::write(&path, out)?;
-        record_change(p, actor, ConfigCommand::SeatNameRunners)?;
+        change_config(
+            p,
+            actor,
+            &path,
+            (&text, &out),
+            ConfigCommand::SeatNameRunners,
+        )?;
         format!(
             "runner = \"{runner}\" written for {}; no other line changed",
             seats.join(", ")

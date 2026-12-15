@@ -448,7 +448,7 @@ impl State {
             Structure::ActionDone { action, evidence } => {
                 self.action_done(seq, *action, evidence)?;
             }
-            Structure::RunStarted { seat } => {
+            Structure::RunStarted { seat, .. } => {
                 self.running.insert(seat.clone(), seq);
                 // A new run is the person's retry after fixing the
                 // setup: what the last run reported is cleared.

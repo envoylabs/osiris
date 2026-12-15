@@ -145,7 +145,7 @@ pub fn last_run_use(l: &Loaded, seat: &str) -> Option<RunUse> {
     let running = l.state.running.get(&name).copied();
     let started = l.log.iter().rev().find(|e| {
         Some(e.seq) != running
-            && matches!(&e.structure, Structure::RunStarted { seat: s } if *s == name)
+            && matches!(&e.structure, Structure::RunStarted { seat: s, .. } if *s == name)
     })?;
     run_use(l, seat, started.seq)
 }

@@ -196,9 +196,12 @@ pub enum Structure {
     },
     /// The runner started a seat's agent. The text part carries
     /// `runner` and, when configured, `model`: the binding behind the
-    /// seat's name for this run.
+    /// seat's name for this run. `by` is who started it; absent on
+    /// events written before it existed, which keep their hash.
     RunStarted {
         seat: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
     },
     /// The seat's agent stopped, with its exit status when it had one.
     RunStopped {

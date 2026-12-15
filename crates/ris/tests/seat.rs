@@ -430,3 +430,45 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
     }
     assert_eq!(read(), was);
 }
+
+/// Each of `ris seat add`, `set` and `allow` records that the person
+/// changed the configuration, which the person's steps count, and one
+/// that leaves the file as it was records nothing.
+#[test]
+fn a_change_to_the_configuration_is_recorded_and_no_change_is_not() {
+    let dir = std::env::temp_dir().join(format!("ris-seat-changed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let dir = fs::canonicalize(&dir).unwrap();
+    ok(&dir, None, &["init"]);
+    let changes = || -> Vec<String> {
+        ok(&dir, None, &["log"])
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|e| e["structure"]["event"] == "config_changed")
+            .map(|e| e["structure"]["command"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let config = dir.join(".osiris/config.toml");
+    let read = || fs::read_to_string(&config).unwrap();
+
+    ok(&dir, None, &["seat", "add", "rook", "--role", "builder"]);
+    ok(
+        &dir,
+        None,
+        &["seat", "set", "rook", "--model", "some-model"],
+    );
+    ok(&dir, None, &["seat", "allow", "--add-read", "Bash(cat *)"]);
+    assert_eq!(changes(), ["seat_add", "seat_set", "seat_allow"]);
+
+    // The same again changes nothing in the file, and records nothing.
+    let was = read();
+    ok(
+        &dir,
+        None,
+        &["seat", "set", "rook", "--model", "some-model"],
+    );
+    ok(&dir, None, &["seat", "allow", "--add-read", "Bash(cat *)"]);
+    assert_eq!(read(), was);
+    assert_eq!(changes().len(), 3);
+}

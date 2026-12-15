@@ -1291,7 +1291,11 @@ fn run_start(
             since: *at,
         });
     }
-    let mut e = Effect::new(Structure::RunStarted { seat: seat.clone() }).with("runner", runner);
+    let mut e = Effect::new(Structure::RunStarted {
+        seat: seat.clone(),
+        by: Some(actor.clone()),
+    })
+    .with("runner", runner);
     for (field, text) in given {
         if let Some(t) = text {
             e = e.with(field, t);

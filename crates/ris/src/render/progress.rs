@@ -262,7 +262,7 @@ fn progress_event(l: &Loaded, e: &Event) -> Option<schema::ProgressEvent> {
                 format!("{} took {decision}: {answer}", who(by)),
             )
         }
-        Structure::RunStarted { seat: s } => {
+        Structure::RunStarted { seat: s, .. } => {
             event("seat_started", seat(s), None, None, format!("{s} started"))
         }
         Structure::RunStopped { seat: s, .. } => {

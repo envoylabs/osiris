@@ -11,6 +11,9 @@
 //! what the working model asks of the person; corrections to the plan
 //! and unsticking are work the harness or the plan left to the person,
 //! the numbers to bring down.
+//!
+//! Nothing reads the counts but their tests until `ris metrics` gives a
+//! phase's steps by kind, which item I-307 builds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,8 +33,9 @@ pub enum StepKind {
     /// phase, moving one between phases.
     Correction,
     /// Starting a seat again in a phase it has already run in, pausing
-    /// or resuming a seat, releasing an item a seat holds, changing a
-    /// seat's binding or an allow list, marking a person action done.
+    /// or resuming seats (one step a command, however many seats it
+    /// names), releasing an item a seat holds, changing a seat's binding
+    /// or an allow list, marking a person action done.
     Unsticking,
 }
 
@@ -70,8 +74,8 @@ pub fn step(event: &Structure, started_before: bool) -> Option<StepKind> {
         Structure::PhaseOpened { .. }
         | Structure::PhaseReviewed { .. }
         | Structure::PhaseClosed { .. } => StepKind::Process,
-        Structure::RunStarted { .. } if started_before => StepKind::Unsticking,
-        Structure::RunStarted { .. } => StepKind::Process,
+        Structure::RunStarted { by, .. } if person(by) && started_before => StepKind::Unsticking,
+        Structure::RunStarted { by, .. } if person(by) => StepKind::Process,
         Structure::DecisionTaken {
             by: Actor::Person, ..
         } => StepKind::Decision,
@@ -99,14 +103,38 @@ pub fn answer(options: usize, recommended: usize, chosen: usize) -> Answer {
     }
 }
 
+/// Whether `e` was written by the same command as `prev`, the event
+/// before it, where that command writes one event a seat: pausing or
+/// resuming seats, which is one step however many seats it names. One
+/// command's events are sealed with one reading of the clock and
+/// appended together (`Project::run`), so they stand next to one another
+/// with the same `at`. An event whose time is unknown (`at` 0, upgraded
+/// from format version 1) is taken as a command of its own.
+fn same_command(prev: Option<&Event>, e: &Event) -> bool {
+    let one_a_seat = |s: &Structure| {
+        matches!(
+            s,
+            Structure::SeatPaused { .. } | Structure::SeatResumed { .. }
+        )
+    };
+    prev.is_some_and(|p| {
+        e.at != 0
+            && p.at == e.at
+            && one_a_seat(&e.structure)
+            && std::mem::discriminant(&p.structure) == std::mem::discriminant(&e.structure)
+    })
+}
+
 /// Each phase's counts, from the whole log in order. A phase with no
-/// step of the person's and no decision taken is absent.
+/// step of the person's and no decision taken is absent. A step counts
+/// once for the command that took it ([`same_command`]).
 pub fn count(log: &[Event]) -> BTreeMap<PhaseId, Counts> {
     let mut out: BTreeMap<PhaseId, Counts> = BTreeMap::new();
     let mut open: Option<PhaseId> = None;
     let mut started: BTreeSet<AgentName> = BTreeSet::new();
     let mut offered: BTreeMap<DecisionId, (usize, usize)> = BTreeMap::new();
-    for e in log {
+    let before_each = std::iter::once(None).chain(log.iter().map(Some));
+    for (prev, e) in before_each.zip(log) {
         let s = &e.structure;
         if let Structure::PhaseOpened { phase } = s {
             open = Some(*phase);
@@ -122,12 +150,12 @@ pub fn count(log: &[Event]) -> BTreeMap<PhaseId, Counts> {
             offered.insert(*decision, (*options, *recommended));
         }
         let before = match s {
-            Structure::RunStarted { seat } => !started.insert(seat.clone()),
+            Structure::RunStarted { seat, .. } => !started.insert(seat.clone()),
             _ => false,
         };
         if let Some(phase) = open {
             let counts = out.entry(phase).or_default();
-            if let Some(kind) = step(s, before) {
+            if let Some(kind) = step(s, before).filter(|_| !same_command(prev, e)) {
                 *counts.steps.entry(kind).or_default() += 1;
             }
             if let Structure::DecisionTaken {
