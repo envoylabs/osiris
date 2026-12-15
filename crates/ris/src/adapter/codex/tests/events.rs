@@ -444,3 +444,15 @@ fn a_run_with_no_completed_turn_records_no_use() {
     .join("\n");
     assert_eq!(run_usage(&run), None);
 }
+
+#[test]
+fn a_run_whose_completed_turns_carry_no_usage_records_no_use() {
+    let run = [
+        r#"{"type":"thread.started","thread_id":"t"}"#,
+        r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hi"}}"#,
+        r#"{"type":"turn.completed"}"#,
+        r#"{"type":"turn.completed","usage":null}"#,
+    ]
+    .join("\n");
+    assert_eq!(run_usage(&run), None);
+}

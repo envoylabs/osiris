@@ -423,7 +423,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   once for the run, every token goes to the one item the run claimed,
   is shared between the items where it claimed more, and is overhead
   where it claimed none. Its text carries `model.{n}`, the
-  name of `models[n]` where the run's output names it. What each count
+  name of `models[n]` where the run's output names it and the name
+  passes the checks every text passes; a name they refuse is left out
+  and the model's numbers kept, so the run's stop is still recorded.
+  What each count
   includes is the agent tool's: for `codex` whether the cache counts
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)

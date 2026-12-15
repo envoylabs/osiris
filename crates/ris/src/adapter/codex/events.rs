@@ -473,7 +473,10 @@ pub fn run_usage(text: &str) -> Option<super::super::Used> {
         .iter()
         .filter(|v| v["type"] == "turn.completed")
         .map(|v| &v["usage"])
+        .filter(|usage| usage.is_object())
         .collect();
+    // No turn that reports its usage: the run reported none, which is
+    // recorded as none and never as zeros.
     if turns.is_empty() {
         return None;
     }

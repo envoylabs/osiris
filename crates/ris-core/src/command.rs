@@ -23,7 +23,7 @@ use crate::transitions::{
 
 /// What a run used, as a run's stop records it: the numbers, and the
 /// name of each of `usage.models`, in its order, where the run's output
-/// names it.
+/// names it and the name passes the text checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunUsed {
     pub usage: RunUsage,

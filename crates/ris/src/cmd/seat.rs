@@ -280,7 +280,7 @@ pub(crate) fn name_runners(p: &mut Project, actor: &Actor) -> Result<Output, Cli
 /// `ris seat stopped`: record that a seat's agent stopped when its
 /// process is gone without ris seeing it end.
 pub(crate) fn stopped(p: &mut Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
-    let usage = gone_run_used(p, &p.load()?, seat)?;
+    let usage = gone_run_used(p, &p.load()?, seat);
     p.run(&Command::RunStop {
         seat: AgentName(seat.to_owned()),
         actor: actor.clone(),
@@ -665,7 +665,7 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
     std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
     let status = result.as_ref().ok().copied().flatten();
-    let usage = run_used(p, adapter, &log)?;
+    let usage = run_used(p, adapter, &log);
     p.run(&Command::RunStop {
         seat: name,
         actor: actor.clone(),
@@ -832,7 +832,7 @@ pub(crate) fn clear_gone_runs(
         if !l.state.running.contains_key(&name) || ris::status::run_alive(p, seat) {
             continue;
         }
-        let usage = gone_run_used(p, l, seat)?;
+        let usage = gone_run_used(p, l, seat);
         match p.run(&Command::RunStop {
             seat: name,
             actor: actor.clone(),
@@ -859,39 +859,32 @@ fn runs_dir(p: &Project) -> PathBuf {
 /// What a run's stop records of its use (`Command::RunStop`): what the
 /// run kept in `log` used, as `reads` reads its output, with each
 /// model's name as text. `None` where the file cannot be read or its
-/// output reports no use.
-fn run_used(p: &Project, reads: &dyn Adapter, log: &Path) -> Result<Option<RunUsed>, CliError> {
-    let Some(used) = std::fs::read_to_string(log)
+/// output reports no use. It never fails: the use is extra to the stop,
+/// which is recorded whatever happens to it, so a model's name the
+/// text checks refuse (the confidentiality scan, a length limit) is
+/// left out, as for a model the output does not name, and its numbers
+/// are kept.
+fn run_used(p: &Project, reads: &dyn Adapter, log: &Path) -> Option<RunUsed> {
+    let used = std::fs::read_to_string(log)
         .ok()
-        .and_then(|text| reads.run_usage(&text))
-    else {
-        return Ok(None);
-    };
-    let names = used
+        .and_then(|text| reads.run_usage(&text))?;
+    let models = used
         .models
         .iter()
-        .map(|m| m.as_deref().map(|name| p.text("model", name)).transpose())
-        .collect::<Result<_, _>>()?;
-    Ok(Some(RunUsed {
+        .map(|m| m.as_deref().and_then(|name| p.text("model", name).ok()))
+        .collect();
+    Some(RunUsed {
         usage: used.usage,
-        models: names,
-    }))
+        models,
+    })
 }
 
 /// What the run of `seat` that the log `l` says is running used, for a
 /// stop recorded after its process is gone: read from its run file by
 /// the adapter its start recorded. `None` where it is not running.
-fn gone_run_used(
-    p: &Project,
-    l: &ris::project::Loaded,
-    seat: &str,
-) -> Result<Option<RunUsed>, CliError> {
-    let (Some(at), Some(cfg)) = (
-        l.state.running.get(&AgentName(seat.to_owned())),
-        p.config.agents.get(seat),
-    ) else {
-        return Ok(None);
-    };
+fn gone_run_used(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<RunUsed> {
+    let at = l.state.running.get(&AgentName(seat.to_owned()))?;
+    let cfg = p.config.agents.get(seat)?;
     let reads = ris::adapter::reading(cfg, l.log_text(*at, "runner"));
     run_used(p, reads, &ris::runner::run_file(&runs_dir(p), seat, *at))
 }

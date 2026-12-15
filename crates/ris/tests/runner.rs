@@ -489,22 +489,101 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     assert!(!shown.contains("model:"), "{shown}");
 }
 
+/// A project with one open phase, one item and an auditor seat `wren`
+/// whose agent is a stand-in that prints the file at `output`: what a
+/// test writes there is the run's output.
+struct UsageProject {
+    repo: std::path::PathBuf,
+    bin: std::path::PathBuf,
+    output: std::path::PathBuf,
+}
+
+impl UsageProject {
+    fn new(tag: &str) -> UsageProject {
+        let base = std::env::temp_dir().join(format!("ris-runner-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let repo = base.join("repo");
+        let bin = base.join("bin");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        // The stand-in prints the run the test wrote, so its JSON needs
+        // no quoting for the shell.
+        let output = base.join("output.jsonl");
+        let fake = bin.join("fake-agent");
+        fs::write(&fake, format!("#!/bin/sh\ncat '{}'\n", output.display())).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("README"), "base\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "base"]);
+        let p = UsageProject { repo, bin, output };
+        p.ris(&["init", "--local"]);
+        fs::write(
+            p.repo.join(".osiris/config.toml"),
+            "denylist = [\"example client\"]\ndocs_item = false\n\
+             [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+             [agents.wren]\nrole = \"auditor\"\n",
+        )
+        .unwrap();
+        p.ris(&["phase", "open", "usage"]);
+        p.ris(&["item", "add", "the item the run works"]);
+        p
+    }
+
+    /// Run ris as the person, which must succeed, and give its output.
+    fn ris(&self, args: &[&str]) -> String {
+        let out = ris(&self.repo, &self.bin, None, args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// The events of `kind` in the log.
+    fn events(&self, kind: &str) -> Vec<Value> {
+        self.ris(&["log"])
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|e| e["structure"]["event"] == kind)
+            .collect()
+    }
+}
+
+#[test]
+fn a_run_whose_model_name_is_refused_is_still_recorded_as_stopped() {
+    let p = UsageProject::new("refused-model");
+    // The model's name is on the project's denylist; the test assembles
+    // it from pieces so this file does not hold it whole.
+    let name = ["example", "client"].join(" ");
+    let result = serde_json::json!({
+        "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
+        "modelUsage": {name.clone(): {"inputTokens": 3, "outputTokens": 40,
+                                      "cacheReadInputTokens": 0,
+                                      "cacheCreationInputTokens": 0}}
+    });
+    fs::write(&p.output, format!("{result}\n")).unwrap();
+
+    p.ris(&["seat", "start", "wren"]);
+    assert_eq!(p.events("run_stopped").len(), 1, "the stop is recorded");
+    let used = p.events("run_used");
+    assert_eq!(used.len(), 1, "the use is recorded");
+    assert_eq!(used[0]["structure"]["usage"]["models"][0]["output"], 40);
+    assert_eq!(used[0]["text"].get("model.0"), None, "the name is left out");
+    assert!(!p.ris(&["log"]).contains(&name));
+    // The seat is not left running: it starts again.
+    p.ris(&["seat", "start", "wren"]);
+    assert_eq!(p.events("run_stopped").len(), 2);
+}
+
 #[test]
 fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
-    let base = std::env::temp_dir().join(format!("ris-runner-usage-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let base = fs::canonicalize(&base).unwrap();
-    let repo = base.join("repo");
-    let bin = base.join("bin");
-    fs::create_dir_all(&repo).unwrap();
-    fs::create_dir_all(&bin).unwrap();
-    // The stand-in prints the run the test wrote, so its JSON needs no
-    // quoting for the shell.
-    let output = base.join("output.jsonl");
-    let fake = bin.join("fake-agent");
-    fs::write(&fake, format!("#!/bin/sh\ncat '{}'\n", output.display())).unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let p = UsageProject::new("usage");
+    let output = &p.output;
     // One message on two lines, each with a block of its own and the
     // same usage, as Claude Code writes one.
     let message = |block: Value| {
@@ -542,42 +621,13 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
                                    "cacheCreationInputTokens": 50, "costUSD": 0.5}}
     });
     fs::write(
-        &output,
+        output,
         format!("{claims}\n{claimed}\n{said}\n{ran}\n{result}\n"),
     )
     .unwrap();
 
-    git(&repo, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join("README"), "base\n").unwrap();
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "base"]);
-    let r = |args: &[&str]| {
-        let out = ris(&repo, &bin, None, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
-    };
-    r(&["init", "--local"]);
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
-    r(&["phase", "open", "usage"]);
-    r(&["item", "add", "the item the run works"]);
-    let events = |kind: &str| -> Vec<Value> {
-        r(&["log"])
-            .lines()
-            .map(|l| serde_json::from_str::<Value>(l).unwrap())
-            .filter(|e| e["structure"]["event"] == kind)
-            .collect()
-    };
+    let r = |args: &[&str]| p.ris(args);
+    let events = |kind: &str| p.events(kind);
     let last_run = || -> Value {
         let json: Value = serde_json::from_str(&r(&["--json", "status"])).unwrap();
         json["data"]["seats"][0]["last_run"].clone()
@@ -670,7 +720,7 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
 
     // A run whose output reports no use records none, not zeros, and
     // status says so of the seat's latest run.
-    fs::write(&output, "not the tool's output\n").unwrap();
+    fs::write(output, "not the tool's output\n").unwrap();
     r(&["seat", "start", "wren"]);
     assert_eq!(events("run_used").len(), 1);
     assert_eq!(last_run(), Value::Null);
