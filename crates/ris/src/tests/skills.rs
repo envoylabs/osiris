@@ -44,12 +44,14 @@ fn front_matter_is_read_only_between_its_markers() {
     let skill = Skill {
         name: "x",
         text: "---\nname: x\ndescription:  what it is for \n---\ndescription: body\n",
+        roles: &[],
     };
     assert_eq!(skill.description(), "what it is for");
     assert_eq!(skill.front("missing"), None);
     let bare = Skill {
         name: "y",
         text: "description: no front matter\n",
+        roles: &[],
     };
     assert_eq!(bare.front("description"), None);
     assert_eq!(bare.description(), "");
@@ -85,6 +87,43 @@ fn tool(found: bool, missing: &[&'static str], differs: &[&'static str]) -> Tool
         folder: ".claude/skills",
         missing: missing.to_vec(),
         differs: differs.to_vec(),
+    }
+}
+
+#[test]
+fn the_commands_a_text_names_are_its_spans_and_its_fenced_lines() {
+    let text = "Run `git diff\nHEAD` or `ris show I-1`, never `git`.\n\n\
+                ```\ngit log --oneline <base>..<tip>   # its commits\n  ris map --list\ncargo test\n```\n\
+                Then `ris done`.\n";
+    assert_eq!(
+        commands_named(text, "git"),
+        ["git log --oneline <base>..<tip>", "git diff HEAD"]
+    );
+    assert_eq!(
+        commands_named(text, "ris"),
+        ["ris map --list", "ris show I-1", "ris done"]
+    );
+    assert!(commands_named(text, "cargo").contains(&"cargo test".to_owned()));
+    assert!(commands_named("no command here", "git").is_empty());
+}
+
+/// The rules tell a writing seat that it may run the simplify pass over
+/// its own change before `ris done`, and name the skill.
+#[test]
+fn the_rules_name_the_simplify_pass_for_a_writing_seat() {
+    let said = crate::project::RULES
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "A writing seat may run the simplify pass over its own change before `ris done`",
+        "`ris skill osiris-simplify`",
+        "`ris skill osiris-review`",
+    ] {
+        assert!(said.contains(part), "the rules do not say: {part}");
+    }
+    for name in ["osiris-simplify", "osiris-review"] {
+        assert!(named(name).is_some(), "{name}");
     }
 }
 

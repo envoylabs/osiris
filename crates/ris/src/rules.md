@@ -258,6 +258,13 @@ reads them the same way, whatever its agent tool has loaded: `ris
 skill` lists them with what each is for, and `ris skill <name>` prints
 one. Follow a skill as its text says.
 
+Two of them read a change set, a range of commits, and report on it:
+the review (`ris skill osiris-review`) looks for defects, and the
+simplify pass (`ris skill osiris-simplify`) for code that could be
+said more simply. A writing seat may run the simplify pass over its
+own change before `ris done`, and makes the changes it finds itself;
+nothing waits for it.
+
 ## Onboarding a project
 
 To load an existing project's backlog and standing decisions, follow

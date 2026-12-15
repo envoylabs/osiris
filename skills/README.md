@@ -11,7 +11,8 @@ ris skill osiris-onboard   # one skill's text
 ```
 
 A skill added here is added to `SHIPPED` in `crates/ris/src/skills.rs`
-too; a test fails for a folder that is not compiled in.
+too, with the roles whose seats can follow it; a test fails for a
+folder that is not compiled in.
 
 For the person's own sessions, and a seat that loads the person's
 setup, the person writes them into the user skills folder of each agent
@@ -31,6 +32,21 @@ the skills change: `ris up` says when a tool's folder is behind.
 
 - `osiris-onboard`: load an existing project into osiris: checks, a
   backlog and standing decisions, imported after the person approves.
+- `osiris-review`: review a change set for defects, and report each
+  with where it is and the input or state that shows it.
+- `osiris-simplify`: go over a change set for code that repeats what
+  the project has, can be said more simply, does needless work or sits
+  at the wrong level, and report each with what to do instead.
 
-Each skill's steps use only `ris` commands; a test checks that every
-command a skill names exists, so they do not drift apart.
+The last two read a change set, which is a range of commits read with
+git: a phase's whole change for an auditor, a seat's own commit for a
+writing seat. They are for the roles that may read history with git,
+which an advisor may not.
+
+Each skill's steps use only commands a seat's role allows: `ris`, and
+for a skill that reads a change set the git commands that read
+history. Two tests keep the skills and the seats' limits from drifting
+apart: every `ris` command a skill names exists, and every `ris` and
+`git` command a skill names is allowed to each role the skill is for,
+by the same list a seat of that role is started with
+(`crates/ris/tests/skills.rs`).

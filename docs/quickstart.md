@@ -348,6 +348,18 @@ their names and leaving every other alone; `--check` added says what
 it would write and writes nothing. Run it again when the skills change:
 `ris up` says, in a line, when a tool's folder is behind.
 
+Two of the skills go over a change set, a range of commits read with
+git: a phase's whole change (`git diff main...phase/P-1`), or one
+commit. The review (`ris skill osiris-review`) looks for defects, and
+reports each with where it is and the input or state that shows it.
+The simplify pass (`ris skill osiris-simplify`) looks for code that
+repeats what the project already has, can be said more simply, does
+needless work or sits at the wrong level, and reports each with what
+to do instead. Both hold the change to the project's rules file, and
+both name only commands a writing seat and an auditor may run, so
+either follows them on any agent tool. A writing seat may run the
+simplify pass over its own change before `ris done`.
+
 Seats work only the open phase's items. An item's phase is a tag: the
 open phase, a later one by its number, or none, which is the backlog.
 An item added while a phase is open is that phase's unless `--phase`

@@ -16,21 +16,74 @@ use std::io;
 use std::path::Path;
 
 use crate::adapter::{self, Adapter};
-use crate::config::RunnerConfig;
+use crate::config::{Role, RunnerConfig};
 
-/// A skill as shipped: the name of its folder and the text of its
-/// `SKILL.md`.
+/// A skill as shipped: the name of its folder, the text of its
+/// `SKILL.md`, and the roles whose seats can follow it. Every `ris` and
+/// `git` command the text names is one each of those roles may run,
+/// which a test holds against the seats' allow rules.
 #[derive(Clone, Copy, Debug)]
 pub struct Skill {
     pub name: &'static str,
     pub text: &'static str,
+    pub roles: &'static [Role],
 }
 
+/// The roles that read history with git: the writing seats, which may
+/// run any git command, and the auditor, which may only read with it.
+/// An advisor runs `ris` alone, so a skill that reads a change set is
+/// not one it can follow.
+const READS_GIT: &[Role] = &[Role::Lead, Role::Builder, Role::Auditor];
+
 /// Every skill osiris ships, by name.
-pub const SHIPPED: &[Skill] = &[Skill {
-    name: "osiris-onboard",
-    text: include_str!("../../../skills/osiris-onboard/SKILL.md"),
-}];
+pub const SHIPPED: &[Skill] = &[
+    Skill {
+        name: "osiris-onboard",
+        text: include_str!("../../../skills/osiris-onboard/SKILL.md"),
+        roles: &[Role::Lead, Role::Builder],
+    },
+    Skill {
+        name: "osiris-review",
+        text: include_str!("../../../skills/osiris-review/SKILL.md"),
+        roles: READS_GIT,
+    },
+    Skill {
+        name: "osiris-simplify",
+        text: include_str!("../../../skills/osiris-simplify/SKILL.md"),
+        roles: READS_GIT,
+    },
+];
+
+/// The commands of `program` that `text` names: each code span, and
+/// each line of a fenced block, that starts with the program's name and
+/// a space, without a trailing `#` comment. A span that wraps over a
+/// line end is read as one line.
+pub fn commands_named(text: &str, program: &str) -> Vec<String> {
+    let lead = format!("{program} ");
+    let mut out = Vec::new();
+    let mut fenced = false;
+    let mut prose = String::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        } else if fenced {
+            let command = line.split(" #").next().unwrap_or("").trim();
+            if command.starts_with(&lead) {
+                out.push(command.to_owned());
+            }
+        } else {
+            prose.push_str(line.trim());
+            prose.push(' ');
+        }
+    }
+    // Outside the fences, every second piece between backticks is a span.
+    for span in prose.split('`').skip(1).step_by(2) {
+        if span.starts_with(&lead) {
+            out.push(span.trim().to_owned());
+        }
+    }
+    out
+}
 
 impl Skill {
     /// The value of `key` in the front matter: the lines between a

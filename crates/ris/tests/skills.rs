@@ -1,6 +1,8 @@
 //! The skills osiris ships, as `ris skill` gives them: every `ris
 //! <command>` a skill names is a real command, so the skills cannot
-//! drift from the CLI unnoticed; the list and each text are what is
+//! drift from the CLI unnoticed; every `ris` and `git` command one
+//! names is allowed to each role the skill is for, by the hook that
+//! holds a seat to its role; the list and each text are what is
 //! compiled in; an unknown name is refused; and every role may read
 //! them. A skill folder that is not compiled in fails the unit test
 //! beside `crates/ris/src/skills.rs`, so every skill is read here.
@@ -12,8 +14,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use ris::skills::SHIPPED;
-use serde_json::Value;
+use ris::adapter::claude::allowlist;
+use ris::config::{ChecksConfig, Role};
+use ris::hook::{Limits, Verdict, decide};
+use ris::skills::{SHIPPED, commands_named};
+use serde_json::{Value, json};
 
 fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
@@ -53,10 +58,10 @@ fn every_ris_command_in_a_skill_exists() {
     let dir = scratch("commands");
     let mut checked = 0;
     for skill in SHIPPED {
-        let text = skill.text;
-        for (i, _) in text.match_indices("`ris ") {
-            let rest = &text[i + 5..];
-            let word: String = rest
+        let named = commands_named(skill.text, "ris");
+        assert!(!named.is_empty(), "{} names no ris command", skill.name);
+        for command in named {
+            let word: String = command["ris ".len()..]
                 .chars()
                 .take_while(|c| c.is_ascii_lowercase() || *c == '-')
                 .collect();
@@ -97,6 +102,86 @@ fn onboarding_asks_for_constraints_before_reading_the_project() {
         assert!(recorded < at(reads), "the constraints come after `{reads}`");
     }
     assert!(text.contains("If agents may not work on the code, stop here"));
+}
+
+/// What the hook that holds a seat to its role says of `command` for a
+/// seat of `role` in a project that adds nothing to the role's list. A
+/// placeholder (`<base>`, `<main line>`) stands for one word.
+fn verdict(role: Role, command: &str) -> Verdict {
+    let mut plain = String::new();
+    let mut rest = command;
+    while let Some((before, after)) = rest.split_once('<') {
+        plain.push_str(before);
+        plain.push('x');
+        rest = after.split_once('>').expect("a placeholder closes").1;
+    }
+    plain.push_str(rest);
+    let limits = Limits {
+        role,
+        allow: allowlist(role, &ChecksConfig::default(), &[]),
+        protected: Vec::new(),
+        closed: Vec::new(),
+    };
+    decide(
+        &limits,
+        &json!({"tool_name": "Bash", "tool_input": {"command": plain}}),
+    )
+}
+
+#[test]
+fn a_skill_names_only_commands_its_roles_may_run() {
+    for skill in SHIPPED {
+        assert!(!skill.roles.is_empty(), "{} is for no role", skill.name);
+        let mut named = commands_named(skill.text, "ris");
+        named.extend(commands_named(skill.text, "git"));
+        for command in &named {
+            for role in skill.roles {
+                assert_eq!(
+                    verdict(*role, command),
+                    Verdict::Allowed,
+                    "{} names `{command}`, which a {} seat may not run",
+                    skill.name,
+                    role.as_str()
+                );
+            }
+        }
+    }
+}
+
+/// The check above can fail: a command that writes history is refused
+/// to an auditor, and any git command to an advisor.
+#[test]
+fn the_check_of_a_skill_s_commands_refuses_what_a_role_may_not_run() {
+    assert_eq!(
+        verdict(Role::Auditor, "git diff <base>...<tip>"),
+        Verdict::Allowed
+    );
+    assert_ne!(verdict(Role::Auditor, "git commit -m x"), Verdict::Allowed);
+    assert_ne!(
+        verdict(Role::Auditor, "git status --porcelain"),
+        Verdict::Allowed
+    );
+    assert_ne!(
+        verdict(Role::Advisor, "git log --oneline"),
+        Verdict::Allowed
+    );
+    assert_eq!(verdict(Role::Advisor, "ris show I-1"), Verdict::Allowed);
+}
+
+/// The two skills that read a change set are for every role that may
+/// read history with git, the auditor among them.
+#[test]
+fn the_review_and_the_simplify_pass_are_for_writing_seats_and_auditors() {
+    for name in ["osiris-review", "osiris-simplify"] {
+        let skill = ris::skills::named(name).expect(name);
+        for role in [Role::Lead, Role::Builder, Role::Auditor] {
+            assert!(skill.roles.contains(&role), "{name}: {}", role.as_str());
+        }
+        assert!(
+            !commands_named(skill.text, "git").is_empty(),
+            "{name} reads no change set"
+        );
+    }
 }
 
 #[test]
