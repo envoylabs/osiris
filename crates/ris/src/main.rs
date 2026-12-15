@@ -458,6 +458,15 @@ enum ItemCmd {
     BringIn {
         item: ItemId,
     },
+    /// The item that last changed a line of a file, as this checkout's
+    /// history has it: the item whose merged commit last changed the
+    /// line, or the item a commit's `Item:` trailer names. For naming
+    /// the work an item corrects (`ris item add --reworks`).
+    Changed {
+        /// The file and the line, as `<path>:<line>`, the path relative
+        /// to the current directory.
+        at: String,
+    },
     /// Tag an item nobody has started for a phase: the open one, a
     /// later one by its number (it has the item when it opens), or
     /// `none` for the backlog. The person's and the advisor's; a move
@@ -674,6 +683,12 @@ struct ItemAdd {
     /// decision's follow-up first (`ris decision follow D-n`).
     #[arg(long = "carries")]
     carries: Vec<DecisionId>,
+    /// The merged item whose work this one corrects: for an item raised
+    /// to fix merged work, from a finding or found in old code (`ris
+    /// item changed` names the item that last changed a line). It holds
+    /// nothing back.
+    #[arg(long)]
+    reworks: Option<ItemId>,
     /// The phase to tag it for: the open one, a later one by its
     /// number (the person's and the advisor's to name), or `none` for
     /// the backlog. Without this, the open phase; none when no phase
@@ -1199,6 +1214,7 @@ fn item(p: &mut Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliE
         ItemCmd::Supersede { item, by } => cmd::item::supersede(p, actor, *item, *by),
         ItemCmd::Retire { items, reason } => cmd::item::retire(p, actor, items, reason),
         ItemCmd::BringIn { item } => cmd::item::bring_in(p, actor, *item),
+        ItemCmd::Changed { at } => cmd::item::changed(p, at),
     }
 }
 

@@ -89,6 +89,10 @@ pub struct Index {
     /// For each decision, the items that carry it out, in id order.
     #[serde(default)]
     pub carried_by: BTreeMap<DecisionId, Vec<ItemId>>,
+    /// For each item, the items added to correct its merged work, in
+    /// the order added.
+    #[serde(default)]
+    pub reworked_by: BTreeMap<ItemId, Vec<ItemId>>,
 }
 
 /// The index disagrees with a scan of the items and decisions: a bug in
@@ -256,6 +260,9 @@ impl State {
             for d in &i.carries {
                 ix.carried_by.entry(*d).or_default().push(i.id);
             }
+            if let Some(r) = i.reworks {
+                ix.reworked_by.entry(r).or_default().push(i.id);
+            }
         }
         for d in self.decisions.values() {
             if let Some(a) = d.about {
@@ -315,6 +322,11 @@ impl State {
         self.decisions
             .values()
             .filter(|d| matches!(d.state, DecisionState::Open))
+    }
+
+    /// Items added to correct `item`'s merged work, in the order added.
+    pub fn reworked_by(&self, item: ItemId) -> &[ItemId] {
+        self.index.reworked_by.get(&item).map_or(&[], Vec::as_slice)
     }
 
     /// Items that carry out `decision`, in id order.
@@ -396,7 +408,8 @@ impl State {
                 phase,
                 checks,
                 depends_on,
-            } => self.item_added(seq, *item, *phase, checks, depends_on),
+                reworks,
+            } => self.item_added(seq, *item, *phase, checks, depends_on, *reworks),
             Structure::ItemScoped { item, phase } => {
                 // The phase may be one not opened yet: a tag is a plan.
                 self.item_mut(seq, *item)?.phase = *phase;
@@ -607,6 +620,7 @@ impl State {
         phase: Option<PhaseId>,
         checks: &[crate::ids::CheckId],
         depends_on: &[ItemId],
+        reworks: Option<ItemId>,
     ) {
         self.items.insert(
             item,
@@ -622,10 +636,14 @@ impl State {
                 audited_by: Vec::new(),
                 state: ItemState::Ready,
                 carries: Vec::new(),
+                reworks,
             },
         );
         for d in depends_on {
             self.index.dependents.entry(*d).or_default().push(item);
+        }
+        if let Some(r) = reworks {
+            self.index.reworked_by.entry(r).or_default().push(item);
         }
     }
 

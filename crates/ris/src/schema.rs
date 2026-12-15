@@ -73,6 +73,14 @@ pub struct Item {
     /// The decisions it carries out, in id order; absent when none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub carries: Vec<DecisionId>,
+    /// The merged item whose work it corrects; absent when it names
+    /// none. Unlike `depends_on`, it holds nothing back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reworks: Option<ItemId>,
+    /// The items added to correct its merged work, in the order added;
+    /// in `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reworked_by: Option<Vec<ItemId>>,
     /// The decisions about it; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decisions: Option<Vec<Decision>>,
@@ -261,7 +269,7 @@ pub struct GraphNode {
 pub struct GraphEdge {
     pub from: String,
     pub to: String,
-    /// `blocks`, `informs` or `met`.
+    /// `blocks`, `informs`, `met` or `reworks`.
     pub kind: &'static str,
 }
 
@@ -579,6 +587,21 @@ pub struct ItemAdded {
     pub item: ItemId,
     /// The phase it is tagged for; null when it has none.
     pub phase: Option<PhaseId>,
+}
+
+/// `ris item changed`: what last changed one line of a file.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LineChanged {
+    /// The file, as the command named it.
+    pub path: String,
+    pub line: u32,
+    /// The commit that last changed the line; null where the change is
+    /// not committed yet.
+    pub commit: Option<String>,
+    /// The item whose work that commit is: the item the log records as
+    /// merged at it, or else the item its `Item:` trailer names; null
+    /// where it is no item's.
+    pub item: Option<ItemId>,
 }
 
 /// `ris item phase`.
@@ -1506,6 +1529,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("item supersede", g.subschema_for::<Superseded>()),
         ("item retire", g.subschema_for::<Retired>()),
         ("item bring-in", g.subschema_for::<BroughtIn>()),
+        ("item changed", g.subschema_for::<LineChanged>()),
         ("ready", g.subschema_for::<Ready>()),
         ("claim", g.subschema_for::<Brief>()),
         ("release", g.subschema_for::<ItemRef>()),

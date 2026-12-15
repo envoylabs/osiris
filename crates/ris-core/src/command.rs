@@ -73,6 +73,9 @@ pub enum Command {
         tag: Tag,
         /// The decisions the item carries out; each must exist.
         carries: Vec<DecisionId>,
+        /// The item whose merged work this one corrects; it must have
+        /// merged.
+        reworks: Option<ItemId>,
     },
     /// Take a queued decision's follow-up, so no one else queues work
     /// for it while it is held. A paused seat is refused.
@@ -502,7 +505,18 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             depends_on,
             tag,
             carries,
-        } => item_add(state, goal, checks, depends_on, tag, carries),
+            reworks,
+        } => item_add(
+            state,
+            goal,
+            Links {
+                checks,
+                depends_on,
+                carries,
+                reworks: *reworks,
+            },
+            tag,
+        ),
 
         Command::FollowUpTake { decision, by } => follow_up_take(state, kind, *decision, by),
         Command::FollowUpReturn { decision, by } => follow_up_return(state, kind, *decision, by),
@@ -785,14 +799,22 @@ fn phase_close(
     Ok(effects)
 }
 
-fn item_add(
-    state: &State,
-    goal: &Text,
-    checks: &[CheckId],
-    depends_on: &[ItemId],
-    tag: &Tag,
-    carries: &[DecisionId],
-) -> Result<Vec<Effect>, Refusal> {
+/// What a new item is linked to: its checks, the items it waits on,
+/// the decisions it carries out and the merged work it corrects.
+struct Links<'a> {
+    checks: &'a [CheckId],
+    depends_on: &'a [ItemId],
+    carries: &'a [DecisionId],
+    reworks: Option<ItemId>,
+}
+
+fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<Effect>, Refusal> {
+    let Links {
+        checks,
+        depends_on,
+        carries,
+        reworks,
+    } = links;
     for d in carries {
         if !state.decisions.contains_key(d) {
             return Err(Refusal::UnknownDecision(*d));
@@ -812,6 +834,12 @@ fn item_add(
             return Err(Refusal::DependsOnRetired(*d));
         }
     }
+    if let Some(r) = reworks {
+        let reworked = state.items.get(&r).ok_or(Refusal::UnknownItem(r))?;
+        if !matches!(reworked.state, ItemState::Merged { .. }) {
+            return Err(Refusal::ReworksUnmerged(r));
+        }
+    }
     let item = state.next_item_id();
     // Added where the log stands, in the open phase or in none, which is
     // what a phase's tally counts by; a tag for anywhere else is its own
@@ -822,6 +850,7 @@ fn item_add(
             phase: open,
             checks: checks.to_vec(),
             depends_on: depends_on.to_vec(),
+            reworks,
         })
         .with("goal", goal),
     ];

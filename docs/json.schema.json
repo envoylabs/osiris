@@ -1913,7 +1913,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "`blocks`, `informs` or `met`.",
+          "description": "`blocks`, `informs`, `met` or `reworks`.",
           "type": "string"
         },
         "to": {
@@ -2281,6 +2281,27 @@
             "null"
           ]
         },
+        "reworked_by": {
+          "description": "The items added to correct its merged work, in the order added;\nin `ris show I-n` only.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reworks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The merged item whose work it corrects; absent when it names\nnone. Unlike `depends_on`, it holds nothing back."
+        },
         "state": {
           "description": "`ready`, `claimed`, `blocked`, `done`, `merged`, `superseded` or\n`retired`.",
           "type": "string"
@@ -2444,6 +2465,45 @@
         "level",
         "why",
         "seat"
+      ],
+      "type": "object"
+    },
+    "LineChanged": {
+      "description": "`ris item changed`: what last changed one line of a file.",
+      "properties": {
+        "commit": {
+          "description": "The commit that last changed the line; null where the change is\nnot committed yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The item whose work that commit is: the item the log records as\nmerged at it, or else the item its `Item:` trailer names; null\nwhere it is no item's."
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The file, as the command named it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "commit",
+        "item"
       ],
       "type": "object"
     },
@@ -4541,6 +4601,19 @@
         },
         {
           "additionalProperties": false,
+          "description": "A new item names as the work it corrects an item that has not\nmerged: a fault in work not yet merged is a finding for its\nauthor.",
+          "properties": {
+            "reworks_unmerged": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "reworks_unmerged"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Only a taken substantive decision has a follow-up; this one is\nopen, or mechanical.",
           "properties": {
             "no_follow_up": {
@@ -5781,7 +5854,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.",
+          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit names one; it holds nothing back, as `depends_on` does. Left\nout of the stored form when absent, so that an event written\nbefore it existed keeps its hash.",
           "properties": {
             "checks": {
               "items": {
@@ -5806,6 +5879,16 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/PhaseId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reworks": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemId"
                 },
                 {
                   "type": "null"
@@ -6979,6 +7062,9 @@
     "data.item_bring-in": {
       "$ref": "#/$defs/BroughtIn"
     },
+    "data.item_changed": {
+      "$ref": "#/$defs/LineChanged"
+    },
     "data.item_phase": {
       "$ref": "#/$defs/ItemTagged"
     },
@@ -7184,6 +7270,9 @@
             },
             {
               "$ref": "#/$defs/data.item_bring-in"
+            },
+            {
+              "$ref": "#/$defs/data.item_changed"
             },
             {
               "$ref": "#/$defs/data.ready"

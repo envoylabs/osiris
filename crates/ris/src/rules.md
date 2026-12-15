@@ -72,6 +72,11 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   phase is open. Tagging an item for a later phase (`--phase P-9`,
   `ris item phase I-7 P-9`) is planning: the person's and the
   advisor's, and `ris` refuses any other seat.
+- An item raised to fix work that has merged names that work:
+  `ris item add --reworks I-7 "..."`. Where the fault is in older
+  code, `ris item changed <path>:<line>` names the item that last
+  changed the line. Work not yet merged is not reworked: its fault is
+  a finding for its author.
 - A question that stops you goes into `ris`, never only into your
   output: raise it as a decision about the item (see Decisions), set
   the item aside, and take another. Nobody reads a question left in a
@@ -222,7 +227,9 @@ that should have been substantive. Findings go to the author with
 `ris send <author> --kind finding --about I-n "..."`; a finding the
 author disputes is raised as a substantive decision. `ris audit I-n`
 records the review. Merges never wait for it: findings are fixed
-forward.
+forward. A fault the auditor raises as an item, rather than as a
+finding, names the merged work it corrects with `ris item add
+--reworks I-n`.
 
 As it reads the phase's diffs, an auditor records how closely the
 person should read each changed file, for the map (`ris map`):

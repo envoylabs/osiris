@@ -108,11 +108,17 @@ pub enum Structure {
     },
     /// `phase` is the phase open when the item was added, or null when
     /// none was: the item then has no phase, which is the backlog.
+    /// `reworks` is the merged item whose work this one corrects, where
+    /// it names one; it holds nothing back, as `depends_on` does. Left
+    /// out of the stored form when absent, so that an event written
+    /// before it existed keeps its hash.
     ItemAdded {
         item: ItemId,
         phase: Option<PhaseId>,
         checks: Vec<CheckId>,
         depends_on: Vec<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reworks: Option<ItemId>,
     },
     /// An item's phase tag changed: to the open phase, to a later phase
     /// by number (one not opened yet, which has the item when it

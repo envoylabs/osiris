@@ -141,6 +141,13 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
     if !i.carries.is_empty() {
         s.push_str(&format!("  carries out: {}\n", comma_list(&i.carries)));
     }
+    if let Some(r) = i.reworks {
+        s.push_str(&format!("  reworks: {r}\n"));
+    }
+    let reworked_by = l.state.reworked_by(i.id);
+    if !reworked_by.is_empty() {
+        s.push_str(&format!("  reworked by: {}\n", comma_list(reworked_by)));
+    }
     match &i.state {
         ItemState::Claimed { agent } => s.push_str(&format!("  held by: {agent}\n")),
         ItemState::Blocked { on } => s.push_str(&format!(
@@ -197,6 +204,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
         }
     }
     let mut data = item_json(l, i);
+    data.reworked_by = Some(reworked_by.to_vec());
     data.decisions = Some(decisions.iter().map(|d| decision_json(l, d)).collect());
     data.check_runs = Some(
         i.check_runs

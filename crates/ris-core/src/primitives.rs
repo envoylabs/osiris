@@ -70,6 +70,10 @@ pub struct Item {
     /// added, or recorded as a decision's follow-up.
     #[serde(default)]
     pub carries: Vec<DecisionId>,
+    /// The merged item whose work this one corrects, named when it was
+    /// added. Unlike `depends_on`, it holds nothing back.
+    #[serde(default)]
+    pub reworks: Option<ItemId>,
 }
 
 /// One run of one check against an item.

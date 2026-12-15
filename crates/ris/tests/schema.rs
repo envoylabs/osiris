@@ -369,6 +369,10 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     let done = r.ok(heron, &["done", "I-1"]);
     let evidence = done["evidence"][0].as_str().expect("evidence").to_owned();
     r.ok(heron, &["merge", "I-1"]);
+    let changed = r.ok(None, &["item", "changed", "src/lib.rs:3"]);
+    assert_eq!(changed["item"], "I-1", "{changed}");
+    let base = r.ok(None, &["item", "changed", "README:1"]);
+    assert_eq!(base["item"], Value::Null, "{base}");
     r.ok(None, &["show", &evidence]);
     r.ok(None, &["show", "I-1"]);
     r.ok(None, &["show", "D-1"]);

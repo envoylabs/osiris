@@ -133,6 +133,7 @@ fn add_docs_item(p: &mut Project) -> Result<Option<ItemId>, CliError> {
         depends_on: Vec::new(),
         tag: ris_core::command::Tag::Open,
         carries: Vec::new(),
+        reworks: None,
     })?;
     Ok(Some(*l.state.items.keys().last().expect("just added")))
 }

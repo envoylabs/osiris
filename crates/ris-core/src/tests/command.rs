@@ -65,6 +65,7 @@ fn with_phase_and_item() -> Harness {
         checks: vec![CheckId("test".into())],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     });
     h
 }
@@ -80,6 +81,7 @@ fn item_in(kind: ItemStateKind) -> Harness {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     });
     if kind == ItemStateKind::Ready {
         return h;
@@ -276,6 +278,7 @@ fn backlog_item() -> Harness {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     });
     h
 }
@@ -644,6 +647,7 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
+        reworks: None,
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -740,6 +744,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
+        reworks: None,
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -760,6 +765,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
                 checks: vec![],
                 depends_on: vec![dep],
                 carries: vec![],
+                reworks: None,
             }),
             Err(Refusal::DependsOnRetired(dep))
         );
@@ -810,6 +816,7 @@ fn the_reverse_index_always_matches_a_scan() {
                         checks: vec![],
                         depends_on,
                         carries: vec![],
+                        reworks: None,
                     });
                 }
                 2 if items > 0 => {
@@ -1165,6 +1172,75 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
+/// An item added to correct `reworked`'s work.
+fn rework_of(reworked: ItemId) -> Command {
+    Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t("fix what it left"),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: Some(reworked),
+    }
+}
+
+#[test]
+fn an_item_names_the_merged_work_it_reworks_and_is_not_held_back() {
+    let mut h = item_in(ItemStateKind::Merged);
+    h.must(rework_of(ItemId(1)));
+    let rework = *h.state.items.keys().last().unwrap();
+    assert_eq!(h.state.items[&rework].reworks, Some(ItemId(1)));
+    assert!(h.state.items[&rework].depends_on.is_empty());
+    assert_eq!(h.state.reworked_by(ItemId(1)), [rework]);
+    assert!(
+        h.state.ready().any(|i| i.id == rework),
+        "a rework link holds nothing back"
+    );
+    assert_eq!(h.state.check_index(), Ok(()));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn reworking_an_item_that_has_not_merged_is_refused() {
+    for kind in [
+        ItemStateKind::Ready,
+        ItemStateKind::Claimed,
+        ItemStateKind::Done,
+    ] {
+        let mut h = item_in(kind);
+        assert_eq!(
+            h.run(rework_of(ItemId(1))),
+            Err(Refusal::ReworksUnmerged(ItemId(1))),
+            "{kind:?}"
+        );
+    }
+    let mut h = with_phase_and_item();
+    assert_eq!(
+        h.run(rework_of(ItemId(9))),
+        Err(Refusal::UnknownItem(ItemId(9)))
+    );
+}
+
+#[test]
+fn an_item_added_before_reworks_existed_loads_and_is_stored_as_written() {
+    // The stored form is what the chain hashes: an event without the key
+    // loads with none and serialises as it was written.
+    let before = r#"{"event":"item_added","item":"I-1","phase":"P-1","checks":[],"depends_on":[]}"#;
+    let s: Structure = serde_json::from_str(before).unwrap();
+    assert!(matches!(s, Structure::ItemAdded { reworks: None, .. }));
+    assert_eq!(serde_json::to_string(&s).unwrap(), before);
+    let with = Structure::ItemAdded {
+        item: ItemId(2),
+        phase: None,
+        checks: vec![],
+        depends_on: vec![],
+        reworks: Some(ItemId(1)),
+    };
+    let stored = serde_json::to_value(&with).unwrap();
+    assert_eq!(stored["reworks"], "I-1");
+    assert_eq!(stored["depends_on"], serde_json::json!([]));
+}
+
 #[test]
 fn a_runs_use_with_no_shares_is_stored_as_before_shares_existed() {
     // The stored form is what the chain hashes, so a record of use
@@ -1196,6 +1272,7 @@ fn dependencies_must_merge_before_a_claim() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
+        reworks: None,
     });
     assert_eq!(h.state.ready().count(), 1);
     assert_eq!(
@@ -1330,6 +1407,7 @@ fn add(tag: Tag) -> Command {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     }
 }
 
@@ -1697,6 +1775,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
         checks: vec![],
         depends_on: vec![],
         carries: vec![DecisionId(1), DecisionId(1)],
+        reworks: None,
     });
     assert_eq!(h.state.items[&ItemId(3)].carries, vec![DecisionId(1)]);
     assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(3)]);
@@ -1707,6 +1786,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
             checks: vec![],
             depends_on: vec![],
             carries: vec![DecisionId(9)],
+            reworks: None,
         }),
         Err(Refusal::UnknownDecision(DecisionId(9)))
     );

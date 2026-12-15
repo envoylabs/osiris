@@ -83,10 +83,10 @@ fn edges_drawn(text: &str) -> Vec<(String, String, String)> {
         let depth = start / 4;
         stack.truncate(depth);
         if depth > 0 {
-            let kind = if chars[start - 3] == '╌' {
-                "informs"
-            } else {
-                "blocks"
+            let kind = match chars[start - 3] {
+                '╌' => "informs",
+                '┈' => "reworks",
+                _ => "blocks",
             };
             out.push((stack[depth - 1].clone(), id.clone(), kind.to_owned()));
         }

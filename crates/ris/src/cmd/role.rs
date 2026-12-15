@@ -110,7 +110,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             action: SeatCmd::Fault { .. },
         }
         | Cmd::Item {
-            action: ItemCmd::Add(_) | ItemCmd::Phase { .. },
+            action: ItemCmd::Add(_) | ItemCmd::Phase { .. } | ItemCmd::Changed { .. },
         }
         | Cmd::Decision {
             action:

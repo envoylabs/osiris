@@ -19,7 +19,9 @@
 //!   aside on it, `informs` otherwise;
 //! - an item to each item that depends on it: `blocks` while the
 //!   dependency is unmerged (it must merge first), `met` once it has
-//!   merged.
+//!   merged;
+//! - a merged item to each item added to correct its work: `reworks`,
+//!   which holds nothing back.
 //!
 //! The links come from the reverse index, and an item stands for the
 //! items it replaced. A node with two parents is drawn under the first one reached and shown as
@@ -59,12 +61,14 @@ impl std::fmt::Display for Node {
 
 /// How hard a link is: the target cannot proceed until the source
 /// resolves (`Blocks`), proceeds and is shaped by it (`Informs`), or
-/// waited on a dependency that has since merged (`Met`).
+/// waited on a dependency that has since merged (`Met`). `Reworks`
+/// holds nothing back: the target corrects the source's merged work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Blocks,
     Informs,
     Met,
+    Reworks,
 }
 
 impl Kind {
@@ -73,6 +77,7 @@ impl Kind {
             Self::Blocks => "blocks",
             Self::Informs => "informs",
             Self::Met => "met",
+            Self::Reworks => "reworks",
         }
     }
 }
@@ -83,8 +88,9 @@ impl Kind {
 pub struct Row {
     pub node: Node,
     /// The branches of the lines above it that run past it (`│   ` or
-    /// blank), then its own: `├── ` or `└── `, and `├╌╌ ` or `└╌╌ `
-    /// where its parent informs it. Empty for a root.
+    /// blank), then its own: `├── ` or `└── `, `├╌╌ ` or `└╌╌ ` where
+    /// its parent informs it, and `├┈┈ ` or `└┈┈ ` where it reworks its
+    /// parent. Empty for a root.
     pub branch: String,
     pub above: bool,
 }
@@ -186,6 +192,12 @@ impl Graph {
                         _ => Kind::Blocks,
                     };
                     edges.entry(from).or_default().push((n, kind));
+                }
+            }
+            if let Some(reworked) = s.items[&item].reworks {
+                let from = Node::Item(s.current(reworked));
+                if nodes.contains(&from) {
+                    edges.entry(from).or_default().push((n, Kind::Reworks));
                 }
             }
         }
@@ -300,6 +312,8 @@ impl Graph {
             (Some(Kind::Blocks | Kind::Met), true) => ("└── ", "    "),
             (Some(Kind::Informs), false) => ("├╌╌ ", "│   "),
             (Some(Kind::Informs), true) => ("└╌╌ ", "    "),
+            (Some(Kind::Reworks), false) => ("├┈┈ ", "│   "),
+            (Some(Kind::Reworks), true) => ("└┈┈ ", "    "),
         };
         let above = !drawn.insert(node);
         rows.push(Row {

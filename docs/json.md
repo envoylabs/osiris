@@ -66,9 +66,22 @@ is `plugins and MCP servers: not named in this tool's output`.
   unmerged dependency also has `waiting_on`, the ids it waits on; the
   text output shows it as `waiting`, and `ris ready` leaves it out.
 - Graph edges (`ris summary`'s `graph`) have `from`, `to` and `kind`:
-  `blocks` (the target waits), `informs` (it proceeds) or `met` (the
-  target depended on an item that has merged). Graph nodes have `id`
-  and `state`, and an item node has its `phase`.
+  `blocks` (the target waits), `informs` (it proceeds), `met` (the
+  target depended on an item that has merged) or `reworks` (the target
+  corrects the source's merged work, and waits on nothing). Graph nodes
+  have `id` and `state`, and an item node has its `phase`.
+- An item names the merged work it corrects in `reworks`, an item id,
+  absent when it names none; `depends_on` keeps its form and meaning.
+  `ris show I-n` adds `reworked_by`, the items added to correct its
+  merged work, in the order added. `ris item add --reworks I-n` writes
+  the link as `reworks` on its `item_added` event, left out of the
+  event when absent, and is refused with `{"reworks_unmerged": "I-n"}`
+  for an item that has not merged.
+- `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
+  commit `git blame` gives for the line in the current checkout (null
+  where it is not committed yet), and `item`, the item the log records
+  as merged at that commit, or else the item its `Item:` trailer names
+  (null where it is no item's).
 - Hashes are 64 lowercase hex characters.
 - Actors are typed: `{"kind": "person"}` or
   `{"kind": "agent", "seat": "heron"}`.
@@ -194,7 +207,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   merged, superseded or retired, and not named in the same command,
   waits on it (directly, or through an item it replaced), and
   `{"depends_on_retired": "I-n"}` for `ris item add --depends` naming a
-  retired item.
+  retired item, and `{"reworks_unmerged": "I-n"}` for `ris item add
+  --reworks` naming an item that has not merged.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
 - `ris inbox` as a seat: `holding`, the items it has claimed;

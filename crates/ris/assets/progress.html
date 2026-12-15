@@ -226,7 +226,8 @@
       var branch = "";
       var carry = "";
       if (kind) {
-        branch = (last ? "└" : "├") + (kind === "informs" ? "╌╌ " : "── ");
+        branch = (last ? "└" : "├") +
+          (kind === "informs" ? "╌╌ " : kind === "reworks" ? "┈┈ " : "── ");
         carry = last ? "    " : "│   ";
       }
       var above = drawn[id] === true;

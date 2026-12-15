@@ -142,6 +142,10 @@ pub enum Refusal {
     RetireWaitedOn { item: ItemId, waiting: Vec<ItemId> },
     /// A new item cannot depend on a retired one, which never merges.
     DependsOnRetired(ItemId),
+    /// A new item names as the work it corrects an item that has not
+    /// merged: a fault in work not yet merged is a finding for its
+    /// author.
+    ReworksUnmerged(ItemId),
     /// Only a taken substantive decision has a follow-up; this one is
     /// open, or mechanical.
     NoFollowUp(DecisionId),
@@ -277,6 +281,10 @@ impl Refusal {
             Self::RetireWaitedOn { item, waiting } => format!(
                 "retire {} in the same command as {item}, or leave {item} in the work",
                 join(waiting)
+            ),
+            Self::ReworksUnmerged(item) => format!(
+                "send the fault to {item}'s author as a finding (`ris send <author> --kind \
+                 finding --about {item} \"...\"`), or leave out --reworks"
             ),
             Self::DependsOnRetired(item) => {
                 format!(
@@ -455,6 +463,10 @@ impl fmt::Display for Refusal {
             Self::DependsOnRetired(item) => {
                 write!(f, "refused: {item} is retired and will never merge")
             }
+            Self::ReworksUnmerged(item) => write!(
+                f,
+                "refused: {item} has not merged, so there is no merged work of it to correct"
+            ),
             Self::NoFollowUp(d) => {
                 write!(
                     f,

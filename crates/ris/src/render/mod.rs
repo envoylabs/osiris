@@ -170,6 +170,8 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         retired_reason: None,
         waiting_on: None,
         carries: i.carries.clone(),
+        reworks: i.reworks,
+        reworked_by: None,
         decisions: None,
         check_runs: None,
         messages: None,
