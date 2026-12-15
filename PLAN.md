@@ -605,7 +605,16 @@ Functional core, imperative shell; hexagonal between components.
   stopped: nothing left to claim, work ready for it (a run that
   finished holding nothing while the open phase had items it could
   claim, which it names), paused by the person, a setup fault, or the
-  agent tool's usage limit with the time it resets.
+  agent tool's usage limit with the time it resets. A seat whose run
+  finishes holding nothing is started again once there is work for its
+  role: the process that ran it follows the log while the phase is open
+  and starts a fresh session when the log has moved and the role's
+  queue is not empty, and `ris status` says it is waiting and for what.
+  The wait ends with the phase, a pause or `ris down`. `ris seat start`
+  is one run; `ris up` asks for the wait with `--wait`, and
+  `[runner] wait_for_work = false` has it ask for none. A process waits
+  for the log through one port (`log_wait`), which blocks until the
+  log's head has moved past a given point or a deadline passes.
 - **Rules, rendered per tool:** one source, rendered into whatever each
   agent tool reads (`CLAUDE.md`, `AGENTS.md`, and so on).
 - **Human interface:** the CLI's `inbox` and `report` first, or a local

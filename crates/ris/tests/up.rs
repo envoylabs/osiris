@@ -43,9 +43,13 @@ impl Rig {
             "[checks.ok]\ncommand = \"true\"\n",
         )
         .unwrap();
+        // ris up starts each seat for one run: these tests read how a
+        // run ended, and the wait for more work that ris up otherwise
+        // asks for is tested in wait_for_work.rs.
         fs::write(
             rig.repo.join(".osiris/config.toml"),
             "denylist = [\"example client\"]\ndocs_item = false\n[runner]\nprogram = \"fake-agent\"\n\
+             wait_for_work = false\n\
              [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n\
              [agents.wren]\nrole = \"auditor\"\n",
         )

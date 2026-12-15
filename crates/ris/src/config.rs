@@ -214,6 +214,15 @@ pub struct RunnerConfig {
     /// every seat whose binding does not say. Unset: loaded (D-187).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person_setup: Option<bool>,
+    /// Whether `ris up` starts each seat with `ris seat start --wait`:
+    /// once a seat's run ends holding nothing (not for a usage limit, a
+    /// setup fault or a pause), its process stays while the phase is
+    /// open and starts the seat again in a fresh session once there is
+    /// something for its role (`crate::wait`). Off, a seat `ris up`
+    /// starts runs once. A bare `ris seat start` is one run either way.
+    /// Unset: on.
+    #[serde(default = "default_true")]
+    pub wait_for_work: bool,
 }
 
 fn default_quiet_after_seconds() -> u64 {
@@ -282,6 +291,7 @@ impl Default for RunnerConfig {
             quiet_after_seconds: default_quiet_after_seconds(),
             preflight: true,
             person_setup: None,
+            wait_for_work: true,
         }
     }
 }
@@ -708,10 +718,14 @@ worktrees = \"../{repo}-{seat}\"
 # run the checks: each check's program is on PATH, and the build tools
 # it names may write their caches (write) and reach their registries
 # (network); it names any line missing. Set preflight = false if the
-# build needs none of that.
+# build needs none of that. A seat ris up starts whose run ends with
+# nothing left for it waits, while the phase is open, and starts again
+# in a fresh session once there is something for its role; set
+# wait_for_work = false for one run per ris up.
 [runner]
 quiet_after_seconds = 600
 preflight = true
+wait_for_work = true
 
 # What seats may use beyond their role's built-in list and the project's
 # checks, in Claude Code's syntax: Bash(command *) for a command, a tool's

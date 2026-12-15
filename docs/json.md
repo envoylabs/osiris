@@ -254,9 +254,13 @@ is `plugins and MCP servers: not named in this tool's output`.
   person), `work_ready` (its run finished normally holding no item
   while the open phase has an item it could claim: ready, with every
   dependency merged, for a lead or a builder), `nothing_left` (its run
-  finished normally holding no item, with none it could claim) and
+  finished normally holding no item, with none it could claim),
   `ended` (anything else: killed, an error, or a stop while holding an
-  item); `resets`, for `usage_limit`, when the limit resets in the
+  item) and `waiting` (its run finished as for `work_ready` or
+  `nothing_left`, and the process that ran it waits, while the phase is
+  open, to start it again once there is more for its role; with
+  `ris seat start --wait`, which `ris up` runs where
+  `[runner] wait_for_work` is on); `resets`, for `usage_limit`, when the limit resets in the
   tool's own words, or null; and `ready`, for `work_ready`, the ids of
   the items it could claim, in id order, and empty for any other
   reason; `runner`, the name of the runner adapter the seat's next run

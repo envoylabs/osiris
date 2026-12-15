@@ -1,0 +1,251 @@
+//! A seat that stops because nothing is left for it is started again
+//! once there is something: the process `ris up` started stays while
+//! the phase is open, `ris status` and `ris summary` say the seat is
+//! waiting and for what, a new item starts it again in a fresh session,
+//! and `ris down` ends the wait. A stand-in agent program on PATH
+//! finishes each run normally, holding nothing.
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+/// Every run finishes normally holding nothing: one line of the agent
+/// tool's stream JSON, its result record, with only the keys read.
+const FINISHING_AGENT: &str = "#!/bin/sh\n\
+    echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing ready\"}'\nexit 0\n";
+
+struct Rig {
+    repo: PathBuf,
+    bin: PathBuf,
+}
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        let base = std::env::temp_dir().join(format!("ris-wait-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let repo = base.join("repo");
+        let bin = base.join("bin");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let fake = bin.join("fake-agent");
+        fs::write(&fake, FINISHING_AGENT).unwrap();
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        let rig = Self { repo, bin };
+        rig.git(&["init", "-q", "-b", "main"]);
+        fs::write(rig.repo.join("README"), "base\n").unwrap();
+        rig.git(&["add", "-A"]);
+        rig.git(&["commit", "-q", "-m", "base"]);
+        rig.ok(&["init", "--local"]);
+        fs::write(
+            rig.repo.join(".osiris/checks.toml"),
+            "[checks.ok]\ncommand = \"true\"\n",
+        )
+        .unwrap();
+        // wait_for_work is left unset: on is what a project gets.
+        fs::write(
+            rig.repo.join(".osiris/config.toml"),
+            "denylist = [\"example client\"]\ndocs_item = false\n\
+             [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+             [agents.rook]\nrole = \"builder\"\n",
+        )
+        .unwrap();
+        rig.ok(&["phase", "open", "waiting"]);
+        rig
+    }
+
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+            .args(args)
+            .current_dir(&self.repo)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {}", args.join(" "));
+    }
+
+    fn ris(&self, args: &[&str]) -> Output {
+        let path = format!(
+            "{}:{}",
+            self.bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Command::new(env!("CARGO_BIN_EXE_ris"))
+            .args(args)
+            .current_dir(&self.repo)
+            .env("RIS_AGENT", "person")
+            .env_remove("RIS_ROOT")
+            .env("NO_COLOR", "1")
+            .env("PATH", path)
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.ris(args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// How many runs of a seat the log has recorded as started.
+    fn runs(&self) -> usize {
+        self.ok(&["log"])
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|e| e["structure"]["event"] == "run_started")
+            .count()
+    }
+
+    /// rook's `stopped` in `command`'s JSON, checked against the schema.
+    fn stopped(&self, command: &str) -> Value {
+        let out = self.ris(&["--json", command]).stdout;
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        common::validate_output(&[command], &serde_json::to_string(&v).unwrap());
+        v["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["seat"] == "rook")
+            .unwrap()["stopped"]
+            .clone()
+    }
+
+    fn reason(&self) -> Value {
+        self.stopped("status")["reason"].clone()
+    }
+
+    /// What `ris seat start`, started by `ris up`, printed.
+    fn started_printed(&self) -> String {
+        fs::read_to_string(self.repo.join(".osiris/runs/rook.start")).unwrap_or_default()
+    }
+}
+
+/// A failing test must not leave a seat's process waiting in the
+/// background: `ris down` pauses the seat, which ends the wait.
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = self.ris(&["down"]);
+    }
+}
+
+#[test]
+fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
+    let rig = Rig::new("again");
+    rig.ok(&["up"]);
+    rig.until_waiting();
+    assert_eq!(rig.runs(), 1);
+    for command in ["status", "summary"] {
+        assert_eq!(
+            rig.stopped(command),
+            serde_json::json!({"reason": "waiting", "resets": null, "ready": []}),
+            "{command}"
+        );
+    }
+    let status = rig.ok(&["status"]);
+    assert!(
+        status.lines().any(|l| l.starts_with("rook")
+            && l.ends_with("idle  waiting for an item to claim or a decision to follow up")),
+        "{status}"
+    );
+    let summary = rig.ok(&["summary"]);
+    assert!(
+        summary.lines().any(|l| l.trim_start()
+            == "rook       waiting for an item to claim or a decision to follow up, idle; \
+                it starts again by itself, or `ris up rook` starts it now"),
+        "{summary}"
+    );
+
+    // An item in the phase is something for it: a second run starts.
+    rig.ok(&["item", "add", "the work"]);
+    common::until("rook started again", || rig.runs() == 2);
+    // The second run also finished holding nothing, with the item ready
+    // for it; it waits again, since the log must move before another
+    // start.
+    rig.until_waiting();
+
+    // Down ends the wait: the seat is paused and its process exits.
+    rig.ok(&["down"]);
+    common::until("the wait ended", || {
+        rig.reason() == "paused" && rig.started_printed().contains("stopped waiting")
+    });
+    let printed = rig.started_printed();
+    assert!(
+        printed.contains("rook: there is more for it; started again"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("rook: stopped waiting: paused by the person"),
+        "{printed}"
+    );
+    assert_eq!(rig.runs(), 2, "{printed}");
+}
+
+#[test]
+fn a_wait_ends_when_the_phase_closes() {
+    let rig = Rig::new("close");
+    rig.ok(&["up"]);
+    rig.until_waiting();
+    rig.ok(&["phase", "close", "--unreviewed"]);
+    common::until("the wait ended", || {
+        rig.started_printed()
+            .contains("rook: stopped waiting: no phase is open")
+    });
+    assert_ne!(rig.reason(), "waiting");
+}
+
+#[test]
+fn with_wait_for_work_off_up_starts_one_run() {
+    let rig = Rig::new("off");
+    let config = rig.repo.join(".osiris/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        text.replace(
+            "preflight = false\n",
+            "preflight = false\nwait_for_work = false\n",
+        ),
+    )
+    .unwrap();
+    rig.ok(&["up"]);
+    // The process up started has ended once it has printed its last line.
+    common::until("rook's start ended", || {
+        rig.started_printed().contains("rook stopped (exit 0)")
+    });
+    let printed = rig.started_printed();
+    assert!(!printed.contains("waiting"), "{printed}");
+    assert_eq!(rig.reason(), "nothing_left");
+    assert_eq!(rig.runs(), 1);
+}
+
+/// A bare `ris seat start` is one run whatever the configuration says:
+/// with wait_for_work on, as here, it still returns once its run ends,
+/// and only `--wait` asks for the wait.
+#[test]
+fn a_bare_start_is_one_run_with_wait_for_work_on() {
+    let rig = Rig::new("bare");
+    rig.ok(&["worktree", "rook"]);
+    // In the foreground: it returns once its one run has ended.
+    let out = rig.ok(&["seat", "start", "rook"]);
+    assert!(out.contains("rook stopped (exit 0)"), "{out}");
+    assert!(!out.contains("waiting"), "{out}");
+    assert_eq!(rig.reason(), "nothing_left");
+    assert_eq!(rig.runs(), 1);
+}
+
+impl Rig {
+    /// Wait until rook's last run has ended and its process waits.
+    fn until_waiting(&self) {
+        common::until("rook waiting", || self.reason() == "waiting");
+    }
+}

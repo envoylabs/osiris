@@ -19,6 +19,7 @@ pub mod hook;
 pub mod import;
 pub mod install;
 pub mod log_follower;
+pub mod log_wait;
 pub mod map;
 pub mod map_live;
 pub mod onmain;
@@ -37,6 +38,7 @@ pub mod steps;
 pub mod style;
 pub mod syntax;
 pub mod ui;
+pub mod wait;
 
 #[cfg(test)]
 #[path = "tests/page_stand_in.rs"]

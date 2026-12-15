@@ -593,6 +593,11 @@ enum SeatCmd {
         /// Copy the agent's output to its log only, not to the screen.
         #[arg(long)]
         quiet: bool,
+        /// When the run ends holding nothing, wait while the phase is
+        /// open and start the seat again once there is something for
+        /// it; `ris up` passes this where [runner] wait_for_work is on.
+        #[arg(long)]
+        wait: bool,
     },
     /// Record that a seat's agent stopped when its process is gone
     /// without ris seeing it end.
@@ -1189,7 +1194,9 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
             cmd::seat::allow(p, actor, &read, &write)
         }
         SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
-        SeatCmd::Start { seat, quiet } => cmd::seat::start(p, actor, seat, *quiet || json),
+        SeatCmd::Start { seat, quiet, wait } => {
+            cmd::seat::start(p, actor, seat, *quiet || json, *wait)
+        }
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),

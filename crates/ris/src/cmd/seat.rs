@@ -417,13 +417,168 @@ fn refuse_setup_undoing_limits(
 }
 
 /// `ris seat start`: run a seat's agent through the runner and record
-/// its start and stop around it.
+/// its start and stop around it; one run, and one line for it. With
+/// `wait` (`--wait`, which `ris up` passes where `[runner]
+/// wait_for_work` is on), a run that ends holding nothing is followed by
+/// a wait while the phase is open, and the seat is run again once there
+/// is something for its role (`ris::wait`); one line for each run, and
+/// one for how the wait ended.
 pub(crate) fn start(
     p: &mut Project,
     actor: &Actor,
     seat: &str,
     quiet: bool,
+    wait: bool,
 ) -> Result<Output, CliError> {
+    let role = p
+        .config
+        .agents
+        .get(seat)
+        .map(|c| c.role)
+        .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
+    let mut said = Vec::new();
+    let mut last: Option<Ran> = None;
+    loop {
+        let ran = match start_once(p, actor, seat, quiet) {
+            Ok(ran) => ran,
+            // Started again from a wait, and another run of the seat (the
+            // person's `ris up`) was recorded first: it is running.
+            Err(CliError::Refused(ris_core::Refusal::AlreadyRunning { .. })) if last.is_some() => {
+                said.push(format!(
+                    "{seat}: another run of it started; not started again"
+                ));
+                let last = last.expect("a start from a wait follows a run");
+                return Ok(stopped_output(seat, last, said));
+            }
+            Err(e) => return Err(e),
+        };
+        said.push(ran.line(seat));
+        let waited = if wait {
+            wait_for_work(p, seat, role)?
+        } else {
+            Waited::Not
+        };
+        match waited {
+            Waited::Not => return Ok(stopped_output(seat, ran, said)),
+            Waited::Again => said.push(format!("{seat}: there is more for it; started again")),
+            Waited::Ended(why) => {
+                said.push(format!("{seat}: stopped waiting: {why}"));
+                return Ok(stopped_output(seat, ran, said));
+            }
+        }
+        last = Some(ran);
+    }
+}
+
+/// One run of a seat's agent: its status (`None` when ended by a
+/// signal) and its output file as shown.
+struct Ran {
+    status: Option<i32>,
+    log: String,
+}
+
+impl Ran {
+    /// The line that says the run stopped.
+    fn line(&self, seat: &str) -> String {
+        format!(
+            "{seat} stopped ({}); its output is in {}",
+            self.status
+                .map_or("ended by a signal".to_owned(), |c| format!("exit {c}")),
+            self.log
+        )
+    }
+}
+
+/// What `ris seat start` says at its end: the lines `said`, and in JSON
+/// its last run, `ran`.
+fn stopped_output(seat: &str, ran: Ran, said: Vec<String>) -> Output {
+    Output::of(
+        said.join("\n"),
+        &schema::SeatStopped {
+            seat: seat.to_owned(),
+            status: ran.status,
+            log: ran.log,
+        },
+    )
+}
+
+/// How a wait for more work ended.
+enum Waited {
+    /// The run that ended is not one a seat waits after.
+    Not,
+    /// There is more for the seat: start it again.
+    Again,
+    /// The wait ended without a start, for the reason given.
+    Ended(&'static str),
+}
+
+/// After a run of `seat`, in `role`, has ended and its stop is recorded:
+/// when the run is one a seat waits after (`ris::wait::waits_after`),
+/// hold the seat's wait lock, so `ris status` says it is waiting, and
+/// look again each time the log moves (`ris::log_wait`) until
+/// `ris::wait::next` says to start it again or to stop. Every reason to
+/// start or stop is an event, so nothing is looked at between moves.
+fn wait_for_work(p: &Project, seat: &str, role: ris::config::Role) -> Result<Waited, CliError> {
+    let Some(since) = waits_from(p, seat)? else {
+        return Ok(Waited::Not);
+    };
+    let Some(_held) = hold_wait_lock(p, seat)? else {
+        return Ok(Waited::Ended("another process is waiting for it"));
+    };
+    let name = AgentName(seat.to_owned());
+    let mut seen = since;
+    loop {
+        let Ok(head) = ris::log_wait::until_past(p, seen) else {
+            return Ok(Waited::Ended("the log could not be read"));
+        };
+        seen = head;
+        let Ok(l) = p.load() else {
+            return Ok(Waited::Ended("the log could not be read"));
+        };
+        match ris::wait::next(&l, &name, role, since) {
+            ris::wait::Next::Start => return Ok(Waited::Again),
+            ris::wait::Next::Wait => {}
+            ris::wait::Next::End(why) => return Ok(Waited::Ended(why)),
+        }
+    }
+}
+
+/// Where in the log `seat`'s wait starts, its length now, when the run
+/// that just ended is one a seat waits after; `None` when it is not.
+fn waits_from(p: &Project, seat: &str) -> Result<Option<u64>, CliError> {
+    let l = p.load()?;
+    let reason = ris::status::summary_seats(p, &l, &|_| true)
+        .into_iter()
+        .find(|s| s.seat == seat)
+        .and_then(|s| s.stopped)
+        .map(|st| st.reason);
+    let open = l.state.open_phase().is_some();
+    Ok(reason
+        .is_some_and(|r| ris::wait::waits_after(r, open))
+        .then_some(l.state.len))
+}
+
+/// Take `seat`'s wait lock and write this process's id into it, so
+/// `ris status` says the seat is waiting for as long as the file
+/// returned is held; `None` when another process holds it.
+fn hold_wait_lock(p: &Project, seat: &str) -> Result<Option<std::fs::File>, CliError> {
+    let lock_path = ris::status::wait_lock_file(p, seat);
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)?;
+    if held.try_lock().is_err() {
+        return Ok(None);
+    }
+    held.set_len(0)?;
+    std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
+    Ok(Some(held))
+}
+
+/// One run of a seat's agent through the runner, its start and stop
+/// recorded around it.
+fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran, CliError> {
     let cfg = p
         .config
         .agents
@@ -530,17 +685,10 @@ pub(crate) fn start(
             "could not run `{program}` for {seat}: {e}\n  next: install it{or_set}"
         ))
     })?;
-    Ok(Output::of(
-        format!(
-            "{seat} stopped ({}); its output is in {shown_log}",
-            status.map_or("ended by a signal".to_owned(), |c| format!("exit {c}"))
-        ),
-        &schema::SeatStopped {
-            seat: seat.to_owned(),
-            status,
-            log: shown_log.clone(),
-        },
-    ))
+    Ok(Ran {
+        status,
+        log: shown_log,
+    })
 }
 
 /// Where a seat's agent runs and what stands around it: the main

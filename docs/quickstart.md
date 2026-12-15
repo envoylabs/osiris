@@ -135,6 +135,7 @@ network = ["*.crates.io"]              # hosts agents may reach, e.g. a registry
 quiet_after_seconds = 600              # ris status marks a seat quiet for longer possibly stuck
 preflight = true                       # ris up checks the seats can run the checks first
 person_setup = true                    # seats load your own setup for their tool (the default)
+wait_for_work = true                   # a seat with nothing left starts again once there is more (the default)
 
 [runner.allow]
 read = ["Bash(cat *)", "Bash(ls *)"]   # every seat may read with these
@@ -466,6 +467,21 @@ open phase has items it could claim, which it names, with `ris logs
 the person, a setup fault, the agent tool's usage limit (with the time
 it resets, when the tool says), or ended for any other ending, read
 from how its last run ended.
+
+A seat whose run finishes holding nothing does not wait for you to
+start it again. While the phase is open, the process `ris up` started
+for it stays and follows the log, and `ris status` says the seat is
+waiting and for what: an item to claim or a decision to follow up for
+the lead and the builders, a decision to follow up for an advisor, an
+item to review for an auditor. Once the log has moved and there is
+such work, it starts the seat again in a fresh session; a seat that
+stops again with nothing done waits for the log to move again, so it
+is never started in a loop. The wait ends when the phase closes, when
+the seat is paused, or with `ris down`; a run that ends on a usage
+limit, a setup fault or a pause is not followed by a wait. `ris up`
+asks for the wait by starting each seat with `ris seat start --wait`;
+set `[runner] wait_for_work = false` for one run per `ris up`. A bare
+`ris seat start` is always one run.
 
 Beneath each seat, `ris status` names the agent tool that runs it,
 whether with your own setup for that tool, the reasoning level its next

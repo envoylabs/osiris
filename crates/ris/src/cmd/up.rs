@@ -368,7 +368,7 @@ fn resume_paused(
 }
 
 /// Start the agent of each of `seats` that is not running: `ris seat
-/// start`, in the background, in its own process group, so it outlives
+/// start` ([`seat_start_args`]), in the background, in its own process group, so it outlives
 /// this command and the terminal's interrupt does not reach it; it
 /// records its own start and stop. What it prints goes to a file, read
 /// by [`settle_starts`] if it fails early. Each seat started, with its
@@ -395,7 +395,7 @@ fn start_stopped(
         }
         let out = std::fs::File::create(&out_file)?;
         let child = std::process::Command::new(&exe)
-            .args(["seat", "start", seat, "--quiet"])
+            .args(seat_start_args(seat, p.config.runner.wait_for_work))
             .current_dir(&p.root)
             .env("RIS_AGENT", ris::project::PERSON)
             .stdin(std::process::Stdio::null())
@@ -406,6 +406,17 @@ fn start_stopped(
         starting.push((seat.clone(), child, out_file));
     }
     Ok(starting)
+}
+
+/// The arguments of the `ris seat start` that `ris up` runs for `seat`:
+/// quiet, since its output goes to a file, and asking for the wait for
+/// more work where `[runner] wait_for_work` is on.
+fn seat_start_args(seat: &str, wait_for_work: bool) -> Vec<&str> {
+    let mut args = vec!["seat", "start", seat, "--quiet"];
+    if wait_for_work {
+        args.push("--wait");
+    }
+    args
 }
 
 /// Bring each named writing seat's worktree that is behind the phase

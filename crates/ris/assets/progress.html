@@ -365,7 +365,9 @@
         }
         return;
       }
-      if (seat.stopped) {
+      if (seat.stopped && seat.stopped.reason === "waiting") {
+        add(line, el("span", "quiet", "waiting for more, " + doing));
+      } else if (seat.stopped) {
         add(line, el("span", "stopped", "stopped: " + stopWords(seat.stopped) + ", " + doing));
       } else {
         add(line, el("span", "quiet", (seat.attended ? "attended, " : "not started, ") + doing));

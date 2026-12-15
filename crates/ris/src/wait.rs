@@ -1,0 +1,122 @@
+//! A seat whose run ends with nothing left for it waits for more: the
+//! process that started the run (`ris seat start --wait`, as `ris up`
+//! runs it) stays while the phase is open, follows the log, and starts
+//! the seat again in a fresh session once there is something for its
+//! role. What is decided here has no effect; the waiting itself is
+//! `cmd::seat`'s, and how it learns that the log moved is
+//! `crate::log_wait`'s.
+//!
+//! A seat is not started in a loop: it starts again only when the log
+//! has moved since its last run ended and its queue is not empty. Every
+//! reason to stop waiting (the phase closing, the person pausing the
+//! seat or bringing the harness down, another run of the seat starting)
+//! is an event, so the log moving is when to look again.
+
+use ris_core::ids::AgentName;
+use ris_core::primitives::{FollowUp, ItemState};
+
+use crate::config::Role;
+use crate::project::Loaded;
+
+/// The name of the file a waiting seat's process holds locked, under
+/// `.osiris/runs/`, which also names the process.
+pub fn lock_name(seat: &str) -> String {
+    format!("{seat}.wait")
+}
+
+/// Whether a seat whose run stopped for `reason` (a reason of
+/// `crate::status::Stopped`) waits for more: a run that finished
+/// normally holding no item, with or without work ready for it, and not
+/// for a usage limit, a setup fault or a pause; and only while a phase
+/// is open.
+pub fn waits_after(reason: &str, phase_open: bool) -> bool {
+    phase_open && matches!(reason, "nothing_left" | "work_ready")
+}
+
+/// What a waiting seat in `role` waits for, in a few words.
+pub fn waits_for(role: Role) -> &'static str {
+    match role {
+        Role::Auditor => "an item to review",
+        Role::Advisor => "a decision to follow up",
+        Role::Lead | Role::Builder => "an item to claim or a decision to follow up",
+    }
+}
+
+/// What there is for `seat`, in `role`, to take now, as ids in the
+/// order its commands list them: for a lead or a builder the items `ris
+/// ready` lists for it, then the taken decisions no seat is following
+/// up; for an advisor those decisions; for an auditor the open phase's
+/// done and merged items it did not write and has not reviewed, as `ris
+/// audit` lists them.
+pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
+    let follow_ups = || {
+        l.state
+            .follow_ups()
+            .into_iter()
+            .filter(|d| matches!(d.follow_up, FollowUp::Queued))
+            .map(|d| d.id.to_string())
+            .collect::<Vec<_>>()
+    };
+    match role {
+        Role::Lead | Role::Builder => {
+            let mut q = crate::status::claimable(l, role);
+            q.extend(follow_ups());
+            q
+        }
+        Role::Advisor => follow_ups(),
+        Role::Auditor => to_review(l, seat),
+    }
+}
+
+/// The open phase's done and merged items `seat` did not write and has
+/// not reviewed, in id order.
+fn to_review(l: &Loaded, seat: &AgentName) -> Vec<String> {
+    let Some(open) = l.state.open_phase().map(|p| p.id) else {
+        return Vec::new();
+    };
+    l.state
+        .items
+        .values()
+        .filter(|i| i.phase == Some(open))
+        .filter(|i| matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. }))
+        .filter(|i| i.author.as_ref() != Some(seat) && !i.audited_by.contains(seat))
+        .map(|i| i.id.to_string())
+        .collect()
+}
+
+/// What a waiting seat does next, at one look at the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Start the seat again: the log has moved and its queue is not
+    /// empty.
+    Start,
+    /// Go on waiting.
+    Wait,
+    /// Stop waiting, for the reason given.
+    End(&'static str),
+}
+
+/// What `seat`, in `role`, waiting since the log held `since` events,
+/// does next with the log as `l` holds it: stop when no phase is open,
+/// when it is paused (as `ris down` does), or when another run of it
+/// has started; start again when the log has moved since and its queue
+/// is not empty; and otherwise wait.
+pub fn next(l: &Loaded, seat: &AgentName, role: Role, since: u64) -> Next {
+    if l.state.open_phase().is_none() {
+        return Next::End("no phase is open");
+    }
+    if l.state.paused.contains(seat) {
+        return Next::End("paused by the person");
+    }
+    if l.state.running.contains_key(seat) {
+        return Next::End("another run of it started");
+    }
+    if l.state.len > since && !queue(l, seat, role).is_empty() {
+        return Next::Start;
+    }
+    Next::Wait
+}
+
+#[cfg(test)]
+#[path = "tests/wait.rs"]
+mod tests;

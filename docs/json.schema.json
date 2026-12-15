@@ -5787,7 +5787,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left` or `ended`.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `ended`, or `waiting` while the process that ran\nit waits to start it again once there is more for its role.",
           "type": "string"
         },
         "resets": {

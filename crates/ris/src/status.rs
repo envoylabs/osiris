@@ -189,7 +189,8 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Stopped {
     /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
-    /// `nothing_left` or `ended`.
+    /// `nothing_left`, `ended`, or `waiting` while the process that ran
+    /// it waits to start it again once there is more for its role.
     pub reason: &'static str,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
@@ -261,6 +262,7 @@ pub fn stopped_words(s: &Stopped) -> String {
         ("paused", _) => "paused by the person".into(),
         ("work_ready", _) => format!("work ready for it: {}", s.ready.join(", ")),
         ("nothing_left", _) => "nothing left to claim".into(),
+        ("waiting", _) => "waiting for more".into(),
         _ => "ended".into(),
     }
 }
@@ -455,7 +457,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let stopped = if running {
                 None
             } else {
-                stop_of(
+                let st = stop_of(
                     &runs,
                     name,
                     reads,
@@ -463,7 +465,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     paused,
                     claim.is_some(),
                     claimable(l, cfg.role),
-                )
+                );
+                shown_stop(p, name, st)
             };
             Seat {
                 seat: name.clone(),
@@ -507,6 +510,53 @@ pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
         .join(crate::project::DIR)
         .join("runs")
         .join(format!("{seat}.lock"))
+}
+
+/// The lock a seat's process holds while it waits for more work
+/// (`crate::wait`), which also names the process.
+pub fn wait_lock_file(p: &Project, seat: &str) -> PathBuf {
+    p.root
+        .join(crate::project::DIR)
+        .join("runs")
+        .join(crate::wait::lock_name(seat))
+}
+
+/// Whether a process is waiting to start `seat` again: whether its wait
+/// lock is held. No lock file, or one that is free, is no wait.
+pub fn waiting(p: &Project, seat: &str) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .open(wait_lock_file(p, seat))
+    else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// A stopped seat's stop as shown: `waiting` while a process waits to
+/// start it again, and otherwise as its run ended.
+fn shown_stop(p: &Project, seat: &str, stopped: Option<Stopped>) -> Option<Stopped> {
+    stopped.map(|st| {
+        if waiting(p, seat) {
+            Stopped {
+                reason: "waiting",
+                resets: None,
+                ready: Vec::new(),
+            }
+        } else {
+            st
+        }
+    })
+}
+
+/// A stopped seat's state in words, for a seat in `role`: what it waits
+/// for, or why it stopped.
+pub fn stop_said(st: &Stopped, role: Role) -> String {
+    if st.reason == "waiting" {
+        format!("waiting for {}", crate::wait::waits_for(role))
+    } else {
+        format!("stopped: {}", stopped_words(st))
+    }
 }
 
 /// Whether the process holding a seat's run is alive: whether its run
@@ -607,7 +657,7 @@ pub fn summary_seats(
             let stopped = if running {
                 None
             } else {
-                stop_of(
+                let st = stop_of(
                     &runs,
                     name,
                     reads,
@@ -615,7 +665,8 @@ pub fn summary_seats(
                     l.state.paused.contains(&seat),
                     claim.is_some(),
                     claimable(l, cfg.role),
-                )
+                );
+                shown_stop(p, name, st)
             };
             crate::schema::SummarySeat {
                 seat: name.clone(),
@@ -669,7 +720,7 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         return line;
     }
     line.push_str(&match &s.stopped {
-        Some(st) => format!("stopped: {}, {doing}", stopped_words(st)),
+        Some(st) => format!("{}, {doing}", stop_said(st, s.role)),
         None if s.attended => format!("attended, {doing}"),
         None => format!("not started, {doing}"),
     });
@@ -681,6 +732,7 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
             }
             Some("work_ready") => format!("; {}", work_ready_next(&s.seat, next)),
             Some("nothing_left") => format!("; `{next}` once there is more for it"),
+            Some("waiting") => format!("; it starts again by itself, or `{next}` starts it now"),
             Some("ended") => format!(
                 "; `ris logs {}` shows how it ended, `{next}` starts it again",
                 s.seat
@@ -756,7 +808,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         line.push_str("  paused");
     }
     if let Some(st) = &s.stopped {
-        line.push_str(&format!("  stopped: {}", stopped_words(st)));
+        line.push_str(&format!("  {}", stop_said(st, s.role)));
     }
     if let Some(a) = &s.activity {
         if a.stuck {
