@@ -147,3 +147,72 @@ fn an_item_reworks_merged_work_and_a_line_names_the_item_that_changed_it() {
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("<path>:<line>"));
 }
+
+/// With trailers off, a line is found to be an item's only by the merge
+/// the log records, so this holds that lookup alone: a merge given a
+/// short hash is recorded at the full one and found by it. A commit
+/// whose trailer names an item that has not merged names no item.
+#[test]
+fn a_line_is_found_by_its_merge_recorded_at_the_full_hash() {
+    let dir = std::env::temp_dir().join(format!("ris-rework-hash-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let dir = fs::canonicalize(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    fs::write(dir.join("notes.txt"), "base line\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    ok(&dir, "person", &["init", "--local"]);
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\nphase_branches = false\n\
+         trailers = false\n[agents.heron]\nrole = \"lead\"\n",
+    )
+    .unwrap();
+    ok(&dir, "person", &["phase", "open", "rework"]);
+    ok(&dir, "person", &["item", "add", "first"]);
+    ok(&dir, "heron", &["claim", "I-1"]);
+    ok(&dir, "heron", &["done", "I-1"]);
+    fs::write(dir.join("notes.txt"), "base line\nfirst's line\n").unwrap();
+    git(&dir, &["commit", "-q", "-am", "feat: first"]);
+    let full = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    let short = &full[..7];
+
+    // A name that is no commit is refused, and nothing is recorded.
+    let bad = ris(&dir, "person", &["merge", "I-1", "--commit", "no-such-ref"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("names no commit"));
+
+    let merged = json(&dir, &["merge", "I-1", "--commit", short]);
+    assert_eq!(merged["commit"], full.as_str(), "{merged}");
+    let line = json(&dir, &["item", "changed", "notes.txt:2"]);
+    assert_eq!(line["item"], "I-1", "{line}");
+
+    // A done item's commit, not merged, whose trailer names it.
+    ok(&dir, "person", &["item", "add", "second"]);
+    ok(&dir, "heron", &["claim", "I-2"]);
+    ok(&dir, "heron", &["done", "I-2"]);
+    fs::write(
+        dir.join("notes.txt"),
+        "base line\nfirst's line\nsecond's line\n",
+    )
+    .unwrap();
+    git(
+        &dir,
+        &[
+            "commit",
+            "-q",
+            "-am",
+            "feat: second",
+            "-m",
+            "Item: I-2\nAgent: heron",
+        ],
+    );
+    let line = json(&dir, &["item", "changed", "notes.txt:3"]);
+    assert_eq!(line["item"], Value::Null, "{line}");
+}

@@ -230,7 +230,9 @@ fn blamed_commit(blame: &str) -> Option<&str> {
 
 /// The item whose work `commit` is: the item the log records as merged
 /// at it, or else the item its `Item:` trailer (`trailer`) names, where
-/// that is an item the log has.
+/// that item is merged. A trailer naming an item not merged (a done
+/// commit in a seat's worktree) names no item: its work is not merged
+/// work, which is what an item that reworks it must name.
 fn item_of_commit(l: &ris::project::Loaded, commit: &str, trailer: Option<&str>) -> Option<ItemId> {
     let merged_at = l
         .state
@@ -241,7 +243,12 @@ fn item_of_commit(l: &ris::project::Loaded, commit: &str, trailer: Option<&str>)
         trailer?
             .lines()
             .find_map(|t| t.trim().parse::<ItemId>().ok())
-            .filter(|i| l.state.items.contains_key(i))
+            .filter(|i| {
+                l.state
+                    .items
+                    .get(i)
+                    .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
+            })
     })
 }
 

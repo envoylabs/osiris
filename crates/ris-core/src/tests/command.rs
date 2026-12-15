@@ -784,6 +784,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
 /// and replacements, and against a fresh fold of the log.
 #[test]
 fn the_reverse_index_always_matches_a_scan() {
+    let mut reworked = 0;
     for seed in 1..=20u64 {
         let mut rng = seed;
         let mut next = |n: u32| {
@@ -800,9 +801,9 @@ fn the_reverse_index_always_matches_a_scan() {
             move_on: false,
             branch: None,
         });
-        for _ in 0..60 {
+        for _ in 0..100 {
             let items = h.state.items.len() as u32;
-            match next(6) {
+            match next(8) {
                 0 | 1 => {
                     let depends_on = if items == 0 {
                         vec![]
@@ -873,6 +874,28 @@ fn the_reverse_index_always_matches_a_scan() {
                         note: Some(t("did it")),
                     });
                 }
+                6 if items > 0 => {
+                    // Merged where it can be, so that it can be reworked.
+                    let item = ItemId(next(items) + 1);
+                    let by = agent("heron");
+                    let _ = h.run(Command::Claim {
+                        item,
+                        agent: by.clone(),
+                    });
+                    let _ = h.run(Command::Done {
+                        item,
+                        by,
+                        evidence: vec![evidence(1)],
+                    });
+                    let _ = h.run(Command::Merge {
+                        item,
+                        commit: CommitHash(format!("c{item}")),
+                    });
+                }
+                7 if items > 0 => {
+                    // Refused unless the item it names has merged.
+                    let _ = h.run(rework_of(ItemId(next(items) + 1)));
+                }
                 _ => {}
             }
             assert_eq!(h.state.check_index(), Ok(()), "seed {seed}");
@@ -883,7 +906,42 @@ fn the_reverse_index_always_matches_a_scan() {
                 && !h.state.index.actions_about.is_empty(),
             "seed {seed} exercised too little"
         );
+        reworked += h.state.index.reworked_by.len();
         assert_eq!(State::fold(&h.log).unwrap(), h.state, "seed {seed}");
+    }
+    assert!(reworked > 0, "no history reworked an item");
+}
+
+/// The rework link is not a dependency: an item whose `reworks` names
+/// an item that has not merged is still ready, waits on nothing, and is
+/// no dependent of it. The command never adds such a link, so the state
+/// is given one directly; a ready computation or a dependency walk that
+/// followed `reworks` would hold the item back here.
+#[test]
+fn ready_and_the_dependency_walk_ignore_the_rework_link() {
+    let mut h = item_in(ItemStateKind::Ready);
+    h.must(unlinked_item());
+    let fix = *h.state.items.keys().last().unwrap();
+    h.state.items.get_mut(&fix).unwrap().reworks = Some(ItemId(1));
+    assert!(matches!(h.state.items[&ItemId(1)].state, ItemState::Ready));
+    assert!(h.state.ready().any(|i| i.id == fix));
+    assert!(
+        h.state
+            .unlanded_dependencies(&h.state.items[&fix])
+            .is_empty()
+    );
+    assert!(!h.state.dependents(ItemId(1)).contains(&fix));
+}
+
+/// An item added with no link of any kind.
+fn unlinked_item() -> Command {
+    Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t("fix what it left"),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: None,
     }
 }
 

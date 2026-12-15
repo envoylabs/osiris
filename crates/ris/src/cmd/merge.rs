@@ -91,12 +91,28 @@ fn merge_in_main_checkout(
         }
     }
     let commit = match commit {
-        Some(c) => c.to_owned(),
+        Some(c) => full_hash(p, c)?,
         None => checks::git_head(&p.work)?,
     };
     require_one_commit(p, l, item, &commit)?;
     let lines = vet_and_check(p, item, author, &commit)?;
     Ok((commit, lines))
+}
+
+/// The full hash of the commit `name` gives, as git names it, so that
+/// the log records a merged commit as git blame and every lookup give
+/// it, whether `--commit` was given a short hash, a full one or a ref.
+fn full_hash(p: &Project, name: &str) -> Result<String, CliError> {
+    git(
+        &p.work,
+        &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")],
+    )
+    .map_err(|_| {
+        CliError::Other(format!(
+            "refused: {name} names no commit here\n  \
+             next: give --commit a commit's hash (`git log --oneline` lists them), or leave it out to merge HEAD"
+        ))
+    })
 }
 
 /// Width one: the item must be exactly one commit on top of where the
