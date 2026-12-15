@@ -60,6 +60,22 @@ not a reason for it. A change is done when it is correct and simple:
 that it works is a low bar, and not the one a change is held to. Where
 a change does not take the simple design, it says why.
 
+Each piece of knowledge is stated once. Every piece of knowledge the
+system holds (a rule it keeps, a format, a constant, a way of doing a
+thing, such as running a child process or waiting for the log to move)
+is stated in one place, and every other place uses that one.
+Duplication is a fault and not a matter of style: copies drift apart,
+and a change has to find every one. Code is abstraction: when a thing
+is about to be done a second time, the first is given a name and both
+use it. What the rule counts is knowledge and not text: two pieces of
+code that read alike but state different facts, and would change for
+different reasons, are not copies, and joining them weaves two jobs
+into one part, which the rule on simple code refuses. Where one fact
+has to be written in two places (a contract and the code that fills
+it, a skill and the commands it names), a check holds the two in
+agreement, as `crates/ris/tests/skills.rs` holds each skill to the
+commands that exist.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 

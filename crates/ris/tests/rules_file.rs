@@ -101,6 +101,49 @@ fn init_renders_editable_starter_rules_in_both_layouts() {
     assert!(!starter.contains("ris ") && !starter.contains("crates/"));
 }
 
+/// This repository's own part of the rules, rendered, states that each
+/// piece of knowledge is stated once, and that two pieces that only
+/// read alike are not copies.
+#[test]
+fn this_repositorys_rules_state_each_piece_of_knowledge_once() {
+    let part = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/project-rules.md"
+    ))
+    .unwrap();
+    let rendered = ris::rules_file::render(SOURCE, RULES_FILE, &part);
+    let flat = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+    for words in [
+        "Each piece of knowledge is stated once.",
+        "is stated in one place, and every other place uses that one",
+        "Duplication is a fault and not a matter of style",
+        "What the rule counts is knowledge and not text",
+        "a check holds the two in agreement",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
+}
+
+/// The starter a project is seeded with states each piece of knowledge
+/// once, under how code is judged.
+#[test]
+fn the_starter_rules_state_each_piece_of_knowledge_once() {
+    let starter = include_str!("../src/starter-rules.md");
+    let judged = starter
+        .split("## How we judge code")
+        .nth(1)
+        .expect("a section on how code is judged");
+    for words in [
+        "Each piece of knowledge is stated once.",
+        "is stated in one place, and every other place uses that one",
+        "Duplication is a fault and not a matter of style",
+        "What counts is knowledge and not text",
+        "a check holds the two in agreement",
+    ] {
+        assert!(judged.contains(words), "missing: {words}");
+    }
+}
+
 /// The starter a project is seeded with holds code to simple, not easy,
 /// under how code is judged.
 #[test]
