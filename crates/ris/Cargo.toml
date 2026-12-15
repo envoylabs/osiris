@@ -29,6 +29,7 @@ sha2.workspace = true
 serde.workspace = true
 toml.workspace = true
 getrandom.workspace = true
+itertools.workspace = true
 anstyle.workspace = true
 crossterm.workspace = true
 rustix.workspace = true

@@ -22,6 +22,10 @@ sha2 = "0.10"
 regex = "1"
 toml = "0.8"
 getrandom = "0.3"
+# Sorting, grouping into a map and keeping each once, from an iterator to
+# a value, so the caller holds no mutable binding (D-217). The version the
+# lock file already held through another crate.
+itertools = "0.15"
 anstyle = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }

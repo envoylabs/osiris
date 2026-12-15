@@ -90,7 +90,10 @@ declared mutable, a mutable reference in a signature the code writes,
 and a value changed through a cell, a lock or an atomic. Mutation used
 casually leads to bugs, and in a language whose values are immutable
 unless marked otherwise, each mark is a sign that something was reached
-for and not chosen.
+for and not chosen. What the standard library offers only as a change
+in place (sorting a list, grouping into a map, keeping each once) the
+code does with the `itertools` crate, from an iterator to a value:
+`sorted`, `sorted_by_key`, `into_group_map`, `unique`, `dedup`.
 
 Where an interface the code does not own demands a mutable reference in
 what the code must write (the standard library's formatting trait hands

@@ -196,6 +196,7 @@ fn this_repositorys_rules_hold_values_immutable() {
         "A justification with no measurement is none.",
         "Scope is no justification",
         "a cell, a lock or an atomic",
+        "the code does with the `itertools` crate, from an iterator to a value",
         "the place is in the shell",
         "The core has none.",
     ] {
