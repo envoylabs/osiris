@@ -102,6 +102,26 @@ fn init_renders_editable_starter_rules_in_both_layouts() {
     assert!(!starter.contains("ris ") && !starter.contains("crates/"));
 }
 
+/// The starter a project is seeded with holds code to simple, not easy,
+/// under how code is judged.
+#[test]
+fn the_starter_rules_hold_code_to_simple_not_easy() {
+    let starter = include_str!("../src/starter-rules.md");
+    let judged = starter
+        .split("## How we judge code")
+        .nth(1)
+        .expect("a section on how code is judged");
+    for words in [
+        "Simple, not easy.",
+        "Simple is un-interwoven",
+        "That a design is easy is not a reason for it.",
+        "that it works is a low bar, and not the one a change is held to",
+        "Where a change does not take the simple design, it says why.",
+    ] {
+        assert!(judged.contains(words), "missing: {words}");
+    }
+}
+
 #[test]
 fn init_preserves_and_renders_an_existing_project_source() {
     let dir = scratch("starter-existing");
