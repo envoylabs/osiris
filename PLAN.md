@@ -68,7 +68,7 @@ participants or volume.
 | anchoring design | harness |
 |---|---|
 | transactions submitted in a window | agent output: mechanical decisions, check results, asserted claims |
-| the window | the phase (about half a day by default) |
+| the window | the phase, as long as the person chooses |
 | closing the window's set | closing a phase: asserted claims become final |
 | one anchoring per window, whatever the volume | one human review per phase, whatever the number of agents |
 | one slot per key per window, last write wins | the human reviews an item's final state, not its churn |
@@ -86,9 +86,9 @@ Three conditions make it hold:
    falsified claims) are read in full; mechanical work appears as counts
    with drill-down on request.
 2. **A decision budget per phase.** The number of substantive decisions a
-   phase may queue is capped to the human's attention at a check-in.
+   phase may queue is capped to the human's attention at a review.
    Similar questions are merged; anything over budget waits for the next
-   window, and agents keep working on what it does not block. More
+   phase, and agents keep working on what it does not block. More
    agents mean more surface and more genuine questions, so without the
    cap the cost per window grows with the agent count.
 3. **The window is chosen by the budget, not by habit.** Longer phases
@@ -144,8 +144,8 @@ opening a phase brings in every item tagged for it (or moves their tags
 on by one), and closing a phase merges what is merged and clears the
 tag of each item left unmerged, which waits in the backlog until the
 person tags it again. How long a phase
-runs is the person's choice; a phase fits a working day, by default at
-most two a day.
+runs is the person's choice, and nothing sets a default length or a
+schedule for it (Check-ins on demand).
 
 1. **Plan.** From a goal, an agent drafts the items and the decisions
    they need. The person answers the decision batch in one sitting.
@@ -161,55 +161,22 @@ most two a day.
    the person overturns becomes a new item. `ris phase review` is that
    step, and the close waits for it.
 
-### Window schedule
+### Check-ins on demand
 
-When the check-ins fall is configuration, not design. The default of
-two decision check-ins a day (start of the morning, start of the
-afternoon) and a close-out is a prior, to be tested against the data
-below; some people and some projects will want more windows.
+The person checks in when they choose, and there is no schedule. The
+phase's four steps (open, up, review, close) are the only points at
+which the person acts, so they have taken the place of a schedule of
+check-ins: no default number a day, no boundaries, no close-out, and no
+`[windows]` table in the configuration. A timer that issues check-ins
+is not built, and none is planned.
 
-A schedule is a list of boundaries. It lives in the personal rule
-layer, and a project or environment layer may override it. A boundary
-takes one of two forms:
-
-```toml
-[windows]
-boundaries = ["09:00", "13:30"]   # wall-clock, local time
-close_out  = "17:30"
-
-# or offsets from the start of the session:
-# boundaries = ["+2h", "+4h", "+6h"]
-# close_out  = "+8h"
-```
-
-- **Wall-clock or offset.** Wall-clock times suit a day with a fixed
-  shape; offsets suit a day whose start moves. To the harness they are
-  the same thing: a time at which the shell issues a command.
-- **A session, not a calendar.** A session starts when the person does
-  the first check-in of the day, which is always the person's act.
-  Boundaries fire only inside a session, so the schedule needs times of
-  day and none of cron's recurrence across weekdays or months.
-- **A boundary is a target, not a close.** At a boundary the daemon
-  assembles the report and the decision batch. The phase closes when
-  the person completes the review, whether early, on time or late; the
-  agents carry on meanwhile with whatever is not blocked. The person
-  can also check in before a boundary. Checking in on demand is
-  therefore the simplest schedule, and the first slice needs no timer.
-- **Time enters the core as a command.** The pure core never reads the
-  clock or the schedule; the shell turns a timer, or the person's
-  check-in, into a command. Replay does not depend on the
-  configuration, and the log records when check-ins happened rather
-  than when they were meant to.
-
-**What each window records,** so that schedules can be compared: its
-scheduled and actual length; items done; substantive decisions queued
-against the budget, and when the budget filled; agent time with no
-unblocked item to take; the person's minutes at the check-in; the size
-of the report; decisions overturned, and the provisional work discarded
-with them. These make the cost model's third condition measurable. The
-budget filling, or agents running out of unblocked work, well before
-the boundary says the window is too long. Check-ins with little to
-decide say it is too short.
+Time still enters the core only as a command: the pure core never reads
+the clock, the person's command is what moves a phase on, and the log
+records when each step happened. How long a phase should run is judged
+from the phases themselves, as the cost model's third condition asks:
+the budget filling, or agents running out of unblocked work, long
+before the person reviews says the phase ran too long; a review with
+little to decide says it was too short.
 
 ### The decision rule
 
@@ -395,8 +362,8 @@ per-builder working trees and per-agent environments exist.
 
 ### Agent names
 
-Each agent seat has a durable name, set in configuration beside the
-window schedule, so that its record can be followed across sessions:
+Each agent seat has a durable name, set in configuration, so that its
+record can be followed across sessions:
 whose items reopen, whose findings are upheld, whose mechanical
 decisions are reclassified at review.
 
@@ -437,7 +404,13 @@ unrepresentable in them.
 - **Rule:** standing practice in three layers: personal (in the harness
   repo), project (in the project repo), environment (for example "this
   client forbids X"). Above them sits one ground rule that no layer can
-  relax (Confidentiality).
+  relax (Confidentiality). A project's constraints (whether agents may
+  work on its code, where the code may be hosted, processed or sent,
+  how the work must flow, what may be committed) are asked about when
+  it is onboarded, before any of its code is read, and the person's
+  answer is written into the project's own part of the rules, so every
+  seat reads it on every run. The answer informs the seats; it changes
+  no setting of the harness by itself.
 - **Actor:** who did something: the person, or an agent under its
   configured name (Agent names). Never a real person's name or an
   address.
@@ -828,7 +801,14 @@ ties the history to one engine. Evidence blobs are not exported either
 (Confidentiality): the other machine gets their hashes, and confirms a
 claim by re-running its falsifier.
 
-- **Nothing is exported before a check-in.** Phase close is the
+Exported state lives in the project's own repository, and is
+self-contained to it: an export may go only where the project's code
+may go, and the project's repository meets that with nothing new to
+create or secure. A project may still leave the exported files out of
+git with its ignore file even where export is configured, which keeps a
+client's history free of them.
+
+- **Nothing is exported before the phase closes.** Phase close is the
   person's review, and the export passes the confidentiality scan
   first; the report shows the scan's result.
 - **One writer at a time.** Another machine pulls, replays and
@@ -1001,7 +981,7 @@ What follows for the design:
   conflicts is refused and returns to its author.
 - **Merges queue behind slow checks.** Merging is serialised and runs
   the full checks, so its rate is bounded by the suite's run time. The
-  time items spend waiting to merge is recorded per window; if it grows,
+  time items spend waiting to merge is recorded per phase; if it grows,
   merges are batched.
 - **Event format changes over time.** Versioned events with an upgrade
   step, from the first release.
@@ -1023,8 +1003,8 @@ to dogfood it from there.
 2. The CLI, native, hosting the core with no daemon yet: `phase open`
    and `phase close`, `item add`, `claim`, `decision raise` and
    `decide`, `done`, `merge`, `inbox`, `report`. The confidentiality
-   scan is in from the first version. Check-ins are on demand; no
-   timer yet.
+   scan is in from the first version. Check-ins are on demand, and no
+   timer is built (Check-ins on demand).
 3. Use it at once to build the rest of the harness, as a pair: a lead
    and an auditor.
 4. Then drive the next phases of an existing project with it: import
@@ -1097,13 +1077,9 @@ Each claim above, and the test that would show it false:
 - **Decision rule:** across a phase, the count of mechanical decisions
   the person reclassified at review; if it is high, the rule's wording
   is wrong.
-- **The window schedule:** the per-window record, compared across
-  schedules. The default of two a day is wrong for a project if, over a
-  run of windows, the budget fills or agents run out of unblocked work
-  well before the boundary (too long), or check-ins arrive with little
-  to decide (too short).
-- **Schedule independence:** replaying a log under a different window
-  configuration gives the same state.
+- **Phase length:** a project's phases are too long if, over a run of
+  them, the budget fills or agents run out of unblocked work well before
+  the review, and too short if reviews arrive with little to decide.
 - **Audit earns its place:** the share of findings upheld, by the author
   or by the person, out of findings raised; and a seeded defect (a
   weakened check, a contract change logged as mechanical) is found by
@@ -1141,11 +1117,4 @@ Each claim above, and the test that would show it false:
 
 ## Open questions
 
-- Exported state: whether it lives in the project's repository or in
-  one of its own, and how a fork between two machines is resolved.
-- The default window schedule: two a day is the prior, settled by the
-  per-window record.
-- Which agent runner comes first, and which second, for the portability
-  test.
-- Client constraints: whether any client forbids running agents on its
-  code, or restricts where code may be processed or sent.
+- Exported state: how a fork between two machines is resolved.
