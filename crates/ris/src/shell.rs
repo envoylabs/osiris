@@ -129,6 +129,23 @@ pub fn commands(line: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The command a `line` wraps in a shell, where the line is that one
+/// command alone (`bash -lc 'ris inbox'` gives `ris inbox`), read with
+/// the quote rules of `commands` and with `$` kept as it is written.
+/// `None` for any other line: no shell, another flag, more than one
+/// word after the flag, a second command, or a quote left open.
+pub fn unwrapped(line: &str) -> Option<String> {
+    let read: Vec<Vec<String>> = commands_read(line, Reading::Line)
+        .ok()?
+        .into_iter()
+        .filter(|words| !words.is_empty())
+        .collect();
+    let [words] = &read[..] else {
+        return None;
+    };
+    wrapped(words).map(str::to_owned)
+}
+
 /// The command inside a shell wrapper: `words` being one of `SHELLS`, a
 /// flag that gives it a command, and the command as one word.
 pub fn wrapped(words: &[String]) -> Option<&str> {

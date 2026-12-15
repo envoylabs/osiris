@@ -239,82 +239,19 @@ fn command(item: &Value) -> String {
     script(item["command"].as_str().unwrap_or(""))
 }
 
-/// The shells the tool's command line may name before the script it
-/// runs.
-const SHELLS: &[&str] = &["bash", "zsh", "sh"];
-
 /// The script a command line runs. The tool gives a command as the
 /// shell it runs and the script, the documentation's sample being `bash
-/// -lc ls`: for a shell in `SHELLS`, by name or by path, with `-c` or
-/// `-lc` and one word after it, that word, read as a POSIX shell reads
-/// it. Any other command line is kept whole.
+/// -lc ls`: where the line is one of the shells the shell module knows,
+/// by name or by path, with a flag that gives it a command and one word
+/// after it, that word, read as a POSIX shell reads it
+/// (`shell::unwrapped`). Any other command line is kept whole.
 ///
 /// Unknown: how the tool quotes a script with spaces or quotes in it;
 /// the documentation's sample has none. A word in single quotes, in
 /// double quotes or with backslashes is read as a shell reads it, so a
 /// line quoted by any of those rules gives its script.
 pub fn script(line: &str) -> String {
-    let mut rest = line.trim_start();
-    let mut next_word = || {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let word = &rest[..end];
-        rest = rest[end..].trim_start();
-        word
-    };
-    let shell = next_word();
-    let flag = next_word();
-    let shell_name = shell.rsplit('/').next().unwrap_or(shell);
-    if !SHELLS.contains(&shell_name) || !["-c", "-lc"].contains(&flag) {
-        return line.to_owned();
-    }
-    one_word(rest).unwrap_or_else(|| line.to_owned())
-}
-
-/// `text` as one shell word with its quoting taken off, as a POSIX shell
-/// reads it: inside single quotes every character as it is; inside
-/// double quotes a backslash escaping only `$`, `` ` ``, `"`, `\` and a
-/// newline; outside quotes a backslash escaping any character, a
-/// backslash before a newline joining the lines. `None` for text that
-/// is not exactly one word: empty, unquoted space within it, or a quote
-/// left open.
-fn one_word(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let mut word = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' => loop {
-                match chars.next()? {
-                    '\'' => break,
-                    c => word.push(c),
-                }
-            },
-            '"' => loop {
-                match chars.next()? {
-                    '"' => break,
-                    '\\' => match chars.next()? {
-                        '\n' => {}
-                        c @ ('$' | '`' | '"' | '\\') => word.push(c),
-                        c => {
-                            word.push('\\');
-                            word.push(c);
-                        }
-                    },
-                    c => word.push(c),
-                }
-            },
-            '\\' => match chars.next()? {
-                '\n' => {}
-                c => word.push(c),
-            },
-            c if c.is_whitespace() => return None,
-            c => word.push(c),
-        }
-    }
-    Some(word)
+    crate::shell::unwrapped(line).unwrap_or_else(|| line.to_owned())
 }
 
 /// How a run ended, from its whole output `text`: the last line that
