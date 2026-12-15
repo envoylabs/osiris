@@ -139,13 +139,7 @@ fn rules_paths_are_from_the_root_and_a_starter_is_not_checked() {
 /// read alike are not copies.
 #[test]
 fn this_repositorys_rules_state_each_piece_of_knowledge_once() {
-    let part = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/project-rules.md"
-    ))
-    .unwrap();
-    let rendered = ris::rules_file::render(SOURCE, RULES_FILE, &part);
-    let flat = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = this_repositorys_rules();
     for words in [
         "Each piece of knowledge is stated once.",
         "is stated in one place, and every other place uses that one",
@@ -161,11 +155,7 @@ fn this_repositorys_rules_state_each_piece_of_knowledge_once() {
 /// once, under how code is judged.
 #[test]
 fn the_starter_rules_state_each_piece_of_knowledge_once() {
-    let starter = include_str!("../src/starter-rules.md");
-    let judged = starter
-        .split("## How we judge code")
-        .nth(1)
-        .expect("a section on how code is judged");
+    let judged = starter_judged();
     for words in [
         "Each piece of knowledge is stated once.",
         "is stated in one place, and every other place uses that one",
@@ -181,11 +171,7 @@ fn the_starter_rules_state_each_piece_of_knowledge_once() {
 /// under how code is judged.
 #[test]
 fn the_starter_rules_hold_code_to_simple_not_easy() {
-    let starter = include_str!("../src/starter-rules.md");
-    let judged = starter
-        .split("## How we judge code")
-        .nth(1)
-        .expect("a section on how code is judged");
+    let judged = starter_judged();
     for words in [
         "Simple, not easy.",
         "Simple is un-interwoven",
@@ -195,6 +181,64 @@ fn the_starter_rules_hold_code_to_simple_not_easy() {
     ] {
         assert!(judged.contains(words), "missing: {words}");
     }
+}
+
+/// This repository's own part of the rules, rendered, holds values
+/// immutable, takes only measured speed as a reason to mutate, and puts
+/// the mutation an outside interface demands in the shell.
+#[test]
+fn this_repositorys_rules_hold_values_immutable() {
+    let flat = this_repositorys_rules();
+    for words in [
+        "Values are immutable, always",
+        "The justification is speed, and the speed is measured",
+        "a benchmark kept in the repository shows it",
+        "A justification with no measurement is none.",
+        "Scope is no justification",
+        "a cell, a lock or an atomic",
+        "the place is in the shell",
+        "The core has none.",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
+}
+
+/// The starter a project is seeded with holds values immutable, under
+/// how code is judged, in words for any language.
+#[test]
+fn the_starter_rules_hold_values_immutable() {
+    let judged = starter_judged();
+    for words in [
+        "Immutable, always.",
+        "Where the language lets a value be immutable, it is",
+        "The justification is speed, and it is measured",
+        "A justification with no measurement is none",
+        "the core of the code has none",
+    ] {
+        assert!(judged.contains(words), "missing: {words}");
+    }
+}
+
+/// This repository's own part of the rules, rendered as the seats read
+/// it, with each run of white space made one space.
+fn this_repositorys_rules() -> String {
+    let part = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/project-rules.md"
+    ))
+    .unwrap();
+    ris::rules_file::render(SOURCE, RULES_FILE, &part)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The starter rules' section on how code is judged, to the end.
+fn starter_judged() -> &'static str {
+    include_str!("../src/starter-rules.md")
+        .split("## How we judge code")
+        .nth(1)
+        .expect("a section on how code is judged")
 }
 
 #[test]
@@ -464,19 +508,14 @@ fn the_person_renders_a_rules_file_and_a_seat_is_refused() {
 /// part as the person's command does, and reads no rendered file.
 #[test]
 fn this_repositorys_rules_hold_code_to_simple_not_easy() {
-    let part = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/project-rules.md"
-    ))
-    .unwrap();
-    let rendered = ris::rules_file::render(SOURCE, RULES_FILE, &part);
+    let flat = this_repositorys_rules();
     for words in [
         "Code is simple, not easy.",
         "Simple is un-interwoven",
-        "That a design is easy is\nnot a reason for it.",
+        "That a design is easy is not a reason for it.",
         "that it works is a low bar, and not the one a change is held to",
-        "Where\na change does not take the simple design, it says why.",
+        "Where a change does not take the simple design, it says why.",
     ] {
-        assert!(rendered.contains(words), "missing: {words}");
+        assert!(flat.contains(words), "missing: {words}");
     }
 }

@@ -76,6 +76,30 @@ it, a skill and the commands it names), a check holds the two in
 agreement, as `crates/ris/tests/skills.rs` holds each skill to the
 commands that exist.
 
+Values are immutable, always: a value is made once, by an expression,
+and is not changed afterwards. Mutation is the exception, and it is
+justified where it stands, every time. The justification is speed, and
+the speed is measured: the mutable form is measurably quicker than the
+immutable one, a benchmark kept in the repository shows it, and a
+comment at the place names the benchmark and what it measured. A
+justification with no measurement is none. Scope is no justification:
+that a mutable value stays inside one function, or inside one closure,
+means nothing, since as much damage is done inside a closure as outside
+one. The rule covers mutation by any route: a binding or a parameter
+declared mutable, a mutable reference in a signature the code writes,
+and a value changed through a cell, a lock or an atomic. Mutation used
+casually leads to bugs, and in a language whose values are immutable
+unless marked otherwise, each mark is a sign that something was reached
+for and not chosen.
+
+Where an interface the code does not own demands a mutable reference in
+what the code must write (the standard library's formatting trait hands
+its implementer a mutable formatter; a handle on a child process must
+be mutable to be waited on or stopped), the place is in the shell, the
+code at the edge that talks to the outside. It carries a comment naming
+the interface that demands it, and does no other mutation on the
+strength of it. The core has none.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 
