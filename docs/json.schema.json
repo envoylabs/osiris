@@ -1086,6 +1086,11 @@
           "type": "string"
         },
         {
+          "const": "ConfigChange",
+          "description": "The person recording that a command of theirs changed the\nharness's configuration.",
+          "type": "string"
+        },
+        {
           "const": "JudgeRisk",
           "description": "An auditor judging how closely a file's change should be read.",
           "type": "string"
@@ -1145,6 +1150,31 @@
         "signals"
       ],
       "type": "object"
+    },
+    "ConfigCommand": {
+      "description": "A command of the person's that changes the harness's configuration\nand leaves no other event, as `ConfigChanged` records it.",
+      "oneOf": [
+        {
+          "const": "seat_add",
+          "description": "`ris seat add`.",
+          "type": "string"
+        },
+        {
+          "const": "seat_set",
+          "description": "`ris seat set`: a seat's binding or its own allow lists.",
+          "type": "string"
+        },
+        {
+          "const": "seat_allow",
+          "description": "`ris seat allow`: the project-wide allow lists.",
+          "type": "string"
+        },
+        {
+          "const": "seat_name_runners",
+          "description": "`ris seat name-runners`.",
+          "type": "string"
+        }
+      ]
     },
     "Decide": {
       "anyOf": [
@@ -5912,8 +5942,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "An item's phase tag changed: to the open phase, to a later phase\nby number (one not opened yet, which has the item when it\nopens), or to none, which is the backlog. Written when an item\nis tagged, when a phase opens with its tagged items moved on by\none, and when a phase closes, for each of its items left\nunsettled. An item's current phase is the last of its\n`ItemAdded` and its `ItemScoped` events; the phase it was added\nin does not change.",
+          "description": "An item's phase tag changed: to the open phase, to a later phase\nby number (one not opened yet, which has the item when it\nopens), or to none, which is the backlog. Written when an item\nis tagged, when a phase opens with its tagged items moved on by\none, and when a phase closes, for each of its items left\nunsettled. An item's current phase is the last of its\n`ItemAdded` and its `ItemScoped` events; the phase it was added\nin does not change. `by` is who tagged it, for a tag or a\nbring-in someone asked for; absent for one the harness wrote\n(an item added with a tag, a phase opening or closing), and on\nevents written before it existed, which keep their hash.",
           "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "event": {
               "const": "item_scoped",
               "type": "string"
@@ -5987,8 +6027,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "An item's blockers all cleared.",
+          "description": "An item's blockers all cleared, or its holder or the person\nreleased it. `by` is who released it; absent where its blockers\ncleared, and on events written before it existed, which keep\ntheir hash.",
           "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "event": {
               "const": "item_ready",
               "type": "string"
@@ -6257,6 +6307,24 @@
           "required": [
             "event",
             "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person changed the harness's configuration with one of its\ncommands: a seat's binding or an allow list. It names the\ncommand and nothing it wrote: no value from the configuration.",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/ConfigCommand"
+            },
+            "event": {
+              "const": "config_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "command"
           ],
           "type": "object"
         },

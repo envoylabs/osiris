@@ -224,7 +224,7 @@ pub(crate) fn decide(
     let unblocked: Vec<ItemId> = events
         .iter()
         .filter_map(|e| match &e.structure {
-            ris_core::event::Structure::ItemReady { item } => Some(*item),
+            ris_core::event::Structure::ItemReady { item, .. } => Some(*item),
             _ => None,
         })
         .collect();

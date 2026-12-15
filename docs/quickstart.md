@@ -305,6 +305,24 @@ can make queues it as a substantive decision: its item is set aside and
 the seat takes another, so nothing raised while the phase runs stops
 it. Every queued decision is put to you once, at review.
 
+What you do in a phase is counted from the log by kind
+(`crates/ris/src/steps.rs` holds the one table), each step in the phase
+open when it was taken:
+
+| Kind | Your steps |
+| --- | --- |
+| Process | opening the phase, a seat's first start in it, the review, the close |
+| Decisions | each decision you take |
+| Corrections to the plan | `ris item supersede`, `ris item retire`, `ris item bring-in`, `ris item phase` |
+| Unsticking | a seat started again in a phase it has already run in, `ris seat pause` and `resume`, releasing an item a seat holds, `ris seat add`, `set`, `allow` and `name-runners`, `ris action done` |
+
+The first two kinds are what the four steps ask of you; the last two are
+work the harness or the plan left to you, the numbers to bring down. A
+tag or a release by a seat or the advisor is not counted as yours. Each
+decision you take is counted, too, by how you answered it: the
+recommended option, another option offered, or an answer of your own,
+which says how often the options put to you missed what you wanted.
+
 ## 3. Step one: open a phase and load the work
 
 ```sh

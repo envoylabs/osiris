@@ -417,8 +417,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
-  setup, and `risk_judged` (with `phase`, `seat` and `level`) when an
-  auditor records a risk judgement.
+  setup; `risk_judged` (with `phase`, `seat` and `level`) when an
+  auditor records a risk judgement; and `config_changed` (with
+  `command`: `seat_add`, `seat_set`, `seat_allow` or
+  `seat_name_runners`) when one of the person's commands changes the
+  configuration, naming the command and no value from the
+  configuration. `item_scoped` carries `by`, the actor who tagged the
+  item or brought it in, and `item_ready` carries `by`, the actor who
+  released it; each is absent where the harness wrote the event (an
+  item added with a tag, a phase opening or closing, blockers that
+  cleared) and on events written before it existed.
 
 `crates/ris/tests/json_contract.rs` pins the envelope and the top-level
 keys of the most-read commands' `data`.

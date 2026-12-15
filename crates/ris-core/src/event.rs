@@ -36,7 +36,7 @@ use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId,
 };
-use crate::primitives::{Blocker, DecisionClass, MessageKind, RiskLevel, RunUsage};
+use crate::primitives::{Blocker, ConfigCommand, DecisionClass, MessageKind, RiskLevel, RunUsage};
 use crate::text::Text;
 
 /// The event format version. Events are versioned from the first
@@ -127,10 +127,15 @@ pub enum Structure {
     /// one, and when a phase closes, for each of its items left
     /// unsettled. An item's current phase is the last of its
     /// `ItemAdded` and its `ItemScoped` events; the phase it was added
-    /// in does not change.
+    /// in does not change. `by` is who tagged it, for a tag or a
+    /// bring-in someone asked for; absent for one the harness wrote
+    /// (an item added with a tag, a phase opening or closing), and on
+    /// events written before it existed, which keep their hash.
     ItemScoped {
         item: ItemId,
         phase: Option<PhaseId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
     },
     ItemClaimed {
         item: ItemId,
@@ -142,9 +147,14 @@ pub enum Structure {
         item: ItemId,
         on: Vec<Blocker>,
     },
-    /// An item's blockers all cleared.
+    /// An item's blockers all cleared, or its holder or the person
+    /// released it. `by` is who released it; absent where its blockers
+    /// cleared, and on events written before it existed, which keep
+    /// their hash.
     ItemReady {
         item: ItemId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
     },
     ItemDone {
         item: ItemId,
@@ -211,6 +221,12 @@ pub enum Structure {
     /// start clears it.
     SetupFault {
         seat: AgentName,
+    },
+    /// The person changed the harness's configuration with one of its
+    /// commands: a seat's binding or an allow list. It names the
+    /// command and nothing it wrote: no value from the configuration.
+    ConfigChanged {
+        command: ConfigCommand,
     },
     /// The person paused a seat: its next claim or audit is refused
     /// until it is resumed. What it holds now it finishes.

@@ -343,6 +343,22 @@ pub enum MessageKind {
     Finding,
 }
 
+/// A command of the person's that changes the harness's configuration
+/// and leaves no other event, as `ConfigChanged` records it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigCommand {
+    /// `ris seat add`.
+    SeatAdd,
+    /// `ris seat set`: a seat's binding or its own allow lists.
+    SeatSet,
+    /// `ris seat allow`: the project-wide allow lists.
+    SeatAllow,
+    /// `ris seat name-runners`.
+    SeatNameRunners,
+}
+
 /// What one run of a seat's agent used and how large it was, as its
 /// agent tool reported it in the run's output. Recorded once, when the
 /// run stops, in a `run_used` event; a run whose output reports no use

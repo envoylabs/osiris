@@ -11,7 +11,8 @@ use crate::ids::{
 };
 use crate::primitives::ActionState;
 use crate::primitives::{
-    Blocker, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind, RiskLevel, RunUsage,
+    Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
+    RiskLevel, RunUsage,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -222,6 +223,13 @@ pub enum Command {
         seat: AgentName,
         what: Text,
     },
+    /// A command of the person's changed the harness's configuration (a
+    /// seat's binding, an allow list). Recorded by its name alone, so the
+    /// person's steps can be counted. The person's only.
+    ConfigChange {
+        command: ConfigCommand,
+        actor: Actor,
+    },
     /// An auditor's judgement of how closely one file's change in the
     /// open phase should be read, with one line of why. Recorded again
     /// for the same path, the later one stands. That the seat is an
@@ -320,6 +328,7 @@ impl Command {
             Self::RunStart { .. } => CommandKind::RunStart,
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
+            Self::ConfigChange { .. } => CommandKind::ConfigChange,
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
             Self::ActionDone { .. } => CommandKind::ActionDone,
@@ -620,7 +629,10 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             if *by != Actor::Person {
                 require_claimant(state, *item, by)?;
             }
-            Ok(vec![Effect::new(Structure::ItemReady { item: *item })])
+            Ok(vec![Effect::new(Structure::ItemReady {
+                item: *item,
+                by: Some(by.clone()),
+            })])
         }
 
         Command::RunStart {
@@ -647,6 +659,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         Command::SetupFault { seat, what } => Ok(vec![
             Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
         ]),
+
+        Command::ConfigChange { command, actor } => {
+            if *actor != Actor::Person {
+                return Err(Refusal::SeatControlIsForThePerson);
+            }
+            Ok(vec![Effect::new(Structure::ConfigChanged {
+                command: *command,
+            })])
+        }
 
         Command::JudgeRisk {
             by,
@@ -720,6 +741,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             Ok(vec![Effect::new(Structure::ItemScoped {
                 item: *item,
                 phase: Some(open),
+                by: Some(actor.clone()),
             })])
         }
 
@@ -756,6 +778,7 @@ fn phase_open(
             Effect::new(Structure::ItemScoped {
                 item: i.id,
                 phase: Some(next),
+                by: None,
             })
         }));
     }
@@ -784,6 +807,7 @@ fn phase_close(
                 Effect::new(Structure::ItemScoped {
                     item: i.id,
                     phase: None,
+                    by: None,
                 })
             }),
     );
@@ -855,7 +879,11 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         .with("goal", goal),
     ];
     if to != open {
-        effects.push(Effect::new(Structure::ItemScoped { item, phase: to }));
+        effects.push(Effect::new(Structure::ItemScoped {
+            item,
+            phase: to,
+            by: None,
+        }));
     }
     if !carries.is_empty() {
         let mut decisions = carries.to_vec();
@@ -1207,7 +1235,10 @@ fn follow_up_record(
 fn unblocked_by(state: &State, blocker: Blocker) -> impl Iterator<Item = Effect> + '_ {
     state.items.values().filter_map(move |i| match &i.state {
         ItemState::Blocked { on } if on.iter().all(|b| *b == blocker) => {
-            Some(Effect::new(Structure::ItemReady { item: i.id }))
+            Some(Effect::new(Structure::ItemReady {
+                item: i.id,
+                by: None,
+            }))
         }
         _ => None,
     })
@@ -1509,7 +1540,11 @@ fn tag(
     if *actor != Actor::Person && open.is_some() && (from == open || phase == open) {
         return Err(Refusal::ScopeIsForThePerson(item));
     }
-    Ok(vec![Effect::new(Structure::ItemScoped { item, phase })])
+    Ok(vec![Effect::new(Structure::ItemScoped {
+        item,
+        phase,
+        by: Some(actor.clone()),
+    })])
 }
 
 fn message_send(

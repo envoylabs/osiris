@@ -215,6 +215,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::RunStart
         | CommandKind::RunStop
         | CommandKind::SetupFault
+        | CommandKind::ConfigChange
         | CommandKind::JudgeRisk
         | CommandKind::FollowUpTake
         | CommandKind::FollowUpReturn
@@ -321,6 +322,7 @@ fn the_person_brings_a_backlog_item_into_the_open_phase() {
         Structure::ItemScoped {
             item: ItemId(1),
             phase: Some(PhaseId(2)),
+            by: Some(Actor::Person),
         }
     ));
     let i = &h.state.items[&ItemId(1)];
@@ -1626,7 +1628,8 @@ fn closing_a_phase_clears_the_tag_of_what_has_not_merged() {
         [
             Structure::ItemScoped {
                 item: ItemId(2),
-                phase: None
+                phase: None,
+                by: None,
             },
             Structure::PhaseClosed { .. }
         ]

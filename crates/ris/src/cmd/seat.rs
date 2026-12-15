@@ -10,9 +10,20 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, RunUsed};
 use ris_core::ids::{Actor, AgentName};
+use ris_core::primitives::ConfigCommand;
 
 use super::agent_only;
 use super::git::git;
+
+/// Record that the person's `command` changed the configuration, by its
+/// name alone, so the person's steps can be counted.
+fn record_change(p: &mut Project, actor: &Actor, command: ConfigCommand) -> Result<(), CliError> {
+    p.run(&Command::ConfigChange {
+        command,
+        actor: actor.clone(),
+    })?;
+    Ok(())
+}
 
 /// What a seat's commands on the configuration are refused with: seats
 /// and their bindings are the person's.
@@ -30,7 +41,7 @@ fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
 /// reasoning level and whether it loads the person's setup where
 /// `given` names them. The person's.
 pub(crate) fn add(
-    p: &Project,
+    p: &mut Project,
     actor: &Actor,
     name: &str,
     role: &str,
@@ -52,6 +63,7 @@ pub(crate) fn add(
     let out = ris::config::Config::with_seat(&text, name, &binding, &retired)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
     std::fs::write(&path, &out)?;
+    record_change(p, actor, ConfigCommand::SeatAdd)?;
     let next = if !role.writes() {
         format!("start it in the main checkout with RIS_AGENT={name}")
     } else {
@@ -80,7 +92,7 @@ pub(crate) fn add(
 /// of a seat already in `.osiris/config.toml`, its lines alone. The
 /// person's.
 pub(crate) fn set(
-    p: &Project,
+    p: &mut Project,
     actor: &Actor,
     seat: &str,
     change: &Change,
@@ -98,6 +110,7 @@ pub(crate) fn set(
     let out = ris::config::Config::with_binding(&text, seat, change)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
     std::fs::write(&path, &out)?;
+    record_change(p, actor, ConfigCommand::SeatSet)?;
     let b = bound(&out, seat)?;
     let mut said = format!(
         "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts",
@@ -134,7 +147,7 @@ pub(crate) fn set(
 /// on a tool that reads by shell command still have nothing to read
 /// with. The person's.
 pub(crate) fn allow(
-    p: &Project,
+    p: &mut Project,
     actor: &Actor,
     read: &ListChange,
     write: &ListChange,
@@ -152,6 +165,7 @@ pub(crate) fn allow(
     let out = ris::config::Config::with_allowed(&text, read, write)
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
     std::fs::write(&path, &out)?;
+    record_change(p, actor, ConfigCommand::SeatAllow)?;
     let config = ris::config::Config::parse(&out).map_err(CliError::Config)?;
     let list = |key: &str| config.runner.allow.get(key).cloned().unwrap_or_default();
     let (read, write) = (
@@ -237,7 +251,7 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
 /// `ris seat name-runners`: write `runner = "claude"` into every seat's
 /// binding in `.osiris/config.toml` that names no runner, which is how
 /// such a binding is read, and change nothing else. The person's.
-pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
+pub(crate) fn name_runners(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
     person_only(actor, "name-runners")?;
     let path = p.root.join(ris::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&path)?;
@@ -248,6 +262,7 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
         "every seat's binding names its runner; nothing changed".to_owned()
     } else {
         std::fs::write(&path, out)?;
+        record_change(p, actor, ConfigCommand::SeatNameRunners)?;
         format!(
             "runner = \"{runner}\" written for {}; no other line changed",
             seats.join(", ")

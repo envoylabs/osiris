@@ -289,7 +289,9 @@ fn opened_with(l: &Loaded, phase: PhaseId) -> usize {
     let mut unmoved = tagged.clone();
     for e in l.log.iter().skip(at + 1) {
         match &e.structure {
-            Structure::ItemScoped { item, phase: to } if *to == next && unmoved.remove(item) => {}
+            Structure::ItemScoped {
+                item, phase: to, ..
+            } if *to == next && unmoved.remove(item) => {}
             _ => break,
         }
     }

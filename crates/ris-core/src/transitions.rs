@@ -56,6 +56,9 @@ pub enum CommandKind {
     RunStop,
     /// A seat reporting a fault in its setup.
     SetupFault,
+    /// The person recording that a command of theirs changed the
+    /// harness's configuration.
+    ConfigChange,
     /// An auditor judging how closely a file's change should be read.
     JudgeRisk,
     /// Raising a person action; it sets aside the items it blocks.
@@ -104,6 +107,7 @@ impl CommandKind {
         Self::RunStart,
         Self::RunStop,
         Self::SetupFault,
+        Self::ConfigChange,
         Self::JudgeRisk,
         Self::FollowUpTake,
         Self::FollowUpReturn,

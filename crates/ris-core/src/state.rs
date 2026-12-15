@@ -410,7 +410,7 @@ impl State {
                 depends_on,
                 reworks,
             } => self.item_added(seq, *item, *phase, checks, depends_on, *reworks),
-            Structure::ItemScoped { item, phase } => {
+            Structure::ItemScoped { item, phase, .. } => {
                 // The phase may be one not opened yet: a tag is a plan.
                 self.item_mut(seq, *item)?.phase = *phase;
             }
@@ -427,7 +427,7 @@ impl State {
             Structure::ItemBlocked { item, on } => {
                 self.item_mut(seq, *item)?.state = ItemState::Blocked { on: on.clone() };
             }
-            Structure::ItemReady { item } => {
+            Structure::ItemReady { item, .. } => {
                 self.item_mut(seq, *item)?.state = ItemState::Ready;
             }
             Structure::ItemDone { item, evidence } => {
@@ -487,6 +487,9 @@ impl State {
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
             Structure::RunUsed { .. } => {}
+            // A record for counting the person's steps; the configuration
+            // it names is not in the state.
+            Structure::ConfigChanged { .. } => {}
             Structure::SeatPaused { seat } => {
                 self.paused.insert(seat.clone());
             }

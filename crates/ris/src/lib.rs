@@ -33,6 +33,7 @@ pub mod schema;
 pub mod shell;
 pub mod skills;
 pub mod status;
+pub mod steps;
 pub mod style;
 pub mod syntax;
 pub mod ui;
