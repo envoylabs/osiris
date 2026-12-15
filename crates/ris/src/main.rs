@@ -88,6 +88,9 @@ enum Cmd {
     /// rules file instead: these rules, then the project's own part.
     #[command(hide = true)]
     Rules {
+        /// Install the editable starter at a missing source path (the person's).
+        #[arg(long, conflicts_with = "render")]
+        starter: Option<PathBuf>,
         /// The project's own part of the rules, a file in the
         /// repository, by its relative path. The person's only: a seat
         /// never writes its own rules.
@@ -988,7 +991,13 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),
         Cmd::Skill { check, .. } => cmd::skill::install(p, actor, *check),
 
-        Cmd::Rules { render, to, check } => {
+        Cmd::Rules {
+            starter: Some(source),
+            ..
+        } => cmd::rules::starter(&cwd, actor, source),
+        Cmd::Rules {
+            render, to, check, ..
+        } => {
             let (Some(source), Some(to)) = (render, to) else {
                 unreachable!("without --render the rules are printed above")
             };
@@ -1102,7 +1111,11 @@ fn window_view(name: &str) -> ris::ui::View {
 fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
     match command {
         Cmd::Init { local } => Some(cmd::setup::init(cwd, *local)),
-        Cmd::Rules { render: None, .. } => Some(Ok(cmd::rules::text())),
+        Cmd::Rules {
+            render: None,
+            starter: None,
+            ..
+        } => Some(Ok(cmd::rules::text())),
         Cmd::Map {
             phase: Some(MapTarget::Range(spec)),
             html,

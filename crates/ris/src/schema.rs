@@ -745,6 +745,10 @@ pub struct Init {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Rules {
+    Starter {
+        source: String,
+        created: bool,
+    },
     Text {
         rules: String,
     },

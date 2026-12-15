@@ -41,6 +41,10 @@ ris map main..feature                    #    or any git range, in any repositor
 ris down && ris phase close              # 4. merges the phase; the rest carries over
 ```
 
+Init gives the project editable starter rules in `.osiris/project-rules.md`
+for a local setup or `docs/project-rules.md` for a tracked setup. Reviews
+and spot checks use the rules the project keeps.
+
 Where a git server makes the merge (`merge_on_close = false`), step 4
 waits for it: push the phase's branch, have it merged there, pull, and
 `ris phase close` closes the phase once its work is on the main line.

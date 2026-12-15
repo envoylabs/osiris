@@ -429,8 +429,8 @@ impl Project {
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("config.toml"), Config::TEMPLATE)?;
         fs::write(dir.join("checks.toml"), ChecksConfig::TEMPLATE)?;
+        crate::rules_file::init(root, local)?;
         if local {
-            fs::write(dir.join(RULES_FILE), RULES)?;
             if git_path(root, &["rev-parse", "--git-dir"]).is_some() {
                 exclude_locally(root, &[&format!("{DIR}/"), LOCAL_IMPORT_FILE])?;
                 // The agent tool's local rules file imports the rules.
@@ -441,11 +441,6 @@ impl Project {
                 }
             }
             return Self::open(root);
-        }
-        // The agents' rules, generic to any project. Never overwritten.
-        let rules = root.join(RULES_FILE);
-        if !rules.exists() {
-            fs::write(&rules, RULES)?;
         }
         // The store stays out of git. Export, when wanted, is explicit.
         if root.join(".git").exists() {

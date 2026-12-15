@@ -20,7 +20,12 @@ rules hold throughout:
    osiris repository with `cargo install --path crates/ris`.
 2. In the repository root, if there is no `.osiris/`, run
    `ris init --local`. Then `git status --porcelain` must print
-   nothing; if it prints anything, stop and tell the person.
+   nothing; if it prints anything, stop and tell the person. Show them
+   the editable project source named in the first line of
+   `.osiris/OSIRIS.md` when present. A new local setup starts with
+   rules in `.osiris/project-rules.md`. They can add, edit or cut rules
+   and render the file again with the command in that first line.
+   Reviews and spot checks use the rules the project keeps.
 3. Ask the person to fill the denylist in `.osiris/config.toml`: their
    name, the client's name, product and codenames, their home
    directory. Do not suggest the terms yourself and do not repeat them

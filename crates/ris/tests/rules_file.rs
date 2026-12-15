@@ -56,6 +56,65 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+#[test]
+fn init_renders_editable_starter_rules_in_both_layouts() {
+    let starter = include_str!("../src/starter-rules.md");
+    for (init, source, target) in [
+        (vec!["init"], SOURCE, "OSIRIS.md"),
+        (
+            vec!["init", "--local"],
+            ".osiris/project-rules.md",
+            ".osiris/OSIRIS.md",
+        ),
+    ] {
+        let dir = scratch("starter");
+        ok(&dir, "person", &init);
+        assert_eq!(fs::read_to_string(dir.join(source)).unwrap(), starter);
+        assert_eq!(
+            fs::read_to_string(dir.join(target)).unwrap(),
+            ris::rules_file::render(source, target, starter)
+        );
+        fs::write(dir.join(source), "").unwrap();
+        ok(&dir, "person", &["rules", "--starter", source]);
+        ok(
+            &dir,
+            "person",
+            &["rules", "--render", source, "--to", target],
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(target)).unwrap(),
+            ris::rules_file::render(source, target, "")
+        );
+        let new_source = "alternative.md";
+        assert!(
+            !ris(&dir, "heron", &["rules", "--starter", new_source])
+                .status
+                .success()
+        );
+        assert!(!dir.join(new_source).exists());
+        ok(&dir, "person", &["rules", "--starter", new_source]);
+        assert_eq!(fs::read_to_string(dir.join(new_source)).unwrap(), starter);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    for line in starter.lines().filter(|line| line.starts_with('#')) {
+        assert!(!ris::project::RULES.lines().any(|general| general == line));
+    }
+    assert!(!starter.contains("ris ") && !starter.contains("crates/"));
+}
+
+#[test]
+fn init_preserves_and_renders_an_existing_project_source() {
+    let dir = scratch("starter-existing");
+    fs::write(dir.join(SOURCE), "Our rule.\n").unwrap();
+    ok(&dir, "person", &["init"]);
+    assert_eq!(fs::read_to_string(dir.join(SOURCE)).unwrap(), "Our rule.\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("OSIRIS.md")).unwrap(),
+        ris::rules_file::render(SOURCE, "OSIRIS.md", "Our rule.\n")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A directory of the test's own, named in its canonical form.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()

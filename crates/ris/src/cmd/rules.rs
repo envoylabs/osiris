@@ -8,6 +8,23 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::ids::Actor;
 
+pub(crate) fn starter(cwd: &Path, actor: &Actor, path: &Path) -> Result<Output, CliError> {
+    if *actor != Actor::Person {
+        return Err(CliError::Other("refused: only the person installs starter rules\n  next: the person runs `ris rules --starter <source>`".into()));
+    }
+    let source = ris::rules_file::named(path)?;
+    let created = ris::rules_file::seed(cwd, path)?;
+    let text = if created {
+        format!("wrote the starter rules to {source}")
+    } else {
+        format!("kept the existing project rules at {source}")
+    };
+    Ok(Output::of(
+        text,
+        &schema::Rules::Starter { source, created },
+    ))
+}
+
 /// `ris rules`: the rules as they are, in a project or not.
 pub(crate) fn text() -> Output {
     Output::of(

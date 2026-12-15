@@ -976,7 +976,7 @@ $ ris scan
 [exit 2]
 
 $ ris scan
-clean: 3 file(s) scanned
+clean: 4 file(s) scanned
 [exit 0]
 
 $ ris merge I-3

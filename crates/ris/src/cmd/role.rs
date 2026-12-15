@@ -92,7 +92,11 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Status
         | Cmd::Verify
         | Cmd::Eli5 { .. }
-        | Cmd::Rules { render: None, .. }
+        | Cmd::Rules {
+            render: None,
+            starter: None,
+            ..
+        }
         | Cmd::Rules { check: true, .. }
         | Cmd::Skill { install: false, .. }
         | Cmd::Skill { check: true, .. }

@@ -53,6 +53,23 @@ ris init --local
 listed in `.git/info/exclude`, which git never commits, and the rules
 the agents read go in `.osiris/OSIRIS.md`. `git status` is unchanged.
 
+Init renders the general rules together with the project's own part.
+It reuses an existing source or creates a starter at
+`.osiris/project-rules.md` locally and `docs/project-rules.md` in a
+tracked setup. Edit, add or remove rules there. Reviews and spot checks
+hold the code to the rules your project keeps. For local edits, render
+the source into the seat file before the next run:
+
+```sh
+ris rules --render .osiris/project-rules.md --to .osiris/OSIRIS.md
+```
+
+In a project set up with an older version, you can install the starter
+with `ris rules --starter .osiris/project-rules.md` (or
+`ris rules --starter docs/project-rules.md` for tracked rules), then
+render it to the file your seats read. The starter command preserves
+an existing source, including an empty one.
+
 A repository that commits its agents' rules file, with rules of its own
 beside those `ris` gives every project, keeps its own part in a file
 and renders the rules file from the two:

@@ -310,7 +310,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   `branch` text beside `goal`; `null` when phase branches are off.
 - `ris show A-n`: a person action, with `blocks`, `informs`, `state`
   and, when it has one, its `check`.
-- `ris rules`: `rules`, the agents' rules as text. With `--render
+- `ris rules`: `rules`, the agents' rules as text. With `--starter <path>`,
+  the person gets `source` and `created` (true if a new file was written).
+  With `--render
   <project part> --to <rules file>`, the person's only, it writes the
   rules file (those rules, then the project's part) and gives `source`
   and `rendered`, the two paths as given, and `changed`, whether the

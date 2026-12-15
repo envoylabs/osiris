@@ -4849,6 +4849,21 @@
       "anyOf": [
         {
           "properties": {
+            "created": {
+              "type": "boolean"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "created"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "rules": {
               "type": "string"
             }
