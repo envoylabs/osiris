@@ -1328,8 +1328,9 @@ pub struct Progress {
     /// built. Null while looks succeed.
     pub look_error: Option<String>,
     /// The configuration or the checks file changed while the window
-    /// was open and no longer parses: the seats are as the last one that
-    /// parsed gives them. False outside a window that follows the work.
+    /// was open and can no longer be read as text or no longer parses:
+    /// the seats are as the last one that parsed gives them. False
+    /// outside a window that follows the work.
     pub config_unreadable: bool,
 }
 

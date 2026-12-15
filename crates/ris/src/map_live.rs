@@ -17,6 +17,8 @@
 //! head has moved, to learn which phase is open and its latest
 //! judgement; and asks git for the commit at the branch's tip, which a
 //! merge moves by a ref update that the log records in a separate step.
+//! A change to the project's configuration, which names the main line
+//! and the map's settings, builds it again too.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -24,7 +26,7 @@ use std::time::Duration;
 use ris_core::event::Structure;
 use ris_core::ids::{Hash, PhaseId};
 
-use crate::progress::{Followed, Latest, Moment, STALE, STALE_AFTER};
+use crate::progress::{Followed, Latest, Moment, Reread, STALE, STALE_AFTER};
 use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
@@ -159,12 +161,16 @@ pub struct Follower {
     built: Option<Shown>,
     /// When the document last said it had been looked at.
     said: Option<Moment>,
+    /// The configuration as last read, which names the main line and
+    /// the map's settings; taken in when it changes.
+    config: Reread,
 }
 
 impl Follower {
     /// A follower of the project `p`, which it keeps to itself.
     pub fn new(p: Project) -> Self {
         Self {
+            config: Reread::new(&p),
             p,
             latest: Latest::default(),
             read: None,
@@ -216,7 +222,12 @@ impl Follower {
     /// What is seen is read before the build, so a change that lands
     /// while the map is being built is seen at the next look. A build
     /// that fails is not counted as built: the next look tries again.
+    /// A changed configuration is taken in and builds the map again;
+    /// one that cannot be read or parsed leaves the last good one.
     fn look_at(&mut self, now: Moment) -> Result<bool, CliError> {
+        if self.config.look(&mut self.p) {
+            self.built = None;
+        }
         let seen = self.seen()?;
         if self.built.as_ref() == Some(&seen) {
             return Ok(false);

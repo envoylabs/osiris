@@ -792,11 +792,14 @@ disagree.
   succeeded, the rest being the last document built; null while looks
   succeed.
 - `config_unreadable` is true when `.osiris/config.toml` or
-  `.osiris/checks.toml` changed while the window was open and no longer
-  parses: the window reads both again whenever their contents change,
-  and where a change does not parse it keeps the last that did, so the
-  seats are as that one gives them. Nothing from the file is in the
-  document. False otherwise.
+  `.osiris/checks.toml` changed while the window was open and can no
+  longer be read as text or no longer parses: the window reads both
+  again whenever their contents change, and where a change cannot be
+  read or does not parse it keeps the last that did, so the seats are
+  as that one gives them. Nothing from the file is in the document.
+  False otherwise. The map view takes in a changed configuration the
+  same way (its main line and `[map]` settings), keeping the last good
+  one, and carries no such key.
 
 ## The open phase's map, kept current
 

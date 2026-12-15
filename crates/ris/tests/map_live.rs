@@ -160,6 +160,43 @@ fn a_look_that_builds_nothing_still_says_the_document_was_looked_at() {
     assert_eq!(follower.latest().get(), handed);
 }
 
+/// The main line the map measures from is read from the configuration
+/// when it changes, with no new follower: pointed at a branch that holds
+/// the phase's work, the map is built again with nothing changed. A
+/// configuration that cannot be read keeps the last good one.
+#[test]
+fn a_changed_main_line_reaches_the_map_with_no_new_follower() {
+    let dir = setup("main-line");
+    ok(&dir, "person", &["phase", "open", "the work"]);
+    merge_an_item(&dir, "I-1", "work.rs");
+    let mut follower = Follower::new(Project::open(&dir).unwrap());
+    assert!(built(&mut follower));
+    let before = latest(&follower);
+    assert_eq!(before["totals"]["changed"], 1, "{before}");
+    assert_eq!(before["base"], git(&dir, &["rev-parse", "main"]));
+    assert!(!built(&mut follower), "nothing has changed");
+
+    git(&dir, &["branch", "trunk", "phase/P-1"]);
+    let config = dir.join(".osiris/config.toml");
+    let written = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("main_line = \"trunk\"\n{written}")).unwrap();
+    assert!(built(&mut follower), "a changed main line builds the map");
+    let after = latest(&follower);
+    assert_eq!(after["base"], git(&dir, &["rev-parse", "trunk"]));
+    assert_eq!(after["totals"]["changed"], 0, "{after}");
+    assert!(!built(&mut follower), "read once");
+
+    // Bytes that are not UTF-8: the map keeps the last good main line.
+    let mut bytes = format!("main_line = \"main\"\n{written}").into_bytes();
+    bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    fs::write(&config, bytes).unwrap();
+    built(&mut follower);
+    assert_eq!(
+        latest(&follower)["base"],
+        git(&dir, &["rev-parse", "trunk"])
+    );
+}
+
 #[test]
 fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     let dir = setup("follow");

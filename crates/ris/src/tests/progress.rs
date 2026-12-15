@@ -171,20 +171,34 @@ fn a_change_to_the_configuration_reaches_the_document_with_no_new_follower() {
     assert!(follower.look(t + second(6)).unwrap().is_some());
     assert_eq!(kite(&latest), Some(("builder".into(), false)));
     assert!(!unreadable(&latest));
+
+    // A file that cannot be read as text at all (bytes that are not
+    // UTF-8) is taken as one that does not parse: the look succeeds,
+    // the seats stay as they were, and the document is marked.
+    let mut bytes = written.clone().into_bytes();
+    bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    std::fs::write(root.join(".osiris/config.toml"), bytes).unwrap();
+    assert!(follower.look(t + second(7)).unwrap().is_some());
+    assert_eq!(kite(&latest), Some(("builder".into(), false)));
+    assert!(unreadable(&latest));
+    assert!(follower.look(t + second(8)).unwrap().is_none(), "said once");
+    configure(&root, &written, "[agents.kite]\nrole = \"builder\"\n");
+    assert!(follower.look(t + second(9)).unwrap().is_some());
+    assert!(!unreadable(&latest));
 }
 
 #[test]
 fn a_change_to_the_checks_file_alone_is_read_again() {
     let root = project("checks");
     let mut p = Project::open(&root).unwrap();
-    let mut reread = Reread::new(&p).unwrap();
-    assert!(!reread.look(&mut p).unwrap(), "nothing changed");
+    let mut reread = Reread::new(&p);
+    assert!(!reread.look(&mut p), "nothing changed");
     std::fs::write(
         root.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
     )
     .unwrap();
-    assert!(reread.look(&mut p).unwrap());
+    assert!(reread.look(&mut p));
     assert!(p.checks.checks.contains_key("ok"));
     assert!(!reread.unreadable);
 }

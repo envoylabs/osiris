@@ -3720,7 +3720,7 @@
           "type": "integer"
         },
         "config_unreadable": {
-          "description": "The configuration or the checks file changed while the window\nwas open and no longer parses: the seats are as the last one that\nparsed gives them. False outside a window that follows the work.",
+          "description": "The configuration or the checks file changed while the window\nwas open and can no longer be read as text or no longer parses:\nthe seats are as the last one that parsed gives them. False\noutside a window that follows the work.",
           "type": "boolean"
         },
         "decisions": {

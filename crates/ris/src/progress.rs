@@ -232,38 +232,52 @@ impl std::ops::Add<Duration> for Moment {
 /// file, so that it takes in a change to either without being made
 /// again, and whether that read parsed.
 pub struct Reread {
-    seen: ConfigText,
-    /// The files as last read do not parse, and the project keeps the
-    /// configuration it had before.
+    /// The files' contents as last read; `None` where they could not be
+    /// read as text.
+    seen: Option<ConfigText>,
+    /// The files as last read could not be read or do not parse, and
+    /// the project keeps the configuration it had before.
     pub unreadable: bool,
 }
 
 impl Reread {
     /// What `p` was opened with, as the files now read.
-    pub fn new(p: &Project) -> Result<Self, CliError> {
-        Ok(Self {
-            seen: ConfigText::read(&p.root)?,
-            unreadable: false,
-        })
+    pub fn new(p: &Project) -> Self {
+        let seen = ConfigText::read(&p.root).ok();
+        Self {
+            unreadable: seen.is_none(),
+            seen,
+        }
     }
 
     /// Read the files again, and where their contents have changed
-    /// since the last read, take them into `p`, or, where they do not
-    /// parse, leave `p` as it was and mark them unreadable. Whether they
-    /// changed.
-    pub fn look(&mut self, p: &mut Project) -> Result<bool, CliError> {
-        let now = ConfigText::read(&p.root)?;
-        Ok(self.take(p, now))
+    /// since the last read, take them into `p`, or, where they cannot be
+    /// read as text or do not parse, leave `p` as it was and mark them
+    /// unreadable. Whether that changed what the follower shows.
+    pub fn look(&mut self, p: &mut Project) -> bool {
+        match ConfigText::read(&p.root) {
+            Ok(now) => self.take(p, now),
+            Err(_) => self.not_read(),
+        }
     }
 
     /// [`Reread::look`] with the files' contents given.
     pub fn take(&mut self, p: &mut Project, now: ConfigText) -> bool {
-        if now == self.seen {
+        if self.seen.as_ref() == Some(&now) {
             return false;
         }
         self.unreadable = p.reconfigure(&now).is_err();
-        self.seen = now;
+        self.seen = Some(now);
         true
+    }
+
+    /// [`Reread::look`] where the files could not be read: the project
+    /// keeps what it had, marked unreadable. Whether that is news.
+    pub fn not_read(&mut self) -> bool {
+        let news = self.seen.is_some() || !self.unreadable;
+        self.seen = None;
+        self.unreadable = true;
+        news
     }
 }
 
@@ -329,9 +343,9 @@ impl Follower {
 
     fn look_at(&mut self, now: Moment) -> Result<Option<schema::Progress>, CliError> {
         let reconfigured = match &mut self.config {
-            Some(config) => config.look(&mut self.p)?,
+            Some(config) => config.look(&mut self.p),
             None => {
-                self.config = Some(Reread::new(&self.p)?);
+                self.config = Some(Reread::new(&self.p));
                 false
             }
         };
