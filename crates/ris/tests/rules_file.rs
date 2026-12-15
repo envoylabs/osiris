@@ -101,6 +101,39 @@ fn init_renders_editable_starter_rules_in_both_layouts() {
     assert!(!starter.contains("ris ") && !starter.contains("crates/"));
 }
 
+/// The paths `ris rules` is given are from the project's root, wherever
+/// in the project it runs: a starter installed and a file rendered from
+/// a subdirectory land at the root. `--starter` with `--check` is
+/// refused and writes nothing, since a check writes nothing.
+#[test]
+fn rules_paths_are_from_the_root_and_a_starter_is_not_checked() {
+    let dir = scratch("rules-root");
+    ok(&dir, "person", &["init"]);
+    let sub = dir.join("src/deep");
+    fs::create_dir_all(&sub).unwrap();
+    let source = "rules/own.md";
+    let target = "OWN.md";
+
+    let refused = ris(&sub, "person", &["rules", "--starter", source, "--check"]);
+    assert!(!refused.status.success());
+    assert!(!dir.join(source).exists() && !sub.join(source).exists());
+
+    ok(&sub, "person", &["rules", "--starter", source]);
+    assert!(dir.join(source).exists() && !sub.join(source).exists());
+    ok(
+        &sub,
+        "person",
+        &["rules", "--render", source, "--to", target],
+    );
+    assert!(dir.join(target).exists() && !sub.join(target).exists());
+    ok(
+        &sub,
+        "heron",
+        &["rules", "--render", source, "--to", target, "--check"],
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// This repository's own part of the rules, rendered, states that each
 /// piece of knowledge is stated once, and that two pieces that only
 /// read alike are not copies.

@@ -45,10 +45,14 @@ rules hold throughout:
      denylist would refuse, under a heading of its own (`## Constraints
      on this project`), and show it to them. Once they approve, it goes
      into the project's own part of the rules, so every seat has it with
-     its rules on every run: for a project set up with `--local`,
-     appended to `.osiris/OSIRIS.md`; for one that commits its rules
-     file, into the file `ris rules --render` reads, which the person
-     renders and commits.
+     its rules on every run: append it to the source named on the first
+     line of the rules file the seats read (`.osiris/project-rules.md`
+     for a project set up with `--local`, the file `ris rules --render`
+     reads, such as `docs/project-rules.md`, for one that commits its
+     rules file). The person then renders the rules file again with the
+     command on that first line, and commits it where it is tracked.
+     Never write the rendered file itself: its next render drops
+     whatever was written there.
    - The answer does not change what `ris` does by itself. Where a
      constraint needs a setting (a host the seats must not reach, a path
      they must not write), name the setting in `.osiris/config.toml` for

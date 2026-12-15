@@ -105,6 +105,23 @@ fn onboarding_asks_for_constraints_before_reading_the_project() {
     assert!(text.contains("If agents may not work on the code, stop here"));
 }
 
+/// The approved constraints go into the source a rules file is rendered
+/// from, never into the rendered file, which its next render overwrites:
+/// the step that records them names the local source, and not the
+/// local rendered file, as the place they go.
+#[test]
+fn onboarding_records_constraints_in_the_rules_source_not_the_rendered_file() {
+    let text = ris::skills::named("osiris-onboard")
+        .expect("the onboarding skill")
+        .text;
+    let from = text.find("## Constraints").expect("the constraints step");
+    let to = from + text[from..].find("\n5. ").expect("the step after it");
+    let step = &text[from..to];
+    assert!(step.contains("`.osiris/project-rules.md`"), "{step}");
+    assert!(!step.contains(".osiris/OSIRIS.md"), "{step}");
+    assert!(step.contains("Never write the rendered file"), "{step}");
+}
+
 /// The simplify pass and the review each hold a change to simple, not
 /// easy, and say that working is a low bar.
 #[test]

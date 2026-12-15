@@ -88,8 +88,9 @@ enum Cmd {
     /// rules file instead: these rules, then the project's own part.
     #[command(hide = true)]
     Rules {
-        /// Install the editable starter at a missing source path (the person's).
-        #[arg(long, conflicts_with = "render")]
+        /// Install the editable starter at a missing source path, by its
+        /// path from the project's root (the person's).
+        #[arg(long, conflicts_with_all = ["render", "check"])]
         starter: Option<PathBuf>,
         /// The project's own part of the rules, a file in the
         /// repository, by its relative path. The person's only: a seat
@@ -999,7 +1000,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Rules {
             starter: Some(source),
             ..
-        } => cmd::rules::starter(&cwd, actor, source),
+        } => cmd::rules::starter(&p.root, actor, source),
         Cmd::Rules {
             render, to, check, ..
         } => {
@@ -1007,9 +1008,9 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
                 unreachable!("without --render the rules are printed above")
             };
             if *check {
-                cmd::rules::check(&cwd, source, to)
+                cmd::rules::check(&p.root, source, to)
             } else {
-                cmd::rules::render(&cwd, actor, source, to)
+                cmd::rules::render(&p.root, actor, source, to)
             }
         }
         Cmd::Worktree { seat } => cmd::setup::worktree(p, seat),

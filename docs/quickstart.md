@@ -365,8 +365,11 @@ be hosted, processed or sent, how the work must flow, what may be
 committed), and stops if agents may not work on it. It drafts your
 answer, none included, under a heading of its own, and once you approve
 it goes into the project's own part of the rules, so every seat reads
-it on every run: appended to `.osiris/OSIRIS.md` for a project set up
-with `--local`, or into the file `ris rules --render` reads. It changes
+it on every run: appended to the source the rules file is rendered
+from (`.osiris/project-rules.md` for a project set up with `--local`,
+or the file `ris rules --render` reads where the rules file is
+committed), never to the rendered file, and you render the rules file
+again with the command on its first line. It changes
 no setting itself; where a constraint needs one, it names the setting
 in `.osiris/config.toml` for you to make.
 
