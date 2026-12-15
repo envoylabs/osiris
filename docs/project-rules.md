@@ -51,6 +51,15 @@ with the `Item:` and `Agent:` trailers. Types in use: `feat`, `fix`,
 
 ## The shape of the code
 
+Code is simple, not easy. Easy is what is near to hand: the pattern
+already in the file, one more flag or configuration key, one more loop
+on a timer. Simple is un-interwoven: each part does one job, its job is
+stated, and it can be understood, changed and tested without the parts
+around it; no part reaches into another's. That a design is easy is
+not a reason for it. A change is done when it is correct and simple:
+that it works is a low bar, and not the one a change is held to. Where
+a change does not take the simple design, it says why.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 

@@ -65,6 +65,15 @@ of what code does. Look for:
   on the machine it runs on.
 - **The goal not met.** Something the item says the change delivers
   that the change does not.
+- **Easy where simple was due.** Code is simple, not easy: simple is
+  un-interwoven, each part doing one stated job, and easy is what is
+  near to hand. The finding is a change woven into what was near to
+  hand (a wait or a mode slipped into an existing command behind a
+  default, one more flag or configuration key, a part that reaches into
+  another's) where a part of its own was the simple design, and the
+  change does not say why it was not taken. That it works is a low bar,
+  and not the one a change is held to. Say what the weaving breaks or
+  puts at risk, and the simple design.
 - **A standing rule broken.** Name the rule.
 
 ## 4. Check each before you report it

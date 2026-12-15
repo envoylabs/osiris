@@ -363,3 +363,25 @@ fn the_person_renders_a_rules_file_and_a_seat_is_refused() {
     assert!(!dir.with_file_name("escaped.md").exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// This repository's own part of the rules holds code to simple, not
+/// easy, so the rules file rendered from it does. The test renders the
+/// part as the person's command does, and reads no rendered file.
+#[test]
+fn this_repositorys_rules_hold_code_to_simple_not_easy() {
+    let part = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/project-rules.md"
+    ))
+    .unwrap();
+    let rendered = ris::rules_file::render(SOURCE, RULES_FILE, &part);
+    for words in [
+        "Code is simple, not easy.",
+        "Simple is un-interwoven",
+        "That a design is easy is\nnot a reason for it.",
+        "that it works is a low bar, and not the one a change is held to",
+        "Where\na change does not take the simple design, it says why.",
+    ] {
+        assert!(rendered.contains(words), "missing: {words}");
+    }
+}
