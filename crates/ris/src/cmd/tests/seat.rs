@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use ris::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
 use ris::runner::GitDirs;
 
-use super::{Places, agent_args};
+use super::{Outcome, Places, agent_args, start_of, started_line};
 
 /// The value that follows `flag` in `args`.
 fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
@@ -274,4 +274,28 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
             assert!(allowed(args).contains("Bash(cat *)"), "{adapter}: {args:?}");
         }
     }
+}
+
+/// A start still running when `ris up` stops watching is started; one
+/// that exited is said with the first line it printed: failed when it
+/// exited with failure, already stopped when with success.
+#[test]
+fn a_start_is_said_by_whether_and_how_it_exited_and_what_it_printed() {
+    let printed = "could not run `no-such-tool` for wren: not found\n  next: install it\n";
+    let running = start_of("wren", None, printed);
+    assert_eq!(running.outcome, Outcome::Running);
+    assert_eq!(running.line, started_line("wren"));
+    let failed = start_of("wren", Some(false), printed);
+    assert_eq!(failed.outcome, Outcome::Failed);
+    assert_eq!(
+        failed.line,
+        "wren: failed to start: could not run `no-such-tool` for wren: not found"
+    );
+    let stopped = start_of("wren", Some(true), "nothing to claim\n");
+    assert_eq!(stopped.outcome, Outcome::Stopped);
+    assert_eq!(
+        stopped.line,
+        "wren: started and already stopped: nothing to claim"
+    );
+    assert_eq!(stopped.seat, "wren");
 }

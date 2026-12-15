@@ -789,28 +789,32 @@ pub(crate) fn settle_starts(
         .iter()
         .zip(exited)
         .map(|((seat, _, out_file), status)| {
-            let (outcome, line) = match status {
-                None => (Outcome::Running, started_line(seat)),
-                Some(s) => {
-                    let printed = std::fs::read_to_string(out_file).unwrap_or_default();
-                    let first = printed.lines().next().unwrap_or("").trim().to_owned();
-                    if s.success() {
-                        (
-                            Outcome::Stopped,
-                            format!("{seat}: started and already stopped: {first}"),
-                        )
-                    } else {
-                        (Outcome::Failed, format!("{seat}: failed to start: {first}"))
-                    }
-                }
-            };
-            Start {
-                seat: seat.clone(),
-                outcome,
-                line,
-            }
+            let printed = status
+                .map(|_| std::fs::read_to_string(out_file).unwrap_or_default())
+                .unwrap_or_default();
+            start_of(seat, status.map(|s| s.success()), &printed)
         })
         .collect()
+}
+
+/// How `seat`'s start went, from whether its `ris seat start` had
+/// exited when the watch ended (`None` while it runs) and with success,
+/// and what it `printed`, of which the first line is said.
+pub(crate) fn start_of(seat: &str, exited_ok: Option<bool>, printed: &str) -> Start {
+    let first = printed.lines().next().unwrap_or("").trim();
+    let (outcome, line) = match exited_ok {
+        None => (Outcome::Running, started_line(seat)),
+        Some(true) => (
+            Outcome::Stopped,
+            format!("{seat}: started and already stopped: {first}"),
+        ),
+        Some(false) => (Outcome::Failed, format!("{seat}: failed to start: {first}")),
+    };
+    Start {
+        seat: seat.to_owned(),
+        outcome,
+        line,
+    }
 }
 
 /// Clear each named seat's run whose process is gone: the log says it

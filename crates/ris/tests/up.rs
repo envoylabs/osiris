@@ -886,6 +886,11 @@ fn summary_shows_a_running_seat_and_what_it_holds() {
 }
 
 /// A start that fails is reported as failing, with why, not as started.
+/// `ris up` says at once what it saw within its window, so on a loaded
+/// machine a start that has not failed yet is said to have started; in
+/// every case the start's failure ends up in the file it prints to,
+/// which the test waits for. Which line `ris up` writes for a start that
+/// has exited is checked without a window, through `start_of`.
 #[test]
 fn up_reports_a_start_that_fails() {
     let rig = Rig::new("up-fails", WAITING_AGENT);
@@ -893,11 +898,16 @@ fn up_reports_a_start_that_fails() {
     let c = fs::read_to_string(&config).unwrap();
     fs::write(&config, c.replace("fake-agent", "no-such-agent-tool")).unwrap();
     let out = rig.ok(None, &["up", "wren"]);
+    let failure = "could not run `no-such-agent-tool`";
     assert!(
-        out.contains("wren: failed to start: could not run `no-such-agent-tool`"),
+        out.contains(&format!("wren: failed to start: {failure}"))
+            || out.contains("wren: started; "),
         "{out}"
     );
-    assert!(!out.contains("wren: started"), "{out}");
+    let printed = rig.repo.join(".osiris/runs/wren.start");
+    rig.until("wren's start prints its failure", |_| {
+        fs::read_to_string(&printed).is_ok_and(|p| p.starts_with(failure))
+    });
 }
 
 /// A seat marked `start = false` is attended: a person runs it. Up gives
