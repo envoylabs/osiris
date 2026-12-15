@@ -1,8 +1,8 @@
 # Osiris: a harness for parallel agent work
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
-2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22 and
-2026-12-02.
+2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
+2026-12-02 and 2026-12-15.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -395,7 +395,9 @@ unrepresentable in them.
 
 - **Phase:** a set of items with an exit review.
 - **Item:** goal, checks, dependencies, a claim (agent, and later a
-  lease) and, at width above one, a working ref.
+  lease), at width above one a working ref, and, for an item that
+  corrects merged work, the item whose work it corrects (which holds
+  nothing back, so rework can be counted).
 - **Decision:** question, options, a recommendation, class (mechanical
   or substantive), state, rationale, who decided.
 - **Evidence:** an artefact attached to an item or decision, stored by
@@ -449,15 +451,20 @@ enum ClaimState {                             // the type exists; no events yet
 
 enum Structure {                              // an event's structural part
     PhaseOpened { phase }, PhaseClosed { phase, report: Hash },
-    ItemAdded { item, phase?, checks, depends_on }, // no phase: added to the backlog
+    PhaseMerged { phase, first, last },       // a phase merged by a git server, found on the main line
+    PhaseReviewed { phase, tip? },            // the person's review, at the phase branch's tip
+    ItemAdded { item, phase?, checks, depends_on, reworks? }, // no phase: the backlog; reworks: the merged item it corrects
     ItemClaimed { item, agent },
-    ItemScoped { item, phase? },              // an item's phase tag changed: open, later, or none
-    ItemBlocked { item, on }, ItemReady { item }, ItemDone { item, evidence },
+    ItemScoped { item, phase?, by? },         // an item's phase tag changed: open, later, or none
+    ItemBlocked { item, on }, ItemReady { item, by? }, ItemDone { item, evidence },
     ItemMerged { item, commit }, ItemAudited { item, by }, ItemSuperseded { item, by },
+    ItemsRetired { items },                   // out of the work for good, with nothing to replace them
     ActionRaised { action, by, blocks, informs }, ActionCheckSet { action },
     ActionDone { action, evidence },
-    RunStarted { seat }, RunStopped { seat, status },
+    RunStarted { seat, by? }, RunStopped { seat, status },
+    RunUsed { seat, run, usage },             // what a run used, and its tokens given to the items it worked
     SetupFault { seat },                      // a seat's sandbox or permissions lack something
+    ConfigChanged { command },                // a command of the person's changed the configuration
     RiskJudged { phase, seat, level },        // an auditor's judgement of one changed file, for the map
     SeatPaused { seat }, SeatResumed { seat },
     DecisionRaised { decision, class, by, about, options, recommended },
@@ -1052,7 +1059,11 @@ Each claim above, and the test that would show it false:
   the budget.
 - **Centaur (principle 2):** every human action in a phase is logged and
   classified as design/decision or mechanical. The mechanical count per
-  phase should be zero; each one found is an item to automate.
+  phase should be zero; each one found is an item to automate. The
+  person's steps are counted from the log by kind
+  (`crates/ris/src/steps.rs`): the process and decisions, which the
+  working model asks of the person, and corrections to the plan and
+  unsticking, the mechanical count, one step a command.
 - **Finality (principle 3):** every final claim has a falsifier, and
   `verify all` on the current tree either passes or names the claims it
   falsified. A final claim with no runnable falsifier is refused at

@@ -517,6 +517,21 @@ The OpenAI agent CLI's output names no model, so for a seat on that
 tool with no model in its binding the model is recorded nowhere: name
 one in the binding to know it.
 
+When a seat's run stops, `ris` records what it used, as its agent tool
+reported it: the tokens by model (input, output, cache read and cache
+write), the spend where the tool gives one, and the run's turns,
+messages, tool calls and largest prompt. `ris logs <seat>` shows it
+at the top of a stopped run, and `ris status --json` gives the latest
+run's as `last_run`. A count the tool does not report is shown as not
+known, never as zero: the OpenAI agent CLI reports no spend, and a run
+that ended with no closing report has no output tokens. The run's
+tokens are also given to the items it worked, from each claim that
+succeeded to the merge or release that ended it, and `ris show I-n`
+lists an item's by seat and model: those exactly its own, and those
+used across its work and other work, which are given to no item. A
+run's recorded use never holds its stop back: a model name `ris` may
+not record is left out, and its numbers kept.
+
 `ris ui` shows the same while the seats work, in a window that keeps
 itself current. It starts the window and gives you the prompt back;
 the window stays until you close it, across `ris up` and `ris down`
@@ -892,3 +907,11 @@ phase just closed, and `ris report` its report.
 
 `ris show <id>` prints any item, decision, action, phase or message in
 full.
+
+Work that corrects merged work names it: `ris item add --reworks I-7
+"..."` adds an item that fixes what I-7 merged, from an auditor's
+finding or from a fault found in old code. The link holds nothing back,
+and `ris show I-7` lists the items that rework it. To find which item
+a line came from, `ris item changed <path>:<line>` names the item that
+last changed it: the item merged at the commit `git blame` gives for
+the line, or the merged item that commit's `Item:` trailer names.

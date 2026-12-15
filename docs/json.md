@@ -80,8 +80,9 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
   commit `git blame` gives for the line in the current checkout (null
   where it is not committed yet), and `item`, the item the log records
-  as merged at that commit, or else the item its `Item:` trailer names
-  (null where it is no item's).
+  as merged at that commit, or else the merged item its `Item:` trailer
+  names (null where it is no item's, and where the trailer names an
+  item that has not merged).
 - Hashes are 64 lowercase hex characters.
 - Actors are typed: `{"kind": "person"}` or
   `{"kind": "agent", "seat": "heron"}`.
