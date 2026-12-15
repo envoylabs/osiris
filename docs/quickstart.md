@@ -322,7 +322,17 @@ ris item retire I-7 I-8 --reason "..." # out of the work for good, with nothing 
 Every phase gets an item to bring the docs up to date, and `ris phase
 close` waits for it (turn it off with `docs_item = false`). The
 osiris-onboard skill (`ris skill osiris-onboard` prints it) drafts the
-import file from an existing project's backlog.
+import file from an existing project's backlog. Before it reads any of
+the project's code, it asks you what constraints the project works
+under (whether agents may work on the code at all, where the code may
+be hosted, processed or sent, how the work must flow, what may be
+committed), and stops if agents may not work on it. It drafts your
+answer, none included, under a heading of its own, and once you approve
+it goes into the project's own part of the rules, so every seat reads
+it on every run: appended to `.osiris/OSIRIS.md` for a project set up
+with `--local`, or into the file `ris rules --render` reads. It changes
+no setting itself; where a constraint needs one, it names the setting
+in `.osiris/config.toml` for you to make.
 
 The skills osiris ships are compiled into `ris`, so a seat on any agent
 tool reads one the same way, whatever its tool has loaded: `ris skill`

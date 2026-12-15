@@ -27,7 +27,28 @@ rules hold throughout:
    back. Then ask them to open a phase: `ris phase open "<goal>"`. That
    command refuses while the denylist is empty, which is the check that
    it was done.
-4. Draft the harness in `.osiris/config.toml` for the person to
+4. Before you read any of the project's code, ask the person what
+   constraints the project works under, from a client, an employer or
+   anyone else: whether agents may work on the code at all; where the
+   code may be hosted, processed or sent; how the work must flow
+   (branches, reviews, who merges); what may be committed; and any
+   other constraint. They may need to put the question to whoever can
+   answer it: wait for the answer, and never take the lack of one for
+   there being no constraint. An answer of none is recorded too.
+   - If agents may not work on the code, stop here and say so.
+   - Draft the answer in the person's words, leaving out anything the
+     denylist would refuse, under a heading of its own (`## Constraints
+     on this project`), and show it to them. Once they approve, it goes
+     into the project's own part of the rules, so every seat has it with
+     its rules on every run: for a project set up with `--local`,
+     appended to `.osiris/OSIRIS.md`; for one that commits its rules
+     file, into the file `ris rules --render` reads, which the person
+     renders and commits.
+   - The answer does not change what `ris` does by itself. Where a
+     constraint needs a setting (a host the seats must not reach, a path
+     they must not write), name the setting in `.osiris/config.toml` for
+     the person to make, and make none yourself.
+5. Draft the harness in `.osiris/config.toml` for the person to
    approve: an `[agents.<name>]` table per seat (pseudonyms, never a
    real name; one lead and one auditor at least, builders as wanted;
    `role`, `runner` (`claude` or `codex`, the agent tool that runs the

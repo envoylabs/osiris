@@ -78,6 +78,27 @@ fn every_ris_command_in_a_skill_exists() {
     );
 }
 
+/// The onboarding skill asks for the project's constraints, and where
+/// the answer goes, before any step that reads the project's code:
+/// the checks read its build files, and the next step reads the rest.
+#[test]
+fn onboarding_asks_for_constraints_before_reading_the_project() {
+    let text = ris::skills::named("osiris-onboard")
+        .expect("the onboarding skill")
+        .text;
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the onboarding skill has no `{what}`"))
+    };
+    let asked = at("ask the person what\n   constraints the project works under");
+    let recorded = at("`## Constraints\n     on this project`");
+    assert!(asked < recorded);
+    for reads in ["## 2. Checks", "## 3. Read the project"] {
+        assert!(recorded < at(reads), "the constraints come after `{reads}`");
+    }
+    assert!(text.contains("If agents may not work on the code, stop here"));
+}
+
 #[test]
 fn the_list_names_every_skill_with_what_it_is_for() {
     let dir = scratch("list");
