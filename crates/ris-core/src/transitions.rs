@@ -61,6 +61,8 @@ pub enum CommandKind {
     ConfigChange,
     /// An auditor judging how closely a file's change should be read.
     JudgeRisk,
+    SpotPick,
+    SpotFinding,
     /// Raising a person action; it sets aside the items it blocks.
     RaiseAction,
     /// The person recording an action done; items blocked only on it
@@ -109,6 +111,8 @@ impl CommandKind {
         Self::SetupFault,
         Self::ConfigChange,
         Self::JudgeRisk,
+        Self::SpotPick,
+        Self::SpotFinding,
         Self::FollowUpTake,
         Self::FollowUpReturn,
         Self::FollowUpRecord,

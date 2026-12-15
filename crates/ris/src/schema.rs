@@ -322,6 +322,8 @@ pub enum Report {
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PhaseReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_check: Option<SpotTotals>,
     pub phase: PhaseHead,
     pub items: Vec<Item>,
     pub tally: crate::render::Tally,
@@ -492,6 +494,8 @@ pub struct EvidenceContent {
 /// `ris audit` with no item.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct AuditQueue {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_check_due: Option<PhaseId>,
     pub queue: Vec<Item>,
 }
 
@@ -507,9 +511,36 @@ pub struct Audited {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Audit {
+    Pick(SpotPick),
+    Finding(SpotFinding),
     Queue(AuditQueue),
     Recorded(Audited),
     Risk(RiskRecorded),
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotPick {
+    pub phase: PhaseId,
+    pub pick: Option<u64>,
+    pub commit: Option<String>,
+    pub places: Vec<crate::spot::Place>,
+    pub off: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotFinding {
+    pub goal: String,
+    pub pick: u64,
+    pub place: usize,
+    pub item: ItemId,
+    pub about: Option<ItemId>,
+    pub phase: Option<PhaseId>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotTotals {
+    pub places: usize,
+    pub items: usize,
 }
 
 /// `ris claim`: the brief.
@@ -1009,6 +1040,10 @@ pub struct PhaseOpened {
 /// `ris phase review`: the review recorded, and what it covered.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PhaseReviewed {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spot_checks: Vec<SpotPick>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spot_findings: Vec<SpotFinding>,
     pub phase: PhaseId,
     /// The commit at the head of the phase's work that was reviewed;
     /// null when the project is not in git.

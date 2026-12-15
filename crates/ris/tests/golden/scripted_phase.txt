@@ -280,6 +280,18 @@ item reviewed. A finding is written without the secret, the name or
 the machine it is about: it says where the secret is, never what it
 is.
 
+Once in each phase the auditor runs `ris audit --spot-check` and reads
+each numbered function at the printed commit against the rules the
+seats read, including the project's own rules. For each finding it runs
+`ris audit --pick N --place N --finding "what breaks the rule and how to fix it"`.
+Add `--about I-n` for a changed file or a fault in what a phase item
+must deliver. That finding becomes an open-phase item and names the
+item it bears on. Other findings become backlog items.
+The project's `[spot_check]` table sets `scope` to `codebase`
+(the default), `changeset`, or `off`, and `count` to the number of
+functions to draw (default 12). Once all eligible functions have been
+drawn, a pick can return fewer places.
+
 As it reads the phase's diffs, an auditor records how closely the
 person should read each changed file, for the map (`ris map`):
 
@@ -1089,6 +1101,7 @@ I-1   merged   the event envelope (<hash>)
 I-3   merged   the cli (<hash>)
 --
 review: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n "..."; then ris audit I-n
+spot check due for P-1: ris audit --spot-check
 [exit 0]
 
 $ RIS_AGENT=heron ris audit I-1

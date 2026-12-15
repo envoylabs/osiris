@@ -235,6 +235,23 @@ pub enum Command {
     /// for the same path, the later one stands. That the seat is an
     /// auditor and the path a changed file is the shell's to check: the
     /// core knows neither roles nor files.
+    SpotPick {
+        by: AgentName,
+        phase: PhaseId,
+        previous: Option<u64>,
+        tip: CommitHash,
+        places: Text,
+        count: usize,
+    },
+    SpotFinding {
+        by: AgentName,
+        phase: PhaseId,
+        pick: u64,
+        place: usize,
+        about: Option<ItemId>,
+        goal: Text,
+        checks: Vec<CheckId>,
+    },
     JudgeRisk {
         by: AgentName,
         level: RiskLevel,
@@ -330,6 +347,8 @@ impl Command {
             Self::SetupFault { .. } => CommandKind::SetupFault,
             Self::ConfigChange { .. } => CommandKind::ConfigChange,
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
+            Self::SpotPick { .. } => CommandKind::SpotPick,
+            Self::SpotFinding { .. } => CommandKind::SpotFinding,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
             Self::ActionDone { .. } => CommandKind::ActionDone,
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
@@ -669,6 +688,75 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
+        Command::SpotPick {
+            by,
+            phase,
+            previous,
+            tip,
+            places,
+            count,
+        } => {
+            check_spot_phase(state, by, *phase)?;
+            if state.spot_picks.get(phase).and_then(|v| v.last()).copied() != *previous {
+                return Err(Refusal::SpotPickChanged);
+            }
+            Ok(vec![
+                Effect::new(Structure::SpotPicked {
+                    phase: *phase,
+                    by: by.clone(),
+                    tip: tip.clone(),
+                    count: *count,
+                })
+                .with("places", places),
+            ])
+        }
+        Command::SpotFinding {
+            by,
+            phase,
+            pick,
+            place,
+            about,
+            goal,
+            checks,
+        } => {
+            check_spot_phase(state, by, *phase)?;
+            if !state
+                .spot_picks
+                .get(phase)
+                .is_some_and(|v| v.contains(pick))
+            {
+                return Err(Refusal::SpotPickChanged);
+            }
+            if let Some(id) = about
+                && state.items.get(id).and_then(|i| i.phase) != Some(*phase)
+            {
+                return Err(Refusal::NotInOpenPhase {
+                    item: *id,
+                    phase: state.items.get(id).and_then(|i| i.phase),
+                });
+            }
+            let tag = if about.is_some() {
+                Tag::Open
+            } else {
+                Tag::None
+            };
+            let links = Links {
+                checks,
+                depends_on: &[],
+                carries: &[],
+                reworks: about
+                    .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. })),
+            };
+            let mut effects = item_add(state, goal, links, &tag)?;
+            effects.push(Effect::new(Structure::SpotFinding {
+                phase: *phase,
+                pick: *pick,
+                place: *place,
+                about: *about,
+                item: state.next_item_id(),
+            }));
+            Ok(effects)
+        }
         Command::JudgeRisk {
             by,
             level,
@@ -1340,6 +1428,16 @@ fn run_stop(
         effects.push(e);
     }
     Ok(effects)
+}
+
+fn check_spot_phase(state: &State, by: &AgentName, phase: PhaseId) -> Result<(), Refusal> {
+    if state.paused.contains(by) {
+        return Err(Refusal::SeatPaused(by.clone()));
+    }
+    if state.open_phase().map(|p| p.id) != Some(phase) {
+        return Err(Refusal::SpotPickChanged);
+    }
+    Ok(())
 }
 
 fn judge_risk(

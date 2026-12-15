@@ -217,6 +217,8 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::SetupFault
         | CommandKind::ConfigChange
         | CommandKind::JudgeRisk
+        | CommandKind::SpotPick
+        | CommandKind::SpotFinding
         | CommandKind::FollowUpTake
         | CommandKind::FollowUpReturn
         | CommandKind::FollowUpRecord

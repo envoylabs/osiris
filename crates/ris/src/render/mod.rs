@@ -1042,7 +1042,12 @@ fn branch_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
 /// items unless `--all` is asked for). For an agent, done and merged
 /// items it did not author and has not reviewed; for the person, those
 /// nobody has reviewed.
-pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
+pub fn audit_queue(
+    l: &Loaded,
+    actor: &Actor,
+    scope: Scope,
+    due: Option<ris_core::ids::PhaseId>,
+) -> Output {
     let queue: Vec<&Item> = l
         .state
         .items
@@ -1054,7 +1059,7 @@ pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
             Actor::Person => i.audited_by.is_empty(),
         })
         .collect();
-    let text = if queue.is_empty() {
+    let mut text = if queue.is_empty() {
         "nothing to review".to_owned()
     } else {
         queue
@@ -1064,9 +1069,19 @@ pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
             .join("\n")
             + "\n--\nreview: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n \"...\"; then ris audit I-n"
     };
+    if let Some(phase) = due {
+        let next = format!("spot check due for {phase}: ris audit --spot-check");
+        if queue.is_empty() {
+            text = next;
+        } else {
+            text.push('\n');
+            text.push_str(&next);
+        }
+    }
     Output::of(
         text,
         &schema::Audit::Queue(schema::AuditQueue {
+            spot_check_due: due,
             queue: queue.iter().map(|i| item_json(l, i)).collect(),
         }),
     )
@@ -1075,3 +1090,62 @@ pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
 #[cfg(test)]
 #[path = "tests/rule.rs"]
 mod tests;
+pub fn spot_pick(pick: &crate::schema::SpotPick) -> String {
+    let mut lines = vec![format!(
+        "spot check {} at {}: {} place(s)",
+        pick.pick.unwrap_or_default(),
+        pick.commit.as_deref().unwrap_or("unknown"),
+        pick.places.len()
+    )];
+    for (index, place) in pick.places.iter().enumerate() {
+        lines.push(format!(
+            "  {}. {}:{}-{} {}",
+            index + 1,
+            place.path,
+            place.start,
+            place.end,
+            place.function
+        ));
+    }
+    lines.join("\n")
+}
+
+pub fn spot_review(
+    l: &Loaded,
+    phase: ris_core::ids::PhaseId,
+) -> Result<(Vec<schema::SpotPick>, Vec<schema::SpotFinding>), crate::project::CliError> {
+    use ris_core::event::Structure;
+    let mut picks = Vec::new();
+    let mut findings = Vec::new();
+    for event in &l.log {
+        match &event.structure {
+            Structure::SpotPicked { phase: p, tip, .. } if *p == phase => {
+                picks.push(schema::SpotPick {
+                    phase,
+                    pick: Some(event.seq),
+                    commit: Some(tip.0.clone()),
+                    places: crate::spot::recorded(l, event.seq)?,
+                    off: false,
+                });
+            }
+            Structure::SpotFinding {
+                phase: p,
+                pick,
+                place,
+                about,
+                item,
+            } if *p == phase => {
+                findings.push(schema::SpotFinding {
+                    pick: *pick,
+                    place: *place,
+                    about: *about,
+                    item: *item,
+                    phase: about.map(|_| phase),
+                    goal: l.text(l.state.items[item].at, "goal").to_owned(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok((picks, findings))
+}

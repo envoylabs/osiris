@@ -46,6 +46,71 @@ fn queue(dir: &Path, agent: &str, args: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn spot_picks_record_the_commit_and_route_findings() {
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ris-spot-pick-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&dir).run();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.name", "test"]);
+    git(&["config", "user.email", "seat"]);
+    fs::write(dir.join("tracked.rs"), "fn one() {}\nfn two() {}\n").unwrap();
+    git(&["add", "tracked.rs"]);
+    git(&["commit", "-m", "source"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    fs::write(dir.join("untracked.rs"), "fn ignored() {}").unwrap();
+    ok(&dir, "person", &["init"]);
+    let config = dir.join(".osiris/config.toml");
+    let settings = fs::read_to_string(&config)
+        .unwrap()
+        .replace("denylist = []", "denylist = [\"example client\"]");
+    fs::write(&config, &settings).unwrap();
+    ok(&dir, "person", &["phase", "open", "sample"]);
+    let pick = || {
+        let json: Value =
+            serde_json::from_str(&ok(&dir, "wren", &["--json", "audit", "--spot-check"])).unwrap();
+        json["data"].clone()
+    };
+    let first = pick();
+    assert_eq!(first["commit"], commit);
+    let places = first["places"].as_array().unwrap();
+    assert_eq!(places.len(), 2);
+    assert!(places.iter().all(|p| p["path"] == "tracked.rs"));
+    assert!(pick()["places"].as_array().unwrap().is_empty());
+    let number = first["pick"].to_string();
+    let finding = [
+        "audit",
+        "--pick",
+        &number,
+        "--place",
+        "1",
+        "--finding",
+        "clarify the function",
+    ];
+    assert!(ok(&dir, "wren", &finding).contains("backlog"));
+    ok(&dir, "person", &["item", "add", "phase delivery"]);
+    let mut related = finding.to_vec();
+    related.extend(["--about", "I-3"]);
+    assert!(ok(&dir, "wren", &related).contains("about I-3"));
+    let report = ok(&dir, "person", &["report"]);
+    assert!(report.contains("2 place(s), 2 finding item(s)"));
+    fs::write(config, format!("{settings}\n[spot_check]\nscope = 'off'\n")).unwrap();
+    assert!(ok(&dir, "wren", &["audit", "--spot-check"]).contains("off in configuration"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     let dir = std::env::temp_dir().join(format!("ris-audit-scope-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -101,5 +166,5 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     ok(&dir, "wren", &["audit", "I-1"]);
     ok(&dir, "wren", &["audit", "I-2"]);
     assert!(queue(&dir, "wren", &["--all"]).is_empty());
-    assert!(ok(&dir, "wren", &["audit"]).contains("nothing to review"));
+    assert!(ok(&dir, "wren", &["audit"]).contains("spot check due for P-2"));
 }

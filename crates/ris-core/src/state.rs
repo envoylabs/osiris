@@ -45,6 +45,8 @@ pub struct State {
     /// is in the event's text, which the fold does not read.
     #[serde(default)]
     pub risks: BTreeMap<crate::ids::PhaseId, Vec<u64>>,
+    #[serde(default)]
+    pub spot_picks: BTreeMap<PhaseId, Vec<u64>>,
     /// Each phase's latest review that still stands: the person's
     /// review, and the tip it was taken at. A merge of one of the
     /// phase's items after it moves the tip, and removes it.
@@ -477,6 +479,10 @@ impl State {
             Structure::RiskJudged { phase, .. } => {
                 self.risks.entry(*phase).or_default().push(seq);
             }
+            Structure::SpotPicked { phase, .. } => {
+                self.spot_picks.entry(*phase).or_default().push(seq);
+            }
+            Structure::SpotFinding { .. } => {}
             Structure::PhaseReviewed { phase, tip } => {
                 self.reviews.insert(
                     *phase,

@@ -234,8 +234,14 @@ pub fn summary(
     } else if let Some(phase) = l.state.open_phase() {
         let counts = state_counts(l, l.state.items.values().filter(|i| scope.item(i)));
         let mut s = String::new();
+        let spot = crate::spot::totals(l, phase.id);
         if let Some(state) = &state {
             s.push_str(&format!("{}\n", state.line));
+        }
+        if let Some((places, items)) = spot {
+            s.push_str(&format!(
+                "spot check: {places} place(s), {items} finding item(s)\n"
+            ));
         }
         // The seats, under the first line: whether to wait, look into
         // one, or run `ris up` again is read from here.

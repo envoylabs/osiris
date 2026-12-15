@@ -263,15 +263,24 @@ impl From<std::io::Error> for CliError {
 
 /// The log and its fold, with text available by event.
 pub struct Loaded {
+    pub spot_check_due: Option<ris_core::ids::PhaseId>,
     pub state: State,
     pub log: Vec<Event>,
     by_seq: BTreeMap<u64, usize>,
 }
 
 impl Loaded {
-    fn new(log: Vec<Event>, state: State) -> Self {
+    fn new(log: Vec<Event>, state: State, scope: crate::config::SpotScope) -> Self {
         let by_seq = log.iter().enumerate().map(|(i, e)| (e.seq, i)).collect();
-        Self { state, log, by_seq }
+        let spot_check_due = state.open_phase().map(|p| p.id).filter(|id| {
+            scope != crate::config::SpotScope::Off && !state.spot_picks.contains_key(id)
+        });
+        Self {
+            state,
+            log,
+            by_seq,
+            spot_check_due,
+        }
     }
 
     /// The event at `seq`, if the log has it.
@@ -519,7 +528,7 @@ impl Project {
         let log = self.store.read_all()?;
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Loaded::new(log, state))
+        Ok(Loaded::new(log, state, self.config.spot_check.scope))
     }
 
     /// Apply a command and append its events, retrying when another

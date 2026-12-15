@@ -150,6 +150,19 @@ enum Cmd {
     /// that you reviewed it; with --file, record how closely that
     /// file's change should be read, for the map.
     Audit {
+        /// Draw and record the phase's random sample of functions.
+        #[arg(long, conflicts_with_all = ["item","all","file","finding"])]
+        spot_check: bool,
+        /// File a finding for a numbered place in a recorded pick.
+        #[arg(long, requires_all = ["pick","place"], conflicts_with_all = ["item","all","file"])]
+        finding: Option<String>,
+        #[arg(long, requires = "finding")]
+        pick: Option<u64>,
+        #[arg(long, requires = "finding")]
+        place: Option<usize>,
+        /// Phase item whose work the finding bears on.
+        #[arg(long, requires = "finding")]
+        about: Option<ItemId>,
         item: Option<ItemId>,
         /// Every phase's items, not only the open phase's.
         #[arg(long, conflicts_with = "item")]
@@ -1051,6 +1064,16 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Done { item, evidence } => cmd::check::done(p, actor, *item, evidence),
         Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref()),
         Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::Audit {
+            spot_check: true, ..
+        } => cmd::audit::pick(p, actor),
+        Cmd::Audit {
+            finding: Some(goal),
+            pick: Some(pick),
+            place: Some(place),
+            about,
+            ..
+        } => cmd::audit::finding(p, actor, *pick, *place, *about, goal),
         Cmd::Audit {
             item: None,
             all,

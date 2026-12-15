@@ -19,6 +19,7 @@ fn project(name: &str) -> Project {
     std::fs::create_dir_all(&dir).unwrap();
     let dir = std::fs::canonicalize(&dir).unwrap();
     let mut p = Project::init(&dir, false).unwrap();
+    p.config.spot_check.scope = crate::config::SpotScope::Off;
     let goal = p.text("goal", "the phase").unwrap();
     p.run(&Command::PhaseOpen {
         goal,
@@ -44,6 +45,20 @@ fn add_item(p: &mut Project, goal: &str) {
 
 fn seat(name: &str) -> AgentName {
     AgentName(name.to_owned())
+}
+
+#[test]
+fn a_due_spot_check_wakes_the_auditor_once_for_the_phase() {
+    let mut p = project("spot");
+    let auditor = seat("wren");
+    let off = since_now(&p, &auditor, Role::Auditor);
+    assert!(off.queue.is_empty());
+    p.config.spot_check.scope = crate::config::SpotScope::Codebase;
+    let l = p.load().unwrap();
+    assert_eq!(next(&l, &auditor, Role::Auditor, &off), Next::Start);
+    let due = since_now(&p, &auditor, Role::Auditor);
+    assert_eq!(due.queue, [due.phase.to_string()]);
+    assert_eq!(next(&l, &auditor, Role::Auditor, &due), Next::Wait);
 }
 
 #[test]

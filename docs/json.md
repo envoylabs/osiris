@@ -241,6 +241,17 @@ is `plugins and MCP servers: not named in this tool's output`.
   --risk <low|medium|high> --why "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
+  An auditor's queue includes `spot_check_due` with the open phase ID
+  when its sample is due. `ris audit --spot-check` returns `phase`,
+  `pick` (the event number), `commit`, `places` and `off`. Each place
+  gives its path, function, inclusive line range (`start`, `end`) and
+  whether the phase changed the file. When the configuration turns the
+  check off, `pick` and `commit` are null and `places` is empty.
+  A finding records the pick, one-based place, new item, goal,
+  originating phase item (`about`) and destination phase, null for the
+  backlog. The phase report includes sampled place and finding item
+  counts under `spot_check`. Phase review includes the recorded picks
+  and findings under `spot_checks` and `spot_findings`.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
   follow-up, as the phase state counts them; and `seats`, each with its role, place, branch, claim,
   `paused`, `running` and `activity`: for a running seat with a run

@@ -260,6 +260,20 @@ pub enum Structure {
         seat: AgentName,
         level: RiskLevel,
     },
+    /// Function locations are in the scanned text field `places`.
+    SpotPicked {
+        phase: PhaseId,
+        by: AgentName,
+        tip: CommitHash,
+        count: usize,
+    },
+    SpotFinding {
+        phase: PhaseId,
+        pick: u64,
+        place: usize,
+        item: ItemId,
+        about: Option<ItemId>,
+    },
     DecisionRaised {
         decision: DecisionId,
         class: DecisionClass,

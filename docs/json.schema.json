@@ -222,6 +222,12 @@
     "Audit": {
       "anyOf": [
         {
+          "$ref": "#/$defs/SpotPick"
+        },
+        {
+          "$ref": "#/$defs/SpotFinding"
+        },
+        {
           "$ref": "#/$defs/AuditQueue"
         },
         {
@@ -241,6 +247,16 @@
             "$ref": "#/$defs/Item"
           },
           "type": "array"
+        },
+        "spot_check_due": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1011,7 +1027,9 @@
             "Merge",
             "MessageSend",
             "Resume",
-            "RunStop"
+            "RunStop",
+            "SpotPick",
+            "SpotFinding"
           ],
           "type": "string"
         },
@@ -3544,6 +3562,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "spot_check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpotTotals"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "substantive": {
           "items": {
             "$ref": "#/$defs/Decision"
@@ -3593,6 +3621,18 @@
         },
         "phase": {
           "$ref": "#/$defs/PhaseId"
+        },
+        "spot_checks": {
+          "items": {
+            "$ref": "#/$defs/SpotPick"
+          },
+          "type": "array"
+        },
+        "spot_findings": {
+          "items": {
+            "$ref": "#/$defs/SpotFinding"
+          },
+          "type": "array"
         },
         "taken": {
           "description": "Decisions taken during the review's walk of the queue.",
@@ -3707,6 +3747,37 @@
         "running",
         "ready_to_close",
         "reviewed"
+      ],
+      "type": "object"
+    },
+    "Place": {
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "function": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "function",
+        "start",
+        "end",
+        "changed"
       ],
       "type": "object"
     },
@@ -3980,6 +4051,12 @@
     "Refusal": {
       "description": "Why a command was not applied.",
       "oneOf": [
+        {
+          "enum": [
+            "spot_pick_changed"
+          ],
+          "type": "string"
+        },
         {
           "additionalProperties": false,
           "description": "A free-text field failed the confidentiality scan. The match is\nnever echoed: only the field and the category are named.",
@@ -5757,6 +5834,112 @@
       ],
       "description": "`ris skill`: the skills osiris ships, or with a name that skill's\ntext."
     },
+    "SpotFinding": {
+      "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "goal",
+        "pick",
+        "place",
+        "item",
+        "about",
+        "phase"
+      ],
+      "type": "object"
+    },
+    "SpotPick": {
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "off": {
+          "type": "boolean"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "pick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "phase",
+        "pick",
+        "commit",
+        "places",
+        "off"
+      ],
+      "type": "object"
+    },
+    "SpotTotals": {
+      "properties": {
+        "items": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "places": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "places",
+        "items"
+      ],
+      "type": "object"
+    },
     "Status": {
       "description": "`ris status`.",
       "properties": {
@@ -6477,6 +6660,82 @@
             "phase",
             "seat",
             "level"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Function locations are in the scanned text field `places`.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "spot_picked",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "tip": {
+              "$ref": "#/$defs/CommitHash"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "by",
+            "tip",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "event": {
+              "const": "spot_finding",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "pick": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "place": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "pick",
+            "place",
+            "item",
+            "about"
           ],
           "type": "object"
         },

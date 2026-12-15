@@ -109,6 +109,19 @@ pub fn run(
         .as_ref()
         .map_or(String::new(), |c| format!(" at {}", short(&c.0)));
     let mut text = format!("{list}\n\nreviewed {phase}{at}");
+    let (spot_checks, spot_findings) = crate::render::spot_review(&l, phase)?;
+    for pick in &spot_checks {
+        text.push_str(&format!("\n{}", crate::render::spot_pick(pick)));
+    }
+    for finding in &spot_findings {
+        let destination = finding
+            .phase
+            .map_or_else(|| "backlog".into(), |p| p.to_string());
+        text.push_str(&format!(
+            "\n  pick {} place {}: {} in {destination}: {}",
+            finding.pick, finding.place, finding.item, finding.goal
+        ));
+    }
     if !open.is_empty() {
         text.push_str(&format!(
             "; {} substantive decision(s) still open: `ris decide` takes them",
@@ -135,6 +148,8 @@ pub fn run(
     Ok(Output::of(
         text,
         &schema::PhaseReviewed {
+            spot_checks,
+            spot_findings,
             phase,
             tip: tip.map(|c| c.0),
             taken,

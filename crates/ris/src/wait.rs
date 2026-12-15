@@ -84,6 +84,7 @@ fn to_review(l: &Loaded, seat: &AgentName) -> Vec<String> {
         .filter(|i| matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. }))
         .filter(|i| i.author.as_ref() != Some(seat) && !i.audited_by.contains(seat))
         .map(|i| i.id.to_string())
+        .chain(l.spot_check_due.map(|phase| phase.to_string()))
         .collect()
 }
 

@@ -26,6 +26,7 @@ pub enum Refusal {
     },
     /// The command needs an open phase and there is none.
     NoOpenPhase,
+    SpotPickChanged,
     /// Only one phase is open at a time.
     PhaseAlreadyOpen,
     /// No item has this id.
@@ -52,7 +53,10 @@ pub enum Refusal {
         waiting_on: Vec<ItemId>,
     },
     /// Only the agent holding an item may act on it.
-    NotTheClaimant { item: ItemId, holder: AgentName },
+    NotTheClaimant {
+        item: ItemId,
+        holder: AgentName,
+    },
     /// Done means evidence; none was attached.
     NoEvidence(ItemId),
     /// The chosen option is out of range.
@@ -71,7 +75,10 @@ pub enum Refusal {
     /// An agent cannot audit an item it authored.
     AuditOwnWork(ItemId),
     /// This agent has already reviewed this item.
-    AlreadyAudited { item: ItemId, by: AgentName },
+    AlreadyAudited {
+        item: ItemId,
+        by: AgentName,
+    },
     /// Only the decision's raiser, or the person, explains it.
     NotTheRaiser(DecisionId),
     /// An explanation needs a summary, a reason for the recommendation,
@@ -102,12 +109,18 @@ pub enum Refusal {
     /// A merged or superseded item is settled; nothing new attaches to it.
     SettledItem(ItemId),
     /// The seat's agent is already running, since the given event.
-    AlreadyRunning { seat: AgentName, since: u64 },
+    AlreadyRunning {
+        seat: AgentName,
+        since: u64,
+    },
     /// No run of the seat's agent is recorded as running.
     NotRunning(AgentName),
     /// An item is replaced by another item that is not itself replaced
     /// and does not depend, directly or through other items, on it.
-    NotAReplacement { item: ItemId, by: ItemId },
+    NotAReplacement {
+        item: ItemId,
+        by: ItemId,
+    },
     /// An agent claims only the open phase's items; this one is tagged
     /// for another phase, or for none (`phase` is then null).
     NotInOpenPhase {
@@ -139,7 +152,10 @@ pub enum Refusal {
     NothingToRetire,
     /// Items left in the work wait on this one, so it would hold them
     /// for ever; it is retired only with them, in the same command.
-    RetireWaitedOn { item: ItemId, waiting: Vec<ItemId> },
+    RetireWaitedOn {
+        item: ItemId,
+        waiting: Vec<ItemId>,
+    },
     /// A new item cannot depend on a retired one, which never merges.
     DependsOnRetired(ItemId),
     /// A new item names as the work it corrects an item that has not
@@ -150,7 +166,10 @@ pub enum Refusal {
     /// open, or mechanical.
     NoFollowUp(DecisionId),
     /// Another seat, or the person, holds the decision's follow-up.
-    FollowUpHeld { decision: DecisionId, holder: Actor },
+    FollowUpHeld {
+        decision: DecisionId,
+        holder: Actor,
+    },
     /// The decision's follow-up is in the queue, held by no one, so
     /// there is nothing to give back.
     FollowUpNotHeld(DecisionId),
@@ -177,6 +196,9 @@ impl Refusal {
             }
             Self::UnknownItem(_) => "list items with `ris ready` or `ris report`".into(),
             Self::UnknownDecision(_) => "list decisions with `ris inbox`".into(),
+            Self::SpotPickChanged => {
+                "refresh the phase and pick with `ris audit --spot-check`".into()
+            }
             Self::IllegalItemTransition { state, command, .. } => match (*state, command) {
                 ("claimed", CommandKind::Claim) => {
                     "another agent holds it; take another item from `ris ready`".into()
@@ -325,6 +347,7 @@ impl fmt::Display for Refusal {
                 write!(f, "refused: `{field}` contains {}", category.description())
             }
             Self::NoOpenPhase => f.write_str("refused: no phase is open"),
+            Self::SpotPickChanged => f.write_str("refused: the phase or its spot check changed"),
             Self::PhaseAlreadyOpen => f.write_str("refused: a phase is already open"),
             Self::UnknownItem(id) => write!(f, "refused: no item {id}"),
             Self::UnknownDecision(id) => write!(f, "refused: no decision {id}"),

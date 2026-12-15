@@ -1556,7 +1556,7 @@ pub fn survey(p: &Project, l: &Loaded, range: &Range) -> Result<crate::schema::M
 }
 
 /// [`survey`], with the files it read at the tip.
-fn read(
+pub(crate) fn read(
     dir: &Path,
     config: &crate::config::MapConfig,
     judged: &BTreeMap<String, Judged>,

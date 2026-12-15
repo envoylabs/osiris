@@ -79,6 +79,33 @@ pub struct Config {
     /// What `ris map` marks beside what it finds for itself.
     #[serde(default)]
     pub map: MapConfig,
+    #[serde(default)]
+    pub spot_check: SpotCheckConfig,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SpotScope {
+    #[default]
+    Codebase,
+    Changeset,
+    Off,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpotCheckConfig {
+    pub scope: SpotScope,
+    pub count: usize,
+}
+
+impl Default for SpotCheckConfig {
+    fn default() -> Self {
+        Self {
+            scope: SpotScope::Codebase,
+            count: 12,
+        }
+    }
 }
 
 /// `ris map`: the phase's change set drawn over the source code.
@@ -324,6 +351,7 @@ impl Default for Config {
             action_check_seconds: default_action_check_seconds(),
             install: None,
             map: MapConfig::default(),
+            spot_check: SpotCheckConfig::default(),
         }
     }
 }

@@ -10,12 +10,122 @@ use ris_core::primitives::RiskLevel;
 
 use super::agent_only;
 
+pub(crate) fn pick(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+    let by = agent_only(actor)?;
+    let l = p.load()?;
+    let phase = l
+        .state
+        .open_phase()
+        .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
+        .id;
+    if p.config.spot_check.scope == ris::config::SpotScope::Off {
+        return Ok(Output::of(
+            "spot check is off in configuration",
+            &schema::Audit::Pick(schema::SpotPick {
+                phase,
+                pick: None,
+                commit: None,
+                places: Vec::new(),
+                off: true,
+            }),
+        ));
+    }
+    let (commit, places) = ris::spot::draw(p, &l, phase)?;
+    for place in &places {
+        p.text("path", &place.path)?;
+        p.text("function", &place.function)?;
+    }
+    let (_, events) = p.run(&Command::SpotPick {
+        by,
+        phase,
+        previous: l
+            .state
+            .spot_picks
+            .get(&phase)
+            .and_then(|v| v.last().copied()),
+        tip: ris_core::ids::CommitHash(commit.clone()),
+        places: p.text(
+            "places",
+            &serde_json::to_string(&places).expect("place list serializes"),
+        )?,
+        count: places.len(),
+    })?;
+    let pick = events[0].seq;
+    let data = schema::SpotPick {
+        phase,
+        pick: Some(pick),
+        commit: Some(commit),
+        places,
+        off: false,
+    };
+    Ok(Output::of(
+        render::spot_pick(&data),
+        &schema::Audit::Pick(data),
+    ))
+}
+
+pub(crate) fn finding(
+    p: &mut Project,
+    actor: &Actor,
+    pick: u64,
+    place: usize,
+    about: Option<ItemId>,
+    goal: &str,
+) -> Result<Output, CliError> {
+    let by = agent_only(actor)?;
+    let l = p.load()?;
+    let phase = l
+        .state
+        .open_phase()
+        .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
+        .id;
+    let places = ris::spot::recorded(&l, pick)?;
+    let entry = place
+        .checked_sub(1)
+        .and_then(|i| places.get(i))
+        .ok_or_else(|| CliError::Other("choose a numbered place in the pick".into()))?;
+    if entry.changed && about.is_none() {
+        return Err(CliError::Other(
+            "a finding in the change set needs --about I-n naming the phase item it bears on"
+                .into(),
+        ));
+    }
+    let (_, events) = p.run(&Command::SpotFinding {
+        by,
+        phase,
+        pick,
+        place,
+        about,
+        goal: p.text("goal", goal)?,
+        checks: p.checks.for_item(None),
+    })?;
+    let ris_core::event::Structure::ItemAdded { item, .. } = events[0].structure else {
+        unreachable!()
+    };
+    let destination = about.map_or_else(|| "backlog".into(), |id| format!("{phase}, about {id}"));
+    Ok(Output::of(
+        format!("added {item} to {destination}"),
+        &schema::Audit::Finding(schema::SpotFinding {
+            goal: goal.to_owned(),
+            pick,
+            place,
+            item,
+            about,
+            phase: about.map(|_| phase),
+        }),
+    ))
+}
+
 /// `ris audit`: the review queue, the open phase's items or with `all`
 /// every phase's.
 pub(crate) fn queue(p: &Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
     let l = p.load()?;
     let scope = render::Scope::of(&l, all);
-    Ok(render::audit_queue(&l, actor, scope))
+    let due = l.spot_check_due.filter(|_| {
+        !all
+            && matches!(actor, Actor::Agent(name) if p.config.agents.get(&name.0).is_some_and(|a| a.role == ris::config::Role::Auditor))
+    });
+    Ok(render::audit_queue(&l, actor, scope, due))
 }
 
 /// `ris audit <item>`: record that the seat reviewed it.

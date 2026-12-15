@@ -38,6 +38,20 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
     let Actor::Agent(name) = actor else {
         return Ok(());
     };
+    if matches!(
+        command,
+        Cmd::Audit {
+            spot_check: true,
+            ..
+        } | Cmd::Audit {
+            finding: Some(_),
+            ..
+        }
+    ) && let Some(role) = role_of(&name.0)
+        && role != Role::Auditor
+    {
+        return refuse(&name.0, role, "record a spot check or its findings");
+    }
     // A risk judgement is the reviewer's: a seat that writes the change
     // does not grade it.
     if let (Cmd::Audit { file: Some(_), .. }, Some(role)) = (command, role_of(&name.0))
