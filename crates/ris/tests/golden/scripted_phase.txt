@@ -244,6 +244,17 @@ forward. A fault the auditor raises as an item, rather than as a
 finding, names the merged work it corrects with `ris item add
 --reworks I-n`.
 
+What an auditor looks for in the code is in three skills osiris ships,
+each a procedure over a change set: the review (`ris skill
+osiris-review`) for defects, the simplify pass (`ris skill
+osiris-simplify`) for code that could be said more simply, and the
+security review (`ris skill osiris-security`) for what a change
+exposes. A finding of any of them goes to the author as above, or into
+`ris` as an item (`ris item add`) where the fault is older than the
+item reviewed. A finding is written without the secret, the name or
+the machine it is about: it says where the secret is, never what it
+is.
+
 As it reads the phase's diffs, an auditor records how closely the
 person should read each changed file, for the map (`ris map`):
 
@@ -278,12 +289,13 @@ reads them the same way, whatever its agent tool has loaded: `ris
 skill` lists them with what each is for, and `ris skill <name>` prints
 one. Follow a skill as its text says.
 
-Two of them read a change set, a range of commits, and report on it:
-the review (`ris skill osiris-review`) looks for defects, and the
+Three of them read a change set, a range of commits, and report on it:
+the review (`ris skill osiris-review`) looks for defects, the
 simplify pass (`ris skill osiris-simplify`) for code that could be
-said more simply. A writing seat may run the simplify pass over its
-own change before `ris done`, and makes the changes it finds itself;
-nothing waits for it.
+said more simply, and the security review (`ris skill
+osiris-security`) for what a change exposes. A writing seat may run
+the simplify pass over its own change before `ris done`, and makes the
+changes it finds itself; nothing waits for it.
 
 ## Onboarding a project
 

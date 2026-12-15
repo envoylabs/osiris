@@ -48,11 +48,31 @@ pub const SHIPPED: &[Skill] = &[
         roles: READS_GIT,
     },
     Skill {
+        name: "osiris-security",
+        text: include_str!("../../../skills/osiris-security/SKILL.md"),
+        roles: READS_GIT,
+    },
+    Skill {
         name: "osiris-simplify",
         text: include_str!("../../../skills/osiris-simplify/SKILL.md"),
         roles: READS_GIT,
     },
 ];
+
+/// Those of `tools`, the names of one agent tool's own tools, that
+/// `text` names as tools: a name as a code span of its own, or one
+/// followed by the word tool. The names are common words (`Read`,
+/// `Write`), so the word alone, as in "Read the diff", names nothing.
+pub fn tools_named<'a>(text: &str, tools: &[&'a str]) -> Vec<&'a str> {
+    let said = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    tools
+        .iter()
+        .copied()
+        .filter(|tool| {
+            said.contains(&format!("`{tool}`")) || said.contains(&format!("{tool} tool"))
+        })
+        .collect()
+}
 
 /// The commands of `program` that `text` names: each code span, and
 /// each line of a fenced block, that starts with the program's name and

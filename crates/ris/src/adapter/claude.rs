@@ -131,6 +131,18 @@ const AUDIT: &[&str] = &[
     "Bash(git status)",
 ];
 
+/// The names of Claude Code's own tools that a role's list allows:
+/// every built-in entry that is a tool and not a command. A skill
+/// osiris ships names none of them, since a seat on another agent tool
+/// has other tools; a test holds the shipped skills to that.
+pub fn tool_names() -> Vec<&'static str> {
+    READ.iter()
+        .chain(WRITE)
+        .copied()
+        .filter(|entry| !entry.contains('('))
+        .collect()
+}
+
 /// The tool permissions for a role: the built-in list, the project's
 /// check commands for a writing seat, then the configured additions.
 pub fn allowlist(role: Role, checks: &ChecksConfig, extra: &[String]) -> Vec<String> {

@@ -107,6 +107,63 @@ fn the_commands_a_text_names_are_its_spans_and_its_fenced_lines() {
     assert!(commands_named("no command here", "git").is_empty());
 }
 
+/// A skill names no tool of one agent tool, so that a seat on any tool
+/// can follow it: Claude Code's own, as its adapter lists them.
+#[test]
+fn no_shipped_skill_names_a_tool_of_one_agent_tool() {
+    let tools = crate::adapter::claude::tool_names();
+    for tool in ["Read", "Grep", "Glob", "Edit", "Write"] {
+        assert!(tools.contains(&tool), "{tools:?}");
+    }
+    assert!(tools.iter().all(|t| !t.starts_with("Bash")), "{tools:?}");
+    for skill in SHIPPED {
+        assert_eq!(
+            tools_named(skill.text, &tools),
+            Vec::<&str>::new(),
+            "{}",
+            skill.name
+        );
+    }
+}
+
+#[test]
+fn a_tool_is_named_as_a_span_or_before_the_word_tool() {
+    let tools = ["Read", "Grep", "Write"];
+    assert_eq!(
+        tools_named("Open it with `Read`, or use the Grep\ntool.", &tools),
+        ["Read", "Grep"]
+    );
+    assert!(tools_named("Read the diff. Write the report with `ris send`.", &tools).is_empty());
+}
+
+/// The auditor's rules name the three reviews osiris ships, and say
+/// where a finding goes and what it never holds.
+#[test]
+fn the_auditor_s_rules_name_the_three_reviews() {
+    let rules = crate::project::RULES;
+    let from = rules.find("## An auditor's seat").expect("the section");
+    let len = rules[from + 3..].find("\n## ").expect("a next section");
+    let said = rules[from..from + 3 + len]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "`ris skill osiris-review`",
+        "`ris skill osiris-simplify`",
+        "`ris skill osiris-security`",
+        "where the fault is older than the item",
+        "without the secret",
+    ] {
+        assert!(
+            said.contains(part),
+            "the auditor's rules do not say: {part}"
+        );
+    }
+    for name in ["osiris-review", "osiris-simplify", "osiris-security"] {
+        assert!(named(name).is_some(), "{name}");
+    }
+}
+
 /// The rules tell a writing seat that it may run the simplify pass over
 /// its own change before `ris done`, and name the skill.
 #[test]

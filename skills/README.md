@@ -37,16 +37,42 @@ the skills change: `ris up` says when a tool's folder is behind.
 - `osiris-simplify`: go over a change set for code that repeats what
   the project has, can be said more simply, does needless work or sits
   at the wrong level, and report each with what to do instead.
+- `osiris-security`: review a change set for what it exposes: what
+  comes from outside followed to where the change uses it, secrets,
+  what a caller can newly do, what leaves the machine and each
+  dependency added.
 
-The last two read a change set, which is a range of commits read with
-git: a phase's whole change for an auditor, a seat's own commit for a
-writing seat. They are for the roles that may read history with git,
-which an advisor may not.
+The last three read a change set, which is a range of commits read
+with git: a phase's whole change for an auditor, a seat's own commit
+for a writing seat. They are for the roles that may read history with
+git, which an advisor may not.
 
-Each skill's steps use only commands a seat's role allows: `ris`, and
-for a skill that reads a change set the git commands that read
-history. Two tests keep the skills and the seats' limits from drifting
-apart: every `ris` command a skill names exists, and every `ris` and
-`git` command a skill names is allowed to each role the skill is for,
-by the same list a seat of that role is started with
-(`crates/ris/tests/skills.rs`).
+## The form a skill keeps
+
+A skill is written so that an agent on any agent tool and any model
+can follow it and find what it is for:
+
+- Its front matter gives its `name` and, in one line, a `description`
+  that says what it does and when to use it. That line is what an
+  agent choosing among skills reads.
+- Each step says what to read, what to look for, what counts as a
+  finding, and what the report of one holds.
+- It names no tool, feature or model of one agent tool. It says what
+  to read and what to run, never which of a tool's own tools to do it
+  with.
+- Its steps use only commands a seat's role allows: `ris`, and for a
+  skill that reads a change set the git commands that read history.
+- It asks for nothing a seat cannot do: it starts no other agent, and
+  it asks an auditor, which never writes to the tree, to write
+  nothing.
+- It reads the same whether a person starts it by name in their own
+  session or a seat's rules send the seat to it, so it says where a
+  report goes for each.
+
+Tests keep the skills to this, and the skills and the seats' limits
+from drifting apart: each skill has its front matter; every `ris`
+command a skill names exists; every `ris` and `git` command a skill
+names is allowed to each role the skill is for, by the same list a
+seat of that role is started with; and a skill that names one of
+Claude Code's own tools, as its adapter lists them, fails
+(`crates/ris/tests/skills.rs`, `crates/ris/src/tests/skills.rs`).

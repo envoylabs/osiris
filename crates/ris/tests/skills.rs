@@ -168,11 +168,11 @@ fn the_check_of_a_skill_s_commands_refuses_what_a_role_may_not_run() {
     assert_eq!(verdict(Role::Advisor, "ris show I-1"), Verdict::Allowed);
 }
 
-/// The two skills that read a change set are for every role that may
+/// The three skills that read a change set are for every role that may
 /// read history with git, the auditor among them.
 #[test]
-fn the_review_and_the_simplify_pass_are_for_writing_seats_and_auditors() {
-    for name in ["osiris-review", "osiris-simplify"] {
+fn the_three_reviews_are_for_writing_seats_and_auditors() {
+    for name in ["osiris-review", "osiris-simplify", "osiris-security"] {
         let skill = ris::skills::named(name).expect(name);
         for role in [Role::Lead, Role::Builder, Role::Auditor] {
             assert!(skill.roles.contains(&role), "{name}: {}", role.as_str());
