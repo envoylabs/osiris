@@ -4,7 +4,7 @@
 //! them into the user skills folder of each agent tool found on PATH;
 //! with `--check` added, anyone's, it says what that would write.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
@@ -59,28 +59,73 @@ pub(crate) fn install(p: &Project, actor: &Actor, check: bool) -> Result<Output,
     let home = home()?;
     let path = std::env::var("PATH").ok();
     let tools = skills::check(&home, &p.config.runner, path.as_deref())?;
-    let mut done = Vec::new();
-    for t in &tools {
-        let wrote = if check || !t.found {
-            Vec::new()
-        } else {
-            t.behind()
-        };
-        if !wrote.is_empty() {
-            skills::install(&home, t)?;
-        }
-        done.push((t, wrote));
+    let done: Vec<Done> = tools
+        .iter()
+        .map(|t| {
+            if check || !t.found {
+                Done::nothing(t)
+            } else {
+                write_skills(&home, t)
+            }
+        })
+        .collect();
+    let said = installed_said(&done, check);
+    if !check
+        && done
+            .iter()
+            .any(|d| d.failed.is_some() || !d.tool.blocked.is_empty())
+    {
+        return Err(CliError::Other(format!(
+            "{said}\nrefused: not every skill was written; each tool's line above says what was\n  \
+             next: move aside each name said to be held by something that is not a folder \
+             (it may be yours), put right what could not be written, then run \
+             `ris skill --install` again"
+        )));
     }
     Ok(Output::of(
-        installed_said(&done, check),
+        said,
         &schema::Skills::Tools {
             check,
             tools: done
                 .iter()
-                .map(|(t, wrote)| schema::SkillTool::of(t, wrote))
+                .map(|d| schema::SkillTool::of(d.tool, &d.wrote))
                 .collect(),
         },
     ))
+}
+
+/// What an install did for one tool.
+struct Done<'a> {
+    tool: &'a ToolSkills,
+    /// The skills written, in order.
+    wrote: Vec<&'static str>,
+    /// The first write that failed, with the skill's path under the
+    /// home directory; the skills after it were not tried.
+    failed: Option<String>,
+}
+
+impl<'a> Done<'a> {
+    fn nothing(tool: &'a ToolSkills) -> Self {
+        Done {
+            tool,
+            wrote: Vec::new(),
+            failed: None,
+        }
+    }
+}
+
+/// Write each skill `t` is behind on, one at a time, stopping at the
+/// first that fails, so what was written is known exactly.
+fn write_skills<'a>(home: &Path, t: &'a ToolSkills) -> Done<'a> {
+    let mut done = Done::nothing(t);
+    for name in t.behind() {
+        if let Err(e) = skills::install(home, t, name) {
+            done.failed = Some(format!("could not write ~/{}/{name}: {e}", t.folder));
+            break;
+        }
+        done.wrote.push(name);
+    }
+    done
 }
 
 /// The home directory, under which each tool's skills folder is.
@@ -99,9 +144,10 @@ fn home() -> Result<PathBuf, CliError> {
 
 /// What `ris skill --install` says: a line for each tool, then with
 /// `--check` the command that writes what is missing.
-fn installed_said(done: &[(&ToolSkills, Vec<&str>)], check: bool) -> String {
+fn installed_said(done: &[Done], check: bool) -> String {
     let mut lines = Vec::new();
-    for (t, wrote) in done {
+    for d in done {
+        let t = d.tool;
         let line = if !t.found {
             format!(
                 "{}: {} not found on PATH, nothing written",
@@ -120,14 +166,41 @@ fn installed_said(done: &[(&ToolSkills, Vec<&str>)], check: bool) -> String {
                 skills::standing_said(t)
             )
         } else {
-            format!("{}: wrote {} to ~/{}", t.tool, wrote.join(", "), t.folder)
+            format!("{}: {}", t.tool, install_said(d))
         };
         lines.push(line);
     }
-    if check && done.iter().any(|(t, _)| t.found && !t.current()) {
+    if check && done.iter().any(|d| !d.tool.behind().is_empty()) {
         lines.push("  next: `ris skill --install` writes them".into());
     }
+    if check && done.iter().any(|d| !d.tool.blocked.is_empty()) {
+        lines.push(
+            "  next: an install leaves a name held by something that is not a folder alone; \
+             move it aside first"
+                .into(),
+        );
+    }
     lines.join("\n")
+}
+
+/// What an install did for one tool found and behind: what it wrote,
+/// each name it left alone and why, and the write that failed.
+fn install_said(d: &Done) -> String {
+    let t = d.tool;
+    let mut parts = Vec::new();
+    if !d.wrote.is_empty() {
+        parts.push(format!("wrote {} to ~/{}", d.wrote.join(", "), t.folder));
+    }
+    for name in &t.blocked {
+        parts.push(format!(
+            "left ~/{}/{name} alone: it is not a folder",
+            t.folder
+        ));
+    }
+    if let Some(failed) = &d.failed {
+        parts.push(failed.clone());
+    }
+    parts.join("; ")
 }
 
 fn text(skill: &Skill) -> Output {

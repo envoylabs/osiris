@@ -382,6 +382,84 @@ fn check_finds_a_changed_skill_and_install_replaces_it() {
     assert!(!out.contains("next:"), "{out}");
 }
 
+/// A file where a skill's folder would be is the person's to move: the
+/// install leaves it, writes every other skill for every tool found,
+/// says what it did for each, and fails naming the file.
+#[test]
+fn a_file_at_a_skill_s_path_is_left_named_and_the_rest_installed() {
+    let h = Home::new("file-at-path");
+    // The OpenAI CLI's adapter is found too, so a second tool is written.
+    let codex = h.bin.join("codex");
+    fs::write(&codex, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+    let held = SHIPPED[0].name;
+    let file = h.home.join(".claude/skills").join(held);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "the person's own file\n").unwrap();
+
+    let check = h.json("person", &["skill", "--install", "--check"]);
+    assert_eq!(
+        check["tools"][0]["blocked"],
+        serde_json::json!([held]),
+        "{check}"
+    );
+
+    let out = h.ris("person", &["skill", "--install"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains(&format!(
+            "left ~/.claude/skills/{held} alone: it is not a folder"
+        )),
+        "{err}"
+    );
+    assert!(err.contains("codex: wrote"), "{err}");
+    assert!(
+        err.contains("refused: not every skill was written"),
+        "{err}"
+    );
+    assert!(err.contains("next: move aside"), "{err}");
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "the person's own file\n"
+    );
+    for skill in SHIPPED {
+        let codex_md = h.skill_md(".agents/skills", skill.name);
+        assert_eq!(fs::read_to_string(codex_md).unwrap(), skill.text);
+        if skill.name != held {
+            let claude_md = h.skill_md(".claude/skills", skill.name);
+            assert_eq!(fs::read_to_string(claude_md).unwrap(), skill.text);
+        }
+    }
+
+    // Moved aside, the next install writes it and succeeds.
+    fs::remove_file(&file).unwrap();
+    let data = h.json("person", &["skill", "--install"]);
+    assert_eq!(
+        data["tools"][0]["wrote"],
+        serde_json::json!([held]),
+        "{data}"
+    );
+}
+
+/// Listing and printing run anywhere; the install reads the project's
+/// configuration for each tool's program, so it needs a project, as the
+/// quickstart says.
+#[test]
+fn the_install_needs_a_project_and_the_list_does_not() {
+    let dir = scratch("install-outside");
+    assert!(ris(&dir, Some("person"), &["skill"]).status.success());
+    let out = ris(&dir, Some("person"), &["skill", "--install", "--check"]);
+    assert!(!out.status.success());
+    let quickstart = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/quickstart.md"
+    ))
+    .unwrap();
+    let flat = quickstart.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("Unlike listing and printing, it runs in a project"));
+}
+
 #[test]
 fn every_role_and_the_person_may_read_the_skills() {
     let dir = scratch("roles");

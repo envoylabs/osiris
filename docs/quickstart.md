@@ -381,8 +381,13 @@ skill --install` writes the skills into the user skills folder of each
 agent tool it finds on PATH (`~/.claude/skills` for Claude Code,
 `~/.agents/skills` for the OpenAI agent CLI), replacing the folders of
 their names and leaving every other alone; `--check` added says what
-it would write and writes nothing. Run it again when the skills change:
-`ris up` says, in a line, when a tool's folder is behind.
+it would write and writes nothing. Unlike listing and printing, it runs
+in a project, since the project's configuration names each tool's
+program. Where a skill's name in a tool's folder is held by something
+that is not a folder, such as a file of your own, the install leaves it
+alone, writes the rest for every tool, and fails naming it, for you to
+move aside. Run it again when the skills change: `ris up` says, in a
+line, when a tool's folder is behind.
 
 Three of the skills go over a change set, a range of commits read with
 git: a phase's whole change (`git diff main...phase/P-1`), or one

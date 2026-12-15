@@ -145,6 +145,9 @@ pub struct OnDisk {
     pub skill_md: Option<String>,
     /// Whether it holds anything besides `SKILL.md`.
     pub others: bool,
+    /// Whether what has the skill's name is not a folder: a plain file,
+    /// or a link to one or to nothing.
+    pub not_a_folder: bool,
 }
 
 /// Where a shipped skill stands in a tool's skills folder.
@@ -157,12 +160,16 @@ pub enum Standing {
     Differs,
     /// The skill as shipped, and nothing else.
     Current,
+    /// Something of its name that is not a folder, which an install
+    /// never replaces: it may be the person's own.
+    NotAFolder,
 }
 
 /// Where `skill` stands, from its folder as read (`None`: no folder).
 pub fn standing(skill: &Skill, on_disk: Option<&OnDisk>) -> Standing {
     match on_disk {
         None => Standing::Missing,
+        Some(d) if d.not_a_folder => Standing::NotAFolder,
         Some(d) if !d.others && d.skill_md.as_deref() == Some(skill.text) => Standing::Current,
         Some(_) => Standing::Differs,
     }
@@ -182,13 +189,16 @@ pub struct ToolSkills {
     pub missing: Vec<&'static str>,
     /// The shipped skills whose folder there is not as shipped.
     pub differs: Vec<&'static str>,
+    /// The shipped skills whose name there is held by something that is
+    /// not a folder; an install leaves each alone and says so.
+    pub blocked: Vec<&'static str>,
 }
 
 impl ToolSkills {
     /// Whether every shipped skill is there as shipped (or the tool was
     /// not found, so there is nothing to keep current).
     pub fn current(&self) -> bool {
-        self.missing.is_empty() && self.differs.is_empty()
+        self.missing.is_empty() && self.differs.is_empty() && self.blocked.is_empty()
     }
 
     /// The skills to write: those missing, then those that differ.
@@ -197,10 +207,14 @@ impl ToolSkills {
     }
 }
 
-/// Read a skill's folder: `None` when there is none.
+/// Read a skill's folder: `None` when nothing has its name.
 fn read_folder(dir: &Path) -> io::Result<Option<OnDisk>> {
     if !dir.is_dir() {
-        return Ok(None);
+        let taken = fs::symlink_metadata(dir).is_ok();
+        return Ok(taken.then(|| OnDisk {
+            not_a_folder: true,
+            ..OnDisk::default()
+        }));
     }
     let mut on_disk = OnDisk::default();
     for entry in fs::read_dir(dir)? {
@@ -242,6 +256,7 @@ fn check_tool(
         folder: a.skills_dir(),
         missing: Vec::new(),
         differs: Vec::new(),
+        blocked: Vec::new(),
     };
     if !found {
         return Ok(tool);
@@ -251,27 +266,25 @@ fn check_tool(
         match standing(skill, read_folder(&folder.join(skill.name))?.as_ref()) {
             Standing::Missing => tool.missing.push(skill.name),
             Standing::Differs => tool.differs.push(skill.name),
+            Standing::NotAFolder => tool.blocked.push(skill.name),
             Standing::Current => {}
         }
     }
     Ok(tool)
 }
 
-/// Write each skill `tool` is behind on into its folder under `home`,
-/// replacing a folder of the skill's name and leaving every other
-/// folder there alone.
-pub fn install(home: &Path, tool: &ToolSkills) -> io::Result<()> {
-    let folder = home.join(tool.folder);
-    for name in tool.behind() {
-        let skill = named(name).expect("a shipped skill");
-        let dir = folder.join(name);
-        if dir.exists() {
-            fs::remove_dir_all(&dir)?;
-        }
-        fs::create_dir_all(&dir)?;
-        fs::write(dir.join("SKILL.md"), skill.text)?;
+/// Write the shipped skill `name` into `tool`'s folder under `home`,
+/// replacing a folder of its name and leaving every other there alone.
+/// The check has already set aside a name held by something that is
+/// not a folder, so what is replaced here is only ever a folder.
+pub fn install(home: &Path, tool: &ToolSkills, name: &str) -> io::Result<()> {
+    let skill = named(name).expect("a shipped skill");
+    let dir = home.join(tool.folder).join(name);
+    if dir.is_dir() {
+        fs::remove_dir_all(&dir)?;
     }
-    Ok(())
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("SKILL.md"), skill.text)
 }
 
 /// The line `ris up` gives when a tool found on PATH is behind on the
@@ -299,6 +312,12 @@ pub fn standing_said(t: &ToolSkills) -> String {
     }
     if !t.differs.is_empty() {
         parts.push(format!("{} not as shipped", t.differs.join(", ")));
+    }
+    if !t.blocked.is_empty() {
+        parts.push(format!(
+            "{} held by something that is not a folder",
+            t.blocked.join(", ")
+        ));
     }
     parts.join("; ")
 }

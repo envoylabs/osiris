@@ -63,6 +63,7 @@ fn a_skill_stands_missing_differing_or_current() {
     let as_shipped = OnDisk {
         skill_md: Some(skill.text.to_owned()),
         others: false,
+        not_a_folder: false,
     };
     assert_eq!(standing(skill, None), Standing::Missing);
     assert_eq!(standing(skill, Some(&as_shipped)), Standing::Current);
@@ -77,6 +78,11 @@ fn a_skill_stands_missing_differing_or_current() {
     };
     assert_eq!(standing(skill, Some(&beside)), Standing::Differs);
     assert_eq!(standing(skill, Some(&OnDisk::default())), Standing::Differs);
+    let file = OnDisk {
+        not_a_folder: true,
+        ..OnDisk::default()
+    };
+    assert_eq!(standing(skill, Some(&file)), Standing::NotAFolder);
 }
 
 fn tool(found: bool, missing: &[&'static str], differs: &[&'static str]) -> ToolSkills {
@@ -87,6 +93,7 @@ fn tool(found: bool, missing: &[&'static str], differs: &[&'static str]) -> Tool
         folder: ".claude/skills",
         missing: missing.to_vec(),
         differs: differs.to_vec(),
+        blocked: Vec::new(),
     }
 }
 
@@ -195,6 +202,22 @@ fn up_names_only_tools_found_that_are_behind() {
          next: `ris skill --install` writes them"
     );
     assert_eq!(tool(true, &["a"], &["b"]).behind(), vec!["a", "b"]);
+}
+
+/// A name held by something that is not a folder is never written, and
+/// still keeps the tool from being current, so it is said.
+#[test]
+fn a_name_held_by_a_file_is_said_and_never_written() {
+    let held = ToolSkills {
+        blocked: vec!["c"],
+        ..tool(true, &["a"], &[])
+    };
+    assert!(!held.current());
+    assert_eq!(held.behind(), vec!["a"]);
+    assert_eq!(
+        standing_said(&held),
+        "a missing; c held by something that is not a folder"
+    );
 }
 
 #[test]

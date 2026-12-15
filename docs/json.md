@@ -331,12 +331,17 @@ is `plugins and MCP servers: not named in this tool's output`.
   `other`, whose message lists the names. Runs in a project or not, and
   for every role. With `--install`, the person's, in a project: `check`
   (false) and `tools`, one entry for each agent tool's adapter, `{"tool",
-  "program", "found", "folder", "missing", "differs", "wrote"}`: the
-  program looked for on PATH and whether it was found, the tool's user
-  skills folder relative to the home directory, the shipped skills
-  missing there and those there but not as shipped (both empty for a
-  tool not found), and the skills written. With `--check` added,
-  anyone's, `check` is true and `wrote` is empty: nothing is written.
+  "program", "found", "folder", "missing", "differs", "blocked",
+  "wrote"}`: the program looked for on PATH and whether it was found,
+  the tool's user skills folder relative to the home directory, the
+  shipped skills missing there, those there but not as shipped, and
+  those whose name there is held by something that is not a folder
+  (all three empty for a tool not found), and the skills written. An
+  install never replaces a name in `blocked`; where any tool has one,
+  or a write fails, the install writes what it can for every tool and
+  then fails with the error `other`, whose message has each tool's
+  line. With `--check` added, anyone's, `check` is true and `wrote` is
+  empty: nothing is written.
   `ris up` gives the same entries as `skills_behind`, for each tool
   found whose folder is missing a skill or holds one not as shipped,
   with `wrote` empty; it writes none.

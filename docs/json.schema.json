@@ -5612,6 +5612,13 @@
     "SkillTool": {
       "description": "One agent tool's user skills folder, as `ris skill --install` and\n`ris up` find it.",
       "properties": {
+        "blocked": {
+          "description": "The shipped skills whose name there is held by something that is\nnot a folder, which an install leaves alone; empty for a tool not\nfound.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "differs": {
           "description": "The shipped skills whose folder there was not as shipped.",
           "items": {
@@ -5656,6 +5663,7 @@
         "folder",
         "missing",
         "differs",
+        "blocked",
         "wrote"
       ],
       "type": "object"

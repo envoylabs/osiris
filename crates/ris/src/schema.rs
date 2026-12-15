@@ -809,6 +809,10 @@ pub struct SkillTool {
     pub missing: Vec<String>,
     /// The shipped skills whose folder there was not as shipped.
     pub differs: Vec<String>,
+    /// The shipped skills whose name there is held by something that is
+    /// not a folder, which an install leaves alone; empty for a tool not
+    /// found.
+    pub blocked: Vec<String>,
     /// The skills written: with `--install`, those missing and those
     /// that differed; always empty with `--check` and from `ris up`.
     pub wrote: Vec<String>,
@@ -825,6 +829,7 @@ impl SkillTool {
             folder: t.folder.to_owned(),
             missing: owned(&t.missing),
             differs: owned(&t.differs),
+            blocked: owned(&t.blocked),
             wrote: owned(wrote),
         }
     }
