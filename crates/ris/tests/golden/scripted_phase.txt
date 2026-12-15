@@ -217,6 +217,13 @@ The one fixed wait a test may keep is a wait whose length is itself
 what the test checks (that nothing happens within it, or that a limit
 is passed), with a comment beside it saying so.
 
+Every wait is bounded. A test that waits for a condition, or for a
+process it started, has a deadline; when the deadline passes the test
+fails saying what it waited for, and stops the process with everything
+it started. The deadline bounds a hang and is no measure of speed: it
+is long enough that no machine fails it by being slow, and it is one
+named value the tests share.
+
 ## Messages
 
 Typed and targeted; no broadcasts.

@@ -4,6 +4,7 @@
 //! hashes normalised. Set `UPDATE_GOLDEN=1` to rewrite the golden file.
 
 mod common;
+use common::Run as _;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,8 +35,8 @@ impl Sandbox {
         let git = Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(&dir)
-            .status()
-            .unwrap();
+            .run()
+            .status;
         assert!(git.success());
         Self {
             dir,
@@ -55,7 +56,7 @@ impl Sandbox {
         if let Some(a) = agent {
             cmd.env("RIS_AGENT", a);
         }
-        let out = cmd.output().unwrap();
+        let out = cmd.run();
         let run = Run {
             status: out.status.code().unwrap_or(-1),
             stdout: String::from_utf8(out.stdout).unwrap(),
@@ -84,8 +85,8 @@ impl Sandbox {
         let reset = Command::new("git")
             .args(["reset", "-q", "--soft", &format!("HEAD~{n}")])
             .current_dir(&self.dir)
-            .status()
-            .unwrap();
+            .run()
+            .status;
         assert!(reset.success());
         self.commit(subject, trailer);
     }
@@ -96,8 +97,8 @@ impl Sandbox {
         let added = Command::new("git")
             .args(["add", "-A"])
             .current_dir(&self.dir)
-            .status()
-            .unwrap();
+            .run()
+            .status;
         assert!(added.success());
         let status = Command::new("git")
             .args([
@@ -114,8 +115,8 @@ impl Sandbox {
                 trailer,
             ])
             .current_dir(&self.dir)
-            .status()
-            .unwrap();
+            .run()
+            .status;
         assert!(status.success());
     }
 
@@ -656,8 +657,7 @@ fn every_help_fits_one_screen() {
         let out = Command::new(env!("CARGO_BIN_EXE_ris"))
             .args(*sub)
             .arg("--help")
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "{sub:?} --help");
         let lines = String::from_utf8(out.stdout).unwrap().lines().count();
         assert!(
@@ -682,8 +682,7 @@ fn a_differing_transcript_is_written_where_git_ignores_it() {
         .args(["check-ignore", "-q", "--no-index"])
         .arg(&path)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "{} would be visible to git",

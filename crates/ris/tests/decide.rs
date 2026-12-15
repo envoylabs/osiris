@@ -5,8 +5,11 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+
+mod common;
 
 fn ris_in(dir: &Path, agent: &str, args: &[&str], stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ris"))
@@ -18,6 +21,7 @@ fn ris_in(dir: &Path, agent: &str, args: &[&str], stdin: &str) -> Output {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .unwrap();
     child
@@ -26,7 +30,7 @@ fn ris_in(dir: &Path, agent: &str, args: &[&str], stdin: &str) -> Output {
         .unwrap()
         .write_all(stdin.as_bytes())
         .unwrap();
-    child.wait_with_output().unwrap()
+    common::finish(child, &format!("ris {}", args.join(" ")))
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str], stdin: &str) -> String {

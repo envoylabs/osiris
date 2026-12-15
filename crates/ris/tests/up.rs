@@ -5,10 +5,12 @@
 //! for the agent tool.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::mpsc;
@@ -63,8 +65,7 @@ impl Rig {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(&self.repo)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {}", args.join(" "));
     }
 
@@ -85,8 +86,7 @@ impl Rig {
             .env("NO_COLOR", "1")
             .env("PATH", path)
             .env("HOME", home)
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, agent: Option<&str>, args: &[&str]) -> String {
@@ -171,11 +171,27 @@ impl Follower {
         }
     }
 
-    /// Everything it printed, once it has exited.
+    /// Everything it printed, once it has exited and closed its output,
+    /// or fail at the tests' deadline.
     fn finish(mut self) -> String {
-        self.out.extend(self.lines.iter().map(|l| l + "\n"));
-        self.child.wait().unwrap();
-        self.out
+        common::exited(&mut self.child, "the follower");
+        let deadline = Instant::now() + common::DEADLINE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    self.out.push_str(&line);
+                    self.out.push('\n');
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return self.out,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!(
+                        "timed out: the follower's output to close; printed:\n{}",
+                        self.out
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -243,8 +259,7 @@ fn up_puts_a_worktree_where_the_configuration_says() {
     let porcelain = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(&rig.repo)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         porcelain.stdout.is_empty(),
         "the main checkout stays clean: {}",
@@ -396,8 +411,7 @@ fn head_branch(dir: &std::path::Path) -> String {
     let out = Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
@@ -428,8 +442,7 @@ impl Rig {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(dir)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {}", args.join(" "));
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
@@ -651,8 +664,7 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     let pick = Command::new("git")
         .current_dir(&wt)
         .args(["cherry-pick", &range])
-        .output()
-        .unwrap();
+        .run();
     assert!(!pick.status.success());
     let unmerged = rig.git_in(&wt, &["diff", "--name-only", "--diff-filter=U"]);
     assert_eq!(unmerged, "shared");
@@ -684,8 +696,8 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
     assert!(
         Command::new("kill")
             .args(["-KILL", &pid])
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success()
     );
     // Its agent is left behind; let it go too, then clear the way for
@@ -747,8 +759,8 @@ fn summary_says_when_no_seat_is_running() {
     assert!(
         Command::new("kill")
             .args(["-KILL", &pid])
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success()
     );
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
@@ -1185,6 +1197,7 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
             .env("NO_COLOR", "1")
             .env("PATH", &path)
             .stdout(std::process::Stdio::piped())
+            .process_group(0)
             .spawn()
             .unwrap()
     };

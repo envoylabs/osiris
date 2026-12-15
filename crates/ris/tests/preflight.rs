@@ -6,6 +6,7 @@
 //! `ris status` shows until the seat's next run, not as a decision.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -66,8 +67,7 @@ impl Rig {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(&self.repo)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {}", args.join(" "));
     }
 
@@ -84,8 +84,7 @@ impl Rig {
             .env_remove("RIS_ROOT")
             .env("NO_COLOR", "1")
             .env("PATH", path)
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, agent: Option<&str>, args: &[&str]) -> String {
@@ -99,7 +98,8 @@ impl Rig {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    fn status(&self) -> serde_json::Value {
+    /// The seat's entry in `ris status`.
+    fn seat(&self) -> serde_json::Value {
         let v: serde_json::Value =
             serde_json::from_str(&self.ok(None, &["--json", "status"])).unwrap();
         v["data"]["seats"][0].clone()
@@ -134,12 +134,12 @@ impl Rig {
                  its start printed: {:?}",
                 self.logged("run_started"),
                 self.logged("run_stopped"),
-                self.status(),
+                self.seat(),
                 fs::read_to_string(self.repo.join(".osiris/runs/rook.start")).unwrap_or_default()
             );
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert_eq!(self.status()["running"], false);
+        assert_eq!(self.seat()["running"], false);
     }
 }
 
@@ -164,7 +164,7 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
     let err = String::from_utf8_lossy(&refused.stderr);
     assert!(err.contains("cargo fetches from index.crates.io"), "{err}");
     assert!(err.contains("preflight = false"), "{err}");
-    let seat = rig.status();
+    let seat = rig.seat();
     assert_eq!(seat["running"], false);
     assert!(seat["worktree"].is_null(), "{seat}");
 
@@ -185,7 +185,7 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
         "an agent's only"
     );
     assert_eq!(
-        rig.status()["faults"],
+        rig.seat()["faults"],
         serde_json::json!(["the build cannot reach the mirror host"])
     );
     let text = rig.ok(None, &["status"]);
@@ -200,7 +200,7 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
     // The next run clears it.
     rig.ok(None, &["up"]);
     rig.stopped(2);
-    assert_eq!(rig.status()["faults"], serde_json::json!([]));
+    assert_eq!(rig.seat()["faults"], serde_json::json!([]));
 
     // Turned off, a project whose build needs none of it is not held.
     rig.config("preflight = false");

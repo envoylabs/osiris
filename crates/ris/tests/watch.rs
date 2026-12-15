@@ -3,9 +3,11 @@
 //! JSON line.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc;
@@ -21,7 +23,7 @@ fn cmd(dir: &Path) -> Command {
 }
 
 fn ok(dir: &Path, args: &[&str]) -> Output {
-    let out = cmd(dir).args(args).output().unwrap();
+    let out = cmd(dir).args(args).run();
     assert!(
         out.status.success(),
         "ris {}: {}",
@@ -62,6 +64,7 @@ fn a_watcher_sees_what_another_process_appends() {
     let mut child = cmd(&dir)
         .args(["watch", "--interval-ms", "20"])
         .stdout(Stdio::piped())
+        .process_group(0)
         .spawn()
         .unwrap();
     let stdout = child.stdout.take().unwrap();
@@ -105,8 +108,7 @@ fn a_watcher_sees_what_another_process_appends() {
             .expect("the watcher printed the new events");
         seen.push(event(line));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    common::stop(&mut child);
     let first = seen[0].0;
     assert!(first > 1, "the event before it started is not printed");
     assert_eq!(
@@ -118,9 +120,6 @@ fn a_watcher_sees_what_another_process_appends() {
     );
 
     // Asking to start beyond the log is an error, not a silent wait.
-    let r = cmd(&dir)
-        .args(["watch", "--from", "99", "--once"])
-        .output()
-        .unwrap();
+    let r = cmd(&dir).args(["watch", "--from", "99", "--once"]).run();
     assert!(!r.status.success());
 }

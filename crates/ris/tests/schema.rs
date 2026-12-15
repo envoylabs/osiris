@@ -8,6 +8,7 @@
 //! A fake agent program on PATH stands in for the agent tool.
 
 mod common;
+use common::Run as _;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -54,8 +55,7 @@ impl Run {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(&self.repo)
-            .output()
-            .unwrap();
+            .run();
         assert!(
             out.status.success(),
             "git {}: {}",
@@ -86,12 +86,7 @@ impl Run {
     /// Run `ris --json <args>` in `dir` and validate everything it
     /// printed; the last envelope.
     fn run_in(&self, dir: &Path, agent: Option<&str>, args: &[&str]) -> (Output, Value) {
-        let out = self
-            .command(dir, agent)
-            .arg("--json")
-            .args(args)
-            .output()
-            .unwrap();
+        let out = self.command(dir, agent).arg("--json").args(args).run();
         let stdout = String::from_utf8(out.stdout.clone()).unwrap();
         common::validate_output(args, &stdout);
         let last: Value = serde_json::from_str(&stdout).unwrap_or_else(|_| {

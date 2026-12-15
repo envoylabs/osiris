@@ -8,6 +8,7 @@
 //! PATH stands in for the agent tool.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -73,11 +74,7 @@ impl Rig {
     }
 
     fn git(&self, dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
+        let out = Command::new("git").args(args).current_dir(dir).run();
         assert!(
             out.status.success(),
             "git {}: {}",
@@ -100,8 +97,7 @@ impl Rig {
             .env_remove("RIS_ROOT")
             .env("NO_COLOR", "1")
             .env("PATH", path)
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -220,8 +216,8 @@ fn a_seat_is_brought_to_the_next_phase_after_a_squash() {
         !Command::new("git")
             .args(["merge-base", "--is-ancestor", &own, "phase/P-2"])
             .current_dir(&rig.repo)
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success(),
         "the seat's commit is no ancestor of the next phase's branch"
     );

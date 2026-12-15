@@ -9,6 +9,7 @@
 //! and pulls, as the person does.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,8 +22,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -40,8 +40,7 @@ fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
         .env("RIS_AGENT", agent)
         .env_remove("RIS_ROOT")
         .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
+        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -346,8 +345,8 @@ fn a_rebase_on_the_server_closes_the_phase_on_the_commits_it_made() {
         !Command::new("git")
             .args(["merge-base", "--is-ancestor", &tip, "main"])
             .current_dir(&r.here)
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success(),
         "none of the branch's own commits is on the main line"
     );

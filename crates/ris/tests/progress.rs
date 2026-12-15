@@ -8,6 +8,7 @@
 //! without a window refuses the person; no test opens one.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -62,8 +63,7 @@ impl Scratch {
             .args(args)
             .current_dir(&self.repo)
             .envs(common::GIT_IDENTITY)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {}", args.join(" "));
     }
 
@@ -81,8 +81,7 @@ impl Scratch {
             .env("RIS_AGENT", agent.unwrap_or("person"))
             .env("NO_COLOR", "1")
             .env("PATH", path)
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, agent: Option<&str>, args: &[&str]) {

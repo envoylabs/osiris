@@ -1,6 +1,7 @@
 //! Several builders, each in its own git worktree, sharing one store.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -12,8 +13,7 @@ fn git(dir: &Path, args: &[&str]) {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -33,7 +33,7 @@ fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
     if let Some(a) = agent {
         cmd.env("RIS_AGENT", a);
     }
-    cmd.output().unwrap()
+    cmd.run()
 }
 
 fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
@@ -141,8 +141,7 @@ fn head(dir: &Path) -> String {
     let out = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
@@ -263,8 +262,7 @@ fn porcelain_of(dir: &Path) -> String {
     let out = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap()
 }
 
@@ -360,8 +358,7 @@ fn simultaneous_merges_are_serialised() {
     let log = Command::new("git")
         .args(["log", "--format=%s", "-3", "phase/P-1"])
         .current_dir(&main)
-        .output()
-        .unwrap();
+        .run();
     let subjects = String::from_utf8(log.stdout).unwrap();
     assert_eq!(
         subjects.lines().count(),
@@ -374,8 +371,7 @@ fn rev(dir: &Path, what: &str) -> String {
     let out = Command::new("git")
         .args(["rev-parse", what])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
@@ -383,8 +379,7 @@ fn show(dir: &Path, what: &str) -> String {
     let out = Command::new("git")
         .args(["show", what])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap()
 }
 
@@ -392,8 +387,7 @@ fn branch(dir: &Path) -> String {
     let out = Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
@@ -496,8 +490,7 @@ fn porcelain(dir: &Path) -> String {
     let out = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap()
 }
 

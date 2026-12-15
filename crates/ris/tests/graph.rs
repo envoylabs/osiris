@@ -9,6 +9,9 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+mod common;
+use common::Run;
+
 fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
     cmd.args(args)
@@ -16,7 +19,7 @@ fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
         .env("RIS_AGENT", agent.unwrap_or("person"))
         .env_remove("RIS_ROOT")
         .env("NO_COLOR", "1");
-    cmd.output().unwrap()
+    cmd.run()
 }
 
 fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {

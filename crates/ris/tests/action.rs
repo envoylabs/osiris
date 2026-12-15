@@ -8,13 +8,15 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+mod common;
+use common::Run;
+
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
 }
 
@@ -25,8 +27,7 @@ fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
         .env("RIS_AGENT", agent.unwrap_or("person"))
         .env_remove("RIS_ROOT")
         .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
+        .run()
 }
 
 fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
@@ -346,7 +347,7 @@ fn left_in_groups(groups: &str) -> String {
     let groups: Vec<&str> = groups.split_whitespace().collect();
     let out = match Command::new("ps")
         .args(["-A", "-o", "pid=,pgid=,ppid=,stat=,args="])
-        .output()
+        .try_run()
     {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
         Ok(out) => {
@@ -408,8 +409,7 @@ fn the_diagnostic_lists_a_live_group_and_only_that() {
         .spawn()
         .unwrap();
     let left = left_in_groups(&child.id().to_string());
-    let _ = child.kill();
-    let _ = child.wait();
+    common::stop(&mut child);
     if left.starts_with("(ps ") {
         // No usable `ps` here: the diagnostic said so, which is all it
         // promises.

@@ -10,6 +10,9 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+mod common;
+use common::Run;
+
 fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ris"))
         .args(args)
@@ -17,8 +20,7 @@ fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
         .env("RIS_AGENT", agent)
         .env_remove("RIS_ROOT")
         .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
+        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -235,8 +237,7 @@ fn git(dir: &Path, args: &[&str]) {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
 }
 

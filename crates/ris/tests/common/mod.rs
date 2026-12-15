@@ -8,12 +8,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+mod run;
+// As for dead code above: each test file uses its own part.
+#[allow(unused_imports)]
+pub use run::{Run, describe, exited, finish, finish_within, stop};
+
 /// The longest a test waits for a condition that a working `ris` meets
-/// in well under a second. Seats run their checks at the same time,
-/// each a full workspace test run, and on a machine loaded that way a
-/// bound of seconds is passed by tests that would have succeeded; this
-/// one is long enough that only a condition that never holds reaches
-/// it. A wait ends as soon as its condition holds.
+/// in well under a second, or for a process it started to end. Seats
+/// run their checks at the same time, each a full workspace test run,
+/// and on a machine loaded that way a bound of seconds is passed by
+/// tests that would have succeeded; this one is long enough that only
+/// a condition that never holds, or a process that never ends, reaches
+/// it. It bounds a hang and is no measure of speed. A wait ends as soon
+/// as its condition holds.
 pub const DEADLINE: Duration = Duration::from_secs(180);
 
 /// Wait until `done` holds, looking again every 50 ms, or fail naming

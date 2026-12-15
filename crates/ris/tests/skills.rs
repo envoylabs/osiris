@@ -8,6 +8,7 @@
 //! beside `crates/ris/src/skills.rs`, so every skill is read here.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -31,7 +32,7 @@ fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
         Some(a) => cmd.env("RIS_AGENT", a),
         None => cmd.env_remove("RIS_AGENT"),
     };
-    cmd.output().unwrap()
+    cmd.run()
 }
 
 fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
@@ -281,8 +282,7 @@ impl Home {
             .env("NO_COLOR", "1")
             .env("HOME", &self.home)
             .env("PATH", &self.bin)
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, agent: &str, args: &[&str]) -> String {

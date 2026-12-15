@@ -5,6 +5,7 @@
 //! committed schema with every object closed.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::path::PathBuf;
@@ -30,8 +31,7 @@ impl Scratch {
             .args(["init", "-q", "-b", "main"])
             .current_dir(&s.repo)
             .envs(common::GIT_IDENTITY)
-            .output()
-            .unwrap();
+            .run();
         assert!(git.status.success(), "git init");
         s.ok(&["init", "--local"]);
         fs::write(
@@ -53,8 +53,7 @@ impl Scratch {
             .env_remove("RIS_SEAT")
             .env("RIS_AGENT", "person")
             .env("NO_COLOR", "1")
-            .output()
-            .unwrap();
+            .run();
         assert!(
             out.status.success(),
             "ris {}: {}",

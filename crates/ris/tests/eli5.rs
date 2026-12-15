@@ -5,6 +5,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod common;
+use common::Run;
+
 fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
     cmd.args(args)
@@ -15,7 +18,7 @@ fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
     if let Some(a) = agent {
         cmd.env("RIS_AGENT", a);
     }
-    cmd.output().unwrap()
+    cmd.run()
 }
 
 fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {

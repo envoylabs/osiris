@@ -5,6 +5,7 @@
 //! closed.
 
 mod common;
+use common::Run as _;
 
 use std::fs;
 use std::path::PathBuf;
@@ -36,8 +37,7 @@ impl Scratch {
             .args(["init", "-q", "-b", "main"])
             .current_dir(&s.repo)
             .envs(common::GIT_IDENTITY)
-            .output()
-            .unwrap();
+            .run();
         assert!(git.status.success(), "git init");
         s.ok(None, &["init", "--local"]);
         fs::write(
@@ -59,8 +59,7 @@ impl Scratch {
             .env_remove("RIS_SEAT")
             .env("RIS_AGENT", agent.unwrap_or("person"))
             .env("NO_COLOR", "1")
-            .output()
-            .unwrap()
+            .run()
     }
 
     /// As `ris`, which must succeed.
@@ -315,8 +314,7 @@ fn each_decision_carries_the_phase_open_when_it_was_taken() {
         .args(["commit", "-q", "--allow-empty", "-m", "start"])
         .current_dir(&s.repo)
         .envs(common::GIT_IDENTITY)
-        .output()
-        .unwrap();
+        .run();
     assert!(git.status.success(), "git commit");
     s.mechanical("Before any phase?");
     s.ok(None, &["phase", "open", "the first work"]);

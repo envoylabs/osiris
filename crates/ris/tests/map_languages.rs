@@ -6,6 +6,7 @@
 //! the range is read in any repository, a project or not.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,8 +19,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -38,8 +38,7 @@ fn ris(dir: &Path, args: &[&str]) -> Output {
         .env_remove("RIS_AGENT")
         .env_remove("RIS_ROOT")
         .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
+        .run()
 }
 
 fn ok(dir: &Path, args: &[&str]) -> String {
@@ -262,8 +261,7 @@ fn a_range_is_read_in_a_project_and_out_of_one() {
         .current_dir(&dir)
         .env("RIS_AGENT", "person")
         .env_remove("RIS_ROOT")
-        .output()
-        .unwrap();
+        .run();
     assert!(inside.status.success(), "{inside:?}");
     let inside: Value = serde_json::from_slice(&inside.stdout).unwrap();
     assert_eq!(inside["data"]["phase"], Value::Null);

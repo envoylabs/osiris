@@ -8,14 +8,16 @@ use std::process::{Command, Output};
 use ris_core::event::{Event, verify};
 use ris_core::state::State;
 
+mod common;
+use common::Run;
+
 fn ris(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ris"))
         .args(args)
         .current_dir(dir)
         .env("RIS_AGENT", "person")
         .env_remove("RIS_ROOT")
-        .output()
-        .unwrap()
+        .run()
 }
 
 fn ok(dir: &Path, args: &[&str]) {

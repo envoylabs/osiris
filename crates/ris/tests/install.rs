@@ -5,6 +5,7 @@
 //! A failed build leaves the last good program in place.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
@@ -28,8 +28,7 @@ fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
         .env("RIS_AGENT", agent)
         .env_remove("RIS_ROOT")
         .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
+        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> Output {
@@ -152,8 +151,7 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
             .env("RIS_AGENT", "person")
             .env_remove("RIS_ROOT")
             .env("NO_COLOR", "1")
-            .output()
-            .unwrap()
+            .run()
     };
     ok(&dir, "heron", &["claim", "I-1"]);
     ok(&dir, "heron", &["done", "I-1"]);

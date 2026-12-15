@@ -6,6 +6,7 @@
 //! finishes each run normally, holding nothing.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -65,8 +66,7 @@ impl Rig {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(&self.repo)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {}", args.join(" "));
     }
 
@@ -83,8 +83,7 @@ impl Rig {
             .env_remove("RIS_ROOT")
             .env("NO_COLOR", "1")
             .env("PATH", path)
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, args: &[&str]) -> String {

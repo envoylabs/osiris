@@ -4,9 +4,11 @@
 //! pinned here, so changing them is a deliberate format change.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -25,7 +27,7 @@ fn cmd(dir: &Path, agent: Option<&str>) -> Command {
 }
 
 fn run(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    cmd(dir, agent).args(args).output().unwrap()
+    cmd(dir, agent).args(args).run()
 }
 
 /// Run with `--json`; the envelope, after checking its frame.
@@ -75,8 +77,8 @@ fn project(name: &str) -> PathBuf {
         Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(&dir)
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success()
     );
     assert!(run(&dir, None, &["init"]).status.success());
@@ -298,13 +300,14 @@ fn streams_print_one_envelope_per_line_and_a_closed_reader_is_not_a_crash() {
         .args(["log"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     drop(reader);
-    let out = child.wait_with_output().unwrap();
+    let out = common::finish(child, "ris log");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!err.contains("panicked"), "{err}");
     assert!(out.status.success(), "a closed reader ends ris quietly");

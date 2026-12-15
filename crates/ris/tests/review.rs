@@ -6,9 +6,11 @@
 //! at the review until it stands.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -19,8 +21,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
@@ -37,7 +38,7 @@ fn command(dir: &Path, agent: &str, args: &[&str]) -> Command {
 }
 
 fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    command(dir, agent, args).output().unwrap()
+    command(dir, agent, args).run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -65,6 +66,7 @@ fn with_input(dir: &Path, args: &[&str], input: &str) -> Output {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .unwrap();
     child
@@ -73,7 +75,7 @@ fn with_input(dir: &Path, args: &[&str], input: &str) -> Output {
         .unwrap()
         .write_all(input.as_bytes())
         .unwrap();
-    child.wait_with_output().unwrap()
+    common::finish(child, &format!("ris {}", args.join(" ")))
 }
 
 fn refused_close(dir: &Path) -> String {

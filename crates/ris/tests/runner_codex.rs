@@ -11,18 +11,21 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
+
+mod common;
+use common::Run;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
 }
 
@@ -53,8 +56,7 @@ impl World {
             // The tool's own setup is the one under this home, never the
             // machine's.
             .env_remove("CODEX_HOME")
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -83,6 +85,7 @@ impl World {
             .env("PATH", &self.bin)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .process_group(0)
             .spawn()
             .unwrap();
         let call = serde_json::json!({
@@ -95,7 +98,7 @@ impl World {
             .unwrap()
             .write_all(call.to_string().as_bytes())
             .unwrap();
-        let out = hook.wait_with_output().unwrap();
+        let out = common::finish(hook, command);
         assert!(out.status.success(), "the hook answers: {asked}");
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
