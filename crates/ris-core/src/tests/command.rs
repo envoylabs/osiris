@@ -1136,6 +1136,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         messages: 3,
         tool_calls: 2,
         largest_prompt: Some(159_085),
+        shares: vec![],
     };
     let before = h.log.len();
     h.must(Command::RunStop {
@@ -1162,6 +1163,28 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
     assert_eq!(said("model.0").as_deref(), Some("a-model"));
     assert_eq!(said("model.1"), None);
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_runs_use_with_no_shares_is_stored_as_before_shares_existed() {
+    // The stored form is what the chain hashes, so a record of use
+    // written before shares existed must serialise as it was written.
+    let before = r#"{"partial":false,"models":[],"turns":null,"messages":1,"tool_calls":0,"largest_prompt":null}"#;
+    let usage: crate::primitives::RunUsage = serde_json::from_str(before).unwrap();
+    assert!(usage.shares.is_empty());
+    assert_eq!(serde_json::to_string(&usage).unwrap(), before);
+    let shared = crate::primitives::RunUsage {
+        shares: vec![crate::primitives::Share {
+            to: crate::primitives::ShareTo::Shared(vec![ItemId(1), ItemId(2)]),
+            models: vec![],
+        }],
+        ..usage
+    };
+    let stored = serde_json::to_value(&shared).unwrap();
+    assert_eq!(
+        stored["shares"],
+        serde_json::json!([{"to": {"shared": ["I-1", "I-2"]}, "models": []}])
+    );
 }
 
 #[test]

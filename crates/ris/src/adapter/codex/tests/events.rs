@@ -381,6 +381,59 @@ fn turns_are_summed_and_a_count_not_reported_is_not_given() {
     assert_eq!(t.reasoning_output, None);
 }
 
+/// A run that runs `commands`, each with its exit code, and completes
+/// its turn.
+fn run_of(commands: &[(&str, i64)]) -> String {
+    let mut lines: Vec<String> = commands
+        .iter()
+        .enumerate()
+        .map(|(n, (command, exit))| {
+            serde_json::json!({"type": "item.completed", "item": {
+                "id": format!("item_{n}"), "type": "command_execution",
+                "command": command, "exit_code": exit, "status": "completed"}})
+            .to_string()
+        })
+        .collect();
+    lines.push(
+        r#"{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":2}}"#
+            .to_owned(),
+    );
+    lines.join("\n")
+}
+
+#[test]
+fn a_run_that_claimed_one_item_gives_it_the_runs_tokens() {
+    let used = run_usage(&run_of(&[("ris inbox", 0), ("ris claim I-4", 0)])).unwrap();
+    let u = used.usage;
+    assert_eq!(u.shares.len(), 1);
+    assert_eq!(u.shares[0].to, ShareTo::Item(ItemId(4)));
+    assert_eq!(u.shares[0].models, u.models);
+}
+
+#[test]
+fn a_run_that_claimed_two_items_gives_its_tokens_to_neither() {
+    let run = run_of(&[
+        ("ris claim I-4", 0),
+        ("ris merge I-4", 0),
+        ("ris claim I-5", 0),
+    ]);
+    let shares = run_usage(&run).unwrap().usage.shares;
+    assert_eq!(shares[0].to, ShareTo::Shared(vec![ItemId(4), ItemId(5)]));
+}
+
+#[test]
+fn a_refused_claim_is_no_claim_and_a_run_with_none_is_overhead() {
+    let run = run_of(&[("ris claim I-4", 2)]);
+    assert_eq!(
+        run_usage(&run).unwrap().usage.shares[0].to,
+        ShareTo::Overhead
+    );
+    assert_eq!(
+        run_usage(FINISHED).unwrap().usage.shares[0].to,
+        ShareTo::Overhead
+    );
+}
+
 #[test]
 fn a_run_with_no_completed_turn_records_no_use() {
     let run = [

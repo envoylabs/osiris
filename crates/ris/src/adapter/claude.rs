@@ -4,13 +4,15 @@
 
 use std::path::PathBuf;
 
-use ris_core::primitives::{ModelTokens, RunUsage};
 use serde_json::{Value, json};
 
 use super::{Adapter, Inputs, Used};
+
+mod usage;
 use crate::config::{ChecksConfig, Role, RunnerConfig};
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
+pub use usage::run_usage;
 
 /// Claude Code.
 pub struct Claude;
@@ -396,137 +398,6 @@ pub fn tool_uses(log: &str) -> Vec<ToolUse> {
             input: c["input"].clone(),
         })
         .collect()
-}
-
-/// What a run used and how large it was, from its whole output `text`,
-/// as this project's run files show Claude Code writing it.
-///
-/// A line of type `result` closes each stretch of a run, and a run has
-/// one or several. Its `modelUsage` (by model: `inputTokens`,
-/// `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`,
-/// `costUSD`) runs on from the start of the session, so the last result
-/// line holds the run's totals; each result's `num_turns` is its own
-/// stretch's, so the turns are summed. A model message is written on
-/// several `assistant` lines that carry the same `message.id` and
-/// `message.usage`, so a message is counted once, by its id. A run with
-/// no result line is partial: its tokens are summed from its messages,
-/// whose input and cache tokens add up to a closing total and whose
-/// `output_tokens` do not (a message's is not its final count), so its
-/// output tokens and spend are not given. `None` for an output with
-/// neither a result line nor a message.
-pub fn run_usage(text: &str) -> Option<Used> {
-    let records: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect();
-    let messages = messages(&records);
-    let results: Vec<&Value> = records.iter().filter(|v| v["type"] == "result").collect();
-    let closing = results
-        .last()
-        .map(|r| &r["modelUsage"])
-        .and_then(Value::as_object)
-        .filter(|by_model| !by_model.is_empty());
-    let (models, partial, turns) = match closing {
-        Some(by_model) => (
-            closing_models(by_model),
-            false,
-            Some(results.iter().filter_map(|r| r["num_turns"].as_u64()).sum()),
-        ),
-        None if messages.iter().any(|m| m.usage.is_some()) => {
-            (message_models(&messages), true, None)
-        }
-        None => return None,
-    };
-    let (names, models) = models.into_iter().unzip();
-    Some(Used {
-        usage: RunUsage {
-            partial,
-            models,
-            turns,
-            messages: messages.len() as u64,
-            tool_calls: tool_uses(text).len() as u64,
-            largest_prompt: messages.iter().filter_map(|m| m.usage).map(prompt).max(),
-        },
-        models: names,
-    })
-}
-
-/// One model message of a run: the model that wrote it and its
-/// `usage`, from the first line that carries its id; `None` for a
-/// message whose line carries no usage.
-struct Message<'a> {
-    model: Option<&'a str>,
-    usage: Option<&'a Value>,
-}
-
-/// The run's model messages, each once, in the order first seen: an
-/// `assistant` line whose `message.id` an earlier one had is the same
-/// message. A line with no id is a message of its own.
-fn messages(records: &[Value]) -> Vec<Message<'_>> {
-    let mut seen = std::collections::BTreeSet::new();
-    records
-        .iter()
-        .filter(|v| v["type"] == "assistant")
-        .map(|v| &v["message"])
-        .filter(|m| m["id"].as_str().is_none_or(|id| seen.insert(id)))
-        .map(|m| Message {
-            model: m["model"].as_str(),
-            usage: Some(&m["usage"]).filter(|u| u.is_object()),
-        })
-        .collect()
-}
-
-/// A count in `v` under `key`, zero where it is absent.
-fn count(v: &Value, key: &str) -> u64 {
-    v[key].as_u64().unwrap_or(0)
-}
-
-/// A message's prompt: its input, cache read and cache write tokens.
-fn prompt(usage: &Value) -> u64 {
-    count(usage, "input_tokens")
-        + count(usage, "cache_read_input_tokens")
-        + count(usage, "cache_creation_input_tokens")
-}
-
-/// The tokens by model from a closing result's `modelUsage`, with each
-/// model's name and its spend in billionths of a dollar.
-fn closing_models(by_model: &serde_json::Map<String, Value>) -> Vec<(Option<String>, ModelTokens)> {
-    by_model
-        .iter()
-        .map(|(name, u)| {
-            let tokens = ModelTokens {
-                input: count(u, "inputTokens"),
-                output: Some(count(u, "outputTokens")),
-                cache_read: count(u, "cacheReadInputTokens"),
-                cache_write: count(u, "cacheCreationInputTokens"),
-                reasoning_output: None,
-                spend_nano_usd: u["costUSD"].as_f64().map(|usd| (usd * 1e9).round() as u64),
-            };
-            (Some(name.clone()), tokens)
-        })
-        .collect()
-}
-
-/// The tokens by model summed from a partial run's messages that carry
-/// a usage, models in the order first seen, with no output tokens and
-/// no spend.
-fn message_models(messages: &[Message]) -> Vec<(Option<String>, ModelTokens)> {
-    let mut models: Vec<(Option<String>, ModelTokens)> = Vec::new();
-    for (model, usage) in messages.iter().filter_map(|m| Some((m.model, m.usage?))) {
-        let name = model.map(str::to_owned);
-        let at = match models.iter().position(|(n, _)| *n == name) {
-            Some(at) => at,
-            None => {
-                models.push((name, ModelTokens::default()));
-                models.len() - 1
-            }
-        };
-        let t = &mut models[at].1;
-        t.input += count(usage, "input_tokens");
-        t.cache_read += count(usage, "cache_read_input_tokens");
-        t.cache_write += count(usage, "cache_creation_input_tokens");
-    }
-    models
 }
 
 #[cfg(test)]

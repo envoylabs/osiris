@@ -58,8 +58,13 @@
 //! the command line of a command is quoted; and what a turn's token
 //! counts include of one another (`run_usage`).
 
-use ris_core::primitives::{ModelTokens, RunUsage};
+use std::collections::BTreeSet;
+
+use ris_core::ids::ItemId;
+use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
+
+use crate::adapter::{ItemCall, item_call};
 
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
@@ -486,14 +491,37 @@ pub fn run_usage(text: &str) -> Option<super::super::Used> {
     Some(super::super::Used {
         usage: RunUsage {
             partial: false,
-            models: vec![tokens],
+            models: vec![tokens.clone()],
             turns: None,
             messages: agent_messages(&records),
             tool_calls: tool_uses(text).len() as u64,
             largest_prompt: None,
+            shares: vec![Share {
+                to: claimed(&records),
+                models: vec![tokens],
+            }],
         },
         models: vec![None],
     })
+}
+
+/// Who a run's tokens go to, since the tool reports them once for the
+/// run and not by message: the one item the run claimed, shared between
+/// the items where it claimed more than one, and overhead where it
+/// claimed none. A claim is a command (`item_call`) that completed with
+/// exit code 0.
+fn claimed(records: &[Value]) -> ShareTo {
+    let items: BTreeSet<ItemId> = records
+        .iter()
+        .filter(|v| v["type"] == "item.completed")
+        .map(|v| &v["item"])
+        .filter(|item| item["type"] == "command_execution" && item["exit_code"] == 0)
+        .filter_map(|item| match item_call(&command(item))? {
+            ItemCall::Claim(id) => Some(id),
+            ItemCall::End(_) => None,
+        })
+        .collect();
+    ShareTo::of(&items)
 }
 
 /// The agent's messages in a run: its `agent_message` items, each once

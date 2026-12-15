@@ -83,6 +83,37 @@ pub struct Item {
     /// reader did not send, newest first; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub messages: Option<Vec<Message>>,
+    /// The tokens the runs that worked it used on it, by seat and model,
+    /// summed over the runs, as their `run_used` events give them to it;
+    /// in `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<ItemTokens>>,
+}
+
+/// The tokens one seat's runs on one model used on an item.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ItemTokens {
+    pub seat: AgentName,
+    /// The model, in the agent tool's own naming; null where the runs'
+    /// output names none.
+    pub model: Option<String>,
+    /// Exactly the item's. A count is null where a run that gave it
+    /// some could not say it (a run with no closing report gives no
+    /// output tokens).
+    pub exact: ris_core::primitives::ModelTokens,
+    /// What was used across this item's work and other work and not
+    /// divided, so given to none: one entry for each set of items it
+    /// was used across, this item among them, in the order first met
+    /// in the log.
+    pub shared: Vec<SharedTokens>,
+}
+
+/// Tokens used across the work on several items, or on one item and
+/// work that was no item's, and given to none of them.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SharedTokens {
+    pub items: Vec<ItemId>,
+    pub tokens: ris_core::primitives::ModelTokens,
 }
 
 /// One run of a check against an item.

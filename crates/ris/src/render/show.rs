@@ -1,7 +1,8 @@
 //! `ris show <id>`: one record in full.
 
-use ris_core::ids::{Actor, PhaseId};
-use ris_core::primitives::{Decision, Item, ItemState, PhaseState};
+use ris_core::event::Structure;
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::primitives::{Decision, Item, ItemState, ModelTokens, PhaseState, ShareTo};
 
 use super::{
     Output, action_block, action_json, blocker_id, comma_list, decision_block, decision_json,
@@ -208,5 +209,128 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
             .collect(),
     );
     data.messages = Some(messages.iter().map(|m| message_json(l, m)).collect());
+    let tokens = item_tokens(l, i.id);
+    s.push_str(&tokens_block(&tokens));
+    data.tokens = Some(tokens);
     Output::of(s.trim_end(), &schema::Show::Item(Box::new(data)))
+}
+
+/// What the runs that worked `item` used on it, as their `run_used`
+/// events give it: by seat and model in the order first met in the log,
+/// each with the tokens exactly the item's and those shared with other
+/// work, summed over the runs.
+fn item_tokens(l: &Loaded, item: ItemId) -> Vec<schema::ItemTokens> {
+    let mut rows: Vec<TokensRow> = Vec::new();
+    for e in &l.log {
+        let Structure::RunUsed { seat, usage, .. } = &e.structure else {
+            continue;
+        };
+        for share in &usage.shares {
+            let across = match &share.to {
+                ShareTo::Item(i) if *i == item => None,
+                ShareTo::Shared(items) if items.contains(&item) => Some(items),
+                _ => continue,
+            };
+            for (n, tokens) in share.models.iter().enumerate() {
+                let model = l.log_text(e.seq, &format!("model.{n}"));
+                let row = match rows
+                    .iter()
+                    .position(|r| r.seat == *seat && r.model == model)
+                {
+                    Some(at) => &mut rows[at],
+                    None => {
+                        rows.push(TokensRow {
+                            seat: seat.clone(),
+                            model,
+                            exact: None,
+                            shared: Vec::new(),
+                        });
+                        rows.last_mut().expect("just pushed")
+                    }
+                };
+                row.add(across, tokens);
+            }
+        }
+    }
+    rows.into_iter().map(TokensRow::into_json).collect()
+}
+
+/// One seat's and model's tokens on an item while they are summed.
+struct TokensRow<'a> {
+    seat: AgentName,
+    model: Option<&'a str>,
+    /// `None` until a run gives the item some exactly.
+    exact: Option<ModelTokens>,
+    shared: Vec<(Vec<ItemId>, ModelTokens)>,
+}
+
+impl TokensRow<'_> {
+    /// `tokens` added: to the exact sum, or, used `across` several
+    /// items' work, to the sum for those items.
+    fn add(&mut self, across: Option<&Vec<ItemId>>, tokens: &ModelTokens) {
+        let Some(items) = across else {
+            match &mut self.exact {
+                Some(t) => t.add(tokens),
+                None => self.exact = Some(tokens.clone()),
+            }
+            return;
+        };
+        match self.shared.iter_mut().find(|(i, _)| i == items) {
+            Some((_, t)) => t.add(tokens),
+            None => self.shared.push((items.clone(), tokens.clone())),
+        }
+    }
+
+    /// The row as `ris show --json` gives it: an item no run gave any
+    /// tokens exactly has none of any kind.
+    fn into_json(self) -> schema::ItemTokens {
+        schema::ItemTokens {
+            seat: self.seat,
+            model: self.model.map(str::to_owned),
+            exact: self.exact.unwrap_or(ModelTokens {
+                output: Some(0),
+                spend_nano_usd: Some(0),
+                ..ModelTokens::default()
+            }),
+            shared: self
+                .shared
+                .into_iter()
+                .map(|(items, tokens)| schema::SharedTokens { items, tokens })
+                .collect(),
+        }
+    }
+}
+
+/// The lines `ris show I-n` gives for an item's tokens; none where no
+/// run gave it any.
+fn tokens_block(rows: &[schema::ItemTokens]) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut s = "  tokens, by seat and model, summed over the runs that worked it:\n".to_owned();
+    for r in rows {
+        s.push_str(&format!(
+            "    {} {}: {}\n",
+            r.seat,
+            r.model.as_deref().unwrap_or("(model not named)"),
+            crate::runner::tokens_words(&r.exact)
+        ));
+        for shared in &r.shared {
+            s.push_str(&format!(
+                "      not divided, used across {} and given to none: {}\n",
+                across_words(&shared.items),
+                crate::runner::tokens_words(&shared.tokens)
+            ));
+        }
+    }
+    s
+}
+
+/// The work a share of tokens was used across, in words: the items, and
+/// for one item alone, that item's work and work that was no item's.
+fn across_words(items: &[ItemId]) -> String {
+    match items {
+        [one] => format!("{one}'s work and work outside any item"),
+        _ => comma_list(items),
+    }
 }

@@ -173,6 +173,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         decisions: None,
         check_runs: None,
         messages: None,
+        tokens: None,
     };
     match &i.state {
         ItemState::Claimed { agent } => v.agent = Some(agent.clone()),

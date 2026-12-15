@@ -308,7 +308,16 @@ pub fn usage_lines(used: &crate::status::RunUse) -> Vec<String> {
 
 /// One model's tokens in a run, on one line.
 fn model_use_line(m: &crate::status::ModelUse) -> String {
-    let t = &m.tokens;
+    format!(
+        "  {}: {}",
+        m.model.as_deref().unwrap_or("model not named"),
+        tokens_words(&m.tokens)
+    )
+}
+
+/// Tokens of each kind in words, a count that is not known said to be
+/// not known, and reasoning output only where the tool reports it.
+pub fn tokens_words(t: &ris_core::primitives::ModelTokens) -> String {
     let mut parts = vec![
         format!("input {}", t.input),
         t.output
@@ -318,14 +327,10 @@ fn model_use_line(m: &crate::status::ModelUse) -> String {
     ];
     parts.extend(t.reasoning_output.map(|r| format!("reasoning output {r}")));
     parts.push(t.spend_nano_usd.map_or_else(
-        || "spend not reported".to_owned(),
+        || "spend not known".to_owned(),
         |n| format!("spend ${:.4}", n as f64 / 1e9),
     ));
-    format!(
-        "  {}: {}",
-        m.model.as_deref().unwrap_or("model not named"),
-        parts.join(", ")
-    )
+    parts.join(", ")
 }
 
 /// The lines `ris logs` shows at the top of a run, from `lines`, the

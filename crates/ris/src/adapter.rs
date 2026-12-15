@@ -15,6 +15,7 @@
 
 use std::path::PathBuf;
 
+use ris_core::ids::ItemId;
 use ris_core::primitives::RunUsage;
 
 use crate::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
@@ -73,6 +74,37 @@ pub struct Setup {
 pub struct Used {
     pub usage: RunUsage,
     pub models: Vec<Option<String>>,
+}
+
+/// A seat's command that starts or ends its work on an item, as a run's
+/// output shows it: `ris claim` starts it, `ris merge` and `ris
+/// release` end it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemCall {
+    Claim(ItemId),
+    End(ItemId),
+}
+
+/// The item call a shell command makes (`ItemCall`), where it makes
+/// one: the first word `ris`, or a path ending in `/ris`, followed by
+/// `claim`, `merge` or `release` and an item id. Quotes and the shell's
+/// separators around a word are taken off.
+pub fn item_call(command: &str) -> Option<ItemCall> {
+    let words: Vec<&str> = command
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c| matches!(c, '\'' | '"' | ';' | '&' | '|' | '(' | ')')))
+        .collect();
+    words.windows(3).find_map(|w| {
+        if w[0] != "ris" && !w[0].ends_with("/ris") {
+            return None;
+        }
+        let item = w[2].parse::<ItemId>().ok()?;
+        match w[1] {
+            "claim" => Some(ItemCall::Claim(item)),
+            "merge" | "release" => Some(ItemCall::End(item)),
+            _ => None,
+        }
+    })
 }
 
 /// The reasoning level a seat runs at when its binding names none. Each

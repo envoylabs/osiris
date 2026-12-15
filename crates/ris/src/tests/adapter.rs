@@ -1,5 +1,30 @@
 use super::*;
 
+#[test]
+fn a_command_that_claims_merges_or_releases_an_item_names_it() {
+    let i = |n| ItemId(n);
+    assert_eq!(item_call("ris claim I-7"), Some(ItemCall::Claim(i(7))));
+    assert_eq!(item_call("ris merge I-7"), Some(ItemCall::End(i(7))));
+    assert_eq!(item_call("ris release i7"), Some(ItemCall::End(i(7))));
+    assert_eq!(
+        item_call("bash -lc 'cd x && ris claim I-12'"),
+        Some(ItemCall::Claim(i(12)))
+    );
+    assert_eq!(
+        item_call("bin/ris claim I-3; ris inbox"),
+        Some(ItemCall::Claim(i(3)))
+    );
+    for other in [
+        "ris done I-7",
+        "ris show I-7",
+        "ris claim",
+        "echo ris claim D-2",
+        "cargo test",
+    ] {
+        assert_eq!(item_call(other), None, "{other}");
+    }
+}
+
 fn seat(runner: Option<&str>) -> AgentConfig {
     AgentConfig {
         role: Role::Builder,

@@ -209,7 +209,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   newest first, at most eight, each its `id`, `kind` and `from`, and
   `messages_left_out`, how many older ones it left out. `ris show I-n`
   carries the same messages in full under `messages`, every one, as
-  the seat or person running it reads them.
+  the seat or person running it reads them. It also carries `tokens`,
+  what the runs that worked the item used on it, summed over every
+  `run_used` event whose `shares` name it: one entry for each seat and
+  model, in the order first met in the log, with `seat`, `model` (null
+  where the runs' output names none), `exact`, the tokens exactly the
+  item's, and `shared`, each set of items whose work some tokens were
+  used across and not divided (the item among them; the item alone
+  where the other work was no item's), with those `items` and their
+  `tokens`. A count is null where a run that gave it some could not
+  say it; an entry with no exact share has zeros there.
 - `ris audit`: `queue`, the open phase's done and merged items the
   caller has still to review, each with its `id`, `phase`, `goal`,
   `state` and `checks`; with `--all`, earlier phases' too. With an
@@ -371,8 +380,24 @@ is `plugins and MCP servers: not named in this tool's output`.
   `cache_write`, `reasoning_output` and `spend_nano_usd`, the spend the
   tool reported in billionths of a US dollar; a count the tool does not
   report is null, never zero), `turns`, `messages` (each counted once),
-  `tool_calls` and `largest_prompt` (one message's input, cache read
-  and cache write tokens together); its text carries `model.{n}`, the
+  `tool_calls`, `largest_prompt` (one message's input, cache read
+  and cache write tokens together) and, left out where empty, `shares`:
+  the run's tokens given to the items it worked, each share a `to`
+  (`{"item": "I-n"}`, exactly that item's; `{"shared": [...]}`, used
+  across those items' work, or one item's and work that was no item's,
+  and given to none; or `"overhead"`, outside any item's work) and
+  `models`, its tokens for each of the run's models in their order, the
+  shares of a kind adding up to the run's. An item's work runs from a
+  `ris claim` of it whose result was no error to a `ris merge` or `ris
+  release` of it whose result was no error, or the run's end. For
+  `claude` a message's input and cache tokens go to the items being
+  worked as it began, and each stretch's output tokens and spend (from
+  one result line to the next) to an item only where every message of
+  the stretch was that item's alone, shared otherwise; a message after
+  the last result line is in no share. For `codex`, which reports use
+  once for the run, every token goes to the one item the run claimed,
+  is shared between the items where it claimed more, and is overhead
+  where it claimed none. Its text carries `model.{n}`, the
   name of `models[n]` where the run's output names it. What each count
   includes is the agent tool's: for `codex` whether the cache counts
   are part of `input` and `reasoning_output` part of `output` is not

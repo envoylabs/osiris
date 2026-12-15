@@ -367,6 +367,67 @@ pub struct RunUsage {
     /// read and cache write tokens together. `None` for a tool that does
     /// not report a message's use.
     pub largest_prompt: Option<u64>,
+    /// The run's tokens given to the items it worked, exactly where its
+    /// output allows: each share has an entry for each of `models`, in
+    /// their order, and the shares of a kind of token add up to the
+    /// run's. Empty where the run's output allowed no split. Left out of
+    /// the stored form when empty, so that an event written before it
+    /// existed keeps its hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<Share>,
+}
+
+/// Part of a run's tokens and who it is given to.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Share {
+    pub to: ShareTo,
+    /// The tokens by model, in the order of the run's `models`.
+    pub models: Vec<ModelTokens>,
+}
+
+/// Who a share of a run's tokens is given to.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareTo {
+    /// Exactly this item's.
+    Item(ItemId),
+    /// Used across these items' work, or across one item's and work
+    /// that was no item's, and not divided: given to none of them.
+    Shared(Vec<ItemId>),
+    /// Used outside any item's work: reading the inbox and the queue,
+    /// finding something to claim.
+    Overhead,
+}
+
+impl ModelTokens {
+    /// `other` added to these, a count of each kind. A count that is
+    /// not known on either side is not known in the sum, never taken as
+    /// zero.
+    pub fn add(&mut self, other: &Self) {
+        let known = |a: Option<u64>, b: Option<u64>| Some(a? + b?);
+        self.input += other.input;
+        self.output = known(self.output, other.output);
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+        self.reasoning_output = known(self.reasoning_output, other.reasoning_output);
+        self.spend_nano_usd = known(self.spend_nano_usd, other.spend_nano_usd);
+    }
+}
+
+impl ShareTo {
+    /// Who the tokens of work on `items` go to: none of them is
+    /// overhead, one is that item's, more are shared between them.
+    pub fn of(items: &std::collections::BTreeSet<ItemId>) -> Self {
+        let mut each = items.iter().copied();
+        match (each.next(), items.len()) {
+            (None, _) => Self::Overhead,
+            (Some(item), 1) => Self::Item(item),
+            _ => Self::Shared(items.iter().copied().collect()),
+        }
+    }
 }
 
 /// The tokens one model used in a run, by kind, as the tool names

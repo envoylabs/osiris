@@ -2295,6 +2295,16 @@
             }
           ]
         },
+        "tokens": {
+          "description": "The tokens the runs that worked it used on it, by seat and model,\nsummed over the runs, as their `run_used` events give them to it;\nin `ris show I-n` only.",
+          "items": {
+            "$ref": "#/$defs/ItemTokens"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "waiting_on": {
           "description": "The unmerged items a ready item depends on, when there are any.",
           "items": {
@@ -2379,6 +2389,39 @@
       "required": [
         "item",
         "phase"
+      ],
+      "type": "object"
+    },
+    "ItemTokens": {
+      "description": "The tokens one seat's runs on one model used on an item.",
+      "properties": {
+        "exact": {
+          "$ref": "#/$defs/ModelTokens",
+          "description": "Exactly the item's. A count is null where a run that gave it\nsome could not say it (a run with no closing report gives no\noutput tokens)."
+        },
+        "model": {
+          "description": "The model, in the agent tool's own naming; null where the runs'\noutput names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName"
+        },
+        "shared": {
+          "description": "What was used across this item's work and other work and not\ndivided, so given to none: one entry for each set of items it\nwas used across, this item among them, in the order first met\nin the log.",
+          "items": {
+            "$ref": "#/$defs/SharedTokens"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "seat",
+        "model",
+        "exact",
+        "shared"
       ],
       "type": "object"
     },
@@ -4784,6 +4827,13 @@
           "description": "The run ended without the tool's closing report of its use, so\nthese numbers are summed from its messages, and its output tokens\nand spend are not known.",
           "type": "boolean"
         },
+        "shares": {
+          "description": "The run's tokens given to the items it worked, exactly where its\noutput allows: each share has an entry for each of `models`, in\ntheir order, and the shares of a kind of token add up to the\nrun's. Empty where the run's output allowed no split. Left out of\nthe stored form when empty, so that an event written before it\nexisted keeps its hash.",
+          "items": {
+            "$ref": "#/$defs/Share"
+          },
+          "type": "array"
+        },
         "tool_calls": {
           "description": "The tool calls in the output.",
           "format": "uint64",
@@ -5278,6 +5328,85 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "Share": {
+      "additionalProperties": false,
+      "description": "Part of a run's tokens and who it is given to.",
+      "properties": {
+        "models": {
+          "description": "The tokens by model, in the order of the run's `models`.",
+          "items": {
+            "$ref": "#/$defs/ModelTokens"
+          },
+          "type": "array"
+        },
+        "to": {
+          "$ref": "#/$defs/ShareTo"
+        }
+      },
+      "required": [
+        "to",
+        "models"
+      ],
+      "type": "object"
+    },
+    "ShareTo": {
+      "description": "Who a share of a run's tokens is given to.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Exactly this item's.",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Used across these items' work, or across one item's and work\nthat was no item's, and not divided: given to none of them.",
+          "properties": {
+            "shared": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "shared"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "overhead",
+          "description": "Used outside any item's work: reading the inbox and the queue,\nfinding something to claim.",
+          "type": "string"
+        }
+      ]
+    },
+    "SharedTokens": {
+      "description": "Tokens used across the work on several items, or on one item and\nwork that was no item's, and given to none of them.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "tokens": {
+          "$ref": "#/$defs/ModelTokens"
+        }
+      },
+      "required": [
+        "items",
+        "tokens"
       ],
       "type": "object"
     },

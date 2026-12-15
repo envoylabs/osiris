@@ -1,0 +1,309 @@
+use serde_json::json;
+
+use super::*;
+
+/// One line of a model message as Claude Code writes it: the message's
+/// id, model and usage, which every line of the message repeats, and
+/// one content block: a shell command where `command` is given, under
+/// the tool use id `{id}-use`, and some text otherwise.
+fn message_line(id: &str, model: &str, usage: [u64; 4], command: Option<&str>) -> String {
+    let [input, output, read, write] = usage;
+    let content = match command {
+        Some(command) => json!([{"type": "tool_use", "id": format!("{id}-use"),
+                                 "name": "Bash", "input": {"command": command}}]),
+        None => json!([{"type": "text", "text": "thinking it over"}]),
+    };
+    json!({
+        "type": "assistant",
+        "message": {
+            "id": id,
+            "model": model,
+            "content": content,
+            "usage": {
+                "input_tokens": input,
+                "output_tokens": output,
+                "cache_read_input_tokens": read,
+                "cache_creation_input_tokens": write
+            }
+        }
+    })
+    .to_string()
+}
+
+/// The result of the command in message `id`, an error where `failed`.
+fn tool_result(id: &str, failed: bool) -> String {
+    json!({
+        "type": "user",
+        "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": format!("{id}-use"),
+             "content": "", "is_error": failed}
+        ]}
+    })
+    .to_string()
+}
+
+/// A result line closing a stretch of a run: its own turns, and the
+/// session's use so far for one model.
+fn result_line(turns: u64, model: &str, usage: [u64; 4], cost: f64) -> String {
+    let [input, output, read, write] = usage;
+    json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "num_turns": turns,
+        "total_cost_usd": cost,
+        "modelUsage": {model: {
+            "inputTokens": input,
+            "outputTokens": output,
+            "cacheReadInputTokens": read,
+            "cacheCreationInputTokens": write,
+            "costUSD": cost
+        }}
+    })
+    .to_string()
+}
+
+/// Tokens with every count given.
+fn tokens(input: u64, output: u64, read: u64, write: u64, spend: u64) -> ModelTokens {
+    ModelTokens {
+        input,
+        output: Some(output),
+        cache_read: read,
+        cache_write: write,
+        reasoning_output: None,
+        spend_nano_usd: Some(spend),
+    }
+}
+
+/// The shares of a run, by who they go to.
+fn shares_of(run: &[String]) -> BTreeMap<ShareTo, Vec<ModelTokens>> {
+    run_usage(&run.join("\n"))
+        .unwrap()
+        .usage
+        .shares
+        .into_iter()
+        .map(|s| (s.to, s.models))
+        .collect()
+}
+
+/// The shares added up, a count of each kind, for one model.
+fn summed(shares: &BTreeMap<ShareTo, Vec<ModelTokens>>) -> ModelTokens {
+    shares
+        .values()
+        .map(|models| &models[0])
+        .fold(tokens(0, 0, 0, 0, 0), |a, t| {
+            tokens(
+                a.input + t.input,
+                a.output.unwrap() + t.output.unwrap(),
+                a.cache_read + t.cache_read,
+                a.cache_write + t.cache_write,
+                a.spend_nano_usd.unwrap() + t.spend_nano_usd.unwrap(),
+            )
+        })
+}
+
+#[test]
+fn a_run_with_two_results_gives_the_last_ones_totals_and_the_turns_summed() {
+    let run = [
+        message_line("m1", "opus", [2, 1, 100, 50], Some("ris inbox")),
+        message_line("m1", "opus", [2, 1, 100, 50], Some("ris ready")),
+        message_line("m1", "opus", [2, 1, 100, 50], None),
+        result_line(3, "opus", [2, 40, 100, 50], 0.25),
+        message_line("m2", "opus", [3, 1, 300, 10], Some("ris report")),
+        result_line(2, "opus", [5, 90, 400, 60], 0.369_678_6),
+    ]
+    .join("\n");
+    let used = run_usage(&run).unwrap();
+    assert_eq!(used.models, [Some("opus".to_owned())]);
+    let u = used.usage;
+    assert!(!u.partial);
+    assert_eq!(u.models, [tokens(5, 90, 400, 60, 369_678_600)]);
+    assert_eq!(u.turns, Some(5));
+    // m1 is on three lines and counted once.
+    assert_eq!(u.messages, 2);
+    assert_eq!(u.tool_calls, 3);
+    // m2: 3 + 300 + 10, against m1's 2 + 100 + 50.
+    assert_eq!(u.largest_prompt, Some(313));
+}
+
+#[test]
+fn a_run_with_no_result_is_partial_with_no_output_tokens() {
+    let run = [
+        message_line("m1", "opus", [2, 1, 100, 50], Some("ris inbox")),
+        message_line("m1", "opus", [2, 1, 100, 50], None),
+        message_line("m2", "haiku", [1, 1, 10, 5], None),
+        message_line("m3", "opus", [3, 7, 200, 0], None),
+    ]
+    .join("\n");
+    let used = run_usage(&run).unwrap();
+    assert_eq!(
+        used.models,
+        [Some("opus".to_owned()), Some("haiku".to_owned())]
+    );
+    let u = used.usage;
+    assert!(u.partial);
+    let partial = |input, read, write| ModelTokens {
+        input,
+        output: None,
+        cache_read: read,
+        cache_write: write,
+        reasoning_output: None,
+        spend_nano_usd: None,
+    };
+    assert_eq!(u.models, [partial(5, 300, 50), partial(1, 10, 5)]);
+    assert_eq!(u.turns, None);
+    assert_eq!(u.messages, 3);
+    assert_eq!(u.largest_prompt, Some(203));
+    // With no claim, all of it is overhead, and its output is not known.
+    assert_eq!(u.shares.len(), 1);
+    assert_eq!(u.shares[0].to, ShareTo::Overhead);
+    assert_eq!(u.shares[0].models, u.models);
+}
+
+#[test]
+fn a_run_with_no_usage_at_all_records_none() {
+    let run = [
+        json!({"type": "system", "subtype": "init", "model": "opus"}).to_string(),
+        "not json".to_owned(),
+    ]
+    .join("\n");
+    assert_eq!(run_usage(&run), None);
+    assert_eq!(run_usage(""), None);
+    // A message and a result that carry no use are not a use of zero.
+    let said = [
+        json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}})
+            .to_string(),
+        json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
+    ]
+    .join("\n");
+    assert_eq!(run_usage(&said), None);
+}
+
+/// A run that reads its inbox, claims and merges I-1, then claims and
+/// merges I-2, each item's work closed by a result of its own; the
+/// session's totals run on from one result to the next.
+fn two_items() -> Vec<String> {
+    vec![
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris inbox")),
+        tool_result("a", false),
+        message_line("b", "opus", [1, 1, 20, 0], Some("ris claim I-1")),
+        tool_result("b", false),
+        message_line("c", "opus", [2, 1, 30, 5], None),
+        result_line(1, "opus", [4, 30, 60, 5], 0.1),
+        message_line("d", "opus", [2, 1, 40, 0], Some("ris merge I-1")),
+        tool_result("d", false),
+        message_line("e", "opus", [1, 1, 50, 0], Some("ris claim I-2")),
+        tool_result("e", false),
+        message_line("f", "opus", [3, 1, 60, 7], None),
+        result_line(1, "opus", [10, 70, 210, 12], 0.25),
+        message_line("g", "opus", [1, 1, 70, 0], Some("ris merge I-2")),
+        tool_result("g", false),
+        result_line(1, "opus", [11, 75, 280, 12], 0.3),
+    ]
+}
+
+#[test]
+fn each_item_gets_its_messages_input_and_cache_tokens_and_the_rest_is_overhead() {
+    let shares = shares_of(&two_items());
+    // The message that claims an item began before the claim: overhead.
+    // The message that merges it is the item's.
+    let i1 = &shares[&ShareTo::Item(ItemId(1))][0];
+    let i2 = &shares[&ShareTo::Item(ItemId(2))][0];
+    let overhead = &shares[&ShareTo::Overhead][0];
+    assert_eq!((i1.input, i1.cache_read, i1.cache_write), (4, 70, 5));
+    assert_eq!((i2.input, i2.cache_read, i2.cache_write), (4, 130, 7));
+    assert_eq!(
+        (overhead.input, overhead.cache_read, overhead.cache_write),
+        (3, 80, 0)
+    );
+}
+
+#[test]
+fn output_and_spend_go_to_an_item_only_for_a_stretch_wholly_its_own() {
+    let shares = shares_of(&two_items());
+    // Every stretch here mixes overhead with an item's work, or one
+    // item's with another's, so no output is any item's.
+    let i1 = &shares[&ShareTo::Item(ItemId(1))][0];
+    assert_eq!((i1.output, i1.spend_nano_usd), (Some(0), Some(0)));
+    // The first stretch: overhead (a, b) and I-1 (c).
+    let first = &shares[&ShareTo::Shared(vec![ItemId(1)])][0];
+    assert_eq!(
+        (first.output, first.spend_nano_usd),
+        (Some(30), Some(100_000_000))
+    );
+    // The second: I-1 (d), overhead (e) and I-2 (f).
+    let second = &shares[&ShareTo::Shared(vec![ItemId(1), ItemId(2)])][0];
+    assert_eq!(
+        (second.output, second.spend_nano_usd),
+        (Some(40), Some(150_000_000))
+    );
+    // The third, g, is I-2's alone.
+    let i2 = &shares[&ShareTo::Item(ItemId(2))][0];
+    assert_eq!((i2.output, i2.spend_nano_usd), (Some(5), Some(50_000_000)));
+}
+
+#[test]
+fn the_shares_add_up_to_the_runs_totals() {
+    let run = two_items();
+    let used = run_usage(&run.join("\n")).unwrap();
+    assert_eq!(summed(&shares_of(&run)), used.usage.models[0]);
+}
+
+#[test]
+fn a_refused_claim_starts_no_items_work() {
+    let run = [
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris claim I-9")),
+        tool_result("a", true),
+        message_line("b", "opus", [2, 1, 20, 0], None),
+        result_line(1, "opus", [3, 2, 30, 0], 0.1),
+    ];
+    let shares = shares_of(&run);
+    assert_eq!(
+        shares.keys().collect::<Vec<_>>(),
+        [&ShareTo::Overhead],
+        "{shares:?}"
+    );
+}
+
+#[test]
+fn a_refused_merge_leaves_the_item_in_the_work_until_one_succeeds() {
+    let run = [
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris claim I-3")),
+        tool_result("a", false),
+        message_line("b", "opus", [1, 1, 10, 0], Some("ris merge I-3")),
+        tool_result("b", true),
+        message_line("c", "opus", [1, 1, 10, 0], Some("ris merge I-3")),
+        tool_result("c", false),
+        message_line("d", "opus", [1, 1, 10, 0], None),
+        result_line(1, "opus", [4, 4, 40, 0], 0.1),
+    ];
+    let shares = shares_of(&run);
+    assert_eq!(shares[&ShareTo::Item(ItemId(3))][0].input, 2);
+    assert_eq!(shares[&ShareTo::Overhead][0].input, 2);
+}
+
+#[test]
+fn work_on_two_items_at_once_is_shared_between_them() {
+    let run = [
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris claim I-1")),
+        tool_result("a", false),
+        message_line("b", "opus", [1, 1, 10, 0], Some("ris claim I-2")),
+        tool_result("b", false),
+        message_line("c", "opus", [5, 1, 10, 0], None),
+        result_line(1, "opus", [7, 3, 30, 0], 0.1),
+    ];
+    let shares = shares_of(&run);
+    assert_eq!(
+        shares[&ShareTo::Shared(vec![ItemId(1), ItemId(2)])][0].input,
+        5
+    );
+    assert_eq!(shares[&ShareTo::Item(ItemId(1))][0].input, 1);
+}
+
+#[test]
+fn messages_after_the_last_result_are_in_no_share() {
+    let mut run = two_items();
+    run.push(message_line("h", "opus", [9, 9, 90, 9], None));
+    let used = run_usage(&run.join("\n")).unwrap();
+    assert_eq!(summed(&shares_of(&run)), used.usage.models[0]);
+}

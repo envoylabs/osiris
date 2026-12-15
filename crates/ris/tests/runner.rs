@@ -517,13 +517,34 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
     };
     let said = message(serde_json::json!({"type": "text", "text": "checking"}));
     let ran = message(serde_json::json!({"type": "tool_use", "name": "Bash", "input": {}}));
+    // Before it, a message that claims I-1, and the claim's result: the
+    // message is overhead, and m1 is I-1's.
+    let claims = serde_json::json!({
+        "type": "assistant",
+        "message": {"id": "m0", "model": "a-model",
+                    "content": [{"type": "tool_use", "id": "u0", "name": "Bash",
+                                 "input": {"command": "ris claim I-1"}}],
+                    "usage": {"input_tokens": 1, "output_tokens": 1,
+                              "cache_read_input_tokens": 10,
+                              "cache_creation_input_tokens": 0}}
+    });
+    let claimed = serde_json::json!({
+        "type": "user",
+        "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "u0", "content": "claimed I-1",
+             "is_error": false}]}
+    });
     let result = serde_json::json!({
         "type": "result", "subtype": "success", "is_error": false, "num_turns": 4,
-        "modelUsage": {"a-model": {"inputTokens": 2, "outputTokens": 40,
-                                   "cacheReadInputTokens": 100,
+        "modelUsage": {"a-model": {"inputTokens": 3, "outputTokens": 40,
+                                   "cacheReadInputTokens": 110,
                                    "cacheCreationInputTokens": 50, "costUSD": 0.5}}
     });
-    fs::write(&output, format!("{said}\n{ran}\n{result}\n")).unwrap();
+    fs::write(
+        &output,
+        format!("{claims}\n{claimed}\n{said}\n{ran}\n{result}\n"),
+    )
+    .unwrap();
 
     git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("README"), "base\n").unwrap();
@@ -548,6 +569,7 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
     )
     .unwrap();
     r(&["phase", "open", "usage"]);
+    r(&["item", "add", "the item the run works"]);
     let events = |kind: &str| -> Vec<Value> {
         r(&["log"])
             .lines()
@@ -570,25 +592,79 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
     let usage = &used[0]["structure"]["usage"];
     assert_eq!(usage["partial"], false);
     assert_eq!(usage["turns"], 4);
-    assert_eq!(usage["messages"], 1, "a message on two lines is one");
+    assert_eq!(usage["messages"], 2, "a message on two lines is one");
     assert_eq!(usage["largest_prompt"], 152);
     assert_eq!(usage["models"][0]["output"], 40);
     assert_eq!(usage["models"][0]["spend_nano_usd"], 500_000_000);
+    let to: Vec<&Value> = usage["shares"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["to"])
+        .collect();
+    assert_eq!(
+        to,
+        [
+            &serde_json::json!({"item": "I-1"}),
+            &serde_json::json!({"shared": ["I-1"]}),
+            &serde_json::json!("overhead"),
+        ]
+    );
+
+    // The item's tokens: m1's input and cache tokens exactly; the one
+    // stretch's output and spend, which crossed into the claim's message,
+    // shared.
+    let show: Value = serde_json::from_str(&r(&["--json", "show", "I-1"])).unwrap();
+    let tokens = &show["data"]["tokens"];
+    assert_eq!(tokens.as_array().unwrap().len(), 1, "{tokens}");
+    assert_eq!(tokens[0]["seat"], "wren");
+    assert_eq!(tokens[0]["model"], "a-model");
+    let exact = &tokens[0]["exact"];
+    assert_eq!(
+        (
+            &exact["input"],
+            &exact["cache_read"],
+            &exact["cache_write"],
+            &exact["output"]
+        ),
+        (
+            &Value::from(2),
+            &Value::from(100),
+            &Value::from(50),
+            &Value::from(0)
+        )
+    );
+    assert_eq!(tokens[0]["shared"][0]["items"], serde_json::json!(["I-1"]));
+    assert_eq!(tokens[0]["shared"][0]["tokens"]["output"], 40);
+    let text = r(&["show", "I-1"]);
+    assert!(
+        text.contains(
+            "    wren a-model: input 2, output 0, cache read 100, cache write 50, spend $0.0000"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "      not divided, used across I-1's work and work outside any item and given to \
+             none: input 0, output 40, cache read 0, cache write 0, spend $0.5000"
+        ),
+        "{text}"
+    );
 
     let shown = last_run();
     assert_eq!(shown["run"], started["seq"]);
     assert_eq!(shown["models"][0]["model"], "a-model");
-    assert_eq!(shown["models"][0]["tokens"]["cache_read"], 100);
+    assert_eq!(shown["models"][0]["tokens"]["cache_read"], 110);
     assert!(shown["length_ms"].is_u64(), "{shown}");
     let logs = r(&["logs", "wren"]);
     let top: Vec<&str> = logs.lines().take(2).collect();
     assert!(
-        top[0].starts_with("used: 1 messages, 1 tool calls, 4 turns, largest prompt 152 tokens"),
+        top[0].starts_with("used: 2 messages, 2 tool calls, 4 turns, largest prompt 152 tokens"),
         "{logs}"
     );
     assert_eq!(
         top[1],
-        "  a-model: input 2, output 40, cache read 100, cache write 50, spend $0.5000"
+        "  a-model: input 3, output 40, cache read 110, cache write 50, spend $0.5000"
     );
 
     // A run whose output reports no use records none, not zeros, and
