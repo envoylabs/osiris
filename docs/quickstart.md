@@ -188,6 +188,21 @@ that lists the usual ones (`cat`, `ls`, `head`, `tail`, `wc`, `nl`,
 allowed with any arguments, one that runs a program included (`rg
 --pre`): the lists are a guardrail, and the sandbox is the boundary.
 
+A seat checks for itself any fact it takes from documentation outside
+the repository, and a seat on Claude Code reads a web page only from a
+host a list names. To let seats read one documentation host, add a read
+entry in Claude Code's form for one host, `WebFetch(domain:HOST)`
+(Claude Code's permissions documentation, code.claude.com/docs/en/permissions,
+read 2026-12-15: "WebFetch rules use a domain: prefix and match against
+the hostname of the requested URL"):
+
+```sh
+ris seat allow --add-read 'WebFetch(domain:docs.example.com)'
+```
+
+The entry is yours to add; a seat that cannot reach a host it needs
+raises a setup fault naming it.
+
 `person_setup` says whether a seat's agent tool loads your own setup
 for that tool. By default it does, on every tool: a seat on Claude Code
 starts with your settings, plugins, hooks, MCP servers and skills, and

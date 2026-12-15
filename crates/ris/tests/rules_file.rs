@@ -519,3 +519,23 @@ fn this_repositorys_rules_hold_code_to_simple_not_easy() {
         assert!(flat.contains(words), "missing: {words}");
     }
 }
+
+/// The rules every seat is given say that finding a fact out is the
+/// seat's work: a decision never asks the person to, a seat that cannot
+/// reach what would check one raises a setup fault and builds nothing on
+/// it, and a fact from outside the repository is recorded with where and
+/// when it was read.
+#[test]
+fn the_rules_keep_finding_a_fact_out_with_the_seat() {
+    let rendered = ris::rules_file::render(SOURCE, RULES_FILE, "");
+    let flat = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+    for words in [
+        "a decision never asks the person to find a fact out",
+        "The facts it rests on are yours to check before you raise it, and its case quotes them",
+        "name the host or the tool and the fact that needed it, take another item, \
+         and build nothing on the unchecked fact",
+        "with the page, the section, the words quoted and the date read",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
+}

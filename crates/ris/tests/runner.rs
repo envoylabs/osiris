@@ -79,6 +79,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
         "denylist = [\"example client\"]\ndocs_item = false\n\
          [runner]\nprogram = \"fake-agent\"\nwrite = [\"~/.cargo\"]\n\
          [runner.allow]\nbuilder = [\"Bash(cargo *)\"]\n\
+         read = [\"WebFetch(domain:docs.example.com)\"]\n\
          [agents.rook]\nrole = \"builder\"\nmodel = \"some-model\"\n\
          [agents.wren]\nrole = \"auditor\"\n",
     )
@@ -152,6 +153,9 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
         "Bash(ris *)",
         "Bash(cargo test --workspace)",
         "Bash(cargo *)",
+        // A documentation host the configuration lets every seat read,
+        // in Claude Code's form for one host, as the quickstart gives it.
+        "WebFetch(domain:docs.example.com)",
     ] {
         assert!(allow.split(',').any(|a| a == t), "{t} in {allow}");
     }

@@ -126,6 +126,12 @@ The test is the cost of reversing, not whether reversal is possible.
   writing the thing yourself; raise the dependency rather than working
   around it. Never take a substantive decision yourself; `ris` refuses.
 
+A decision puts a judgement to the person. The facts it rests on are
+yours to check before you raise it, and its case quotes them; a
+decision never asks the person to find a fact out (read documentation,
+run a search, look a thing up). Where you cannot reach what would check
+a fact, that is a setup fault (Person actions), not a decision.
+
 ### What follows from a decision
 
 A substantive decision the person takes about an item still in the
@@ -164,7 +170,10 @@ When you are blocked, raise one of three things and take another item:
   the work: a path you cannot write, a host you cannot reach, a command
   you may not run. `ris seat fault "what is missing, and what needed
   it"`. It is not a decision: the person fixes the configuration, and
-  `ris status` shows it until your seat's next run.
+  `ris status` shows it until your seat's next run. When what you
+  cannot reach is what would check a fact (a documentation host, a
+  tool), name the host or the tool and the fact that needed it, take
+  another item, and build nothing on the unchecked fact.
 - **An item**, for a fault in the harness or the code:
   `ris item add "what is wrong and what fixes it"`.
 - **A decision**, for a judgement, as under Decisions. When what you
@@ -174,6 +183,15 @@ When you are blocked, raise one of three things and take another item:
 
 Never mark an action done; `ris` refuses. Never do the person's part
 of the work by another route.
+
+## Facts from outside the repository
+
+A fact taken from documentation outside the repository (a tool's
+behaviour, a path it reads, a format it writes) is recorded where it is
+used with the page, the section, the words quoted and the date read: in
+an item's text as in a comment in the code. A seat that cannot fetch
+the page can then tell that the fact was checked, and when. A fact
+recorded without them is unchecked, and is said to be.
 
 ## Confidentiality: the ground rule
 
