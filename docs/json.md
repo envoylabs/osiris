@@ -411,10 +411,18 @@ is `plugins and MCP servers: not named in this tool's output`.
   (`{"item": "I-n"}`, exactly that item's; `{"shared": [...]}`, used
   across those items' work, or one item's and work that was no item's,
   and given to none; or `"overhead"`, outside any item's work) and
-  `models`, its tokens for each of the run's models in their order, the
-  shares of a kind adding up to the run's. An item's work runs from a
-  `ris claim` of it whose result was no error to a `ris merge` or `ris
-  release` of it whose result was no error, or the run's end. For
+  `models`, its tokens for each of the run's models in their order. The
+  shares are summed from the run's messages and the totals taken from
+  its closing report, so the shares of a kind need not add up to the
+  run's: use no message shows is in no share. An item's work runs from
+  a `ris claim` of it that succeeded to a `ris merge` or `ris release`
+  of it that succeeded, or the run's end; whether a call succeeded is
+  read from what ris printed (the claimed or merged line, against a
+  refusal or a merge whose checks failed), and from the tool's report
+  of an error only where the output shows neither, since a command
+  piped into another reports the last one's status. Every claim, merge
+  and release a command line runs is taken, in order, and words inside
+  quotes (a commit message, a message's text) are none. For
   `claude` a message's input and cache tokens go to the items being
   worked as it began, and each stretch's output tokens and spend (from
   one result line to the next) to an item only where every message of

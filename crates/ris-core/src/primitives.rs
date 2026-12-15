@@ -389,8 +389,10 @@ pub struct RunUsage {
     pub largest_prompt: Option<u64>,
     /// The run's tokens given to the items it worked, exactly where its
     /// output allows: each share has an entry for each of `models`, in
-    /// their order, and the shares of a kind of token add up to the
-    /// run's. Empty where the run's output allowed no split. Left out of
+    /// their order. The shares are summed from the output's messages and
+    /// the totals taken from its closing report, so the shares of a kind
+    /// need not add up to the run's: use no message shows is in no
+    /// share. Empty where the run's output allowed no split. Left out of
     /// the stored form when empty, so that an event written before it
     /// existed keeps its hash.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -290,16 +290,26 @@ impl TokensRow<'_> {
     }
 
     /// The row as `ris show --json` gives it: an item no run gave any
-    /// tokens exactly has none of any kind.
+    /// tokens exactly has none of the kinds the tool reported, which
+    /// the tokens it shared show, and nothing known of the kinds it did
+    /// not report (a spend the tool never gives is null, not zero).
     fn into_json(self) -> schema::ItemTokens {
+        let reported = |count: fn(&ModelTokens) -> Option<u64>| {
+            self.shared
+                .iter()
+                .any(|(_, t)| count(t).is_some())
+                .then_some(0)
+        };
+        let none_exactly = ModelTokens {
+            output: reported(|t| t.output),
+            reasoning_output: reported(|t| t.reasoning_output),
+            spend_nano_usd: reported(|t| t.spend_nano_usd),
+            ..ModelTokens::default()
+        };
         schema::ItemTokens {
             seat: self.seat,
             model: self.model.map(str::to_owned),
-            exact: self.exact.unwrap_or(ModelTokens {
-                output: Some(0),
-                spend_nano_usd: Some(0),
-                ..ModelTokens::default()
-            }),
+            exact: self.exact.unwrap_or(none_exactly),
             shared: self
                 .shared
                 .into_iter()
@@ -342,3 +352,7 @@ fn across_words(items: &[ItemId]) -> String {
         _ => comma_list(items),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/show.rs"]
+mod tests;

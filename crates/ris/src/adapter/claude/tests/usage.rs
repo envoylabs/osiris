@@ -30,13 +30,20 @@ fn message_line(id: &str, model: &str, usage: [u64; 4], command: Option<&str>) -
     .to_string()
 }
 
-/// The result of the command in message `id`, an error where `failed`.
+/// The result of the command in message `id`, an error where `failed`,
+/// that printed nothing.
 fn tool_result(id: &str, failed: bool) -> String {
+    printed_result(id, failed, "")
+}
+
+/// The result of the command in message `id`, an error where `failed`,
+/// that printed `printed`.
+fn printed_result(id: &str, failed: bool, printed: &str) -> String {
     json!({
         "type": "user",
         "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": format!("{id}-use"),
-             "content": "", "is_error": failed}
+             "content": printed, "is_error": failed}
         ]}
     })
     .to_string()
@@ -243,10 +250,32 @@ fn output_and_spend_go_to_an_item_only_for_a_stretch_wholly_its_own() {
 }
 
 #[test]
-fn the_shares_add_up_to_the_runs_totals() {
+fn the_shares_add_up_to_the_runs_totals_where_the_messages_show_all_its_use() {
     let run = two_items();
     let used = run_usage(&run.join("\n")).unwrap();
     assert_eq!(summed(&shares_of(&run)), used.usage.models[0]);
+}
+
+/// The totals are the closing report's and the shares the messages':
+/// where the report counts use no message shows, the shares fall short
+/// of the totals, and the totals are not changed to agree.
+#[test]
+fn the_shares_are_the_messages_use_where_the_closing_report_counts_more() {
+    let run = [
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris claim I-1")),
+        tool_result("a", false),
+        message_line("b", "opus", [2, 1, 20, 0], None),
+        // The report counts 100 input tokens; the messages show 3.
+        result_line(1, "opus", [100, 5, 30, 0], 0.1),
+    ];
+    let used = run_usage(&run.join("\n")).unwrap();
+    assert_eq!(used.usage.models[0].input, 100);
+    assert_eq!(summed(&shares_of(&run)).input, 3);
+    assert_eq!(
+        summed(&shares_of(&run)).output,
+        Some(5),
+        "output by stretch"
+    );
 }
 
 #[test]
@@ -280,6 +309,71 @@ fn a_refused_merge_leaves_the_item_in_the_work_until_one_succeeds() {
     let shares = shares_of(&run);
     assert_eq!(shares[&ShareTo::Item(ItemId(3))][0].input, 2);
     assert_eq!(shares[&ShareTo::Overhead][0].input, 2);
+}
+
+/// A merge piped into tail is flagged as no error whatever ris did, as
+/// in a run file of this project: what ris printed keeps the item in
+/// the work, so the fix after it is the item's and not overhead.
+#[test]
+fn a_refused_merge_piped_into_another_command_leaves_the_item_in_the_work() {
+    let run = [
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris claim I-265")),
+        printed_result("a", false, "claimed I-265\nrules: ..."),
+        message_line(
+            "b",
+            "opus",
+            [1, 1, 10, 0],
+            Some("ris merge I-265 | tail -3"),
+        ),
+        printed_result(
+            "b",
+            false,
+            "I-265: check test failed (E-1)\nI-265 not merged: 1 check(s) failed\n  next: fix",
+        ),
+        message_line("c", "opus", [1, 1, 10, 0], None),
+        message_line(
+            "d",
+            "opus",
+            [1, 1, 10, 0],
+            Some("ris merge I-265 | tail -3"),
+        ),
+        printed_result(
+            "d",
+            false,
+            "I-265: check test passed (E-2)\nI-265 merged at abc",
+        ),
+        message_line("e", "opus", [1, 1, 10, 0], None),
+        result_line(1, "opus", [5, 5, 50, 0], 0.1),
+    ];
+    let shares = shares_of(&run);
+    assert_eq!(
+        shares[&ShareTo::Item(ItemId(265))][0].input,
+        3,
+        "b, c and d"
+    );
+    assert_eq!(shares[&ShareTo::Overhead][0].input, 2, "a and e");
+}
+
+/// A merge and the next claim in one command line: the merge ends one
+/// item's work and the claim starts the next.
+#[test]
+fn a_merge_and_a_claim_in_one_command_line_are_both_taken() {
+    let run = [
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris claim I-1")),
+        tool_result("a", false),
+        message_line(
+            "b",
+            "opus",
+            [1, 1, 10, 0],
+            Some("ris merge I-1 && ris claim I-2"),
+        ),
+        printed_result("b", false, "I-1 merged at abc\nclaimed I-2\nrules: ..."),
+        message_line("c", "opus", [1, 1, 10, 0], None),
+        result_line(1, "opus", [3, 3, 30, 0], 0.1),
+    ];
+    let shares = shares_of(&run);
+    assert_eq!(shares[&ShareTo::Item(ItemId(1))][0].input, 1, "b");
+    assert_eq!(shares[&ShareTo::Item(ItemId(2))][0].input, 1, "c");
 }
 
 #[test]

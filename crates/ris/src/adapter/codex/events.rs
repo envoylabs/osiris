@@ -64,7 +64,7 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
 
-use crate::adapter::{ItemCall, item_call};
+use crate::adapter::{ItemCall, item_calls};
 
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
@@ -511,17 +511,22 @@ pub fn run_usage(text: &str) -> Option<super::super::Used> {
 /// Who a run's tokens go to, since the tool reports them once for the
 /// run and not by message: the one item the run claimed, shared between
 /// the items where it claimed more than one, and overhead where it
-/// claimed none. A claim is a command (`item_call`) that completed with
-/// exit code 0.
+/// claimed none. A claim is a call in a completed command (`item_calls`)
+/// that succeeded, as its `aggregated_output` and its `exit_code` show
+/// (`ItemCall::succeeded`).
 fn claimed(records: &[Value]) -> ShareTo {
     let items: BTreeSet<ItemId> = records
         .iter()
         .filter(|v| v["type"] == "item.completed")
         .map(|v| &v["item"])
-        .filter(|item| item["type"] == "command_execution" && item["exit_code"] == 0)
-        .filter_map(|item| match item_call(&command(item))? {
-            ItemCall::Claim(id) => Some(id),
-            ItemCall::End(_) => None,
+        .filter(|item| item["type"] == "command_execution")
+        .flat_map(|item| {
+            let output = item["aggregated_output"].as_str().unwrap_or("");
+            let flagged = item["exit_code"] != 0;
+            item_calls(&command(item))
+                .into_iter()
+                .filter(move |c| c.starts() && c.succeeded(output, flagged))
+                .map(ItemCall::item)
         })
         .collect();
     ShareTo::of(&items)

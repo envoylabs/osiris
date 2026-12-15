@@ -3,26 +3,87 @@ use super::*;
 #[test]
 fn a_command_that_claims_merges_or_releases_an_item_names_it() {
     let i = |n| ItemId(n);
-    assert_eq!(item_call("ris claim I-7"), Some(ItemCall::Claim(i(7))));
-    assert_eq!(item_call("ris merge I-7"), Some(ItemCall::End(i(7))));
-    assert_eq!(item_call("ris release i7"), Some(ItemCall::End(i(7))));
+    assert_eq!(item_calls("ris claim I-7"), [ItemCall::Claim(i(7))]);
+    assert_eq!(item_calls("ris merge I-7"), [ItemCall::Merge(i(7))]);
+    assert_eq!(item_calls("ris release i7"), [ItemCall::Release(i(7))]);
     assert_eq!(
-        item_call("bash -lc 'cd x && ris claim I-12'"),
-        Some(ItemCall::Claim(i(12)))
+        item_calls("bash -lc 'cd x && ris claim I-12'"),
+        [ItemCall::Claim(i(12))]
     );
     assert_eq!(
-        item_call("bin/ris claim I-3; ris inbox"),
-        Some(ItemCall::Claim(i(3)))
+        item_calls("bin/ris claim I-3; ris inbox"),
+        [ItemCall::Claim(i(3))]
+    );
+    assert_eq!(
+        item_calls("ris merge I-7 2>&1 | tail -3"),
+        [ItemCall::Merge(i(7))]
+    );
+    assert_eq!(
+        item_calls("RIS_X=1 ris --json claim I-7"),
+        [ItemCall::Claim(i(7))]
     );
     for other in [
         "ris done I-7",
         "ris show I-7",
         "ris claim",
         "echo ris claim D-2",
+        "echo ris claim I-2",
         "cargo test",
+        "ris claim 'I-7",
     ] {
-        assert_eq!(item_call(other), None, "{other}");
+        assert_eq!(item_calls(other), [], "{other}");
     }
+}
+
+/// Every call in a line is taken, in order: a merge and the next claim
+/// written together are both seen.
+#[test]
+fn every_call_in_a_command_line_is_taken_in_order() {
+    let i = |n| ItemId(n);
+    assert_eq!(
+        item_calls("ris merge I-1 && ris inbox && ris claim I-2"),
+        [ItemCall::Merge(i(1)), ItemCall::Claim(i(2))]
+    );
+    assert_eq!(
+        item_calls("ris merge I-1\nris claim I-2"),
+        [ItemCall::Merge(i(1)), ItemCall::Claim(i(2))]
+    );
+}
+
+/// Words inside quotes are an argument: a commit message or a message's
+/// text that names a call makes none.
+#[test]
+fn a_call_named_inside_a_quoted_argument_is_none() {
+    for line in [
+        r#"git commit -m "fix: ris merge I-1 now refuses""#,
+        "ris send rook --kind finding 'run ris claim I-4 next'",
+        r#"git commit -m "a; ris merge I-1""#,
+    ] {
+        assert_eq!(item_calls(line), [], "{line}");
+    }
+}
+
+/// What ris printed decides whether a call succeeded, before the tool's
+/// flag, which is the last program's status when ris is piped.
+#[test]
+fn a_call_succeeded_as_what_ris_printed_says() {
+    let merge = ItemCall::Merge(ItemId(265));
+    let refused = "I-265: check test failed (E-1)\n\
+                   I-265 not merged: 1 check(s) failed\n  next: read the evidence";
+    assert!(!merge.succeeded(refused, false), "piped into tail");
+    assert!(merge.succeeded("I-265: check test passed (E-1)\nI-265 merged at abc", false));
+    assert!(!merge.succeeded("refused: I-265 conflicts with work merged", false));
+    // Output cut short by what it was piped into: the flag decides.
+    assert!(merge.succeeded("I-265: check build passed (E-1)", false));
+    assert!(!merge.succeeded("", true));
+
+    let claim = ItemCall::Claim(ItemId(7));
+    assert!(claim.succeeded("claimed I-7\nrules: ...", false));
+    assert!(!claim.succeeded("refused: I-7 is done, which does not accept Claim", false));
+    assert!(!claim.succeeded("refused: rook is paused by the person", false));
+    assert!(!ItemCall::Claim(ItemId(70)).succeeded("claimed I-7", true));
+    let release = ItemCall::Release(ItemId(7));
+    assert!(release.succeeded("released I-7; it is ready again", true));
 }
 
 fn seat(runner: Option<&str>) -> AgentConfig {

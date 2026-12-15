@@ -421,6 +421,26 @@ fn a_run_that_claimed_two_items_gives_its_tokens_to_neither() {
     assert_eq!(shares[0].to, ShareTo::Shared(vec![ItemId(4), ItemId(5)]));
 }
 
+/// A claim piped into another command exits as that command does: what
+/// ris printed says the claim was refused.
+#[test]
+fn a_refused_claim_piped_into_another_command_is_no_claim() {
+    let run = [
+        serde_json::json!({"type": "item.completed", "item": {
+            "id": "item_0", "type": "command_execution",
+            "command": "bash -lc 'ris claim I-4 2>&1 | head -5'",
+            "aggregated_output": "refused: I-4 is done, which does not accept Claim\n",
+            "exit_code": 0, "status": "completed"}})
+        .to_string(),
+        r#"{"type":"turn.completed","usage":{"input_tokens":9,"output_tokens":2}}"#.to_owned(),
+    ]
+    .join("\n");
+    assert_eq!(
+        run_usage(&run).unwrap().usage.shares[0].to,
+        ShareTo::Overhead
+    );
+}
+
 #[test]
 fn a_refused_claim_is_no_claim_and_a_run_with_none_is_overhead() {
     let run = run_of(&[("ris claim I-4", 2)]);

@@ -4951,7 +4951,7 @@
           "type": "boolean"
         },
         "shares": {
-          "description": "The run's tokens given to the items it worked, exactly where its\noutput allows: each share has an entry for each of `models`, in\ntheir order, and the shares of a kind of token add up to the\nrun's. Empty where the run's output allowed no split. Left out of\nthe stored form when empty, so that an event written before it\nexisted keeps its hash.",
+          "description": "The run's tokens given to the items it worked, exactly where its\noutput allows: each share has an entry for each of `models`, in\ntheir order. The shares are summed from the output's messages and\nthe totals taken from its closing report, so the shares of a kind\nneed not add up to the run's: use no message shows is in no\nshare. Empty where the run's output allowed no split. Left out of\nthe stored form when empty, so that an event written before it\nexisted keeps its hash.",
           "items": {
             "$ref": "#/$defs/Share"
           },

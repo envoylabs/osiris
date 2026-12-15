@@ -27,7 +27,7 @@ use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::Value;
 
 use super::tool_uses;
-use crate::adapter::{ItemCall, Used, item_call};
+use crate::adapter::{ItemCall, Used, item_calls};
 
 /// What a run used and how large it was, from its whole output `text`,
 /// with its tokens given to the items it worked (`shares`). A run with
@@ -105,10 +105,11 @@ struct Walk<'a> {
 /// The run read in order. An `assistant` line whose `message.id` an
 /// earlier one had is the same message; a line with no id is a message
 /// of its own. The items being worked change when a call that claims,
-/// merges or releases one (`item_call`) has a result that is no error.
+/// merges or releases one (`item_calls`) succeeded, as its result shows
+/// (`ItemCall::succeeded`).
 fn walk(records: &[Value]) -> Walk<'_> {
     let mut seen = BTreeSet::new();
-    let mut calls: BTreeMap<&str, ItemCall> = BTreeMap::new();
+    let mut calls: BTreeMap<&str, Vec<ItemCall>> = BTreeMap::new();
     let mut open = BTreeSet::new();
     let mut walk = Walk {
         messages: Vec::new(),
@@ -118,7 +119,7 @@ fn walk(records: &[Value]) -> Walk<'_> {
         match v["type"].as_str() {
             Some("assistant") => {
                 let m = &v["message"];
-                calls.extend(item_calls(m));
+                calls.extend(calling_uses(m));
                 if m["id"].as_str().is_none_or(|id| seen.insert(id)) {
                     walk.messages.push(Message {
                         model: m["model"].as_str(),
@@ -129,15 +130,14 @@ fn walk(records: &[Value]) -> Walk<'_> {
                 }
             }
             Some("user") => {
-                for id in succeeded(&v["message"]) {
-                    match calls.get(id) {
-                        Some(ItemCall::Claim(item)) => {
-                            open.insert(*item);
+                for (id, output, flagged) in tool_results(&v["message"]) {
+                    let made = calls.get(id).into_iter().flatten();
+                    for call in made.filter(|c| c.succeeded(&output, flagged)) {
+                        if call.starts() {
+                            open.insert(call.item());
+                        } else {
+                            open.remove(&call.item());
                         }
-                        Some(ItemCall::End(item)) => {
-                            open.remove(item);
-                        }
-                        None => {}
                     }
                 }
             }
@@ -149,29 +149,43 @@ fn walk(records: &[Value]) -> Walk<'_> {
 }
 
 /// The item calls among a message's tool uses, by the use's id: the
-/// shell commands that claim, merge or release an item.
-fn item_calls(message: &Value) -> Vec<(&str, ItemCall)> {
+/// shell commands that claim, merge or release an item, each command
+/// line's in order. A use that makes none is left out.
+fn calling_uses(message: &Value) -> Vec<(&str, Vec<ItemCall>)> {
     message["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|c| c["type"] == "tool_use" && c["name"] == "Bash")
         .filter_map(|c| {
-            let call = item_call(c["input"]["command"].as_str()?)?;
-            Some((c["id"].as_str()?, call))
+            let made = item_calls(c["input"]["command"].as_str()?);
+            Some((c["id"].as_str()?, made)).filter(|(_, made)| !made.is_empty())
         })
         .collect()
 }
 
-/// The ids of the tool uses a `user` message gives a result to that is
-/// no error.
-fn succeeded(message: &Value) -> Vec<&str> {
+/// The tool results a `user` message gives: the id of the tool use each
+/// answers, what the command printed, and whether the tool flagged it
+/// as an error. What it printed is the result's `content`, a string or
+/// a list of text blocks.
+fn tool_results(message: &Value) -> Vec<(&str, String, bool)> {
     message["content"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| c["type"] == "tool_result" && c["is_error"] != true)
-        .filter_map(|c| c["tool_use_id"].as_str())
+        .filter(|c| c["type"] == "tool_result")
+        .filter_map(|c| {
+            let printed = match &c["content"] {
+                Value::String(text) => text.clone(),
+                Value::Array(blocks) => blocks
+                    .iter()
+                    .filter_map(|b| b["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => String::new(),
+            };
+            Some((c["tool_use_id"].as_str()?, printed, c["is_error"] == true))
+        })
         .collect()
 }
 
