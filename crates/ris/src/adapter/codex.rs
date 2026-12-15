@@ -287,11 +287,14 @@ const HELD_BY: &[&str] = &[
 ];
 
 /// Where the tool reads a user's own skills, under the home directory:
-/// `.agents/skills`, given for the user scope under "Where Codex loads
-/// local skills" in its skills documentation
-/// (developers.openai.com/codex/skills) as read 2026-12-15 when this
-/// was planned. Not checked against the page when it was written here,
-/// which could not be fetched; reading that section checks it.
+/// `.agents/skills`. Checked 2026-12-15 against the tool's skills
+/// documentation (developers.openai.com/codex/skills, which redirects
+/// to learn.chatgpt.com/docs/build-skills), section "Where Codex loads
+/// local skills": its USER row gives the HOME variable followed by
+/// `.agents/skills`, "Any skills checked into the user's personal
+/// folder." The REPO rows give the same folder under the working
+/// directory, its parent and the repository root, which an install
+/// for the user does not write.
 const SKILLS_DIR: &str = ".agents/skills";
 
 /// The instruction files the tool loads from a directory, by name: its
