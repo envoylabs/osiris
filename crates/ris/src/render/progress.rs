@@ -80,6 +80,7 @@ pub fn progress(
         built_at,
         stale_after_seconds: crate::progress::STALE_AFTER.as_secs(),
         look_error: None,
+        config_unreadable: false,
     }
 }
 

@@ -3689,6 +3689,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "config_unreadable": {
+          "description": "The configuration or the checks file changed while the window\nwas open and no longer parses: the seats are as the last one that\nparsed gives them. False outside a window that follows the work.",
+          "type": "boolean"
+        },
         "decisions": {
           "description": "The open substantive decisions of every phase, which wait on the\nperson: what `ris decide` walks.",
           "items": {
@@ -3787,7 +3791,8 @@
         "events",
         "built_at",
         "stale_after_seconds",
-        "look_error"
+        "look_error",
+        "config_unreadable"
       ],
       "type": "object"
     },

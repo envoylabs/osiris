@@ -118,7 +118,8 @@ fn first() -> Value {
         ],
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
-        "look_error": null
+        "look_error": null,
+        "config_unreadable": false
     })
 }
 
@@ -161,7 +162,8 @@ fn between_phases() -> Value {
         "events": [],
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
-        "look_error": null
+        "look_error": null,
+        "config_unreadable": false
     })
 }
 
@@ -455,6 +457,23 @@ fn a_document_older_than_its_bound_is_marked_stale_and_one_within_it_is_not() {
     clock_at(&mut page, 3 * bound);
     show(&mut page, &first());
     assert_eq!(page.state()["stale"], true);
+}
+
+#[test]
+fn a_configuration_that_could_not_be_read_is_named_on_the_page() {
+    let mut doc = first();
+    doc["config_unreadable"] = json!(true);
+    let mut page = run(&first());
+    show(&mut page, &doc);
+    let s = page.state();
+    assert_eq!(s["look_failed"], true);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .ends_with("; the configuration could not be read, so the seats are as it last read them: fix .osiris/config.toml or .osiris/checks.toml"),
+        "{s}"
+    );
 }
 
 #[test]

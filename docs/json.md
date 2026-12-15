@@ -772,6 +772,12 @@ disagree.
   window's latest look at the work failed, while no look since has
   succeeded, the rest being the last document built; null while looks
   succeed.
+- `config_unreadable` is true when `.osiris/config.toml` or
+  `.osiris/checks.toml` changed while the window was open and no longer
+  parses: the window reads both again whenever their contents change,
+  and where a change does not parse it keeps the last that did, so the
+  seats are as that one gives them. Nothing from the file is in the
+  document. False otherwise.
 
 ## The open phase's map, kept current
 

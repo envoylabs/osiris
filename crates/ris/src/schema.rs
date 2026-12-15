@@ -1318,6 +1318,10 @@ pub struct Progress {
     /// since has succeeded: the rest of the document is the last one
     /// built. Null while looks succeed.
     pub look_error: Option<String>,
+    /// The configuration or the checks file changed while the window
+    /// was open and no longer parses: the seats are as the last one that
+    /// parsed gives them. False outside a window that follows the work.
+    pub config_unreadable: bool,
 }
 
 /// An item as the progress page lists it.

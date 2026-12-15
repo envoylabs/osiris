@@ -161,13 +161,17 @@
     var at = new Date(doc.built_at);
     var text = "built " + clock(doc.built_at) + ":" + pad(at.getSeconds());
     if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
+    if (doc.config_unreadable) {
+      text += "; the configuration could not be read, so the seats are as it last read them: " +
+        "fix .osiris/config.toml or .osiris/checks.toml";
+    }
     if (stale) {
       text = "stale: " + text + "; this window has stopped following the work: " +
         "close it and run ris ui again";
     }
     p.textContent = text;
     p.classList.toggle("stale", stale);
-    p.classList.toggle("failed", Boolean(doc.look_error));
+    p.classList.toggle("failed", Boolean(doc.look_error) || Boolean(doc.config_unreadable));
   };
   // A span of seconds as `ris status` says it: 45s, 12m, 3h, 2d.
   var ago = function (s) {

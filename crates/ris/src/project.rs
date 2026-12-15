@@ -321,6 +321,42 @@ pub fn default_phase_branch(phase: PhaseId) -> String {
     format!("phase/{phase}")
 }
 
+/// The configuration and the checks file of a project, as their
+/// contents were read, so that a process keeping the project open can
+/// tell by contents, and not by a file's time, that one has changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigText {
+    pub config: String,
+    /// `None` where the project has no checks file.
+    pub checks: Option<String>,
+}
+
+impl ConfigText {
+    /// Read both from the project whose `.osiris/` is in `root`.
+    pub fn read(root: &Path) -> Result<Self, CliError> {
+        let dir = root.join(DIR);
+        let config = fs::read_to_string(dir.join("config.toml"))?;
+        let checks = match fs::read_to_string(dir.join("checks.toml")) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self { config, checks })
+    }
+
+    /// The configuration and the checks they hold, or why they do not
+    /// parse.
+    pub fn parse(&self) -> Result<(Config, ChecksConfig), CliError> {
+        let config = Config::parse(&self.config).map_err(CliError::Config)?;
+        config.check_agent_names().map_err(CliError::Config)?;
+        let checks = match &self.checks {
+            Some(t) => ChecksConfig::parse(t).map_err(CliError::Config)?,
+            None => ChecksConfig::default(),
+        };
+        Ok((config, checks))
+    }
+}
+
 /// An open project.
 pub struct Project {
     /// Where `.osiris/` lives: the main worktree of the repository.
@@ -431,14 +467,7 @@ impl Project {
     /// alone: unlike [`Project::find`], `RIS_ROOT` plays no part.
     pub fn open(root: &Path) -> Result<Self, CliError> {
         let dir = root.join(DIR);
-        let config = Config::parse(&fs::read_to_string(dir.join("config.toml"))?)
-            .map_err(CliError::Config)?;
-        config.check_agent_names().map_err(CliError::Config)?;
-        let checks = match fs::read_to_string(dir.join("checks.toml")) {
-            Ok(t) => ChecksConfig::parse(&t).map_err(CliError::Config)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ChecksConfig::default(),
-            Err(e) => return Err(e.into()),
-        };
+        let (config, checks) = ConfigText::read(root)?.parse()?;
         let policy = config.policy();
         let evidence = EvidenceStore::open(dir.join("evidence"))?;
         let store = SqliteStore::open(&dir.join("store.sqlite"))?;
@@ -451,6 +480,18 @@ impl Project {
             evidence,
             store,
         })
+    }
+
+    /// Take in the configuration and the checks file as `text` holds
+    /// them, as a process that keeps the project open reads them again.
+    /// Where they do not parse, the project keeps what it had, and the
+    /// error says why.
+    pub fn reconfigure(&mut self, text: &ConfigText) -> Result<(), CliError> {
+        let (config, checks) = text.parse()?;
+        self.policy = config.policy();
+        self.config = config;
+        self.checks = checks;
+        Ok(())
     }
 
     /// Who is acting, from the environment as [`actor_from`] reads it.

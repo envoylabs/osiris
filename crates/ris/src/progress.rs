@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use ris_core::ids::{AgentName, Hash};
 
-use crate::project::{CliError, Project};
+use crate::project::{CliError, ConfigText, Project};
 use crate::schema;
 
 /// How often the follower looks at the store and the seats' output.
@@ -228,6 +228,45 @@ impl std::ops::Add<Duration> for Moment {
     }
 }
 
+/// What a follower last read of the project's configuration and checks
+/// file, so that it takes in a change to either without being made
+/// again, and whether that read parsed.
+pub struct Reread {
+    seen: ConfigText,
+    /// The files as last read do not parse, and the project keeps the
+    /// configuration it had before.
+    pub unreadable: bool,
+}
+
+impl Reread {
+    /// What `p` was opened with, as the files now read.
+    pub fn new(p: &Project) -> Result<Self, CliError> {
+        Ok(Self {
+            seen: ConfigText::read(&p.root)?,
+            unreadable: false,
+        })
+    }
+
+    /// Read the files again, and where their contents have changed
+    /// since the last read, take them into `p`, or, where they do not
+    /// parse, leave `p` as it was and mark them unreadable. Whether they
+    /// changed.
+    pub fn look(&mut self, p: &mut Project) -> Result<bool, CliError> {
+        let now = ConfigText::read(&p.root)?;
+        Ok(self.take(p, now))
+    }
+
+    /// [`Reread::look`] with the files' contents given.
+    pub fn take(&mut self, p: &mut Project, now: ConfigText) -> bool {
+        if now == self.seen {
+            return false;
+        }
+        self.unreadable = p.reconfigure(&now).is_err();
+        self.seen = now;
+        true
+    }
+}
+
 /// The document as the work stands, read as `ris summary` reads it,
 /// built at `wall` (milliseconds since the Unix epoch), and the seats
 /// running.
@@ -248,6 +287,8 @@ pub struct Follower {
     /// The seats running when it was last built, whose output is
     /// watched.
     running: Vec<AgentName>,
+    /// The configuration as last read; `None` until the first look.
+    config: Option<Reread>,
 }
 
 impl Follower {
@@ -258,6 +299,7 @@ impl Follower {
             latest: Latest::default(),
             built: None,
             running: Vec::new(),
+            config: None,
         }
     }
 
@@ -286,13 +328,22 @@ impl Follower {
     }
 
     fn look_at(&mut self, now: Moment) -> Result<Option<schema::Progress>, CliError> {
+        let reconfigured = match &mut self.config {
+            Some(config) => config.look(&mut self.p)?,
+            None => {
+                self.config = Some(Reread::new(&self.p)?);
+                false
+            }
+        };
         let seen = signal(&self.p, &self.running)?;
         if let Some((last, at)) = &self.built
+            && !reconfigured
             && !due(last, &seen, now.since(*at))
         {
             return Ok(None);
         }
-        let (doc, running) = build(&self.p, now.wall)?;
+        let (mut doc, running) = build(&self.p, now.wall)?;
+        doc.config_unreadable = self.config.as_ref().is_some_and(|c| c.unreadable);
         self.latest.set(doc.clone());
         self.built = Some((seen, now));
         self.running = running;

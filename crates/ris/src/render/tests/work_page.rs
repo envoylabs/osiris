@@ -56,7 +56,8 @@ fn progress(goal: &str) -> Value {
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
                   "edges": [], "unlinked": 1},
         "seats": [], "decisions": [], "failed_checks": [], "events": [],
-        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null,
+        "config_unreadable": false
     })
 }
 

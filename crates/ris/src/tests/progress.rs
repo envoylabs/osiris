@@ -98,6 +98,97 @@ fn a_change_in_the_store_reaches_what_the_window_hands_the_page() {
     assert!(follower.look(t + second(3) + STALE).unwrap().is_some());
 }
 
+/// The seat `kite` in a document, with its role and whether it is
+/// attended; `None` where the document does not list it.
+fn kite(latest: &Latest) -> Option<(String, bool)> {
+    let doc: Value = serde_json::from_str(&latest.get()).unwrap();
+    doc["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "kite")
+        .map(|s| {
+            (
+                s["role"].as_str().unwrap().to_owned(),
+                s["attended"].as_bool().unwrap(),
+            )
+        })
+}
+
+fn unreadable(latest: &Latest) -> bool {
+    let doc: Value = serde_json::from_str(&latest.get()).unwrap();
+    doc["config_unreadable"].as_bool().unwrap()
+}
+
+/// Write the configuration as a person editing it would, with the seats
+/// given after the settings `ris init` wrote.
+fn configure(root: &Path, written: &str, seats: &str) {
+    std::fs::write(
+        root.join(".osiris/config.toml"),
+        format!("{written}\n{seats}"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_change_to_the_configuration_reaches_the_document_with_no_new_follower() {
+    let root = project("config");
+    let written = std::fs::read_to_string(root.join(".osiris/config.toml")).unwrap();
+    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let latest = follower.latest();
+    let t = Moment::now();
+    assert!(follower.look(t).unwrap().is_some());
+    assert_eq!(kite(&latest), None);
+    assert!(!unreadable(&latest));
+
+    // A seat added after the follower was made is listed at the next
+    // look, though nothing in the store moved.
+    configure(&root, &written, "[agents.kite]\nrole = \"builder\"\n");
+    assert!(follower.look(t + second(1)).unwrap().is_some());
+    assert_eq!(kite(&latest), Some(("builder".into(), false)));
+    assert!(follower.look(t + second(2)).unwrap().is_none(), "read once");
+
+    // Its binding changed: the next document has it as it now is.
+    configure(
+        &root,
+        &written,
+        "[agents.kite]\nrole = \"auditor\"\nstart = false\n",
+    );
+    assert!(follower.look(t + second(3)).unwrap().is_some());
+    assert_eq!(kite(&latest), Some(("auditor".into(), true)));
+
+    // A configuration that does not parse leaves the seats as they were
+    // and marks the document, with nothing from the file in it.
+    configure(&root, &written, "[agents.kite\nrole = \"secret-ish\"\n");
+    assert!(follower.look(t + second(4)).unwrap().is_some());
+    assert_eq!(kite(&latest), Some(("auditor".into(), true)));
+    assert!(unreadable(&latest));
+    assert!(!latest.get().contains("secret-ish"));
+    assert!(follower.look(t + second(5)).unwrap().is_none());
+
+    // Put right, it is read again and the mark goes.
+    configure(&root, &written, "[agents.kite]\nrole = \"builder\"\n");
+    assert!(follower.look(t + second(6)).unwrap().is_some());
+    assert_eq!(kite(&latest), Some(("builder".into(), false)));
+    assert!(!unreadable(&latest));
+}
+
+#[test]
+fn a_change_to_the_checks_file_alone_is_read_again() {
+    let root = project("checks");
+    let mut p = Project::open(&root).unwrap();
+    let mut reread = Reread::new(&p).unwrap();
+    assert!(!reread.look(&mut p).unwrap(), "nothing changed");
+    std::fs::write(
+        root.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    assert!(reread.look(&mut p).unwrap());
+    assert!(p.checks.checks.contains_key("ok"));
+    assert!(!reread.unreadable);
+}
+
 /// The page ages a document by the wall clock. When that runs ahead of
 /// the monotonic clock (set forward, or across a sleep the monotonic
 /// clock does not count), the document is built again once it is
