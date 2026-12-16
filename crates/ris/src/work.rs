@@ -111,7 +111,8 @@ pub enum Stands {
     Running,
     /// Its worker ended with this exit code.
     Ended(u8),
-    /// Its worker ended without an exit code: it was stopped or killed.
+    /// Its worker ended without an exit code: it was stopped or killed,
+    /// failed to start, or panicked.
     Died,
 }
 

@@ -61,6 +61,7 @@ fn spawn(dir: &Path, agent: &str, args: &[&str]) -> Child {
 /// steered through, which is outside the repository so that nothing it
 /// writes is a change to the tree.
 struct Project {
+    base: PathBuf,
     dir: PathBuf,
     steer: PathBuf,
 }
@@ -69,15 +70,15 @@ impl Project {
     fn new(name: &str, item_check: &str) -> Self {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let base =
-            std::env::temp_dir().join(format!("ris-work-apart-{name}-{}-{n}", std::process::id()));
+        // Canonical, as the stand-in's command and the project name it.
+        let base = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("ris-work-apart-{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (dir, steer) = (base.join("repo"), base.join("steer"));
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(&steer).unwrap();
-        // Canonical, as the stand-in's command and the project name it.
-        let dir = dir.canonicalize().unwrap();
-        let steer = steer.canonicalize().unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
         fs::write(dir.join("README"), "base\n").unwrap();
         git(&dir, &["add", "-A"]);
@@ -90,11 +91,25 @@ impl Project {
             "echo $$ >> {s}/runs; while [ ! -f {s}/go ]; do sleep 0.05; done; \
              test \"$(cat {s}/go)\" = pass"
         );
+        // A worker that dies on its own, neither stopped by `ris down` nor
+        // killed from outside: the check, run by the worker, puts a line
+        // in the worker's error output and kills the worker, so that it
+        // leaves no exit code. Every declared check is one `ris merge`
+        // runs, so it is declared only where the item's check is it.
+        let dies = format!(
+            "echo 'worker fault: the stand-in ended its worker' >> {}/.osiris/work/I-1.done/err; \
+             kill -9 $PPID",
+            dir.display()
+        );
+        let dies = match item_check {
+            "dies" => format!("\n[checks.dies]\ncommand = {}\n", toml_string(&dies)),
+            _ => String::new(),
+        };
         fs::write(
             dir.join(".osiris/checks.toml"),
             format!(
-                "[checks.ok]\ncommand = \"true\"\n\n[checks.slow]\ncommand = {}\n",
-                toml_string(&stand_in)
+                "[checks.ok]\ncommand = \"true\"\n\n[checks.slow]\ncommand = {}\n{dies}",
+                toml_string(&stand_in),
             ),
         )
         .unwrap();
@@ -111,7 +126,17 @@ impl Project {
             &["item", "add", "first", "--check", item_check],
         );
         ok(&dir, "heron", &["claim", "I-1"]);
-        Self { dir, steer }
+        Self { base, dir, steer }
+    }
+
+    /// Whether the worker of any work in the project still runs: whether
+    /// any work's `out` lock is held.
+    fn workers_run(&self) -> bool {
+        fs::read_dir(self.dir.join(".osiris/work"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|work| locked_exclusively(&work.path().join("out")))
     }
 
     /// The stand-in's runs so far, by the process each ran in.
@@ -152,9 +177,17 @@ impl Project {
 }
 
 impl Drop for Project {
-    /// A stand-in still waiting when a test fails would wait for ever.
+    /// A stand-in still waiting when a test fails would wait for ever, so
+    /// it is let go first. The project is removed once no worker runs,
+    /// so nothing is taken from under one; a test that failed leaves it
+    /// to be looked at, and does not wait in a panic.
     fn drop(&mut self) {
         let _ = fs::write(self.steer.join("go"), "fail");
+        if std::thread::panicking() {
+            return;
+        }
+        common::until("every worker to end", || !self.workers_run());
+        let _ = fs::remove_dir_all(&self.base);
     }
 }
 
@@ -297,5 +330,23 @@ fn down_stops_a_seats_work_with_its_checks() {
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("ended without an outcome"), "{err}");
+    assert_eq!(p.state(), "claimed");
+}
+
+#[test]
+fn a_worker_that_dies_on_its_own_shows_what_it_printed_and_names_no_cause() {
+    let p = Project::new("dies", "dies");
+    let out = ris(&p.dir, "heron", &["done", "I-1"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("worker fault: the stand-in ended its worker"),
+        "what the worker printed is shown: {err}"
+    );
+    assert!(err.contains("ended without an outcome"), "{err}");
+    assert!(
+        !err.contains("ris down"),
+        "no cause it does not know: {err}"
+    );
     assert_eq!(p.state(), "claimed");
 }

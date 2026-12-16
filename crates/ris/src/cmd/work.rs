@@ -36,7 +36,10 @@ pub(crate) fn apart(
     work::start(&dir, &std::env::current_dir()?, &seat, &args)?;
     match work::wait(&dir)? {
         Some(code) => relay(&dir, code),
-        None => Err(died(item, kind)),
+        None => {
+            replay(&dir);
+            Err(died(item, kind))
+        }
     }
 }
 
@@ -53,23 +56,32 @@ fn landed(l: &Loaded, item: ItemId) -> Option<Output> {
     ))
 }
 
-/// The work's end when its worker left no exit code.
+/// The work's end when its worker left no exit code. Its process ended
+/// before it recorded one, by `ris down`, a kill, a failure to start or
+/// a panic; which of these is not known here, so none is named, and what
+/// it printed, printed before this, is where its cause shows.
 fn died(item: ItemId, kind: Kind) -> CliError {
     let command = kind.word();
     CliError::Other(format!(
-        "the work of `ris {command} {item}` ended without an outcome: its process was stopped \
-         (`ris down`) or killed\n  next: run `ris {command} {item}` again"
+        "the work of `ris {command} {item}` ended without an outcome: its process ended before \
+         it recorded one; what it printed, if anything, is above\n  next: run `ris {command} \
+         {item}` again once what stopped it is dealt with"
     ))
 }
 
 /// Print what the work in `dir` printed, as it printed it, and exit with
 /// its code.
 fn relay(dir: &std::path::Path, code: u8) -> ! {
+    replay(dir);
+    std::process::exit(i32::from(code))
+}
+
+/// Print what the work in `dir` printed, as it printed it.
+fn replay(dir: &std::path::Path) {
     let (out, err) = work::printed(dir);
-    // A reader that has gone takes nothing more; the exit code stands.
+    // A reader that has gone takes nothing more; the outcome stands.
     let _ = std::io::stdout()
         .write_all(&out)
         .and_then(|()| std::io::stdout().flush());
     let _ = std::io::stderr().write_all(&err);
-    std::process::exit(i32::from(code))
 }

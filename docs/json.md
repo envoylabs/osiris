@@ -345,6 +345,13 @@ is `plugins and MCP servers: not named in this tool's output`.
   tool's own naming or null where the run's output names none or its
   name was left out, `left_out`, true where the output named it and the
   text checks refused the name, and `tokens`, the event's counts for it.
+  `work` is the work of the
+  seat's `ris done` or `ris merge` that runs apart from the command
+  that asked for it, which the seat waits on, and is empty where none
+  runs: each with `item`; `command`, `done` or `merge`; and `waited`,
+  whether a command waits for it, false once every command that waited
+  was cut off (the work runs on to its end all the same, and the
+  command run again joins it).
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
