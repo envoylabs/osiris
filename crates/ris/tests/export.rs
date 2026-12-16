@@ -32,7 +32,10 @@ fn ok(dir: &Path, args: &[&str]) {
 
 #[test]
 fn closed_phases_export_verify_and_replay() {
-    let base = std::env::temp_dir().join(format!("ris-export-{}", std::process::id()));
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ris-export-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let repo = base.join("repo");
     fs::create_dir_all(&repo).unwrap();
@@ -103,4 +106,5 @@ fn closed_phases_export_verify_and_replay() {
         "{err}"
     );
     assert!(!fresh.exists(), "nothing was written");
+    fs::remove_dir_all(&base).unwrap();
 }
