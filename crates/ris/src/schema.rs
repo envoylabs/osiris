@@ -1047,6 +1047,10 @@ pub struct SeatStatus {
     pub role: Role,
     pub worktree: Option<String>,
     pub branch: Option<String>,
+    /// A rebase left unfinished in the seat's worktree: the branch it
+    /// is of and what it is onto; null when none is. While one is,
+    /// `branch` is null, since git leaves the head detached for it.
+    pub rebase: Option<crate::status::Rebase>,
     pub claim: Option<String>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,

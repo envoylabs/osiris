@@ -62,11 +62,8 @@ pub(crate) fn make_worktree(p: &Project, seat: &str) -> Result<PathBuf, CliError
         return Err(CliError::UnknownAgent(seat.to_owned()));
     }
     let path = p.config.worktree_path(&p.root, seat);
-    if path.exists() {
-        return Err(CliError::Other(format!(
-            "{} already exists\n  next: start the agent there, or remove it with `git worktree remove`",
-            shown_beside(p, &path)
-        )));
+    if let Some(refusal) = place_taken(p, seat, &path) {
+        return Err(CliError::Other(refusal));
     }
     // Inside the main checkout, the worktree would show there as
     // untracked, and the main checkout must be clean to open or close
@@ -98,6 +95,29 @@ pub(crate) fn make_worktree(p: &Project, seat: &str) -> Result<PathBuf, CliError
         std::fs::write(&import, format!("@{}\n", p.rules_path().display()))?;
     }
     Ok(path)
+}
+
+/// Why `seat`'s worktree cannot be made at `path`, where the
+/// configuration puts it; `None` when nothing is there. The seat's
+/// worktree already there is never one to remove: it may hold work, a
+/// rebase left unfinished among it. Anything else there is not git's,
+/// and is the person's to move.
+fn place_taken(p: &Project, seat: &str, path: &Path) -> Option<String> {
+    let shown = shown_beside(p, path);
+    let trees = ris::status::worktrees(&p.root);
+    if ris::status::seat_worktree(p, &trees, seat).is_some() {
+        return Some(format!(
+            "{seat}'s worktree is already at {shown}\n  next: start the agent there"
+        ));
+    }
+    path.exists().then(|| {
+        format!(
+            "{shown} exists and is not a worktree of this repository, \
+             so {seat}'s worktree cannot go there\n  \
+             next: move what is at {shown} elsewhere, \
+             or set `worktrees` in .osiris/config.toml to another place"
+        )
+    })
 }
 
 /// What the writing seats would lack to run the project's checks, read

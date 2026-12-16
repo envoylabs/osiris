@@ -1255,3 +1255,139 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
             .all(|s| seat(&status(&rig), s)["activity"].is_null())
     );
 }
+
+/// The fake agent writes the arguments it was started with, one to a
+/// line, where the test reads them, then waits as `WAITING_AGENT` does.
+const TELLING_AGENT: &str = "#!/bin/sh\n\
+    printf '%s\\n' \"$@\" > \"$RIS_ROOT/.osiris/args-$RIS_AGENT\"\n\
+    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
+    exit 0\n";
+
+/// A seat's run can end in the middle of the rebase it does before `ris
+/// merge`, leaving its worktree on a detached head with a conflict. The
+/// worktree is still the seat's: status shows it with the rebase named,
+/// `ris worktree` says it is there and advises removing nothing, and up
+/// starts the seat in it, makes no other, and tells it the rebase is
+/// unfinished.
+#[test]
+fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
+    let rig = Rig::new("up-mid-rebase", TELLING_AGENT);
+    rig.ok(None, &["up", "rook"]);
+    let wt = rig.repo.with_file_name("repo-rook");
+    fs::write(wt.join("shared"), "rook's\n").unwrap();
+    rig.git_in(&wt, &["add", "shared"]);
+    rig.git_in(&wt, &["commit", "-q", "-m", "mine"]);
+
+    // The phase branch adds the same file, differently.
+    let side = rig.repo.with_file_name("repo-side");
+    rig.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        side.to_str().unwrap(),
+        "phase/P-1",
+    ]);
+    fs::write(side.join("shared"), "the phase's\n").unwrap();
+    rig.git_in(&side, &["add", "shared"]);
+    rig.git_in(&side, &["commit", "-q", "-m", "theirs"]);
+    let tip = rig.git_in(&side, &["rev-parse", "HEAD"]);
+    rig.git(&["update-ref", "refs/heads/phase/P-1", &tip]);
+    rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
+
+    rig.stop_all();
+    rig.until("rook stopped", |r| r.events("run_stopped").len() == 1);
+    let rebase = Command::new("git")
+        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+        .args(["rebase", "phase/P-1"])
+        .current_dir(&wt)
+        .run();
+    assert!(!rebase.status.success(), "the rebase stops on the conflict");
+    assert_eq!(head_branch(&wt), "HEAD", "git leaves the head detached");
+
+    let text = rig.ok(None, &["status"]);
+    let line = text.lines().find(|l| l.starts_with("rook ")).unwrap();
+    assert!(
+        line.contains("[rebase of rook onto phase/P-1 unfinished]"),
+        "{text}"
+    );
+    assert!(!line.contains("no worktree"), "{text}");
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
+    let rook = v["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "rook")
+        .unwrap()
+        .clone();
+    assert!(rook["worktree"].is_string(), "{rook}");
+    assert!(rook["branch"].is_null(), "{rook}");
+    assert_eq!(rook["rebase"]["branch"], "rook", "{rook}");
+    assert_eq!(rook["rebase"]["onto"], "phase/P-1", "{rook}");
+
+    let again = rig.ris(None, &["worktree", "rook"]);
+    let said = String::from_utf8_lossy(&again.stderr);
+    assert!(!again.status.success());
+    assert!(said.contains("rook's worktree is already at"), "{said}");
+    assert!(!said.contains("git worktree remove"), "{said}");
+
+    // Up starts it there, and the run is told of the rebase.
+    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+    let args = rig.repo.join(".osiris/args-rook");
+    fs::remove_file(&args).unwrap();
+    let out = rig.ok(None, &["up", "rook"]);
+    assert!(!out.contains("worktree at"), "no worktree is made: {out}");
+    assert!(!out.contains("failed to start"), "{out}");
+    rig.until("rook's run is told its arguments", |_| args.exists());
+    let told = fs::read_to_string(&args).unwrap();
+    assert!(
+        told.contains("a rebase of rook onto phase/P-1 is unfinished in your worktree"),
+        "{told}"
+    );
+    let unmerged = rig.git_in(&wt, &["diff", "--name-only", "--diff-filter=U"]);
+    assert_eq!(unmerged, "shared", "the rebase is left as it was");
+}
+
+/// A path at a seat's place that is no worktree of the repository is
+/// refused, in words that advise removing no worktree; and a seat that
+/// cannot be started does not stop the others named with it.
+#[test]
+fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
+    let rig = Rig::new("up-plain-dir", TELLING_AGENT);
+    let place = rig.repo.with_file_name("repo-rook");
+    fs::create_dir_all(&place).unwrap();
+    fs::write(place.join("notes"), "someone's\n").unwrap();
+
+    let out = rig.ok(None, &["up", "rook", "wren"]);
+    assert!(
+        out.contains("rook: failed to start: ")
+            && out.contains("exists and is not a worktree of this repository"),
+        "{out}"
+    );
+    assert!(!out.contains("git worktree remove"), "{out}");
+    rig.until("wren started", |r| {
+        r.events("run_started")
+            .iter()
+            .any(|e| e["structure"]["seat"] == "wren")
+    });
+    assert!(
+        !rig.events("run_started")
+            .iter()
+            .any(|e| e["structure"]["seat"] == "rook"),
+        "rook is not started"
+    );
+    assert_eq!(
+        fs::read_to_string(place.join("notes")).unwrap(),
+        "someone's\n",
+        "what is there is left as it was"
+    );
+
+    let alone = rig.ris(None, &["worktree", "rook"]);
+    let said = String::from_utf8_lossy(&alone.stderr);
+    assert!(!alone.status.success());
+    assert!(
+        said.contains("exists and is not a worktree of this repository"),
+        "{said}"
+    );
+    assert!(!said.contains("git worktree remove"), "{said}");
+}

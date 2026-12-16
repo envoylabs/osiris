@@ -55,11 +55,15 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .collect();
     let l = p.load()?;
     changed.extend(leave_phase_branch(p, &l)?);
-    changed.extend(make_worktrees(p, &l, &seats)?);
+    let made = make_worktrees(p, &seats);
+    changed.extend(made.lines);
+    // A seat with nowhere to work is not started; the others are.
     // An attended seat has its worktree and nothing more: the person
     // running it decides when it moves, pauses and runs.
-    let (seats, attended): (Vec<String>, Vec<String>) =
-        seats.into_iter().partition(|s| p.config.agents[s].start);
+    let (seats, attended): (Vec<String>, Vec<String>) = seats
+        .into_iter()
+        .filter(|s| !made.unplaced.contains(s))
+        .partition(|s| p.config.agents[s].start);
     // A seat with nothing to read files with is named and left alone;
     // the others start.
     let unread = cannot_read(&p.config.agents, &p.config.runner, &seats);
@@ -326,24 +330,38 @@ fn leave_phase_branch(p: &Project, l: &Loaded) -> Result<Option<String>, CliErro
     ))
 }
 
+/// The worktrees `ris up` made, and the seats it could not make one for.
+struct Made {
+    /// One line per worktree made, or per seat whose worktree could not
+    /// be made, saying why.
+    lines: Vec<String>,
+    /// The seats with nowhere to work, which are not started.
+    unplaced: Vec<String>,
+}
+
 /// Make the worktree of each of `seats` that works in one
-/// ([`works_in_a_worktree`]) and has none on its own branch. One line
-/// per worktree made.
-fn make_worktrees(p: &Project, l: &Loaded, seats: &[String]) -> Result<Vec<String>, CliError> {
-    let places = ris::status::seats(p, l);
-    let mut made = Vec::new();
-    for seat in seats {
-        let place = places
-            .iter()
-            .find(|s| &s.seat == seat)
-            .filter(|s| s.branch.as_deref() == Some(seat.as_str()));
-        let writes = works_in_a_worktree(p.config.agents[seat].role, p.config.phase_branches);
-        if writes && place.and_then(|s| s.worktree.as_ref()).is_none() {
-            let path = make_worktree(p, seat)?;
-            made.push(format!("{seat}: worktree at {}", shown_beside(p, &path)));
-        }
+/// ([`works_in_a_worktree`]) and has none
+/// ([`ris::status::seat_worktree`]). A seat whose worktree cannot be
+/// made is named with why, as a start that fails is, and the others go
+/// on.
+fn make_worktrees(p: &Project, seats: &[String]) -> Made {
+    let trees = ris::status::worktrees(&p.root);
+    let (lines, unplaced): (Vec<String>, Vec<Option<String>>) = seats
+        .iter()
+        .filter(|seat| works_in_a_worktree(p.config.agents[*seat].role, p.config.phase_branches))
+        .filter(|seat| ris::status::seat_worktree(p, &trees, seat).is_none())
+        .map(|seat| match make_worktree(p, seat) {
+            Ok(path) => (
+                format!("{seat}: worktree at {}", shown_beside(p, &path)),
+                None,
+            ),
+            Err(e) => (format!("{seat}: failed to start: {e}"), Some(seat.clone())),
+        })
+        .unzip();
+    Made {
+        lines,
+        unplaced: unplaced.into_iter().flatten().collect(),
     }
-    Ok(made)
 }
 
 /// Resume each of `seats` that is paused. One line per seat resumed.

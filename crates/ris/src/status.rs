@@ -5,9 +5,12 @@
 //! seat, also what it last did and how long ago, from its run's output
 //! file, and whether it has been quiet long enough to be stuck.
 //!
-//! A writing seat's worktree is the one `ris worktree` made: on a branch
-//! named after the seat. An auditor reads the main checkout, and a lead
-//! with no worktree of its own works there at width one.
+//! A writing seat's worktree is the one git has registered at the path
+//! the configuration gives for the seat (`seat_worktree`), where `ris
+//! worktree` makes it, on a branch named after the seat. What it has
+//! checked out is reported and decides nothing about whose it is. An
+//! auditor reads the main checkout, and a lead with no worktree of its
+//! own works there at width one.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -42,7 +45,12 @@ pub struct Seat {
     pub role: Role,
     /// The worktree it works in; `None` when it has none yet.
     pub worktree: Option<PathBuf>,
+    /// The branch its worktree has checked out; `None` when its head is
+    /// detached, as it is while a rebase is unfinished there.
     pub branch: Option<String>,
+    /// A rebase left unfinished in its worktree, which is the seat's to
+    /// finish.
+    pub rebase: Option<Rebase>,
     /// The item it holds, if any.
     pub claim: Option<String>,
     /// Commits on its branch not on the phase branch, and the reverse.
@@ -351,23 +359,98 @@ pub fn ago(seconds: u64) -> String {
     }
 }
 
-/// `(path, branch)` for every worktree of the repository at `root`.
-pub fn worktrees(root: &Path) -> Vec<(PathBuf, String)> {
-    let Some(list) = git(root, &["worktree", "list", "--porcelain"]) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut path = None;
-    for line in list.lines() {
-        if let Some(p) = line.strip_prefix("worktree ") {
-            path = Some(PathBuf::from(p));
-        } else if let Some(b) = line.strip_prefix("branch refs/heads/")
-            && let Some(p) = path.take()
-        {
-            out.push((p, b.to_owned()));
-        }
-    }
-    out
+/// A worktree git has registered for the repository: where it is, and
+/// the branch it has checked out, `None` when its head is detached (as
+/// it is while a rebase is unfinished there).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+}
+
+/// Every worktree of the repository at `root`, as `git worktree list
+/// --porcelain` gives them.
+pub fn worktrees(root: &Path) -> Vec<Worktree> {
+    git(root, &["worktree", "list", "--porcelain"])
+        .map(|list| worktrees_listed(&list))
+        .unwrap_or_default()
+}
+
+/// The worktrees in `list`, the output of `git worktree list
+/// --porcelain`: a stanza per worktree, its first line `worktree
+/// <path>`, with a `branch refs/heads/<name>` line when it is on a
+/// branch.
+pub fn worktrees_listed(list: &str) -> Vec<Worktree> {
+    list.split("\n\n")
+        .filter_map(|stanza| {
+            let path = stanza.lines().find_map(|l| l.strip_prefix("worktree "))?;
+            let branch = stanza
+                .lines()
+                .find_map(|l| l.strip_prefix("branch refs/heads/"));
+            Some(Worktree {
+                path: PathBuf::from(path),
+                branch: branch.map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// `seat`'s worktree, among `trees`: the one git has registered at the
+/// path the configuration gives for the seat (`Config::worktree_path`),
+/// whatever it has checked out. This is the one statement of where a
+/// seat's worktree is; `None` when git has no worktree there.
+pub fn seat_worktree<'a>(p: &Project, trees: &'a [Worktree], seat: &str) -> Option<&'a Worktree> {
+    let place = real(&p.config.worktree_path(&p.root, seat));
+    trees.iter().find(|t| real(&t.path) == place)
+}
+
+/// `path` with its links resolved, where it exists; as given otherwise.
+/// Git and the configuration may name one directory by two paths (a
+/// temporary directory behind a link, say).
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// A rebase left unfinished in a worktree: the branch being rebased,
+/// and what onto, as git records it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Rebase {
+    /// The branch the rebase is of.
+    pub branch: String,
+    /// What it is onto: a branch whose tip is that commit, or the
+    /// commit's short hash where no branch is there.
+    pub onto: String,
+}
+
+/// The rebase unfinished in the worktree at `dir`, if any, read from the
+/// state git keeps for it in the worktree's own git directory.
+pub fn rebase_in(dir: &Path) -> Option<Rebase> {
+    ["rebase-merge", "rebase-apply"].iter().find_map(|kind| {
+        let state = PathBuf::from(git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", kind],
+        )?);
+        let head = std::fs::read_to_string(state.join("head-name")).ok()?;
+        let onto = std::fs::read_to_string(state.join("onto")).ok()?;
+        let onto = onto.trim();
+        let named = git(
+            dir,
+            &[
+                "for-each-ref",
+                "--points-at",
+                onto,
+                "--format=%(refname:short)",
+                "refs/heads",
+            ],
+        )
+        .and_then(|b| b.lines().next().map(str::to_owned));
+        Some(Rebase {
+            branch: head.trim().trim_start_matches("refs/heads/").to_owned(),
+            onto: named
+                .or_else(|| git(dir, &["rev-parse", "--short", onto]))
+                .unwrap_or_else(|| onto.to_owned()),
+        })
+    })
 }
 
 /// The open phase's branch, when phase branches are on and it exists.
@@ -396,8 +479,8 @@ pub fn phase_branch(p: &Project, l: &Loaded) -> Option<String> {
 pub fn checked_out(root: &Path, branch: &str) -> Option<PathBuf> {
     worktrees(root)
         .into_iter()
-        .find(|(_, b)| b == branch)
-        .map(|(p, _)| p)
+        .find(|t| t.branch.as_deref() == Some(branch))
+        .map(|t| t.path)
 }
 
 pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
@@ -414,16 +497,23 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let claim = claim_of(l, name);
             let reads = reads_latest(l, &runs, name, cfg);
             let adapter = crate::adapter::named(cfg.runner.as_deref());
-            // Its own worktree if it writes and has one. Otherwise an
-            // auditor, an advisor, and a lead working at width one, use
-            // the main checkout; a builder without one has nowhere to
-            // work yet.
-            let (worktree, branch) = match trees.iter().find(|(_, b)| b == name) {
-                Some((path, b)) if cfg.role.writes() => (Some(path.clone()), Some(b.clone())),
-                _ if cfg.role != Role::Builder => (Some(p.root.clone()), here.clone()),
-                _ => (None, None),
+            // Its own worktree if it writes and has one, whatever that
+            // has checked out. Otherwise an auditor, an advisor, and a
+            // lead working at width one, use the main checkout; a
+            // builder without one has nowhere to work yet.
+            let (worktree, branch, rebase) = match seat_worktree(p, &trees, name) {
+                Some(t) if cfg.role.writes() => {
+                    (Some(t.path.clone()), t.branch.clone(), rebase_in(&t.path))
+                }
+                _ if cfg.role != Role::Builder => (Some(p.root.clone()), here.clone(), None),
+                _ => (None, None, None),
             };
-            let (ahead, behind) = match (&branch, &phase_branch) {
+            // While a rebase is unfinished, its branch is the seat's
+            // work, measured against the phase branch as any other.
+            let measured = branch
+                .clone()
+                .or_else(|| rebase.as_ref().map(|r| r.branch.clone()));
+            let (ahead, behind) = match (&measured, &phase_branch) {
                 (Some(b), Some(ph)) if b != ph => git(
                     &p.root,
                     &[
@@ -473,6 +563,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 role: cfg.role,
                 worktree,
                 branch,
+                rebase,
                 claim,
                 ahead,
                 behind,
@@ -779,6 +870,19 @@ fn runs_on(s: &Seat) -> String {
     }
 }
 
+/// What a seat's worktree has checked out, as its status line says it:
+/// the branch; or the rebase unfinished there, of which branch onto
+/// what; or, for a worktree on neither, that its head is detached.
+/// Nothing for a seat with no worktree.
+fn checkout_said(s: &Seat) -> String {
+    match (&s.branch, &s.rebase, &s.worktree) {
+        (Some(b), _, _) => format!("  [{b}]"),
+        (None, Some(r), _) => format!("  [rebase of {} onto {} unfinished]", r.branch, r.onto),
+        (None, None, Some(_)) => "  [detached head]".to_owned(),
+        (None, None, None) => String::new(),
+    }
+}
+
 /// A seat as text, `place` being its worktree as shown: everything
 /// about the seat on its first line; for a running seat its last
 /// activity beneath it; for one that stopped with work ready for it,
@@ -786,9 +890,7 @@ fn runs_on(s: &Seat) -> String {
 /// the model, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
     let mut line = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
-    if let Some(b) = &s.branch {
-        line.push_str(&format!("  [{b}]"));
-    }
+    line.push_str(&checkout_said(s));
     if let (Some(a), Some(b)) = (s.ahead, s.behind)
         && (a, b) != (0, 0)
     {
@@ -871,6 +973,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             role: s.role,
             worktree: s.worktree.as_deref().map(|w| shown(p, w)),
             branch: s.branch.clone(),
+            rebase: s.rebase.clone(),
             claim: s.claim.clone(),
             ahead: s.ahead,
             behind: s.behind,

@@ -9,6 +9,7 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         role: Role::Builder,
         worktree: None,
         branch: Some("heron".into()),
+        rebase: None,
         claim: Some("I-3".into()),
         ahead: Some(0),
         behind: Some(0),
@@ -49,6 +50,32 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
     assert!(
         lines[1].trim_start().starts_with("last 5s ago: ") && !lines[1].contains("paused"),
         "{text}"
+    );
+}
+
+/// A worktree whose head is detached, as git leaves it while a rebase
+/// is unfinished, is listed with no branch rather than dropped.
+#[test]
+fn a_detached_worktree_is_listed_with_no_branch() {
+    let list = "worktree /r/repo\nHEAD 1111\nbranch refs/heads/main\n\n\
+                worktree /r/repo-rook\nHEAD 2222\ndetached\n\n\
+                worktree /r/repo-wren\nHEAD 3333\nbranch refs/heads/wren\n";
+    assert_eq!(
+        worktrees_listed(list),
+        vec![
+            Worktree {
+                path: "/r/repo".into(),
+                branch: Some("main".into()),
+            },
+            Worktree {
+                path: "/r/repo-rook".into(),
+                branch: None,
+            },
+            Worktree {
+                path: "/r/repo-wren".into(),
+                branch: Some("wren".into()),
+            },
+        ]
     );
 }
 
@@ -106,6 +133,7 @@ fn a_stopped_seat_says_why_beside_it() {
         role: Role::Builder,
         worktree: None,
         branch: Some("rook".into()),
+        rebase: None,
         claim: None,
         ahead: Some(0),
         behind: Some(0),
@@ -219,6 +247,7 @@ fn every_seat_says_its_runner_and_its_model() {
             role: Role::Builder,
             worktree: None,
             branch: Some("rook".into()),
+            rebase: None,
             claim: None,
             ahead: Some(0),
             behind: Some(0),

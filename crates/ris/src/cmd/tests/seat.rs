@@ -45,6 +45,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
         git: Some(&git),
+        rebase: None,
     };
     let checks = ChecksConfig::default();
     let claude = ris::adapter::named(None).unwrap();
@@ -163,6 +164,7 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
         git: None,
+        rebase: None,
     };
     let checks = ChecksConfig::default();
     // What shows each adapter's run leaves the person's setup out.
@@ -219,6 +221,7 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
         git: None,
+        rebase: None,
     };
     let checks = ChecksConfig::default();
     let mut runner = RunnerConfig::default();

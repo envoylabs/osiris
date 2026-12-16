@@ -3959,6 +3959,24 @@
       ],
       "type": "object"
     },
+    "Rebase": {
+      "description": "A rebase left unfinished in a worktree: the branch being rebased,\nand what onto, as git records it.",
+      "properties": {
+        "branch": {
+          "description": "The branch the rebase is of.",
+          "type": "string"
+        },
+        "onto": {
+          "description": "What it is onto: a branch whose tip is that commit, or the\ncommit's short hash where no branch is there.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "onto"
+      ],
+      "type": "object"
+    },
     "Refusal": {
       "description": "Why a command was not applied.",
       "oneOf": [
@@ -5321,6 +5339,17 @@
           "description": "The reasoning level the seat's next run is given, in the agent\ntool's own naming: its binding's, or `medium` where the binding\nnames none.",
           "type": "string"
         },
+        "rebase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rebase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A rebase left unfinished in the seat's worktree: the branch it\nis of and what it is onto; null when none is. While one is,\n`branch` is null, since git leaves the head detached for it."
+        },
         "role": {
           "$ref": "#/$defs/Role"
         },
@@ -5365,6 +5394,7 @@
         "role",
         "worktree",
         "branch",
+        "rebase",
         "claim",
         "ahead",
         "behind",

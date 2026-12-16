@@ -610,15 +610,15 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
         refuse_setup_undoing_limits(seat, adapter.name(), &adapter.setup_undoes_limits())?;
     }
     let l = p.load()?;
-    let dir = ris::status::seats(p, &l)
+    let place = ris::status::seats(p, &l)
         .into_iter()
-        .find(|s| s.seat == seat)
-        .and_then(|s| s.worktree)
-        .ok_or_else(|| {
-            CliError::Other(format!(
-                "{seat} has nowhere to work yet\n  next: `ris worktree {seat}`"
-            ))
-        })?;
+        .find(|s| s.seat == seat);
+    let rebase = place.as_ref().and_then(|s| s.rebase.clone());
+    let dir = place.and_then(|s| s.worktree).ok_or_else(|| {
+        CliError::Other(format!(
+            "{seat} has nowhere to work yet\n  next: `ris worktree {seat}`"
+        ))
+    })?;
     let abs = |dir: &std::path::Path, what: &str| {
         git(dir, &["rev-parse", "--path-format=absolute", what])
             .ok()
@@ -641,6 +641,7 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
             rules: &p.rules_path(),
             dir: &dir,
             git: git_dirs.as_ref(),
+            rebase: rebase.as_ref(),
         },
     );
 
@@ -707,12 +708,14 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
 
 /// Where a seat's agent runs and what stands around it: the main
 /// checkout (`root`), the rules file in force, the seat's own directory
-/// and, in a git repository, its git directories.
+/// and, in a git repository, its git directories and a rebase left
+/// unfinished in its directory.
 struct Places<'a> {
     root: &'a Path,
     rules: &'a Path,
     dir: &'a Path,
     git: Option<&'a ris::runner::GitDirs>,
+    rebase: Option<&'a ris::status::Rebase>,
 }
 
 /// The arguments a seat's agent tool is started with, worked out from
@@ -740,8 +743,16 @@ fn agent_args(
     if let Some(g) = places.git {
         protected.extend(ris::runner::git_protected(g, places.dir));
     }
+    let prompt = match places.rebase {
+        Some(r) => format!(
+            "{} {}",
+            ris::runner::prompt(seat, cfg.role),
+            ris::runner::rebase_unfinished(&r.branch, &r.onto)
+        ),
+        None => ris::runner::prompt(seat, cfg.role),
+    };
     adapter.args(&Inputs {
-        prompt: &ris::runner::prompt(seat, cfg.role),
+        prompt: &prompt,
         role: cfg.role,
         checks,
         allow: &allowed,

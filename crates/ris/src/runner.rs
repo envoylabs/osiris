@@ -101,6 +101,18 @@ pub fn prompt(seat: &str, role: Role) -> String {
     )
 }
 
+/// What a seat is told at its start when a rebase of `branch` onto
+/// `onto` is unfinished in its worktree: a run that ended mid-rebase
+/// left it, and finishing it is the seat's.
+pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
+    format!(
+        "Before anything else: a rebase of {branch} onto {onto} is unfinished \
+         in your worktree, left by an earlier run. Finish it first: `git status` \
+         shows where it stands; resolve what conflicts, then `git rebase \
+         --continue`, and go on with the item it was for."
+    )
+}
+
 /// The files that set an agent's limits, which it must never write:
 /// the configuration (its allowlist, sandbox and denylist), the
 /// checks, and every rules file an agent tool loads
