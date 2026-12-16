@@ -6,13 +6,16 @@
 //! `cmd::seat`'s, and how it learns that the log moved is
 //! `crate::log_wait`'s.
 //!
-//! A seat is not started in a loop: it starts again only when the log
-//! has moved since its last run ended and its queue is not empty. Every
-//! reason to stop waiting (the phase closing, the person pausing the
-//! seat or bringing the harness down, another run of the seat starting)
-//! is an event, so the log moving is when to look again.
+//! A seat is not started in a loop: it starts again only when its queue
+//! holds something that was not in it when its last run ended. A queue
+//! that merely is not empty is no reason, since a seat can stop with
+//! work it could not take, and every unrelated event (a message, another
+//! seat's run) would start it again. Every reason to stop waiting (the
+//! phase closing, the person pausing the seat or bringing the harness
+//! down, another run of the seat starting) is an event, so the log
+//! moving is when to look again.
 
-use ris_core::ids::AgentName;
+use ris_core::ids::{AgentName, PhaseId};
 use ris_core::primitives::{FollowUp, ItemState};
 
 use crate::config::Role;
@@ -84,11 +87,32 @@ fn to_review(l: &Loaded, seat: &AgentName) -> Vec<String> {
         .collect()
 }
 
+/// Where a seat's wait starts: the phase open and the seat's queue when
+/// its run ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Since {
+    /// The phase the seat waits in; the wait ends when it is no longer
+    /// the open one, even where another has opened since.
+    pub phase: PhaseId,
+    /// What was in the seat's queue (`queue`) when its run ended.
+    pub queue: Vec<String>,
+}
+
+/// Where `seat`'s wait, in `role`, starts with the log as `l` holds it;
+/// `None` when no phase is open.
+pub fn since(l: &Loaded, seat: &AgentName, role: Role) -> Option<Since> {
+    let phase = l.state.open_phase()?.id;
+    Some(Since {
+        phase,
+        queue: queue(l, seat, role),
+    })
+}
+
 /// What a waiting seat does next, at one look at the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// Start the seat again: the log has moved and its queue is not
-    /// empty.
+    /// Start the seat again: its queue holds something it did not hold
+    /// when the wait started.
     Start,
     /// Go on waiting.
     Wait,
@@ -96,14 +120,18 @@ pub enum Next {
     End(&'static str),
 }
 
-/// What `seat`, in `role`, waiting since the log held `since` events,
-/// does next with the log as `l` holds it: stop when no phase is open,
-/// when it is paused (as `ris down` does), or when another run of it
-/// has started; start again when the log has moved since and its queue
-/// is not empty; and otherwise wait.
-pub fn next(l: &Loaded, seat: &AgentName, role: Role, since: u64) -> Next {
-    if l.state.open_phase().is_none() {
+/// What `seat`, in `role`, waiting from `since`, does next with the log
+/// as `l` holds it: stop when no phase is open, when the phase it waited
+/// in is no longer the open one (closed, and perhaps another opened,
+/// between two looks), when it is paused (as `ris down` does), or when
+/// another run of it has started; start again when its queue holds
+/// something that was not in it at `since`; and otherwise wait.
+pub fn next(l: &Loaded, seat: &AgentName, role: Role, since: &Since) -> Next {
+    let Some(open) = l.state.open_phase() else {
         return Next::End("no phase is open");
+    };
+    if open.id != since.phase {
+        return Next::End("the phase it waited in closed");
     }
     if l.state.paused.contains(seat) {
         return Next::End("paused by the person");
@@ -111,7 +139,10 @@ pub fn next(l: &Loaded, seat: &AgentName, role: Role, since: u64) -> Next {
     if l.state.running.contains_key(seat) {
         return Next::End("another run of it started");
     }
-    if l.state.len > since && !queue(l, seat, role).is_empty() {
+    if queue(l, seat, role)
+        .iter()
+        .any(|id| !since.queue.contains(id))
+    {
         return Next::Start;
     }
     Next::Wait

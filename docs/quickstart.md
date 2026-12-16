@@ -496,10 +496,11 @@ start it again. While the phase is open, the process `ris up` started
 for it stays and follows the log, and `ris status` says the seat is
 waiting and for what: an item to claim or a decision to follow up for
 the lead and the builders, a decision to follow up for an advisor, an
-item to review for an auditor. Once the log has moved and there is
-such work, it starts the seat again in a fresh session; a seat that
-stops again with nothing done waits for the log to move again, so it
-is never started in a loop. The wait ends when the phase closes, when
+item to review for an auditor. Once there is such work that was not
+there when the run ended, it starts the seat again in a fresh session;
+work the seat stopped beside, which it could not take, does not start
+it, so it is never started in a loop. The wait ends when the phase
+closes, when
 the seat is paused, or with `ris down`; a run that ends on a usage
 limit, a setup fault or a pause is not followed by a wait. `ris up`
 asks for the wait by starting each seat with `ris seat start --wait`;

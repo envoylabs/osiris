@@ -615,9 +615,11 @@ Functional core, imperative shell; hexagonal between components.
   agent tool's usage limit with the time it resets. A seat whose run
   finishes holding nothing is started again once there is work for its
   role: the process that ran it follows the log while the phase is open
-  and starts a fresh session when the log has moved and the role's
-  queue is not empty, and `ris status` says it is waiting and for what.
-  The wait ends with the phase, a pause or `ris down`. `ris seat start`
+  and starts a fresh session when the role's queue holds something that
+  was not in it when the run ended (work the seat stopped beside and
+  could not take is no reason), and `ris status` says it is waiting and
+  for what. The wait ends with the phase it started in, even where
+  another opens before the process looks, a pause or `ris down`. `ris seat start`
   is one run; `ris up` asks for the wait with `--wait`, and
   `[runner] wait_for_work = false` has it ask for none. A process waits
   for the log through one port (`log_wait`), which blocks until the

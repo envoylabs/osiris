@@ -533,14 +533,14 @@ enum Waited {
 /// `ris::wait::next` says to start it again or to stop. Every reason to
 /// start or stop is an event, so nothing is looked at between moves.
 fn wait_for_work(p: &Project, seat: &str, role: ris::config::Role) -> Result<Waited, CliError> {
-    let Some(since) = waits_from(p, seat)? else {
+    let name = AgentName(seat.to_owned());
+    let Some((len, since)) = waits_from(p, &name, role)? else {
         return Ok(Waited::Not);
     };
     let Some(_held) = hold_wait_lock(p, seat)? else {
         return Ok(Waited::Ended("another process is waiting for it"));
     };
-    let name = AgentName(seat.to_owned());
-    let mut seen = since;
+    let mut seen = len;
     loop {
         let Ok(head) = ris::log_wait::until_past(p, seen) else {
             return Ok(Waited::Ended("the log could not be read"));
@@ -549,7 +549,7 @@ fn wait_for_work(p: &Project, seat: &str, role: ris::config::Role) -> Result<Wai
         let Ok(l) = p.load() else {
             return Ok(Waited::Ended("the log could not be read"));
         };
-        match ris::wait::next(&l, &name, role, since) {
+        match ris::wait::next(&l, &name, role, &since) {
             ris::wait::Next::Start => return Ok(Waited::Again),
             ris::wait::Next::Wait => {}
             ris::wait::Next::End(why) => return Ok(Waited::Ended(why)),
@@ -557,19 +557,28 @@ fn wait_for_work(p: &Project, seat: &str, role: ris::config::Role) -> Result<Wai
     }
 }
 
-/// Where in the log `seat`'s wait starts, its length now, when the run
-/// that just ended is one a seat waits after; `None` when it is not.
-fn waits_from(p: &Project, seat: &str) -> Result<Option<u64>, CliError> {
+/// Where `seat`'s wait, in `role`, starts, when the run that just ended
+/// is one a seat waits after: the log's length now, from which to follow
+/// it, and the phase and queue to compare each look with
+/// (`ris::wait::Since`). `None` when the run is not one a seat waits
+/// after.
+fn waits_from(
+    p: &Project,
+    seat: &AgentName,
+    role: ris::config::Role,
+) -> Result<Option<(u64, ris::wait::Since)>, CliError> {
     let l = p.load()?;
     let reason = ris::status::summary_seats(p, &l, &|_| true)
         .into_iter()
-        .find(|s| s.seat == seat)
+        .find(|s| s.seat == seat.0)
         .and_then(|s| s.stopped)
         .map(|st| st.reason);
     let open = l.state.open_phase().is_some();
     Ok(reason
         .is_some_and(|r| ris::wait::waits_after(r, open))
-        .then_some(l.state.len))
+        .then(|| ris::wait::since(&l, seat, role))
+        .flatten()
+        .map(|since| (l.state.len, since)))
 }
 
 /// Take `seat`'s wait lock and write this process's id into it, so
@@ -582,7 +591,7 @@ fn hold_wait_lock(p: &Project, seat: &str) -> Result<Option<std::fs::File>, CliE
         .truncate(false)
         .write(true)
         .open(&lock_path)?;
-    if held.try_lock().is_err() {
+    if !ris::status::hold(&held)? {
         return Ok(None);
     }
     held.set_len(0)?;
@@ -674,9 +683,11 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
         std::fs::create_dir_all(runs)?;
     }
     let held = std::fs::File::create(&lock_path)?;
-    held.try_lock().map_err(|e| {
-        CliError::Other(format!("{seat}'s run lock is held by another process: {e}"))
-    })?;
+    if !ris::status::hold(&held)? {
+        return Err(CliError::Other(format!(
+            "{seat}'s run lock is held by another process"
+        )));
+    }
     std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
     let status = result.as_ref().ok().copied().flatten();

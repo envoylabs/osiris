@@ -612,16 +612,68 @@ pub fn wait_lock_file(p: &Project, seat: &str) -> PathBuf {
         .join(crate::wait::lock_name(seat))
 }
 
+/// What came of one try at a process's lock (a run's or a wait's), which
+/// its owner holds exclusively for as long as it lives and which a probe
+/// (`waiting`, `run_alive`) only ever holds shared, for a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// The lock is now held through the file.
+    Taken,
+    /// Another process owns it: it is held exclusively.
+    Owned,
+    /// Only a probe holds it, so it is free in a moment.
+    Probed,
+}
+
+/// One try at the lock on `file`: taken, owned by another process, or
+/// held shared by a probe only. A probe never holds it exclusively, so a
+/// lock that can be held shared has no owner.
+pub fn try_hold(file: &std::fs::File) -> std::io::Result<Hold> {
+    use std::fs::TryLockError;
+    match file.try_lock() {
+        Ok(()) => return Ok(Hold::Taken),
+        Err(TryLockError::Error(e)) => return Err(e),
+        Err(TryLockError::WouldBlock) => {}
+    }
+    match file.try_lock_shared() {
+        Ok(()) => {
+            file.unlock()?;
+            Ok(Hold::Probed)
+        }
+        Err(TryLockError::WouldBlock) => Ok(Hold::Owned),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Take the lock on `file` for a process that owns it while it lives:
+/// `false` when another process owns it. A probe that holds it at the
+/// moment is waited out, since a probe holds it only to look.
+pub fn hold(file: &std::fs::File) -> std::io::Result<bool> {
+    loop {
+        match try_hold(file)? {
+            Hold::Taken => return Ok(true),
+            Hold::Owned => return Ok(false),
+            Hold::Probed => std::thread::yield_now(),
+        }
+    }
+}
+
+/// Whether the lock on the file at `path` is owned by a process, probed
+/// shared so that the probe never keeps its owner from taking it; `None`
+/// when the file cannot be opened or the lock cannot be tried.
+fn owned(path: &Path) -> Option<bool> {
+    let file = std::fs::OpenOptions::new().read(true).open(path).ok()?;
+    match file.try_lock_shared() {
+        Ok(()) => Some(false),
+        Err(std::fs::TryLockError::WouldBlock) => Some(true),
+        Err(std::fs::TryLockError::Error(_)) => None,
+    }
+}
+
 /// Whether a process is waiting to start `seat` again: whether its wait
-/// lock is held. No lock file, or one that is free, is no wait.
+/// lock is owned. No lock file, or one that is free, is no wait.
 pub fn waiting(p: &Project, seat: &str) -> bool {
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .open(wait_lock_file(p, seat))
-    else {
-        return false;
-    };
-    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    owned(&wait_lock_file(p, seat)) == Some(true)
 }
 
 /// A stopped seat's stop as shown: `waiting` while a process waits to
@@ -655,13 +707,7 @@ pub fn stop_said(st: &Stopped, role: Role) -> String {
 /// before run locks were kept, or a lock that cannot be tried), alive:
 /// a live run must never be cleared.
 pub fn run_alive(p: &Project, seat: &str) -> bool {
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .open(run_lock_file(p, seat))
-    else {
-        return true;
-    };
-    !matches!(file.try_lock(), Ok(()))
+    owned(&run_lock_file(p, seat)) != Some(false)
 }
 
 /// Whether a seat that follows decisions up is running now: any seat
