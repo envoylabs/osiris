@@ -35,6 +35,18 @@ fn a_command_that_claims_merges_or_releases_an_item_names_it() {
     }
 }
 
+/// A flag with a value may stand before the item id as well as after
+/// it: the id is the first word after the verb that is one.
+#[test]
+fn a_flag_with_a_value_before_the_id_leaves_the_call_seen() {
+    let merge = [ItemCall::Merge(ItemId(7))];
+    assert_eq!(item_calls("ris merge --commit 1f677ac I-7"), merge);
+    assert_eq!(item_calls("ris merge I-7 --commit 1f677ac"), merge);
+    assert_eq!(item_calls("ris --json merge --commit 1f677ac I-7"), merge);
+    // A value that is not an item id and no id after it: no call.
+    assert_eq!(item_calls("ris merge --commit 1f677ac"), []);
+}
+
 /// Every call in a line is taken, in order: a merge and the next claim
 /// written together are both seen.
 #[test]

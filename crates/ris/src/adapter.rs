@@ -138,7 +138,10 @@ impl ItemCall {
 /// The item calls a shell command line makes (`ItemCall`), in order:
 /// each command of the line (`shell::commands`) whose program is `ris`,
 /// or a path ending in `/ris`, followed by `claim`, `merge` or
-/// `release` and an item id, with any flags among them left out. Words
+/// `release` and an item id. The verb is the first word that is not a
+/// flag (ris's global flags take no value), and the item is the first
+/// word after it that is an item id, so a flag and its value may stand
+/// on either side of the id (`ris merge --commit <hash> I-7`). Words
 /// inside quotes are an argument, never a command: a commit message or
 /// a message's text that names a call makes none.
 pub fn item_calls(line: &str) -> Vec<ItemCall> {
@@ -149,15 +152,9 @@ pub fn item_calls(line: &str) -> Vec<ItemCall> {
             if program != "ris" && !program.ends_with("/ris") {
                 return None;
             }
-            let args: Vec<&str> = args
-                .iter()
-                .map(String::as_str)
-                .filter(|a| !a.starts_with('-'))
-                .collect();
-            let [verb, id, ..] = args[..] else {
-                return None;
-            };
-            let item = id.parse::<ItemId>().ok()?;
+            let mut rest = args.iter().map(String::as_str);
+            let verb = rest.find(|a| !a.starts_with('-'))?;
+            let item = rest.find_map(|a| a.parse::<ItemId>().ok())?;
             match verb {
                 "claim" => Some(ItemCall::Claim(item)),
                 "merge" => Some(ItemCall::Merge(item)),
