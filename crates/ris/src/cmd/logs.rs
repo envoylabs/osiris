@@ -42,11 +42,8 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
     }
     // Subscribed before the first read, so output written between a read
     // and the wait still wakes it.
-    let mut change = follow.then(|| {
-        let mut change = ris::wake::Change::of(p);
-        change.follow(path.clone());
-        change
-    });
+    let change = follow
+        .then(|| ris::wake::Change::watch(&[ris::wake::paths(p), vec![path.clone()]].concat()));
     loop {
         // Whether the run is still going is read before the file, so
         // the last read after it stops sees everything it wrote, and
@@ -69,7 +66,7 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         if !running {
             break;
         }
-        if let Some(change) = &mut change {
+        if let Some(change) = &change {
             change.wait(None);
         }
     }
@@ -118,7 +115,7 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
         std::collections::BTreeMap::new();
     let mut all = Vec::new();
     let mut text = Vec::new();
-    let mut change = follow.then(|| ris::wake::Change::of(p));
+    let change = follow.then(|| ris::wake::Change::of(p));
     loop {
         // As for one seat: who is running is read before the files.
         // The log also says which tool wrote each seat's run.
@@ -127,10 +124,10 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
             let Some(path) = ris::runner::latest_run(&dir, seat) else {
                 continue;
             };
-            // Followed before it is read, so output written after the
-            // read wakes the wait.
-            if let Some(change) = &mut change {
-                change.follow(path.clone());
+            // Followed before it is read, at every read, so output
+            // written after the read wakes the wait.
+            if let Some(change) = &change {
+                change.follow(&path);
             }
             let (from, mut named) = match at.get(seat) {
                 Some((read, n, named)) if *read == path => (*n, *named),
@@ -175,7 +172,7 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
         {
             break;
         }
-        if let Some(change) = &mut change {
+        if let Some(change) = &change {
             change.wait(None);
         }
     }

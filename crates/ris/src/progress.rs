@@ -371,10 +371,11 @@ impl Follower {
 /// store busy past its wait, a file mid-write) is passed over: the
 /// document stays as it was, naming why, until a look succeeds. Should
 /// the looks stop altogether, the document's age says so on the page.
-pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
+pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
     let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, || {
+    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
         let _ = follower.look(Moment::now());
+        follower
     });
 }
 

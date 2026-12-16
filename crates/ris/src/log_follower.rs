@@ -98,10 +98,11 @@ impl<D: Followed> Follower<D> {
 /// Look at the log when it changes, and at least every `every`, until
 /// `stop` is set. A look that fails is passed over: the document stays
 /// as it was, naming why, until a look succeeds.
-pub fn follow<D: Followed>(mut follower: Follower<D>, every: Duration, stop: &AtomicBool) {
+pub fn follow<D: Followed>(follower: Follower<D>, every: Duration, stop: &AtomicBool) {
     let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, || {
+    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
         let _ = follower.look(Moment::now());
+        follower
     });
 }
 

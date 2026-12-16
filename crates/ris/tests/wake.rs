@@ -1,6 +1,8 @@
-//! A wait in one process is woken by another process writing the log:
-//! the operating system's notice of the store's write reaches the wait,
-//! and the wait for the log's head ends at the event written.
+//! A wait in one process is woken by another process writing the log.
+//! The store's own files are never watched: the process that appended
+//! puts a small file in place in the store's directory, the operating
+//! system's notice of that rename reaches the wait, and the wait for
+//! the log's head ends at the event written.
 
 mod common;
 
@@ -48,7 +50,7 @@ fn another_process_writing_the_log_wakes_the_wait() {
     let (seen, _) = p.head().unwrap();
 
     // Subscribed first; then another process writes.
-    let mut change = Change::of(&p);
+    let change = Change::of(&p);
     let writer = {
         let root = root.clone();
         std::thread::spawn(move || add_item_from_another_process(&root))

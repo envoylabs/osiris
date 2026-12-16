@@ -264,9 +264,10 @@ impl Follower {
 /// stays as it was, naming why, until a look succeeds. A merge moves
 /// the branch's tip before the log records it; the log's change brings
 /// the look that sees both.
-pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
+pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
     let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, || {
+    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
         let _ = follower.look(Moment::now());
+        follower
     });
 }

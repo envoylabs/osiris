@@ -24,7 +24,7 @@ const BOUND: Duration = Duration::from_secs(30);
 /// Wait on `change` until a notice comes, failing at [`BOUND`]: a
 /// notice and not the slow re-check behind it, so this shows that the
 /// system's notices reach the wait.
-fn noticed(change: &mut Change, what: &str) {
+fn noticed(change: &Change, what: &str) {
     let until = Instant::now() + BOUND;
     loop {
         match change.wait(Some(until)) {
@@ -47,21 +47,62 @@ fn append(path: &std::path::Path, text: &str) {
 #[test]
 fn a_file_added_to_a_followed_directory_is_noticed() {
     let dir = scratch("added");
-    let mut change = Change::watch(std::slice::from_ref(&dir));
+    let change = Change::watch(std::slice::from_ref(&dir));
     std::fs::write(dir.join("new"), "x").unwrap();
-    noticed(&mut change, "a file added");
+    noticed(&change, "a file added");
 }
 
 /// A write to a followed file that was there before the wait is
-/// noticed: the store appends to its write-ahead log so.
+/// noticed: a run appends its output to its file so. The store's own
+/// files are never followed; an append to the log reaches a wait as a
+/// file put in place in the followed directory ([`log_moved`]).
 #[test]
 fn a_write_to_a_followed_file_is_noticed() {
     let dir = scratch("written");
     let file = dir.join("log");
     std::fs::write(&file, "first").unwrap();
-    let mut change = Change::watch(&[dir, file.clone()]);
+    let change = Change::watch(&[dir, file.clone()]);
     append(&file, " more");
-    noticed(&mut change, "an append");
+    noticed(&change, "an append");
+}
+
+/// Whether the watcher of `change` holds a watch on `path` now.
+fn holds(change: &Change, path: &std::path::Path) -> bool {
+    let watcher = change.watcher.as_ref().expect("the system gives a watcher");
+    let held = watcher.borrow().watched_paths().unwrap();
+    held.iter().any(|h| h.path == path)
+}
+
+/// A followed directory not there when the wait began is watched from
+/// the first wake after it is made, and stays watched at the wakes
+/// after that. What the watcher holds is asserted, and no notice's
+/// timing: behind a missing watch the slow re-check would still wake
+/// the wait.
+#[test]
+fn a_followed_directory_made_later_is_watched() {
+    let dir = scratch("dir-later").join("runs");
+    let change = Change::watch(std::slice::from_ref(&dir));
+    assert!(!holds(&change, &dir), "nothing is there to watch yet");
+    std::fs::create_dir_all(&dir).unwrap();
+    change.renew();
+    assert!(holds(&change, &dir), "watched once it is there");
+    change.renew();
+    assert!(holds(&change, &dir), "and left watched");
+    std::fs::write(dir.join("run"), "x").unwrap();
+    noticed(&change, "a file added to the directory made later");
+}
+
+/// A path followed after the subscription was made is watched at once.
+#[test]
+fn a_path_followed_later_is_watched() {
+    let dir = scratch("followed-later");
+    let file = dir.join("run");
+    std::fs::write(&file, "first").unwrap();
+    let change = Change::watch(&[dir]);
+    change.follow(&file);
+    assert!(holds(&change, &file));
+    append(&file, " more");
+    noticed(&change, "an append to the file followed later");
 }
 
 /// A followed file not there when the wait began, and one removed and
@@ -70,17 +111,17 @@ fn a_write_to_a_followed_file_is_noticed() {
 fn a_followed_file_made_later_or_made_again_is_noticed() {
     let dir = scratch("later");
     let file = dir.join("wal");
-    let mut change = Change::watch(&[dir, file.clone()]);
+    let change = Change::watch(&[dir, file.clone()]);
     append(&file, "made");
-    noticed(&mut change, "the file being made");
+    noticed(&change, "the file being made");
     append(&file, " grown");
-    noticed(&mut change, "a write to the file made later");
+    noticed(&change, "a write to the file made later");
     std::fs::remove_file(&file).unwrap();
-    noticed(&mut change, "the file removed");
+    noticed(&change, "the file removed");
     append(&file, "again");
-    noticed(&mut change, "the file made again");
+    noticed(&change, "the file made again");
     append(&file, " and grown");
-    noticed(&mut change, "a write to the file made again");
+    noticed(&change, "a write to the file made again");
 }
 
 /// With nothing changing, a wait with a deadline ends at the deadline,
@@ -114,7 +155,7 @@ fn a_condition_already_met_returns_at_once() {
 #[test]
 fn a_deadline_already_passed_is_said_so() {
     let dir = scratch("passed");
-    let mut change = Change::watch(&[dir]);
+    let change = Change::watch(&[dir]);
     assert_eq!(change.wait(Some(Instant::now())), Woke::Deadline);
 }
 
@@ -123,7 +164,7 @@ fn a_deadline_already_passed_is_said_so() {
 #[test]
 fn a_path_not_there_leaves_the_slow_recheck() {
     let dir = scratch("absent").join("not-made");
-    let mut change = Change::watch(&[dir]);
+    let change = Change::watch(&[dir]);
     assert_eq!(change.wait(None), Woke::Recheck);
 }
 

@@ -15,8 +15,9 @@
 //! it watches, and a file added to or taken from a directory it
 //! watches, but not a write to a file inside a watched directory; so a
 //! wait names the files it follows as well as their directories, and
-//! renews its watch on each file every time it wakes, so that a file
-//! removed and made again is followed.
+//! renews its watches every time it wakes, so that a file removed and
+//! made again is followed, and so is a file or a directory that was not
+//! there when the wait began.
 //!
 //! The store's own files are never watched. kqueue watches a file
 //! through a descriptor open on it, and on a Unix system closing any
@@ -29,6 +30,7 @@
 //! What a caller waits for is the caller's; how ris learns that a file
 //! changed is this module's alone.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -72,16 +74,19 @@ pub fn log_moved(root: &Path) {
 /// check and the wait is missed.
 pub struct Change {
     /// `None` where the system would not give one, and the wait is by
-    /// [`SAFETY`] alone.
-    watcher: Option<RecommendedWatcher>,
+    /// [`SAFETY`] alone. In a cell because notify's `Watcher::watch`
+    /// and `Watcher::unwatch` take `&mut self` ([`Change::watching`]);
+    /// nothing else of a subscription changes once it is made.
+    watcher: Option<RefCell<RecommendedWatcher>>,
     notices: Receiver<()>,
     followed: Vec<PathBuf>,
 }
 
 impl Change {
     /// Subscribe to changes to each of `paths`: a file's writes, and a
-    /// directory's files coming and going. A path not there yet is
-    /// watched once it is there and the wait next wakes.
+    /// directory's files coming and going. A path not there yet, file
+    /// or directory, is watched once it is there and the wait next
+    /// wakes.
     pub fn watch(paths: &[PathBuf]) -> Self {
         let (tx, notices) = channel();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -89,15 +94,14 @@ impl Change {
                 let _ = tx.send(());
             }
         })
-        .ok();
-        let mut change = Self {
+        .ok()
+        .map(RefCell::new);
+        let change = Self {
             watcher,
             notices,
-            followed: Vec::new(),
+            followed: paths.to_vec(),
         };
-        for path in paths {
-            change.follow(path.clone());
-        }
+        change.renew();
         change
     }
 
@@ -106,23 +110,19 @@ impl Change {
         Self::watch(&paths(p))
     }
 
-    /// Follow `path` as well, from now on; a path already followed is
-    /// left as it is.
-    pub fn follow(&mut self, path: PathBuf) {
-        if self.followed.contains(&path) {
-            return;
-        }
-        if let Some(w) = &mut self.watcher {
-            let _ = w.watch(&path, RecursiveMode::NonRecursive);
-        }
-        self.followed.push(path);
+    /// Follow `path` as well, from now and for as long as what is there
+    /// lasts: it is watched now and is not among the paths a wake
+    /// renews, so a caller that wants it followed once it is removed
+    /// and made again follows it again.
+    pub fn follow(&self, path: &Path) {
+        self.watching(path, false);
     }
 
     /// Block until a change is noticed, [`SAFETY`] passes, or
     /// `deadline` does; every notice waiting is taken, so one check
-    /// follows any number of changes. The watch on each file is renewed
-    /// before it returns, so the caller's next check is covered.
-    pub fn wait(&mut self, deadline: Option<Instant>) -> Woke {
+    /// follows any number of changes. The watches are renewed before it
+    /// returns, so the caller's next check is covered.
+    pub fn wait(&self, deadline: Option<Instant>) -> Woke {
         let pause = match deadline {
             None => SAFETY,
             Some(at) => match at.checked_duration_since(Instant::now()) {
@@ -144,17 +144,34 @@ impl Change {
         woke
     }
 
-    /// Watch each followed file again: one removed and made again since
-    /// it was watched is watched afresh, and one made since is watched
-    /// for the first time. A directory's watch lasts as it is.
-    fn renew(&mut self) {
-        let Some(w) = &mut self.watcher else {
+    /// Watch each path given when the subscription was made. A file is
+    /// watched afresh, so one removed and made again since it was
+    /// watched is followed. A directory is asked for again as it is:
+    /// one already watched keeps its watch, and one that was not there
+    /// when last asked for is watched from now. A path still not there
+    /// is asked for again at the next wake.
+    fn renew(&self) {
+        for path in &self.followed {
+            self.watching(path, !path.is_dir());
+        }
+    }
+
+    /// Have the watcher watch `path`, `afresh` by dropping its watch on
+    /// the path first. A path the watcher will not take, one not there
+    /// among them, is passed over.
+    fn watching(&self, path: &Path, afresh: bool) {
+        let Some(watcher) = &self.watcher else {
             return;
         };
-        for path in self.followed.iter().filter(|p| !p.is_dir()) {
-            let _ = w.unwatch(path);
-            let _ = w.watch(path, RecursiveMode::NonRecursive);
+        // notify's `Watcher::unwatch` and `Watcher::watch` take
+        // `&mut self`: these two borrows are the mutable references
+        // that interface demands, and the only ones here.
+        if afresh {
+            let _ = watcher.borrow_mut().unwatch(path);
         }
+        let _ = watcher
+            .borrow_mut()
+            .watch(path, RecursiveMode::NonRecursive);
     }
 }
 
@@ -182,9 +199,9 @@ fn changes(kind: &EventKind) -> bool {
 pub fn until<T>(
     paths: &[PathBuf],
     deadline: Option<Instant>,
-    mut ready: impl FnMut() -> Result<Option<T>, CliError>,
+    ready: impl Fn() -> Result<Option<T>, CliError>,
 ) -> Result<Option<T>, CliError> {
-    let mut change = Change::watch(paths);
+    let change = Change::watch(paths);
     loop {
         if let Some(value) = ready()? {
             return Ok(Some(value));
@@ -195,14 +212,24 @@ pub fn until<T>(
     }
 }
 
-/// Call `look` now and after each change to `paths`, and at least every
-/// `every`, until `stop` is set: the loop a window's follower runs.
-pub fn follow(paths: &[PathBuf], every: Duration, stop: &AtomicBool, mut look: impl FnMut()) {
-    let mut change = Change::watch(paths);
-    while !stop.load(Ordering::Relaxed) {
-        look();
-        change.wait(Some(Instant::now() + every));
-    }
+/// Pass `state` through `look` now and after each change to `paths`,
+/// and at least every `every`, until `stop` is set: the loop a window's
+/// follower runs, each look given what the look before it left.
+pub fn follow<S>(
+    paths: &[PathBuf],
+    every: Duration,
+    stop: &AtomicBool,
+    state: S,
+    look: impl Fn(S) -> S,
+) {
+    let change = Change::watch(paths);
+    std::iter::repeat(())
+        .take_while(|()| !stop.load(Ordering::Relaxed))
+        .fold(state, |state, ()| {
+            let next = look(state);
+            change.wait(Some(Instant::now() + every));
+            next
+        });
 }
 
 #[cfg(test)]
