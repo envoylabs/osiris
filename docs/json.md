@@ -340,8 +340,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   record of its use, or null where either event's time is unknown;
   `partial`, `turns`, `messages`, `tool_calls` and `largest_prompt` as
   the event has them; and `models`, each with `model`, its name in the
-  tool's own naming or null where the run's output names none, and
-  `tokens`, the event's counts for it.
+  tool's own naming or null where the run's output names none or its
+  name was left out, `left_out`, true where the output named it and the
+  text checks refused the name, and `tokens`, the event's counts for it.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -491,7 +492,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   it worked more, and is overhead where it worked none. Its text carries `model.{n}`, the
   name of `models[n]` where the run's output names it and the name
   passes the checks every text passes; a name they refuse is left out
-  and the model's numbers kept, so the run's stop is still recorded.
+  and the model's numbers kept, so the run's stop is still recorded,
+  and its position in `models` listed in the event's `left_out`, which
+  is itself left out where empty, so a name refused is told from one
+  the output never gave.
   What each count includes is the agent tool's: for `codex` whether the cache counts
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)

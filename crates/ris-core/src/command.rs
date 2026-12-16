@@ -23,11 +23,13 @@ use crate::transitions::{
 
 /// What a run used, as a run's stop records it: the numbers, and the
 /// name of each of `usage.models`, in its order, where the run's output
-/// names it and the name passes the text checks.
+/// names it and the name passes the text checks; `left_out`, the
+/// positions of those the output named whose name the checks refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunUsed {
     pub usage: RunUsage,
     pub models: Vec<Option<Text>>,
+    pub left_out: Vec<u32>,
 }
 
 /// What an actor asks for. Every free-text field is a [`Text`], so it
@@ -1468,6 +1470,7 @@ fn run_stop(
             seat: seat.clone(),
             run: *run,
             usage: used.usage.clone(),
+            left_out: used.left_out.clone(),
         });
         for (n, model) in used.models.iter().enumerate() {
             if let Some(name) = model {

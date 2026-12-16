@@ -146,8 +146,12 @@ pub struct RunUse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ModelUse {
     /// The model, in the agent tool's own naming; null where the run's
-    /// output names none.
+    /// output names none, or where `left_out` is true.
     pub model: Option<String>,
+    /// The run's output named the model, and the name was left out of
+    /// the log because the text checks (the confidentiality scan, a
+    /// length limit) refused it.
+    pub left_out: bool,
     pub tokens: ris_core::primitives::ModelTokens,
 }
 
@@ -167,12 +171,13 @@ pub fn last_run_use(l: &Loaded, seat: &str) -> Option<RunUse> {
 /// What the run of `seat` whose start the event at `run` recorded used,
 /// as its `run_used` event records it; `None` where none does.
 pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
-    let (event, usage) = l.log.iter().rev().find_map(|e| match &e.structure {
+    let (event, usage, left_out) = l.log.iter().rev().find_map(|e| match &e.structure {
         Structure::RunUsed {
             seat: s,
             run: r,
             usage,
-        } if s.0 == seat && *r == run => Some((e, usage)),
+            left_out,
+        } if s.0 == seat && *r == run => Some((e, usage, left_out)),
         _ => None,
     })?;
     let started = l.event(run).map_or(0, |e| e.at);
@@ -188,6 +193,7 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
                 model: l
                     .log_text(event.seq, &format!("model.{n}"))
                     .map(str::to_owned),
+                left_out: u32::try_from(n).is_ok_and(|n| left_out.contains(&n)),
                 tokens: tokens.clone(),
             })
             .collect(),

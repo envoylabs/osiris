@@ -906,8 +906,8 @@ fn held_at_start(l: &ris::project::Loaded, at: u64) -> BTreeSet<ItemId> {
 /// text. `None` where the file cannot be read or its output reports no
 /// use. It never fails: the use is extra to the stop, which is recorded
 /// whatever happens to it, so a model's name the text checks refuse
-/// (the confidentiality scan, a length limit) is left out, as for a
-/// model the output does not name, and its numbers are kept.
+/// (the confidentiality scan, a length limit) is left out and its
+/// position recorded in `left_out`, and its numbers are kept.
 fn run_used(
     p: &Project,
     reads: &dyn Adapter,
@@ -917,14 +917,24 @@ fn run_used(
     let used = std::fs::read_to_string(log)
         .ok()
         .and_then(|text| reads.run_usage(&text, holding))?;
-    let models = used
+    let checked: Vec<Option<Result<_, _>>> = used
         .models
         .iter()
-        .map(|m| m.as_deref().and_then(|name| p.text("model", name).ok()))
+        .map(|m| m.as_deref().map(|name| p.text("model", name)))
+        .collect();
+    let left_out = (0u32..)
+        .zip(&checked)
+        .filter(|(_, c)| matches!(c, Some(Err(_))))
+        .map(|(n, _)| n)
+        .collect();
+    let models = checked
+        .into_iter()
+        .map(|c| c.and_then(Result::ok))
         .collect();
     Some(RunUsed {
         usage: used.usage,
         models,
+        left_out,
     })
 }
 

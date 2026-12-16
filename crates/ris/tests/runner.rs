@@ -574,7 +574,18 @@ fn a_run_whose_model_name_is_refused_is_still_recorded_as_stopped() {
     assert_eq!(used.len(), 1, "the use is recorded");
     assert_eq!(used[0]["structure"]["usage"]["models"][0]["output"], 40);
     assert_eq!(used[0]["text"].get("model.0"), None, "the name is left out");
+    assert_eq!(
+        used[0]["structure"]["left_out"],
+        serde_json::json!([0]),
+        "the log says the name was left out, not that none was given"
+    );
     assert!(!p.ris(&["log"]).contains(&name));
+    let shown = p.ris(&["logs", "wren"]);
+    assert!(
+        shown.contains("model's name left out: the text checks refused it"),
+        "{shown}"
+    );
+    assert!(!shown.contains(&name), "{shown}");
     // The seat is not left running: it starts again.
     p.ris(&["seat", "start", "wren"]);
     assert_eq!(p.events("run_stopped").len(), 2);

@@ -1262,6 +1262,8 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         usage: Some(crate::command::RunUsed {
             usage: usage.clone(),
             models: vec![Some(t("a-model")), None],
+            // The second model's name was refused by the text checks.
+            left_out: vec![1],
         }),
     });
     let written = &h.log[before..];
@@ -1273,6 +1275,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
             seat: agent("rook"),
             run,
             usage,
+            left_out: vec![1],
         }
     );
     let said = |field| written[1].text_field(field).map(|t| t.as_str().to_owned());
@@ -1392,6 +1395,32 @@ fn a_runs_use_with_no_shares_is_stored_as_before_shares_existed() {
     assert_eq!(
         stored["shares"],
         serde_json::json!([{"to": {"shared": ["I-1", "I-2"]}, "models": []}])
+    );
+}
+
+#[test]
+fn a_run_used_event_with_no_name_left_out_serialises_as_before() {
+    // An event written before left_out existed must serialise as it was
+    // written, so its hash holds.
+    let before = r#"{"event":"run_used","seat":"rook","run":4,"usage":{"partial":false,"models":[],"turns":null,"messages":1,"tool_calls":0,"largest_prompt":null}}"#;
+    let event: Structure = serde_json::from_str(before).unwrap();
+    assert!(matches!(&event, Structure::RunUsed { left_out, .. } if left_out.is_empty()));
+    assert_eq!(serde_json::to_string(&event).unwrap(), before);
+    let Structure::RunUsed {
+        seat, run, usage, ..
+    } = event
+    else {
+        unreachable!()
+    };
+    let refused = Structure::RunUsed {
+        seat,
+        run,
+        usage,
+        left_out: vec![0],
+    };
+    assert_eq!(
+        serde_json::to_value(&refused).unwrap()["left_out"],
+        serde_json::json!([0])
     );
 }
 

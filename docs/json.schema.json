@@ -3341,8 +3341,12 @@
     "ModelUse": {
       "description": "The tokens one model used in a run.",
       "properties": {
+        "left_out": {
+          "description": "The run's output named the model, and the name was left out of\nthe log because the text checks (the confidentiality scan, a\nlength limit) refused it.",
+          "type": "boolean"
+        },
         "model": {
-          "description": "The model, in the agent tool's own naming; null where the run's\noutput names none.",
+          "description": "The model, in the agent tool's own naming; null where the run's\noutput names none, or where `left_out` is true.",
           "type": [
             "string",
             "null"
@@ -3354,6 +3358,7 @@
       },
       "required": [
         "model",
+        "left_out",
         "tokens"
       ],
       "type": "object"
@@ -6780,11 +6785,19 @@
         },
         {
           "additionalProperties": false,
-          "description": "What a seat's run used, as its agent tool reported it, written\nwith the `RunStopped` of a run whose output reports any use.\n`run` is the `RunStarted` event of the run, whose sequence number\nits run file carries. The text part carries `model.{n}` for each\nof `usage.models` whose model the output names.",
+          "description": "What a seat's run used, as its agent tool reported it, written\nwith the `RunStopped` of a run whose output reports any use.\n`run` is the `RunStarted` event of the run, whose sequence number\nits run file carries. The text part carries `model.{n}` for each\nof `usage.models` whose model the output names. `left_out` lists,\nin order, the positions in `usage.models` of each model the\noutput named whose name the text checks refused (the\nconfidentiality scan, a length limit), so it is not in the text\npart; it is left out when empty, as an event written before it\nexisted has none.",
           "properties": {
             "event": {
               "const": "run_used",
               "type": "string"
+            },
+            "left_out": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             },
             "run": {
               "format": "uint64",

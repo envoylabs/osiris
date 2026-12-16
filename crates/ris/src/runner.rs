@@ -320,13 +320,15 @@ pub fn usage_lines(used: &crate::status::RunUse) -> Vec<String> {
     out
 }
 
-/// One model's tokens in a run, on one line.
+/// One model's tokens in a run, on one line. A model whose name the text
+/// checks refused is said to be left out, not unnamed.
 fn model_use_line(m: &crate::status::ModelUse) -> String {
-    format!(
-        "  {}: {}",
-        m.model.as_deref().unwrap_or("model not named"),
-        tokens_words(&m.tokens)
-    )
+    let name = match (&m.model, m.left_out) {
+        (Some(name), _) => name.as_str(),
+        (None, true) => "model's name left out: the text checks refused it",
+        (None, false) => "model not named",
+    };
+    format!("  {name}: {}", tokens_words(&m.tokens))
 }
 
 /// Tokens of each kind in words, a count that is not known said to be

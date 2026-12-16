@@ -220,11 +220,18 @@ pub enum Structure {
     /// with the `RunStopped` of a run whose output reports any use.
     /// `run` is the `RunStarted` event of the run, whose sequence number
     /// its run file carries. The text part carries `model.{n}` for each
-    /// of `usage.models` whose model the output names.
+    /// of `usage.models` whose model the output names. `left_out` lists,
+    /// in order, the positions in `usage.models` of each model the
+    /// output named whose name the text checks refused (the
+    /// confidentiality scan, a length limit), so it is not in the text
+    /// part; it is left out when empty, as an event written before it
+    /// existed has none.
     RunUsed {
         seat: AgentName,
         run: u64,
         usage: RunUsage,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<u32>,
     },
     /// A seat reported a fault in its setup: something its sandbox or
     /// permissions do not let it do, for the person to fix in the
