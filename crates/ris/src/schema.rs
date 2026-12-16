@@ -1206,8 +1206,7 @@ pub struct SeatStatus {
     /// is not the per-role list of commands; empty where it is.
     pub held_by: Vec<String>,
     /// The work of `ris done` or `ris merge` that the seat's commands
-    /// left running apart from them, which the seat waits on; empty
-    /// where none runs.
+    /// left running apart from them; empty where none runs.
     pub work: Vec<SeatWork>,
 }
 

@@ -5688,7 +5688,7 @@
           ]
         },
         "work": {
-          "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them, which the seat waits on; empty\nwhere none runs.",
+          "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them; empty where none runs.",
           "items": {
             "$ref": "#/$defs/SeatWork"
           },
