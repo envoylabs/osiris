@@ -1,26 +1,50 @@
 //! The tests run `ris` through one helper (`common::ris_command`,
 //! `common::ris`), so what reaches it from the environment is decided
-//! in one place. The test sources are read for a test that names the
-//! program under test itself, and so builds a command of its own for it.
+//! in one place. The test sources are read for a test that builds a
+//! command of its own for the program under test.
 
 mod common;
 
-/// The lines of `source` that name the program under test: an `env!`
-/// of `CARGO_BIN_EXE_ris`. Text inside a string or a comment is not
-/// code and is not read.
+/// Whether `node` names the program under test outside the helper: an
+/// `env!` of `CARGO_BIN_EXE_ris`, or a `Command::new` given the
+/// helper's constant (`RIS`, `common::RIS`). The constant passed as a
+/// value, such as an env var or a path, is not a command and passes.
+fn names_it(node: tree_sitter::Node, source: &str) -> bool {
+    let text = |n: tree_sitter::Node| &source[n.byte_range()];
+    let last = |n: tree_sitter::Node| text(n).rsplit("::").next().map(str::trim);
+    match node.kind() {
+        "macro_invocation" => {
+            node.child_by_field_name("macro")
+                .is_some_and(|m| last(m) == Some("env"))
+                && text(node).contains("CARGO_BIN_EXE_ris")
+        }
+        "call_expression" => {
+            let function = node.child_by_field_name("function");
+            let new_command = function.is_some_and(|f| {
+                let t = text(f);
+                t == "Command::new" || t.ends_with("::Command::new")
+            });
+            let args = node.child_by_field_name("arguments");
+            let given_ris = args.is_some_and(|a| {
+                a.named_child(0)
+                    .is_some_and(|arg| a.named_child_count() == 1 && last(arg) == Some("RIS"))
+            });
+            new_command && given_ris
+        }
+        _ => false,
+    }
+}
+
+/// The lines of `source` that name the program under test outside the
+/// helper ([`names_it`]). Text inside a string or a comment is not code
+/// and is not read.
 fn names_the_program(source: &str) -> Vec<usize> {
     let tree = common::parse_rust(source);
-    let text = |n: tree_sitter::Node| &source[n.byte_range()];
     let mut cursor = tree.walk();
     let mut stack = vec![tree.root_node()];
     let mut found = Vec::new();
     while let Some(node) = stack.pop() {
-        let names = node.kind() == "macro_invocation"
-            && node
-                .child_by_field_name("macro")
-                .is_some_and(|m| text(m).rsplit("::").next() == Some("env"))
-            && text(node).contains("CARGO_BIN_EXE_ris");
-        if names {
+        if names_it(node, source) {
             found.push(node.start_position().row + 1);
         }
         stack.extend(node.children(&mut cursor));
@@ -45,8 +69,17 @@ fn b() {
     let other = env!("CARGO_PKG_NAME");
     let out = common::ris(dir, "heron", &["ready"]);
 }
+
+fn c(dir: &Path) {
+    let out = Command::new(common::RIS).current_dir(dir).run();
+    let out = std::process::Command::new(RIS).run();
+    let under_test = common::program_command(Path::new(common::RIS), dir, None);
+    let close = common::ris_command(dir, None).env("RIS_UNDER_TEST", common::RIS);
+    let same = fs::canonicalize(common::RIS).unwrap();
+    let git = Command::new("git").run();
+}
 "#;
-    assert_eq!(names_the_program(planted), [3, 4]);
+    assert_eq!(names_the_program(planted), [3, 4, 15, 16]);
 }
 
 #[test]
@@ -68,8 +101,10 @@ fn no_test_runs_ris_outside_the_helper() {
         .collect();
     assert!(
         found.is_empty(),
-        "names the program under test; run it with common::ris_command or \
-         common::ris, or name it as common::RIS:\n  {}",
+        "builds a command for the program under test; run it with \
+         common::ris_command, common::program_command or common::ris \
+         (common::RIS is for a value, such as an env var or a path, \
+         never for a Command of a test's own):\n  {}",
         found.join("\n  ")
     );
 }
