@@ -21,15 +21,24 @@ use crate::transitions::{
     self, ActionStateKind, CommandKind, DecisionStateKind, FollowUpStateKind, ItemStateKind, Move,
 };
 
-/// What a run used, as a run's stop records it: the numbers, and the
-/// name of each of `usage.models`, in its order, where the run's output
-/// names it and the name passes the text checks; `left_out`, the
-/// positions of those the output named whose name the checks refused.
+/// What a run used, as a run's stop records it: the numbers, and what
+/// is known of the name of each of `usage.models`, in its order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunUsed {
     pub usage: RunUsage,
-    pub models: Vec<Option<Text>>,
-    pub left_out: Vec<u32>,
+    pub models: Vec<ModelName>,
+}
+
+/// The name of one model a run used, as the run's output gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelName {
+    /// The output names it, and the name passes the text checks.
+    Named(Text),
+    /// The output does not name it.
+    NotGiven,
+    /// The output names it, and the text checks (the confidentiality
+    /// scan, a length limit) refuse the name, so it is not recorded.
+    LeftOut,
 }
 
 /// What an actor asks for. Every free-text field is a [`Text`], so it
@@ -1447,7 +1456,8 @@ fn run_start(
 
 /// A run's stop, and what it used where its output reports any: the
 /// use as an event of its own beside the stop, naming the run by the
-/// event that started it, with each model's name in its text.
+/// event that started it, with each model's name in its text and the
+/// position of each name left out in its `left_out`.
 fn run_stop(
     state: &State,
     seat: &AgentName,
@@ -1466,20 +1476,32 @@ fn run_stop(
         status,
     })];
     if let Some(used) = used {
-        let mut e = Effect::new(Structure::RunUsed {
-            seat: seat.clone(),
-            run: *run,
-            usage: used.usage.clone(),
-            left_out: used.left_out.clone(),
-        });
-        for (n, model) in used.models.iter().enumerate() {
-            if let Some(name) = model {
-                e = e.with(&format!("model.{n}"), name);
-            }
-        }
-        effects.push(e);
+        effects.push(run_used_effect(seat, *run, used));
     }
     Ok(effects)
+}
+
+/// The `run_used` event of a run: `left_out` and the text part both
+/// read from the one name per model, so they cannot disagree.
+fn run_used_effect(seat: &AgentName, run: u64, used: &RunUsed) -> Effect {
+    let left_out = (0u32..)
+        .zip(&used.models)
+        .filter(|(_, m)| **m == ModelName::LeftOut)
+        .map(|(n, _)| n)
+        .collect();
+    let event = Effect::new(Structure::RunUsed {
+        seat: seat.clone(),
+        run,
+        usage: used.usage.clone(),
+        left_out,
+    });
+    used.models
+        .iter()
+        .enumerate()
+        .fold(event, |e, (n, model)| match model {
+            ModelName::Named(name) => e.with(&format!("model.{n}"), name),
+            ModelName::NotGiven | ModelName::LeftOut => e,
+        })
 }
 
 fn check_spot_phase(state: &State, by: &AgentName, phase: PhaseId) -> Result<(), Refusal> {

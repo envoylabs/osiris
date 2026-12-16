@@ -1247,6 +1247,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
                 ..Default::default()
             },
             crate::primitives::ModelTokens::default(),
+            crate::primitives::ModelTokens::default(),
         ],
         turns: Some(6),
         messages: 3,
@@ -1261,9 +1262,11 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         status: Some(0),
         usage: Some(crate::command::RunUsed {
             usage: usage.clone(),
-            models: vec![Some(t("a-model")), None],
-            // The second model's name was refused by the text checks.
-            left_out: vec![1],
+            models: vec![
+                ModelName::Named(t("a-model")),
+                ModelName::LeftOut,
+                ModelName::NotGiven,
+            ],
         }),
     });
     let written = &h.log[before..];
@@ -1276,11 +1279,13 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
             run,
             usage,
             left_out: vec![1],
-        }
+        },
+        "only the name the text checks refused is listed as left out"
     );
     let said = |field| written[1].text_field(field).map(|t| t.as_str().to_owned());
     assert_eq!(said("model.0").as_deref(), Some("a-model"));
     assert_eq!(said("model.1"), None);
+    assert_eq!(said("model.2"), None);
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 

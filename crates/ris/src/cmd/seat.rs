@@ -9,7 +9,7 @@ use ris::config::{AgentConfig, Change, ChecksConfig, ListChange, RunnerConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
-use ris_core::command::{Command, RunUsed};
+use ris_core::command::{Command, ModelName, RunUsed};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId};
 use ris_core::primitives::ConfigCommand;
@@ -906,8 +906,8 @@ fn held_at_start(l: &ris::project::Loaded, at: u64) -> BTreeSet<ItemId> {
 /// text. `None` where the file cannot be read or its output reports no
 /// use. It never fails: the use is extra to the stop, which is recorded
 /// whatever happens to it, so a model's name the text checks refuse
-/// (the confidentiality scan, a length limit) is left out and its
-/// position recorded in `left_out`, and its numbers are kept.
+/// (the confidentiality scan, a length limit) is recorded as left out,
+/// and its numbers are kept.
 fn run_used(
     p: &Project,
     reads: &dyn Adapter,
@@ -917,24 +917,18 @@ fn run_used(
     let used = std::fs::read_to_string(log)
         .ok()
         .and_then(|text| reads.run_usage(&text, holding))?;
-    let checked: Vec<Option<Result<_, _>>> = used
+    let models = used
         .models
         .iter()
-        .map(|m| m.as_deref().map(|name| p.text("model", name)))
-        .collect();
-    let left_out = (0u32..)
-        .zip(&checked)
-        .filter(|(_, c)| matches!(c, Some(Err(_))))
-        .map(|(n, _)| n)
-        .collect();
-    let models = checked
-        .into_iter()
-        .map(|c| c.and_then(Result::ok))
+        .map(|m| match m.as_deref().map(|name| p.text("model", name)) {
+            Some(Ok(name)) => ModelName::Named(name),
+            Some(Err(_)) => ModelName::LeftOut,
+            None => ModelName::NotGiven,
+        })
         .collect();
     Some(RunUsed {
         usage: used.usage,
         models,
-        left_out,
     })
 }
 

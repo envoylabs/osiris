@@ -564,7 +564,10 @@ fn a_run_whose_model_name_is_refused_is_still_recorded_as_stopped() {
         "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
         "modelUsage": {name.clone(): {"inputTokens": 3, "outputTokens": 40,
                                       "cacheReadInputTokens": 0,
-                                      "cacheCreationInputTokens": 0}}
+                                      "cacheCreationInputTokens": 0},
+                       "a-model": {"inputTokens": 1, "outputTokens": 7,
+                                   "cacheReadInputTokens": 0,
+                                   "cacheCreationInputTokens": 0}}
     });
     fs::write(&p.output, format!("{result}\n")).unwrap();
 
@@ -572,14 +575,40 @@ fn a_run_whose_model_name_is_refused_is_still_recorded_as_stopped() {
     assert_eq!(p.events("run_stopped").len(), 1, "the stop is recorded");
     let used = p.events("run_used");
     assert_eq!(used.len(), 1, "the use is recorded");
-    assert_eq!(used[0]["structure"]["usage"]["models"][0]["output"], 40);
-    assert_eq!(used[0]["text"].get("model.0"), None, "the name is left out");
+    // The order of the models is the adapter's: find each by its output.
+    let at = |output: u64| {
+        used[0]["structure"]["usage"]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|m| m["output"] == output)
+            .unwrap()
+    };
+    let (refused, passed) = (at(40), at(7));
+    assert_eq!(
+        used[0]["text"].get(format!("model.{refused}")),
+        None,
+        "the name is left out"
+    );
+    assert_eq!(used[0]["text"][format!("model.{passed}")], "a-model");
     assert_eq!(
         used[0]["structure"]["left_out"],
-        serde_json::json!([0]),
+        serde_json::json!([refused]),
         "the log says the name was left out, not that none was given"
     );
     assert!(!p.ris(&["log"]).contains(&name));
+    let status: Value = serde_json::from_str(&p.ris(&["--json", "status"])).unwrap();
+    let wren = status["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "wren")
+        .unwrap();
+    let models = &wren["last_run"]["models"];
+    assert_eq!(models[refused]["model"], Value::Null, "{wren}");
+    assert_eq!(models[refused]["left_out"], true, "{wren}");
+    assert_eq!(models[passed]["model"], "a-model", "{wren}");
+    assert_eq!(models[passed]["left_out"], false, "{wren}");
     let shown = p.ris(&["logs", "wren"]);
     assert!(
         shown.contains("model's name left out: the text checks refused it"),
