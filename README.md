@@ -47,8 +47,9 @@ and spot checks use the rules the project keeps.
 
 The skills osiris ships (onboarding a project, a code review, a simplify
 pass and a security review) are built into `ris`: `ris skill` lists
-them, and `ris skill --install` writes them into each agent tool's own
-skills folder. When a seat's run stops, what it used is recorded:
+them, and `ris skill --install` writes them into the skills folder of
+each agent tool whose program it finds on PATH; for a tool it does not
+find it writes nothing and says so. When a seat's run stops, what it used is recorded:
 `ris logs <seat>` shows the run's tokens and spend, and `ris show I-n`
 the tokens of the runs that worked the item.
 
