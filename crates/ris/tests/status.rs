@@ -3,10 +3,10 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 mod common;
-use common::Run;
+use common::{Run, ris};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -17,20 +17,7 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {}", args.join(" "));
 }
 
-fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    if let Some(a) = agent {
-        cmd.env("RIS_AGENT", a);
-    }
-    cmd.run()
-}
-
-fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
+fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
     assert!(
         out.status.success(),
@@ -51,7 +38,7 @@ fn status_shows_where_each_seat_is() {
     fs::write(main.join("README"), "base\n").unwrap();
     git(&main, &["add", "-A"]);
     git(&main, &["commit", "-q", "-m", "base"]);
-    ok(&main, None, &["init", "--local"]);
+    ok(&main, "person", &["init", "--local"]);
     let config = main.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -61,19 +48,27 @@ fn status_shows_where_each_seat_is() {
         ),
     )
     .unwrap();
-    ok(&main, None, &["seat", "add", "rook", "--role", "builder"]);
-    ok(&main, None, &["seat", "add", "kite", "--role", "builder"]);
-    ok(&main, None, &["phase", "open", "status"]);
-    ok(&main, None, &["item", "add", "a task"]);
-    ok(&main, None, &["worktree", "rook"]);
+    ok(
+        &main,
+        "person",
+        &["seat", "add", "rook", "--role", "builder"],
+    );
+    ok(
+        &main,
+        "person",
+        &["seat", "add", "kite", "--role", "builder"],
+    );
+    ok(&main, "person", &["phase", "open", "status"]);
+    ok(&main, "person", &["item", "add", "a task"]);
+    ok(&main, "person", &["worktree", "rook"]);
     let rook = base.join("proj-rook");
-    ok(&rook, Some("rook"), &["claim", "I-1"]);
+    ok(&rook, "rook", &["claim", "I-1"]);
     fs::write(rook.join("a.txt"), "a\n").unwrap();
     git(&rook, &["add", "-A"]);
     git(&rook, &["commit", "-q", "-m", "wip"]);
     fs::write(rook.join("b.txt"), "b\n").unwrap();
 
-    let out = ok(&main, None, &["--json", "status"]);
+    let out = ok(&main, "person", &["--json", "status"]);
     assert!(
         !out.contains(base.to_str().unwrap()),
         "no absolute path: {out}"
@@ -108,7 +103,7 @@ fn status_shows_where_each_seat_is() {
         assert_eq!(s["branch"], "main", "{s}");
     }
 
-    let text = ok(&main, None, &["status"]);
+    let text = ok(&main, "person", &["status"]);
     assert!(text.contains("no worktree (ris worktree kite)"), "{text}");
     assert!(
         text.contains("+1 -0") && text.contains("holds I-1"),

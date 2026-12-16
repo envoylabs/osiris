@@ -8,10 +8,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+mod ris;
 mod run;
+mod sources;
 // As for dead code above: each test file uses its own part.
 #[allow(unused_imports)]
+pub use ris::{RIS, program_command, ris, ris_command};
+#[allow(unused_imports)]
 pub use run::{Run, describe, exited, finish, finish_within, stop};
+#[allow(unused_imports)]
+pub use sources::{parse_rust, test_sources, tests_dir};
 
 /// The longest a test waits for a condition that a working `ris` meets
 /// in well under a second, or for a process it started to end. Seats

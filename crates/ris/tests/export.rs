@@ -3,25 +3,15 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 
 use ris_core::event::{Event, verify};
 use ris_core::state::State;
 
 mod common;
-use common::Run;
-
-fn ris(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .run()
-}
+use common::ris;
 
 fn ok(dir: &Path, args: &[&str]) {
-    let out = ris(dir, args);
+    let out = ris(dir, "person", args);
     assert!(
         out.status.success(),
         "ris {}: {}",
@@ -42,7 +32,7 @@ fn closed_phases_export_verify_and_replay() {
     ok(&repo, &["init"]);
     let config = repo.join(".osiris/config.toml");
     // The denylist gate refuses the first phase until it is filled.
-    let r = ris(&repo, &["phase", "open", "first"]);
+    let r = ris(&repo, "person", &["phase", "open", "first"]);
     assert_eq!(r.status.code(), Some(1));
     let c = fs::read_to_string(&config).unwrap();
     fs::write(
@@ -87,7 +77,7 @@ fn closed_phases_export_verify_and_replay() {
     // Exporting again is a no-op; a file that changed is refused.
     ok(&repo, &["export", out.to_str().unwrap()]);
     fs::write(out.join("P-1.jsonl"), "tampered\n").unwrap();
-    let r = ris(&repo, &["export", out.to_str().unwrap()]);
+    let r = ris(&repo, "person", &["export", out.to_str().unwrap()]);
     assert_eq!(r.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&r.stderr).contains("P-1.jsonl exists and differs"));
 
@@ -99,7 +89,7 @@ fn closed_phases_export_verify_and_replay() {
     );
     fs::write(&config, c).unwrap();
     let fresh = base.join("fresh");
-    let r = ris(&repo, &["export", fresh.to_str().unwrap()]);
+    let r = ris(&repo, "person", &["export", fresh.to_str().unwrap()]);
     assert_eq!(r.status.code(), Some(1));
     let err = String::from_utf8_lossy(&r.stderr);
     assert!(

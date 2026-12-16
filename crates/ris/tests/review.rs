@@ -6,7 +6,7 @@
 //! at the review until it stands.
 
 mod common;
-use common::Run;
+use common::{Run, ris, ris_command};
 
 use std::fs;
 use std::io::Write;
@@ -24,21 +24,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .run();
     assert!(out.status.success(), "git {}", args.join(" "));
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-fn command(dir: &Path, agent: &str, args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ris"));
-    c.args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    c
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    command(dir, agent, args).run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -62,7 +47,8 @@ fn data(dir: &Path, args: &[&str]) -> Value {
 
 /// The person's command with `input` on its standard input, as lines.
 fn with_input(dir: &Path, args: &[&str], input: &str) -> Output {
-    let mut child = command(dir, "person", args)
+    let mut child = ris_command(dir, Some("person"))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -70,16 +70,9 @@ impl Run {
             self.base.join("bin").display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ris"));
-        c.current_dir(dir)
-            .envs(common::GIT_IDENTITY)
-            .env_remove("RIS_ROOT")
-            .env_remove("RIS_AGENT")
-            .env("NO_COLOR", "1")
-            .env("PATH", path);
-        if let Some(agent) = agent {
-            c.env("RIS_AGENT", agent);
-        }
+        // `Command` is built through `&mut self`: std offers no other way.
+        let mut c = common::ris_command(dir, agent);
+        c.env("PATH", path);
         c
     }
 

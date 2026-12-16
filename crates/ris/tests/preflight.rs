@@ -77,12 +77,8 @@ impl Rig {
             self.bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        common::ris_command(&self.repo, Some(agent.unwrap_or("person")))
             .args(args)
-            .current_dir(&self.repo)
-            .env("RIS_AGENT", agent.unwrap_or("person"))
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", path)
             .run()
     }

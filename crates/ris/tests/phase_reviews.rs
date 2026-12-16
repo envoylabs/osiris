@@ -7,7 +7,7 @@
 //! `ris phase review` say where each kind stands.
 
 mod common;
-use common::Run;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,18 +23,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .run();
     assert!(out.status.success(), "git {}", args.join(" "));
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env_remove("RIS_SEAT")
-        .env("NO_COLOR", "1")
-        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

@@ -78,12 +78,8 @@ impl Rig {
         // A home of the test's own, so the skills `ris up` checks for are
         // in a folder the test controls and never the machine's.
         let home = self.bin.with_file_name("home");
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        common::ris_command(&self.repo, Some(agent.unwrap_or("person")))
             .args(args)
-            .current_dir(&self.repo)
-            .env("RIS_AGENT", agent.unwrap_or("person"))
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", path)
             .env("HOME", home)
             .run()
@@ -1205,12 +1201,8 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
         std::env::var("PATH").unwrap_or_default()
     );
     let follow = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        common::ris_command(&rig.repo, Some("person"))
             .args(args)
-            .current_dir(&rig.repo)
-            .env("RIS_AGENT", "person")
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", &path)
             .stdout(std::process::Stdio::piped())
             .process_group(0)

@@ -45,12 +45,8 @@ struct World {
 
 impl World {
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        common::ris_command(&self.repo, Some(agent.unwrap_or("person")))
             .args(args)
-            .current_dir(&self.repo)
-            .env("RIS_AGENT", agent.unwrap_or("person"))
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", &self.bin)
             .env("HOME", &self.home)
             // The tool's own setup is the one under this home, never the
@@ -77,11 +73,8 @@ impl World {
     fn hook_answer(&self, command: &str, asked: &str) -> String {
         let words: Vec<&str> = command.split(' ').collect();
         assert_eq!(words[0], "ris", "{command}");
-        let mut hook = Command::new(env!("CARGO_BIN_EXE_ris"))
+        let mut hook = common::ris_command(&self.home, None)
             .args(&words[1..])
-            .current_dir(&self.home)
-            .env_remove("RIS_AGENT")
-            .env_remove("RIS_ROOT")
             .env("PATH", &self.bin)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

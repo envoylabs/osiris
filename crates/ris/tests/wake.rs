@@ -3,11 +3,9 @@
 //! and the wait for the log's head ends at the event written.
 
 mod common;
-use common::Run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use ris::log_wait::{Moved, past};
@@ -31,13 +29,11 @@ fn project(name: &str) -> PathBuf {
 
 /// Add an item to the backlog from a ris process of its own.
 fn add_item_from_another_process(root: &Path) {
-    let out = Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(["item", "add", "from another process", "--phase", "none"])
-        .current_dir(root)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env_remove("RIS_SEAT")
-        .run();
+    let out = common::ris(
+        root,
+        "person",
+        &["item", "add", "from another process", "--phase", "none"],
+    );
     assert!(
         out.status.success(),
         "{}",

@@ -5,24 +5,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 
 use serde_json::Value;
 
 mod common;
-use common::Run;
+use common::ris;
 
-fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent.unwrap_or("person"))
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    cmd.run()
-}
-
-fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
+fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
     assert!(
         out.status.success(),
@@ -36,7 +25,7 @@ fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
 fn raise_substantive(dir: &Path, about: &str) {
     ok(
         dir,
-        Some("heron"),
+        "heron",
         &[
             "decision",
             "raise",
@@ -103,7 +92,7 @@ fn every_edge_is_drawn_once_and_matches_the_json() {
     let dir = std::env::temp_dir().join(format!("ris-graph-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    ok(&dir, None, &["init"]);
+    ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -116,13 +105,17 @@ fn every_edge_is_drawn_once_and_matches_the_json() {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "graph"]);
+    ok(&dir, "person", &["phase", "open", "graph"]);
     let long = "a goal long enough that its line is cut at the edge of the screen ".repeat(2);
-    ok(&dir, None, &["item", "add", &long]);
-    ok(&dir, None, &["item", "add", "second", "--depends", "I-1"]);
+    ok(&dir, "person", &["item", "add", &long]);
     ok(
         &dir,
-        None,
+        "person",
+        &["item", "add", "second", "--depends", "I-1"],
+    );
+    ok(
+        &dir,
+        "person",
         &[
             "item",
             "add",
@@ -133,19 +126,19 @@ fn every_edge_is_drawn_once_and_matches_the_json() {
             "I-2",
         ],
     );
-    ok(&dir, None, &["item", "add", "to be replaced"]);
-    ok(&dir, None, &["item", "add", "the replacement"]);
-    ok(&dir, None, &["item", "add", "alone"]);
+    ok(&dir, "person", &["item", "add", "to be replaced"]);
+    ok(&dir, "person", &["item", "add", "the replacement"]);
+    ok(&dir, "person", &["item", "add", "alone"]);
     // D-1 blocks I-1; D-2 blocked I-4, which I-5 replaced: it informs I-5.
-    ok(&dir, Some("heron"), &["claim", "I-1"]);
+    ok(&dir, "heron", &["claim", "I-1"]);
     raise_substantive(&dir, "I-1");
-    ok(&dir, Some("heron"), &["claim", "I-4"]);
+    ok(&dir, "heron", &["claim", "I-4"]);
     raise_substantive(&dir, "I-4");
-    ok(&dir, None, &["item", "supersede", "I-4", "--by", "I-5"]);
+    ok(&dir, "person", &["item", "supersede", "I-4", "--by", "I-5"]);
 
-    let text = ok(&dir, None, &["summary"]);
+    let text = ok(&dir, "person", &["summary"]);
     let mut drawn = edges_drawn(&text);
-    let out = ris(&dir, None, &["--json", "summary"]);
+    let out = ris(&dir, "person", &["--json", "summary"]);
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let mut want: Vec<(String, String, String)> = v["data"]["graph"]["edges"]
         .as_array()
@@ -195,7 +188,7 @@ fn every_edge_is_drawn_once_and_matches_the_json() {
         "{v}"
     );
     // Every phase's graph counts the unlinked instead of drawing them.
-    let all = ok(&dir, None, &["summary", "--all"]);
+    let all = ok(&dir, "person", &["summary", "--all"]);
     assert!(all.contains("1 open decision(s) and unmerged item(s) have no links"));
     assert!(!all.contains("I-6  ready  alone"), "{all}");
     for line in section.lines() {
@@ -213,7 +206,7 @@ fn a_supersede_that_closes_a_cycle_is_refused() {
     let dir = std::env::temp_dir().join(format!("ris-graph-cycle-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    ok(&dir, None, &["init"]);
+    ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -226,22 +219,30 @@ fn a_supersede_that_closes_a_cycle_is_refused() {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "cycles"]);
-    ok(&dir, None, &["item", "add", "first"]);
-    ok(&dir, None, &["item", "add", "second", "--depends", "I-1"]);
-    ok(&dir, None, &["item", "add", "third", "--depends", "I-2"]);
-    ok(&dir, None, &["item", "add", "unrelated"]);
+    ok(&dir, "person", &["phase", "open", "cycles"]);
+    ok(&dir, "person", &["item", "add", "first"]);
+    ok(
+        &dir,
+        "person",
+        &["item", "add", "second", "--depends", "I-1"],
+    );
+    ok(
+        &dir,
+        "person",
+        &["item", "add", "third", "--depends", "I-2"],
+    );
+    ok(&dir, "person", &["item", "add", "unrelated"]);
     for by in ["I-2", "I-3"] {
-        let out = ris(&dir, None, &["item", "supersede", "I-1", "--by", by]);
+        let out = ris(&dir, "person", &["item", "supersede", "I-1", "--by", by]);
         assert_eq!(out.status.code(), Some(2), "supersede I-1 by {by}");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains(&format!("{by} cannot replace I-1")), "{err}");
     }
     // A replacement outside the chain is still accepted.
-    ok(&dir, None, &["item", "supersede", "I-1", "--by", "I-4"]);
-    let ready = ok(&dir, Some("heron"), &["ready"]);
+    ok(&dir, "person", &["item", "supersede", "I-1", "--by", "I-4"]);
+    let ready = ok(&dir, "heron", &["ready"]);
     assert!(ready.contains("I-4"), "{ready}");
-    let text = ok(&dir, None, &["summary"]);
+    let text = ok(&dir, "person", &["summary"]);
     assert!(text.contains("I-2  waiting"), "{text}");
 }
 
@@ -254,7 +255,7 @@ fn a_waiting_item_has_one_state_on_every_screen() {
     let dir = std::env::temp_dir().join(format!("ris-graph-waiting-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    ok(&dir, None, &["init"]);
+    ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -267,30 +268,34 @@ fn a_waiting_item_has_one_state_on_every_screen() {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "waiting"]);
-    ok(&dir, None, &["item", "add", "first"]);
-    ok(&dir, None, &["item", "add", "second", "--depends", "I-1"]);
+    ok(&dir, "person", &["phase", "open", "waiting"]);
+    ok(&dir, "person", &["item", "add", "first"]);
+    ok(
+        &dir,
+        "person",
+        &["item", "add", "second", "--depends", "I-1"],
+    );
 
-    let ready = ok(&dir, Some("heron"), &["ready"]);
+    let ready = ok(&dir, "heron", &["ready"]);
     assert!(!ready.contains("I-2"), "{ready}");
-    let text = ok(&dir, None, &["summary"]);
+    let text = ok(&dir, "person", &["summary"]);
     assert!(text.contains("items: 1 ready, 1 waiting"), "{text}");
     assert!(picture(&text).contains("I-2  waiting"), "{text}");
-    let report = ok(&dir, None, &["report"]);
+    let report = ok(&dir, "person", &["report"]);
     assert!(report.contains("items: 1 ready, 1 waiting"), "{report}");
     let line = report.lines().find(|l| l.contains("I-2")).unwrap();
     assert!(line.contains("waiting"), "{report}");
     assert!(!line.contains("ready"), "{report}");
-    let all = ok(&dir, None, &["summary", "--all"]);
+    let all = ok(&dir, "person", &["summary", "--all"]);
     let report_in_summary = all.split("== report ==").nth(1).unwrap();
     let line = report_in_summary
         .lines()
         .find(|l| l.contains("I-2"))
         .unwrap();
     assert!(line.contains("waiting"), "{all}");
-    assert!(ok(&dir, None, &["show", "I-2"]).starts_with("I-2 waiting"));
+    assert!(ok(&dir, "person", &["show", "I-2"]).starts_with("I-2 waiting"));
 
-    let out = ris(&dir, None, &["--json", "report"]);
+    let out = ris(&dir, "person", &["--json", "report"]);
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let item = v["data"]["items"]
         .as_array()

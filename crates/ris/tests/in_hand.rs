@@ -6,12 +6,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::Value;
 
 mod common;
-use common::Run;
+use common::{Run, ris};
 
 /// git with an identity of the test's own, so that nothing depends on
 /// the machine's git configuration.
@@ -22,22 +22,6 @@ fn git(dir: &Path, args: &[&str]) {
         .current_dir(dir)
         .run();
     assert!(out.status.success(), "git {}", args.join(" "));
-}
-
-/// `ris` as `agent`, with a git identity of the test's own for the
-/// commits a merge makes.
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .env("GIT_AUTHOR_NAME", "ris")
-        .env("GIT_AUTHOR_EMAIL", "ris@localhost")
-        .env("GIT_COMMITTER_NAME", "ris")
-        .env("GIT_COMMITTER_EMAIL", "ris@localhost")
-        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

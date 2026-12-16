@@ -45,15 +45,7 @@ impl Scratch {
 
     /// `ris <args>` as the person, which must succeed.
     fn ok(&self, args: &[&str]) {
-        let out = Command::new(env!("CARGO_BIN_EXE_ris"))
-            .args(args)
-            .current_dir(&self.repo)
-            .envs(common::GIT_IDENTITY)
-            .env_remove("RIS_ROOT")
-            .env_remove("RIS_SEAT")
-            .env("RIS_AGENT", "person")
-            .env("NO_COLOR", "1")
-            .run();
+        let out = common::ris(&self.repo, "person", args);
         assert!(
             out.status.success(),
             "ris {}: {}",

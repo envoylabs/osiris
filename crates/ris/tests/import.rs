@@ -2,26 +2,11 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-
 mod common;
-use common::Run;
-
-fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    if let Some(a) = agent {
-        cmd.env("RIS_AGENT", a);
-    }
-    cmd.run()
-}
+use common::ris;
 
 fn ok(dir: &Path, args: &[&str]) -> String {
-    let out = ris(dir, None, args);
+    let out = ris(dir, "person", args);
     assert!(
         out.status.success(),
         "ris {}: {}",
@@ -92,7 +77,7 @@ rationale = "Open in the plan; runner-b has the simpler adapter"
     assert!(ok(&repo, &["ready"]).contains("nothing ready"));
 
     // Decisions are the person's.
-    let r = ris(&repo, Some("heron"), &["import", good.to_str().unwrap()]);
+    let r = ris(&repo, "heron", &["import", good.to_str().unwrap()]);
     assert_eq!(r.status.code(), Some(1));
 
     let out = ok(&repo, &["import", good.to_str().unwrap()]);
@@ -131,7 +116,7 @@ rationale = "Open in the plan; runner-b has the simpler adapter"
     fs::write(&good, again).unwrap();
     let r = ris(
         &repo,
-        None,
+        "person",
         &["import", "--dry-run", good.to_str().unwrap()],
     );
     assert_eq!(r.status.code(), Some(1));
@@ -155,7 +140,7 @@ rationale = "Open in the plan; runner-b has the simpler adapter"
         ),
     )
     .unwrap();
-    let r = ris(&repo, None, &["import", bad.to_str().unwrap()]);
+    let r = ris(&repo, "person", &["import", bad.to_str().unwrap()]);
     assert_eq!(r.status.code(), Some(1));
     let err = String::from_utf8_lossy(&r.stderr);
     assert!(err.contains("3 problem(s)"), "{err}");
@@ -216,7 +201,11 @@ rationale = "open"
 "#,
     )
     .unwrap();
-    let r = ris(&repo, None, &["import", "--dry-run", bad.to_str().unwrap()]);
+    let r = ris(
+        &repo,
+        "person",
+        &["import", "--dry-run", bad.to_str().unwrap()],
+    );
     assert_eq!(r.status.code(), Some(1));
     let err = String::from_utf8_lossy(&r.stderr);
     assert!(err.contains("3 problem(s)"), "{err}");
@@ -277,7 +266,7 @@ fn an_item_with_no_checks_named_gets_every_declared_check_and_an_empty_list_gets
     assert_eq!(checks("I-5"), "none");
     let r = ris(
         &repo,
-        None,
+        "person",
         &["item", "add", "both", "--no-checks", "--check", "test"],
     );
     assert!(!r.status.success(), "--no-checks and --check conflict");

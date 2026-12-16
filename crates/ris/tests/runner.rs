@@ -23,18 +23,16 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {}", args.join(" "));
 }
 
-fn ris(dir: &Path, bin: &Path, agent: Option<&str>, args: &[&str]) -> Output {
+/// `ris <args>` in `dir` as `agent`, with `bin`, which holds the fake
+/// agent, first on PATH.
+fn ris(dir: &Path, bin: &Path, agent: &str, args: &[&str]) -> Output {
     let path = format!(
         "{}:{}",
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    Command::new(env!("CARGO_BIN_EXE_ris"))
+    common::ris_command(dir, Some(agent))
         .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent.unwrap_or("person"))
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
         .env("PATH", path)
         .run()
 }
@@ -67,8 +65,8 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     fs::write(repo.join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
-    let r = |agent: Option<&str>, args: &[&str]| ris(&repo, &bin, agent, args);
-    assert!(r(None, &["init", "--local"]).status.success());
+    let r = |agent: &str, args: &[&str]| ris(&repo, &bin, agent, args);
+    assert!(r("person", &["init", "--local"]).status.success());
     fs::write(
         repo.join(".osiris/checks.toml"),
         "[checks.test]\ncommand = \"cargo test --workspace\"\n",
@@ -84,21 +82,18 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
          [agents.wren]\nrole = \"auditor\"\n",
     )
     .unwrap();
-    assert!(r(None, &["phase", "open", "runner"]).status.success());
+    assert!(r("person", &["phase", "open", "runner"]).status.success());
 
     // A builder needs its worktree first.
-    let out = r(None, &["seat", "start", "rook"]);
+    let out = r("person", &["seat", "start", "rook"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("ris worktree rook"));
-    assert!(r(None, &["worktree", "rook"]).status.success());
+    assert!(r("person", &["worktree", "rook"]).status.success());
 
     // Only the person starts a seat.
-    assert_eq!(
-        r(Some("rook"), &["seat", "start", "rook"]).status.code(),
-        Some(2)
-    );
+    assert_eq!(r("rook", &["seat", "start", "rook"]).status.code(), Some(2));
 
-    let out = r(None, &["seat", "start", "rook"]);
+    let out = r("person", &["seat", "start", "rook"]);
     assert!(
         out.status.success(),
         "{}",
@@ -129,7 +124,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert!(!found.is_empty(), "ris is on the seat's PATH: {text}");
     assert_eq!(
         fs::canonicalize(found).unwrap(),
-        fs::canonicalize(env!("CARGO_BIN_EXE_ris")).unwrap()
+        fs::canonicalize(common::RIS).unwrap()
     );
     assert_eq!(after("--permission-mode"), "dontAsk");
     assert_eq!(after("--permission-prompts"), "none");
@@ -234,7 +229,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert!(text.contains("rook stopped (exit 3)"), "{text}");
 
     // The start and stop are in the log, with the binding as text.
-    let log = String::from_utf8(r(None, &["log"]).stdout).unwrap();
+    let log = String::from_utf8(r("person", &["log"]).stdout).unwrap();
     let events: Vec<Value> = log
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -263,7 +258,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert!(kept.contains("AGENT rook"));
 
     // An auditor runs in the main checkout and cannot edit.
-    let out = r(None, &["seat", "start", "wren", "--quiet"]);
+    let out = r("person", &["seat", "start", "wren", "--quiet"]);
     assert!(out.status.success());
     let kept: String = fs::read_dir(repo.join(".osiris/runs"))
         .unwrap()
@@ -286,9 +281,9 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     let config = repo.join(".osiris/config.toml");
     let c = fs::read_to_string(&config).unwrap();
     fs::write(&config, c.replace("fake-agent", "no-such-agent-tool")).unwrap();
-    let out = r(None, &["seat", "start", "rook"]);
+    let out = r("person", &["seat", "start", "rook"]);
     assert!(!out.status.success());
-    let status = String::from_utf8(r(None, &["status"]).stdout).unwrap();
+    let status = String::from_utf8(r("person", &["status"]).stdout).unwrap();
     assert!(!status.contains("running"), "{status}");
 }
 
@@ -320,8 +315,8 @@ fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
     fs::write(repo.join("README"), "base\n").unwrap();
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
-    let r = |agent: Option<&str>, args: &[&str]| ris(&repo, &bin, agent, args);
-    assert!(r(None, &["init", "--local"]).status.success());
+    let r = |agent: &str, args: &[&str]| ris(&repo, &bin, agent, args);
+    assert!(r("person", &["init", "--local"]).status.success());
     fs::write(
         repo.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
@@ -329,26 +324,26 @@ fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
          [agents.rook]\nrole = \"builder\"\n",
     )
     .unwrap();
-    assert!(r(None, &["phase", "open", "runner"]).status.success());
+    assert!(r("person", &["phase", "open", "runner"]).status.success());
     assert!(
-        r(None, &["item", "add", "something to do"])
+        r("person", &["item", "add", "something to do"])
             .status
             .success()
     );
-    assert!(r(None, &["worktree", "rook"]).status.success());
+    assert!(r("person", &["worktree", "rook"]).status.success());
 
-    let out = r(None, &["seat", "start", "rook"]);
+    let out = r("person", &["seat", "start", "rook"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains("AGENT person"),
         "the shell says person: {text}"
     );
     assert!(text.contains("claimed I-1"), "{text}");
-    let shown = String::from_utf8(r(None, &["show", "I-1"]).stdout).unwrap();
+    let shown = String::from_utf8(r("person", &["show", "I-1"]).stdout).unwrap();
     assert!(shown.contains("held by: rook"), "{shown}");
     // The person's command, from the seat, is the seat's and refused.
     assert!(text.contains("refused"), "{text}");
-    let log = String::from_utf8(r(None, &["log"]).stdout).unwrap();
+    let log = String::from_utf8(r("person", &["log"]).stdout).unwrap();
     assert!(!log.contains("phase_closed"), "{log}");
 }
 
@@ -393,7 +388,7 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
     let r = |args: &[&str]| {
-        let out = ris(&repo, &bin, None, args);
+        let out = ris(&repo, &bin, "person", args);
         assert!(
             out.status.success(),
             "ris {}: {}",
@@ -539,7 +534,7 @@ impl UsageProject {
 
     /// Run ris as the person, which must succeed, and give its output.
     fn ris(&self, args: &[&str]) -> String {
-        let out = ris(&self.repo, &self.bin, None, args);
+        let out = ris(&self.repo, &self.bin, "person", args);
         assert!(
             out.status.success(),
             "ris {}: {}",
@@ -590,7 +585,7 @@ fn a_run_started_holding_an_item_gives_it_the_runs_tokens_with_no_claim() {
     let p = UsageProject::new("holding");
     // yew claimed I-1 in an earlier run, which stopped holding it; this
     // run carries on with it and claims nothing.
-    let claimed = ris(&p.repo, &p.bin, Some("yew"), &["claim", "I-1"]);
+    let claimed = ris(&p.repo, &p.bin, "yew", &["claim", "I-1"]);
     assert!(
         claimed.status.success(),
         "{}",

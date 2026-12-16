@@ -30,19 +30,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// `ris` as anyone at all: outside a project no seat is needed.
-fn ris(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env_remove("RIS_AGENT")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .run()
+fn anyone(dir: &Path, args: &[&str]) -> Output {
+    common::ris_command(dir, None).args(args).run()
 }
 
 fn ok(dir: &Path, args: &[&str]) -> String {
-    let out = ris(dir, args);
+    let out = anyone(dir, args);
     assert!(
         out.status.success(),
         "ris {}: {}",
@@ -240,13 +233,13 @@ fn a_range_is_read_in_a_project_and_out_of_one() {
     fs::remove_file(&page).unwrap();
 
     // What is not a range or a commit is said to be so.
-    let bad = ris(&dir, &["map", "nowhere..HEAD"]);
+    let bad = anyone(&dir, &["map", "nowhere..HEAD"]);
     assert_eq!(bad.status.code(), Some(1), "{bad:?}");
     assert!(
         String::from_utf8_lossy(&bad.stderr).contains("`nowhere` is not a commit"),
         "{bad:?}"
     );
-    let bad = ris(&dir, &["map", "banana"]);
+    let bad = anyone(&dir, &["map", "banana"]);
     assert_eq!(bad.status.code(), Some(2), "{bad:?}");
     assert!(
         String::from_utf8_lossy(&bad.stderr).contains("neither a phase (P-n) nor a git range"),
@@ -254,14 +247,9 @@ fn a_range_is_read_in_a_project_and_out_of_one() {
     );
 
     // In a project, as the person: the same document, with no phase.
-    let out = ris(&dir, &["init", "--local"]);
+    let out = anyone(&dir, &["init", "--local"]);
     assert!(out.status.success(), "{out:?}");
-    let inside = Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(["--json", "map", "HEAD~1..HEAD"])
-        .current_dir(&dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .run();
+    let inside = common::ris(&dir, "person", &["--json", "map", "HEAD~1..HEAD"]);
     assert!(inside.status.success(), "{inside:?}");
     let inside: Value = serde_json::from_slice(&inside.stdout).unwrap();
     assert_eq!(inside["data"]["phase"], Value::Null);

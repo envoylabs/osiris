@@ -8,12 +8,12 @@
 //! beside `crates/ris/src/skills.rs`, so every skill is read here.
 
 mod common;
-use common::Run;
+use common::{Run, ris_command};
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use ris::adapter::claude::allowlist;
 use ris::config::{ChecksConfig, Role};
@@ -21,18 +21,9 @@ use ris::hook::{Limits, Verdict, decide};
 use ris::skills::{SHIPPED, commands_named};
 use serde_json::{Value, json};
 
+/// `ris <args>` in `dir` as `agent`, or with no seat set for `None`.
 fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env_remove("RIS_ROOT")
-        .env_remove("RIS_SEAT")
-        .env("NO_COLOR", "1");
-    match agent {
-        Some(a) => cmd.env("RIS_AGENT", a),
-        None => cmd.env_remove("RIS_AGENT"),
-    };
-    cmd.run()
+    ris_command(dir, agent).args(args).run()
 }
 
 fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
@@ -293,13 +284,8 @@ impl Home {
     }
 
     fn ris(&self, agent: &str, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        ris_command(&self.repo, Some(agent))
             .args(args)
-            .current_dir(&self.repo)
-            .env("RIS_AGENT", agent)
-            .env_remove("RIS_ROOT")
-            .env_remove("RIS_SEAT")
-            .env("NO_COLOR", "1")
             .env("HOME", &self.home)
             .env("PATH", &self.bin)
             .run()

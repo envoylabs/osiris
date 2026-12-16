@@ -10,12 +10,12 @@
 //! waits a fixed time.
 
 mod common;
-use common::Run;
+use common::{Run, ris};
 
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Stdio};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -27,19 +27,10 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn command(dir: &Path, agent: &str, args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env_remove("RIS_SEAT")
-        .env("NO_COLOR", "1");
+    // `Command` is built through `&mut self`: std offers no other way.
+    let mut cmd = common::ris_command(dir, Some(agent));
+    cmd.args(args);
     cmd
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    command(dir, agent, args).run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

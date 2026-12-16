@@ -5,11 +5,11 @@
 //! report counts the items opened with, planned, merged and carried over.
 
 mod common;
-use common::Run;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -18,17 +18,6 @@ fn git(dir: &Path, args: &[&str]) {
         .current_dir(dir)
         .run();
     assert!(out.status.success(), "git {}", args.join(" "));
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

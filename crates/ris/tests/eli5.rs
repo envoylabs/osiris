@@ -3,25 +3,10 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
-
 mod common;
-use common::Run;
+use common::ris;
 
-fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    if let Some(a) = agent {
-        cmd.env("RIS_AGENT", a);
-    }
-    cmd.run()
-}
-
-fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
+fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
     assert!(
         out.status.success(),
@@ -37,7 +22,7 @@ fn a_raiser_explains_and_the_person_drills_down() {
     let dir = std::env::temp_dir().join(format!("ris-eli5-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    ok(&dir, None, &["init"]);
+    ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -50,9 +35,9 @@ fn a_raiser_explains_and_the_person_drills_down() {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "eli5"]);
-    let heron = Some("heron");
-    let wren = Some("wren");
+    ok(&dir, "person", &["phase", "open", "eli5"]);
+    let heron = "heron";
+    let wren = "wren";
     ok(
         &dir,
         heron,
@@ -72,13 +57,13 @@ fn a_raiser_explains_and_the_person_drills_down() {
     );
 
     // Before an explanation, eli5 says so and names who can give one.
-    let bare = ok(&dir, None, &["eli5", "D-1"]);
+    let bare = ok(&dir, "person", &["eli5", "D-1"]);
     assert!(
         bare.contains("no explanation recorded") && bare.contains("ask heron"),
         "{bare}"
     );
 
-    let explain = |agent: Option<&str>, extra: &[&str]| {
+    let explain = |agent: &str, extra: &[&str]| {
         let mut args = vec![
             "decision",
             "explain",
@@ -129,16 +114,16 @@ fn a_raiser_explains_and_the_person_drills_down() {
 
     // The hyphen is optional on input, for every kind of id.
     assert_eq!(
-        ok(&dir, None, &["eli5", "D1"]),
-        ok(&dir, None, &["eli5", "D-1"])
+        ok(&dir, "person", &["eli5", "D1"]),
+        ok(&dir, "person", &["eli5", "D-1"])
     );
-    assert!(ok(&dir, None, &["show", "P1"]).starts_with("P-1"));
+    assert!(ok(&dir, "person", &["show", "P1"]).starts_with("P-1"));
     assert_eq!(
-        ok(&dir, None, &["eli5", "d1"]),
-        ok(&dir, None, &["eli5", "D-1"])
+        ok(&dir, "person", &["eli5", "d1"]),
+        ok(&dir, "person", &["eli5", "D-1"])
     );
-    assert!(ok(&dir, None, &["show", "p-1"]).starts_with("P-1"));
-    let case = ok(&dir, None, &["eli5", "D-1"]);
+    assert!(ok(&dir, "person", &["show", "p-1"]).starts_with("P-1"));
+    let case = ok(&dir, "person", &["eli5", "D-1"]);
     for want in [
         "Where the log lives",
         "0: sqlite  * recommended",
@@ -158,10 +143,10 @@ fn a_raiser_explains_and_the_person_drills_down() {
     // The inbox stays terse and points at the drilldown; the summary
     // counts the decision, which is about no item, and points at the
     // walk-through.
-    let inbox = ok(&dir, None, &["inbox"]);
+    let inbox = ok(&dir, "person", &["inbox"]);
     assert!(inbox.contains("the full case: ris eli5 D-1"), "{inbox}");
     assert!(!inbox.contains("fast appends"), "no pros and cons: {inbox}");
-    let summary = ok(&dir, None, &["summary"]);
+    let summary = ok(&dir, "person", &["summary"]);
     assert!(summary.contains("1 open decision(s) in all"), "{summary}");
     assert!(
         summary.contains(
@@ -175,7 +160,7 @@ fn a_raiser_explains_and_the_person_drills_down() {
     );
 
     let v: serde_json::Value =
-        serde_json::from_str::<serde_json::Value>(&ok(&dir, None, &["--json", "eli5", "D-1"]))
+        serde_json::from_str::<serde_json::Value>(&ok(&dir, "person", &["--json", "eli5", "D-1"]))
             .unwrap()["data"]
             .clone();
     assert_eq!(
@@ -191,9 +176,9 @@ fn a_raiser_explains_and_the_person_drills_down() {
     // Taken, it can still be read, but not explained again.
     ok(
         &dir,
-        None,
+        "person",
         &["decide", "D-1", "--choose", "0", "--rationale", "agreed"],
     );
-    assert!(ok(&dir, None, &["eli5", "D-1"]).contains("taken by the person"));
+    assert!(ok(&dir, "person", &["eli5", "D-1"]).contains("taken by the person"));
     assert_eq!(explain(heron, &full).status.code(), Some(2));
 }

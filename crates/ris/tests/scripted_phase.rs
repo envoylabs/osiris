@@ -47,16 +47,7 @@ impl Sandbox {
     /// Run `ris` as `agent` (or the person when `None`), recording the
     /// call and its output in the transcript.
     fn ris(&mut self, agent: Option<&str>, args: &[&str]) -> Run {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-        cmd.args(args)
-            .current_dir(&self.dir)
-            .envs(common::GIT_IDENTITY)
-            .env_remove("RIS_ROOT")
-            .env("RIS_AGENT", "person");
-        if let Some(a) = agent {
-            cmd.env("RIS_AGENT", a);
-        }
-        let out = cmd.run();
+        let out = common::ris(&self.dir, agent.unwrap_or("person"), args);
         let run = Run {
             status: out.status.code().unwrap_or(-1),
             stdout: String::from_utf8(out.stdout).unwrap(),
@@ -660,7 +651,8 @@ fn every_help_fits_one_screen() {
         &["log"],
     ];
     for sub in subcommands {
-        let out = Command::new(env!("CARGO_BIN_EXE_ris"))
+        // Help needs no project and no seat.
+        let out = common::ris_command(Path::new(env!("CARGO_MANIFEST_DIR")), None)
             .args(*sub)
             .arg("--help")
             .run();

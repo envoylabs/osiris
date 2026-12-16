@@ -5,7 +5,7 @@
 //! does not move.
 
 mod common;
-use common::Run;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,37 +26,24 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .run()
-}
-
 /// `ris` as the person with git's identity off: no global or system
 /// config, nothing in the environment, and `user.useConfigOnly` so git
 /// does not guess one from the machine.
 fn ris_without_identity(dir: &Path, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
+    common::GIT_IDENTITY
+        .iter()
+        .fold(
+            &mut common::ris_command(dir, Some("person")),
+            |cmd, (key, _)| cmd.env_remove(key),
+        )
+        .args(args)
+        .env_remove("EMAIL")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "user.useConfigOnly")
-        .env("GIT_CONFIG_VALUE_0", "true");
-    for (key, _) in common::GIT_IDENTITY {
-        cmd.env_remove(key);
-    }
-    cmd.env_remove("EMAIL");
-    cmd.run()
+        .env("GIT_CONFIG_VALUE_0", "true")
+        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

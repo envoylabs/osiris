@@ -138,11 +138,7 @@ const UNBOUNDED: [&str; 4] = ["output", "status", "wait", "wait_with_output"];
 /// same; such a call is written in the path form, with its type named
 /// (`Barrier::wait(&b)`).
 fn unbounded_waits(source: &str) -> Vec<usize> {
-    let mut parser = tree_sitter::Parser::new();
-    parser
-        .set_language(&tree_sitter_rust::LANGUAGE.into())
-        .unwrap();
-    let tree = parser.parse(source, None).unwrap();
+    let tree = common::parse_rust(source);
     let mut found = Vec::new();
     let mut cursor = tree.walk();
     let mut stack = vec![tree.root_node()];
@@ -214,28 +210,11 @@ fn b() {
     assert_eq!(unbounded_waits(planted), [3, 4, 7, 8, 9, 10]);
 }
 
-/// Every `.rs` file under `dir`, leaving out the fixtures, which are
-/// sources of other projects the tests read and never run.
-fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if path.file_name().is_some_and(|n| n != "fixtures") {
-                sources(&path, found);
-            }
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            found.push(path);
-        }
-    }
-}
-
 #[test]
 fn no_test_waits_on_a_child_process_outside_the_helper() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = common::tests_dir();
     let helper = tests.join("common").join("run.rs");
-    let mut files = Vec::new();
-    sources(&tests, &mut files);
-    files.sort();
+    let files = common::test_sources();
     assert!(files.len() > 1, "the test sources are read");
     let mut found = Vec::new();
     for file in files.iter().filter(|f| **f != helper) {

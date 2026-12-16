@@ -14,16 +14,9 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+/// `ris` in `dir` as `agent`, or the person with none.
 fn cmd(dir: &Path, agent: Option<&str>) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ris"));
-    c.current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    if let Some(a) = agent {
-        c.env("RIS_AGENT", a);
-    }
-    c
+    common::ris_command(dir, Some(agent.unwrap_or("person")))
 }
 
 fn run(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {

@@ -51,15 +51,7 @@ impl Scratch {
 
     /// `ris <args>` as `agent`, or the person with none.
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ris"))
-            .args(args)
-            .current_dir(&self.repo)
-            .envs(common::GIT_IDENTITY)
-            .env_remove("RIS_ROOT")
-            .env_remove("RIS_SEAT")
-            .env("RIS_AGENT", agent.unwrap_or("person"))
-            .env("NO_COLOR", "1")
-            .run()
+        common::ris(&self.repo, agent.unwrap_or("person"), args)
     }
 
     /// As `ris`, which must succeed.
