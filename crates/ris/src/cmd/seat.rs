@@ -917,19 +917,15 @@ fn run_used(
     let used = std::fs::read_to_string(log)
         .ok()
         .and_then(|text| reads.run_usage(&text, holding))?;
-    let models = used
-        .models
-        .iter()
-        .map(|m| match m.as_deref().map(|name| p.text("model", name)) {
-            Some(Ok(name)) => ModelName::Named(name),
-            Some(Err(_)) => ModelName::LeftOut,
+    let names = used.models;
+    Some(RunUsed::new(used.usage, |n| {
+        match names.get(n).and_then(Option::as_deref) {
+            Some(name) => p
+                .text("model", name)
+                .map_or(ModelName::LeftOut, ModelName::Named),
             None => ModelName::NotGiven,
-        })
-        .collect();
-    Some(RunUsed {
-        usage: used.usage,
-        models,
-    })
+        }
+    }))
 }
 
 /// What the run of `seat` that the log `l` says is running used, for a

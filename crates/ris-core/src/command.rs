@@ -22,11 +22,23 @@ use crate::transitions::{
 };
 
 /// What a run used, as a run's stop records it: the numbers, and what
-/// is known of the name of each of `usage.models`, in its order.
+/// is known of the name of each of `usage.models`, in its order. Built
+/// only by [`RunUsed::new`], so it holds exactly one name for each
+/// model, and the event recorded from it names no position past the
+/// models the run used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunUsed {
-    pub usage: RunUsage,
-    pub models: Vec<ModelName>,
+    usage: RunUsage,
+    models: Vec<ModelName>,
+}
+
+impl RunUsed {
+    /// The use `usage`, with the name of each of its models as `name`
+    /// gives it for the model's position.
+    pub fn new(usage: RunUsage, name: impl FnMut(usize) -> ModelName) -> RunUsed {
+        let models = (0..usage.models.len()).map(name).collect();
+        RunUsed { usage, models }
+    }
 }
 
 /// The name of one model a run used, as the run's output gives it.

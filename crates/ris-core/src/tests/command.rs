@@ -1260,14 +1260,14 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         seat: agent("rook"),
         actor: Actor::Person,
         status: Some(0),
-        usage: Some(crate::command::RunUsed {
-            usage: usage.clone(),
-            models: vec![
+        usage: Some(crate::command::RunUsed::new(usage.clone(), |n| {
+            [
                 ModelName::Named(t("a-model")),
                 ModelName::LeftOut,
                 ModelName::NotGiven,
-            ],
-        }),
+            ][n]
+                .clone()
+        })),
     });
     let written = &h.log[before..];
     assert_eq!(written.len(), 2, "the stop and one record of its use");
@@ -1287,6 +1287,36 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
     assert_eq!(said("model.1"), None);
     assert_eq!(said("model.2"), None);
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_run_used_names_no_position_past_the_models_the_run_used() {
+    let mut h = with_phase_and_item();
+    h.must(Command::RunStart {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+    });
+    let usage = crate::primitives::RunUsage {
+        models: vec![crate::primitives::ModelTokens::default()],
+        ..Default::default()
+    };
+    // A reader that would leave out every position it is asked for: the
+    // event lists only the run's one model.
+    let used = crate::command::RunUsed::new(usage, |_| ModelName::LeftOut);
+    let before = h.log.len();
+    h.must(Command::RunStop {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: Some(used),
+    });
+    assert!(matches!(
+        &h.log[before + 1].structure,
+        Structure::RunUsed { left_out, .. } if *left_out == [0]
+    ));
 }
 
 #[test]
