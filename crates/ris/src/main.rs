@@ -42,6 +42,12 @@ struct Cli {
     /// find it.
     #[arg(short = 'V', long, action = clap::ArgAction::Version, hide = true)]
     version: (),
+    /// Run as the worker of `ris done` or `ris merge` whose directory
+    /// this is (`ris::work`). Given by the command that starts it, never
+    /// by hand; a flag rather than an environment variable, so that the
+    /// processes the worker's checks start do not inherit it.
+    #[arg(long = "work-in", hide = true, value_name = "DIR")]
+    work_in: Option<PathBuf>,
     #[command(subcommand)]
     command: Cmd,
 }
@@ -974,7 +980,27 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     ris::style::init(cli.json);
-    match run(&cli) {
+    if let Some(dir) = &cli.work_in
+        && let Err(e) = ris::work::begun(dir)
+    {
+        eprintln!("ris: recording the work's process group: {e}");
+    }
+    let code = finish(&cli, run(&cli));
+    if let Some(dir) = &cli.work_in {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        if let Err(e) = ris::work::ended(dir, code) {
+            eprintln!("ris: recording the work's exit code: {e}");
+        }
+    }
+    ExitCode::from(code)
+}
+
+/// Print what a command gave, its output or its failure, and the exit
+/// code it ends with.
+fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
+    match ran {
         Ok(out) => {
             match (cli.json, out.stream) {
                 (true, true) => {
@@ -988,7 +1014,7 @@ fn main() -> ExitCode {
                 (false, _) if out.text.is_empty() => {}
                 (false, _) => emit(&out.text),
             }
-            ExitCode::SUCCESS
+            0
         }
         Err(e) => {
             if cli.json {
@@ -1005,14 +1031,14 @@ fn main() -> ExitCode {
                     _ => eprintln!("{text}"),
                 }
             }
-            ExitCode::from(match e {
+            match e {
                 CliError::Refused(_)
                 | CliError::Leak { .. }
                 | CliError::RoleForbids { .. }
                 | CliError::NoActor(_) => 2,
                 CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
                 _ => 1,
-            })
+            }
         }
     }
 }
@@ -1103,6 +1129,14 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             }
             None => cmd::decision::queue(p, actor, json),
         },
+        // The work of done and merge runs apart from the command; the
+        // worker started for it does it here (`ris::work`).
+        Cmd::Done { item, .. } if cli.work_in.is_none() => {
+            cmd::work::apart(p, actor, *item, ris::work::Kind::Done)
+        }
+        Cmd::Merge { item, .. } if cli.work_in.is_none() => {
+            cmd::work::apart(p, actor, *item, ris::work::Kind::Merge)
+        }
         Cmd::Done { item, evidence } => cmd::check::done(p, actor, *item, evidence),
         Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref()),
         Cmd::Check { names } => cmd::check::check(p, names),

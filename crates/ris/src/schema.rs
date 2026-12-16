@@ -1205,6 +1205,22 @@ pub struct SeatStatus {
     /// What holds the seat on that agent tool, a line each, where that
     /// is not the per-role list of commands; empty where it is.
     pub held_by: Vec<String>,
+    /// The work of `ris done` or `ris merge` that the seat's commands
+    /// left running apart from them, which the seat waits on; empty
+    /// where none runs.
+    pub work: Vec<SeatWork>,
+}
+
+/// A piece of work running apart from the command that started it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SeatWork {
+    pub item: ItemId,
+    /// The command whose work it is: `done` or `merge`.
+    pub command: String,
+    /// Whether a command waits for it. False once every command that
+    /// waited was cut off: the work runs on to its end all the same,
+    /// and the command run again joins it.
+    pub waited: bool,
 }
 
 /// `ris scan`, clean. A hit is the `leak` error instead.

@@ -758,7 +758,10 @@ fn hand_back_conflict(
 }
 
 /// `ris down`: pause each seat, so it finishes what it holds and its
-/// agent stops at its next claim. Nothing is killed and nothing lost.
+/// agent stops at its next claim, and stop the work of `ris done` or
+/// `ris merge` its commands left running apart from them (`ris::work`):
+/// the one thing that is killed. What it was doing is in the log, and
+/// the command run again starts it afresh.
 pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(
@@ -780,16 +783,26 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
             attended.join(", ")
         )
     };
+    let stopped = stop_work(p, &seats);
     let l = p.load()?;
     let to_pause: Vec<AgentName> = seats
         .into_iter()
         .filter(|s| !l.state.paused.contains(s))
         .collect();
-    if to_pause.is_empty() {
+    if to_pause.is_empty() && stopped.is_empty() {
         return Ok(Output::of(
             format!("nothing to do: every seat named is already down{note}"),
             &schema::Down {
                 changed: Vec::new(),
+                attended,
+            },
+        ));
+    }
+    if to_pause.is_empty() {
+        return Ok(Output::of(
+            format!("{}{note}", stopped.join("\n")),
+            &schema::Down {
+                changed: stopped,
                 attended,
             },
         ));
@@ -807,11 +820,28 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
                 (None, false) => format!("{s}: paused"),
             },
         )
+        .chain(stopped)
         .collect();
     Ok(Output::of(
         format!("{}{note}", changed.join("\n")),
         &schema::Down { changed, attended },
     ))
+}
+
+/// Stop the work each of `seats` left running apart from its command:
+/// a line for each piece, saying it stopped or why it may not have.
+fn stop_work(p: &Project, seats: &[AgentName]) -> Vec<String> {
+    ris::work::running(&p.root)
+        .iter()
+        .filter(|w| seats.iter().any(|s| s.0 == w.seat))
+        .map(|w| {
+            let what = format!("{}: `ris {} {}`", w.seat, w.kind.word(), w.item);
+            match ris::work::stop(w) {
+                None => format!("{what} stopped; run it again to start it afresh"),
+                Some(fault) => format!("{what} may still run: {fault}"),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

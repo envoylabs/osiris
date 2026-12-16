@@ -98,6 +98,9 @@ pub struct Seat {
     /// What holds it on that agent tool, a line each, where that is
     /// not the per-role list of commands (`Adapter::held_by`).
     pub held_by: Vec<String>,
+    /// The work of `ris done` or `ris merge` its commands left running
+    /// apart from them (`crate::work`), which it waits on.
+    pub work: Vec<crate::schema::SeatWork>,
 }
 
 /// What a running seat last did, read from its run's output file.
@@ -497,6 +500,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]);
     let phase_branch = phase_branch(p, l).or_else(|| here.clone());
     let runs = p.root.join(crate::project::DIR).join("runs");
+    let work = crate::work::running(&p.root);
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
@@ -600,7 +604,20 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
+                work: work_of(&work, name),
             }
+        })
+        .collect()
+}
+
+/// Of the work running apart from its command, `seat`'s.
+pub fn work_of(work: &[crate::work::Running], seat: &str) -> Vec<crate::schema::SeatWork> {
+    work.iter()
+        .filter(|w| w.seat == seat)
+        .map(|w| crate::schema::SeatWork {
+            item: w.item,
+            command: w.kind.word().to_owned(),
+            waited: w.waited,
         })
         .collect()
 }
@@ -671,7 +688,7 @@ pub fn hold(file: &std::fs::File) -> std::io::Result<bool> {
 /// Whether the lock on the file at `path` is owned by a process, probed
 /// shared so that the probe never keeps its owner from taking it; `None`
 /// when the file cannot be opened or the lock cannot be tried.
-fn owned(path: &Path) -> Option<bool> {
+pub fn owned(path: &Path) -> Option<bool> {
     let file = std::fs::OpenOptions::new().read(true).open(path).ok()?;
     match file.try_lock_shared() {
         Ok(()) => Some(false),
@@ -1001,6 +1018,19 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             work_ready_next(&s.seat, next)
         ));
     }
+    for w in &s.work {
+        line.push_str(&format!(
+            "\n{:<10} waiting on `ris {} {}`, running apart from its command{}",
+            "",
+            w.command,
+            w.item,
+            if w.waited {
+                ""
+            } else {
+                "; its command was cut off, and run again it joins the work"
+            }
+        ));
+    }
     for f in &s.faults {
         line.push_str(&format!("\n{:<10} setup fault: {f}", ""));
     }
@@ -1069,6 +1099,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             reasoning: s.reasoning.clone(),
             person_setup: s.person_setup,
             held_by: s.held_by.clone(),
+            work: s.work.clone(),
         })
         .collect();
     Output::of(

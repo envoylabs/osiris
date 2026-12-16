@@ -32,6 +32,7 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         reasoning: "medium".into(),
         person_setup: true,
         held_by: Vec::new(),
+        work: Vec::new(),
     };
     let text = seat_lines(&s, "../heron");
     let lines: Vec<&str> = text.lines().collect();
@@ -165,6 +166,7 @@ fn a_stopped_seat_says_why_beside_it() {
         reasoning: "medium".into(),
         person_setup: true,
         held_by: Vec::new(),
+        work: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
     assert_eq!(text.lines().count(), 2, "{text}");
@@ -230,6 +232,53 @@ fn a_stopped_seat_says_why_beside_it() {
 
     s.stopped = None;
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
+
+    // Work left running apart from its command is what the seat waits
+    // on, a line each beneath the first.
+    s.work = vec![crate::schema::SeatWork {
+        item: ris_core::ids::ItemId(9),
+        command: "merge".into(),
+        waited: true,
+    }];
+    let text = seat_lines(&s, "../rook");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[1].trim_start(),
+        "waiting on `ris merge I-9`, running apart from its command",
+        "{text}"
+    );
+    // Work whose command was cut off says so, and how to rejoin it.
+    s.work[0].waited = false;
+    let text = seat_lines(&s, "../rook");
+    assert!(
+        text.lines().nth(1).unwrap().ends_with(
+            "running apart from its command; its command was cut off, and run again it joins the work"
+        ),
+        "{text}"
+    );
+}
+
+/// Of the work running apart from its command, a seat is given its own.
+#[test]
+fn a_seat_is_given_its_own_work_only() {
+    let at = |item: u32, kind: crate::work::Kind, seat: &str| crate::work::Running {
+        item: ris_core::ids::ItemId(item),
+        kind,
+        seat: seat.into(),
+        waited: true,
+        dir: std::path::PathBuf::new(),
+    };
+    let work = [
+        at(1, crate::work::Kind::Done, "rook"),
+        at(2, crate::work::Kind::Merge, "heron"),
+        at(3, crate::work::Kind::Merge, "rook"),
+    ];
+    let commands: Vec<(u32, String)> = work_of(&work, "rook")
+        .into_iter()
+        .map(|w| (w.item.0, w.command))
+        .collect();
+    assert_eq!(commands, [(1, "done".into()), (3, "merge".into())]);
+    assert!(work_of(&work, "kestrel").is_empty());
 }
 
 /// Every seat says which agent tool runs it, whether with the person's
@@ -276,6 +325,7 @@ fn every_seat_says_its_runner_and_its_model() {
             reasoning: binding.reasoning_level().to_owned(),
             person_setup: crate::config::RunnerConfig::default().loads_person_setup(&binding),
             held_by: Vec::new(),
+            work: Vec::new(),
         }
     };
     let said = |s: Seat| {

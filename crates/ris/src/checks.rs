@@ -88,7 +88,7 @@ pub enum Limited {
 /// how they read a group's negative id, and a program that misreads it
 /// can exit zero having signalled something else. `None` when nothing
 /// of the group is left running; otherwise why it may be.
-fn kill_group(pgid: rustix::process::Pid) -> Option<String> {
+pub fn kill_group(pgid: rustix::process::Pid) -> Option<String> {
     fault_of(
         pgid,
         rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL),

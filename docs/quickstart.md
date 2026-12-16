@@ -933,9 +933,16 @@ else: the close still runs the checks on the merged result, and still
 asks for your own review unless it is given `--unreviewed`. Each kind
 a close went without is recorded with it, and the close says so.
 
-`ris down` kills nothing: each agent stops at its next claim, and
+`ris down` kills no agent: each agent stops at its next claim, and
 worktrees and the log are kept. `ris up` after the next `ris phase
-open` brings everything back.
+open` brings everything back. What it does stop is the work of a
+seat's `ris done` or `ris merge` still running: those run in a process
+of ris's own, apart from the command, so that an agent tool's limit on
+a command does not cut them off, and `ris status` shows a seat waiting
+on one. `ris down` stops that process and the checks it runs, and says
+so; an item whose merge it stopped is still done and not merged, and
+`ris merge` run again starts the merge afresh. Let a merge you want in
+the phase land, as `ris status` shows, before you run `ris down`.
 
 `ris` makes commits of its own: the closing merge (which carries the
 rules file rendered again, when the phase changed what it is rendered

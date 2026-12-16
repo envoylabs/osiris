@@ -5682,6 +5682,13 @@
             "null"
           ]
         },
+        "work": {
+          "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them, which the seat waits on; empty\nwhere none runs.",
+          "items": {
+            "$ref": "#/$defs/SeatWork"
+          },
+          "type": "array"
+        },
         "worktree": {
           "type": [
             "string",
@@ -5710,7 +5717,8 @@
         "model",
         "reasoning",
         "person_setup",
-        "held_by"
+        "held_by",
+        "work"
       ],
       "type": "object"
     },
@@ -5736,6 +5744,28 @@
         "seat",
         "status",
         "log"
+      ],
+      "type": "object"
+    },
+    "SeatWork": {
+      "description": "A piece of work running apart from the command that started it.",
+      "properties": {
+        "command": {
+          "description": "The command whose work it is: `done` or `merge`.",
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "waited": {
+          "description": "Whether a command waits for it. False once every command that\nwaited was cut off: the work runs on to its end all the same,\nand the command run again joins it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "command",
+        "waited"
       ],
       "type": "object"
     },

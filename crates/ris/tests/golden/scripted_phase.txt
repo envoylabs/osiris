@@ -998,9 +998,8 @@ I-1 merged at <hash>
 [exit 0]
 
 $ ris merge I-1
-[stderr] refused: I-1 is merged, which does not accept Merge
-  next: it has merged; further work is a new item
-[exit 2]
+I-1 merged at <hash>
+[exit 0]
 
 $ RIS_AGENT=heron ris claim I-3
 claimed I-3

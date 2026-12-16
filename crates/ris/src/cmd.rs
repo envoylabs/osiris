@@ -24,6 +24,7 @@ pub(crate) mod skill;
 pub(crate) mod ui;
 pub(crate) mod up;
 pub(crate) mod view;
+pub(crate) mod work;
 
 use ris::project::CliError;
 use ris_core::ids::{Actor, AgentName, ItemId};

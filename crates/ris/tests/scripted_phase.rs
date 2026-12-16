@@ -399,7 +399,13 @@ fn scripted_phase_matches_the_golden_transcript() {
     )
     .unwrap();
     sb.ok(None, &["merge", "I-1"]);
-    sb.refused(None, &["merge", "I-1"]);
+    // Run again once it has landed, the merge says where (D-229).
+    let again = sb.ok(None, &["merge", "I-1"]);
+    assert!(
+        again.stdout.starts_with("I-1 merged at "),
+        "{}",
+        again.stdout
+    );
     // I-3 went back to ready when its decision was taken, so it is
     // claimed afresh; with no checks it needs attached evidence.
     sb.ok(heron, &["claim", "I-3"]);

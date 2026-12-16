@@ -214,6 +214,21 @@ most projects it is "the tests are green". A phase pauses when its items
 are done or blocked and its substantive decisions are waiting; usually
 nothing needs running at that point, only the decision queue draining.
 
+The checks of `ris done`, and the checks and the merge of `ris merge`,
+run in a process of ris's own, apart from the command that asked for
+them (D-229). The command starts that process, waits for it, and prints
+what it printed with its exit code, so a seat sees what it always saw;
+but the work's life is no longer the life of an agent tool's command,
+which the tool ends at its own limit. A command cut off leaves the work
+running to its end, with its outcome in the log; the same command run
+again for the item joins the work in progress instead of starting it
+again, and once a merge has landed it gives the merge the log records.
+Each piece of work is found by its item under `.osiris/work/`, where a
+lock its process holds for its life tells work that runs from work
+whose process died. `ris down` stops a seat's work with the seat, and
+`ris status` shows the seat waiting on it. Item checks have no deadline
+of ris's own (D-232); a check that hangs is stopped by `ris down`.
+
 ### Commits
 
 The item is the unit of change in git, as it is in the harness. Each
