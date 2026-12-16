@@ -100,7 +100,10 @@ fn onboarding_asks_for_constraints_before_reading_the_project() {
     let recorded = at("`## Constraints\n     on this project`");
     assert!(asked < recorded);
     for reads in ["## 2. Checks", "## 3. Read the project"] {
-        assert!(recorded < at(reads), "the constraints come after `{reads}`");
+        assert!(
+            recorded < at(reads),
+            "the constraints must come before `{reads}`"
+        );
     }
     assert!(text.contains("If agents may not work on the code, stop here"));
 }
