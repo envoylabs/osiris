@@ -29,11 +29,11 @@ pub fn lock_name(seat: &str) -> String {
 
 /// Whether a seat whose run stopped for `reason` (a reason of
 /// `crate::status::Stopped`) waits for more: a run that finished
-/// normally holding no item, with or without work ready for it, and not
-/// for a usage limit, a setup fault or a pause; and only while a phase
-/// is open.
+/// normally, with an item in hand or with none, with or without work
+/// ready for it, and not for a usage limit, a setup fault or a pause;
+/// and only while a phase is open.
 pub fn waits_after(reason: &str, phase_open: bool) -> bool {
-    phase_open && matches!(reason, "nothing_left" | "work_ready")
+    phase_open && matches!(reason, "nothing_left" | "work_ready" | "holding")
 }
 
 /// What a waiting seat in `role` waits for, in a few words.
@@ -46,9 +46,11 @@ pub fn waits_for(role: Role) -> &'static str {
 }
 
 /// What there is for `seat`, in `role`, to take now, as ids in the
-/// order its commands list them: for a lead or a builder the items `ris
-/// ready` lists for it, then the taken decisions no seat is following
-/// up; for an advisor those decisions; for an auditor the open phase's
+/// order its commands list them: for a lead or a builder the items it
+/// has in hand (`State::in_hand`), which it finishes first, then the
+/// items `ris ready` lists for it, then the taken decisions no seat is
+/// following up; for an advisor those decisions; for an auditor the
+/// open phase's
 /// done and merged items it did not write and has not reviewed, as `ris
 /// audit` lists them.
 pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
@@ -61,11 +63,13 @@ pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
             .collect::<Vec<_>>()
     };
     match role {
-        Role::Lead | Role::Builder => {
-            let mut q = crate::status::claimable(l, role);
-            q.extend(follow_ups());
-            q
-        }
+        Role::Lead | Role::Builder => l
+            .state
+            .in_hand(seat)
+            .map(|i| i.id.to_string())
+            .chain(crate::status::claimable(l, role))
+            .chain(follow_ups())
+            .collect(),
         Role::Advisor => follow_ups(),
         Role::Auditor => to_review(l, seat),
     }

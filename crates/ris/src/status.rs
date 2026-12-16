@@ -51,8 +51,11 @@ pub struct Seat {
     /// A rebase left unfinished in its worktree, which is the seat's to
     /// finish.
     pub rebase: Option<Rebase>,
-    /// The item it holds, if any.
+    /// The item it has in hand, if any: one it claimed, or one it
+    /// finished that has not merged.
     pub claim: Option<String>,
+    /// That item's state: `claimed` or `done`.
+    pub claim_state: Option<&'static str>,
     /// Commits on its branch not on the phase branch, and the reverse.
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
@@ -197,8 +200,10 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Stopped {
     /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
-    /// `nothing_left`, `ended`, or `waiting` while the process that ran
-    /// it waits to start it again once there is more for its role.
+    /// `nothing_left`, `holding` (it finished with an item in hand: one
+    /// it claimed, or one it finished that has not merged), `ended`, or
+    /// `waiting` while the process that ran it waits to start it again
+    /// once there is more for its role.
     pub reason: &'static str,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
@@ -214,8 +219,10 @@ pub struct Stopped {
 /// holding no item while the open phase has items it could claim
 /// (`claimable`), which is `work_ready`, since a seat is to stop for
 /// want of work only when there is none; the same with none, which is
-/// how a seat stops once nothing is left for it; and otherwise `ended`
-/// (killed, an error, or a stop while still holding an item).
+/// how a seat stops once nothing is left for it; a run that finished
+/// normally with an item in hand (`State::in_hand`), which is `holding`,
+/// since that item is the seat's to carry to its merge; and otherwise
+/// `ended` (killed, or an error).
 pub fn stopped(
     end: crate::runner::RunEnd,
     faulted: bool,
@@ -228,8 +235,9 @@ pub fn stopped(
         RunEnd::UsageLimit { resets } => ("usage_limit", resets),
         _ if faulted => ("setup_fault", None),
         _ if paused => ("paused", None),
-        RunEnd::Finished if !holds && !claimable.is_empty() => ("work_ready", None),
-        RunEnd::Finished if !holds => ("nothing_left", None),
+        RunEnd::Finished if holds => ("holding", None),
+        RunEnd::Finished if !claimable.is_empty() => ("work_ready", None),
+        RunEnd::Finished => ("nothing_left", None),
         _ => ("ended", None),
     };
     let ready = if reason == "work_ready" {
@@ -270,6 +278,7 @@ pub fn stopped_words(s: &Stopped) -> String {
         ("paused", _) => "paused by the person".into(),
         ("work_ready", _) => format!("work ready for it: {}", s.ready.join(", ")),
         ("nothing_left", _) => "nothing left to claim".into(),
+        ("holding", _) => "finished with an item in hand".into(),
         ("waiting", _) => "waiting for more".into(),
         _ => "ended".into(),
     }
@@ -494,7 +503,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
         .agents
         .iter()
         .map(|(name, cfg)| {
-            let claim = claim_of(l, name);
+            let (claim, claim_state) = in_hand_of(l, name).unzip();
             let reads = reads_latest(l, &runs, name, cfg);
             let adapter = crate::adapter::named(cfg.runner.as_deref());
             // Its own worktree if it writes and has one, whatever that
@@ -565,6 +574,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 branch,
                 rebase,
                 claim,
+                claim_state,
                 ahead,
                 behind,
                 uncommitted,
@@ -756,13 +766,17 @@ pub fn reads(p: &Project, l: &Loaded) -> Reads {
     }
 }
 
-/// The item `seat` holds, if any.
-fn claim_of(l: &Loaded, seat: &str) -> Option<String> {
-    l.state
-        .items
-        .values()
-        .find(|i| matches!(&i.state, ItemState::Claimed { agent } if agent.0 == seat))
-        .map(|i| i.id.to_string())
+/// The first item `seat` has in hand (`State::in_hand`), if any, with
+/// its state: `claimed`, or `done` for one finished and not merged.
+pub fn in_hand_of(l: &Loaded, seat: &str) -> Option<(String, &'static str)> {
+    let seat = AgentName(seat.to_owned());
+    l.state.in_hand(&seat).next().map(|i| {
+        let state = match i.state {
+            ItemState::Done { .. } => "done",
+            _ => "claimed",
+        };
+        (i.id.to_string(), state)
+    })
 }
 
 /// Every seat as `ris summary` shows it: whether its agent is running,
@@ -787,7 +801,7 @@ pub fn summary_seats(
         .iter()
         .map(|(name, cfg)| {
             let seat = AgentName(name.clone());
-            let claim = claim_of(l, name);
+            let (claim, claim_state) = in_hand_of(l, name).unzip();
             let reads = reads_latest(l, &runs, name, cfg);
             let running = l.state.running.contains_key(&seat) && alive(name);
             let faulted = l.state.faults.get(&seat).is_some_and(|f| !f.is_empty());
@@ -816,9 +830,19 @@ pub fn summary_seats(
                 attended: !cfg.start,
                 next: next_of(name, running, cfg),
                 claim,
+                claim_state,
             }
         })
         .collect()
+}
+
+/// An item a seat has in hand, as its line names it: the id, and for
+/// one finished and not merged, that it waits for its merge.
+fn in_hand_words(item: &str, state: Option<&str>) -> String {
+    match state {
+        Some("done") => format!("{item} (done, not merged)"),
+        _ => item.to_owned(),
+    }
 }
 
 /// The command that starts the seat `name` when it is not running;
@@ -841,7 +865,7 @@ fn work_ready_next(seat: &str, next: &str) -> String {
 /// command when something does.
 pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
     let doing = match &s.claim {
-        Some(item) => format!("on {item}"),
+        Some(item) => format!("on {}", in_hand_words(item, s.claim_state)),
         None => "idle".to_owned(),
     };
     let mut line = format!("{:<10} ", s.seat);
@@ -869,6 +893,7 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
             }
             Some("work_ready") => format!("; {}", work_ready_next(&s.seat, next)),
             Some("nothing_left") => format!("; `{next}` once there is more for it"),
+            Some("holding") => format!("; `{next}` starts it again to finish what it holds"),
             Some("waiting") => format!("; it starts again by itself, or `{next}` starts it now"),
             Some("ended") => format!(
                 "; `ris logs {}` shows how it ended, `{next}` starts it again",
@@ -946,7 +971,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         line.push_str(&format!("  {n} uncommitted"));
     }
     line.push_str(&match &s.claim {
-        Some(c) => format!("  holds {c}"),
+        Some(c) => format!("  holds {}", in_hand_words(c, s.claim_state)),
         None => "  idle".into(),
     });
     if s.running {
@@ -1021,6 +1046,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             branch: s.branch.clone(),
             rebase: s.rebase.clone(),
             claim: s.claim.clone(),
+            claim_state: s.claim_state,
             ahead: s.ahead,
             behind: s.behind,
             uncommitted: s.uncommitted,

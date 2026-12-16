@@ -2007,6 +2007,23 @@
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
     },
+    "HeldNext": {
+      "description": "What an item a seat has in hand needs next.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "next": {
+          "description": "In words, ending in the command that carries it on: `ris done`\nfor a claimed item, `ris merge` for a done one, after its commit\nwhere the seat's branch has none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "next"
+      ],
+      "type": "object"
+    },
     "Hit": {
       "properties": {
         "category": {
@@ -2145,6 +2162,7 @@
               "type": "integer"
             },
             "holding": {
+              "description": "The items it has in hand: those it claimed, and those it\nfinished (done) that have not merged.",
               "items": {
                 "$ref": "#/$defs/Item"
               },
@@ -2156,10 +2174,18 @@
                 "$ref": "#/$defs/Message"
               },
               "type": "array"
+            },
+            "next": {
+              "description": "For each item in `holding`, in its order, what it needs next.",
+              "items": {
+                "$ref": "#/$defs/HeldNext"
+              },
+              "type": "array"
             }
           },
           "required": [
             "holding",
+            "next",
             "messages",
             "current",
             "earlier"
@@ -5369,6 +5395,14 @@
           ]
         },
         "claim": {
+          "description": "The item it has in hand: one it claimed, or one it finished\n(done) that has not merged; null when it is idle.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claim_state": {
+          "description": "That item's state, `claimed` or `done`; null when it is idle.",
           "type": [
             "string",
             "null"
@@ -5473,6 +5507,7 @@
         "branch",
         "rebase",
         "claim",
+        "claim_state",
         "ahead",
         "behind",
         "uncommitted",
@@ -6008,7 +6043,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `ended`, or `waiting` while the process that ran\nit waits to start it again once there is more for its role.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the process that ran it waits to start it again\nonce there is more for its role.",
           "type": "string"
         },
         "resets": {
@@ -7134,7 +7169,14 @@
           "type": "boolean"
         },
         "claim": {
-          "description": "The item it holds; null when it is idle.",
+          "description": "The item it has in hand: one it claimed, or one it finished\n(done) that has not merged; null when it is idle.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claim_state": {
+          "description": "That item's state, `claimed` or `done`; null when it is idle.",
           "type": [
             "string",
             "null"
@@ -7174,6 +7216,7 @@
         "role",
         "running",
         "claim",
+        "claim_state",
         "activity",
         "stopped",
         "attended",

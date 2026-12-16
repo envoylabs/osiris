@@ -11,6 +11,7 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         branch: Some("heron".into()),
         rebase: None,
         claim: Some("I-3".into()),
+        claim_state: Some("claimed"),
         ahead: Some(0),
         behind: Some(0),
         uncommitted: Some(0),
@@ -96,8 +97,16 @@ fn a_stop_s_reason_is_the_first_that_holds() {
     // Finished holding nothing: with work it could claim, and with none.
     assert_eq!(reason(RunEnd::Finished, false, false, false), "work_ready");
     assert_eq!(idle(RunEnd::Finished, false, false, false), "nothing_left");
-    // Finished while still holding an item, or cut off: ended.
-    assert_eq!(reason(RunEnd::Finished, false, false, true), "ended");
+    // Finished with an item in hand: holding, whatever is ready.
+    assert_eq!(reason(RunEnd::Finished, false, false, true), "holding");
+    assert_eq!(idle(RunEnd::Finished, false, false, true), "holding");
+    assert!(
+        stopped(RunEnd::Finished, false, false, true, work())
+            .ready
+            .is_empty()
+    );
+    // Cut off: ended, held item or not.
+    assert_eq!(reason(RunEnd::NoResult, false, false, true), "ended");
     assert_eq!(reason(RunEnd::NoResult, false, false, false), "ended");
     assert_eq!(reason(RunEnd::Error, false, false, false), "ended");
     // Only the limit carries a reset time.
@@ -135,6 +144,7 @@ fn a_stopped_seat_says_why_beside_it() {
         branch: Some("rook".into()),
         rebase: None,
         claim: None,
+        claim_state: None,
         ahead: Some(0),
         behind: Some(0),
         uncommitted: Some(0),
@@ -249,6 +259,7 @@ fn every_seat_says_its_runner_and_its_model() {
             branch: Some("rook".into()),
             rebase: None,
             claim: None,
+            claim_state: None,
             ahead: Some(0),
             behind: Some(0),
             uncommitted: Some(0),
@@ -306,6 +317,7 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         role: Role::Builder,
         running: false,
         claim: None,
+        claim_state: None,
         activity: None,
         stopped: stopped.map(|reason| Stopped {
             reason,
@@ -369,6 +381,17 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         "rook       running, on I-7; possibly stuck: quiet 15m, `ris logs rook` shows its output"
     );
 
+    // Stopped with a done item not merged: on it, with its state, and
+    // the command that starts it again to finish it.
+    let mut s = seat(Some("holding"));
+    s.claim = Some("I-7".into());
+    s.claim_state = Some("done");
+    assert_eq!(
+        summary_line(&s),
+        "rook       stopped: finished with an item in hand, on I-7 (done, not merged); \
+         `ris up rook` starts it again to finish what it holds"
+    );
+
     // Attended and not running: the person's to run, so no command.
     let mut s = seat(None);
     s.attended = true;
@@ -398,6 +421,7 @@ fn the_follow_up_line_says_who_takes_them_up() {
         role,
         running,
         claim: None,
+        claim_state: None,
         activity: None,
         stopped: None,
         attended: false,

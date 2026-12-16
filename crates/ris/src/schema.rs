@@ -294,7 +294,11 @@ pub enum Inbox {
         checks: Option<Vec<String>>,
     },
     Seat {
+        /// The items it has in hand: those it claimed, and those it
+        /// finished (done) that have not merged.
         holding: Vec<Item>,
+        /// For each item in `holding`, in its order, what it needs next.
+        next: Vec<HeldNext>,
         /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
         /// The ids of the current messages, newest first: those about
@@ -307,6 +311,16 @@ pub enum Inbox {
         #[serde(skip_serializing_if = "Option::is_none")]
         checks: Option<Vec<String>>,
     },
+}
+
+/// What an item a seat has in hand needs next.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct HeldNext {
+    pub item: ItemId,
+    /// In words, ending in the command that carries it on: `ris done`
+    /// for a claimed item, `ris merge` for a done one, after its commit
+    /// where the seat's branch has none.
+    pub next: String,
 }
 
 /// `ris report`: the phase report, or that there is no phase yet.
@@ -396,8 +410,11 @@ pub struct SummarySeat {
     /// Its agent is running now. A run whose process is gone is not
     /// running, whatever the log says.
     pub running: bool,
-    /// The item it holds; null when it is idle.
+    /// The item it has in hand: one it claimed, or one it finished
+    /// (done) that has not merged; null when it is idle.
     pub claim: Option<String>,
+    /// That item's state, `claimed` or `done`; null when it is idle.
+    pub claim_state: Option<&'static str>,
     /// For a running seat: what it last did and how long ago.
     pub activity: Option<crate::status::Activity>,
     /// For a seat not running that has run: why it stopped, as
@@ -1086,7 +1103,11 @@ pub struct SeatStatus {
     /// is of and what it is onto; null when none is. While one is,
     /// `branch` is null, since git leaves the head detached for it.
     pub rebase: Option<crate::status::Rebase>,
+    /// The item it has in hand: one it claimed, or one it finished
+    /// (done) that has not merged; null when it is idle.
     pub claim: Option<String>,
+    /// That item's state, `claimed` or `done`; null when it is idle.
+    pub claim_state: Option<&'static str>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub uncommitted: Option<u32>,

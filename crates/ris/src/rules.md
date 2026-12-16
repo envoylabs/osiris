@@ -59,6 +59,11 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 - `ris done` and `ris merge` exit 3 when a check fails. The output is
   evidence under `.osiris/evidence/`, named in the message. Fix and run
   again.
+- An item you hold is finished before you claim another. `ris inbox`
+  names each item you hold, claimed or done and not merged, with what
+  it needs next: for a done item, its one commit if your branch has
+  none, and then `ris merge`. A session that starts holding one
+  carries it on from there.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person

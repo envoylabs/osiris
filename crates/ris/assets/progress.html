@@ -341,6 +341,7 @@
       case "paused": return "paused by the person";
       case "work_ready": return "work ready for it: " + st.ready.join(", ");
       case "nothing_left": return "nothing left to claim";
+      case "holding": return "finished with an item in hand";
       default: return "ended";
     }
   };
@@ -352,7 +353,8 @@
       var line = add(r, el("div", "row"));
       add(line, el("span", "name", seat.seat));
       add(line, el("span", "quiet", " " + seat.role + " "));
-      var doing = seat.claim ? "on " + seat.claim : "idle";
+      var held = seat.claim_state === "done" ? seat.claim + " (done, not merged)" : seat.claim;
+      var doing = seat.claim ? "on " + held : "idle";
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
         var a = seat.activity;

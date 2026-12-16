@@ -212,7 +212,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   --reworks` naming an item that has not merged.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
-- `ris inbox` as a seat: `holding`, the items it has claimed;
+- `ris inbox` as a seat: `holding`, the items it has in hand: those it
+  has claimed, and those it finished (done) that have not merged;
+  `next`, for each of them in the same order, its `item` and `next`,
+  what it needs next in words ending in the command that carries it
+  on (`ris done` for a claimed item; for a done one `ris merge`, after
+  its commit where the seat's branch carries none);
   `messages`, every message sent to it, oldest first; `current`, the
   ids of those that are current, newest first: about an item not yet
   merged, retired or superseded, or sent since the open phase opened;
@@ -253,8 +258,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   counts under `spot_check`. Phase review includes the recorded picks
   and findings under `spot_checks` and `spot_findings`.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
-  follow-up, as the phase state counts them; and `seats`, each with its role, place, branch, claim,
-  `paused`, `running` and `activity`: for a running seat with a run
+  follow-up, as the phase state counts them; and `seats`, each with its role, place, branch,
+  `claim`, the item it has in hand (one it claimed, or one it finished
+  that has not merged), and `claim_state`, that item's state, `claimed`
+  or `done` (both null when it holds none), `paused`, `running` and `activity`: for a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
@@ -267,9 +274,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   while the open phase has an item it could claim: ready, with every
   dependency merged, for a lead or a builder), `nothing_left` (its run
   finished normally holding no item, with none it could claim),
-  `ended` (anything else: killed, an error, or a stop while holding an
-  item) and `waiting` (its run finished as for `work_ready` or
-  `nothing_left`, and the process that ran it waits, while the phase is
+  `holding` (its run finished normally with an item in hand, claimed
+  or done and not merged), `ended` (anything else: killed, or an
+  error) and `waiting` (its run finished as for `work_ready`,
+  `nothing_left` or `holding`, and the process that ran it waits, while the phase is
   open, to start it again once there is more for its role; with
   `ris seat start --wait`, which `ris up` runs where
   `[runner] wait_for_work` is on); `resets`, for `usage_limit`, when the limit resets in the

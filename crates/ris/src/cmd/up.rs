@@ -800,16 +800,13 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
     })?;
     let changed: Vec<String> = to_pause
         .iter()
-        .map(|s| {
-            let holds = l.state.items.values().find(|i| {
-                matches!(&i.state, ris_core::primitives::ItemState::Claimed { agent } if agent == s)
-            });
-            match (holds, l.state.running.contains_key(s)) {
+        .map(
+            |s| match (l.state.in_hand(s).next(), l.state.running.contains_key(s)) {
                 (Some(i), _) => format!("{s}: paused; finishes {} first", i.id),
                 (None, true) => format!("{s}: paused; its agent stops at its next claim"),
                 (None, false) => format!("{s}: paused"),
-            }
-        })
+            },
+        )
         .collect();
     Ok(Output::of(
         format!("{}{note}", changed.join("\n")),

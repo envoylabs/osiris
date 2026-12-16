@@ -63,7 +63,7 @@ fn a_due_spot_check_wakes_the_auditor_once_for_the_phase() {
 
 #[test]
 fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open() {
-    for reason in ["nothing_left", "work_ready"] {
+    for reason in ["nothing_left", "work_ready", "holding"] {
         assert!(waits_after(reason, true), "{reason}");
         assert!(!waits_after(reason, false), "{reason} with no phase open");
     }
@@ -177,6 +177,49 @@ fn a_waiting_auditor_starts_again_for_a_done_item_it_did_not_write_and_has_not_r
     let l = p.load().unwrap();
     assert!(queue(&l, &seat("wren"), Role::Auditor).is_empty());
     assert_eq!(next(&l, &seat("wren"), Role::Auditor, &since), Next::Wait);
+}
+
+#[test]
+fn a_done_item_not_merged_heads_its_seat_s_queue_and_only_new_work_starts_it() {
+    let mut p = project("done-in-hand");
+    let rook = seat("rook");
+    add_item(&mut p, "the work");
+    let item = ItemId(1);
+    p.run(&Command::Claim {
+        item,
+        agent: rook.clone(),
+    })
+    .unwrap();
+    p.run(&Command::Done {
+        item,
+        by: rook.clone(),
+        evidence: vec![EvidenceId(Hash([1; 32]))],
+    })
+    .unwrap();
+    // Nothing is ready: the done item alone is its work, and another
+    // builder holds none of it.
+    let l = p.load().unwrap();
+    assert!(crate::status::claimable(&l, Role::Builder).is_empty());
+    assert_eq!(queue(&l, &rook, Role::Builder), vec!["I-1".to_owned()]);
+    assert!(queue(&l, &seat("heron"), Role::Builder).is_empty());
+
+    // A run that stopped holding it is not started again for it alone,
+    // which would start a seat that stops so in a loop.
+    let at_stop = since_now(&p, &rook, Role::Builder);
+    unrelated_run(&mut p, "finch");
+    assert_eq!(
+        next(&p.load().unwrap(), &rook, Role::Builder, &at_stop),
+        Next::Wait
+    );
+
+    // New work starts it, with the item in hand first in its queue.
+    add_item(&mut p, "more work");
+    let l = p.load().unwrap();
+    assert_eq!(
+        queue(&l, &rook, Role::Builder),
+        vec!["I-1".to_owned(), "I-2".to_owned()]
+    );
+    assert_eq!(next(&l, &rook, Role::Builder, &at_stop), Next::Start);
 }
 
 #[test]

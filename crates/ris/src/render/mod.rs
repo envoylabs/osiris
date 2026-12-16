@@ -30,6 +30,8 @@ pub use show::show;
 pub use summary::{phase_state, summary};
 pub use work::work_page;
 
+use std::collections::BTreeMap;
+
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{
     Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
@@ -888,9 +890,18 @@ ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<has
 /// with `every` all of them.
 ///
 /// `checks` is what running the person's action checks did before
-/// this, which goes ahead of the text and into the data.
-pub fn inbox(l: &Loaded, actor: &Actor, every: bool, checks: Vec<String>) -> Output {
-    let (text, mut data) = inbox_in(l, actor, Scope::All, every);
+/// this, which goes ahead of the text and into the data. `commits`
+/// says, for each done item a seat has in hand, whether its branch
+/// carries the item's commit; an item it leaves out is one git could
+/// not say for.
+pub fn inbox(
+    l: &Loaded,
+    actor: &Actor,
+    every: bool,
+    checks: Vec<String>,
+    commits: &BTreeMap<ItemId, bool>,
+) -> Output {
+    let (text, mut data) = inbox_in(l, actor, Scope::All, every, commits);
     let text = with_checks(text, &checks);
     match &mut data {
         schema::Inbox::Person { checks: c, .. } | schema::Inbox::Seat { checks: c, .. } => {
@@ -912,7 +923,14 @@ fn with_checks(text: String, checks: &[String]) -> String {
 /// The inbox with the person's decisions limited to `scope`. Held items
 /// and person actions are not phase work and always show; a seat's
 /// messages are its current ones, or with `every` all of them.
-fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope, every: bool) -> (String, schema::Inbox) {
+/// `commits` is as `inbox` takes it.
+fn inbox_in(
+    l: &Loaded,
+    actor: &Actor,
+    scope: Scope,
+    every: bool,
+    commits: &BTreeMap<ItemId, bool>,
+) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
             let open: Vec<&Decision> = l
@@ -955,21 +973,40 @@ fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope, every: bool) -> (String, sc
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name, every),
+        Actor::Agent(name) => agent_inbox(l, name, every, commits),
     }
 }
 
-/// A seat's inbox: the items it holds, then its current messages,
-/// newest first, then one line counting the earlier ones and naming
-/// the flag that shows them; with `every`, the earlier ones follow,
-/// newest first, in place of the count.
-fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::Inbox) {
-    let held: Vec<&Item> = l
-        .state
-        .items
-        .values()
-        .filter(|i| matches!(&i.state, ItemState::Claimed { agent } if agent == name))
-        .collect();
+/// What an item a seat has in hand needs next, as a command line: for
+/// one it claimed, its work and `ris done`; for one it finished, its
+/// commit where `commits` says the branch has none, or does not know,
+/// and then `ris merge`.
+fn next_for_held(i: &Item, commits: &BTreeMap<ItemId, bool>) -> String {
+    let id = i.id;
+    match (&i.state, commits.get(&id)) {
+        (ItemState::Done { .. }, Some(true)) => format!("ris merge {id}"),
+        (ItemState::Done { .. }, Some(false)) => {
+            format!("commit it once, with its trailers, then ris merge {id}")
+        }
+        (ItemState::Done { .. }, None) => format!(
+            "commit it once, with its trailers, if your branch has no commit for it, then ris merge {id}"
+        ),
+        _ => format!("finish it, then ris done {id}"),
+    }
+}
+
+/// A seat's inbox: the items it has in hand (`State::in_hand`), each
+/// with what it needs next, then its current messages, newest first,
+/// then one line counting the earlier ones and naming the flag that
+/// shows them; with `every`, the earlier ones follow, newest first, in
+/// place of the count.
+fn agent_inbox(
+    l: &Loaded,
+    name: &AgentName,
+    every: bool,
+    commits: &BTreeMap<ItemId, bool>,
+) -> (String, schema::Inbox) {
+    let held: Vec<&Item> = l.state.in_hand(name).collect();
     let messages: Vec<&Message> = l.state.messages.iter().filter(|m| &m.to == name).collect();
     let (current, earlier): (Vec<&Message>, Vec<&Message>) = messages
         .iter()
@@ -981,8 +1018,13 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::In
         s.push_str("holding nothing; see `ris ready`\n");
     } else {
         for i in &held {
-            s.push_str(&format!("holding {}\n", item_line(l, i)));
+            s.push_str(&format!(
+                "holding {}\n  next: {}\n",
+                item_line(l, i),
+                next_for_held(i, commits)
+            ));
         }
+        s.push_str("finish what you hold before you claim another\n");
     }
     let line = |m: &Message| {
         format!(
@@ -1021,6 +1063,13 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::In
         s.trim_end().to_owned(),
         schema::Inbox::Seat {
             holding: held.iter().map(|i| item_json(l, i)).collect(),
+            next: held
+                .iter()
+                .map(|i| schema::HeldNext {
+                    item: i.id,
+                    next: next_for_held(i, commits),
+                })
+                .collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
             current: current.iter().map(|m| m.id).collect(),
             earlier: earlier.len(),

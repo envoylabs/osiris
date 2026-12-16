@@ -1279,6 +1279,29 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
+#[test]
+fn a_seat_has_in_hand_what_it_claimed_and_what_it_finished_until_the_merge() {
+    let heron = agent("heron");
+    let held = |kind| {
+        let h = item_in(kind);
+        h.state.in_hand(&heron).map(|i| i.id).collect::<Vec<_>>()
+    };
+    assert_eq!(held(ItemStateKind::Claimed), [ItemId(1)]);
+    assert_eq!(held(ItemStateKind::Done), [ItemId(1)]);
+    for kind in [
+        ItemStateKind::Ready,
+        ItemStateKind::Blocked,
+        ItemStateKind::Merged,
+        ItemStateKind::Superseded,
+        ItemStateKind::Retired,
+    ] {
+        assert!(held(kind).is_empty(), "{kind:?}");
+    }
+    // Only its own.
+    let h = item_in(ItemStateKind::Done);
+    assert_eq!(h.state.in_hand(&agent("kite")).count(), 0);
+}
+
 /// An item added to correct `reworked`'s work.
 fn rework_of(reworked: ItemId) -> Command {
     Command::ItemAdd {

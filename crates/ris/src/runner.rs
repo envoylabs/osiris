@@ -39,7 +39,9 @@ pub fn prompt(seat: &str, role: Role) -> String {
             "Work the loop: read `ris inbox`, take the next item from `ris ready` \
              with `ris claim` (its output is your brief), do it, run `ris done`, \
              commit once with the Item and Agent trailers, then `ris merge`. \
-             Repeat. When you start and between items, also read `ris decision \
+             Repeat. An item `ris inbox` says you hold, claimed or done and not \
+             merged, is finished first, as its next line says, before you claim \
+             another. When you start and between items, also read `ris decision \
              follow-ups`, and follow up each taken decision no seat is following \
              up, as the rules say: `ris decision follow`, add the items it needs \
              that ris does not hold yet with `ris item add --carries`, and record \

@@ -195,21 +195,25 @@ impl State {
         })
     }
 
-    /// The items `seat` holds, in id order: those it has claimed, and
-    /// those it finished and has not merged, which are its own until
-    /// they merge or are released. These are the items a run's token
-    /// split counts as being worked between a claim and a merge or
-    /// release.
+    /// The ids of the items `seat` has in hand (`in_hand`), in id
+    /// order. These are the items a run's token split counts as being
+    /// worked between a claim and a merge or release.
     pub fn held_by(&self, seat: &crate::ids::AgentName) -> Vec<ItemId> {
-        self.items
-            .values()
-            .filter(|i| match &i.state {
-                ItemState::Claimed { agent } => agent == seat,
-                ItemState::Done { .. } => i.author.as_ref() == Some(seat),
-                _ => false,
-            })
-            .map(|i| i.id)
-            .collect()
+        self.in_hand(seat).map(|i| i.id).collect()
+    }
+
+    /// The items `seat` has in hand, in id order: those it has claimed,
+    /// and those it finished (done) that have not merged. Either is the
+    /// seat's to carry to its merge before it claims another.
+    pub fn in_hand<'a>(
+        &'a self,
+        seat: &'a crate::ids::AgentName,
+    ) -> impl Iterator<Item = &'a Item> {
+        self.items.values().filter(move |i| match &i.state {
+            ItemState::Claimed { agent } => agent == seat,
+            ItemState::Done { .. } => i.author.as_ref() == Some(seat),
+            _ => false,
+        })
     }
 
     /// Dependencies of `item` that have not merged. A superseded

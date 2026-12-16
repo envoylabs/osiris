@@ -489,21 +489,30 @@ than `[runner] quiet_after_seconds` is marked possibly stuck; `ris logs
 running, it says why it stopped, beside the seat: nothing left to
 claim, work ready for it (its run finished holding nothing while the
 open phase has items it could claim, which it names, with `ris logs
-<seat>` to see why and `ris up <seat>` to start it again), paused by
-the person, a setup fault, the agent tool's usage limit (with the time
-it resets, when the tool says), or ended for any other ending, read
-from how its last run ended.
+<seat>` to see why and `ris up <seat>` to start it again), finished
+with an item in hand, paused by the person, a setup fault, the agent
+tool's usage limit (with the time it resets, when the tool says), or
+ended for any other ending, read from how its last run ended.
 
-A seat whose run finishes holding nothing does not wait for you to
-start it again. While the phase is open, the process `ris up` started
+A seat has in hand the items it claimed and the items it finished that
+have not merged. `ris status` shows a seat on a done item as holding
+it, `done, not merged`, and the seat's `ris inbox` names the item with
+what it needs next: its commit, where the seat's branch has none, and
+then `ris merge`. A seat finishes what it has in hand before it claims
+another.
+
+A seat whose run finishes normally does not wait for you to start it
+again. While the phase is open, the process `ris up` started
 for it stays and follows the log, and `ris status` says the seat is
 waiting and for what: an item to claim or a decision to follow up for
 the lead and the builders, a decision to follow up for an advisor, an
 item to review for an auditor. Once there is such work that was not
 there when the run ended, it starts the seat again in a fresh session;
 work the seat stopped beside, which it could not take, does not start
-it, so it is never started in a loop. The wait ends when the phase
-closes, when
+it, and nor does an item it stopped holding, so it is never started in
+a loop. A seat started again for new work while it holds an item reads
+in `ris inbox` that it finishes that one first; `ris up <seat>` starts
+it at once. The wait ends when the phase closes, when
 the seat is paused, or with `ris down`; a run that ends on a usage
 limit, a setup fault or a pause is not followed by a wait. `ris up`
 asks for the wait by starting each seat with `ris seat start --wait`;

@@ -337,17 +337,13 @@ pub(crate) fn set_paused(
         }
     })?;
     let names: Vec<String> = seats.iter().map(ToString::to_string).collect();
-    let holding: Vec<String> = l
-        .state
-        .items
-        .values()
-        .filter_map(|i| match &i.state {
-            ris_core::primitives::ItemState::Claimed { agent }
-                if pause && seats.contains(agent) =>
-            {
-                Some(format!("{agent} finishes {}", i.id))
-            }
-            _ => None,
+    let holding: Vec<String> = seats
+        .iter()
+        .filter(|_| pause)
+        .flat_map(|s| {
+            l.state
+                .in_hand(s)
+                .map(move |i| format!("{s} finishes {}", i.id))
         })
         .collect();
     let verb = if pause { "paused" } else { "resumed" };

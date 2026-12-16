@@ -611,15 +611,18 @@ Functional core, imperative shell; hexagonal between components.
   `ris status` reads how a seat's last run ended and says why it
   stopped: nothing left to claim, work ready for it (a run that
   finished holding nothing while the open phase had items it could
-  claim, which it names), paused by the person, a setup fault, or the
-  agent tool's usage limit with the time it resets. A seat whose run
-  finishes holding nothing is started again once there is work for its
-  role: the process that ran it follows the log while the phase is open
-  and starts a fresh session when the role's queue holds something that
-  was not in it when the run ended (work the seat stopped beside and
-  could not take is no reason), and `ris status` says it is waiting and
-  for what. The wait ends with the phase it started in, even where
-  another opens before the process looks, a pause or `ris down`. `ris seat start`
+  claim, which it names), finished with an item in hand (one it
+  claimed, or one it finished that has not merged), paused by the
+  person, a setup fault, or the agent tool's usage limit with the time
+  it resets. A seat whose run finishes normally is started again once
+  there is work for its role: the process that ran it follows the log
+  while the phase is open and starts a fresh session when the role's
+  queue, which for a writing seat begins with the items it has in hand,
+  holds something that was not in it when the run ended (work the seat
+  stopped beside and could not take, an item in hand among it, is no
+  reason), and `ris status` says it is waiting and for what. The wait
+  ends with the phase it started in, even where another opens before
+  the process looks, a pause or `ris down`. `ris seat start`
   is one run; `ris up` asks for the wait with `--wait`, and
   `[runner] wait_for_work = false` has it ask for none. A process waits
   for the log through one port (`log_wait`), which blocks until the

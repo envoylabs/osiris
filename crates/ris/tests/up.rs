@@ -845,13 +845,15 @@ fn summary_shows_each_seat_under_its_first_line() {
     });
     let v = seats(&rig);
     assert_eq!(seat(&v, "heron")["claim"], "I-1");
-    assert_eq!(seat(&v, "heron")["stopped"]["reason"], "ended");
+    // Its run finished normally with the item in hand: holding.
+    assert_eq!(seat(&v, "heron")["stopped"]["reason"], "holding");
+    assert_eq!(seat(&v, "heron")["claim_state"], "claimed");
     assert_eq!(seat(&v, "rook")["stopped"]["reason"], "usage_limit");
     assert_eq!(seat(&v, "rook")["next"], "ris up rook");
     assert_eq!(
         lines(&rig),
         [
-            "heron      stopped: ended, on I-1; `ris logs heron` shows how it ended, `ris up heron` starts it again",
+            "heron      stopped: finished with an item in hand, on I-1; `ris up heron` starts it again to finish what it holds",
             "rook       stopped: usage limit, resets 3:20am (UTC), idle; `ris up rook` once the limit resets",
             "wren       stopped: ended, idle; `ris logs wren` shows how it ended, `ris up wren` starts it again",
         ]
