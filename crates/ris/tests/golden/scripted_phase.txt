@@ -285,6 +285,24 @@ item reviewed. A finding is written without the secret, the name or
 the machine it is about: it says where the secret is, never what it
 is.
 
+Each of the three is also done once in a phase over the phase's whole
+change set, from its start to the tip of its work, when every item of
+the phase has merged: `ris audit` then lists the kinds still to do.
+For each, the auditor follows the kind's skill and records the review:
+
+```
+ris audit --review code --raised I-12 --raised I-13
+```
+
+The kind is `code`, `simplify` or `security`. What such a review finds
+goes into the open phase as items, each naming the item of the phase
+it corrects (`ris item add --reworks I-n "..."`), so that the builders
+fix it before the phase closes; a fault in code the phase did not
+change goes to the backlog (`--phase none`). `--raised` names the
+items the review added. An item that merges after a kind was recorded
+does not ask for that kind again. `ris phase close` is refused while a
+kind has no review recorded, unless the person's close skips it.
+
 Once in each phase the auditor runs `ris audit --spot-check` and reads
 each numbered function at the printed commit against the rules the
 seats read, including the project's own rules. For each finding it runs
@@ -354,7 +372,7 @@ $ ris init
 [stderr] <dir>/.osiris already exists
 [exit 1]
 
-$ ris phase close
+$ ris phase close --skip-reviews
 [stderr] refused: no phase is open
   next: open a phase first: `ris phase open`
 [exit 2]
@@ -1232,6 +1250,7 @@ $ ris summary
   wren       not started, on I-4; `ris up wren`
 P-1 open: first slice
 items: 1 claimed, 2 merged, 1 ready
+reviews: code review: not done; simplify pass: not done; security review: not done
 
 I-1  merged  the event envelope
 └── I-2  ready  the fold
@@ -1245,7 +1264,7 @@ $ ris verify
 ok: 37 events, head <hash>
 [exit 0]
 
-$ ris phase close
+$ ris phase close --skip-reviews
 [stderr] refused: P-1 has not been reviewed: its change set is closed unread
   next: `ris phase review` shows its state, its open decisions and its change set, and records the review; `ris phase close --unreviewed` closes it without one
 [exit 1]
@@ -1262,6 +1281,7 @@ $ ris phase review
   wren       not started, on I-4; `ris up wren`
 P-1 open: first slice
 items: 1 claimed, 2 merged, 1 ready
+reviews: code review: not done; simplify pass: not done; security review: not done
 
 I-1  merged  the event envelope
 └── I-2  ready  the fold
@@ -1274,6 +1294,12 @@ P-1: 0 of 0 source file(s) changed (+0 -0), 0 touch the outside or are contracts
 0 test file(s) left off the map: 0 changed (+0 -0)
   next: `ris map` draws the same files as a graph beside this list, each with its diff
 
+the reviews of the phase's change set:
+  code review: not done
+  simplify pass: not done
+  security review: not done
+  they raised no items
+
 reviewed P-1 at <hash>
   next: `ris phase close`; a merge before then moves the phase on, and the close asks for the review again
 [exit 0]
@@ -1285,6 +1311,7 @@ $ ris summary
   wren       not started, on I-4; `ris up wren`
 P-1 open: first slice
 items: 1 claimed, 2 merged, 1 ready
+reviews: code review: not done; simplify pass: not done; security review: not done
 
 I-1  merged  the event envelope
 └── I-2  ready  the fold
@@ -1294,7 +1321,7 @@ I-4  claimed (wren)  a lint fix
 the report, decisions taken and failed checks: `ris report`
 [exit 0]
 
-$ ris phase close
+$ ris phase close --skip-reviews
 P-1 closed: first slice
 items: 1 claimed, 2 merged, 1 ready
   I-1   merged   the event envelope (<hash>)
@@ -1322,15 +1349,16 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 41 events, head <hash>
+log: 44 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
 2 item(s) not merged have no phase now: tag one for a phase with `ris item phase <item> <P-n>`
+closed without, as its flags said: code review, simplify pass, security review; the checks ran all the same
 P-1's change set stays readable: `ris map P-1`, or `ris map P-1 --html <file>`
 [exit 0]
 
-$ ris phase close --unreviewed
+$ ris phase close --unreviewed --skip-reviews
 [stderr] refused: no phase is open
   next: open a phase first: `ris phase open`
 [exit 2]
@@ -1402,7 +1430,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 41
+      "len": 44
     },
     "mechanical": [
       {

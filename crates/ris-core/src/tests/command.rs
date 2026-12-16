@@ -219,6 +219,8 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::JudgeRisk
         | CommandKind::SpotPick
         | CommandKind::SpotFinding
+        | CommandKind::RecordReview
+        | CommandKind::SkipReviews
         | CommandKind::FollowUpTake
         | CommandKind::FollowUpReturn
         | CommandKind::FollowUpRecord
@@ -1799,6 +1801,78 @@ fn messages_go_to_another_agent() {
     h.must(send(Actor::Agent(agent("wren")), "heron"));
     h.must(send(Actor::Person, "heron"));
     assert_eq!(h.state.messages.len(), 2);
+}
+
+#[test]
+fn a_review_of_a_kind_is_recorded_for_the_open_phase_and_stays_after_a_merge() {
+    let record = |kind, tip: &str| Command::RecordReview {
+        by: agent("wren"),
+        kind,
+        tip: Some(CommitHash(tip.into())),
+        raised: vec![],
+    };
+    let mut h = Harness::new();
+    assert_eq!(
+        h.run(record(ReviewKind::Code, "a1")),
+        Err(Refusal::NoOpenPhase)
+    );
+
+    let mut h = with_phase_and_item();
+    assert_eq!(h.state.reviews_missing(PhaseId(1)), ReviewKind::ALL);
+    h.must(record(ReviewKind::Code, "a1"));
+    h.must(record(ReviewKind::Security, "a1"));
+    assert_eq!(
+        h.state.reviews_missing(PhaseId(1)),
+        vec![ReviewKind::Simplify]
+    );
+    // Recorded again, the later record stands beside the earlier and is
+    // the one read.
+    h.must(record(ReviewKind::Code, "b2"));
+    assert_eq!(h.state.kind_reviews[&PhaseId(1)].len(), 3);
+    let latest = h.state.kind_review(PhaseId(1), ReviewKind::Code).unwrap();
+    assert_eq!(latest.tip, Some(CommitHash("b2".into())));
+    assert_eq!(latest.seat, agent("wren"));
+
+    // The items a review raised are named with it, and must exist.
+    let raising = |item| Command::RecordReview {
+        by: agent("wren"),
+        kind: ReviewKind::Simplify,
+        tip: None,
+        raised: vec![ItemId(item)],
+    };
+    assert_eq!(h.run(raising(99)), Err(Refusal::UnknownItem(ItemId(99))));
+    h.must(raising(1));
+    let simplify = h.state.kind_review(PhaseId(1), ReviewKind::Simplify);
+    assert_eq!(simplify.unwrap().raised, vec![ItemId(1)]);
+    assert!(h.state.reviews_missing(PhaseId(1)).is_empty());
+
+    // A paused seat records nothing.
+    h.must(Command::Pause {
+        seats: vec![agent("wren")],
+        actor: Actor::Person,
+    });
+    assert_eq!(
+        h.run(record(ReviewKind::Simplify, "b2")),
+        Err(Refusal::SeatPaused(agent("wren")))
+    );
+}
+
+#[test]
+fn the_kinds_a_close_goes_without_are_recorded_before_it() {
+    let mut h = Harness::new();
+    let skip = || Command::SkipReviews {
+        kinds: vec![ReviewKind::Simplify, ReviewKind::Security],
+    };
+    assert_eq!(h.run(skip()), Err(Refusal::NoOpenPhase));
+
+    let mut h = with_phase_and_item();
+    h.must(skip());
+    assert_eq!(
+        h.state.skipped_reviews[&PhaseId(1)],
+        vec![ReviewKind::Simplify, ReviewKind::Security]
+    );
+    // A skip is not a review: the kinds are still missing.
+    assert_eq!(h.state.reviews_missing(PhaseId(1)), ReviewKind::ALL);
 }
 
 #[test]

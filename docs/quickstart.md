@@ -330,8 +330,10 @@ Once the harness is declared, the work runs in four steps, each yours:
 4. **Close the phase**: `ris phase close`. It refuses a phase whose
    work has moved since it was reviewed (an item merged, or a commit
    landed on its branch), and names the review; `ris phase close
-   --unreviewed` closes without one. Once closed, the phase's change
-   set stays readable with `ris map P-n`.
+   --unreviewed` closes without one. It also refuses while one of the
+   auditor's three reviews of the phase has not been done (below),
+   unless the close skips it. Once closed, the phase's change set
+   stays readable with `ris map P-n`.
 
 There is no check-in in between. A seat that needs a judgement only you
 can make queues it as a substantive decision: its item is set aside and
@@ -881,6 +883,24 @@ The auditor's queue is `ris audit`: the open phase's done and merged
 items it did not write and has not reviewed. Earlier phases' unreviewed
 items are not its work; `ris audit --all` shows them.
 
+Beside its review of each item, an auditor does three reviews once in
+a phase, each over the phase's whole change set and each following a
+skill osiris ships: the code review (`ris skill osiris-review`), the
+simplify pass (`ris skill osiris-simplify`) and the security review
+(`ris skill osiris-security`). They are due when every item of the
+phase has merged: `ris audit` then lists them, and a waiting auditor
+is started again for them. The auditor records each with `ris audit
+--review <code|simplify|security>`, and what it finds goes into the
+open phase as items, each naming the item it corrects, so the builders
+fix it before the phase closes. The order is the reviews, then the
+rework they raise, then the close: an item that merges after a kind
+was recorded does not ask for that kind again. `ris summary`, `ris
+status` and `ris phase review` say which kinds are done, by which seat
+and at which commit, how many items have merged since, and which are
+missing; `ris phase review` also lists the items the reviews raised
+and where each stands. A kind may be recorded again where you want it
+done again; the later record is the one shown.
+
 ## 6. Step four: close the phase
 
 ```sh
@@ -901,6 +921,17 @@ tagged for it before it opened), how many were added while it was
 open (planned), how many were merged while it was open, and how many
 carry over; `ris report` shows the same line for the open phase, as
 it would read if closed now.
+
+`ris phase close` is refused while a kind of the auditor's reviews has
+none recorded for the phase; the refusal names the kinds missing and
+the command that starts the auditor. To close without one, give the
+close its flag: `--skip-code-review`, `--skip-simplify` or
+`--skip-security-review`, or `--skip-reviews` for all three. The
+flags are on `ris phase close` alone, and nothing about the reviews is
+asked when a phase opens. A skip leaves out that review and nothing
+else: the close still runs the checks on the merged result, and still
+asks for your own review unless it is given `--unreviewed`. Each kind
+a close went without is recorded with it, and the close says so.
 
 `ris down` kills nothing: each agent stops at its next claim, and
 worktrees and the log are kept. `ris up` after the next `ris phase

@@ -112,11 +112,17 @@ fn setup(name: &str) -> PathBuf {
     .unwrap();
     fs::write(
         dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
+        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n\
+         [agents.wren]\nrole = \"auditor\"\n",
     )
     .unwrap();
     ok(&dir, "person", &["phase", "open", "review it"]);
     git(&dir, &["switch", "-q", "phase/P-1"]);
+    // The auditor's three reviews of the phase are recorded, so what
+    // these tests read is the person's review alone.
+    for kind in ["code", "simplify", "security"] {
+        ok(&dir, "wren", &["audit", "--review", kind]);
+    }
     dir
 }
 
@@ -310,7 +316,11 @@ fn the_review_walks_the_open_decisions_and_close_may_skip_it() {
     );
     assert!(refused_close(&dir).contains("its work has moved since"));
     git(&dir, &["switch", "-q", "main"]);
-    let closed = ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(closed.contains("P-1 closed"), "{closed}");
 
     let _ = fs::remove_dir_all(&dir);

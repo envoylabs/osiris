@@ -136,7 +136,12 @@ decisions, and the change set ranked by risk, recorded as reviewed at
 the tip of the phase's work. The close refuses a tip that has not been
 reviewed, so whatever reaches the phase's branch after the review, by
 a merge or by hand, is read before the phase closes; the person may
-close unreviewed by saying so. An item's phase is a
+close unreviewed by saying so. The close also refuses while one of the
+three reviews an auditor does over the phase's whole change set (the
+code review, the simplify pass, the security review) has not been
+recorded, unless a flag on the close skips that kind; a skip is
+recorded with the close, and leaves the checks and the person's own
+review as they are. An item's phase is a
 tag: the open phase, a later phase by number, or none, which is the
 backlog. Seats work only the open phase's items. Planning lives in the
 harness between phases: an item is added and tagged with no phase open,
@@ -321,6 +326,15 @@ from them; it does not define them.
   substantive. The auditor reviews the open phase's items: `ris audit`
   is that queue, and `ris audit --all` adds earlier phases' unreviewed
   items, so audit cost is bounded by the phase rather than by history.
+  Beside the items, the auditor does three reviews once in a phase,
+  each over the phase's whole change set and each following a skill
+  osiris ships: the code review, the simplify pass and the security
+  review. They are due when every item of the phase has merged, while
+  there is still room in the phase to fix what they find: a finding
+  goes into the open phase as an item naming the item it corrects, and
+  an item that merges after a kind was recorded does not ask for that
+  kind again. `ris audit --review <kind>` records one with the tip it
+  read, and `ris phase close` asks for each kind or its skip flag.
 
 | arrangement | width | audit | needs beyond the core |
 |---|---|---|---|

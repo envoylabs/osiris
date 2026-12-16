@@ -116,7 +116,17 @@ is `plugins and MCP servers: not named in this tool's output`.
   `ready_to_close` (every item merged, and at least one) and
   `reviewed` (the person's review with `ris phase review` stands at
   the tip of the phase's work now, as `ris phase close` asks: nothing
-  has reached the phase's branch since). `merged`,
+  has reached the phase's branch since). `reviews` is where each of
+  the three reviews an auditor does over the phase's whole change set
+  stands, in the order code, simplify, security: its `kind` (`code`,
+  `simplify` or `security`), the `skill` it follows (the name `ris
+  skill` takes), `done` (one is recorded for the phase), and for the
+  latest one recorded the `seat` that did it, the `tip` it read (the
+  commit at the head of the phase's work then; `null` when the project
+  is not in git) and `merged_since` (how many of the phase's items
+  have merged after it); the three are `null` for a kind not done.
+  `skipped` says the phase was closed without the kind. An item merged
+  after a review does not undo it. `merged`,
   `in_progress`, `set_aside` and `not_started` add up to `items`. It
   is the open phase's whether or not `--all` is given, though only the
   default text output shows the line. `seats` is every configured
@@ -136,10 +146,23 @@ is `plugins and MCP servers: not named in this tool's output`.
   git), `taken` (decisions taken during the review's walk of the
   queue; with `--json` there is no walk, so none), `open` (substantive
   decisions still open) and `map` (the change set, as `ris map --json`
-  gives it; `null` when it cannot be read). The review is recorded as a
+  gives it; `null` when it cannot be read). `reviews` is the auditor's
+  three reviews of the phase, as in `phase_state` above, and `raised`
+  the items those reviews raised, each once in id order: its `item`,
+  the `kinds` that raised it, its `state` and its `phase` (`null` in
+  the backlog). The review is recorded as a
   `phase_reviewed` event carrying `phase` and `tip`. `ris phase close`
   refuses unless the latest review stands at the tip of the phase's
   work now; `--unreviewed` closes without one.
+- `ris phase close`: `skipped_reviews`, the kinds of the auditor's
+  reviews the close went without: those its flags skipped
+  (`--skip-code-review`, `--skip-simplify`, `--skip-security-review`,
+  or `--skip-reviews` for all three) that had no review recorded. A
+  kind that was done is not listed. Each is written just before the
+  close as a `review_skipped` event carrying `phase` and `kind`. With a
+  kind neither recorded nor skipped the close fails with an `other`
+  error naming the kinds missing, and the phase stays open. The flags
+  leave the checks and the person's own review as they are.
 - `ris phase close` where the closing merge is left to the git server
   (`merge_on_close = false`): the close of a phase whose work it found
   on the main line writes, after the phase's own events, a
@@ -241,8 +264,20 @@ is `plugins and MCP servers: not named in this tool's output`.
   say it; an entry with no exact share has zeros there.
 - `ris audit`: `queue`, the open phase's done and merged items the
   caller has still to review, each with its `id`, `phase`, `goal`,
-  `state` and `checks`; with `--all`, earlier phases' too. With an
-  item, the review recorded: `item` and `by`. With `--file <path>
+  `state` and `checks`; with `--all`, earlier phases' too; and
+  `reviews_due`, the kinds of review of the whole phase an auditor has
+  still to do: those the open phase has none recorded for, once every
+  item of the phase has merged, and empty before then, for the person
+  and with `--all`. With an
+  item, the review recorded: `item` and `by`. With `--review
+  <code|simplify|security>`, an auditor's review of that kind over the
+  open phase's change set, recorded: `phase`, `kind`, `seat`, `tip`
+  (the commit at the head of the phase's work; `null` when the project
+  is not in git) and `raised` (the items given with `--raised`, which
+  the review added for what it found). It is written as a
+  `kind_reviewed` event carrying the same five; a kind recorded again
+  stands beside the earlier record, and the later is the one read.
+  With `--file <path>
   --risk <low|medium|high> --why "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
@@ -258,7 +293,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   counts under `spot_check`. Phase review includes the recorded picks
   and findings under `spot_checks` and `spot_findings`.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
-  follow-up, as the phase state counts them; and `seats`, each with its role, place, branch,
+  follow-up, as the phase state counts them; `reviews`, the auditor's
+  three reviews of the open phase as `phase_state` gives them in `ris
+  summary`, empty with no phase open; and `seats`, each with its role, place, branch,
   `claim`, the item it has in hand (one it claimed, or one it finished
   that has not merged), and `claim_state`, that item's state, `claimed`
   or `done` (both null when it holds none), `paused`, `running` and `activity`: for a running seat with a run
@@ -460,7 +497,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
   setup; `risk_judged` (with `phase`, `seat` and `level`) when an
-  auditor records a risk judgement; and `config_changed` (with
+  auditor records a risk judgement; `kind_reviewed` (with `phase`,
+  `kind`, `seat`, `tip` and `raised`) when an auditor records a review
+  of one kind over the phase's whole change set; `review_skipped`
+  (with `phase` and `kind`) for each kind a close goes without, written
+  just before the close; and `config_changed` (with
   `command`: `seat_add`, `seat_set`, `seat_allow` or
   `seat_name_runners`) when one of the person's commands changes the
   configuration, naming the command and no value from the

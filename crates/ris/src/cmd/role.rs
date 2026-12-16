@@ -63,6 +63,21 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
             "record a risk judgement: an auditor does, as it reviews the phase",
         );
     }
+    // A review of a kind over the phase is the reviewer's too.
+    if let (
+        Cmd::Audit {
+            review: Some(_), ..
+        },
+        Some(role),
+    ) = (command, role_of(&name.0))
+        && role != Role::Auditor
+    {
+        return refuse(
+            &name.0,
+            role,
+            "record a review of the phase: an auditor does, once for each kind",
+        );
+    }
     // Tagging an item for a phase is planning: the person's, and the
     // advisor's beside them.
     if let (
@@ -121,6 +136,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Audit {
             item: None,
             file: None,
+            review: None,
             ..
         }
         | Cmd::Send { .. }

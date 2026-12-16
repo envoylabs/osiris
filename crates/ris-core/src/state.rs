@@ -52,6 +52,15 @@ pub struct State {
     /// phase's items after it moves the tip, and removes it.
     #[serde(default)]
     pub reviews: BTreeMap<crate::ids::PhaseId, Review>,
+    /// The reviews of a kind auditors recorded in each phase, oldest
+    /// first. A merge after one does not remove it: each kind is asked
+    /// for once in a phase.
+    #[serde(default)]
+    pub kind_reviews: BTreeMap<crate::ids::PhaseId, Vec<KindReview>>,
+    /// The kinds of review each phase was closed without, as the person
+    /// skipped them at its close.
+    #[serde(default)]
+    pub skipped_reviews: BTreeMap<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
     /// Where each phase's work is on the main line, for a phase whose
     /// closing merge was made elsewhere and found there at its close.
     #[serde(default)]
@@ -72,6 +81,21 @@ pub struct OnMain {
 pub struct Review {
     pub at: u64,
     pub tip: Option<crate::ids::CommitHash>,
+}
+
+/// An auditor's review of one kind over a phase's change set: the
+/// event that recorded it, the seat, and the commit at the tip of the
+/// phase's work then, when it is in git.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindReview {
+    pub at: u64,
+    pub kind: crate::primitives::ReviewKind,
+    pub seat: crate::ids::AgentName,
+    pub tip: Option<crate::ids::CommitHash>,
+    /// The items the review added for what it found.
+    pub raised: Vec<ItemId>,
+    /// How many of the phase's items have merged since it was recorded.
+    pub merged_since: u32,
 }
 
 /// The reverse index: links that events record in one direction, read
@@ -160,6 +184,30 @@ impl State {
         }
         debug_assert_eq!(state.check_index(), Ok(()));
         Ok(state)
+    }
+
+    /// The latest review of `kind` recorded for `phase`, if one was.
+    pub fn kind_review(
+        &self,
+        phase: crate::ids::PhaseId,
+        kind: crate::primitives::ReviewKind,
+    ) -> Option<&KindReview> {
+        self.kind_reviews
+            .get(&phase)?
+            .iter()
+            .rev()
+            .find(|r| r.kind == kind)
+    }
+
+    /// The kinds of review `phase` has none recorded for, in order.
+    pub fn reviews_missing(
+        &self,
+        phase: crate::ids::PhaseId,
+    ) -> Vec<crate::primitives::ReviewKind> {
+        crate::primitives::ReviewKind::ALL
+            .into_iter()
+            .filter(|k| self.kind_review(phase, *k).is_none())
+            .collect()
     }
 
     /// The phase that is open, if one is.
@@ -487,6 +535,28 @@ impl State {
                 self.spot_picks.entry(*phase).or_default().push(seq);
             }
             Structure::SpotFinding { .. } => {}
+            Structure::KindReviewed {
+                phase,
+                kind,
+                seat,
+                tip,
+                raised,
+            } => {
+                self.kind_reviews
+                    .entry(*phase)
+                    .or_default()
+                    .push(KindReview {
+                        at: seq,
+                        kind: *kind,
+                        seat: seat.clone(),
+                        tip: tip.clone(),
+                        raised: raised.clone(),
+                        merged_since: 0,
+                    });
+            }
+            Structure::ReviewSkipped { phase, kind } => {
+                self.skipped_reviews.entry(*phase).or_default().push(*kind);
+            }
             Structure::PhaseReviewed { phase, tip } => {
                 self.reviews.insert(
                     *phase,
@@ -685,8 +755,12 @@ impl State {
     ) -> Result<(), FoldError> {
         // The phase's work moved on: a review before this no longer
         // covers it.
+        // A review of a kind stays, and counts what merged after it.
         if let Some(phase) = self.item_mut(seq, item)?.phase {
             self.reviews.remove(&phase);
+            for review in self.kind_reviews.entry(phase).or_default() {
+                review.merged_since += 1;
+            }
         }
         let i = self.item_mut(seq, item)?;
         let evidence = match &i.state {

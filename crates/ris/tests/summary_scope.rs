@@ -89,7 +89,11 @@ fn summary_shows_the_open_phase_and_counts_the_rest() {
             "b",
         ],
     );
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
 
     // With no phase open, summary says so and names the next step.
     let text = ok(&dir, "person", &["summary"]);
@@ -127,7 +131,9 @@ fn summary_shows_the_open_phase_and_counts_the_rest() {
         text.split_once('\n').unwrap().1.starts_with(
             "  heron      not started, idle; `ris up heron`\n  \
              wren       not started, idle; `ris up wren`\n\
-             P-2 open: second\nitems: 1 ready\n\nI-3  ready  this phase's work\n--\n"
+             P-2 open: second\nitems: 1 ready\n\
+             reviews: code review: not done; simplify pass: not done; \
+             security review: not done\n\nI-3  ready  this phase's work\n--\n"
         ),
         "{text}"
     );
@@ -295,7 +301,9 @@ fn a_merged_item_stays_on_the_picture_with_its_link() {
             "1 of 2 items merged; 1 in progress (heron on I-2); 0 not started; \
              no seat is running: start them with `ris up`\n  \
              heron      not started, on I-2; `ris up heron`\n\
-             P-1 open: merged\nitems: 1 claimed, 1 merged\n\n\
+             P-1 open: merged\nitems: 1 claimed, 1 merged\n\
+             reviews: code review: not done; simplify pass: not done; \
+             security review: not done\n\n\
              I-1  merged  first\n\
              └── I-2  claimed (heron)  second\n--\n"
         ),

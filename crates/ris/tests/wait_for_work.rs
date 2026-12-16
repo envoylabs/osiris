@@ -195,7 +195,7 @@ fn a_wait_ends_when_the_phase_closes() {
     let rig = Rig::new("close");
     rig.ok(&["up"]);
     rig.until_waiting();
-    rig.ok(&["phase", "close", "--unreviewed"]);
+    rig.ok(&["phase", "close", "--unreviewed", "--skip-reviews"]);
     common::until("the wait ended", || {
         rig.started_printed()
             .contains("rook: stopped waiting: no phase is open")

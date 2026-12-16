@@ -294,7 +294,11 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     assert!(!built(&mut follower));
 
     // The phase closes: the document says none is open, and holds no map.
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(built(&mut follower));
     let closed = latest(&follower);
     assert_eq!(closed["open"], false);

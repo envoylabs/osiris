@@ -63,6 +63,10 @@ pub enum CommandKind {
     JudgeRisk,
     SpotPick,
     SpotFinding,
+    /// An auditor recording a review of one kind over the phase.
+    RecordReview,
+    /// The person's close recording the kinds of review it goes without.
+    SkipReviews,
     /// Raising a person action; it sets aside the items it blocks.
     RaiseAction,
     /// The person recording an action done; items blocked only on it
@@ -113,6 +117,8 @@ impl CommandKind {
         Self::JudgeRisk,
         Self::SpotPick,
         Self::SpotFinding,
+        Self::RecordReview,
+        Self::SkipReviews,
         Self::FollowUpTake,
         Self::FollowUpReturn,
         Self::FollowUpRecord,

@@ -460,6 +460,55 @@ pub struct PhaseState {
     /// the phase's work now, as `ris phase close` asks: nothing has
     /// reached the phase's branch since, by a merge or otherwise.
     pub reviewed: bool,
+    /// Where each of the three reviews an auditor does over the phase
+    /// stands, in the order code, simplify, security.
+    pub reviews: Vec<KindReview>,
+}
+
+/// One kind of review over a phase's change set, and where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct KindReview {
+    pub kind: ris_core::primitives::ReviewKind,
+    /// The skill a review of this kind follows, as `ris skill` names it.
+    pub skill: String,
+    /// An auditor recorded one for the phase.
+    pub done: bool,
+    /// The auditor seat that recorded the latest one; null when none.
+    pub seat: Option<String>,
+    /// The commit at the head of the phase's work when it was recorded;
+    /// null when none, or the project is not in git.
+    pub tip: Option<String>,
+    /// How many of the phase's items have merged since it was recorded;
+    /// null when none was.
+    pub merged_since: Option<u32>,
+    /// The phase was closed without it: the close skipped this kind.
+    pub skipped: bool,
+}
+
+/// An item a review of the phase added for what it found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RaisedByReview {
+    pub item: ItemId,
+    /// The kinds of review that named it.
+    pub kinds: Vec<ris_core::primitives::ReviewKind>,
+    /// Where the item stands, as `ris report` words it.
+    pub state: String,
+    /// Its phase; null in the backlog.
+    pub phase: Option<PhaseId>,
+}
+
+/// `ris audit --review`: the review of a kind recorded for the phase.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ReviewRecorded {
+    pub phase: PhaseId,
+    pub kind: ris_core::primitives::ReviewKind,
+    /// The auditor seat that recorded it.
+    pub seat: String,
+    /// The commit at the head of the phase's work; null when the project
+    /// is not in git.
+    pub tip: Option<String>,
+    /// The items the review added for what it found.
+    pub raised: Vec<ItemId>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -514,6 +563,10 @@ pub struct AuditQueue {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spot_check_due: Option<PhaseId>,
     pub queue: Vec<Item>,
+    /// The kinds of review over the open phase's whole change set that
+    /// are due: those with none recorded, once every item of the phase
+    /// has merged. Empty before then, and for the person.
+    pub reviews_due: Vec<ris_core::primitives::ReviewKind>,
 }
 
 /// `ris audit I-n`.
@@ -533,6 +586,7 @@ pub enum Audit {
     Queue(AuditQueue),
     Recorded(Audited),
     Risk(RiskRecorded),
+    Review(ReviewRecorded),
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1072,6 +1126,12 @@ pub struct PhaseReviewed {
     /// The change set, as `ris map --json` gives it; null when it
     /// cannot be read (the project is not in git).
     pub map: Option<Box<Map>>,
+    /// Where each of the three reviews an auditor does over the phase
+    /// stands, in the order code, simplify, security.
+    pub reviews: Vec<KindReview>,
+    /// The items those reviews raised, in id order, and where each
+    /// stands.
+    pub raised: Vec<RaisedByReview>,
 }
 
 /// `ris phase close`.
@@ -1082,6 +1142,9 @@ pub struct PhaseClosed {
     pub phase: Report,
     /// What the closing merge did, in words.
     pub closing_merge: String,
+    /// The kinds of review the phase was closed without, as the close's
+    /// flags skipped them; empty when each was done.
+    pub skipped_reviews: Vec<ris_core::primitives::ReviewKind>,
 }
 
 /// `ris status`.
@@ -1091,6 +1154,9 @@ pub struct Status {
     /// How many taken decisions wait for a follow-up: what `ris
     /// decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
+    /// Where each of the three reviews an auditor does over the open
+    /// phase stands; empty with no phase open.
+    pub reviews: Vec<KindReview>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

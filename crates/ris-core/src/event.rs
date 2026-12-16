@@ -36,7 +36,9 @@ use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId,
 };
-use crate::primitives::{Blocker, ConfigCommand, DecisionClass, MessageKind, RiskLevel, RunUsage};
+use crate::primitives::{
+    Blocker, ConfigCommand, DecisionClass, MessageKind, ReviewKind, RiskLevel, RunUsage,
+};
 use crate::text::Text;
 
 /// The event format version. Events are versioned from the first
@@ -273,6 +275,27 @@ pub enum Structure {
         place: usize,
         item: ItemId,
         about: Option<ItemId>,
+    },
+    /// An auditor did a review of one kind over the phase's whole
+    /// change set as it stood at `tip`, the commit at the head of the
+    /// phase's work, or null when the project is not in git. What it
+    /// found travels as items and messages; this records only that the
+    /// review was done. An item merged after it does not undo it, and a
+    /// kind recorded again stands beside the earlier record. `raised`
+    /// is the items the review added for what it found, as the seat
+    /// named them.
+    KindReviewed {
+        phase: PhaseId,
+        kind: ReviewKind,
+        seat: AgentName,
+        tip: Option<CommitHash>,
+        raised: Vec<ItemId>,
+    },
+    /// The person closed the phase without a review of this kind.
+    /// Written with the close, before it.
+    ReviewSkipped {
+        phase: PhaseId,
+        kind: ReviewKind,
     },
     DecisionRaised {
         decision: DecisionId,

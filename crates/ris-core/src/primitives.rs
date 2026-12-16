@@ -221,6 +221,32 @@ pub enum RiskLevel {
     High,
 }
 
+/// A kind of review an auditor does once in a phase, over the phase's
+/// whole change set: for defects, for code that could be simpler, and
+/// for what the change exposes.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewKind {
+    Code,
+    Simplify,
+    Security,
+}
+
+impl ReviewKind {
+    /// Every kind, in the order they are listed.
+    pub const ALL: [ReviewKind; 3] = [Self::Code, Self::Simplify, Self::Security];
+
+    /// The kind's word, as a command takes it and the log stores it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Simplify => "simplify",
+            Self::Security => "security",
+        }
+    }
+}
+
 /// The decision rule: the test is the cost of reversing.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

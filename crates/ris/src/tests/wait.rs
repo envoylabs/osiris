@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use ris_core::command::{Choice, Command, Tag};
-use ris_core::ids::{Actor, AgentName, EvidenceId, Hash, ItemId};
-use ris_core::primitives::DecisionClass;
+use ris_core::ids::{Actor, AgentName, CommitHash, EvidenceId, Hash, ItemId};
+use ris_core::primitives::{DecisionClass, ReviewKind};
 
 use super::*;
 use crate::project::Project;
@@ -220,6 +220,59 @@ fn a_done_item_not_merged_heads_its_seat_s_queue_and_only_new_work_starts_it() {
         vec!["I-1".to_owned(), "I-2".to_owned()]
     );
     assert_eq!(next(&l, &rook, Role::Builder, &at_stop), Next::Start);
+}
+
+#[test]
+fn a_waiting_auditor_starts_again_for_the_reviews_of_the_phase_once_every_item_has_merged() {
+    let mut p = project("reviews");
+    add_item(&mut p, "the work");
+    let item = ItemId(1);
+    let (rook, wren) = (seat("rook"), seat("wren"));
+    p.run(&Command::Claim {
+        item,
+        agent: rook.clone(),
+    })
+    .unwrap();
+    p.run(&Command::Done {
+        item,
+        by: rook,
+        evidence: vec![EvidenceId(Hash([1; 32]))],
+    })
+    .unwrap();
+    p.run(&Command::Audit {
+        item,
+        by: wren.clone(),
+    })
+    .unwrap();
+    // The item is reviewed and not merged: no review of the phase yet.
+    let since = since_now(&p, &wren, Role::Auditor);
+    assert!(since.queue.is_empty());
+
+    p.run(&Command::Merge {
+        item,
+        commit: CommitHash("abc".into()),
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(
+        queue(&l, &wren, Role::Auditor),
+        vec!["code review", "simplify pass", "security review"]
+    );
+    assert_eq!(next(&l, &wren, Role::Auditor, &since), Next::Start);
+
+    // A kind recorded leaves the queue, and with all three the seat waits.
+    for kind in ReviewKind::ALL {
+        p.run(&Command::RecordReview {
+            by: wren.clone(),
+            kind,
+            tip: None,
+            raised: Vec::new(),
+        })
+        .unwrap();
+    }
+    let l = p.load().unwrap();
+    assert!(queue(&l, &wren, Role::Auditor).is_empty());
+    assert_eq!(next(&l, &wren, Role::Auditor, &since), Next::Wait);
 }
 
 #[test]

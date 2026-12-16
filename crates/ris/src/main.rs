@@ -178,6 +178,15 @@ enum Cmd {
         /// One line of why.
         #[arg(long, requires = "file")]
         why: Option<String>,
+        /// Record that you did the review of this kind over the open
+        /// phase's whole change set, at the tip of its work now. An
+        /// auditor's, once for each kind in a phase.
+        #[arg(long, value_enum, value_name = "KIND", conflicts_with_all = ["item", "all", "file", "spot_check", "finding"])]
+        review: Option<ReviewOf>,
+        /// With `--review`: an item you added for what the review
+        /// found. Give it once for each.
+        #[arg(long, value_name = "ITEM", requires = "review")]
+        raised: Vec<ItemId>,
     },
     /// Something only the person can do: raise one, or record it done.
     Action {
@@ -395,7 +404,9 @@ enum PhaseCmd {
     Review,
     /// Close the open phase. Its items that have not merged lose their
     /// tag: they are in the backlog until tagged again. Refused unless
-    /// the phase was reviewed at the tip of its work. Where the closing
+    /// the phase was reviewed at the tip of its work, and unless an
+    /// auditor did each of the three reviews (code, simplify, security)
+    /// over the phase or the close skips it. Where the closing
     /// merge is left to the git server (merge_on_close = false), also
     /// refused until the phase's work is on the local main line: push
     /// the branch, have it merged, pull, then close.
@@ -408,6 +419,19 @@ enum PhaseCmd {
         /// recognise (one resolved by hand there).
         #[arg(long, value_name = "COMMIT")]
         merged_at: Option<String>,
+        /// Close without an auditor's code review of the phase.
+        #[arg(long)]
+        skip_code_review: bool,
+        /// Close without an auditor's simplify pass over the phase.
+        #[arg(long)]
+        skip_simplify: bool,
+        /// Close without an auditor's security review of the phase.
+        #[arg(long)]
+        skip_security_review: bool,
+        /// Close without any of the three. The checks still run, and
+        /// your own review is still asked for.
+        #[arg(long)]
+        skip_reviews: bool,
     },
 }
 
@@ -812,6 +836,24 @@ impl From<Level> for ris_core::primitives::RiskLevel {
     }
 }
 
+/// A kind of review an auditor does over a phase.
+#[derive(Clone, Copy, ValueEnum)]
+enum ReviewOf {
+    Code,
+    Simplify,
+    Security,
+}
+
+impl From<ReviewOf> for ris_core::primitives::ReviewKind {
+    fn from(k: ReviewOf) -> Self {
+        match k {
+            ReviewOf::Code => Self::Code,
+            ReviewOf::Simplify => Self::Simplify,
+            ReviewOf::Security => Self::Security,
+        }
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Kind {
     Handoff,
@@ -1075,6 +1117,11 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             ..
         } => cmd::audit::finding(p, actor, *pick, *place, *about, goal),
         Cmd::Audit {
+            review: Some(kind),
+            raised,
+            ..
+        } => cmd::audit::review(p, actor, (*kind).into(), raised),
+        Cmd::Audit {
             item: None,
             all,
             file: None,
@@ -1247,7 +1294,17 @@ fn phase(
         PhaseCmd::Close {
             unreviewed,
             merged_at,
-        } => cmd::phase::close(p, *unreviewed, merged_at.as_deref()),
+            skip_code_review,
+            skip_simplify,
+            skip_security_review,
+            skip_reviews,
+        } => {
+            let skip = ris::reviews::skipped(
+                *skip_reviews,
+                [*skip_code_review, *skip_simplify, *skip_security_review],
+            );
+            cmd::phase::close(p, *unreviewed, &skip, merged_at.as_deref())
+        }
     }
 }
 

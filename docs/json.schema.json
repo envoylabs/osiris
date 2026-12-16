@@ -235,6 +235,9 @@
         },
         {
           "$ref": "#/$defs/RiskRecorded"
+        },
+        {
+          "$ref": "#/$defs/ReviewRecorded"
         }
       ],
       "description": "`ris audit`: the queue, the review recorded, or the risk judgement\nrecorded."
@@ -245,6 +248,13 @@
         "queue": {
           "items": {
             "$ref": "#/$defs/Item"
+          },
+          "type": "array"
+        },
+        "reviews_due": {
+          "description": "The kinds of review over the open phase's whole change set that\nare due: those with none recorded, once every item of the phase\nhas merged. Empty before then, and for the person.",
+          "items": {
+            "$ref": "#/$defs/ReviewKind"
           },
           "type": "array"
         },
@@ -260,7 +270,8 @@
         }
       },
       "required": [
-        "queue"
+        "queue",
+        "reviews_due"
       ],
       "type": "object"
     },
@@ -1111,6 +1122,16 @@
         {
           "const": "JudgeRisk",
           "description": "An auditor judging how closely a file's change should be read.",
+          "type": "string"
+        },
+        {
+          "const": "RecordReview",
+          "description": "An auditor recording a review of one kind over the phase.",
+          "type": "string"
+        },
+        {
+          "const": "SkipReviews",
+          "description": "The person's close recording the kinds of review it goes without.",
           "type": "string"
         },
         {
@@ -2542,6 +2563,59 @@
       ],
       "type": "object"
     },
+    "KindReview": {
+      "description": "One kind of review over a phase's change set, and where it stands.",
+      "properties": {
+        "done": {
+          "description": "An auditor recorded one for the phase.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/ReviewKind"
+        },
+        "merged_since": {
+          "description": "How many of the phase's items have merged since it was recorded;\nnull when none was.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seat": {
+          "description": "The auditor seat that recorded the latest one; null when none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skill": {
+          "description": "The skill a review of this kind follows, as `ris skill` names it.",
+          "type": "string"
+        },
+        "skipped": {
+          "description": "The phase was closed without it: the close skipped this kind.",
+          "type": "boolean"
+        },
+        "tip": {
+          "description": "The commit at the head of the phase's work when it was recorded;\nnull when none, or the project is not in git.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "skill",
+        "done",
+        "seat",
+        "tip",
+        "merged_since",
+        "skipped"
+      ],
+      "type": "object"
+    },
     "LineChanged": {
       "description": "`ris item changed`: what last changed one line of a file.",
       "properties": {
@@ -3441,12 +3515,20 @@
         "report": {
           "$ref": "#/$defs/Hash",
           "description": "The report's hash."
+        },
+        "skipped_reviews": {
+          "description": "The kinds of review the phase was closed without, as the close's\nflags skipped them; empty when each was done.",
+          "items": {
+            "$ref": "#/$defs/ReviewKind"
+          },
+          "type": "array"
         }
       },
       "required": [
         "report",
         "phase",
-        "closing_merge"
+        "closing_merge",
+        "skipped_reviews"
       ],
       "type": "object"
     },
@@ -3648,6 +3730,20 @@
         "phase": {
           "$ref": "#/$defs/PhaseId"
         },
+        "raised": {
+          "description": "The items those reviews raised, in id order, and where each\nstands.",
+          "items": {
+            "$ref": "#/$defs/RaisedByReview"
+          },
+          "type": "array"
+        },
+        "reviews": {
+          "description": "Where each of the three reviews an auditor does over the phase\nstands, in the order code, simplify, security.",
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
         "spot_checks": {
           "items": {
             "$ref": "#/$defs/SpotPick"
@@ -3680,7 +3776,9 @@
         "tip",
         "taken",
         "open",
-        "map"
+        "map",
+        "reviews",
+        "raised"
       ],
       "type": "object"
     },
@@ -3744,6 +3842,13 @@
           "description": "The person's review (`ris phase review`) stands at the tip of\nthe phase's work now, as `ris phase close` asks: nothing has\nreached the phase's branch since, by a merge or otherwise.",
           "type": "boolean"
         },
+        "reviews": {
+          "description": "Where each of the three reviews an auditor does over the phase\nstands, in the order code, simplify, security.",
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
         "running": {
           "description": "Seats whose agent is running.",
           "items": {
@@ -3772,7 +3877,8 @@
         "faults",
         "running",
         "ready_to_close",
-        "reviewed"
+        "reviewed",
+        "reviews"
       ],
       "type": "object"
     },
@@ -4038,6 +4144,43 @@
         "seat",
         "waits_on",
         "audited_by"
+      ],
+      "type": "object"
+    },
+    "RaisedByReview": {
+      "description": "An item a review of the phase added for what it found.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "kinds": {
+          "description": "The kinds of review that named it.",
+          "items": {
+            "$ref": "#/$defs/ReviewKind"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its phase; null in the backlog."
+        },
+        "state": {
+          "description": "Where the item stands, as `ris report` words it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "kinds",
+        "state",
+        "phase"
       ],
       "type": "object"
     },
@@ -4880,6 +5023,52 @@
       },
       "required": [
         "items"
+      ],
+      "type": "object"
+    },
+    "ReviewKind": {
+      "description": "A kind of review an auditor does once in a phase, over the phase's\nwhole change set: for defects, for code that could be simpler, and\nfor what the change exposes.",
+      "enum": [
+        "code",
+        "simplify",
+        "security"
+      ],
+      "type": "string"
+    },
+    "ReviewRecorded": {
+      "description": "`ris audit --review`: the review of a kind recorded for the phase.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ReviewKind"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "raised": {
+          "description": "The items the review added for what it found.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "seat": {
+          "description": "The auditor seat that recorded it.",
+          "type": "string"
+        },
+        "tip": {
+          "description": "The commit at the head of the phase's work; null when the project\nis not in git.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "phase",
+        "kind",
+        "seat",
+        "tip",
+        "raised"
       ],
       "type": "object"
     },
@@ -5984,6 +6173,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "reviews": {
+          "description": "Where each of the three reviews an auditor does over the open\nphase stands; empty with no phase open.",
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
         "seats": {
           "items": {
             "$ref": "#/$defs/SeatStatus"
@@ -5993,7 +6189,8 @@
       },
       "required": [
         "seats",
-        "follow_ups"
+        "follow_ups",
+        "reviews"
       ],
       "type": "object"
     },
@@ -6771,6 +6968,72 @@
             "place",
             "item",
             "about"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An auditor did a review of one kind over the phase's whole\nchange set as it stood at `tip`, the commit at the head of the\nphase's work, or null when the project is not in git. What it\nfound travels as items and messages; this records only that the\nreview was done. An item merged after it does not undo it, and a\nkind recorded again stands beside the earlier record. `raised`\nis the items the review added for what it found, as the seat\nnamed them.",
+          "properties": {
+            "event": {
+              "const": "kind_reviewed",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReviewKind"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "raised": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "tip": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitHash"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "kind",
+            "seat",
+            "tip",
+            "raised"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person closed the phase without a review of this kind.\nWritten with the close, before it.",
+          "properties": {
+            "event": {
+              "const": "review_skipped",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReviewKind"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "kind"
           ],
           "type": "object"
         },

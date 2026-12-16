@@ -39,7 +39,7 @@ pub fn waits_after(reason: &str, phase_open: bool) -> bool {
 /// What a waiting seat in `role` waits for, in a few words.
 pub fn waits_for(role: Role) -> &'static str {
     match role {
-        Role::Auditor => "an item to review",
+        Role::Auditor => "an item to review or a review of the phase to do",
         Role::Advisor => "a decision to follow up",
         Role::Lead | Role::Builder => "an item to claim or a decision to follow up",
     }
@@ -50,9 +50,9 @@ pub fn waits_for(role: Role) -> &'static str {
 /// has in hand (`State::in_hand`), which it finishes first, then the
 /// items `ris ready` lists for it, then the taken decisions no seat is
 /// following up; for an advisor those decisions; for an auditor the
-/// open phase's
-/// done and merged items it did not write and has not reviewed, as `ris
-/// audit` lists them.
+/// open phase's done and merged items it did not write and has not
+/// reviewed, then the kinds of review the phase has none recorded for
+/// once every item of it has merged, as `ris audit` lists them.
 pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
     let follow_ups = || {
         l.state
@@ -71,8 +71,20 @@ pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
             .chain(follow_ups())
             .collect(),
         Role::Advisor => follow_ups(),
-        Role::Auditor => to_review(l, seat),
+        Role::Auditor => to_review(l, seat)
+            .into_iter()
+            .chain(reviews_due(l))
+            .collect(),
     }
+}
+
+/// The kinds of review the open phase waits for, each by its word: none
+/// until every item of the phase has merged.
+fn reviews_due(l: &Loaded) -> Vec<String> {
+    crate::reviews::due(l)
+        .into_iter()
+        .map(|kind| crate::reviews::said(kind).to_owned())
+        .collect()
 }
 
 /// The open phase's done and merged items `seat` did not write and has

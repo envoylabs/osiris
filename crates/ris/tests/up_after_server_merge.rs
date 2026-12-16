@@ -158,7 +158,11 @@ impl Rig {
     /// Close the first phase, whose work is on the main line by now,
     /// and open the next.
     fn next_phase(&self) {
-        let closed = self.ok(&self.repo, "person", &["phase", "close", "--unreviewed"]);
+        let closed = self.ok(
+            &self.repo,
+            "person",
+            &["phase", "close", "--unreviewed", "--skip-reviews"],
+        );
         assert!(closed.contains("closing merge: made elsewhere"), "{closed}");
         self.ok(&self.repo, "person", &["phase", "open", "the next"]);
     }

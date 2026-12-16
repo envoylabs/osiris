@@ -272,6 +272,24 @@ item reviewed. A finding is written without the secret, the name or
 the machine it is about: it says where the secret is, never what it
 is.
 
+Each of the three is also done once in a phase over the phase's whole
+change set, from its start to the tip of its work, when every item of
+the phase has merged: `ris audit` then lists the kinds still to do.
+For each, the auditor follows the kind's skill and records the review:
+
+```
+ris audit --review code --raised I-12 --raised I-13
+```
+
+The kind is `code`, `simplify` or `security`. What such a review finds
+goes into the open phase as items, each naming the item of the phase
+it corrects (`ris item add --reworks I-n "..."`), so that the builders
+fix it before the phase closes; a fault in code the phase did not
+change goes to the backlog (`--phase none`). `--raised` names the
+items the review added. An item that merges after a kind was recorded
+does not ask for that kind again. `ris phase close` is refused while a
+kind has no review recorded, unless the person's close skips it.
+
 Once in each phase the auditor runs `ris audit --spot-check` and reads
 each numbered function at the printed commit against the rules the
 seats read, including the project's own rules. For each finding it runs

@@ -1108,8 +1108,26 @@ pub fn audit_queue(
             Actor::Person => i.audited_by.is_empty(),
         })
         .collect();
-    let mut text = if queue.is_empty() {
+    // The reviews of the whole phase are an auditor's, and are listed
+    // for the open phase alone.
+    let reviews = match (actor, scope) {
+        (Actor::Agent(_), Scope::Open(Some(_))) => crate::reviews::due(l),
+        _ => Vec::new(),
+    };
+    let kinds = crate::reviews::due_lines(&reviews)
+        .into_iter()
+        .map(|line| format!("\n{line}"))
+        .collect::<String>();
+    let nothing = queue.is_empty() && reviews.is_empty();
+    let listed = if nothing {
         "nothing to review".to_owned()
+    } else if queue.is_empty() {
+        format!(
+            "no item to review; every item of the phase has merged, so the reviews of the phase are due:{kinds}\n\
+             --\nwhat a review finds goes in as items: `ris item add --reworks I-n \"...\"` for a fault in \
+             an item of the phase, `--phase none` for one in code the phase did not change; \
+             name each when you record the review: `--raised I-n`"
+        )
     } else {
         queue
             .iter()
@@ -1117,21 +1135,26 @@ pub fn audit_queue(
             .collect::<Vec<_>>()
             .join("\n")
             + "\n--\nreview: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n \"...\"; then ris audit I-n"
+            + &if reviews.is_empty() {
+                String::new()
+            } else {
+                format!("\nthen, every item of the phase having merged:{kinds}")
+            }
     };
-    if let Some(phase) = due {
-        let next = format!("spot check due for {phase}: ris audit --spot-check");
-        if queue.is_empty() {
-            text = next;
-        } else {
-            text.push('\n');
-            text.push_str(&next);
-        }
-    }
+    // A spot check due stands alone where nothing else is listed, and
+    // after what is listed otherwise.
+    let spot = due.map(|phase| format!("spot check due for {phase}: ris audit --spot-check"));
+    let text = match spot {
+        Some(next) if nothing => next,
+        Some(next) => format!("{listed}\n{next}"),
+        None => listed,
+    };
     Output::of(
         text,
         &schema::Audit::Queue(schema::AuditQueue {
             spot_check_due: due,
             queue: queue.iter().map(|i| item_json(l, i)).collect(),
+            reviews_due: reviews,
         }),
     )
 }

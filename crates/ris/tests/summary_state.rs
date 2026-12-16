@@ -141,7 +141,9 @@ fn summary_opens_with_the_phases_state_in_one_line() {
     assert!(
         rest.starts_with(
             "  heron      not started, idle; `ris up heron`\n\
-             P-1 open: one line\nitems: 3 ready, 1 superseded\n\n"
+             P-1 open: one line\nitems: 3 ready, 1 superseded\n\
+             reviews: code review: not done; simplify pass: not done; \
+             security review: not done\n\n"
         ),
         "{text}"
     );
@@ -235,14 +237,27 @@ fn summary_opens_with_the_phases_state_in_one_line() {
     );
     assert_eq!(v["faults"], json!(["heron"]));
 
-    // Everything merged: ready for the review before the close, and no
-    // call for `ris up`.
+    // Everything merged: the auditor's reviews of the phase come before
+    // the person's review and the close, and there is no call for
+    // `ris up`.
     work(&dir, "I-1");
     work(&dir, "I-3");
     let (line, v) = state(&dir);
     assert!(
-        line.starts_with("all 3 items merged: ready to review with `ris phase review`"),
+        line.starts_with(
+            "all 3 items merged: the auditor's code review, simplify pass, security review \
+             of the phase not done yet, and `ris phase close` asks for each or its skip flag"
+        ),
         "{line}"
+    );
+    assert_eq!(
+        v["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["kind"].as_str().unwrap(), r["done"].as_bool().unwrap()))
+            .collect::<Vec<_>>(),
+        vec![("code", false), ("simplify", false), ("security", false)]
     );
     assert!(
         !line.contains("ris up`;") && !line.contains(NO_SEAT),

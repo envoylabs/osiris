@@ -9,6 +9,7 @@ use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId, PhaseId};
+use ris_core::primitives::ReviewKind;
 
 use super::git::{branch_exists, git, require_git_identity};
 use super::setup::preflight;
@@ -156,6 +157,7 @@ pub(crate) fn review(p: &mut Project, actor: &Actor, json: bool) -> Result<Outpu
 pub(crate) fn close(
     p: &mut Project,
     unreviewed: bool,
+    skip: &[ReviewKind],
     merged_at: Option<&str>,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
@@ -177,7 +179,25 @@ pub(crate) fn close(
     {
         return Err(CliError::Other(why));
     }
+    // An auditor did each of the three reviews over the phase, or the
+    // close goes without it.
+    let missing = ris::reviews::asked(&l, phase_id, skip);
+    if !missing.is_empty() {
+        return Err(CliError::Other(ris::reviews::refusal(
+            phase_id,
+            &missing,
+            &ris::reviews::auditors(&p.config),
+        )));
+    }
+    let skipped_reviews = ris::reviews::gone_without(&l, phase_id, skip);
     let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
+    // The kinds the close goes without are recorded with it, once the
+    // closing merge is made and nothing can refuse the close.
+    if !skipped_reviews.is_empty() {
+        p.run(&Command::SkipReviews {
+            kinds: skipped_reviews.clone(),
+        })?;
+    }
     let (l, events) = p.run(&match &closing.on_main {
         Some(on) => Command::PhaseCloseMerged {
             first: ris_core::ids::CommitHash(on.first.clone()),
@@ -203,15 +223,17 @@ pub(crate) fn close(
     } else {
         String::new()
     };
+    let without = ris::reviews::closed_without(&skipped_reviews);
     let (text, phase) = render::report_data(&l);
     Ok(Output::of(
         format!(
-            "{text}\n{closing}{left}\n{phase_id}'s change set stays readable: `ris map {phase_id}`, or `ris map {phase_id} --html <file>`"
+            "{text}\n{closing}{left}{without}\n{phase_id}'s change set stays readable: `ris map {phase_id}`, or `ris map {phase_id} --html <file>`"
         ),
         &schema::PhaseClosed {
             report,
             phase,
             closing_merge: closing,
+            skipped_reviews,
         },
     ))
 }

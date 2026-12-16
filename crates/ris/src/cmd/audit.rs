@@ -6,7 +6,7 @@ use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId};
-use ris_core::primitives::RiskLevel;
+use ris_core::primitives::{ReviewKind, RiskLevel};
 
 use super::agent_only;
 
@@ -138,6 +138,49 @@ pub(crate) fn record(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Out
     Ok(Output::of(
         format!("{item} reviewed by {by}"),
         &schema::Audit::Recorded(schema::Audited { item, by }),
+    ))
+}
+
+/// `ris audit --review <kind>`: record that the seat did the review of
+/// that kind over the open phase's whole change set, at the tip of its
+/// work now, with the items it `raised` for what it found.
+pub(crate) fn review(
+    p: &mut Project,
+    actor: &Actor,
+    kind: ReviewKind,
+    raised: &[ItemId],
+) -> Result<Output, CliError> {
+    let by = agent_only(actor)?;
+    let tip = ris::review::tip(p, &p.load()?);
+    let (l, _) = p.run(&Command::RecordReview {
+        by: by.clone(),
+        kind,
+        tip: tip.clone(),
+        raised: raised.to_vec(),
+    })?;
+    let phase = l
+        .state
+        .open_phase()
+        .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
+        .id;
+    let left = ris::reviews::due_lines(&l.state.reviews_missing(phase));
+    let next = if left.is_empty() {
+        "each of the three reviews is recorded".to_owned()
+    } else {
+        format!("still to do:\n  {}", left.join("\n  "))
+    };
+    Ok(Output::of(
+        format!(
+            "{} of {phase} recorded by {by}\n{next}",
+            ris::reviews::said(kind)
+        ),
+        &schema::Audit::Review(schema::ReviewRecorded {
+            phase,
+            kind,
+            seat: by.0,
+            tip: tip.map(|c| c.0),
+            raised: raised.to_vec(),
+        }),
     ))
 }
 

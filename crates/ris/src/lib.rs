@@ -28,6 +28,7 @@ pub mod progress;
 pub mod project;
 pub mod render;
 pub mod review;
+pub mod reviews;
 pub mod rules_file;
 pub mod runner;
 pub mod schema;

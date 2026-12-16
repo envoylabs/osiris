@@ -12,7 +12,7 @@ use crate::ids::{
 use crate::primitives::ActionState;
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    RiskLevel, RunUsage,
+    ReviewKind, RiskLevel, RunUsage,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -258,6 +258,23 @@ pub enum Command {
         path: Text,
         why: Text,
     },
+    /// An auditor's review of one kind over the open phase's whole
+    /// change set, done at `tip`. A kind may be recorded again: the
+    /// later record stands beside the earlier. That the seat is an
+    /// auditor is the shell's to check: the core knows no roles.
+    RecordReview {
+        by: AgentName,
+        kind: ReviewKind,
+        tip: Option<CommitHash>,
+        /// The items the review added for what it found.
+        raised: Vec<ItemId>,
+    },
+    /// The open phase is about to close without a review of each of
+    /// `kinds`. The shell runs it only inside the person's close, just
+    /// before the close itself.
+    SkipReviews {
+        kinds: Vec<ReviewKind>,
+    },
     /// Pause seats: each finishes what it holds, and its next claim or
     /// audit is refused until it is resumed. The person's only.
     Pause {
@@ -349,6 +366,8 @@ impl Command {
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
             Self::SpotPick { .. } => CommandKind::SpotPick,
             Self::SpotFinding { .. } => CommandKind::SpotFinding,
+            Self::RecordReview { .. } => CommandKind::RecordReview,
+            Self::SkipReviews { .. } => CommandKind::SkipReviews,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
             Self::ActionDone { .. } => CommandKind::ActionDone,
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
@@ -763,6 +782,36 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             path,
             why,
         } => judge_risk(state, by, *level, path, why),
+
+        Command::RecordReview {
+            by,
+            kind,
+            tip,
+            raised,
+        } => {
+            if state.paused.contains(by) {
+                return Err(Refusal::SeatPaused(by.clone()));
+            }
+            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            if let Some(unknown) = raised.iter().find(|i| !state.items.contains_key(i)) {
+                return Err(Refusal::UnknownItem(*unknown));
+            }
+            Ok(vec![Effect::new(Structure::KindReviewed {
+                phase,
+                kind: *kind,
+                seat: by.clone(),
+                tip: tip.clone(),
+                raised: raised.clone(),
+            })])
+        }
+
+        Command::SkipReviews { kinds } => {
+            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            Ok(kinds
+                .iter()
+                .map(|kind| Effect::new(Structure::ReviewSkipped { phase, kind: *kind }))
+                .collect())
+        }
 
         Command::RaiseAction {
             by,

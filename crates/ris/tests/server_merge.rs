@@ -212,7 +212,10 @@ fn mapped(r: &Repos, base: &str, tip: &str) {
 /// The close before the server has merged: refused, with the branch to
 /// push and what to do, and the phase still open to take a fix.
 fn refused_until_merged(r: &Repos) {
-    let err = refused(&r.here, &["phase", "close", "--unreviewed"]);
+    let err = refused(
+        &r.here,
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         err.contains("phase/P-1's work is not on main in this repository, so P-1 stays open"),
         "{err}"
@@ -270,7 +273,7 @@ fn a_merge_commit_on_the_server_closes_the_phase_whatever_its_title() {
 
     // Reviewed at the branch's tip, which has not moved: it closes with
     // no flag.
-    let closed = ok(&r.here, "person", &["phase", "close"]);
+    let closed = ok(&r.here, "person", &["phase", "close", "--skip-reviews"]);
     assert!(
         closed.contains(&format!(
             "closing merge: made elsewhere; P-1's work is on main by the merge {}; phase/P-1 deleted",
@@ -302,7 +305,11 @@ fn a_fast_forward_on_the_server_closes_the_phase_from_its_first_commit() {
         &["rev-list", "--reverse", &format!("{before}..{tip}")],
     );
     let first = first.lines().next().unwrap();
-    let closed = ok(&r.here, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &r.here,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         closed.contains(&format!(
             "P-1's work is on main fast-forwarded, from {} to {}; phase/P-1 deleted",
@@ -321,7 +328,7 @@ fn a_rebase_on_the_server_closes_the_phase_on_the_commits_it_made() {
 
     // The review rule is as it was: not reviewed, the close is refused
     // for that, merged or not.
-    let err = refused(&r.here, &["phase", "close"]);
+    let err = refused(&r.here, &["phase", "close", "--skip-reviews"]);
     assert!(err.contains("P-1 has not been reviewed"), "{err}");
     refused_until_merged(&r);
 
@@ -351,7 +358,11 @@ fn a_rebase_on_the_server_closes_the_phase_on_the_commits_it_made() {
         "none of the branch's own commits is on the main line"
     );
 
-    let closed = ok(&r.here, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &r.here,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         closed.contains(&format!(
             "P-1's work is on main rebased, from {} to {}; phase/P-1 deleted",
@@ -385,7 +396,11 @@ fn a_squash_on_the_server_closes_the_phase_on_the_one_commit() {
     git(&r.there, &["push", "-q", "origin", "main"]);
     pull(&r);
 
-    let closed = ok(&r.here, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &r.here,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         closed.contains(&format!(
             "P-1's work is on main squashed into {}; phase/P-1 deleted",
@@ -423,7 +438,14 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
     // commit, are refused, and the phase stays open.
     let err = refused(
         &r.here,
-        &["phase", "close", "--unreviewed", "--merged-at", &tip],
+        &[
+            "phase",
+            "close",
+            "--unreviewed",
+            "--skip-reviews",
+            "--merged-at",
+            &tip,
+        ],
     );
     assert!(
         err.contains(&format!("{} is not on the main line main", &tip[..12])),
@@ -431,7 +453,14 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
     );
     let err = refused(
         &r.here,
-        &["phase", "close", "--unreviewed", "--merged-at", "no-such"],
+        &[
+            "phase",
+            "close",
+            "--unreviewed",
+            "--skip-reviews",
+            "--merged-at",
+            "no-such",
+        ],
     );
     assert!(err.contains("`no-such` names no commit"), "{err}");
     assert_eq!(data(&r.here, &["report"])["phase"]["state"], "open");
@@ -440,7 +469,14 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
     let closed = ok(
         &r.here,
         "person",
-        &["phase", "close", "--unreviewed", "--merged-at", &squash],
+        &[
+            "phase",
+            "close",
+            "--unreviewed",
+            "--skip-reviews",
+            "--merged-at",
+            &squash,
+        ],
     );
     assert!(
         closed.contains(&format!(
@@ -475,7 +511,14 @@ fn a_commit_is_named_only_where_the_merge_is_made_elsewhere() {
     let main = git(&r.here, &["rev-parse", "main"]);
     let err = refused(
         &r.here,
-        &["phase", "close", "--unreviewed", "--merged-at", &main],
+        &[
+            "phase",
+            "close",
+            "--unreviewed",
+            "--skip-reviews",
+            "--merged-at",
+            &main,
+        ],
     );
     assert!(
         err.contains("this project's closing merge is made here"),
@@ -485,7 +528,11 @@ fn a_commit_is_named_only_where_the_merge_is_made_elsewhere() {
 
     // And made here it is found as it was: by its title, with no
     // commits recorded.
-    let closed = ok(&r.here, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &r.here,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         closed.contains("closing merge: phase/P-1 into main at "),
         "{closed}"

@@ -108,7 +108,13 @@ pub fn run(
     let at = tip
         .as_ref()
         .map_or(String::new(), |c| format!(" at {}", short(&c.0)));
-    let mut text = format!("{list}\n\nreviewed {phase}{at}");
+    let l = p.load()?;
+    let reviews = crate::reviews::standing(&l, phase);
+    let raised = crate::reviews::raised(&l, phase);
+    let mut text = format!(
+        "{list}\n\n{}\n\nreviewed {phase}{at}",
+        crate::reviews::block(&reviews, &raised)
+    );
     let (spot_checks, spot_findings) = crate::render::spot_review(&l, phase)?;
     for pick in &spot_checks {
         text.push_str(&format!("\n{}", crate::render::spot_pick(pick)));
@@ -155,6 +161,8 @@ pub fn run(
             taken,
             open,
             map,
+            reviews,
+            raised,
         },
     ))
 }

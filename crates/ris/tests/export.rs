@@ -55,10 +55,10 @@ fn closed_phases_export_verify_and_replay() {
     .unwrap();
     ok(&repo, &["phase", "open", "first"]);
     ok(&repo, &["item", "add", "one"]);
-    ok(&repo, &["phase", "close", "--unreviewed"]);
+    ok(&repo, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     ok(&repo, &["phase", "open", "second"]);
     ok(&repo, &["item", "add", "the acme thing"]);
-    ok(&repo, &["phase", "close", "--unreviewed"]);
+    ok(&repo, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     ok(&repo, &["phase", "open", "third, still open"]);
 
     let out = base.join("out");
@@ -75,10 +75,11 @@ fn closed_phases_export_verify_and_replay() {
     );
     // Another machine can verify the chain and replay the state.
     let v = verify(&log).unwrap();
-    // Three events a phase (open, add, close), and between the two the
-    // event that cleared the tag of P-1's unmerged item. The one that
-    // cleared P-2's follows its close, in the phase still open.
-    assert_eq!(v.len, 7);
+    // Six events a phase (open, add, one for each of the three reviews
+    // its close skipped, close), and between the two the event that
+    // cleared the tag of P-1's unmerged item. The one that cleared
+    // P-2's follows its close, in the phase still open.
+    assert_eq!(v.len, 13);
     let state = State::fold(&log).unwrap();
     assert_eq!(state.items.len(), 2);
     assert_eq!(state.phases.len(), 2);

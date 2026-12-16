@@ -66,10 +66,22 @@ pub fn phase_state(
         .map(|(seat, _)| seat.clone())
         .collect();
     let ready_to_close = items > 0 && merged == items;
+    let reviews = crate::reviews::standing(l, phase);
+    let undone: Vec<&str> = reviews
+        .iter()
+        .filter(|r| !r.done)
+        .map(|r| crate::reviews::said(r.kind))
+        .collect();
 
     let mut parts = Vec::new();
     if items == 0 {
         parts.push("no items yet: add one with `ris item add \"<goal>\"`".to_owned());
+    } else if ready_to_close && !undone.is_empty() {
+        parts.push(format!(
+            "all {items} items merged: the auditor's {} of the phase not done yet, \
+             and `ris phase close` asks for each or its skip flag",
+            undone.join(", ")
+        ));
     } else if ready_to_close && reviewed {
         parts.push(format!(
             "all {items} items merged and reviewed: ready to close with `ris phase close`"
@@ -142,6 +154,7 @@ pub fn phase_state(
         running: running.to_vec(),
         ready_to_close,
         reviewed,
+        reviews,
     })
 }
 
@@ -258,6 +271,9 @@ pub fn summary(
         s.push_str(&branch_line(l, phase));
         if !counts.is_empty() {
             s.push_str(&format!("items: {counts}\n"));
+        }
+        if let Some(state) = &state {
+            s.push_str(&format!("{}\n", crate::reviews::line(&state.reviews)));
         }
         s.push_str(&format!("\n{}\n", graph.draw(l)));
         let open = l

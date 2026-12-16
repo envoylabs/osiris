@@ -289,7 +289,11 @@ fn a_retired_item_is_not_brought_in_tagged_or_carried_over_and_the_report_counts
         .collect();
     assert_eq!(ids, ["I-4"], "{v}");
 
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
 
     // In the backlog now, but neither brought in nor tagged.
     ok(&dir, "person", &["phase", "open", "second"]);

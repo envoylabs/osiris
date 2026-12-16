@@ -1036,6 +1036,14 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         follow_ups,
         seats.iter().any(|s| s.running && s.role != Role::Auditor),
     ));
+    let reviews = l
+        .state
+        .open_phase()
+        .map_or(Vec::new(), |phase| crate::reviews::standing(l, phase.id));
+    if !reviews.is_empty() {
+        text.push_str(&crate::reviews::line(&reviews));
+        text.push('\n');
+    }
     text.push_str("--\n+n -n: commits ahead of and behind the phase branch");
     let rows = seats
         .iter()
@@ -1068,6 +1076,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         &crate::schema::Status {
             seats: rows,
             follow_ups,
+            reviews,
         },
     )
 }

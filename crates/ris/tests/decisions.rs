@@ -319,11 +319,11 @@ fn each_decision_carries_the_phase_open_when_it_was_taken() {
     s.mechanical("Before any phase?");
     s.ok(None, &["phase", "open", "the first work"]);
     s.mechanical("In the first?");
-    s.ok(None, &["phase", "close", "--unreviewed"]);
+    s.ok(None, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     s.mechanical("Between the two?");
     s.ok(None, &["phase", "open", "the second work"]);
     s.mechanical("In the second?");
-    s.ok(None, &["phase", "close", "--unreviewed"]);
+    s.ok(None, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     s.ok(None, &["phase", "open", "the third work"]);
 
     let doc = s.decisions();
