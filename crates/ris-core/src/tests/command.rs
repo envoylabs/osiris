@@ -1307,6 +1307,28 @@ fn a_seat_has_in_hand_what_it_claimed_and_what_it_finished_until_the_merge() {
     assert_eq!(h.state.in_hand(&agent("kite")).count(), 0);
 }
 
+/// A done item whose phase closed without its merge has no merge left
+/// to be carried to, so its seat does not hold it: not once the phase
+/// has closed, and not in the phase opened after it.
+#[test]
+fn a_done_item_of_a_closed_phase_is_not_in_hand() {
+    let heron = agent("heron");
+    let mut h = item_in(ItemStateKind::Done);
+    assert_eq!(h.state.held_by(&heron), [ItemId(1)]);
+    h.must(Command::PhaseClose);
+    assert!(h.state.held_by(&heron).is_empty(), "with no phase open");
+    h.must(Command::PhaseOpen {
+        goal: t("next"),
+        move_on: false,
+        branch: None,
+    });
+    assert!(matches!(
+        h.state.items[&ItemId(1)].state,
+        ItemState::Done { .. }
+    ));
+    assert!(h.state.held_by(&heron).is_empty(), "in the phase after");
+}
+
 /// An item added to correct `reworked`'s work.
 fn rework_of(reworked: ItemId) -> Command {
     Command::ItemAdd {

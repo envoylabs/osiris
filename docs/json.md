@@ -236,7 +236,9 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
 - `ris inbox` as a seat: `holding`, the items it has in hand: those it
-  has claimed, and those it finished (done) that have not merged;
+  has claimed, and those of the open phase it finished (done) that have
+  not merged (a done item of a phase that closed without its merge is
+  not in hand, here or wherever an item in hand is spoken of);
   `next`, for each of them in the same order, its `item` and `next`,
   what it needs next in words ending in the command that carries it
   on (`ris done` for a claimed item; for a done one `ris merge`, after

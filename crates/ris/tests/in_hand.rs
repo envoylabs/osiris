@@ -176,3 +176,42 @@ fn a_done_item_not_merged_is_held_until_its_merge() {
     let r = rook_status(&main);
     assert!(r["claim"].is_null() && r["claim_state"].is_null(), "{r}");
 }
+
+/// A done item whose phase closed without its merge is not held: no
+/// merge is left to carry it to, so the seat is not told to finish it,
+/// with no phase open or in the phase opened after.
+#[test]
+fn a_done_item_of_a_closed_phase_is_not_held() {
+    let (main, rook) = project("closed");
+    ok(&rook, "rook", &["claim", "I-1"]);
+    fs::write(rook.join("a.txt"), "a\n").unwrap();
+    ok(&rook, "rook", &["done", "I-1"]);
+    assert!(ok(&rook, "rook", &["inbox"]).starts_with("holding I-1"));
+
+    // Closed with the item left done: what the test is about is what a
+    // seat holds afterwards, so the close asks for no review.
+    ok(
+        &main,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
+    let nothing_held = |when: &str| {
+        let inbox = ok(&rook, "rook", &["inbox"]);
+        assert!(
+            inbox.starts_with("holding nothing; see `ris ready`"),
+            "{when}: {inbox}"
+        );
+        let data = json(&rook, "rook", &["inbox"]);
+        assert_eq!(data["holding"].as_array().map(Vec::len), Some(0), "{data}");
+        let r = rook_status(&main);
+        assert!(r["claim"].is_null() && r["claim_state"].is_null(), "{r}");
+    };
+    nothing_held("with no phase open");
+    ok(&main, "person", &["phase", "open", "the one after"]);
+    nothing_held("in the phase after");
+    assert_eq!(
+        json(&main, "person", &["show", "I-1"])["state"],
+        "done",
+        "the item is as it was"
+    );
+}

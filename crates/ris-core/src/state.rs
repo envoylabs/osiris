@@ -251,15 +251,21 @@ impl State {
     }
 
     /// The items `seat` has in hand, in id order: those it has claimed,
-    /// and those it finished (done) that have not merged. Either is the
-    /// seat's to carry to its merge before it claims another.
+    /// and those of the open phase it finished (done) that have not
+    /// merged. Either is the seat's to carry to its merge before it
+    /// claims another. A done item of a phase that has closed is not:
+    /// no merge is left to carry it to, since a merge lands on the open
+    /// phase's branch.
     pub fn in_hand<'a>(
         &'a self,
         seat: &'a crate::ids::AgentName,
     ) -> impl Iterator<Item = &'a Item> {
+        let open = self.open_phase().map(|p| p.id);
         self.items.values().filter(move |i| match &i.state {
             ItemState::Claimed { agent } => agent == seat,
-            ItemState::Done { .. } => i.author.as_ref() == Some(seat),
+            ItemState::Done { .. } => {
+                i.author.as_ref() == Some(seat) && open.is_some() && i.phase == open
+            }
             _ => false,
         })
     }
