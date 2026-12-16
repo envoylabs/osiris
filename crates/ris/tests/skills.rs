@@ -116,23 +116,6 @@ fn onboarding_records_constraints_in_the_rules_source_not_the_rendered_file() {
     assert!(step.contains("Never write the rendered file"), "{step}");
 }
 
-/// The simplify pass and the review each hold a change to simple, not
-/// easy, and say that working is a low bar.
-#[test]
-fn the_simplify_pass_and_the_review_hold_a_change_to_simple_not_easy() {
-    for name in ["osiris-simplify", "osiris-review"] {
-        let text = ris::skills::named(name).expect("a shipped skill").text;
-        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        for words in [
-            "simple, not easy",
-            "un-interwoven",
-            "is a low bar, and not the one",
-        ] {
-            assert!(flat.contains(words), "{name} has no `{words}`");
-        }
-    }
-}
-
 /// What the hook that holds a seat to its role says of `command` for a
 /// seat of `role` in a project that adds nothing to the role's list. A
 /// placeholder (`<base>`, `<main line>`) stands for one word.

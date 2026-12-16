@@ -56,15 +56,7 @@ beside it. Look for four things.
   belongs, by name.
 
 Hold the change to the standing rules as you go, and name the rule
-where one is broken. Hold it above all to the rule that code is
-simple, not easy: easy is
-what is near to hand (the pattern already in the file, one more flag or
-configuration key, one more loop on a timer), and simple is
-un-interwoven, each part doing one stated job that can be understood,
-changed and tested without the parts around it. That the change works
-is a low bar, and not the one it is held to. Where it takes the easy
-design and does not say why, that is a finding, with the simple design
-written out.
+where one is broken.
 
 ## 3. Check each before you report it
 
