@@ -169,6 +169,7 @@ fn every_outcome_is_one_envelope_and_the_data_keys_are_pinned() {
                 "goal",
                 "id",
                 "messages",
+                "metrics",
                 "phase",
                 "reworked_by",
                 "state",

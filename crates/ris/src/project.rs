@@ -301,7 +301,7 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    fn new(log: Vec<Event>, state: State, scope: crate::config::SpotScope) -> Self {
+    pub(crate) fn new(log: Vec<Event>, state: State, scope: crate::config::SpotScope) -> Self {
         let by_seq = log.iter().enumerate().map(|(i, e)| (e.seq, i)).collect();
         let spot_check_due = state.open_phase().map(|p| p.id).filter(|id| {
             scope != crate::config::SpotScope::Off

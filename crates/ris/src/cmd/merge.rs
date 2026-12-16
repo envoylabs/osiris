@@ -9,6 +9,7 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{CommitHash, ItemId};
+use ris_core::primitives::MergeReason;
 
 use super::check::vet_and_check;
 use super::git::{git, require_git_identity, rules_changed, same_dir};
@@ -23,6 +24,37 @@ pub(crate) fn merge(
     item: ItemId,
     commit: Option<&str>,
 ) -> Result<Output, CliError> {
+    match land(p, item, commit) {
+        Ok(output) => Ok(output),
+        Err(LandingError(reason, error)) => {
+            if !matches!(reason, MergeReason::State | MergeReason::Setup) {
+                // Recording the measurement must preserve the original refusal.
+                let _ = p.run(&Command::MergeRefused { item, reason });
+            }
+            Err(error)
+        }
+    }
+}
+
+pub(super) struct LandingError(MergeReason, CliError);
+
+impl From<CliError> for LandingError {
+    fn from(error: CliError) -> Self {
+        let reason = match &error {
+            CliError::ChecksFailed { .. } => MergeReason::Check,
+            CliError::Leak { .. } => MergeReason::Scan,
+            CliError::Refused(_) => MergeReason::State,
+            _ => MergeReason::Setup,
+        };
+        Self(reason, error)
+    }
+}
+
+pub(super) fn form(error: CliError) -> LandingError {
+    LandingError(MergeReason::CommitForm, error)
+}
+
+fn land(p: &mut Project, item: ItemId, commit: Option<&str>) -> Result<Output, LandingError> {
     // The item must be done before anything runs or resolves;
     // the core produces the refusal.
     let l = p.load()?;
@@ -44,7 +76,8 @@ pub(crate) fn merge(
         if commit.is_some() {
             return Err(CliError::Other(
                 "--commit is for width one; from a worktree, merge commits HEAD".into(),
-            ));
+            )
+            .into());
         }
         merge_from_worktree(p, item, &author)?
     };
@@ -80,21 +113,21 @@ fn merge_in_main_checkout(
     item: ItemId,
     author: &str,
     commit: Option<&str>,
-) -> Result<(String, Vec<String>), CliError> {
+) -> Result<(String, Vec<String>), LandingError> {
     if let Some(phase) = ris::status::phase_branch(p, l) {
         let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
         if here != phase {
             return Err(CliError::Other(format!(
                 "refused: the main checkout is not on {phase}, so a commit here is not on the phase\n  \
                  next: work in a seat's worktree (`ris up` makes one for each writing seat) and merge from there"
-            )));
+            )).into());
         }
     }
     let commit = match commit {
         Some(c) => full_hash(p, c)?,
         None => checks::git_head(&p.work)?,
     };
-    require_one_commit(p, l, item, &commit)?;
+    require_one_commit(p, l, item, &commit).map_err(form)?;
     let lines = vet_and_check(p, item, author, &commit)?;
     Ok((commit, lines))
 }
@@ -257,7 +290,7 @@ fn merge_from_worktree(
     p: &mut Project,
     item: ItemId,
     author: &str,
-) -> Result<(String, Vec<String>), CliError> {
+) -> Result<(String, Vec<String>), LandingError> {
     let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load()?;
     let phase = landing_branch(p, &l)?;
@@ -280,19 +313,28 @@ fn merge_from_worktree(
             can_write(&top.join(file))
         };
         let outlook = rebase_outlook(&p.work, &phase);
-        refuse_rebase(item, author, &phase, outlook, &writable)?;
+        let reason = if matches!(outlook, RebaseOutlook::Conflict(_)) {
+            MergeReason::Conflict
+        } else {
+            MergeReason::Setup
+        };
+        refuse_rebase(item, author, &phase, outlook, &writable)
+            .map_err(|error| LandingError(reason, error))?;
     }
     if let Err(e) = git(&p.work, &["rebase", "--quiet", &phase]) {
         let _ = git(&p.work, &["rebase", "--abort"]);
-        return Err(CliError::Other(format!(
-            "refused: {item} conflicts with work merged to {phase} before it ({})\n  \
+        return Err(LandingError(
+            MergeReason::Conflict,
+            CliError::Other(format!(
+                "refused: {item} conflicts with work merged to {phase} before it ({})\n  \
              next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris merge {item}` again",
-            e.lines().next().unwrap_or("rebase failed")
-        )));
+                e.lines().next().unwrap_or("rebase failed")
+            )),
+        ));
     }
     let count = git(&p.work, &["rev-list", "--count", &format!("{phase}..HEAD")])
         .map_err(CliError::Other)?;
-    one_commit_beyond(&count, &phase)?;
+    one_commit_beyond(&count, &phase).map_err(form)?;
     let commit = checks::git_head(&p.work)?;
     let lines = vet_and_check(p, item, author, &commit)?;
     move_phase_branch(p, item, &phase, &commit, &old)?;

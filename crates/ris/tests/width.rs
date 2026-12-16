@@ -230,6 +230,9 @@ fn a_conflicting_merge_is_refused_and_a_clean_one_goes_through() {
     let out = ris(w, "wren", &["merge", "I-2"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("conflicts with work merged"));
+    let report = ok(w, "wren", &["metrics", "I-2", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["data"]["refused_merges"]["conflict"], 1);
     assert_eq!(
         rev(&main, "phase/P-1"),
         after_first,

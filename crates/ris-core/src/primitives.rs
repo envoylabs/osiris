@@ -387,6 +387,19 @@ pub enum ConfigCommand {
     SeatNameRunners,
 }
 
+/// The stage that kept a merge from landing. Contains no command output.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeReason {
+    Conflict,
+    Check,
+    CommitForm,
+    Scan,
+    State,
+    Setup,
+}
+
 /// What one run of a seat's agent used and how large it was, as its
 /// agent tool reported it in the run's output. Recorded once, when the
 /// run stops, in a `run_used` event; a run whose output reports no use

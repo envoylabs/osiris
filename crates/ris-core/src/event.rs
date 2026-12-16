@@ -162,6 +162,10 @@ pub enum Structure {
         item: ItemId,
         evidence: Vec<EvidenceId>,
     },
+    MergeRefused {
+        item: ItemId,
+        reason: crate::primitives::MergeReason,
+    },
     ItemMerged {
         item: ItemId,
         commit: CommitHash,

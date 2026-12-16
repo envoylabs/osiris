@@ -157,6 +157,10 @@ pub enum Command {
         cons: Vec<(usize, Text)>,
         why: Text,
     },
+    MergeRefused {
+        item: ItemId,
+        reason: crate::primitives::MergeReason,
+    },
     /// Record a check's run against an item. Any state but Merged.
     CheckRan {
         item: ItemId,
@@ -389,6 +393,7 @@ impl Command {
             Self::Decide { .. } => CommandKind::Decide,
             Self::Explain { .. } => CommandKind::Explain,
             Self::CheckRan { .. } => CommandKind::CheckRan,
+            Self::MergeRefused { .. } => CommandKind::MergeRefused,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
             Self::MessageSend { .. } => CommandKind::MessageSend,
@@ -676,6 +681,16 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 check: check.clone(),
                 passed: *passed,
                 evidence: *evidence,
+            })])
+        }
+
+        Command::MergeRefused { item, reason } => {
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![Effect::new(Structure::MergeRefused {
+                item: *item,
+                reason: *reason,
             })])
         }
 

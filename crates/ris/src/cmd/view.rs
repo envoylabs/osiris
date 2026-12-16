@@ -3,9 +3,36 @@
 use ris::project::{CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
-use ris_core::ids::Actor;
+use ris_core::ids::{Actor, ItemId, PhaseId};
 
 use super::action::close_checked;
+
+pub(crate) fn metrics(p: &Project, id: Option<&str>) -> Result<Output, CliError> {
+    let l = p.load()?;
+    if let Some(item) = id.and_then(|s| s.parse::<ItemId>().ok()) {
+        let record = l
+            .state
+            .items
+            .get(&item)
+            .ok_or_else(|| CliError::Other(format!("no item {item}")))?;
+        return Ok(render::metrics::item(&l, record));
+    }
+    let phase = match id {
+        Some(s) => s
+            .parse::<PhaseId>()
+            .map_err(|_| CliError::Other(format!("use an item or phase id, got {s}")))?,
+        None => *l
+            .state
+            .phases
+            .keys()
+            .next_back()
+            .ok_or_else(|| CliError::Other("no phase has opened".into()))?,
+    };
+    if !l.state.phases.contains_key(&phase) {
+        return Err(CliError::Other(format!("no phase {phase}")));
+    }
+    Ok(render::metrics::phase(&l, phase))
+}
 
 /// `ris show <id>`: one record in full, as `actor` reads it, or one
 /// piece of evidence.

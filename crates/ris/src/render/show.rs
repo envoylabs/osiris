@@ -219,7 +219,10 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
     data.messages = Some(messages.iter().map(|m| message_json(l, m)).collect());
     let tokens = item_tokens(l, i.id);
     s.push_str(&tokens_block(&tokens));
-    data.tokens = Some(tokens);
+    let mut metrics = super::metrics::item_metrics(l, i, tokens);
+    data.tokens = metrics.tokens.take();
+    s.push_str(&super::metrics::item_text(&metrics));
+    data.metrics = Some(metrics);
     Output::of(s.trim_end(), &schema::Show::Item(Box::new(data)))
 }
 
@@ -227,7 +230,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
 /// events give it: by seat and model in the order first met in the log,
 /// each with the tokens exactly the item's and those shared with other
 /// work, summed over the runs.
-fn item_tokens(l: &Loaded, item: ItemId) -> Vec<schema::ItemTokens> {
+pub(super) fn item_tokens(l: &Loaded, item: ItemId) -> Vec<schema::ItemTokens> {
     let mut rows: Vec<TokensRow> = Vec::new();
     for e in &l.log {
         let Structure::RunUsed { seat, usage, .. } = &e.structure else {

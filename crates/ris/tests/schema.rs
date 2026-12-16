@@ -251,6 +251,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.ok(None, &["eli5", "D-1"]);
     let queue = r.ok(None, &["decide"]);
     assert_eq!(queue["queue"][0]["decision"]["id"], "D-2", "{queue}");
+    r.ok(None, &["metrics", "I-1"]);
+    r.ok(None, &["metrics"]);
     let aside = r.ok(None, &["show", "I-1"]);
     assert_eq!(aside["blocked_on"][0]["kind"], "decision", "{aside}");
     let taken = r.ok(

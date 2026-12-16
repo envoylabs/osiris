@@ -14,8 +14,7 @@
 //! and resuming them in the next phase are steps the working model
 //! takes, not interventions, so they are not counted at all.
 //!
-//! Nothing reads the counts but their tests until `ris metrics` gives a
-//! phase's steps by kind, which item I-307 builds.
+//! `ris metrics` gives a phase's steps by kind.
 
 use std::collections::{BTreeMap, BTreeSet};
 

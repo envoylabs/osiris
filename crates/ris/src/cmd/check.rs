@@ -198,23 +198,24 @@ fn run_checks(p: &mut Project, item: ItemId, names: &[String]) -> Result<CheckRu
 /// Everything a commit must pass before it merges: its trailers, the
 /// exit scan, and every project check, run in the caller's worktree.
 /// Returns the per-check lines.
-pub(crate) fn vet_and_check(
+pub(super) fn vet_and_check(
     p: &mut Project,
     item: ItemId,
     author: &str,
     commit: &str,
-) -> Result<Vec<String>, CliError> {
+) -> Result<Vec<String>, super::merge::LandingError> {
     let message = checks::commit_message(&p.work, commit)?;
     if p.config.trailers {
-        checks::require_trailer(&message, item, commit)?;
-        checks::require_agent_trailer(&message, author, commit)?;
+        checks::require_trailer(&message, item, commit).map_err(super::merge::form)?;
+        checks::require_agent_trailer(&message, author, commit).map_err(super::merge::form)?;
     }
     let hits = ris::exits::scan_commit(&p.work, commit, &message, &p.policy)?;
     if !hits.is_empty() {
         return Err(CliError::Leak {
             what: format!("commit {}", &commit[..commit.len().min(12)]),
             hits,
-        });
+        }
+        .into());
     }
     let names: Vec<String> = p.checks.checks.keys().cloned().collect();
     let CheckRuns { lines, failed, .. } = run_checks(p, item, &names)?;
@@ -224,7 +225,8 @@ pub(crate) fn vet_and_check(
             stage: "merged",
             failed,
             lines,
-        });
+        }
+        .into());
     }
     Ok(lines)
 }

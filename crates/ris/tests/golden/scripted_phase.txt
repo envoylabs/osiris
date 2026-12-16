@@ -1222,6 +1222,24 @@ I-1 merged  (phase P-1)
     test passed (E-<hash>)
     lint passed (E-<hash>)
     test passed (E-<hash>)
+  metrics:
+    failed checks: 1
+    findings: 0
+    item: I-1
+    models: []
+    output tokens: not known (no item usage report for one or more runs)
+    refused merges
+      check: 1
+      commit form: 3
+    rework
+      after phase: []
+      unscoped: []
+      within phase: []
+    runs: []
+    seats: ["heron"]
+    to done ms: <ms>
+    to merge ms: <ms>
+    to phase close ms: not known (no phase close recorded for item)
 [exit 0]
 
 $ ris show I-2
@@ -1233,6 +1251,22 @@ I-2 ready  (phase P-1)
     D-3   rocksdb or sqlite?  → sqlite now, bench rocksdb later  (agent wren, I-2)
   messages, newest first; `ris show M-n` gives one in full:
     M-1 Question from agent wren: is the fold's interface settled?
+  metrics:
+    failed checks: 0
+    findings: 0
+    item: I-2
+    models: []
+    output tokens: not known (no item usage report for one or more runs)
+    refused merges: {}
+    rework
+      after phase: []
+      unscoped: []
+      within phase: []
+    runs: []
+    seats: ["wren"]
+    to done ms: not known (item has not finished)
+    to merge ms: not known (item has not merged)
+    to phase close ms: not known (no phase close recorded for item)
 [exit 0]
 
 $ ris show D-2
@@ -1293,7 +1327,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 37 events, head <hash>
+log: 43 events, head <hash>
 report: <hash> (if closed now)
 previous report: <hash>
 [exit 0]
@@ -1317,7 +1351,7 @@ the report, decisions taken and failed checks: `ris report`
 [exit 0]
 
 $ ris verify
-ok: 37 events, head <hash>
+ok: 43 events, head <hash>
 [exit 0]
 
 $ ris phase close --skip-reviews
@@ -1408,7 +1442,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 45 events, head <hash>
+log: 51 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
@@ -1489,7 +1523,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 45
+      "len": 51
     },
     "mechanical": [
       {

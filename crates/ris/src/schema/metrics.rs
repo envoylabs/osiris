@@ -1,0 +1,134 @@
+//! Measurements derived from the event log.
+
+use std::collections::BTreeMap;
+
+use ris_core::ids::{AgentName, ItemId, PhaseId};
+use ris_core::primitives::ModelTokens;
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use super::{ItemTokens, KindReview, RaisedByReview};
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Measure<T> {
+    Known(T),
+    Unknown { unknown: String },
+}
+
+impl<T> Measure<T> {
+    pub fn unknown(reason: &str) -> Self {
+        Self::Unknown {
+            unknown: reason.to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ItemMetrics {
+    pub item: ItemId,
+    pub to_done_ms: Measure<u64>,
+    pub to_merge_ms: Measure<u64>,
+    pub to_phase_close_ms: Measure<u64>,
+    pub failed_checks: usize,
+    pub refused_merges: BTreeMap<String, usize>,
+    pub findings: usize,
+    pub rework: Rework,
+    pub runs: Vec<u64>,
+    pub seats: Vec<AgentName>,
+    pub models: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<ItemTokens>>,
+    pub output_tokens: Measure<u64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, JsonSchema)]
+pub struct Rework {
+    pub within_phase: Vec<ItemId>,
+    pub after_phase: Vec<ItemId>,
+    pub unscoped: Vec<ItemId>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct RunSizes {
+    pub largest: Measure<u64>,
+    pub median: Measure<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Totals {
+    pub output_tokens: Measure<u64>,
+    pub to_done_ms: Measure<u64>,
+    pub to_merge_ms: Measure<u64>,
+    pub to_phase_close_ms: Measure<u64>,
+    pub failed_checks: usize,
+    pub refused_merges: usize,
+    pub findings: usize,
+    pub rework_within_phase: usize,
+    pub rework_after_phase: usize,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PhaseMetrics {
+    pub phase: PhaseId,
+    pub reviews: Vec<KindReview>,
+    pub review_items: Vec<RaisedByReview>,
+    pub items: Vec<ItemId>,
+    pub totals: Totals,
+    pub runs: Vec<u64>,
+    pub run_count: usize,
+    pub turns: RunSizes,
+    pub largest_prompt: RunSizes,
+    pub by_seat: BTreeMap<AgentName, Measure<TokenTotals>>,
+    pub by_model: Vec<ModelUsage>,
+    pub usage_notes: Vec<String>,
+    pub items_added: Vec<ItemId>,
+    pub decisions_raised: usize,
+    pub decisions_taken: BTreeMap<String, usize>,
+    pub steps: BTreeMap<String, u64>,
+    pub answers: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ModelUsage {
+    pub model: Option<String>,
+    pub tokens: TokenTotals,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct TokenTotals {
+    pub input: u64,
+    pub output: Measure<u64>,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub reasoning_output: Measure<u64>,
+    pub spend_nano_usd: Measure<u64>,
+}
+
+impl From<ModelTokens> for TokenTotals {
+    fn from(t: ModelTokens) -> Self {
+        Self {
+            input: t.input,
+            output: t
+                .output
+                .map(Measure::Known)
+                .unwrap_or_else(|| Measure::unknown("run has no closing output count")),
+            cache_read: t.cache_read,
+            cache_write: t.cache_write,
+            reasoning_output: t.reasoning_output.map(Measure::Known).unwrap_or_else(|| {
+                Measure::unknown("one or more runs did not report reasoning output")
+            }),
+            spend_nano_usd: t
+                .spend_nano_usd
+                .map(Measure::Known)
+                .unwrap_or_else(|| Measure::unknown("one or more runs did not report spend")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Metrics {
+    Item(Box<ItemMetrics>),
+    Phase(Box<PhaseMetrics>),
+}

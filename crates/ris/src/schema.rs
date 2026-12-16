@@ -28,6 +28,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+pub mod metrics;
+
 use crate::config::Role;
 use crate::render::JSON_FORMAT;
 
@@ -96,6 +98,8 @@ pub struct Item {
     /// in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokens: Option<Vec<ItemTokens>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<metrics::ItemMetrics>,
 }
 
 /// The tokens one seat's runs on one model used on an item.
@@ -1726,6 +1730,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("inbox", g.subschema_for::<Inbox>()),
         ("send", g.subschema_for::<Sent>()),
         ("show", g.subschema_for::<Show>()),
+        ("metrics", g.subschema_for::<metrics::Metrics>()),
         ("summary", g.subschema_for::<Summary>()),
         ("report", g.subschema_for::<Report>()),
         ("map", g.subschema_for::<Map>()),

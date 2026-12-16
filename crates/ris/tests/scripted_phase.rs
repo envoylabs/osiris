@@ -147,7 +147,21 @@ impl Sandbox {
 fn normalise(s: &str, dir: &Path) -> String {
     let s = s.replace(&dir.display().to_string(), "<dir>");
     let s = s.replace(&path_canary(), "<canary>");
-    hashes(&s)
+    let mut normalized = String::new();
+    for line in s.split_inclusive('\n') {
+        if let Some((field, ms)) = line.trim_end().rsplit_once(": ")
+            && matches!(
+                field.trim(),
+                "to done ms" | "to merge ms" | "to phase close ms"
+            )
+            && ms.parse::<u64>().is_ok()
+        {
+            normalized.push_str(&format!("{field}: <ms>\n"));
+        } else {
+            normalized.push_str(line);
+        }
+    }
+    hashes(&normalized)
 }
 
 /// An identifying path, assembled so the literal never sits in the

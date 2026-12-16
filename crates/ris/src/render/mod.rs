@@ -16,6 +16,7 @@
 mod backlog;
 pub mod brief;
 mod decisions;
+pub mod metrics;
 mod progress;
 mod report;
 mod show;
@@ -178,6 +179,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         check_runs: None,
         messages: None,
         tokens: None,
+        metrics: None,
     };
     match &i.state {
         ItemState::Claimed { agent } => v.agent = Some(agent.clone()),

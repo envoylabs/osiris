@@ -115,6 +115,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         Cmd::Ready
         | Cmd::Inbox { .. }
         | Cmd::Show { .. }
+        | Cmd::Metrics { .. }
         | Cmd::Summary { .. }
         | Cmd::Report
         | Cmd::Map { html: None, .. }

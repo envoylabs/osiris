@@ -216,6 +216,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::RunStop
         | CommandKind::SetupFault
         | CommandKind::ConfigChange
+        | CommandKind::MergeRefused
         | CommandKind::JudgeRisk
         | CommandKind::SpotPick
         | CommandKind::SpotFinding

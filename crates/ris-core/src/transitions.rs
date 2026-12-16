@@ -26,6 +26,7 @@ pub enum CommandKind {
     Decide,
     /// Recording a check's run against an item.
     CheckRan,
+    MergeRefused,
     Done,
     Merge,
     MessageSend,
@@ -95,6 +96,7 @@ impl CommandKind {
         Self::RaiseSubstantive,
         Self::Decide,
         Self::CheckRan,
+        Self::MergeRefused,
         Self::Done,
         Self::Merge,
         Self::MessageSend,

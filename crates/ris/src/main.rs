@@ -29,6 +29,7 @@ mod cmd;
     version,
     disable_version_flag = true,
     disable_help_subcommand = true,
+    help_template = "{about}\n\n{usage-heading} {usage}\n{all-args}\n{after-help}",
     about = "osiris: decide at the boundaries, build in between",
     after_help = "Ids: I-n item (a unit of work, one commit), D-n decision, A-n person action, \
                   P-n phase, M-n message, E-<hash> evidence. `ris show <id>` prints any of them."
@@ -271,6 +272,8 @@ enum Cmd {
     },
     /// One record in full: an item, decision, phase or message by id.
     Show { id: String },
+    /// Work, cost and outcomes for an item or phase (default: the latest phase).
+    Metrics { id: Option<String> },
     /// One picture of the open phase: its items, what they wait on and the open decisions on them.
     Summary {
         /// Every phase's work, not only the open phase's.
@@ -1254,6 +1257,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             body,
         } => cmd::message::send(p, actor, to, (*kind).into(), *about, body),
         Cmd::Show { id } => cmd::view::show(p, actor, id),
+        Cmd::Metrics { id } => cmd::view::metrics(p, id.as_deref()),
         Cmd::Action { action } => person_action(p, actor, action),
         Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
         Cmd::Ui { view, .. } => cmd::ui::ui(p, actor, window_view(view)),

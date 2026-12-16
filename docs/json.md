@@ -541,6 +541,31 @@ is `plugins and MCP servers: not named in this tool's output`.
 `crates/ris/tests/json_contract.rs` pins the envelope and the top-level
 keys of the most-read commands' `data`.
 
+## Metrics
+
+`ris metrics I-n --json` includes the token rows that `ris show I-n --json`
+gives under `tokens`. The remaining fields appear under `metrics` in
+the item detail. Elapsed times are milliseconds from the item
+being added to its finish, merge and phase close. The record counts failed
+checks, merge refusals by reason and findings. Rework lists the items
+from the same phase, later phases and those without a comparable phase.
+Run IDs are log sequence numbers. Token rows identify models and retain
+exact and shared usage. A measurement of the form `{"unknown":"…"}`
+gives the reason its value is unavailable.
+
+A conflict, failed combined-tree check, invalid commit or confidentiality
+scan refusal records a `merge_refused` event for the item. Its reason is
+`conflict`, `check`, `commit_form` or `scan`. Counts cover refusals of
+the work since this event was introduced.
+
+`ris metrics P-n --json` gives that phase's item totals, run IDs and
+count, largest and median turns and largest-prompt sizes, and usage by
+seat and model. It lists items added during the phase and counts decisions
+and the person's steps. The `reviews` rows show which kinds were done
+or skipped. The `review_items` rows link each item to the kinds that
+raised it and report its current state. Usage notes identify incomplete reports. Omitting
+the ID selects the open phase or the most recently closed phase.
+
 ## The schema
 
 `docs/json.schema.json` is the JSON Schema (draft 2020-12) of format 1,

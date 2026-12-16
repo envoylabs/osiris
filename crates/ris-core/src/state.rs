@@ -589,7 +589,7 @@ impl State {
             }
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
-            Structure::RunUsed { .. } => {}
+            Structure::RunUsed { .. } | Structure::MergeRefused { .. } => {}
             // A record for counting the person's steps; the configuration
             // it names is not in the state.
             Structure::ConfigChanged { .. } => {}

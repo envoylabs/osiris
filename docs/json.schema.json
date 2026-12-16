@@ -1034,6 +1034,7 @@
             "ItemAdd",
             "Claim",
             "Decide",
+            "MergeRefused",
             "Done",
             "Merge",
             "MessageSend",
@@ -2358,6 +2359,16 @@
             "null"
           ]
         },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemMetrics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "phase": {
           "anyOf": [
             {
@@ -2471,6 +2482,90 @@
       "description": "An item's id, such as I-7.",
       "pattern": "^I-[0-9]+$",
       "type": "string"
+    },
+    "ItemMetrics": {
+      "properties": {
+        "failed_checks": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "findings": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/Measure"
+        },
+        "refused_merges": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "rework": {
+          "$ref": "#/$defs/Rework"
+        },
+        "runs": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "seats": {
+          "items": {
+            "$ref": "#/$defs/AgentName"
+          },
+          "type": "array"
+        },
+        "to_done_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_merge_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_phase_close_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "tokens": {
+          "items": {
+            "$ref": "#/$defs/ItemTokens"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "to_done_ms",
+        "to_merge_ms",
+        "to_phase_close_ms",
+        "failed_checks",
+        "refused_merges",
+        "findings",
+        "rework",
+        "runs",
+        "seats",
+        "models",
+        "output_tokens"
+      ],
+      "type": "object"
     },
     "ItemRef": {
       "description": "A command that names one item.",
@@ -3111,6 +3206,75 @@
       ],
       "type": "object"
     },
+    "Measure": {
+      "anyOf": [
+        {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure2": {
+      "anyOf": [
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure3": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TokenTotals"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MergeReason": {
+      "description": "The stage that kept a merge from landing. Contains no command output.",
+      "enum": [
+        "conflict",
+        "check",
+        "commit_form",
+        "scan",
+        "state",
+        "setup"
+      ],
+      "type": "string"
+    },
     "Merged": {
       "description": "`ris merge`.",
       "properties": {
@@ -3210,6 +3374,16 @@
           "const": "finding",
           "description": "An auditor's finding on an item.",
           "type": "string"
+        }
+      ]
+    },
+    "Metrics": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ItemMetrics"
+        },
+        {
+          "$ref": "#/$defs/PhaseMetrics"
         }
       ]
     },
@@ -3335,6 +3509,24 @@
         "cache_write",
         "reasoning_output",
         "spend_nano_usd"
+      ],
+      "type": "object"
+    },
+    "ModelUsage": {
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenTotals"
+        }
+      },
+      "required": [
+        "model",
+        "tokens"
       ],
       "type": "object"
     },
@@ -3569,6 +3761,126 @@
       "description": "A phase's id, such as P-3.",
       "pattern": "^P-[0-9]+$",
       "type": "string"
+    },
+    "PhaseMetrics": {
+      "properties": {
+        "answers": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "by_model": {
+          "items": {
+            "$ref": "#/$defs/ModelUsage"
+          },
+          "type": "array"
+        },
+        "by_seat": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Measure3"
+          },
+          "type": "object"
+        },
+        "decisions_raised": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decisions_taken": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "items_added": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "largest_prompt": {
+          "$ref": "#/$defs/RunSizes"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "review_items": {
+          "items": {
+            "$ref": "#/$defs/RaisedByReview"
+          },
+          "type": "array"
+        },
+        "reviews": {
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
+        "run_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "totals": {
+          "$ref": "#/$defs/Totals"
+        },
+        "turns": {
+          "$ref": "#/$defs/RunSizes"
+        },
+        "usage_notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "phase",
+        "reviews",
+        "review_items",
+        "items",
+        "totals",
+        "runs",
+        "run_count",
+        "turns",
+        "largest_prompt",
+        "by_seat",
+        "by_model",
+        "usage_notes",
+        "items_added",
+        "decisions_raised",
+        "decisions_taken",
+        "steps",
+        "answers"
+      ],
+      "type": "object"
     },
     "PhaseOpened": {
       "description": "`ris phase open`.",
@@ -5086,6 +5398,34 @@
       ],
       "type": "object"
     },
+    "Rework": {
+      "properties": {
+        "after_phase": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "unscoped": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "within_phase": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "within_phase",
+        "after_phase",
+        "unscoped"
+      ],
+      "type": "object"
+    },
     "Risk": {
       "description": "How closely one changed file should be read: where to look first.",
       "properties": {
@@ -5243,6 +5583,21 @@
         }
       ],
       "description": "`ris rules`: the rules, or with `--render` what was rendered."
+    },
+    "RunSizes": {
+      "properties": {
+        "largest": {
+          "$ref": "#/$defs/Measure"
+        },
+        "median": {
+          "$ref": "#/$defs/Measure2"
+        }
+      },
+      "required": [
+        "largest",
+        "median"
+      ],
+      "type": "object"
     },
     "RunUsage": {
       "additionalProperties": false,
@@ -6694,6 +7049,27 @@
         {
           "additionalProperties": false,
           "properties": {
+            "event": {
+              "const": "merge_refused",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "reason": {
+              "$ref": "#/$defs/MergeReason"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "commit": {
               "$ref": "#/$defs/CommitHash"
             },
@@ -7750,6 +8126,96 @@
       ],
       "type": "string"
     },
+    "TokenTotals": {
+      "properties": {
+        "cache_read": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "$ref": "#/$defs/Measure"
+        },
+        "reasoning_output": {
+          "$ref": "#/$defs/Measure"
+        },
+        "spend_nano_usd": {
+          "$ref": "#/$defs/Measure"
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "reasoning_output",
+        "spend_nano_usd"
+      ],
+      "type": "object"
+    },
+    "Totals": {
+      "properties": {
+        "failed_checks": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "findings": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/Measure"
+        },
+        "refused_merges": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rework_after_phase": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rework_within_phase": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to_done_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_merge_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_phase_close_ms": {
+          "$ref": "#/$defs/Measure"
+        }
+      },
+      "required": [
+        "output_tokens",
+        "to_done_ms",
+        "to_merge_ms",
+        "to_phase_close_ms",
+        "failed_checks",
+        "refused_merges",
+        "findings",
+        "rework_within_phase",
+        "rework_after_phase"
+      ],
+      "type": "object"
+    },
     "TreeLine": {
       "description": "A line of a tree as `ris summary` draws it.",
       "properties": {
@@ -7946,6 +8412,9 @@
     },
     "data.merge": {
       "$ref": "#/$defs/Merged"
+    },
+    "data.metrics": {
+      "$ref": "#/$defs/Metrics"
     },
     "data.phase_close": {
       "$ref": "#/$defs/PhaseClosed"
@@ -8197,6 +8666,9 @@
             },
             {
               "$ref": "#/$defs/data.show"
+            },
+            {
+              "$ref": "#/$defs/data.metrics"
             },
             {
               "$ref": "#/$defs/data.summary"
