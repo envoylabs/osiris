@@ -1073,7 +1073,9 @@ Each claim above, and the test that would show it false:
   person's steps are counted from the log by kind
   (`crates/ris/src/steps.rs`): the process and decisions, which the
   working model asks of the person, and corrections to the plan and
-  unsticking, the mechanical count, one step a command.
+  unsticking, the mechanical count, one step a command. Pausing seats
+  that stay paused across a phase's close, and resuming them after it,
+  is how a phase closes and is not counted.
 - **Finality (principle 3):** every final claim has a falsifier, and
   `verify all` on the current tree either passes or names the claims it
   falsified. A final claim with no runnable falsifier is refused at

@@ -351,7 +351,10 @@ open when it was taken:
 
 The first two kinds are what the four steps ask of you; the last two are
 work the harness or the plan left to you, the numbers to bring down. A
-tag or a release by a seat or the advisor is not counted as yours. Each
+tag or a release by a seat or the advisor is not counted as yours. Nor
+is pausing seats before a close (`ris down`, then `ris phase close`)
+when they stay paused across it, or resuming them in the next phase
+(`ris up`): that is how a phase closes, and no seat was stuck. Each
 decision you take is counted, too, by how you answered it: the
 recommended option, another option offered, or an answer of your own,
 which says how often the options put to you missed what you wanted.

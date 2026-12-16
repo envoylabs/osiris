@@ -10,7 +10,9 @@
 //! the one table of which event is which. The process and decisions are
 //! what the working model asks of the person; corrections to the plan
 //! and unsticking are work the harness or the plan left to the person,
-//! the numbers to bring down.
+//! the numbers to bring down. Pausing every seat before a phase closes
+//! and resuming them in the next phase are steps the working model
+//! takes, not interventions, so they are not counted at all.
 //!
 //! Nothing reads the counts but their tests until `ris metrics` gives a
 //! phase's steps by kind, which item I-307 builds.
@@ -34,8 +36,10 @@ pub enum StepKind {
     Correction,
     /// Starting a seat again in a phase it has already run in, pausing
     /// or resuming seats (one step a command, however many seats it
-    /// names), releasing an item a seat holds, changing a seat's binding
-    /// or an allow list, marking a person action done.
+    /// names, and none for pausing seats that stay paused across a
+    /// phase's close or for resuming them after it), releasing an item a
+    /// seat holds, changing a seat's binding or an allow list, marking a
+    /// person action done.
     Unsticking,
 }
 
@@ -125,16 +129,103 @@ fn same_command(prev: Option<&Event>, e: &Event) -> bool {
     })
 }
 
+/// What [`around_closes`] has found, event by event.
+#[derive(Clone, Debug, Default)]
+struct Bracket {
+    /// The seats paused now, each with the index of the event that
+    /// paused it.
+    paused: BTreeMap<AgentName, usize>,
+    /// The seats that were still paused when a phase closed and have not
+    /// been resumed since.
+    carried: BTreeSet<AgentName>,
+    /// The indices of the pause and resume events that stand around a
+    /// close.
+    found: BTreeSet<usize>,
+}
+
+/// The indices in `log` of the pause and resume events that stand around
+/// a phase's close: a seat's pause still in force when a phase closes,
+/// and the resume, after that close, of a seat so paused. Closing a phase
+/// as the quickstart closes one (`ris down`, then `ris phase close`) and
+/// opening the next (`ris up`) writes them, and no seat was stuck.
+fn around_closes(log: &[Event]) -> BTreeSet<usize> {
+    let without = |set: &BTreeSet<AgentName>, seat: &AgentName| -> BTreeSet<AgentName> {
+        set.iter().filter(|s| *s != seat).cloned().collect()
+    };
+    log.iter()
+        .enumerate()
+        .fold(Bracket::default(), |b, (i, e)| match &e.structure {
+            Structure::SeatPaused { seat } => Bracket {
+                paused: b
+                    .paused
+                    .iter()
+                    .filter(|(s, _)| *s != seat)
+                    .map(|(s, at)| (s.clone(), *at))
+                    .chain(std::iter::once((seat.clone(), i)))
+                    .collect(),
+                carried: without(&b.carried, seat),
+                found: b.found,
+            },
+            Structure::SeatResumed { seat } => Bracket {
+                paused: b
+                    .paused
+                    .iter()
+                    .filter(|(s, _)| *s != seat)
+                    .map(|(s, at)| (s.clone(), *at))
+                    .collect(),
+                carried: without(&b.carried, seat),
+                found: if b.carried.contains(seat) {
+                    b.found.iter().copied().chain(std::iter::once(i)).collect()
+                } else {
+                    b.found
+                },
+            },
+            Structure::PhaseClosed { .. } => Bracket {
+                carried: b.carried.iter().chain(b.paused.keys()).cloned().collect(),
+                found: b.found.iter().chain(b.paused.values()).copied().collect(),
+                paused: b.paused,
+            },
+            _ => b,
+        })
+        .found
+}
+
+/// The indices in `log` of the first events of the commands that are not
+/// counted: a command each of whose events stands around a close
+/// ([`around_closes`]). A command that pauses a seat that stays paused
+/// across the close and one that is resumed before it is counted, as the
+/// second seat's pause was a step.
+fn not_counted(log: &[Event]) -> BTreeSet<usize> {
+    let around = around_closes(log);
+    let firsts: Vec<usize> = (0..log.len())
+        .filter(|&i| !same_command(i.checked_sub(1).map(|j| &log[j]), &log[i]))
+        .collect();
+    firsts
+        .iter()
+        .zip(
+            firsts
+                .iter()
+                .skip(1)
+                .copied()
+                .chain(std::iter::once(log.len())),
+        )
+        .filter(|&(&first, end)| (first..end).all(|i| around.contains(&i)))
+        .map(|(&first, _)| first)
+        .collect()
+}
+
 /// Each phase's counts, from the whole log in order. A phase with no
 /// step of the person's and no decision taken is absent. A step counts
-/// once for the command that took it ([`same_command`]).
+/// once for the command that took it ([`same_command`]), and the pause
+/// before a close and the resume after it ([`not_counted`]) not at all.
 pub fn count(log: &[Event]) -> BTreeMap<PhaseId, Counts> {
+    let skipped = not_counted(log);
     let mut out: BTreeMap<PhaseId, Counts> = BTreeMap::new();
     let mut open: Option<PhaseId> = None;
     let mut started: BTreeSet<AgentName> = BTreeSet::new();
     let mut offered: BTreeMap<DecisionId, (usize, usize)> = BTreeMap::new();
     let before_each = std::iter::once(None).chain(log.iter().map(Some));
-    for (prev, e) in before_each.zip(log) {
+    for (i, (prev, e)) in before_each.zip(log).enumerate() {
         let s = &e.structure;
         if let Structure::PhaseOpened { phase } = s {
             open = Some(*phase);
@@ -155,7 +246,9 @@ pub fn count(log: &[Event]) -> BTreeMap<PhaseId, Counts> {
         };
         if let Some(phase) = open {
             let counts = out.entry(phase).or_default();
-            if let Some(kind) = step(s, before).filter(|_| !same_command(prev, e)) {
+            if let Some(kind) =
+                step(s, before).filter(|_| !same_command(prev, e) && !skipped.contains(&i))
+            {
                 *counts.steps.entry(kind).or_default() += 1;
             }
             if let Structure::DecisionTaken {

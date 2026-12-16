@@ -183,6 +183,73 @@ fn pausing_or_resuming_several_seats_is_one_step_a_command() {
     assert_eq!(steps[&StepKind::Unsticking], 4, "down, up, and two pauses");
 }
 
+fn open(log: &mut Log, goal: &str) {
+    log.run(Command::PhaseOpen {
+        goal: t(goal),
+        move_on: false,
+        branch: None,
+    });
+}
+
+fn pause(log: &mut Log, seats: &[&str]) {
+    log.run(Command::Pause {
+        seats: seats.iter().map(|s| seat(s)).collect(),
+        actor: Actor::Person,
+    });
+}
+
+fn resume(log: &mut Log, seats: &[&str]) {
+    log.run(Command::Resume {
+        seats: seats.iter().map(|s| seat(s)).collect(),
+        actor: Actor::Person,
+    });
+}
+
+/// The unsticking steps counted in each phase, none where there are none.
+fn unsticking(log: &Log) -> Vec<(PhaseId, u64)> {
+    count(&log.events)
+        .into_iter()
+        .map(|(p, c)| (p, c.steps.get(&StepKind::Unsticking).copied().unwrap_or(0)))
+        .collect()
+}
+
+#[test]
+fn a_close_as_the_quickstart_closes_a_phase_and_the_next_ris_up_are_not_unsticking() {
+    let mut log = Log::new();
+    open(&mut log, "one");
+    // `ris down`, `ris phase close`, the next phase, its first `ris up`.
+    pause(&mut log, &["rook", "wren"]);
+    log.run(Command::PhaseClose);
+    open(&mut log, "two");
+    resume(&mut log, &["rook", "wren"]);
+    assert_eq!(unsticking(&log), vec![(PhaseId(1), 0), (PhaseId(2), 0)]);
+}
+
+#[test]
+fn a_seat_paused_and_resumed_inside_a_phase_is_two_steps() {
+    let mut log = Log::new();
+    open(&mut log, "one");
+    pause(&mut log, &["rook"]);
+    resume(&mut log, &["rook"]);
+    log.run(Command::PhaseClose);
+    assert_eq!(unsticking(&log), vec![(PhaseId(1), 2)]);
+}
+
+#[test]
+fn a_pause_before_a_close_counts_where_one_of_its_seats_is_resumed_before_the_close() {
+    let mut log = Log::new();
+    open(&mut log, "one");
+    // One command pauses both; heron is resumed before the close, so
+    // its pause was a step, and the command that took it counts.
+    pause(&mut log, &["rook", "heron"]);
+    resume(&mut log, &["heron"]);
+    log.run(Command::PhaseClose);
+    open(&mut log, "two");
+    // rook was paused across the close: its resume is not a step.
+    resume(&mut log, &["rook"]);
+    assert_eq!(unsticking(&log), vec![(PhaseId(1), 2), (PhaseId(2), 0)]);
+}
+
 #[test]
 fn a_pause_whose_time_is_unknown_counts_for_each_seat() {
     // Events upgraded from format version 1 carry `at` 0: nothing says
