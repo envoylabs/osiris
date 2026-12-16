@@ -35,15 +35,10 @@ fn names_it(node: tree_sitter::Node, source: &str) -> bool {
 }
 
 /// Whether `node`, or any node within it, is the helper's constant: the
-/// identifier `RIS`, alone or as the last part of a path.
+/// identifier `RIS`, alone or as the last part of a path, whose last
+/// part is an identifier of its own in the tree.
 fn holds_the_constant(node: tree_sitter::Node, source: &str) -> bool {
-    let is_it = match node.kind() {
-        "identifier" => &source[node.byte_range()] == "RIS",
-        "scoped_identifier" => node
-            .child_by_field_name("name")
-            .is_some_and(|n| &source[n.byte_range()] == "RIS"),
-        _ => false,
-    };
+    let is_it = node.kind() == "identifier" && &source[node.byte_range()] == "RIS";
     let mut cursor = node.walk();
     is_it
         || node
