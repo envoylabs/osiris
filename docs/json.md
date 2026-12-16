@@ -416,8 +416,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   shares are summed from the run's messages and the totals taken from
   its closing report, so the shares of a kind need not add up to the
   run's: use no message shows is in no share. An item's work runs from
-  a `ris claim` of it that succeeded to a `ris merge` or `ris release`
-  of it that succeeded, or the run's end; whether a call succeeded is
+  a `ris claim` of it that succeeded, or from the run's first message
+  for an item its `run_started` names in `holding`, to a `ris merge` or
+  `ris release` of it that succeeded, or the run's end; whether a call succeeded is
   read from what ris printed (the claimed or merged line, against a
   refusal or a merge whose checks failed), and from the tool's report
   of an error only where the output shows neither, since a command
@@ -429,9 +430,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   one result line to the next) to an item only where every message of
   the stretch was that item's alone, shared otherwise; a message after
   the last result line is in no share. For `codex`, which reports use
-  once for the run, every token goes to the one item the run claimed,
-  is shared between the items where it claimed more, and is overhead
-  where it claimed none. Its text carries `model.{n}`, the
+  once for the run, every token goes to the one item the run worked
+  (held as it started, or claimed), is shared between the items where
+  it worked more, and is overhead where it worked none. Its text carries `model.{n}`, the
   name of `models[n]` where the run's output names it and the name
   passes the checks every text passes; a name they refuse is left out
   and the model's numbers kept, so the run's stop is still recorded.
@@ -446,7 +447,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   configuration, naming the command and no value from the
   configuration, and only where the command changed the file.
   `run_started` carries `by`, the actor who started the run, absent on
-  events written before it existed. `item_scoped` carries `by`, the actor who tagged the
+  events written before it existed, and `holding`, the items the seat
+  held as the run started (claimed, or done and not merged, by it), in
+  id order; `holding` is left out where the seat held none, and an
+  event written before it existed, which has none, held none. `item_scoped` carries `by`, the actor who tagged the
   item or brought it in, and `item_ready` carries `by`, the actor who
   released it; each is absent where the harness wrote the event (an
   item added with a tag, a phase opening or closing, blockers that

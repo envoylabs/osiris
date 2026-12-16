@@ -493,9 +493,9 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     assert!(!shown.contains("model:"), "{shown}");
 }
 
-/// A project with one open phase, one item and an auditor seat `wren`
-/// whose agent is a stand-in that prints the file at `output`: what a
-/// test writes there is the run's output.
+/// A project with one open phase, one item, an auditor seat `wren` and a
+/// builder seat `yew`, whose agents are a stand-in that prints the file
+/// at `output`: what a test writes there is the run's output.
 struct UsageProject {
     repo: std::path::PathBuf,
     bin: std::path::PathBuf,
@@ -528,7 +528,8 @@ impl UsageProject {
             p.repo.join(".osiris/config.toml"),
             "denylist = [\"example client\"]\ndocs_item = false\n\
              [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-             [agents.wren]\nrole = \"auditor\"\n",
+             [agents.wren]\nrole = \"auditor\"\n\
+             [agents.yew]\nrole = \"builder\"\n",
         )
         .unwrap();
         p.ris(&["phase", "open", "usage"]);
@@ -582,6 +583,55 @@ fn a_run_whose_model_name_is_refused_is_still_recorded_as_stopped() {
     // The seat is not left running: it starts again.
     p.ris(&["seat", "start", "wren"]);
     assert_eq!(p.events("run_stopped").len(), 2);
+}
+
+#[test]
+fn a_run_started_holding_an_item_gives_it_the_runs_tokens_with_no_claim() {
+    let p = UsageProject::new("holding");
+    // yew claimed I-1 in an earlier run, which stopped holding it; this
+    // run carries on with it and claims nothing.
+    let claimed = ris(&p.repo, &p.bin, Some("yew"), &["claim", "I-1"]);
+    assert!(
+        claimed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&claimed.stderr)
+    );
+    let message = serde_json::json!({
+        "type": "assistant",
+        "message": {"id": "m1", "model": "a-model",
+                    "content": [{"type": "text", "text": "carrying on"}],
+                    "usage": {"input_tokens": 2, "output_tokens": 1,
+                              "cache_read_input_tokens": 100,
+                              "cache_creation_input_tokens": 50}}
+    });
+    let result = serde_json::json!({
+        "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
+        "modelUsage": {"a-model": {"inputTokens": 2, "outputTokens": 40,
+                                   "cacheReadInputTokens": 100,
+                                   "cacheCreationInputTokens": 50, "costUSD": 0.5}}
+    });
+    fs::write(&p.output, format!("{message}\n{result}\n")).unwrap();
+
+    p.ris(&["worktree", "yew"]);
+    p.ris(&["seat", "start", "yew"]);
+    let started = &p.events("run_started")[0];
+    assert_eq!(started["structure"]["holding"], serde_json::json!(["I-1"]));
+    let used = p.events("run_used");
+    let shares = &used[0]["structure"]["usage"]["shares"];
+    assert_eq!(shares.as_array().unwrap().len(), 1, "{shares}");
+    assert_eq!(shares[0]["to"], serde_json::json!({"item": "I-1"}));
+    assert_eq!(shares[0]["models"][0]["output"], 40);
+
+    // wren holds nothing: its start names nothing, and its run's tokens
+    // are overhead.
+    p.ris(&["seat", "start", "wren"]);
+    let started = &p.events("run_started")[1];
+    assert_eq!(started["structure"].get("holding"), None);
+    let used = p.events("run_used");
+    assert_eq!(
+        used[1]["structure"]["usage"]["shares"][0]["to"],
+        serde_json::json!("overhead")
+    );
 }
 
 #[test]

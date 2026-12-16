@@ -1,6 +1,7 @@
 //! Seats and their runs: `ris seat add`, `start`, `stopped`, `pause`,
 //! `resume` and `fault`, and whether a seat's run is alive.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use ris::adapter::{Adapter, Inputs};
@@ -9,7 +10,8 @@ use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, RunUsed};
-use ris_core::ids::{Actor, AgentName};
+use ris_core::event::Structure;
+use ris_core::ids::{Actor, AgentName, ItemId};
 use ris_core::primitives::ConfigCommand;
 
 use super::agent_only;
@@ -691,7 +693,7 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
     std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
     let status = result.as_ref().ok().copied().flatten();
-    let usage = run_used(p, adapter, &log);
+    let usage = run_used(p, adapter, &log, &held_at_start(&l, at));
     p.run(&Command::RunStop {
         seat: name,
         actor: actor.clone(),
@@ -892,18 +894,33 @@ fn runs_dir(p: &Project) -> PathBuf {
     p.root.join(ris::project::DIR).join("runs")
 }
 
+/// The items the run whose `RunStarted` is the event at `at` began
+/// holding, as that event records them: none where it records none, as
+/// one written before the field existed does not.
+fn held_at_start(l: &ris::project::Loaded, at: u64) -> BTreeSet<ItemId> {
+    match l.event(at).map(|e| &e.structure) {
+        Some(Structure::RunStarted { holding, .. }) => holding.iter().copied().collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// What a run's stop records of its use (`Command::RunStop`): what the
-/// run kept in `log` used, as `reads` reads its output, with each
-/// model's name as text. `None` where the file cannot be read or its
-/// output reports no use. It never fails: the use is extra to the stop,
-/// which is recorded whatever happens to it, so a model's name the
-/// text checks refuse (the confidentiality scan, a length limit) is
-/// left out, as for a model the output does not name, and its numbers
-/// are kept.
-fn run_used(p: &Project, reads: &dyn Adapter, log: &Path) -> Option<RunUsed> {
+/// run kept in `log` used, as `reads` reads its output with the items
+/// its seat held as it started (`holding`), with each model's name as
+/// text. `None` where the file cannot be read or its output reports no
+/// use. It never fails: the use is extra to the stop, which is recorded
+/// whatever happens to it, so a model's name the text checks refuse
+/// (the confidentiality scan, a length limit) is left out, as for a
+/// model the output does not name, and its numbers are kept.
+fn run_used(
+    p: &Project,
+    reads: &dyn Adapter,
+    log: &Path,
+    holding: &BTreeSet<ItemId>,
+) -> Option<RunUsed> {
     let used = std::fs::read_to_string(log)
         .ok()
-        .and_then(|text| reads.run_usage(&text))?;
+        .and_then(|text| reads.run_usage(&text, holding))?;
     let models = used
         .models
         .iter()
@@ -922,7 +939,12 @@ fn gone_run_used(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<Ru
     let at = l.state.running.get(&AgentName(seat.to_owned()))?;
     let cfg = p.config.agents.get(seat)?;
     let reads = ris::adapter::reading(cfg, l.log_text(*at, "runner"));
-    run_used(p, reads, &ris::runner::run_file(&runs_dir(p), seat, *at))
+    run_used(
+        p,
+        reads,
+        &ris::runner::run_file(&runs_dir(p), seat, *at),
+        &held_at_start(l, *at),
+    )
 }
 
 #[cfg(test)]

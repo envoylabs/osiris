@@ -6275,7 +6275,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.",
           "properties": {
             "by": {
               "anyOf": [
@@ -6290,6 +6290,12 @@
             "event": {
               "const": "run_started",
               "type": "string"
+            },
+            "holding": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
             },
             "seat": {
               "$ref": "#/$defs/AgentName"

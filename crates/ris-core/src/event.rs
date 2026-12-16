@@ -198,10 +198,16 @@ pub enum Structure {
     /// `runner` and, when configured, `model`: the binding behind the
     /// seat's name for this run. `by` is who started it; absent on
     /// events written before it existed, which keep their hash.
+    /// `holding` is the items the seat held as the run started
+    /// (`State::held_by`), which the run's token split counts as worked
+    /// from its first message; left out where it held none, and read as
+    /// none on events written before it existed, which keep their hash.
     RunStarted {
         seat: AgentName,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Actor>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holding: Vec<ItemId>,
     },
     /// The seat's agent stopped, with its exit status when it had one.
     RunStopped {

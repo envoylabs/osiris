@@ -1270,8 +1270,9 @@ fn audit(
     })])
 }
 
-/// A run's start, its text the runner and each of `given` (the model
-/// and the reasoning level) that the run was given.
+/// A run's start, naming the items its seat holds as it starts, its
+/// text the runner and each of `given` (the model and the reasoning
+/// level) that the run was given.
 fn run_start(
     state: &State,
     seat: &AgentName,
@@ -1294,6 +1295,7 @@ fn run_start(
     let mut e = Effect::new(Structure::RunStarted {
         seat: seat.clone(),
         by: Some(actor.clone()),
+        holding: state.held_by(seat),
     })
     .with("runner", runner);
     for (field, text) in given {

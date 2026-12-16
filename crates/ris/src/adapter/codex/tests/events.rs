@@ -338,9 +338,14 @@ fn a_running_seats_last_activity_is_the_command_it_is_running() {
     );
 }
 
+/// What a run whose seat held nothing as it started used.
+fn holding_nothing(text: &str) -> Option<crate::adapter::Used> {
+    run_usage(text, &BTreeSet::new())
+}
+
 #[test]
 fn a_run_gives_its_turns_tokens_as_reported_and_no_spend() {
-    let used = run_usage(FINISHED).expect("a completed turn reports its use");
+    let used = holding_nothing(FINISHED).expect("a completed turn reports its use");
     assert_eq!(used.models, [None], "the tool names no model");
     let u = used.usage;
     assert!(!u.partial);
@@ -373,7 +378,7 @@ fn turns_are_summed_and_a_count_not_reported_is_not_given() {
         .to_string()
     };
     let run = [turn(10), turn(20)].join("\n");
-    let t = &run_usage(&run).unwrap().usage.models[0];
+    let t = &holding_nothing(&run).unwrap().usage.models[0];
     assert_eq!(
         (t.input, t.cache_read, t.cache_write, t.output),
         (30, 2, 4, Some(6))
@@ -403,7 +408,7 @@ fn run_of(commands: &[(&str, i64)]) -> String {
 
 #[test]
 fn a_run_that_claimed_one_item_gives_it_the_runs_tokens() {
-    let used = run_usage(&run_of(&[("ris inbox", 0), ("ris claim I-4", 0)])).unwrap();
+    let used = holding_nothing(&run_of(&[("ris inbox", 0), ("ris claim I-4", 0)])).unwrap();
     let u = used.usage;
     assert_eq!(u.shares.len(), 1);
     assert_eq!(u.shares[0].to, ShareTo::Item(ItemId(4)));
@@ -417,7 +422,7 @@ fn a_run_that_claimed_two_items_gives_its_tokens_to_neither() {
         ("ris merge I-4", 0),
         ("ris claim I-5", 0),
     ]);
-    let shares = run_usage(&run).unwrap().usage.shares;
+    let shares = holding_nothing(&run).unwrap().usage.shares;
     assert_eq!(shares[0].to, ShareTo::Shared(vec![ItemId(4), ItemId(5)]));
 }
 
@@ -436,7 +441,7 @@ fn a_refused_claim_piped_into_another_command_is_no_claim() {
     ]
     .join("\n");
     assert_eq!(
-        run_usage(&run).unwrap().usage.shares[0].to,
+        holding_nothing(&run).unwrap().usage.shares[0].to,
         ShareTo::Overhead
     );
 }
@@ -445,12 +450,26 @@ fn a_refused_claim_piped_into_another_command_is_no_claim() {
 fn a_refused_claim_is_no_claim_and_a_run_with_none_is_overhead() {
     let run = run_of(&[("ris claim I-4", 2)]);
     assert_eq!(
-        run_usage(&run).unwrap().usage.shares[0].to,
+        holding_nothing(&run).unwrap().usage.shares[0].to,
         ShareTo::Overhead
     );
     assert_eq!(
-        run_usage(FINISHED).unwrap().usage.shares[0].to,
+        holding_nothing(FINISHED).unwrap().usage.shares[0].to,
         ShareTo::Overhead
+    );
+}
+
+#[test]
+fn a_run_started_holding_an_item_gives_it_the_runs_tokens_with_no_claim() {
+    let held = BTreeSet::from([ItemId(4)]);
+    let used = run_usage(&run_of(&[("ris inbox", 0)]), &held).unwrap();
+    assert_eq!(used.usage.shares.len(), 1);
+    assert_eq!(used.usage.shares[0].to, ShareTo::Item(ItemId(4)));
+    // Held and claimed: the run worked both, and its tokens are shared.
+    let run = run_of(&[("ris merge I-4", 0), ("ris claim I-5", 0)]);
+    assert_eq!(
+        run_usage(&run, &held).unwrap().usage.shares[0].to,
+        ShareTo::Shared(vec![ItemId(4), ItemId(5)])
     );
 }
 
@@ -462,7 +481,7 @@ fn a_run_with_no_completed_turn_records_no_use() {
         r#"{"type":"turn.failed","error":{"message":"stopped"}}"#,
     ]
     .join("\n");
-    assert_eq!(run_usage(&run), None);
+    assert_eq!(holding_nothing(&run), None);
 }
 
 #[test]
@@ -474,5 +493,5 @@ fn a_run_whose_completed_turns_carry_no_usage_records_no_use() {
         r#"{"type":"turn.completed","usage":null}"#,
     ]
     .join("\n");
-    assert_eq!(run_usage(&run), None);
+    assert_eq!(holding_nothing(&run), None);
 }

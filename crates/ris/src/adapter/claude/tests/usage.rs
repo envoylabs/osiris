@@ -82,9 +82,22 @@ fn tokens(input: u64, output: u64, read: u64, write: u64, spend: u64) -> ModelTo
     }
 }
 
-/// The shares of a run, by who they go to.
+/// What a run whose seat held nothing as it started used.
+fn holding_nothing(text: &str) -> Option<Used> {
+    run_usage(text, &BTreeSet::new())
+}
+
+/// The shares of a run whose seat held nothing as it started, by who
+/// they go to.
 fn shares_of(run: &[String]) -> BTreeMap<ShareTo, Vec<ModelTokens>> {
-    run_usage(&run.join("\n"))
+    shares_holding(run, &[])
+}
+
+/// The shares of a run whose seat held `holding` as it started, by who
+/// they go to.
+fn shares_holding(run: &[String], holding: &[u32]) -> BTreeMap<ShareTo, Vec<ModelTokens>> {
+    let holding = holding.iter().map(|n| ItemId(*n)).collect();
+    run_usage(&run.join("\n"), &holding)
         .unwrap()
         .usage
         .shares
@@ -120,7 +133,7 @@ fn a_run_with_two_results_gives_the_last_ones_totals_and_the_turns_summed() {
         result_line(2, "opus", [5, 90, 400, 60], 0.369_678_6),
     ]
     .join("\n");
-    let used = run_usage(&run).unwrap();
+    let used = holding_nothing(&run).unwrap();
     assert_eq!(used.models, [Some("opus".to_owned())]);
     let u = used.usage;
     assert!(!u.partial);
@@ -142,7 +155,7 @@ fn a_run_with_no_result_is_partial_with_no_output_tokens() {
         message_line("m3", "opus", [3, 7, 200, 0], None),
     ]
     .join("\n");
-    let used = run_usage(&run).unwrap();
+    let used = holding_nothing(&run).unwrap();
     assert_eq!(
         used.models,
         [Some("opus".to_owned()), Some("haiku".to_owned())]
@@ -174,8 +187,8 @@ fn a_run_with_no_usage_at_all_records_none() {
         "not json".to_owned(),
     ]
     .join("\n");
-    assert_eq!(run_usage(&run), None);
-    assert_eq!(run_usage(""), None);
+    assert_eq!(holding_nothing(&run), None);
+    assert_eq!(holding_nothing(""), None);
     // A message and a result that carry no use are not a use of zero.
     let said = [
         json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}})
@@ -183,7 +196,7 @@ fn a_run_with_no_usage_at_all_records_none() {
         json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
     ]
     .join("\n");
-    assert_eq!(run_usage(&said), None);
+    assert_eq!(holding_nothing(&said), None);
 }
 
 /// A run that reads its inbox, claims and merges I-1, then claims and
@@ -252,7 +265,7 @@ fn output_and_spend_go_to_an_item_only_for_a_stretch_wholly_its_own() {
 #[test]
 fn the_shares_add_up_to_the_runs_totals_where_the_messages_show_all_its_use() {
     let run = two_items();
-    let used = run_usage(&run.join("\n")).unwrap();
+    let used = holding_nothing(&run.join("\n")).unwrap();
     assert_eq!(summed(&shares_of(&run)), used.usage.models[0]);
 }
 
@@ -268,7 +281,7 @@ fn the_shares_are_the_messages_use_where_the_closing_report_counts_more() {
         // The report counts 100 input tokens; the messages show 3.
         result_line(1, "opus", [100, 5, 30, 0], 0.1),
     ];
-    let used = run_usage(&run.join("\n")).unwrap();
+    let used = holding_nothing(&run.join("\n")).unwrap();
     assert_eq!(used.usage.models[0].input, 100);
     assert_eq!(summed(&shares_of(&run)).input, 3);
     assert_eq!(
@@ -398,6 +411,65 @@ fn work_on_two_items_at_once_is_shared_between_them() {
 fn messages_after_the_last_result_are_in_no_share() {
     let mut run = two_items();
     run.push(message_line("h", "opus", [9, 9, 90, 9], None));
-    let used = run_usage(&run.join("\n")).unwrap();
+    let used = holding_nothing(&run.join("\n")).unwrap();
     assert_eq!(summed(&shares_of(&run)), used.usage.models[0]);
+}
+
+/// A run that carries on with work and claims nothing: it reads its
+/// inbox, works, and commits, in one stretch.
+fn carrying_on() -> Vec<String> {
+    vec![
+        message_line("a", "opus", [1, 1, 10, 0], Some("ris inbox")),
+        tool_result("a", false),
+        message_line("b", "opus", [2, 3, 20, 4], None),
+        message_line("c", "opus", [1, 1, 30, 0], Some("git commit -m x")),
+        tool_result("c", false),
+        result_line(1, "opus", [4, 9, 60, 4], 0.1),
+    ]
+}
+
+#[test]
+fn a_run_started_holding_an_item_gives_it_every_token_and_none_to_overhead() {
+    let shares = shares_holding(&carrying_on(), &[5]);
+    assert_eq!(
+        shares.keys().collect::<Vec<_>>(),
+        [&ShareTo::Item(ItemId(5))]
+    );
+    let i5 = &shares[&ShareTo::Item(ItemId(5))][0];
+    assert_eq!(
+        (i5.input, i5.cache_read, i5.cache_write, i5.output),
+        (4, 60, 4, Some(9))
+    );
+    assert_eq!(i5.spend_nano_usd, Some(100_000_000));
+}
+
+#[test]
+fn a_run_started_holding_nothing_splits_as_a_run_with_no_holding() {
+    let shares = shares_holding(&carrying_on(), &[]);
+    assert_eq!(shares.keys().collect::<Vec<_>>(), [&ShareTo::Overhead]);
+    assert_eq!(shares, shares_of(&carrying_on()));
+}
+
+#[test]
+fn a_run_started_holding_an_item_it_merges_halfway_gives_it_the_tokens_up_to_the_merge() {
+    let run = [
+        message_line("a", "opus", [1, 1, 10, 0], None),
+        message_line("b", "opus", [2, 1, 20, 0], Some("ris merge I-5")),
+        printed_result("b", false, "I-5 merged at abc"),
+        result_line(1, "opus", [3, 4, 30, 0], 0.1),
+        message_line("c", "opus", [4, 1, 40, 0], Some("ris inbox")),
+        tool_result("c", false),
+        result_line(1, "opus", [7, 9, 70, 0], 0.2),
+    ];
+    let shares = shares_holding(&run, &[5]);
+    // a and b began while I-5 was held; c after its merge.
+    let i5 = &shares[&ShareTo::Item(ItemId(5))][0];
+    assert_eq!((i5.input, i5.cache_read), (3, 30));
+    assert_eq!((i5.output, i5.spend_nano_usd), (Some(4), Some(100_000_000)));
+    let overhead = &shares[&ShareTo::Overhead][0];
+    assert_eq!((overhead.input, overhead.cache_read), (4, 40));
+    assert_eq!(
+        (overhead.output, overhead.spend_nano_usd),
+        (Some(5), Some(100_000_000))
+    );
 }

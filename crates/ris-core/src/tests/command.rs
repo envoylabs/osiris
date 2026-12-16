@@ -1179,6 +1179,51 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
 }
 
 #[test]
+fn a_run_start_names_the_items_its_seat_holds() {
+    let mut h = with_phase_and_item();
+    for goal in ["second", "third", "fourth"] {
+        h.must(Command::ItemAdd {
+            tag: crate::command::Tag::Open,
+            goal: t(goal),
+            checks: vec![CheckId("test".into())],
+            depends_on: vec![],
+            carries: vec![],
+            reworks: None,
+        });
+    }
+    let claim = |n, by| Command::Claim {
+        item: ItemId(n),
+        agent: agent(by),
+    };
+    // rook holds I-1, claimed, and I-2, done and not merged; I-3 is
+    // another seat's, and I-4 nobody's.
+    h.must(claim(1, "rook"));
+    h.must(claim(2, "rook"));
+    h.must(Command::Done {
+        item: ItemId(2),
+        by: agent("rook"),
+        evidence: vec![evidence(1)],
+    });
+    h.must(claim(3, "heron"));
+    let start = |seat| Command::RunStart {
+        seat: agent(seat),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+    };
+    let holding = |h: &Harness| match &h.log.last().unwrap().structure {
+        Structure::RunStarted { holding, .. } => holding.clone(),
+        other => panic!("not a run's start: {other:?}"),
+    };
+    h.must(start("rook"));
+    assert_eq!(holding(&h), [ItemId(1), ItemId(2)]);
+    h.must(start("kite"));
+    assert_eq!(holding(&h), [], "a seat that holds nothing names none");
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
 fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
     let mut h = with_phase_and_item();
     h.must(Command::RunStart {

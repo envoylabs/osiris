@@ -125,7 +125,10 @@
 //! - whether a `.git` pointer file, which a seat's worktree has, marks a
 //!   project root.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+use ris_core::ids::ItemId;
 
 use toml::{Table, Value};
 
@@ -205,8 +208,8 @@ impl Adapter for Codex {
         events::tool_uses(log)
     }
 
-    fn run_usage(&self, text: &str) -> Option<super::Used> {
-        events::run_usage(text)
+    fn run_usage(&self, text: &str, holding: &BTreeSet<ItemId>) -> Option<super::Used> {
+        events::run_usage(text, holding)
     }
 
     fn held_by(&self) -> &'static [&'static str] {

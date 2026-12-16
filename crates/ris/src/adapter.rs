@@ -13,6 +13,7 @@
 //! OpenAI agent CLI's. Adding a tool is adding a module beside them and
 //! a line in `ALL`.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use ris_core::ids::ItemId;
@@ -243,8 +244,10 @@ pub trait Adapter: Sync {
     }
 
     /// What a run used and how large it was, from its whole output
-    /// `text`; `None` where the output reports no use at all.
-    fn run_usage(&self, _text: &str) -> Option<Used> {
+    /// `text`, with the items its seat held as it started (`holding`)
+    /// counted as worked from its first message; `None` where the output
+    /// reports no use at all.
+    fn run_usage(&self, _text: &str, _holding: &BTreeSet<ItemId>) -> Option<Used> {
         None
     }
 

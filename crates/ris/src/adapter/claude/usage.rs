@@ -30,16 +30,18 @@ use super::tool_uses;
 use crate::adapter::{ItemCall, Used, item_calls};
 
 /// What a run used and how large it was, from its whole output `text`,
-/// with its tokens given to the items it worked (`shares`). A run with
-/// no result line is partial: its tokens are summed from its messages,
-/// and its output tokens and spend are not given. `None` for an output
-/// with neither a result line nor a message that carries a usage.
-pub fn run_usage(text: &str) -> Option<Used> {
+/// with its tokens given to the items it worked (`shares`), the items
+/// its seat held as it started (`holding`) among them from its first
+/// message. A run with no result line is partial: its tokens are summed
+/// from its messages, and its output tokens and spend are not given.
+/// `None` for an output with neither a result line nor a message that
+/// carries a usage.
+pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
     let records: Vec<Value> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .collect();
-    let walk = walk(&records);
+    let walk = walk(&records, holding);
     let closing = walk
         .results
         .last()
@@ -104,13 +106,14 @@ struct Walk<'a> {
 
 /// The run read in order. An `assistant` line whose `message.id` an
 /// earlier one had is the same message; a line with no id is a message
-/// of its own. The items being worked change when a call that claims,
-/// merges or releases one (`item_calls`) succeeded, as its result shows
+/// of its own. The items being worked are those `holding` names as the
+/// run starts, and change when a call that claims, merges or releases
+/// one (`item_calls`) succeeded, as its result shows
 /// (`ItemCall::succeeded`).
-fn walk(records: &[Value]) -> Walk<'_> {
+fn walk<'a>(records: &'a [Value], holding: &BTreeSet<ItemId>) -> Walk<'a> {
     let mut seen = BTreeSet::new();
     let mut calls: BTreeMap<&str, Vec<ItemCall>> = BTreeMap::new();
-    let mut open = BTreeSet::new();
+    let mut open = holding.clone();
     let mut walk = Walk {
         messages: Vec::new(),
         results: Vec::new(),

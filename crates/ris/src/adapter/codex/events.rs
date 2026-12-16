@@ -401,7 +401,7 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
 /// comments (`codex-rs/exec/src/exec_events.rs`) say only what each
 /// counts, "used during the turn", and in one run `input_tokens` was
 /// 2,213,638 with `cached_input_tokens` 2,176,512.
-pub fn run_usage(text: &str) -> Option<super::super::Used> {
+pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super::Used> {
     let records: Vec<Value> = text
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -437,7 +437,7 @@ pub fn run_usage(text: &str) -> Option<super::super::Used> {
             tool_calls: tool_uses(text).len() as u64,
             largest_prompt: None,
             shares: vec![Share {
-                to: claimed(&records),
+                to: worked(&records, holding),
                 models: vec![tokens],
             }],
         },
@@ -446,12 +446,13 @@ pub fn run_usage(text: &str) -> Option<super::super::Used> {
 }
 
 /// Who a run's tokens go to, since the tool reports them once for the
-/// run and not by message: the one item the run claimed, shared between
-/// the items where it claimed more than one, and overhead where it
-/// claimed none. A claim is a call in a completed command (`item_calls`)
-/// that succeeded, as its `aggregated_output` and its `exit_code` show
-/// (`ItemCall::succeeded`).
-fn claimed(records: &[Value]) -> ShareTo {
+/// run and not by message: the one item the run worked, shared between
+/// the items where it worked more than one, and overhead where it worked
+/// none. The items it worked are those its seat held as it started
+/// (`holding`) and those it claimed. A claim is a call in a completed
+/// command (`item_calls`) that succeeded, as its `aggregated_output` and
+/// its `exit_code` show (`ItemCall::succeeded`).
+fn worked(records: &[Value], holding: &BTreeSet<ItemId>) -> ShareTo {
     let items: BTreeSet<ItemId> = records
         .iter()
         .filter(|v| v["type"] == "item.completed")
@@ -465,6 +466,7 @@ fn claimed(records: &[Value]) -> ShareTo {
                 .filter(move |c| c.starts() && c.succeeded(output, flagged))
                 .map(ItemCall::item)
         })
+        .chain(holding.iter().copied())
         .collect();
     ShareTo::of(&items)
 }

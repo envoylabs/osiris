@@ -193,6 +193,23 @@ impl State {
         })
     }
 
+    /// The items `seat` holds, in id order: those it has claimed, and
+    /// those it finished and has not merged, which are its own until
+    /// they merge or are released. These are the items a run's token
+    /// split counts as being worked between a claim and a merge or
+    /// release.
+    pub fn held_by(&self, seat: &crate::ids::AgentName) -> Vec<ItemId> {
+        self.items
+            .values()
+            .filter(|i| match &i.state {
+                ItemState::Claimed { agent } => agent == seat,
+                ItemState::Done { .. } => i.author.as_ref() == Some(seat),
+                _ => false,
+            })
+            .map(|i| i.id)
+            .collect()
+    }
+
     /// Dependencies of `item` that have not merged. A superseded
     /// dependency stands for its replacement.
     pub fn unlanded_dependencies(&self, item: &Item) -> Vec<ItemId> {

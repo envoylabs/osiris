@@ -374,6 +374,7 @@ fn a_run_started_counts_only_where_it_names_the_person() {
     let by = |actor: Actor| Structure::RunStarted {
         seat: seat("rook"),
         by: Some(actor),
+        holding: vec![],
     };
     assert_eq!(step(&by(Actor::Person), false), Some(StepKind::Process));
     assert_eq!(step(&by(Actor::Person), true), Some(StepKind::Unsticking));

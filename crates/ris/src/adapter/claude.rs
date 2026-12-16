@@ -2,7 +2,10 @@
 //! its own syntax, its command line, the rules files it loads, and its
 //! stream JSON read back.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+use ris_core::ids::ItemId;
 
 use serde_json::{Value, json};
 
@@ -88,8 +91,8 @@ impl Adapter for Claude {
         true
     }
 
-    fn run_usage(&self, text: &str) -> Option<Used> {
-        run_usage(text)
+    fn run_usage(&self, text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
+        run_usage(text, holding)
     }
 }
 

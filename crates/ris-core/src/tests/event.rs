@@ -229,6 +229,31 @@ fn the_hash_is_stable_across_builds() {
 }
 
 #[test]
+fn a_run_start_written_before_it_named_its_held_items_reads_as_holding_none() {
+    let old = r#"{"event":"run_started","seat":"rook","by":{"kind":"person"}}"#;
+    let read: Structure = serde_json::from_str(old).unwrap();
+    assert_eq!(
+        read,
+        Structure::RunStarted {
+            seat: AgentName("rook".into()),
+            by: Some(Actor::Person),
+            holding: vec![],
+        }
+    );
+    // Written back the same, so its hash is unchanged.
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+    let holding = Structure::RunStarted {
+        seat: AgentName("rook".into()),
+        by: Some(Actor::Person),
+        holding: vec![ItemId(7), ItemId(9)],
+    };
+    assert_eq!(
+        serde_json::to_string(&holding).unwrap(),
+        r#"{"event":"run_started","seat":"rook","by":{"kind":"person"},"holding":["I-7","I-9"]}"#
+    );
+}
+
+#[test]
 fn the_stored_form_is_the_shown_form() {
     let s = |st: Structure| serde_json::to_string(&st).unwrap();
     assert_eq!(
