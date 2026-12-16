@@ -996,9 +996,9 @@ What follows for the design:
   ground rule, enforced in the command path and at both exits; evidence kept
   local; free text removable from the log without breaking its chain
   (see Confidentiality).
-- **Errors accumulate between reviews.** Checks on every item, phases no
-  longer than half a day by default, substantive decisions always
-  queued, and an auditor on each item where an audit is running.
+- **Errors accumulate between reviews.** Checks run on every item.
+  Seats queue substantive decisions for phase review. When an auditor
+  finds a fault in merged work, builders fix it in a later item.
 - **Provisional work built on a decision later overturned.** The report
   shows which items depend on which decisions, so overturning one shows
   its blast radius.
