@@ -32,6 +32,9 @@ clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
 rustix = { version = "1", features = ["process"] }
 schemars = "1"
+# How a ris process learns that another wrote the log or a run's output
+# (D-212): the operating system's file notification, behind one wait.
+notify = { version = "9", default-features = false, features = ["macos_kqueue"] }
 jsonschema = { version = "0.61", default-features = false }
 # The map's parser: one engine and a grammar per language it reads.
 tree-sitter = "0.27"

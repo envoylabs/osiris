@@ -39,6 +39,7 @@ pub mod style;
 pub mod syntax;
 pub mod ui;
 pub mod wait;
+pub mod wake;
 
 #[cfg(test)]
 #[path = "tests/page_stand_in.rs"]

@@ -5,15 +5,15 @@
 //! timer here can give way to an event from the operating system
 //! without any caller changing.
 //!
-//! Today the head is read again on a timer: one indexed read of the
-//! store, every [`LOOK_EVERY`].
+//! The head is read again when the system says the store's directory
+//! has changed, which a process that appends to the log makes it do
+//! ([`crate::wake::log_moved`]), and at least every
+//! [`crate::wake::SAFETY`] ([`crate::wake`]): one indexed read of the
+//! store each time.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crate::project::{CliError, Project};
-
-/// How often the head is read again while nothing has moved it.
-pub const LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// How a wait for the log ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,20 +28,11 @@ pub enum Moved {
 /// `deadline` passes; with no deadline, until the log moves. A head
 /// already past `seen` returns at once, without waiting.
 pub fn past(p: &Project, seen: u64, deadline: Option<Instant>) -> Result<Moved, CliError> {
-    loop {
+    let moved = crate::wake::until(&crate::wake::paths(p), deadline, || {
         let (head, _) = p.head()?;
-        if head > seen {
-            return Ok(Moved::To(head));
-        }
-        let pause = match deadline {
-            None => LOOK_EVERY,
-            Some(at) => match at.checked_duration_since(Instant::now()) {
-                Some(left) if !left.is_zero() => left.min(LOOK_EVERY),
-                _ => return Ok(Moved::Deadline),
-            },
-        };
-        std::thread::sleep(pause);
-    }
+        Ok((head > seen).then_some(head))
+    })?;
+    Ok(moved.map_or(Moved::Deadline, Moved::To))
 }
 
 /// Block until the log of `p` holds more than `seen` events, however

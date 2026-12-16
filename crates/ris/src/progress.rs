@@ -9,7 +9,7 @@
 //! never written, and in its write-ahead log mode a read holds up no
 //! seat's write.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -365,16 +365,17 @@ impl Follower {
     }
 }
 
-/// Look at the work every `every` until `stop` is set. A look that
-/// fails (the store busy past its wait, a file mid-write) is passed
-/// over: the document stays as it was, naming why, until a look
-/// succeeds. Should the looks stop altogether, the document's age says
-/// so on the page.
+/// Look at the work when the log changes or a run starts, and at least
+/// every `every`, which is when a running seat's output that grew is
+/// seen, until `stop` is set. A look that fails (the
+/// store busy past its wait, a file mid-write) is passed over: the
+/// document stays as it was, naming why, until a look succeeds. Should
+/// the looks stop altogether, the document's age says so on the page.
 pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
-    while !stop.load(Ordering::Relaxed) {
+    let paths = crate::wake::paths(&follower.p);
+    crate::wake::follow(&paths, every, stop, || {
         let _ = follower.look(Moment::now());
-        std::thread::sleep(every);
-    }
+    });
 }
 
 #[cfg(test)]

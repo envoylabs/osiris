@@ -352,7 +352,8 @@ enum Cmd {
         /// Exit after the first batch of events.
         #[arg(long)]
         once: bool,
-        /// How often to look at the log's head, in milliseconds.
+        /// The longest it goes without looking at the log's head, in
+        /// milliseconds; a change to the log wakes it sooner.
         #[arg(long, default_value_t = 200)]
         interval_ms: u64,
     },

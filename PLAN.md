@@ -688,7 +688,15 @@ Functional core, imperative shell; hexagonal between components.
   what is new: the window serves, beside the page and under the same
   scheme, the document as it is at each request, and the page fetches
   it on a timer, so still no port is opened. The window's process keeps
-  that document current on a thread that only reads the store. The
+  that document current on a thread that only reads the store, woken
+  when the log moves and at least on a slow timer behind that: every
+  wait in ris for another process's write goes through one port
+  (`crates/ris/src/wake.rs`), with the operating system's file notice
+  behind it through the notify crate (D-212; kqueue on macOS, since an
+  FSEvents stream cannot start inside a seat's sandbox). A process that
+  appends to the log puts a small file in place in the store's
+  directory, and waits follow that directory, never the store's own
+  files, whose descriptors SQLite's locks depend on (D-227). The
   page has a second view, the map of the open phase, drawn by the map
   page's own script from a document of its own, served at its own path
   and built again only when a merge moves the phase's branch or a risk

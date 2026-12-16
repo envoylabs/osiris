@@ -721,7 +721,11 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
     );
     assert!(out.contains("rook: started"), "{out}");
     assert_eq!(rook_runs(&rig, "run_stopped"), 1);
-    assert_eq!(rook_runs(&rig, "run_started"), 2);
+    // The new run's start is recorded by the `ris seat start` process up
+    // launched, which may not have reached it when up returns.
+    rig.until("rook's second run is recorded as started", |r| {
+        rook_runs(r, "run_started") == 2
+    });
     // The live ones are left as they are.
     assert!(!out.contains("heron:"), "{out}");
 }

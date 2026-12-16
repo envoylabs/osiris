@@ -531,6 +531,7 @@ impl Project {
             let events = seal(&loaded.state, effects, now_millis(), fresh_salt);
             match self.store.append(&events) {
                 Ok(()) => {
+                    crate::wake::log_moved(&self.root);
                     let after = self.load()?;
                     return Ok((after, events));
                 }

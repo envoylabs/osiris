@@ -20,7 +20,7 @@
 //! A change to the project's configuration, which names the main line
 //! and the map's settings, builds it again too.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ris_core::event::Structure;
@@ -259,12 +259,14 @@ impl Follower {
     }
 }
 
-/// Look at the work every `every` until `stop` is set. A look that
-/// fails is passed over: the document stays as it was, naming why,
-/// until a look succeeds.
+/// Look at the work when the log changes, and at least every `every`,
+/// until `stop` is set. A look that fails is passed over: the document
+/// stays as it was, naming why, until a look succeeds. A merge moves
+/// the branch's tip before the log records it; the log's change brings
+/// the look that sees both.
 pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
-    while !stop.load(Ordering::Relaxed) {
+    let paths = crate::wake::paths(&follower.p);
+    crate::wake::follow(&paths, every, stop, || {
         let _ = follower.look(Moment::now());
-        std::thread::sleep(every);
-    }
+    });
 }
