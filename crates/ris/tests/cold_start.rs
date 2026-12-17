@@ -6,7 +6,6 @@
 //! The real thing, on a real model, is the person's to judge.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -38,9 +37,10 @@ impl Scratch {
         fs::create_dir_all(&bin).unwrap();
         // The fake agent tool plays the transcript it is given, as the
         // agent tool's stream JSON on its output.
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\ncat \"$RIS_ROOT/.osiris/transcript\"\n").unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(
+            &bin.join("fake-agent"),
+            "cat \"$RIS_ROOT/.osiris/transcript\"\n",
+        );
         let s = Self { base, repo, bin };
         git(&s.repo, &["init", "-q", "-b", "main"]);
         fs::write(s.repo.join("README"), "base\n").unwrap();

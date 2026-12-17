@@ -5,7 +5,6 @@
 //! it was given.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -47,15 +46,12 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     fs::create_dir_all(&bin).unwrap();
     // The fake agent: prints who and where it is and every argument,
     // then exits 3 so the status is seen to be carried through.
-    let fake = bin.join("fake-agent");
-    fs::write(
-        &fake,
-        "#!/bin/sh\nprintf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$(basename \"$PWD\")\"\n\
+    common::stand_in(
+        &bin.join("fake-agent"),
+        "printf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$(basename \"$PWD\")\"\n\
          printf 'RIS %s\\n' \"$(command -v ris)\"\n\
          for a in \"$@\"; do printf 'ARG %s\\n' \"$a\"; done\nexit 3\n",
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("README"), "base\n").unwrap();
@@ -302,14 +298,11 @@ fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
     let bin = base.join("bin");
     fs::create_dir_all(&repo).unwrap();
     fs::create_dir_all(&bin).unwrap();
-    let fake = bin.join("fake-agent");
-    fs::write(
-        &fake,
-        "#!/bin/sh\nexec sh -c 'RIS_AGENT=person; export RIS_AGENT; \
+    common::stand_in(
+        &bin.join("fake-agent"),
+        "exec sh -c 'RIS_AGENT=person; export RIS_AGENT; \
          printf \"AGENT %s\\n\" \"$RIS_AGENT\"; ris claim I-1 2>&1; ris phase close 2>&1'\n",
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 
     git(&repo, &["init", "-q", "-b", "main"]);
     fs::write(repo.join("README"), "base\n").unwrap();
@@ -364,22 +357,18 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("fake-agent");
     let agent = |init: bool| {
-        let mut script = String::from("#!/bin/sh\n");
-        if init {
-            script.push_str(
-                "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\
-                 \"session_id\":\"s-1\",\"model\":\"claude-fable-5-2\",\
-                 \"plugins\":[{\"name\":\"notes\",\"path\":\"cache/notes\"}],\
-                 \"mcp_servers\":[{\"name\":\"docs\",\"status\":\"connected\"}]}'\n",
-            );
-        }
-        script.push_str(
-            "printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"content\":\
+        let starts = if init {
+            "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\
+             \"session_id\":\"s-1\",\"model\":\"claude-fable-5-2\",\
+             \"plugins\":[{\"name\":\"notes\",\"path\":\"cache/notes\"}],\
+             \"mcp_servers\":[{\"name\":\"docs\",\"status\":\"connected\"}]}'\n"
+        } else {
+            ""
+        };
+        let says = "printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"content\":\
              [{\"type\":\"text\",\"text\":\"nothing for me\"}]}}'\n\
-             printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}'\n",
-        );
-        fs::write(&fake, script).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+             printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}'\n";
+        common::stand_in(&fake, &format!("{starts}{says}"));
     };
     agent(true);
 
@@ -510,9 +499,10 @@ impl UsageProject {
         // The stand-in prints the run the test wrote, so its JSON needs
         // no quoting for the shell.
         let output = base.join("output.jsonl");
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, format!("#!/bin/sh\ncat '{}'\n", output.display())).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(
+            &bin.join("fake-agent"),
+            &format!("cat '{}'\n", output.display()),
+        );
         git(&repo, &["init", "-q", "-b", "main"]);
         fs::write(repo.join("README"), "base\n").unwrap();
         git(&repo, &["add", "-A"]);

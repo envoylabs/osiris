@@ -11,13 +11,12 @@ mod common;
 use common::Run;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The fake agent waits until a file appears, so the test decides when
 /// it stops.
-const WAITING_AGENT: &str = "#!/bin/sh\n\
+const WAITING_AGENT: &str = "\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\nexit 0\n";
 
 struct Rig {
@@ -38,9 +37,7 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, WAITING_AGENT).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&bin.join("fake-agent"), WAITING_AGENT);
         let rig = Self {
             rook: base.join("repo-rook"),
             base,

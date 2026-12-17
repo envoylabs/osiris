@@ -10,7 +10,6 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -135,15 +134,12 @@ fn world(name: &str) -> World {
 /// reader of the first tool's output would hide, and every argument,
 /// using only what the shell has built in.
 fn install_stand_in(bin: &Path) {
-    let fake = bin.join("codex");
-    fs::write(
-        &fake,
-        "#!/bin/sh\nprintf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$PWD\"\n\
+    common::stand_in(
+        &bin.join("codex"),
+        "printf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$PWD\"\n\
          printf '%s\\n' '{\"type\":\"system\"}'\n\
          for a in \"$@\"; do printf 'ARG %s\\n' \"$a\"; done\n",
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
 /// The arguments the stand-in printed.
@@ -484,16 +480,13 @@ const LIMIT_RUN: &str = include_str!("fixtures/codex/limit.jsonl");
 fn install_playing(bin: &Path, run: &str) {
     let transcript = bin.with_file_name("run.jsonl");
     fs::write(&transcript, run).unwrap();
-    let fake = bin.join("codex");
-    fs::write(
-        &fake,
-        format!(
-            "#!/bin/sh\nwhile IFS= read -r l; do printf '%s\\n' \"$l\"; done < '{}'\n",
+    common::stand_in(
+        &bin.join("codex"),
+        &format!(
+            "while IFS= read -r l; do printf '%s\\n' \"$l\"; done < '{}'\n",
             transcript.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
 #[test]

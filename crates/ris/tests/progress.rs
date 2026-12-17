@@ -11,7 +11,6 @@ mod common;
 use common::Run;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -19,7 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 /// An agent that stops as soon as it starts.
-const AGENT: &str = "#!/bin/sh\nexit 0\n";
+const AGENT: &str = "exit 0\n";
 
 /// A git repository with a project in it, in a directory of the test's
 /// own named in its canonical form, and a stand-in agent beside it.
@@ -35,9 +34,7 @@ impl Scratch {
         fs::create_dir_all(base.join("repo")).unwrap();
         fs::create_dir_all(base.join("bin")).unwrap();
         let base = fs::canonicalize(&base).unwrap();
-        let fake = base.join("bin/fake-agent");
-        fs::write(&fake, AGENT).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&base.join("bin/fake-agent"), AGENT);
         let s = Self {
             repo: base.join("repo"),
             base,

@@ -138,48 +138,24 @@ const UNBOUNDED: [&str; 4] = ["output", "status", "wait", "wait_with_output"];
 /// same; such a call is written in the path form, with its type named
 /// (`Barrier::wait(&b)`).
 fn unbounded_waits(source: &str) -> Vec<usize> {
-    let tree = common::parse_rust(source);
-    let mut found = Vec::new();
-    let mut cursor = tree.walk();
-    let mut stack = vec![tree.root_node()];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "call_expression" && waits(node, source) {
-            found.push(node.start_position().row + 1);
-        }
-        stack.extend(node.children(&mut cursor));
-    }
-    found.sort_unstable();
-    found
+    common::calls(source)
+        .iter()
+        .filter(|call| waits(call))
+        .map(|call| call.line)
+        .collect()
 }
 
-/// Whether the call `call` is one [`unbounded_waits`] names.
-fn waits(call: tree_sitter::Node, source: &str) -> bool {
-    let text = |n: tree_sitter::Node| &source[n.byte_range()];
-    let Some(function) = call.child_by_field_name("function") else {
-        return false;
-    };
-    let Some(arguments) = call.child_by_field_name("arguments") else {
-        return false;
-    };
-    match function.kind() {
-        "field_expression" => {
-            arguments.named_child_count() == 0
-                && function
-                    .child_by_field_name("field")
-                    .is_some_and(|f| UNBOUNDED.contains(&text(f)))
-        }
-        "scoped_identifier" => {
-            let named = function
-                .child_by_field_name("name")
-                .is_some_and(|n| UNBOUNDED.contains(&text(n)));
-            let of_a_process = function.child_by_field_name("path").is_some_and(|p| {
-                let last = text(p).rsplit("::").next().unwrap_or_default();
+/// Whether `call` is one [`unbounded_waits`] names.
+fn waits(call: &common::Call) -> bool {
+    UNBOUNDED.contains(&call.name.as_str())
+        && match &call.called {
+            common::Called::Method => call.arguments == 0,
+            common::Called::Path(path) => {
+                let last = path.rsplit("::").next().unwrap_or_default();
                 last == "Command" || last == "Child"
-            });
-            named && of_a_process
+            }
+            common::Called::Bare => false,
         }
-        _ => false,
-    }
 }
 
 /// The reading finds each way of waiting with no bound, and passes over

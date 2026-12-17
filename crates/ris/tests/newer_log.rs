@@ -14,17 +14,16 @@ mod common;
 use common::Run;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// Records the arguments it was run with, one to a line, beside itself,
 /// and says it ran.
-const INSTALLED: &str = "#!/bin/sh\n\
+const INSTALLED: &str = "\
     printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\necho 'the installed ris ran'\n";
 
 /// Runs until the test writes its stop file, then finishes normally.
-const AGENT: &str = "#!/bin/sh\n\
+const AGENT: &str = "\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
     echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}'\nexit 0\n";
 
@@ -50,8 +49,7 @@ impl Rig {
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         for (file, body) in [("fake-agent", AGENT), ("installed-ris", INSTALLED)] {
-            fs::write(bin.join(file), body).unwrap();
-            fs::set_permissions(bin.join(file), fs::Permissions::from_mode(0o755)).unwrap();
+            common::stand_in(&bin.join(file), body);
         }
         let rig = Self { repo, bin };
         rig.git(&["init", "-q", "-b", "main"]);

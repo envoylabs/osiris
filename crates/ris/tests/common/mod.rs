@@ -21,9 +21,9 @@ pub use run::{Run, describe, exited, finish, finish_within, stop};
 #[allow(unused_imports)]
 pub use seat::{run_described, until_seat};
 #[allow(unused_imports)]
-pub use sources::{parse_rust, test_sources, tests_dir};
+pub use sources::{Call, Called, calls, parse_rust, test_sources, tests_dir};
 #[allow(unused_imports)]
-pub use stand_in::{stand_in, stand_in_file};
+pub use stand_in::stand_in;
 
 /// The longest a test waits for a condition that a working `ris` meets
 /// in well under a second, or for a process it started to end. Seats

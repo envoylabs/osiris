@@ -37,6 +37,71 @@ fn sources(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// How a call names what it calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Called {
+    /// As a method of a value: `child.wait()`.
+    Method,
+    /// As a function by its path, which is given without the name:
+    /// `std::process::Child::wait(&mut child)` has `std::process::Child`.
+    Path(String),
+    /// By a bare name: `wait()`.
+    Bare,
+}
+
+/// A call in a source: the line it starts on, the name it calls, how it
+/// names it, and how many arguments it gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub line: usize,
+    pub name: String,
+    pub called: Called,
+    pub arguments: usize,
+}
+
+/// Every call in `source`, in the order they start. Text inside a
+/// string or a comment is not code and holds no call.
+pub fn calls(source: &str) -> Vec<Call> {
+    let tree = parse_rust(source);
+    nodes(tree.root_node())
+        .into_iter()
+        .filter(|node| node.kind() == "call_expression")
+        .filter_map(|node| call(node, source))
+        .collect()
+}
+
+/// `node` and every node under it, in the order they start.
+fn nodes(node: tree_sitter::Node) -> Vec<tree_sitter::Node> {
+    std::iter::once(node)
+        .chain(
+            (0..node.child_count())
+                .filter_map(|i| node.child(i))
+                .flat_map(nodes),
+        )
+        .collect()
+}
+
+/// The call the `call_expression` node `node` of `source` is.
+fn call(node: tree_sitter::Node, source: &str) -> Option<Call> {
+    let text = |n: tree_sitter::Node| source[n.byte_range()].to_owned();
+    let function = node.child_by_field_name("function")?;
+    let (name, called) = match function.kind() {
+        "field_expression" => (function.child_by_field_name("field")?, Called::Method),
+        "scoped_identifier" => (
+            function.child_by_field_name("name")?,
+            Called::Path(function.child_by_field_name("path").map(text)?),
+        ),
+        "identifier" => (function, Called::Bare),
+        _ => return None,
+    };
+    Some(Call {
+        line: node.start_position().row + 1,
+        name: text(name),
+        called,
+        arguments: node.child_by_field_name("arguments")?.named_child_count(),
+    })
+}
+
 /// `source` parsed as Rust.
 pub fn parse_rust(source: &str) -> tree_sitter::Tree {
     // The parser is set up and run through `&mut self`: tree-sitter

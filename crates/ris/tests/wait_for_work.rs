@@ -11,7 +11,6 @@ mod common;
 use common::Run;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -19,7 +18,7 @@ use serde_json::Value;
 
 /// Every run finishes normally, doing nothing: one line of the agent
 /// tool's stream JSON, its result record, with only the keys read.
-const FINISHING_AGENT: &str = "#!/bin/sh\n\
+const FINISHING_AGENT: &str = "\
     echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing ready\"}'\nexit 0\n";
 
 struct Rig {
@@ -37,9 +36,7 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, FINISHING_AGENT).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&bin.join("fake-agent"), FINISHING_AGENT);
         let rig = Self { repo, bin };
         rig.git(&["init", "-q", "-b", "main"]);
         fs::write(rig.repo.join("README"), "base\n").unwrap();

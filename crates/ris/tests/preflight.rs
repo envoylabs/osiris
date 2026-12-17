@@ -26,11 +26,9 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        // The agent tool and the build tool, as stand-ins on PATH:
-        // links to a committed script, which starts at once where a
-        // script written here would not (`common::stand_in`).
-        common::stand_in("ends-at-once", &bin.join("fake-agent"));
-        common::stand_in("ends-at-once", &bin.join("cargo"));
+        // The agent tool and the build tool, as stand-ins on PATH.
+        common::stand_in(&bin.join("fake-agent"), "exit 0\n");
+        common::stand_in(&bin.join("cargo"), "exit 0\n");
         let rig = Self { repo, bin };
         rig.git(&["init", "-q", "-b", "main"]);
         fs::write(rig.repo.join("README"), "base\n").unwrap();

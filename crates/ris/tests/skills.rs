@@ -11,7 +11,6 @@ mod common;
 use common::{Run, ris_command};
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -253,9 +252,7 @@ impl Home {
         for d in [&repo, &home, &bin] {
             fs::create_dir_all(d).unwrap();
         }
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&bin.join("fake-agent"), "exit 0\n");
         ok(&repo, Some("person"), &["init", "--local"]);
         fs::write(
             repo.join(".osiris/config.toml"),
@@ -378,9 +375,7 @@ fn check_finds_a_changed_skill_and_install_replaces_it() {
 fn a_file_at_a_skill_s_path_is_left_named_and_the_rest_installed() {
     let h = Home::new("file-at-path");
     // The OpenAI CLI's adapter is found too, so a second tool is written.
-    let codex = h.bin.join("codex");
-    fs::write(&codex, "#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+    common::stand_in(&h.bin.join("codex"), "exit 0\n");
     let held = SHIPPED[0].name;
     let file = h.home.join(".claude/skills").join(held);
     fs::create_dir_all(file.parent().unwrap()).unwrap();

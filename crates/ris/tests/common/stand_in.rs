@@ -1,12 +1,16 @@
-//! Stand-ins for the programs `ris` runs: an agent tool, a build tool.
+//! Stand-ins for the programs `ris` runs: an agent tool, a build tool,
+//! an installed `ris`.
 //!
-//! A stand-in is a script committed under `tests/fixtures/stand-ins`,
-//! which a test puts where it wants it as a link ([`stand_in`]). A test
-//! does not write a script and have it run, because the operating
+//! A test says what its stand-in does as a shell script, and
+//! [`stand_in`] puts it where the test wants the program: the script
+//! beside it, and the program itself as a link to one committed file,
+//! `tests/fixtures/stand-in`, which gives the script to `/bin/sh`. No
+//! test makes a file executable and has it run, because the operating
 //! system holds back the first run of a program file it has not run
 //! before, and those holds queue behind one another across the machine,
 //! so that on a busy one a stand-in that does nothing does not start
-//! within the tests' deadline.
+//! within the tests' deadline. `tests/stand_ins.rs` holds the tests to
+//! it.
 //!
 //! Measured on macOS (Darwin 25.5) on 2026-12-17, as the time from
 //! starting a script that only exits to its end. A script just written
@@ -19,26 +23,31 @@
 //! time it was run, 3 ms each time after, and 3 ms through each of
 //! sixteen links just made to it.
 //!
-//! So a committed script is held back the first time it is run in a
-//! checkout, and a script a test writes is held back in every run of
-//! the test.
+//! So the committed file is held back the first time it is run in a
+//! checkout, and a script a test wrote and ran itself was held back in
+//! every run of the test.
 
 use std::path::{Path, PathBuf};
 
-/// Where the committed stand-ins are.
-const STAND_INS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stand-ins");
+/// The committed file every stand-in is a link to.
+const RUNS_ITS_SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stand-in");
 
-/// The committed stand-in `name`.
-pub fn stand_in_file(name: &str) -> PathBuf {
-    Path::new(STAND_INS).join(name)
+/// Where the script of the stand-in at `at` is kept: beside it, named
+/// as it is with `.sh` after. The committed file reads it from there.
+fn script_of(at: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.sh", at.display()))
 }
 
-/// Put the committed stand-in `name` at `at`, as a link to it, so that
-/// `ris` finds it on a PATH of the test's under the name of the program
-/// it stands in for.
-pub fn stand_in(name: &str, at: &Path) {
-    let file = stand_in_file(name);
-    assert!(file.is_file(), "no stand-in {}", file.display());
-    std::os::unix::fs::symlink(&file, at)
-        .unwrap_or_else(|e| panic!("linking {} to {name}: {e}", at.display()));
+/// Put a stand-in for a program at `at`, which does what the shell
+/// script `body` says when it is run, with the arguments and the
+/// environment it was run with. Called again for the same place, it
+/// gives the stand-in the new script.
+pub fn stand_in(at: &Path, body: &str) {
+    let script = script_of(at);
+    std::fs::write(&script, body).unwrap_or_else(|e| panic!("writing {}: {e}", script.display()));
+    let linked = std::fs::read_link(at).is_ok_and(|to| to == Path::new(RUNS_ITS_SCRIPT));
+    if !linked {
+        std::os::unix::fs::symlink(RUNS_ITS_SCRIPT, at)
+            .unwrap_or_else(|e| panic!("linking {}: {e}", at.display()));
+    }
 }

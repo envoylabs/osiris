@@ -13,14 +13,13 @@ use common::Run as _;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
 /// Waits until told to stop, as an agent at work does.
-const AGENT: &str = "#!/bin/sh\nprintf 'hello from %s\\n' \"$RIS_AGENT\"\n\
+const AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\nexit 0\n";
 
 struct Run {
@@ -39,9 +38,7 @@ impl Run {
         let repo = base.join("repo");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(base.join("bin")).unwrap();
-        let fake = base.join("bin/fake-agent");
-        fs::write(&fake, AGENT).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&base.join("bin/fake-agent"), AGENT);
         Self {
             base,
             repo,

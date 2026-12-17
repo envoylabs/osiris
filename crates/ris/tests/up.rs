@@ -9,7 +9,6 @@ use common::Run;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -31,9 +30,7 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, agent_script).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&bin.join("fake-agent"), agent_script);
         let rig = Self { repo, bin };
         rig.git(&["init", "-q", "-b", "main"]);
         fs::write(rig.repo.join("README"), "base\n").unwrap();
@@ -194,7 +191,7 @@ impl Follower {
 /// The fake agent prints who it is and waits until a file appears, so
 /// the test decides when each agent stops. As it exits it leaves a
 /// file saying so, which a test can wait for.
-const WAITING_AGENT: &str = "#!/bin/sh\nprintf 'hello from %s\\n' \"$RIS_AGENT\"\n\
+const WAITING_AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
     : > \"$RIS_ROOT/.osiris/gone-$RIS_AGENT\"\nexit 0\n";
 
@@ -977,7 +974,7 @@ fn up_and_down_leave_an_attended_seat_alone() {
 /// limit, heron having finished with nothing held, wren cut off with no
 /// result record. A result record is one line of the tool's stream
 /// JSON, with only the keys read.
-const ENDING_AGENT: &str = "#!/bin/sh\ncase \"$RIS_AGENT\" in\n\
+const ENDING_AGENT: &str = "case \"$RIS_AGENT\" in\n\
     rook) echo '{\"type\":\"result\",\"is_error\":true,\"result\":\"You have hit your 5-hour limit - resets 3:20am (UTC)\"}' ;;\n\
     heron) echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing left\"}' ;;\n\
     esac\nexit 0\n";
@@ -1060,7 +1057,7 @@ fn status_says_why_each_stopped_seat_stopped() {
 
 /// Every seat's run finishes normally holding nothing, as a seat's does
 /// when it takes what it was shown for an empty list.
-const FINISHING_AGENT: &str = "#!/bin/sh\n\
+const FINISHING_AGENT: &str = "\
     echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing ready\"}'\nexit 0\n";
 
 /// A seat that stops holding nothing while the open phase has an item
@@ -1256,7 +1253,7 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
 
 /// The fake agent writes the arguments it was started with, one to a
 /// line, where the test reads them, then waits as `WAITING_AGENT` does.
-const TELLING_AGENT: &str = "#!/bin/sh\n\
+const TELLING_AGENT: &str = "\
     printf '%s\\n' \"$@\" > \"$RIS_ROOT/.osiris/args-$RIS_AGENT\"\n\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
     exit 0\n";
