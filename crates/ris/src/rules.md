@@ -169,7 +169,7 @@ and a part of an item, and asks two things:
 But this, and what to build next as a decision of its own:
 
 ```
---question "An item a seat has finished and not yet merged is now shown as held by that seat, in ris inbox and ris status. That is already merged. Does it stay?"
+--question "Does a seat stay shown as holding an item it has finished and not yet merged, in ris inbox and ris status, as a change already merged made it?"
 --option "It stays: a seat is shown holding an item from ris claim until its merge"
 --option "It goes back to how it was: a seat is shown holding an item only until ris done"
 ```
@@ -308,9 +308,11 @@ An auditor reads the open phase's queued decisions as it reads its
 items, each as the person will (`ris eli5 D-n`), against Writing a
 decision for the person. Where a question or an option cannot be
 answered without reading the code, it sends the seat that raised the
-decision a finding about the decision's item. That seat attaches the
-case again (`ris decision explain`, which replaces it), opening with
-what is asked in plain words.
+decision a finding about the decision's item. `ris` has no command
+that changes a queued decision's question or its options, so what the
+person reads there stays as it was raised. That seat attaches the case
+again (`ris decision explain`, which replaces the case), and the case
+opens by restating the question and each option in plain words.
 
 What an auditor looks for in the code is in three skills osiris ships,
 each a procedure over a change set: the review (`ris skill
