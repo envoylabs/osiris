@@ -376,10 +376,14 @@ const HOLD_LOCK_AT: &str = "RIS_TEST_HOLD_MERGE_LOCK_AT";
 /// [`the_merge_lock_is_let_go_when_its_holder_dies`]. It takes the lock
 /// named by [`HOLD_LOCK_AT`], writes a file beside it to say so, and
 /// blocks on its standard input, which is never closed, until killed.
+/// Run with no such variable, as in a run of every test with the ignored
+/// ones included, it is not that child, and returns at once.
 #[test]
 #[ignore = "run only as the child of the_merge_lock_is_let_go_when_its_holder_dies"]
 fn hold_the_merge_lock_until_killed() {
-    let path = PathBuf::from(std::env::var(HOLD_LOCK_AT).unwrap());
+    let Some(path) = std::env::var_os(HOLD_LOCK_AT).map(PathBuf::from) else {
+        return;
+    };
     let _held = MergeLock::acquire(&path, std::time::Duration::from_millis(10)).unwrap();
     std::fs::write(path.with_extension("held"), "").unwrap();
     let _ = std::io::stdin().lines().count();
