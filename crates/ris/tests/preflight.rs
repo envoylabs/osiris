@@ -9,19 +9,13 @@ mod common;
 use common::Run;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 struct Rig {
     repo: PathBuf,
     bin: PathBuf,
-}
-
-fn script(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 impl Rig {
@@ -32,9 +26,11 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        // The agent tool and the build tool, as stand-ins on PATH.
-        script(&bin.join("fake-agent"), "#!/bin/sh\nexit 0\n");
-        script(&bin.join("cargo"), "#!/bin/sh\nexit 0\n");
+        // The agent tool and the build tool, as stand-ins on PATH:
+        // links to a committed script, which starts at once where a
+        // script written here would not (`common::stand_in`).
+        common::stand_in("ends-at-once", &bin.join("fake-agent"));
+        common::stand_in("ends-at-once", &bin.join("cargo"));
         let rig = Self { repo, bin };
         rig.git(&["init", "-q", "-b", "main"]);
         fs::write(rig.repo.join("README"), "base\n").unwrap();

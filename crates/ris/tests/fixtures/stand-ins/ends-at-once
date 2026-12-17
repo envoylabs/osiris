@@ -1,0 +1,3 @@
+#!/bin/sh
+# A stand-in for a program that only has to end, whatever it is given.
+exit 0
