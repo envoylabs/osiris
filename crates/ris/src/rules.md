@@ -131,6 +131,49 @@ The test is the cost of reversing, not whether reversal is possible.
   writing the thing yourself; raise the dependency rather than working
   around it. Never take a substantive decision yourself; `ris` refuses.
 
+### Writing a decision for the person
+
+The person reads a queued decision without having followed the work,
+and the decisions are their part of a phase. Write each for that
+reader.
+
+- The question says in one sentence what the person is asked to choose,
+  as what `ris` or the project will then do, in the words the person
+  would use for it. It names no key, function, file, event or part of
+  an item; those go in the case, with file and line.
+- Each option says in one sentence what happens if it is chosen, from
+  the person's side, and says so where it is what happens today.
+- An option that adds or changes a command names the command or the
+  flag as the person would type it, and says whether a command that
+  exists behaves differently afterwards. A name the person has to read
+  to judge the option is not left to the builder.
+- No general word stands in for the thing itself: not a form, a
+  mechanism or a shape, but the command, the file or the step.
+- A decision asks one thing: two questions are two decisions.
+- A change that is already merged and needed the person's say is put
+  as that, by itself: what was changed, who is touched by it, and
+  whether it stays.
+- The case opens with what happened and what is asked, in the same
+  plain words, before any detail. It then walks through what happens
+  under each option step by step, starting from what the person types,
+  and says what happens today in the same way.
+
+One decision, written both ways. Not this, which names keys, a function
+and a part of an item, and asks two things:
+
+```
+--question "Should holding and claim_state keep covering a done item per part Five of I-7, and should next() start a seat stopped as holding?"
+--option "keep, and build part Five" --option "revert"
+```
+
+But this, and what to build next as a decision of its own:
+
+```
+--question "An item a seat has finished and not yet merged is now shown as held by that seat, in ris inbox and ris status. That is already merged. Does it stay?"
+--option "It stays: a seat is shown holding an item from ris claim until its merge"
+--option "It goes back to how it was: a seat is shown holding an item only until ris done"
+```
+
 A decision puts a judgement to the person. The facts it rests on are
 yours to check before you raise it, and its case quotes them; a
 decision never asks the person to find a fact out (read documentation,
@@ -260,6 +303,14 @@ records the review. Merges never wait for it: findings are fixed
 forward. A fault the auditor raises as an item, rather than as a
 finding, names the merged work it corrects with `ris item add
 --reworks I-n`.
+
+An auditor reads the open phase's queued decisions as it reads its
+items, each as the person will (`ris eli5 D-n`), against Writing a
+decision for the person. Where a question or an option cannot be
+answered without reading the code, it sends the seat that raised the
+decision a finding about the decision's item. That seat attaches the
+case again (`ris decision explain`, which replaces it), opening with
+what is asked in plain words.
 
 What an auditor looks for in the code is in three skills osiris ships,
 each a procedure over a change set: the review (`ris skill

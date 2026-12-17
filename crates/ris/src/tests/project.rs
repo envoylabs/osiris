@@ -129,6 +129,51 @@ fn a_mark_counts_only_in_the_project_its_run_was_started_in() {
     }
 }
 
+/// The rules say how a decision put to the person is written: its
+/// question, its options, one thing to a decision, a merged change put
+/// by itself, how its case opens, and one decision written both ways;
+/// and an auditor's rules hold its read of the queued decisions.
+#[test]
+fn the_rules_say_how_a_decision_for_the_person_is_written() {
+    let section = |name: &str| {
+        RULES
+            .split("\n## ")
+            .find(|section| section.starts_with(name))
+            .unwrap_or_else(|| panic!("the rules have a section {name:?}"))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let decisions = section("Decisions\n");
+    for part in [
+        "The question says in one sentence what the person is asked to choose",
+        "in the words the person would use for it",
+        "It names no key, function, file, event or part of an item; those go in the case, with file and line",
+        "Each option says in one sentence what happens if it is chosen, from the person's side",
+        "says so where it is what happens today",
+        "names the command or the flag as the person would type it",
+        "No general word stands in for the thing itself",
+        "A decision asks one thing: two questions are two decisions",
+        "A change that is already merged and needed the person's say is put as that, by itself",
+        "The case opens with what happened and what is asked, in the same plain words, before any detail",
+        "starting from what the person types",
+        "One decision, written both ways. Not this",
+        "But this, and what to build next as a decision of its own",
+    ] {
+        assert!(decisions.contains(part), "the rules do not say: {part}");
+    }
+    let auditor = section("An auditor's seat\n");
+    for part in [
+        "An auditor reads the open phase's queued decisions as it reads its items",
+        "Where a question or an option cannot be answered without reading the code, it sends the seat that raised the decision a finding",
+    ] {
+        assert!(
+            auditor.contains(part),
+            "an auditor's rules do not say: {part}"
+        );
+    }
+}
+
 /// The rules put the follow-up queue in the loop: read when a seat
 /// starts and between items, looked at before it stops for want of
 /// work, and worked by taking, adding and recording a follow-up.
