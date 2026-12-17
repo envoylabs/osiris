@@ -258,7 +258,7 @@ fn merge_from_worktree(
     item: ItemId,
     author: &str,
 ) -> Result<(String, Vec<String>), CliError> {
-    let _lock = merge_lock(p)?;
+    let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load()?;
     let phase = landing_branch(p, &l)?;
     let old =
@@ -300,14 +300,21 @@ fn merge_from_worktree(
 }
 
 /// The lock every merge onto a branch the seats share is made under,
-/// an item's or a phase's closing one, so one moves it at a time. Held
-/// until dropped; waited for as long as another merge holds it, since a
-/// queue of merges, each running every check, takes as long as it takes.
-pub(crate) fn merge_lock(p: &Project) -> Result<ris_store_sqlite::MergeLock, CliError> {
-    Ok(ris_store_sqlite::MergeLock::acquire(
-        &p.root.join(ris::project::DIR).join("merge.lock"),
-        std::time::Duration::from_secs(60),
-    )?)
+/// an item's or a phase's closing one, so one moves it at a time, taken
+/// for what `of` names (an item or a phase) and `seat`. Held until
+/// dropped; waited for as long as another merge holds it, since a queue
+/// of merges, each running every check, takes as long as it takes. A
+/// merge that waits says first which merge it waits for.
+pub(crate) fn merge_lock(
+    p: &Project,
+    of: &str,
+    seat: &str,
+) -> Result<ris::merge_lock::Held, CliError> {
+    let me = ris::merge_lock::Holder {
+        of: of.to_owned(),
+        seat: seat.to_owned(),
+    };
+    ris::merge_lock::take(&p.root, &me, |line| eprintln!("{line}"))
 }
 
 /// The branch a merge from a worktree lands on: the phase's branch,

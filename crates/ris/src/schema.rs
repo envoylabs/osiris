@@ -1220,6 +1220,23 @@ pub struct SeatWork {
     /// waited was cut off: the work runs on to its end all the same,
     /// and the command run again joins it.
     pub waited: bool,
+    /// For a merge, where it stands with the merge lock: null for the
+    /// work of `ris done`, and where no merge records holding the lock.
+    pub merge_lock: Option<SeatMergeLock>,
+}
+
+/// Where a merge running apart from its command stands with the merge
+/// lock, as the merge that holds it records.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SeatMergeLock {
+    /// Whether this merge holds the lock; false while it waits for the
+    /// one that does.
+    pub holds: bool,
+    /// What the merge holding the lock merges: an item's id, or a
+    /// phase's for its closing merge.
+    pub holder: String,
+    /// The seat that merge is for.
+    pub holder_seat: String,
 }
 
 /// `ris scan`, clean. A hit is the `leak` error instead.

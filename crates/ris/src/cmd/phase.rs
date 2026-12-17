@@ -426,7 +426,8 @@ fn closing_merge(
     goal: &str,
     named: String,
 ) -> Result<String, CliError> {
-    let _lock = super::merge::merge_lock(p)?;
+    // Closing a phase is the person's alone.
+    let _lock = super::merge::merge_lock(p, &phase.to_string(), ris::project::PERSON)?;
     if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
         return Ok("closing merge: none; the project is not a git repository".to_owned());
     }

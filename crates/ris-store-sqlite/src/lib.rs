@@ -333,14 +333,32 @@ impl MergeLock {
     /// bound on their number: a merge waits its turn however long the
     /// merges ahead of it take.
     pub fn acquire(path: &Path, turn: std::time::Duration) -> Result<Self, StoreError> {
+        let conn = Self::open(path, turn)?;
+        while !Self::begin(&conn)? {}
+        Ok(Self { _conn: conn })
+    }
+
+    /// Take the lock if no other process holds it, without waiting:
+    /// `None` when another does.
+    pub fn try_acquire(path: &Path) -> Result<Option<Self>, StoreError> {
+        let conn = Self::open(path, std::time::Duration::ZERO)?;
+        Ok(Self::begin(&conn)?.then_some(Self { _conn: conn }))
+    }
+
+    /// A connection to the lock's file whose every try waits up to `turn`.
+    fn open(path: &Path, turn: std::time::Duration) -> Result<Connection, StoreError> {
         let conn = Connection::open(path).map_err(not_taken)?;
         conn.busy_timeout(turn).map_err(not_taken)?;
-        loop {
-            match conn.execute_batch("BEGIN EXCLUSIVE") {
-                Ok(()) => return Ok(Self { _conn: conn }),
-                Err(e) if held_by_another(&e) => continue,
-                Err(e) => return Err(not_taken(e)),
-            }
+        Ok(conn)
+    }
+
+    /// One try at the lock through `conn`: whether it was taken, `false`
+    /// when another process holds it.
+    fn begin(conn: &Connection) -> Result<bool, StoreError> {
+        match conn.execute_batch("BEGIN EXCLUSIVE") {
+            Ok(()) => Ok(true),
+            Err(e) if held_by_another(&e) => Ok(false),
+            Err(e) => Err(not_taken(e)),
         }
     }
 }

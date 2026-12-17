@@ -944,6 +944,15 @@ so; an item whose merge it stopped is still done and not merged, and
 `ris merge` run again starts the merge afresh. Let a merge you want in
 the phase land, as `ris status` shows, before you run `ris down`.
 
+Merges move the shared branch one at a time, under one lock. The merge
+that holds it records which item, or which phase's close, it is for;
+a merge or a close that finds it held prints a line naming that one,
+such as `waiting for the merge lock: I-379 (heron) is merging; this
+merge goes on when it ends`, and waits for as long as it takes. `ris
+status` says of each seat's running merge whether it holds the lock
+or which merge it waits for, so a merge that is stuck stands apart
+from the ones queued behind it.
+
 `ris` makes commits of its own: the closing merge (which carries the
 rules file rendered again, when the phase changed what it is rendered
 from), the rebase inside a

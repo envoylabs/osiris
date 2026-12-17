@@ -229,7 +229,7 @@ fn a_done_cut_off_runs_on_and_the_command_run_again_joins_it() {
     let seats: serde_json::Value = serde_json::from_str(&status).unwrap();
     assert_eq!(
         seats["data"]["seats"][0]["work"],
-        serde_json::json!([{"item": "I-1", "command": "done", "waited": false}]),
+        serde_json::json!([{"item": "I-1", "command": "done", "waited": false, "merge_lock": null}]),
         "{status}"
     );
 

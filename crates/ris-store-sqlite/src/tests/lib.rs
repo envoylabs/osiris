@@ -442,6 +442,25 @@ fn the_merge_lock_is_let_go_when_its_holder_dies() {
     drop(waiter.join().unwrap().unwrap());
 }
 
+/// A try at the lock takes it when it is free, and gives none at once
+/// while another holds it.
+#[test]
+fn a_try_at_the_merge_lock_does_not_wait() {
+    let path = temp_db("lock-try");
+    let held = MergeLock::try_acquire(&path)
+        .unwrap()
+        .expect("a free lock is taken");
+    assert!(
+        MergeLock::try_acquire(&path).unwrap().is_none(),
+        "a held lock is not taken"
+    );
+    drop(held);
+    assert!(
+        MergeLock::try_acquire(&path).unwrap().is_some(),
+        "a lock let go is taken"
+    );
+}
+
 /// A lock that cannot be taken for a cause other than another holder is
 /// refused at once, in words that say so.
 #[test]

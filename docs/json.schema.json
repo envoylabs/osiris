@@ -5542,6 +5542,29 @@
       ],
       "type": "object"
     },
+    "SeatMergeLock": {
+      "description": "Where a merge running apart from its command stands with the merge\nlock, as the merge that holds it records.",
+      "properties": {
+        "holder": {
+          "description": "What the merge holding the lock merges: an item's id, or a\nphase's for its closing merge.",
+          "type": "string"
+        },
+        "holder_seat": {
+          "description": "The seat that merge is for.",
+          "type": "string"
+        },
+        "holds": {
+          "description": "Whether this merge holds the lock; false while it waits for the\none that does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "holds",
+        "holder",
+        "holder_seat"
+      ],
+      "type": "object"
+    },
     "SeatRef": {
       "description": "A command that names one seat.",
       "properties": {
@@ -5762,6 +5785,17 @@
         "item": {
           "$ref": "#/$defs/ItemId"
         },
+        "merge_lock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatMergeLock"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done`, and where no merge records holding the lock."
+        },
         "waited": {
           "description": "Whether a command waits for it. False once every command that\nwaited was cut off: the work runs on to its end all the same,\nand the command run again joins it.",
           "type": "boolean"
@@ -5770,7 +5804,8 @@
       "required": [
         "item",
         "command",
-        "waited"
+        "waited",
+        "merge_lock"
       ],
       "type": "object"
     },

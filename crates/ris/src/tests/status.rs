@@ -239,6 +239,7 @@ fn a_stopped_seat_says_why_beside_it() {
         item: ris_core::ids::ItemId(9),
         command: "merge".into(),
         waited: true,
+        merge_lock: None,
     }];
     let text = seat_lines(&s, "../rook");
     let lines: Vec<&str> = text.lines().collect();
@@ -254,6 +255,33 @@ fn a_stopped_seat_says_why_beside_it() {
         text.lines().nth(1).unwrap().ends_with(
             "running apart from its command; its command was cut off, and run again it joins the work"
         ),
+        "{text}"
+    );
+    // A merge says whether it holds the merge lock or whose it waits for.
+    s.work[0].waited = true;
+    s.work[0].merge_lock = Some(crate::schema::SeatMergeLock {
+        holds: false,
+        holder: "I-4".into(),
+        holder_seat: "heron".into(),
+    });
+    let text = seat_lines(&s, "../rook");
+    assert_eq!(
+        text.lines().nth(1).unwrap().trim_start(),
+        "waiting on `ris merge I-9`, running apart from its command; it waits for the merge \
+         lock, which I-4 (heron) holds",
+        "{text}"
+    );
+    s.work[0].merge_lock = Some(crate::schema::SeatMergeLock {
+        holds: true,
+        holder: "I-9".into(),
+        holder_seat: "rook".into(),
+    });
+    let text = seat_lines(&s, "../rook");
+    assert!(
+        text.lines()
+            .nth(1)
+            .unwrap()
+            .ends_with("running apart from its command; it holds the merge lock"),
         "{text}"
     );
 }
@@ -273,12 +301,58 @@ fn a_seat_is_given_its_own_work_only() {
         at(2, crate::work::Kind::Merge, "heron"),
         at(3, crate::work::Kind::Merge, "rook"),
     ];
-    let commands: Vec<(u32, String)> = work_of(&work, "rook")
+    let commands: Vec<(u32, String)> = work_of(&work, None, "rook")
         .into_iter()
         .map(|w| (w.item.0, w.command))
         .collect();
     assert_eq!(commands, [(1, "done".into()), (3, "merge".into())]);
-    assert!(work_of(&work, "kestrel").is_empty());
+    assert!(work_of(&work, None, "kestrel").is_empty());
+}
+
+/// Each merge is told whether it holds the merge lock, or which merge
+/// it waits for; the work of `ris done` and work with no holder recorded
+/// are told nothing of it.
+#[test]
+fn a_merge_is_told_where_it_stands_with_the_merge_lock() {
+    let at = |item: u32, kind: crate::work::Kind, seat: &str| crate::work::Running {
+        item: ris_core::ids::ItemId(item),
+        kind,
+        seat: seat.into(),
+        waited: true,
+        dir: std::path::PathBuf::new(),
+    };
+    let work = [
+        at(1, crate::work::Kind::Done, "rook"),
+        at(2, crate::work::Kind::Merge, "heron"),
+        at(3, crate::work::Kind::Merge, "rook"),
+    ];
+    let holder = crate::merge_lock::Holder {
+        of: "I-2".into(),
+        seat: "heron".into(),
+    };
+    let stands = |seat: &str, h: Option<&crate::merge_lock::Holder>| {
+        work_of(&work, h, seat)
+            .into_iter()
+            .map(|w| {
+                (
+                    w.item.0,
+                    w.merge_lock.map(|m| (m.holds, m.holder, m.holder_seat)),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        stands("heron", Some(&holder)),
+        [(2, Some((true, "I-2".to_owned(), "heron".to_owned())))]
+    );
+    assert_eq!(
+        stands("rook", Some(&holder)),
+        [
+            (1, None),
+            (3, Some((false, "I-2".to_owned(), "heron".to_owned())))
+        ]
+    );
+    assert_eq!(stands("rook", None), [(1, None), (3, None)]);
 }
 
 /// Every seat says which agent tool runs it, whether with the person's

@@ -185,19 +185,45 @@ pub fn start(dir: &Path, cwd: &Path, seat: &str, args: &[OsString]) -> Result<bo
 
 /// Block until the work in `dir` ends, through the wait port: its exit
 /// code, or `None` when its worker died without one. Holds the waiting
-/// lock shared meanwhile.
-pub fn wait(dir: &Path) -> Result<Option<u8>, CliError> {
+/// lock shared meanwhile. What the worker puts in its error output is
+/// given to `relay` as it comes, the whole of it by the time this
+/// returns, so a line the worker says while it waits, such as the merge
+/// it waits for, reaches the command's reader while it waits.
+pub fn wait(dir: &Path, relay: impl Fn(&[u8])) -> Result<Option<u8>, CliError> {
+    use std::ops::ControlFlow::{Break, Continue};
     let waiting = File::create(dir.join(WAITING))?;
     waiting.lock_shared()?;
-    let ended = crate::wake::until(&[dir.to_path_buf()], None, || {
-        Ok(match stands(dir) {
-            Stands::Running => None,
-            Stands::Ended(code) => Some(Some(code)),
-            Stands::Died | Stands::Never => Some(None),
-        })
-    })?;
+    let change = crate::wake::Change::watch(&[dir.to_path_buf(), dir.join(ERR)]);
+    let ended = std::iter::repeat(()).try_fold(0, |shown, ()| {
+        // Where the work stands is looked at before its error output is
+        // read, so the output read after an end is the whole of it.
+        let stands = stands(dir);
+        let shown = relay_err(dir, shown, &relay);
+        match stands {
+            Stands::Running => {
+                change.wait(None);
+                Continue(shown)
+            }
+            Stands::Ended(code) => Break(Some(code)),
+            Stands::Died | Stands::Never => Break(None),
+        }
+    });
     drop(waiting);
-    Ok(ended.flatten())
+    // The fold over an endless run of wakes ends only by a break.
+    Ok(ended.break_value().flatten())
+}
+
+/// Give `relay` what the work in `dir` has put in its error output past
+/// the first `shown` bytes, and return how many it has now been given.
+fn relay_err(dir: &Path, shown: usize, relay: &impl Fn(&[u8])) -> usize {
+    let err = fs::read(dir.join(ERR)).unwrap_or_default();
+    match err.get(shown..) {
+        Some(fresh) if !fresh.is_empty() => {
+            relay(fresh);
+            err.len()
+        }
+        _ => shown,
+    }
 }
 
 /// Whether any command waits for the work in `dir`: whether its
@@ -210,11 +236,10 @@ pub fn waited(dir: &Path) -> bool {
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
-/// What the work in `dir` printed: its standard output and its error
-/// output.
-pub fn printed(dir: &Path) -> (Vec<u8>, Vec<u8>) {
-    let read = |f: &str| fs::read(dir.join(f)).unwrap_or_default();
-    (read(OUT), read(ERR))
+/// What the work in `dir` printed to its standard output. Its error
+/// output is given as it comes, by [`wait`].
+pub fn printed(dir: &Path) -> Vec<u8> {
+    fs::read(dir.join(OUT)).unwrap_or_default()
 }
 
 /// For the worker, as it begins: record its process group, which

@@ -34,13 +34,21 @@ pub(crate) fn apart(
     };
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     work::start(&dir, &std::env::current_dir()?, &seat, &args)?;
-    match work::wait(&dir)? {
+    match work::wait(&dir, err_as_it_comes)? {
         Some(code) => relay(&dir, code),
         None => {
             replay(&dir);
             Err(died(item, kind))
         }
     }
+}
+
+/// Print a piece of the work's error output as the work prints it.
+fn err_as_it_comes(fresh: &[u8]) {
+    // A reader that has gone takes nothing more; the work goes on.
+    let _ = std::io::stderr()
+        .write_all(fresh)
+        .and_then(|()| std::io::stderr().flush());
 }
 
 /// The merge of `item` the log records, as `ris merge` prints one, when
@@ -69,19 +77,18 @@ fn died(item: ItemId, kind: Kind) -> CliError {
     ))
 }
 
-/// Print what the work in `dir` printed, as it printed it, and exit with
-/// its code.
+/// Print what the work in `dir` printed to its standard output, and exit
+/// with its code; its error output was printed as it came.
 fn relay(dir: &std::path::Path, code: u8) -> ! {
     replay(dir);
     std::process::exit(i32::from(code))
 }
 
-/// Print what the work in `dir` printed, as it printed it.
+/// Print what the work in `dir` printed to its standard output, as it
+/// printed it.
 fn replay(dir: &std::path::Path) {
-    let (out, err) = work::printed(dir);
     // A reader that has gone takes nothing more; the outcome stands.
     let _ = std::io::stdout()
-        .write_all(&out)
+        .write_all(&work::printed(dir))
         .and_then(|()| std::io::stdout().flush());
-    let _ = std::io::stderr().write_all(&err);
 }

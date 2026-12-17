@@ -347,10 +347,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   text checks refused the name, and `tokens`, the event's counts for it.
   `work` is the work of the seat's `ris done` or `ris merge` that runs
   apart from the command that asked for it, and is empty where none
-  runs: each with `item`; `command`, `done` or `merge`; and `waited`,
+  runs: each with `item`; `command`, `done` or `merge`; `waited`,
   whether a command waits for it, false once every command that waited
   was cut off (the work runs on to its end all the same, and the
-  command run again joins it).
+  command run again joins it); and `merge_lock`, for a merge, where it
+  stands with the lock that lets one merge move the shared branch at a
+  time, or null for the work of `ris done` and where no merge records
+  holding the lock: `holds`, whether this merge holds it, false while
+  it waits for the one that does; `holder`, what the merge holding it
+  merges, an item's id, or a phase's for its closing merge; and
+  `holder_seat`, the seat that merge is for.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its

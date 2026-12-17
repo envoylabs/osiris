@@ -507,6 +507,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let phase_branch = phase_branch(p, l).or_else(|| here.clone());
     let runs = p.root.join(crate::project::DIR).join("runs");
     let work = crate::work::running(&p.root);
+    let holder = crate::merge_lock::holder(&p.root);
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
@@ -610,20 +611,32 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
-                work: work_of(&work, name),
+                work: work_of(&work, holder.as_ref(), name),
             }
         })
         .collect()
 }
 
-/// Of the work running apart from its command, `seat`'s.
-pub fn work_of(work: &[crate::work::Running], seat: &str) -> Vec<crate::schema::SeatWork> {
+/// Of the work running apart from its command, `seat`'s, with where each
+/// merge stands with the merge lock that `holder` holds.
+pub fn work_of(
+    work: &[crate::work::Running],
+    holder: Option<&crate::merge_lock::Holder>,
+    seat: &str,
+) -> Vec<crate::schema::SeatWork> {
     work.iter()
         .filter(|w| w.seat == seat)
         .map(|w| crate::schema::SeatWork {
             item: w.item,
             command: w.kind.word().to_owned(),
             waited: w.waited,
+            merge_lock: holder
+                .filter(|_| w.kind == crate::work::Kind::Merge)
+                .map(|h| crate::schema::SeatMergeLock {
+                    holds: h.of == w.item.to_string(),
+                    holder: h.of.clone(),
+                    holder_seat: h.seat.clone(),
+                }),
         })
         .collect()
 }
@@ -1026,7 +1039,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     }
     for w in &s.work {
         line.push_str(&format!(
-            "\n{:<10} waiting on `ris {} {}`, running apart from its command{}",
+            "\n{:<10} waiting on `ris {} {}`, running apart from its command{}{}",
             "",
             w.command,
             w.item,
@@ -1034,6 +1047,14 @@ fn seat_lines(s: &Seat, place: &str) -> String {
                 ""
             } else {
                 "; its command was cut off, and run again it joins the work"
+            },
+            match &w.merge_lock {
+                None => String::new(),
+                Some(m) if m.holds => "; it holds the merge lock".to_owned(),
+                Some(m) => format!(
+                    "; it waits for the merge lock, which {} ({}) holds",
+                    m.holder, m.holder_seat
+                ),
             }
         ));
     }
