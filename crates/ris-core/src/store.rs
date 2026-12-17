@@ -35,6 +35,9 @@ pub enum StoreError {
     Inconsistent(FoldError),
     /// The engine failed: I/O, locking, a schema this build cannot read.
     Backend(String),
+    /// Event `seq` is of a kind this build does not know
+    /// ([`crate::event::known_kind`]): a newer build wrote it.
+    UnknownKind { seq: u64, kind: String },
 }
 
 impl fmt::Display for StoreError {
@@ -46,6 +49,10 @@ impl fmt::Display for StoreError {
             Self::Corrupt(e) => write!(f, "the log does not verify: {e}"),
             Self::Inconsistent(e) => write!(f, "the log is inconsistent: {e}"),
             Self::Backend(e) => write!(f, "store: {e}"),
+            Self::UnknownKind { seq, kind } => write!(
+                f,
+                "event {seq} of the log is of a kind this ris does not know (`{kind}`): a newer ris wrote it"
+            ),
         }
     }
 }

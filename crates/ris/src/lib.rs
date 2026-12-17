@@ -23,6 +23,7 @@ pub mod log_wait;
 pub mod map;
 pub mod map_live;
 pub mod merge_lock;
+pub mod newer;
 pub mod onmain;
 pub mod preflight;
 pub mod progress;

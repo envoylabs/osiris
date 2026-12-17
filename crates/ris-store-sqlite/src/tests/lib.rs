@@ -308,6 +308,46 @@ fn a_schema_1_file_is_upgraded_in_place() {
 }
 
 #[test]
+fn an_event_of_a_kind_this_build_does_not_know_is_named_as_such() {
+    let mut store = SqliteStore::in_memory().unwrap();
+    scripted(&mut store);
+    // A newer build's event, as it would be stored: a kind this build
+    // has no variant for.
+    store
+        .conn
+        .execute(
+            "UPDATE events SET structure = ?1 WHERE seq = 3",
+            [r#"{"event":"a_kind_no_build_has","seat":"heron"}"#],
+        )
+        .unwrap();
+    assert_eq!(
+        store.read_all(),
+        Err(StoreError::UnknownKind {
+            seq: 3,
+            kind: "a_kind_no_build_has".into()
+        })
+    );
+    assert_eq!(store.read_from(1).unwrap_err(), store.load().unwrap_err());
+}
+
+#[test]
+fn a_structure_that_does_not_decode_for_another_cause_is_the_engines_error() {
+    let known_kind_cut_short = r#"{"event":"run_stopped"}"#;
+    assert!(matches!(
+        decode_structure(7, known_kind_cut_short),
+        Err(StoreError::Backend(_))
+    ));
+    assert!(matches!(
+        decode_structure(7, "not json"),
+        Err(StoreError::Backend(_))
+    ));
+    assert!(matches!(
+        decode_structure(7, r#"{"event":"run_stopped","seat":"heron","status":0}"#),
+        Ok(Structure::RunStopped { .. })
+    ));
+}
+
+#[test]
 fn redacted_text_round_trips_as_null() {
     let mut store = SqliteStore::in_memory().unwrap();
     let state = State::default();

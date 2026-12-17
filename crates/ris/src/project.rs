@@ -138,6 +138,28 @@ pub enum CliError {
     Io(std::io::Error),
     /// Anything else, in one line.
     Other(String),
+    /// The log holds event `seq`, of a `kind` this build does not know,
+    /// and the command is handed over (`crate::newer`) with `args` in
+    /// place of its own: for a seat's process, which carries on from
+    /// where it was rather than starting again.
+    HandOver {
+        kind: String,
+        seq: u64,
+        args: Vec<String>,
+    },
+}
+
+impl CliError {
+    /// For a failure because the log holds an event of a kind this build
+    /// does not know: its kind and number, and the arguments the
+    /// command is handed over with where they are not its own.
+    pub fn newer_log(&self) -> Option<(&str, u64, Option<&[String]>)> {
+        match self {
+            Self::Store(StoreError::UnknownKind { seq, kind }) => Some((kind, *seq, None)),
+            Self::HandOver { kind, seq, args } => Some((kind, *seq, Some(args))),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for CliError {
@@ -237,6 +259,14 @@ impl std::fmt::Display for CliError {
             }
             Self::Io(e) => write!(f, "{e}"),
             Self::Other(e) => write!(f, "{e}"),
+            Self::HandOver { kind, seq, .. } => write!(
+                f,
+                "{}",
+                StoreError::UnknownKind {
+                    seq: *seq,
+                    kind: kind.clone()
+                }
+            ),
         }
     }
 }
@@ -281,6 +311,16 @@ impl Loaded {
             by_seq,
             spot_check_due,
         }
+    }
+
+    /// The log as it stood when event `seq` was its last, folded again;
+    /// the whole log where it has no such event. `scope` is the
+    /// project's spot-check scope, as [`Project::load`] uses it.
+    pub fn as_at(&self, seq: u64, scope: crate::config::SpotScope) -> Result<Self, StoreError> {
+        let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
+        let log = self.log[..end].to_vec();
+        let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
+        Ok(Self::new(log, state, scope))
     }
 
     /// The event at `seq`, if the log has it.

@@ -2909,6 +2909,7 @@ dependencies = [
  "ris-core",
  "ris-store-sqlite",
  "ris-window",
+ "rusqlite",
  "rustix",
  "schemars",
  "serde",

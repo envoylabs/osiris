@@ -48,3 +48,6 @@ jsonschema.workspace = true
 serde_json.workspace = true
 ris-core.workspace = true
 boa_engine.workspace = true
+# Already built for the store: a test plants an event a newer build
+# would write, which no command of this build can write.
+rusqlite.workspace = true

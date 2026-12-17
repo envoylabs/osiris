@@ -251,6 +251,24 @@ impl SqliteStore {
     }
 }
 
+/// The structure of event `seq` from its stored JSON. One of a kind this
+/// build does not know is [`StoreError::UnknownKind`], since a newer
+/// build wrote it; any other failure is the engine's.
+fn decode_structure(seq: u64, json: &str) -> Result<Structure, StoreError> {
+    serde_json::from_str(json).map_err(|e| match unknown_kind(json) {
+        Some(kind) => StoreError::UnknownKind { seq, kind },
+        None => backend(e),
+    })
+}
+
+/// The `event` tag of a stored structure, where it names a kind this
+/// build does not know.
+fn unknown_kind(json: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let kind = value.get("event")?.as_str()?;
+    (!ris_core::event::known_kind(kind)).then(|| kind.to_owned())
+}
+
 fn hash_from(bytes: &[u8]) -> Result<Hash, StoreError> {
     let arr: [u8; 32] = bytes
         .try_into()
@@ -269,7 +287,7 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Event, StoreEr
     let text: Option<String> = r.get(7)?;
     let hash: Vec<u8> = r.get(8)?;
     Ok((|| {
-        let structure: Structure = serde_json::from_str(&structure).map_err(backend)?;
+        let structure = decode_structure(seq as u64, &structure)?;
         let text: Option<TextPart> = match text {
             Some(t) => Some(serde_json::from_str(&t).map_err(backend)?),
             None => None,

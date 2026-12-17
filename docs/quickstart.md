@@ -703,6 +703,17 @@ same reason a close run by any other `ris` than the one at `to` (an
 older one earlier on your `PATH`, one built by hand) is refused, and
 names the installed one.
 
+A `ris` that is still running when a newer one writes an event of a
+kind it does not know (a merge waiting its turn, a seat's process, the
+work of `ris done` or `ris merge`) hands what it was doing over to the
+installed program, which runs it in its place: the one at `to`, or
+without `[install]` the program at its own path, which installing a
+newer build replaces. A seat's process whose run had ended carries on
+from that run: the newer program records the run's stop and waits as
+the seat would have. Where the program it is handed to does not know
+the kind either, the command says so in plain words and gives the
+command to run again once a newer `ris` is installed.
+
 ## 5. Step three: review
 
 ```sh

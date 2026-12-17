@@ -48,6 +48,11 @@ struct Cli {
     /// processes the worker's checks start do not inherit it.
     #[arg(long = "work-in", hide = true, value_name = "DIR")]
     work_in: Option<PathBuf>,
+    /// The command was handed over by an older ris that met an event of
+    /// a kind it did not know (`ris::newer`), so it is not handed on
+    /// again. Given by that ris, never by hand.
+    #[arg(long = "handed-over", hide = true, global = true)]
+    handed_over: bool,
     #[command(subcommand)]
     command: Cmd,
 }
@@ -643,6 +648,22 @@ enum SeatCmd {
         /// it; `ris up` passes this where [runner] wait_for_work is on.
         #[arg(long)]
         wait: bool,
+        /// Carry on from a run an older ris was watching when it met an
+        /// event of a kind it did not know and handed its process over
+        /// (`ris::newer`): record the run's stop where that ris could
+        /// not, then wait as it would have. Given by that ris, never by
+        /// hand.
+        #[arg(long, hide = true)]
+        after_run: bool,
+        /// With `--after-run`: the exit status the older ris saw the
+        /// run end with; none where a signal ended it.
+        #[arg(
+            long,
+            hide = true,
+            requires = "after_run",
+            allow_negative_numbers = true
+        )]
+        status: Option<i32>,
     },
     /// Record that a seat's agent stopped when its process is gone
     /// without ris seeing it end.
@@ -918,7 +939,7 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
             CliError::NoActor(_) => ErrorKind::NoActor,
             CliError::Contended => ErrorKind::Contended,
-            CliError::Store(_) => ErrorKind::Store,
+            CliError::Store(_) | CliError::HandOver { .. } => ErrorKind::Store,
             CliError::Io(_) => ErrorKind::Io,
             CliError::Other(_) => ErrorKind::Other,
         },
@@ -985,7 +1006,7 @@ fn main() -> ExitCode {
     {
         eprintln!("ris: recording the work's process group: {e}");
     }
-    let code = finish(&cli, run(&cli));
+    let code = finish(&cli, run(&cli).map_err(|e| hand_over(&cli, e)));
     if let Some(dir) = &cli.work_in {
         use std::io::Write;
         let _ = std::io::stdout().flush();
@@ -995,6 +1016,54 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::from(code)
+}
+
+/// A command that failed because the log holds an event of a kind this
+/// build does not know is handed over to the installed program, which
+/// runs it in this process's place (D-236, `ris::newer`); where it
+/// cannot be, the failure says why in plain words. Any other failure is
+/// returned as it is.
+fn hand_over(cli: &Cli, e: CliError) -> CliError {
+    use std::os::unix::process::CommandExt;
+    let Some((kind, seq, own)) = e.newer_log() else {
+        return e;
+    };
+    let args: Vec<std::ffi::OsString> = match own {
+        Some(args) => args.iter().map(Into::into).collect(),
+        None => std::env::args_os().skip(1).collect(),
+    };
+    let program = installed_program();
+    match ris::newer::after_unknown_kind(kind, seq, cli.handed_over, program.as_deref(), &args) {
+        ris::newer::Next::HandOver {
+            program,
+            args: with,
+        } => {
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            let _ = std::io::stderr().flush();
+            // `exec` returns only when the program could not be run.
+            let failed = std::process::Command::new(&program).args(&with).exec();
+            CliError::Other(ris::newer::hand_over_failed(
+                kind,
+                seq,
+                &program,
+                &failed.to_string(),
+                &args,
+            ))
+        }
+        ris::newer::Next::Say(text) => CliError::Other(text),
+    }
+}
+
+/// The program a command is handed over to: the one `[install]` puts in
+/// place where the project has it, otherwise the program at this one's
+/// own path, which an install of a newer build replaces.
+fn installed_program() -> Option<PathBuf> {
+    let installed = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| ris::project::Project::find(&cwd).ok())
+        .and_then(|p| p.config.install.as_ref().map(|c| c.paths(&p.root).to));
+    installed.or_else(|| std::env::current_exe().ok())
 }
 
 /// Print what a command gave, its output or its failure, and the exit
@@ -1300,9 +1369,20 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
             cmd::seat::allow(p, actor, &read, &write)
         }
         SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
-        SeatCmd::Start { seat, quiet, wait } => {
-            cmd::seat::start(p, actor, seat, *quiet || json, *wait)
-        }
+        SeatCmd::Start {
+            seat,
+            quiet,
+            wait,
+            after_run,
+            status,
+        } => cmd::seat::start(
+            p,
+            actor,
+            seat,
+            *quiet || json,
+            *wait,
+            after_run.then_some(*status),
+        ),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),

@@ -792,6 +792,50 @@ pub fn verify_after(len: u64, head: Hash, events: &[Event]) -> Result<Verified, 
     })
 }
 
+/// Whether `kind` is the `event` tag of one of [`Structure`]'s
+/// variants: a kind of event this build knows. A stored event of a kind
+/// it does not know was written by a newer build.
+///
+/// The answer comes from serde's own derive: the tag alone is offered to
+/// [`Structure`]'s deserializer, whose rejection of a tag it does not
+/// have is the `unknown_variant` call of the error type, so no list of
+/// kinds is kept beside the enum and no error text is read.
+pub fn known_kind(kind: &str) -> bool {
+    let tag_alone =
+        serde::de::value::MapDeserializer::<_, KindProbe>::new(std::iter::once(("event", kind)));
+    !matches!(Structure::deserialize(tag_alone), Err(KindProbe::Unknown))
+}
+
+/// What [`known_kind`]'s deserializer was refused for: a tag
+/// [`Structure`] does not have, or anything else (a known kind offered
+/// without its fields).
+#[derive(Debug)]
+enum KindProbe {
+    Unknown,
+    Other,
+}
+
+impl std::fmt::Display for KindProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown => write!(f, "a kind of event this build does not know"),
+            Self::Other => write!(f, "not a whole event"),
+        }
+    }
+}
+
+impl std::error::Error for KindProbe {}
+
+impl serde::de::Error for KindProbe {
+    fn custom<T: std::fmt::Display>(_: T) -> Self {
+        Self::Other
+    }
+
+    fn unknown_variant(_: &str, _: &'static [&'static str]) -> Self {
+        Self::Unknown
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/event.rs"]
 mod tests;

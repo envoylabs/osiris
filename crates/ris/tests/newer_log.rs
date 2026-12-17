@@ -1,0 +1,302 @@
+//! A ris that meets an event of a kind it does not know, which a newer
+//! ris wrote, hands its command over to the installed program (D-236),
+//! and where that program does not know it either says so in plain
+//! words, never with the store's own error. A seat's process whose run's
+//! stop cannot be recorded hands itself over to carry on from that run,
+//! and the program it is handed to records the stop.
+//!
+//! The newer ris's event is planted in the store as a newer build would
+//! write it, since no build of this one writes a kind it does not know.
+//! A stand-in for the installed program records the arguments it was
+//! handed; a stand-in for the agent tool runs until the test lets it end.
+
+mod common;
+use common::Run;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// Records the arguments it was run with, one to a line, beside itself,
+/// and says it ran.
+const INSTALLED: &str = "#!/bin/sh\n\
+    printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\necho 'the installed ris ran'\n";
+
+/// Runs until the test writes its stop file, then finishes normally.
+const AGENT: &str = "#!/bin/sh\n\
+    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
+    echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}'\nexit 0\n";
+
+/// The kind of the planted event: one no build of ris has.
+const KIND: &str = "a_kind_no_build_has";
+
+struct Rig {
+    repo: PathBuf,
+    bin: PathBuf,
+}
+
+impl Rig {
+    /// A project with a phase open and the seat rook, whose agent is the
+    /// stand-in. With `installed`, `[install]` names the stand-in for
+    /// the installed program; without, there is no `[install]`.
+    fn new(name: &str, installed: bool) -> Self {
+        let base = std::env::temp_dir().join(format!("ris-newer-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let repo = base.join("repo");
+        let bin = base.join("bin");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        for (file, body) in [("fake-agent", AGENT), ("installed-ris", INSTALLED)] {
+            fs::write(bin.join(file), body).unwrap();
+            fs::set_permissions(bin.join(file), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let rig = Self { repo, bin };
+        rig.git(&["init", "-q", "-b", "main"]);
+        fs::write(rig.repo.join("README"), "base\n").unwrap();
+        rig.git(&["add", "-A"]);
+        rig.git(&["commit", "-q", "-m", "base"]);
+        rig.ok(&["init", "--local"]);
+        // The check leaves a file, so a test can tell whether it ran.
+        fs::write(
+            rig.repo.join(".osiris/checks.toml"),
+            "[checks.ran]\ncommand = \"touch check-ran\"\n",
+        )
+        .unwrap();
+        // The install's own directory is the test's, so nothing of the
+        // machine's is read; no item is merged, so nothing is built.
+        let install = if installed {
+            format!(
+                "[install]\nbuild = \"true\"\nartifact = \"ris\"\nto = \"{}\"\ndir = \"{}\"\n",
+                rig.bin.join("installed-ris").display(),
+                base.join("install").display()
+            )
+        } else {
+            String::new()
+        };
+        fs::write(
+            rig.repo.join(".osiris/config.toml"),
+            format!(
+                "denylist = [\"example client\"]\ndocs_item = false\n\
+                 [runner]\nprogram = \"fake-agent\"\npreflight = false\nwait_for_work = false\n\
+                 [agents.rook]\nrole = \"builder\"\n{install}"
+            ),
+        )
+        .unwrap();
+        rig.ok(&["phase", "open", "newer"]);
+        rig
+    }
+
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+            .args(args)
+            .current_dir(&self.repo)
+            .run();
+        assert!(out.status.success(), "git {}", args.join(" "));
+    }
+
+    /// `ris <args>` in `dir` as `agent`, with the stand-ins first on PATH.
+    fn ris_in(&self, dir: &Path, agent: &str, args: &[&str]) -> Output {
+        let path = format!(
+            "{}:{}",
+            self.bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        common::ris_command(dir, Some(agent))
+            .args(args)
+            .env("PATH", path)
+            .run()
+    }
+
+    fn ris(&self, args: &[&str]) -> Output {
+        self.ris_in(&self.repo, "person", args)
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.ris(args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn store(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.repo.join(".osiris/store.sqlite")).unwrap()
+    }
+
+    /// Append an event of [`KIND`] after the last, as a newer build
+    /// would store it, and return its number.
+    fn plant(&self) -> u64 {
+        let store = self.store();
+        store
+            .execute(
+                "INSERT INTO events (seq, version, prev, at, structure, text_hash, salt, text, hash)
+                 SELECT seq + 1, version, hash, at, ?1, text_hash, NULL, NULL, hash
+                 FROM events ORDER BY seq DESC LIMIT 1",
+                [format!("{{\"event\":\"{KIND}\"}}")],
+            )
+            .unwrap();
+        store
+            .query_row("SELECT MAX(seq) FROM events", [], |r| r.get::<_, i64>(0))
+            .unwrap() as u64
+    }
+
+    /// Take the planted event `seq` out again: the log as a ris that
+    /// knows its kind would go on reading it, for the steps after a
+    /// hand-over that the newer program takes.
+    fn unplant(&self, seq: u64) {
+        self.store()
+            .execute("DELETE FROM events WHERE seq = ?1", [seq as i64])
+            .unwrap();
+    }
+
+    /// The arguments the stand-in for the installed program was handed,
+    /// once it has been run.
+    fn handed(&self) -> Option<Vec<String>> {
+        fs::read_to_string(self.bin.join("handed"))
+            .ok()
+            .map(|t| t.lines().map(str::to_owned).collect())
+    }
+
+    /// The log's events of `kind`.
+    fn events(&self, kind: &str) -> Vec<serde_json::Value> {
+        self.ok(&["log"])
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|e| e["structure"]["event"] == kind)
+            .collect()
+    }
+}
+
+/// No agent outlives its test.
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = fs::write(self.repo.join(".osiris/stop-rook"), "");
+    }
+}
+
+fn said(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+#[test]
+fn a_log_with_no_such_event_reads_as_it_did() {
+    let rig = Rig::new("none", true);
+    rig.ok(&["status"]);
+    assert_eq!(rig.handed(), None);
+}
+
+#[test]
+fn a_command_meeting_an_unknown_kind_is_handed_to_the_installed_program() {
+    let rig = Rig::new("handed", true);
+    rig.plant();
+    let out = rig.ris(&["status"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "the installed ris ran\n"
+    );
+    assert_eq!(
+        rig.handed().unwrap(),
+        vec!["--handed-over".to_owned(), "status".to_owned()]
+    );
+}
+
+#[test]
+fn a_command_that_cannot_be_handed_to_a_ris_that_knows_the_kind_says_so_plainly() {
+    // No `[install]`: the command is handed to the program at its own
+    // path, which is this build and does not know the kind either.
+    let rig = Rig::new("plain", false);
+    let seq = rig.plant();
+    let out = rig.ris(&["status"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let text = said(&out);
+    assert!(
+        text.contains(&format!(
+            "event {seq} of the log is of a kind this ris does not know (`{KIND}`): a newer ris wrote it, \
+             and this ris, which an older one handed the command to, does not know it either"
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("next: install a ris that knows it, and run `ris status` again"),
+        "{text}"
+    );
+    assert!(!text.contains("store:"), "{text}");
+    assert!(!text.contains("unknown variant"), "{text}");
+}
+
+#[test]
+fn done_meeting_an_unknown_kind_runs_no_check_and_says_so_plainly() {
+    let rig = Rig::new("done", false);
+    rig.ok(&["item", "add", "the work", "--check", "ran"]);
+    rig.ok(&["worktree", "rook"]);
+    let tree = rig.repo.with_file_name("repo-rook");
+    let claimed = rig.ris_in(&tree, "rook", &["claim", "I-1"]);
+    assert!(claimed.status.success(), "{}", said(&claimed));
+    rig.plant();
+    let out = rig.ris_in(&tree, "rook", &["done", "I-1"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let text = said(&out);
+    assert!(
+        text.contains(&format!("is of a kind this ris does not know (`{KIND}`)")),
+        "{text}"
+    );
+    assert!(text.contains("run `ris done I-1` again"), "{text}");
+    assert!(!text.contains("store:"), "{text}");
+    assert!(!tree.join("check-ran").exists());
+}
+
+#[test]
+fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program() {
+    let rig = Rig::new("seat", true);
+    rig.ok(&["up", "rook"]);
+    common::until("rook's run started", || {
+        !rig.events("run_started").is_empty()
+    });
+    let seq = rig.plant();
+    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    common::until("rook's process handed over", || rig.handed().is_some());
+    let handed = rig.handed().unwrap();
+    assert_eq!(
+        handed,
+        [
+            "--handed-over",
+            "seat",
+            "start",
+            "rook",
+            "--after-run",
+            "--status=0",
+            "--quiet"
+        ]
+    );
+
+    // The newer program, given those arguments, records the run's stop
+    // with the status the older one saw, and starts no run of its own.
+    rig.unplant(seq);
+    assert!(rig.events("run_stopped").is_empty());
+    let args: Vec<&str> = handed.iter().map(String::as_str).collect();
+    let out = rig.ris(&args);
+    assert!(out.status.success(), "{}", said(&out));
+    let stops = rig.events("run_stopped");
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_eq!(stops[0]["structure"]["seat"], "rook");
+    assert_eq!(stops[0]["structure"]["status"], 0);
+    assert_eq!(rig.events("run_started").len(), 1);
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .starts_with("rook stopped (exit 0); its output is in .osiris/runs/rook-"),
+        "{}",
+        said(&out)
+    );
+}

@@ -74,6 +74,20 @@ fn sample_log() -> Vec<Event> {
 }
 
 #[test]
+fn every_kind_this_build_writes_is_known_and_no_other() {
+    for e in sample_log() {
+        let json = serde_json::to_value(&e.structure).unwrap();
+        let kind = json["event"].as_str().unwrap();
+        assert!(known_kind(kind), "{kind}");
+    }
+    assert!(known_kind("run_stopped"));
+    assert!(!known_kind("a_kind_no_build_has"));
+    // The tag as stored, not the variant's name in the code.
+    assert!(!known_kind("RunStopped"));
+    assert!(!known_kind(""));
+}
+
+#[test]
 fn a_fresh_log_verifies() {
     let log = sample_log();
     let v = verify(&log).unwrap();

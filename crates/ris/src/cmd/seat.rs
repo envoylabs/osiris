@@ -435,12 +435,20 @@ fn refuse_setup_undoing_limits(
 /// a wait while the phase is open, and the seat is run again once there
 /// is something for its role (`ris::wait`); one line for each run, and
 /// one for how the wait ended.
+///
+/// With `after_run`, the process is one an older ris handed over
+/// (`ris::newer`) once the run it was watching had ended, with the exit
+/// status it saw: that run takes the place of the first start, its stop
+/// recorded here where the older ris could not record it. Where this
+/// process in turn meets an event of a kind it does not know after a run
+/// has begun, it hands itself over the same way.
 pub(crate) fn start(
     p: &mut Project,
     actor: &Actor,
     seat: &str,
     quiet: bool,
     wait: bool,
+    after_run: Option<Option<i32>>,
 ) -> Result<Output, CliError> {
     let role = p
         .config
@@ -450,8 +458,13 @@ pub(crate) fn start(
         .ok_or_else(|| CliError::UnknownAgent(seat.to_owned()))?;
     let mut said = Vec::new();
     let mut last: Option<Ran> = None;
+    let mut taken = after_run;
     loop {
-        let ran = match start_once(p, actor, seat, quiet) {
+        let begun = match taken.take() {
+            Some(status) => taken_over(p, actor, seat, status),
+            None => start_once(p, actor, seat, quiet, wait),
+        };
+        let ran = match begun {
             Ok(ran) => ran,
             // Started again from a wait, and another run of the seat (the
             // person's `ris up`) was recorded first: it is running.
@@ -466,7 +479,7 @@ pub(crate) fn start(
         };
         said.push(ran.line(seat));
         let waited = if wait {
-            wait_for_work(p, seat, role)?
+            wait_for_work(p, seat, role).map_err(|e| handed_on(e, seat, quiet, wait, ran.status))?
         } else {
             Waited::Not
         };
@@ -530,22 +543,26 @@ enum Waited {
 /// look again each time the log moves (`ris::log_wait`) until
 /// `ris::wait::next` says to start it again or to stop. Every reason to
 /// start or stop is an event, so nothing is looked at between moves.
+/// A log this build cannot read because a newer one wrote it is the
+/// error, for the process to hand itself over; any other ends the wait.
 fn wait_for_work(p: &Project, seat: &str, role: ris::config::Role) -> Result<Waited, CliError> {
     let name = AgentName(seat.to_owned());
-    let Some((len, since)) = waits_from(p, &name, role)? else {
+    let Some((stop, since)) = waits_from(p, &name, role)? else {
         return Ok(Waited::Not);
     };
     let Some(_held) = hold_wait_lock(p, seat)? else {
         return Ok(Waited::Ended("another process is waiting for it"));
     };
-    let mut seen = len;
+    // From the stop, so what the log gained since is looked at at once.
+    let mut seen = stop;
     loop {
-        let Ok(head) = ris::log_wait::until_past(p, seen) else {
-            return Ok(Waited::Ended("the log could not be read"));
+        seen = match ris::log_wait::until_past(p, seen) {
+            Ok(head) => head,
+            Err(e) => return unread(e),
         };
-        seen = head;
-        let Ok(l) = p.load() else {
-            return Ok(Waited::Ended("the log could not be read"));
+        let l = match p.load() {
+            Ok(l) => l,
+            Err(e) => return unread(e),
         };
         match ris::wait::next(&l, &name, role, &since) {
             ris::wait::Next::Start => return Ok(Waited::Again),
@@ -555,17 +572,29 @@ fn wait_for_work(p: &Project, seat: &str, role: ris::config::Role) -> Result<Wai
     }
 }
 
+/// How a wait ends on failing to read the log with `e`: on the error
+/// where a newer ris wrote what it could not read, so the process hands
+/// itself over; otherwise as a wait that ends.
+fn unread(e: CliError) -> Result<Waited, CliError> {
+    match e.newer_log() {
+        Some(_) => Err(e),
+        None => Ok(Waited::Ended("the log could not be read")),
+    }
+}
+
 /// Where `seat`'s wait, in `role`, starts, when the run that just ended
-/// is one a seat waits after: the log's length now, from which to follow
-/// it, and the phase and queue to compare each look with
-/// (`ris::wait::Since`). `None` when the run is not one a seat waits
-/// after.
+/// is one a seat waits after: the number of the run's stop in the log,
+/// from which to follow it, and the phase and queue to compare each look
+/// with (`ris::wait::Since`), as they stood at that stop, so that work
+/// that came while the stop was recorded, or before a newer ris took the
+/// process over, still starts it. `None` when the run is not one a seat
+/// waits after.
 fn waits_from(
     p: &Project,
     seat: &AgentName,
     role: ris::config::Role,
 ) -> Result<Option<(u64, ris::wait::Since)>, CliError> {
-    let l = p.load()?;
+    let l = at_stop(p, p.load()?, seat)?;
     let reason = ris::status::summary_seats(p, &l, &|_| true)
         .into_iter()
         .find(|s| s.seat == seat.0)
@@ -577,6 +606,96 @@ fn waits_from(
         .then(|| ris::wait::since(&l, seat, role))
         .flatten()
         .map(|since| (l.state.len, since)))
+}
+
+/// The log `now` as it stood at `seat`'s latest stop, that stop its
+/// last event; `now` itself where the seat has none recorded.
+fn at_stop(
+    p: &Project,
+    now: ris::project::Loaded,
+    seat: &AgentName,
+) -> Result<ris::project::Loaded, CliError> {
+    match latest_stop(&now.log, seat) {
+        Some(stop) => Ok(now.as_at(stop, p.config.spot_check.scope)?),
+        None => Ok(now),
+    }
+}
+
+/// The number of `seat`'s latest `RunStopped` in `log`.
+fn latest_stop(log: &[ris_core::event::Event], seat: &AgentName) -> Option<u64> {
+    log.iter()
+        .rev()
+        .find(|e| matches!(&e.structure, Structure::RunStopped { seat: s, .. } if s == seat))
+        .map(|e| e.seq)
+}
+
+/// The run of `seat` that an older ris was watching when it handed the
+/// seat's process over, having seen it end with `status`: its stop is
+/// recorded here where the log still has it running and no process
+/// holds it, as the older ris could not record it; a run that another
+/// process now holds is left to that process.
+fn taken_over(
+    p: &mut Project,
+    actor: &Actor,
+    seat: &str,
+    status: Option<i32>,
+) -> Result<Ran, CliError> {
+    let l = p.load()?;
+    let name = AgentName(seat.to_owned());
+    let at = l.state.running.get(&name).copied();
+    if at.is_some() && !ris::status::run_alive(p, seat) {
+        let usage = gone_run_used(p, &l, seat);
+        p.run(&Command::RunStop {
+            seat: name.clone(),
+            actor: actor.clone(),
+            status,
+            usage,
+        })?;
+    }
+    let started = at
+        .or_else(|| latest_start(&l.log, &name))
+        .unwrap_or_default();
+    Ok(Ran {
+        status,
+        log: shown_run_file(p, seat, started),
+    })
+}
+
+/// The number of `seat`'s latest `RunStarted` in `log`.
+fn latest_start(log: &[ris_core::event::Event], seat: &AgentName) -> Option<u64> {
+    log.iter()
+        .rev()
+        .find(|e| matches!(&e.structure, Structure::RunStarted { seat: s, .. } if s == seat))
+        .map(|e| e.seq)
+}
+
+/// A run of a seat's process failed with `e` once its agent had run, to
+/// the exit status `status`: where a newer ris wrote what this one could
+/// not read, the process is handed over (`ris::newer`) to carry on from
+/// that run, with the arguments it was started with; any other failure
+/// is `e`.
+fn handed_on(e: CliError, seat: &str, quiet: bool, wait: bool, status: Option<i32>) -> CliError {
+    let Some((kind, seq, _)) = e.newer_log() else {
+        return e;
+    };
+    CliError::HandOver {
+        kind: kind.to_owned(),
+        seq,
+        args: carry_on_args(seat, quiet, wait, status),
+    }
+}
+
+/// The arguments of the `ris seat start` that carries on from a run of
+/// `seat` that ended with `status`, started with `quiet` and `wait`.
+fn carry_on_args(seat: &str, quiet: bool, wait: bool, status: Option<i32>) -> Vec<String> {
+    let mut args: Vec<String> = ["seat", "start", seat, "--after-run"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    args.extend(status.map(|s| format!("--status={s}")));
+    args.extend(quiet.then(|| "--quiet".to_owned()));
+    args.extend(wait.then(|| "--wait".to_owned()));
+    args
 }
 
 /// Take `seat`'s wait lock and write this process's id into it, so
@@ -599,7 +718,13 @@ fn hold_wait_lock(p: &Project, seat: &str) -> Result<Option<std::fs::File>, CliE
 
 /// One run of a seat's agent through the runner, its start and stop
 /// recorded around it.
-fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran, CliError> {
+fn start_once(
+    p: &mut Project,
+    actor: &Actor,
+    seat: &str,
+    quiet: bool,
+    wait: bool,
+) -> Result<Ran, CliError> {
     let cfg = p
         .config
         .agents
@@ -666,11 +791,7 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
     })?;
     let at = l.state.running[&name];
     let log = ris::runner::run_file(&runs_dir(p), seat, at);
-    let shown_log = log
-        .strip_prefix(&p.root)
-        .unwrap_or(&log)
-        .display()
-        .to_string();
+    let shown_log = shown_run_file(p, seat, at);
     let program = adapter.program(&p.config.runner);
     // The run holds a lock for as long as this process lives, so `ris
     // up` can tell a run whose process is gone (killed, or the machine
@@ -695,7 +816,8 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
         actor: actor.clone(),
         status,
         usage,
-    })?;
+    })
+    .map_err(|e| handed_on(e, seat, quiet, wait, status))?;
     drop(held);
     let status = result.map_err(|e| {
         // `[runner] program` is read only by an adapter that takes its
@@ -888,6 +1010,16 @@ pub(crate) fn clear_gone_runs(
 /// Where the project keeps its runs' output.
 fn runs_dir(p: &Project) -> PathBuf {
     p.root.join(ris::project::DIR).join("runs")
+}
+
+/// The output file of `seat`'s run started at event `at`, as shown: from
+/// the project's root.
+fn shown_run_file(p: &Project, seat: &str, at: u64) -> String {
+    let log = ris::runner::run_file(&runs_dir(p), seat, at);
+    log.strip_prefix(&p.root)
+        .unwrap_or(&log)
+        .display()
+        .to_string()
 }
 
 /// The items the run whose `RunStarted` is the event at `at` began
