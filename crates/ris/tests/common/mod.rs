@@ -19,7 +19,7 @@ pub use ris::{RIS, program_command, ris, ris_command};
 #[allow(unused_imports)]
 pub use run::{Run, describe, exited, finish, finish_within, stop};
 #[allow(unused_imports)]
-pub use seat::{run_described, until_seat};
+pub use seat::{run_described, until_seats};
 #[allow(unused_imports)]
 pub use sources::{Call, Called, calls, parse_rust, test_sources, tests_dir};
 #[allow(unused_imports)]
@@ -38,14 +38,22 @@ pub const DEADLINE: Duration = Duration::from_secs(180);
 /// Wait until `done` holds, looking again every 50 ms, or fail naming
 /// `what` once [`DEADLINE`] has passed.
 pub fn until(what: &str, done: impl FnMut() -> bool) {
-    until_within(what, DEADLINE, done);
+    until_within(DEADLINE, done, || what.to_owned());
 }
 
-/// As [`until`], failing once `bound` has passed.
-pub fn until_within(what: &str, bound: Duration, mut done: impl FnMut() -> bool) {
+/// Wait until `done` holds, looking again every 50 ms, or fail once
+/// `bound` has passed with the text `failed` gives, which is worked out
+/// only then. Every wait of the tests is this one loop.
+pub fn until_within(
+    bound: Duration,
+    mut done: impl FnMut() -> bool,
+    failed: impl FnOnce() -> String,
+) {
     let start = Instant::now();
     while !done() {
-        assert!(start.elapsed() < bound, "timed out: {what}");
+        if start.elapsed() >= bound {
+            panic!("timed out: {}", failed());
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }

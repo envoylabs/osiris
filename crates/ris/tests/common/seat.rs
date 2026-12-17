@@ -9,18 +9,13 @@ use std::path::Path;
 const RUN_TAIL: usize = 20;
 
 /// Wait until `done` holds, or fail once [`super::DEADLINE`] has passed
-/// naming `what` and describing `seat`'s run in the project at `root`
-/// ([`run_described`]).
-pub fn until_seat(root: &Path, seat: &str, what: &str, mut done: impl FnMut() -> bool) {
-    let start = std::time::Instant::now();
-    while !done() {
-        assert!(
-            start.elapsed() < super::DEADLINE,
-            "timed out: {what}\n{}",
-            run_described(root, seat)
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+/// naming `what` and describing the run of each of `seats` in the
+/// project at `root` ([`run_described`]).
+pub fn until_seats(root: &Path, seats: &[&str], what: &str, done: impl FnMut() -> bool) {
+    super::until_within(super::DEADLINE, done, || {
+        let runs: Vec<String> = seats.iter().map(|seat| run_described(root, seat)).collect();
+        format!("{what}\n{}", runs.join("\n"))
+    });
 }
 
 /// Where `seat`'s latest run in the project at `root` stands, as files

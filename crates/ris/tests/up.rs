@@ -17,6 +17,9 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+/// The seats [`Rig::new`] declares.
+const SEATS: [&str; 3] = ["heron", "rook", "wren"];
+
 struct Rig {
     repo: PathBuf,
     bin: PathBuf,
@@ -111,6 +114,12 @@ impl Rig {
     /// Wait until `f` holds, or fail at the tests' deadline.
     fn until(&self, what: &str, f: impl Fn(&Self) -> bool) {
         common::until(what, || f(self));
+    }
+
+    /// As [`Rig::until`] for a wait on `seats`' runs: a failure describes
+    /// where each of their runs stood ([`common::run_described`]).
+    fn until_seats(&self, seats: &[&str], what: &str, f: impl Fn(&Self) -> bool) {
+        common::until_seats(&self.repo, seats, what, || f(self));
     }
 }
 
@@ -216,9 +225,9 @@ fn a_wait_ends_as_soon_as_its_condition_holds() {
 #[should_panic(expected = "timed out: a condition that never holds")]
 fn a_wait_for_what_never_happens_fails_naming_it() {
     common::until_within(
-        "a condition that never holds",
         std::time::Duration::from_millis(100),
         || false,
+        || "a condition that never holds".to_owned(),
     );
 }
 
@@ -323,10 +332,10 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     // Down: every seat is paused and lets its agent finish.
     let out = rig.ok(None, &["down"]);
     assert!(out.contains("rook: paused"), "{out}");
-    for seat in ["heron", "rook", "wren"] {
+    for seat in SEATS {
         fs::write(rig.repo.join(format!(".osiris/stop-{seat}")), "").unwrap();
     }
-    rig.until("all stopped", |r| running(r).is_empty());
+    rig.until_seats(&SEATS, "all stopped", |r| running(r).is_empty());
     assert_eq!(rig.events("run_stopped").len(), 3);
     assert!(
         rig.repo.with_file_name("repo-rook").exists(),
@@ -350,7 +359,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     assert!(!out.contains("heron"), "{out}");
     rig.until("rook running", |r| running(r) == ["rook"]);
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
-    rig.until("rook stopped", |r| running(r).is_empty());
+    rig.until_seats(&["rook"], "rook stopped", |r| running(r).is_empty());
 
     // Followed with --json, every line out is an envelope: JSON lines,
     // with no text or trailing document mixed in.
@@ -397,7 +406,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
         "{out}"
     );
     fs::write(rig.repo.join(".osiris/stop-wren"), "").unwrap();
-    rig.until("wren stopped", |r| running(r).is_empty());
+    rig.until_seats(&["wren"], "wren stopped", |r| running(r).is_empty());
 }
 
 fn head_branch(dir: &std::path::Path) -> String {
@@ -570,8 +579,8 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
 
     // Stopped: rebased, with its own commit on top of the phase branch.
     rig.stop_all();
-    common::until_seat(&rig.repo, "rook", "rook stopped", || {
-        rig.events("run_stopped").len() == 1
+    rig.until_seats(&["rook"], "rook stopped", |r| {
+        r.events("run_stopped").len() == 1
     });
     let out = rig.ok(None, &["up", "rook"]);
     assert!(
@@ -625,8 +634,8 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
     rig.stop_all();
-    common::until_seat(&rig.repo, "rook", "rook stopped", || {
-        rig.events("run_stopped").len() == 1
+    rig.until_seats(&["rook"], "rook stopped", |r| {
+        r.events("run_stopped").len() == 1
     });
     let out = rig.ok(None, &["up", "rook"]);
     let kept = format!("rook-kept-{}", &own[..12]);
@@ -833,7 +842,7 @@ fn summary_shows_each_seat_under_its_first_line() {
     // Each run ends its own way, heron's while it holds an item.
     rig.ok(Some("heron"), &["claim", "I-1"]);
     rig.ok(None, &["up"]);
-    rig.until("every seat's run has ended", |r| {
+    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
         seats(r)
             .as_array()
             .unwrap()
@@ -998,7 +1007,7 @@ fn status_says_why_each_stopped_seat_stopped() {
         "{seats}"
     );
     rig.ok(None, &["up"]);
-    rig.until("every seat's run has ended", |r| {
+    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
         let v = status(r);
         v["data"]["seats"]
             .as_array()
@@ -1076,7 +1085,7 @@ fn a_seat_that_stops_with_work_ready_for_it_is_not_said_to_have_nothing_left() {
         common::validate_output(&[command], &serde_json::to_string(&v).unwrap());
         v
     };
-    rig.until("every seat's run has ended", |r| {
+    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
         json(r, "status")["data"]["seats"]
             .as_array()
             .unwrap()
@@ -1291,8 +1300,8 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
     rig.stop_all();
-    common::until_seat(&rig.repo, "rook", "rook stopped", || {
-        rig.events("run_stopped").len() == 1
+    rig.until_seats(&["rook"], "rook stopped", |r| {
+        r.events("run_stopped").len() == 1
     });
     let rebase = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])

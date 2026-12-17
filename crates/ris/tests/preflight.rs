@@ -11,7 +11,6 @@ use common::Run;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
 
 struct Rig {
     repo: PathBuf,
@@ -112,23 +111,22 @@ impl Rig {
     /// that `ris status` shows as not running may be one that has not
     /// started yet. The stop in the log is what says the run is over.
     fn stopped(&self, nth: usize) {
-        // The tests' deadline: the wait ends as soon as the stop is
-        // there.
-        let bound = common::DEADLINE;
-        let start = Instant::now();
-        while self.logged("run_stopped") < nth {
-            assert!(
-                start.elapsed() < bound,
-                "run {nth} of the seat had not recorded its stop after {bound:?}: \
-                 the log holds {} run_started and {} run_stopped; status: {}; \
-                 {}",
-                self.logged("run_started"),
-                self.logged("run_stopped"),
-                self.seat(),
-                common::run_described(&self.repo, "rook")
-            );
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        common::until_within(
+            common::DEADLINE,
+            || self.logged("run_stopped") >= nth,
+            || {
+                format!(
+                    "run {nth} of the seat had not recorded its stop after {:?}: \
+                     the log holds {} run_started and {} run_stopped; status: {}; \
+                     {}",
+                    common::DEADLINE,
+                    self.logged("run_started"),
+                    self.logged("run_stopped"),
+                    self.seat(),
+                    common::run_described(&self.repo, "rook")
+                )
+            },
+        );
         assert_eq!(self.seat()["running"], false);
     }
 }
