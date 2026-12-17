@@ -430,18 +430,19 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super:
     };
     let usage = RunUsage {
         partial: false,
-        models: vec![tokens.clone()],
+        // Taken from the one model below by `Used::new`.
+        models: Vec::new(),
         turns: None,
         messages: agent_messages(&records),
         tool_calls: tool_uses(text).len() as u64,
         largest_prompt: None,
         shares: vec![Share {
             to: worked(&records, holding),
-            models: vec![tokens],
+            models: vec![tokens.clone()],
         }],
     };
     // The tool names no model.
-    Some(super::super::Used::new(usage, |_| None))
+    Some(super::super::Used::new(usage, [(None, tokens)]))
 }
 
 /// Who a run's tokens go to, since the tool reports them once for the

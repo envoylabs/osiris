@@ -242,3 +242,33 @@ fn a_seat_reading_by_shell_needs_a_command_to_read_with() {
         );
     }
 }
+
+#[test]
+fn a_use_holds_each_models_name_beside_its_own_tokens() {
+    let tokens = |input| ModelTokens {
+        input,
+        ..ModelTokens::default()
+    };
+    // The use given holds other tokens; the models given replace them.
+    let usage = RunUsage {
+        models: vec![tokens(1)],
+        ..RunUsage::default()
+    };
+    let used = Used::new(
+        usage,
+        [
+            (Some("a-model".to_owned()), tokens(10)),
+            (None, tokens(20)),
+            (Some("c-model".to_owned()), tokens(30)),
+        ],
+    );
+    assert_eq!(
+        used.models().collect::<Vec<_>>(),
+        [
+            (Some("a-model"), &tokens(10)),
+            (None, &tokens(20)),
+            (Some("c-model"), &tokens(30)),
+        ]
+    );
+    assert_eq!(used.usage().models, [tokens(10), tokens(20), tokens(30)]);
+}

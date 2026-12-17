@@ -1261,14 +1261,16 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         seat: agent("rook"),
         actor: Actor::Person,
         status: Some(0),
-        usage: Some(crate::command::RunUsed::new(usage.clone(), |n| {
+        usage: Some(crate::command::RunUsed::new(
+            usage.clone(),
             [
                 ModelName::Named(t("a-model")),
                 ModelName::LeftOut,
                 ModelName::NotGiven,
-            ][n]
-                .clone()
-        })),
+            ]
+            .into_iter()
+            .zip(usage.models.clone()),
+        )),
     });
     let written = &h.log[before..];
     assert_eq!(written.len(), 2, "the stop and one record of its use");
@@ -1291,7 +1293,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
 }
 
 #[test]
-fn a_run_used_names_no_position_past_the_models_the_run_used() {
+fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
     let mut h = with_phase_and_item();
     h.must(Command::RunStart {
         seat: agent("rook"),
@@ -1300,13 +1302,23 @@ fn a_run_used_names_no_position_past_the_models_the_run_used() {
         model: None,
         reasoning: None,
     });
-    let usage = crate::primitives::RunUsage {
-        models: vec![crate::primitives::ModelTokens::default()],
+    let tokens = |input| crate::primitives::ModelTokens {
+        input,
         ..Default::default()
     };
-    // A reader that would leave out every position it is asked for: the
-    // event lists only the run's one model.
-    let used = crate::command::RunUsed::new(usage, |_| ModelName::LeftOut);
+    // The use given holds three models' tokens; the run's models are the
+    // two pairs, and they replace them.
+    let usage = crate::primitives::RunUsage {
+        models: vec![tokens(1), tokens(2), tokens(3)],
+        ..Default::default()
+    };
+    let used = crate::command::RunUsed::new(
+        usage,
+        [
+            (ModelName::LeftOut, tokens(10)),
+            (ModelName::Named(t("b-model")), tokens(20)),
+        ],
+    );
     let before = h.log.len();
     h.must(Command::RunStop {
         seat: agent("rook"),
@@ -1314,10 +1326,19 @@ fn a_run_used_names_no_position_past_the_models_the_run_used() {
         status: Some(0),
         usage: Some(used),
     });
-    assert!(matches!(
-        &h.log[before + 1].structure,
-        Structure::RunUsed { left_out, .. } if *left_out == [0]
-    ));
+    let recorded = &h.log[before + 1];
+    let Structure::RunUsed {
+        usage, left_out, ..
+    } = &recorded.structure
+    else {
+        panic!("not a run's use: {:?}", recorded.structure)
+    };
+    assert_eq!(usage.models, [tokens(10), tokens(20)]);
+    assert_eq!(*left_out, [0]);
+    let said = |field| recorded.text_field(field).map(|t| t.as_str().to_owned());
+    assert_eq!(said("model.0"), None);
+    assert_eq!(said("model.1").as_deref(), Some("b-model"));
+    assert_eq!(said("model.2"), None, "no name past the run's models");
 }
 
 #[test]

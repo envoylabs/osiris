@@ -70,8 +70,9 @@ pub struct Setup {
 
 /// What a run used, as its output reports it (`Adapter::run_usage`):
 /// the numbers, and the name of each model in `usage.models`, in its
-/// order, where the output names it. Built only by [`Used::new`], so it
-/// holds exactly one name for each model.
+/// order, where the output names it. Built only by [`Used::new`], from
+/// one list of each model's name with its tokens, so it holds exactly
+/// one name for each model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Used {
     usage: RunUsage,
@@ -79,12 +80,22 @@ pub struct Used {
 }
 
 impl Used {
-    /// The use `usage`, with the name of each of its models as `name`
-    /// gives it for the model's position, `None` where the output names
-    /// none.
-    pub fn new(usage: RunUsage, name: impl FnMut(usize) -> Option<String>) -> Used {
-        let names = (0..usage.models.len()).map(name).collect();
-        Used { usage, names }
+    /// The use `usage` of the run's `models`, each its name (`None`
+    /// where the output names none) with its tokens, in order; the use's
+    /// own `models` are replaced by those tokens, so each name is beside
+    /// its own.
+    pub fn new(
+        usage: RunUsage,
+        models: impl IntoIterator<Item = (Option<String>, ModelTokens)>,
+    ) -> Used {
+        let (names, tokens) = models.into_iter().unzip();
+        Used {
+            usage: RunUsage {
+                models: tokens,
+                ..usage
+            },
+            names,
+        }
     }
 
     /// The numbers.

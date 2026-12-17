@@ -346,24 +346,22 @@ fn holding_nothing(text: &str) -> Option<crate::adapter::Used> {
 #[test]
 fn a_run_gives_its_turns_tokens_as_reported_and_no_spend() {
     let used = holding_nothing(FINISHED).expect("a completed turn reports its use");
+    let reported = ModelTokens {
+        input: 24763,
+        output: Some(122),
+        cache_read: 24448,
+        cache_write: 0,
+        reasoning_output: Some(0),
+        spend_nano_usd: None,
+    };
     assert_eq!(
-        used.models().map(|(name, _)| name).collect::<Vec<_>>(),
-        [None],
-        "the tool names no model"
+        used.models().collect::<Vec<_>>(),
+        [(None, &reported)],
+        "the tool names no model, beside the run's one model's tokens"
     );
     let u = used.usage();
     assert!(!u.partial);
-    assert_eq!(
-        u.models,
-        [ModelTokens {
-            input: 24763,
-            output: Some(122),
-            cache_read: 24448,
-            cache_write: 0,
-            reasoning_output: Some(0),
-            spend_nano_usd: None,
-        }]
-    );
+    assert_eq!(u.models, [reported]);
     assert_eq!(u.turns, None, "the tool reports no count of turns");
     assert_eq!(u.messages, 1);
     // One command, started and completed under one id.

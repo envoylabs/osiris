@@ -64,11 +64,11 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
         }
         None => return None,
     };
-    let (names, models): (Vec<Option<String>>, Vec<ModelTokens>) = models.into_iter().unzip();
-    let shares = shares(&walk, &names, &models, partial);
+    let shares = shares(&walk, &models, partial);
     let usage = RunUsage {
         partial,
-        models,
+        // Taken from `models` by `Used::new`.
+        models: Vec::new(),
         turns,
         messages: walk.messages.len() as u64,
         tool_calls: tool_uses(text).len() as u64,
@@ -80,9 +80,7 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
             .max(),
         shares,
     };
-    // `names` and `models` are the two halves of one list, so a model's
-    // name is at its own position.
-    Some(Used::new(usage, |n| names[n].clone()))
+    Some(Used::new(usage, models))
 }
 
 /// One model message of a run, from the first line that carries its id.
@@ -276,18 +274,14 @@ fn stretch_to(messages: &[&Message]) -> ShareTo {
 /// the items being worked as it began; each stretch's output tokens and
 /// spend as `stretch_to` says, where the run closed. A message after the
 /// last result line is in no total and is left out; so is one by a model
-/// the totals do not name. Each share has an entry for each of `totals`,
-/// with an output and a spend where the totals have them.
-fn shares(
-    walk: &Walk,
-    names: &[Option<String>],
-    totals: &[ModelTokens],
-    partial: bool,
-) -> Vec<Share> {
-    let at = |model: Option<&str>| names.iter().position(|n| n.as_deref() == model);
-    let empty: Vec<ModelTokens> = totals
+/// the totals do not name. Each share has an entry for each of `models`,
+/// each a model's name with its totals, with an output and a spend where
+/// the totals have them.
+fn shares(walk: &Walk, models: &[(Option<String>, ModelTokens)], partial: bool) -> Vec<Share> {
+    let at = |model: Option<&str>| models.iter().position(|(n, _)| n.as_deref() == model);
+    let empty: Vec<ModelTokens> = models
         .iter()
-        .map(|t| ModelTokens {
+        .map(|(_, t)| ModelTokens {
             output: t.output.map(|_| 0),
             spend_nano_usd: t.spend_nano_usd.map(|_| 0),
             ..ModelTokens::default()
@@ -304,7 +298,7 @@ fn shares(
         }
     }
     if !partial {
-        add_stretches(&mut shares, walk, names, &empty);
+        add_stretches(&mut shares, walk, models, &empty);
     }
     shares
         .into_iter()
@@ -317,16 +311,16 @@ fn shares(
 fn add_stretches(
     shares: &mut BTreeMap<ShareTo, Vec<ModelTokens>>,
     walk: &Walk,
-    names: &[Option<String>],
+    models: &[(Option<String>, ModelTokens)],
     empty: &[ModelTokens],
 ) {
-    let mut before: Vec<(u64, u64)> = vec![(0, 0); names.len()];
+    let mut before: Vec<(u64, u64)> = vec![(0, 0); models.len()];
     for (j, result) in walk.results.iter().enumerate() {
         let messages: Vec<&Message> = walk.messages.iter().filter(|m| m.stretch == j).collect();
         let share = shares
             .entry(stretch_to(&messages))
             .or_insert_with(|| empty.to_vec());
-        for (n, name) in names.iter().enumerate() {
+        for (n, (name, _)) in models.iter().enumerate() {
             let u = &result["modelUsage"][name.as_deref().unwrap_or_default()];
             let now = (
                 u["outputTokens"].as_u64().unwrap_or(before[n].0),

@@ -12,7 +12,7 @@ use crate::ids::{
 use crate::primitives::ActionState;
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    ReviewKind, RiskLevel, RunUsage,
+    ModelTokens, ReviewKind, RiskLevel, RunUsage,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -23,9 +23,9 @@ use crate::transitions::{
 
 /// What a run used, as a run's stop records it: the numbers, and what
 /// is known of the name of each of `usage.models`, in its order. Built
-/// only by [`RunUsed::new`], so it holds exactly one name for each
-/// model, and the event recorded from it names no position past the
-/// models the run used.
+/// only by [`RunUsed::new`], from one list of each model's name with its
+/// tokens, so it holds exactly one name for each model, and the event
+/// recorded from it names no position past the models the run used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunUsed {
     usage: RunUsage,
@@ -33,11 +33,21 @@ pub struct RunUsed {
 }
 
 impl RunUsed {
-    /// The use `usage`, with the name of each of its models as `name`
-    /// gives it for the model's position.
-    pub fn new(usage: RunUsage, name: impl FnMut(usize) -> ModelName) -> RunUsed {
-        let models = (0..usage.models.len()).map(name).collect();
-        RunUsed { usage, models }
+    /// The use `usage` of the run's `models`, each its name with its
+    /// tokens, in order; the use's own `models` are replaced by those
+    /// tokens, so each name is beside its own.
+    pub fn new(
+        usage: RunUsage,
+        models: impl IntoIterator<Item = (ModelName, ModelTokens)>,
+    ) -> RunUsed {
+        let (names, tokens) = models.into_iter().unzip();
+        RunUsed {
+            usage: RunUsage {
+                models: tokens,
+                ..usage
+            },
+            models: names,
+        }
     }
 }
 
