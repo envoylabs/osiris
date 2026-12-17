@@ -2,8 +2,10 @@
 //! once there is something: the process `ris up` started stays while
 //! the phase is open, `ris status` and `ris summary` say the seat is
 //! waiting and for what, a new item starts it again in a fresh session,
-//! and `ris down` ends the wait. A stand-in agent program on PATH
-//! finishes each run normally, holding nothing.
+//! and `ris down` ends the wait. A seat waiting with an item it
+//! finished and has not merged is started at once by `ris up`. A
+//! stand-in agent program on PATH finishes each run normally, doing
+//! nothing, so the seat holds what the test gave it.
 
 mod common;
 use common::Run;
@@ -15,7 +17,7 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-/// Every run finishes normally holding nothing: one line of the agent
+/// Every run finishes normally, doing nothing: one line of the agent
 /// tool's stream JSON, its result record, with only the keys read.
 const FINISHING_AGENT: &str = "#!/bin/sh\n\
     echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing ready\"}'\nexit 0\n";
@@ -71,12 +73,18 @@ impl Rig {
     }
 
     fn ris(&self, args: &[&str]) -> Output {
+        self.ris_in(&self.repo, "person", args)
+    }
+
+    /// `ris <args>` in `dir` as `agent`, with the stand-in agent first
+    /// on PATH.
+    fn ris_in(&self, dir: &std::path::Path, agent: &str, args: &[&str]) -> Output {
         let path = format!(
             "{}:{}",
             self.bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        common::ris_command(&self.repo, Some("person"))
+        common::ris_command(dir, Some(agent))
             .args(args)
             .env("PATH", path)
             .run()
@@ -184,6 +192,47 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
         "{printed}"
     );
     assert_eq!(rig.runs(), 2, "{printed}");
+}
+
+/// A seat whose run finished holding an item it finished and has not
+/// merged waits, and is not started again for that item alone (the
+/// unit tests of the wait show that); `ris up` starts it at once, and
+/// it is shown on the item throughout.
+#[test]
+fn a_seat_waiting_with_a_done_item_is_started_at_once_by_up() {
+    let rig = Rig::new("holding");
+    rig.ok(&["item", "add", "the work", "--check", "ok"]);
+    rig.ok(&["worktree", "rook"]);
+    let tree = rig.repo.with_file_name("repo-rook");
+    for args in [["claim", "I-1"], ["done", "I-1"]] {
+        let out = rig.ris_in(&tree, "rook", &args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    rig.ok(&["up"]);
+    rig.until_waiting();
+    assert_eq!(rig.runs(), 1);
+    let claim = |r: &Rig| {
+        let out = r.ris(&["--json", "status"]).stdout;
+        let v: Value = serde_json::from_slice(&out).unwrap();
+        let seats = v["data"]["seats"].as_array().unwrap().clone();
+        let rook = seats.into_iter().find(|s| s["seat"] == "rook").unwrap();
+        (rook["claim"].clone(), rook["claim_state"].clone())
+    };
+    assert_eq!(claim(&rig), ("I-1".into(), "done".into()));
+
+    // Up starts it now, without waiting for new work.
+    rig.ok(&["up"]);
+    common::until("rook started again by up", || rig.runs() == 2);
+    rig.until_waiting();
+    // The first up's wait was still running when the second up started
+    // rook; a start by that wait as well would make three runs.
+    assert_eq!(rig.runs(), 2);
+    assert_eq!(claim(&rig), ("I-1".into(), "done".into()));
 }
 
 #[test]
