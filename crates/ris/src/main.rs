@@ -29,7 +29,7 @@ mod cmd;
     version,
     disable_version_flag = true,
     disable_help_subcommand = true,
-    help_template = "{about}\n\n{usage-heading} {usage}\n{all-args}\n{after-help}",
+    help_template = "{about}\n{usage-heading} {usage}\n{all-args}\n{after-help}",
     about = "osiris: decide at the boundaries, build in between",
     after_help = "Ids: I-n item (a unit of work, one commit), D-n decision, A-n person action, \
                   P-n phase, M-n message, E-<hash> evidence. `ris show <id>` prints any of them."
