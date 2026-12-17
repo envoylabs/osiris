@@ -319,21 +319,45 @@ impl Store for SqliteStore {
 }
 
 /// A lock held for the length of one merge, so merges happen one at a
-/// time. It is an exclusive transaction on its own SQLite file: other
-/// processes wait up to `wait` for it, and the operating system releases
-/// it if the holding process dies, so a crash never leaves it stuck.
+/// time. It is an exclusive transaction on its own SQLite file. The
+/// operating system releases it if the holding process dies, so a held
+/// lock has a live holder and a crash never leaves it stuck; a process
+/// that wants it therefore waits for as long as it is held.
 pub struct MergeLock {
     _conn: Connection,
 }
 
 impl MergeLock {
-    pub fn acquire(path: &Path, wait: std::time::Duration) -> Result<Self, StoreError> {
-        let conn = Connection::open(path).map_err(backend)?;
-        conn.busy_timeout(wait).map_err(backend)?;
-        conn.execute_batch("BEGIN EXCLUSIVE")
-            .map_err(|e| StoreError::Backend(format!("another merge holds the lock: {e}")))?;
-        Ok(Self { _conn: conn })
+    /// Take the lock, waiting while another process holds it. The wait
+    /// is made in turns of `turn`, each SQLite's own busy wait, with no
+    /// bound on their number: a merge waits its turn however long the
+    /// merges ahead of it take.
+    pub fn acquire(path: &Path, turn: std::time::Duration) -> Result<Self, StoreError> {
+        let conn = Connection::open(path).map_err(not_taken)?;
+        conn.busy_timeout(turn).map_err(not_taken)?;
+        loop {
+            match conn.execute_batch("BEGIN EXCLUSIVE") {
+                Ok(()) => return Ok(Self { _conn: conn }),
+                Err(e) if held_by_another(&e) => continue,
+                Err(e) => return Err(not_taken(e)),
+            }
+        }
     }
+}
+
+/// Whether `e` says only that another connection holds the lock.
+fn held_by_another(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+/// The lock could not be taken for a cause other than another holder.
+fn not_taken(e: rusqlite::Error) -> StoreError {
+    StoreError::Backend(format!(
+        "the merge lock could not be taken, for a cause other than another merge holding it: {e}"
+    ))
 }
 
 #[cfg(test)]

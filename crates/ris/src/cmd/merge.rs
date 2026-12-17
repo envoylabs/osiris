@@ -301,11 +301,12 @@ fn merge_from_worktree(
 
 /// The lock every merge onto a branch the seats share is made under,
 /// an item's or a phase's closing one, so one moves it at a time. Held
-/// until dropped; waited for, for up to half an hour.
+/// until dropped; waited for as long as another merge holds it, since a
+/// queue of merges, each running every check, takes as long as it takes.
 pub(crate) fn merge_lock(p: &Project) -> Result<ris_store_sqlite::MergeLock, CliError> {
     Ok(ris_store_sqlite::MergeLock::acquire(
         &p.root.join(ris::project::DIR).join("merge.lock"),
-        std::time::Duration::from_secs(30 * 60),
+        std::time::Duration::from_secs(60),
     )?)
 }
 

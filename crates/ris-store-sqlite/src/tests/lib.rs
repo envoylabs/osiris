@@ -333,16 +333,56 @@ fn redacted_text_round_trips_as_null() {
     );
 }
 
+/// A second taker waits for as long as the lock is held, through many
+/// turns of its wait, and takes it once it is let go.
 #[test]
-fn the_merge_lock_excludes_and_is_released_on_drop() {
+fn the_merge_lock_is_waited_for_while_it_is_held() {
+    use std::time::Duration;
     let path = temp_db("lock");
-    let held = MergeLock::acquire(&path, std::time::Duration::from_millis(0)).unwrap();
+    let held = MergeLock::acquire(&path, Duration::from_millis(0)).unwrap();
+    let (taken, told) = std::sync::mpsc::channel();
+    let waiter = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let lock = MergeLock::acquire(&path, Duration::from_millis(10));
+            taken.send(lock.is_ok()).unwrap();
+            lock
+        })
+    };
+    // A fixed wait, whose length is what is checked: thirty turns of
+    // the waiter's wait pass and it has neither taken the lock nor given
+    // up.
+    std::thread::sleep(Duration::from_millis(300));
     assert!(
-        MergeLock::acquire(&path, std::time::Duration::from_millis(50)).is_err(),
-        "a second holder waits, then gives up"
+        told.try_recv().is_err(),
+        "the waiter is still waiting past its turn"
     );
     drop(held);
-    MergeLock::acquire(&path, std::time::Duration::from_millis(0)).unwrap();
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(30)),
+        Ok(true),
+        "the waiter takes the lock once it is let go"
+    );
+    // Dropped, the waiter's lock is let go in turn.
+    drop(waiter.join().unwrap().unwrap());
+    MergeLock::acquire(&path, Duration::from_millis(0)).unwrap();
+}
+
+/// A lock that cannot be taken for a cause other than another holder is
+/// refused at once, in words that say so.
+#[test]
+fn the_merge_lock_says_why_it_was_not_taken() {
+    let path = temp_db("lock-nowhere")
+        .join("no such directory")
+        .join("merge.lock");
+    let err = MergeLock::acquire(&path, std::time::Duration::from_millis(10))
+        .err()
+        .expect("a lock in a directory that does not exist is not taken")
+        .to_string();
+    assert!(
+        err.contains("could not be taken, for a cause other than another merge holding it"),
+        "{err}"
+    );
 }
 
 /// The append-path bench: at least a hundred times five agents'
