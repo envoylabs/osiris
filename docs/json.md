@@ -279,8 +279,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   the review added for what it found). It is written as a
   `kind_reviewed` event carrying the same five; a kind recorded again
   stands beside the earlier record, and the later is the one read.
-  With `--file <path>
-  --risk <low|medium|high> --why "<one line>"`, an auditor's risk
+  With
+  `--file <path> --risk <low|medium|high> --why "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
   An auditor's queue includes `spot_check_due` with the open phase ID

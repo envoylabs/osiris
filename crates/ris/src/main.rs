@@ -167,8 +167,11 @@ enum Cmd {
         /// File a finding for a numbered place in a recorded pick.
         #[arg(long, requires_all = ["pick","place"], conflicts_with_all = ["item","all","file"])]
         finding: Option<String>,
+        /// The spot check's pick number, as `ris audit --spot-check`
+        /// printed it.
         #[arg(long, requires = "finding")]
         pick: Option<u64>,
+        /// The one-based number of the place in that pick.
         #[arg(long, requires = "finding")]
         place: Option<usize>,
         /// Phase item whose work the finding bears on.

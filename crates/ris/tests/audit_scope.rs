@@ -36,6 +36,30 @@ fn queue(dir: &Path, agent: &str, args: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn audit_help_says_what_the_pick_and_the_place_of_a_finding_are() {
+    // Help needs no project and no seat.
+    let out = common::ris_command(Path::new(env!("CARGO_MANIFEST_DIR")), None)
+        .args(["audit", "--help"])
+        .run();
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    let line = |flag: &str| {
+        help.lines()
+            .find(|l| l.trim_start().starts_with(flag))
+            .unwrap_or_else(|| panic!("no {flag} in:\n{help}"))
+            .to_owned()
+    };
+    assert!(
+        line("--pick").contains("The spot check's pick number"),
+        "{help}"
+    );
+    assert!(
+        line("--place").contains("The one-based number of the place"),
+        "{help}"
+    );
+}
+
+#[test]
 fn spot_picks_record_the_commit_and_route_findings() {
     let dir = std::env::temp_dir()
         .canonicalize()
