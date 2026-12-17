@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use ris_core::ids::ItemId;
-use ris_core::primitives::RunUsage;
+use ris_core::primitives::{ModelTokens, RunUsage};
 
 use crate::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
 use crate::drill::ToolUse;
@@ -70,11 +70,36 @@ pub struct Setup {
 
 /// What a run used, as its output reports it (`Adapter::run_usage`):
 /// the numbers, and the name of each model in `usage.models`, in its
-/// order, where the output names it.
+/// order, where the output names it. Built only by [`Used::new`], so it
+/// holds exactly one name for each model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Used {
-    pub usage: RunUsage,
-    pub models: Vec<Option<String>>,
+    usage: RunUsage,
+    names: Vec<Option<String>>,
+}
+
+impl Used {
+    /// The use `usage`, with the name of each of its models as `name`
+    /// gives it for the model's position, `None` where the output names
+    /// none.
+    pub fn new(usage: RunUsage, name: impl FnMut(usize) -> Option<String>) -> Used {
+        let names = (0..usage.models.len()).map(name).collect();
+        Used { usage, names }
+    }
+
+    /// The numbers.
+    pub fn usage(&self) -> &RunUsage {
+        &self.usage
+    }
+
+    /// Each model's name where the output names it, beside its tokens,
+    /// in the order of `usage.models`.
+    pub fn models(&self) -> impl Iterator<Item = (Option<&str>, &ModelTokens)> {
+        self.names
+            .iter()
+            .map(Option::as_deref)
+            .zip(&self.usage.models)
+    }
 }
 
 /// A seat's command that starts or ends its work on an item, as a run's

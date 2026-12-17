@@ -917,15 +917,17 @@ fn run_used(
     let used = std::fs::read_to_string(log)
         .ok()
         .and_then(|text| reads.run_usage(&text, holding))?;
-    let names = used.models;
-    Some(RunUsed::new(used.usage, |n| {
-        match names.get(n).and_then(Option::as_deref) {
+    let names: Vec<ModelName> = used
+        .models()
+        .map(|(name, _)| match name {
             Some(name) => p
                 .text("model", name)
                 .map_or(ModelName::LeftOut, ModelName::Named),
             None => ModelName::NotGiven,
-        }
-    }))
+        })
+        .collect();
+    // `names` has one entry for each of the use's models.
+    Some(RunUsed::new(used.usage().clone(), |n| names[n].clone()))
 }
 
 /// What the run of `seat` that the log `l` says is running used, for a

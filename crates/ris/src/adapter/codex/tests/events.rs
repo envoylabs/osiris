@@ -346,8 +346,12 @@ fn holding_nothing(text: &str) -> Option<crate::adapter::Used> {
 #[test]
 fn a_run_gives_its_turns_tokens_as_reported_and_no_spend() {
     let used = holding_nothing(FINISHED).expect("a completed turn reports its use");
-    assert_eq!(used.models, [None], "the tool names no model");
-    let u = used.usage;
+    assert_eq!(
+        used.models().map(|(name, _)| name).collect::<Vec<_>>(),
+        [None],
+        "the tool names no model"
+    );
+    let u = used.usage();
     assert!(!u.partial);
     assert_eq!(
         u.models,

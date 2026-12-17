@@ -66,23 +66,23 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
     };
     let (names, models): (Vec<Option<String>>, Vec<ModelTokens>) = models.into_iter().unzip();
     let shares = shares(&walk, &names, &models, partial);
-    Some(Used {
-        usage: RunUsage {
-            partial,
-            models,
-            turns,
-            messages: walk.messages.len() as u64,
-            tool_calls: tool_uses(text).len() as u64,
-            largest_prompt: walk
-                .messages
-                .iter()
-                .filter_map(|m| m.usage)
-                .map(prompt)
-                .max(),
-            shares,
-        },
-        models: names,
-    })
+    let usage = RunUsage {
+        partial,
+        models,
+        turns,
+        messages: walk.messages.len() as u64,
+        tool_calls: tool_uses(text).len() as u64,
+        largest_prompt: walk
+            .messages
+            .iter()
+            .filter_map(|m| m.usage)
+            .map(prompt)
+            .max(),
+        shares,
+    };
+    // `names` and `models` are the two halves of one list, so a model's
+    // name is at its own position.
+    Some(Used::new(usage, |n| names[n].clone()))
 }
 
 /// One model message of a run, from the first line that carries its id.

@@ -134,10 +134,11 @@ fn a_run_with_two_results_gives_the_last_ones_totals_and_the_turns_summed() {
     ]
     .join("\n");
     let used = holding_nothing(&run).unwrap();
-    assert_eq!(used.models, [Some("opus".to_owned())]);
-    let u = used.usage;
+    let opus = tokens(5, 90, 400, 60, 369_678_600);
+    assert_eq!(used.models().collect::<Vec<_>>(), [(Some("opus"), &opus)]);
+    let u = used.usage();
     assert!(!u.partial);
-    assert_eq!(u.models, [tokens(5, 90, 400, 60, 369_678_600)]);
+    assert_eq!(u.models, [opus]);
     assert_eq!(u.turns, Some(5));
     // m1 is on three lines and counted once.
     assert_eq!(u.messages, 2);
@@ -156,12 +157,6 @@ fn a_run_with_no_result_is_partial_with_no_output_tokens() {
     ]
     .join("\n");
     let used = holding_nothing(&run).unwrap();
-    assert_eq!(
-        used.models,
-        [Some("opus".to_owned()), Some("haiku".to_owned())]
-    );
-    let u = used.usage;
-    assert!(u.partial);
     let partial = |input, read, write| ModelTokens {
         input,
         output: None,
@@ -170,6 +165,16 @@ fn a_run_with_no_result_is_partial_with_no_output_tokens() {
         reasoning_output: None,
         spend_nano_usd: None,
     };
+    // Each model's name is beside its own tokens.
+    assert_eq!(
+        used.models().collect::<Vec<_>>(),
+        [
+            (Some("opus"), &partial(5, 300, 50)),
+            (Some("haiku"), &partial(1, 10, 5))
+        ]
+    );
+    let u = used.usage();
+    assert!(u.partial);
     assert_eq!(u.models, [partial(5, 300, 50), partial(1, 10, 5)]);
     assert_eq!(u.turns, None);
     assert_eq!(u.messages, 3);

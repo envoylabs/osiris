@@ -428,21 +428,20 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super:
             .then(|| sum("reasoning_output_tokens")),
         spend_nano_usd: None,
     };
-    Some(super::super::Used {
-        usage: RunUsage {
-            partial: false,
-            models: vec![tokens.clone()],
-            turns: None,
-            messages: agent_messages(&records),
-            tool_calls: tool_uses(text).len() as u64,
-            largest_prompt: None,
-            shares: vec![Share {
-                to: worked(&records, holding),
-                models: vec![tokens],
-            }],
-        },
-        models: vec![None],
-    })
+    let usage = RunUsage {
+        partial: false,
+        models: vec![tokens.clone()],
+        turns: None,
+        messages: agent_messages(&records),
+        tool_calls: tool_uses(text).len() as u64,
+        largest_prompt: None,
+        shares: vec![Share {
+            to: worked(&records, holding),
+            models: vec![tokens],
+        }],
+    };
+    // The tool names no model.
+    Some(super::super::Used::new(usage, |_| None))
 }
 
 /// Who a run's tokens go to, since the tool reports them once for the
