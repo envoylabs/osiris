@@ -655,6 +655,7 @@ fn every_help_fits_one_screen() {
         &["inbox"],
         &["send"],
         &["show"],
+        &["metrics"],
         &["summary"],
         &["report"],
         &["map"],
