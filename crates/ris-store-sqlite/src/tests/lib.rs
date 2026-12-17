@@ -368,6 +368,76 @@ fn the_merge_lock_is_waited_for_while_it_is_held() {
     MergeLock::acquire(&path, Duration::from_millis(0)).unwrap();
 }
 
+/// The variable that names, to [`hold_the_merge_lock_until_killed`], the
+/// lock to take.
+const HOLD_LOCK_AT: &str = "RIS_TEST_HOLD_MERGE_LOCK_AT";
+
+/// Not a test of its own: the child process of
+/// [`the_merge_lock_is_let_go_when_its_holder_dies`]. It takes the lock
+/// named by [`HOLD_LOCK_AT`], writes a file beside it to say so, and
+/// blocks on its standard input, which is never closed, until killed.
+#[test]
+#[ignore = "run only as the child of the_merge_lock_is_let_go_when_its_holder_dies"]
+fn hold_the_merge_lock_until_killed() {
+    let path = PathBuf::from(std::env::var(HOLD_LOCK_AT).unwrap());
+    let _held = MergeLock::acquire(&path, std::time::Duration::from_millis(10)).unwrap();
+    std::fs::write(path.with_extension("held"), "").unwrap();
+    let _ = std::io::stdin().lines().count();
+}
+
+/// The operating system lets the lock go when the process that holds it
+/// dies, without its letting go: a held lock has a live holder, which is
+/// why a merge may wait for it for as long as it is held.
+#[test]
+fn the_merge_lock_is_let_go_when_its_holder_dies() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let path = temp_db("lock-holder-dies");
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "tests::hold_the_merge_lock_until_killed",
+        ])
+        .env(HOLD_LOCK_AT, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // `kill` and `wait` take `&mut self`: std offers no other way.
+    let mut child = child;
+    let bound = Instant::now() + Duration::from_secs(60);
+    let held = path.with_extension("held");
+    while !held.exists() {
+        assert!(Instant::now() < bound, "the child took the lock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (taken, told) = std::sync::mpsc::channel();
+    let waiter = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let lock = MergeLock::acquire(&path, Duration::from_millis(10));
+            taken.send(lock.is_ok()).unwrap();
+            lock
+        })
+    };
+    // A fixed wait, whose length is what is checked: for thirty turns of
+    // the waiter's wait, the lock stays with the child.
+    assert!(
+        told.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the lock is not taken while the child holds it"
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(30)),
+        Ok(true),
+        "the waiter takes the lock once its holder is killed"
+    );
+    drop(waiter.join().unwrap().unwrap());
+}
+
 /// A lock that cannot be taken for a cause other than another holder is
 /// refused at once, in words that say so.
 #[test]
