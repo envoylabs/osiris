@@ -58,26 +58,51 @@ fn spot_picks_record_the_commit_and_route_findings() {
     fs::write(dir.join("tracked.rs"), "fn one() {}\nfn two() {}\n").unwrap();
     git(&["add", "tracked.rs"]);
     git(&["commit", "-m", "source"]);
-    let commit = git(&["rev-parse", "HEAD"]);
     fs::write(dir.join("untracked.rs"), "fn ignored() {}").unwrap();
     ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     let settings = fs::read_to_string(&config)
         .unwrap()
-        .replace("denylist = []", "denylist = [\"example client\"]");
+        .replace(
+            "denylist = []",
+            "denylist = [\"example client\"]\ndocs_item = false",
+        )
+        .replace("phase_branches = true", "phase_branches = false");
     fs::write(&config, &settings).unwrap();
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
     ok(&dir, "person", &["phase", "open", "sample"]);
-    let pick = || {
-        let json: Value =
-            serde_json::from_str(&ok(&dir, "wren", &["--json", "audit", "--spot-check"])).unwrap();
+    // I-1 is merged before the pick, so that a finding can be about
+    // merged work. Its commit adds no function.
+    ok(&dir, "person", &["item", "add", "delivered", "--no-checks"]);
+    fs::write(dir.join("note.txt"), "done\n").unwrap();
+    ok(&dir, "heron", &["claim", "I-1"]);
+    ok(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
+    git(&["add", "note.txt"]);
+    git(&[
+        "commit",
+        "-m",
+        "feat: delivered",
+        "-m",
+        "Item: I-1\nAgent: heron",
+    ]);
+    ok(&dir, "person", &["merge", "I-1"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    let data = |agent: &str, args: &[&str]| {
+        let all = [&["--json"], args].concat();
+        let json: Value = serde_json::from_str(&ok(&dir, agent, &all)).unwrap();
         json["data"].clone()
     };
-    let first = pick();
+    let first = data("wren", &["audit", "--spot-check"]);
     assert_eq!(first["commit"], commit);
     let places = first["places"].as_array().unwrap();
     assert_eq!(places.len(), 2);
     assert!(places.iter().all(|p| p["path"] == "tracked.rs"));
-    assert!(pick()["places"].as_array().unwrap().is_empty());
+    let second = data("wren", &["audit", "--spot-check"]);
+    assert!(second["places"].as_array().unwrap().is_empty());
     let number = first["pick"].to_string();
     let finding = [
         "audit",
@@ -88,13 +113,71 @@ fn spot_picks_record_the_commit_and_route_findings() {
         "--finding",
         "clarify the function",
     ];
-    assert!(ok(&dir, "wren", &finding).contains("backlog"));
+    // A finding about no item goes to the backlog: the item read back
+    // has no phase and reworks nothing.
+    assert!(ok(&dir, "wren", &finding).contains("added I-2 to backlog"));
+    let unrelated = data("person", &["show", "I-2"]);
+    assert_eq!(unrelated["phase"], Value::Null);
+    assert_eq!(unrelated["reworks"], Value::Null);
+    // One about an item of the phase goes into the phase, and reworks
+    // the item only where it is merged.
     ok(&dir, "person", &["item", "add", "phase delivery"]);
-    let mut related = finding.to_vec();
-    related.extend(["--about", "I-3"]);
-    assert!(ok(&dir, "wren", &related).contains("about I-3"));
+    let about = |item: &'static str| [&finding[..], &["--about", item]].concat();
+    assert!(ok(&dir, "wren", &about("I-3")).contains("added I-4 to P-1, about I-3"));
+    let unmerged = data("person", &["show", "I-4"]);
+    assert_eq!(unmerged["phase"], "P-1");
+    assert_eq!(unmerged["reworks"], Value::Null);
+    assert!(ok(&dir, "wren", &about("I-1")).contains("added I-5 to P-1, about I-1"));
+    let merged = data("person", &["show", "I-5"]);
+    assert_eq!(merged["phase"], "P-1");
+    assert_eq!(merged["reworks"], "I-1");
     let report = ok(&dir, "person", &["report"]);
-    assert!(report.contains("2 place(s), 2 finding item(s)"));
+    assert!(report.contains("2 place(s), 3 finding item(s)"));
+    // The review reads each pick back from the log, with the commit
+    // and the places recorded, and each finding with where it went.
+    let review = data("person", &["phase", "review"]);
+    assert_eq!(review["spot_checks"][0]["pick"], first["pick"]);
+    assert_eq!(review["spot_checks"][0]["commit"], commit);
+    assert_eq!(review["spot_checks"][0]["places"], first["places"]);
+    assert_eq!(review["spot_checks"][1]["pick"], second["pick"]);
+    assert_eq!(review["spot_checks"][1]["commit"], commit);
+    assert_eq!(review["spot_checks"][1]["places"], serde_json::json!([]));
+    let went: Vec<_> = review["spot_findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| serde_json::json!([f["item"], f["about"], f["phase"], f["pick"], f["place"]]))
+        .collect();
+    assert_eq!(
+        Value::Array(went),
+        serde_json::json!([
+            ["I-2", null, null, first["pick"], 1],
+            ["I-4", "I-3", "P-1", first["pick"], 1],
+            ["I-5", "I-1", "P-1", first["pick"], 1],
+        ])
+    );
+    let said = ok(&dir, "person", &["phase", "review"]);
+    let place = |n: usize| {
+        let p = &places[n];
+        format!(
+            "\n  {}. tracked.rs:{}-{} {}",
+            n + 1,
+            p["start"],
+            p["end"],
+            p["function"].as_str().unwrap()
+        )
+    };
+    let lines = format!(
+        "\nspot check {number} at {commit}: 2 place(s){}{}\
+         \nspot check {} at {commit}: 0 place(s)\
+         \n  pick {number} place 1: I-2 in backlog: clarify the function\
+         \n  pick {number} place 1: I-4 in P-1: clarify the function\
+         \n  pick {number} place 1: I-5 in P-1: clarify the function",
+        place(0),
+        place(1),
+        second["pick"]
+    );
+    assert!(said.contains(&lines), "{said}");
     fs::write(config, format!("{settings}\n[spot_check]\nscope = 'off'\n")).unwrap();
     assert!(ok(&dir, "wren", &["audit", "--spot-check"]).contains("off in configuration"));
     fs::remove_dir_all(dir).unwrap();

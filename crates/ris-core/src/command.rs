@@ -253,11 +253,14 @@ pub enum Command {
         command: ConfigCommand,
         actor: Actor,
     },
-    /// An auditor's judgement of how closely one file's change in the
-    /// open phase should be read, with one line of why. Recorded again
-    /// for the same path, the later one stands. That the seat is an
-    /// auditor and the path a changed file is the shell's to check: the
-    /// core knows neither roles nor files.
+    /// An auditor's spot check of `phase`: the `count` functions drawn
+    /// for reading, at the commit `tip`, with their locations in
+    /// `places`. `previous` is the phase's latest pick as the shell saw
+    /// it when it drew, or none: the pick is refused where another has
+    /// been recorded since, so no two picks draw the same functions,
+    /// and where `phase` is no longer the open phase. That the seat is
+    /// an auditor, and which functions the tree holds, are the shell's
+    /// to check: the core knows neither roles nor files.
     SpotPick {
         by: AgentName,
         phase: PhaseId,
@@ -266,6 +269,14 @@ pub enum Command {
         places: Text,
         count: usize,
     },
+    /// An auditor's finding at one place of a spot check: an item with
+    /// `goal` is added, and the finding records which `pick` and which
+    /// numbered `place` of it the item came from. A finding `about` an
+    /// item of the open phase goes into that phase, and reworks the
+    /// item where it is merged; one about no item goes to the backlog.
+    /// Refused where `pick` is not a pick of `phase`, where `phase` is
+    /// no longer the open phase, and where `about` is not an item of
+    /// it. That the place is one of the pick's is the shell's to check.
     SpotFinding {
         by: AgentName,
         phase: PhaseId,
@@ -275,6 +286,11 @@ pub enum Command {
         goal: Text,
         checks: Vec<CheckId>,
     },
+    /// An auditor's judgement of how closely one file's change in the
+    /// open phase should be read, with one line of why. Recorded again
+    /// for the same path, the later one stands. That the seat is an
+    /// auditor and the path a changed file is the shell's to check: the
+    /// core knows neither roles nor files.
     JudgeRisk {
         by: AgentName,
         level: RiskLevel,
@@ -789,15 +805,17 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 reworks: about
                     .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. })),
             };
-            let mut effects = item_add(state, goal, links, &tag)?;
-            effects.push(Effect::new(Structure::SpotFinding {
+            let finding = Effect::new(Structure::SpotFinding {
                 phase: *phase,
                 pick: *pick,
                 place: *place,
                 about: *about,
                 item: state.next_item_id(),
-            }));
-            Ok(effects)
+            });
+            Ok(item_add(state, goal, links, &tag)?
+                .into_iter()
+                .chain([finding])
+                .collect())
         }
         Command::JudgeRisk {
             by,

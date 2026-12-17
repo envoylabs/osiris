@@ -35,14 +35,18 @@ pub fn draw(p: &Project, l: &Loaded, phase: PhaseId) -> Result<(String, Vec<Plac
         .filter(|node| node.status != "unchanged")
         .map(|n| n.path.as_str())
         .collect();
-    let mut seen = BTreeSet::new();
-    for pick in l.state.spot_picks.get(&phase).into_iter().flatten() {
-        seen.extend(
-            recorded(l, *pick)?
-                .into_iter()
-                .map(|p| (p.path, p.function)),
-        );
-    }
+    let seen = l
+        .state
+        .spot_picks
+        .get(&phase)
+        .into_iter()
+        .flatten()
+        .map(|pick| recorded(l, *pick))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .map(|p| (p.path, p.function))
+        .collect();
     let seed = getrandom::u64()
         .map_err(|e| CliError::Other(format!("cannot seed the spot check: {e}")))?;
     Ok((
@@ -58,52 +62,86 @@ fn choose(
     config: &crate::config::SpotCheckConfig,
     seed: u64,
 ) -> Vec<Place> {
-    let mut files = Vec::new();
-    for (path, source) in tree {
-        let changed = changed.contains(path.as_str());
-        if config.scope == SpotScope::Off || (config.scope == SpotScope::Changeset && !changed) {
-            continue;
-        }
-        let Some(parsed) =
-            crate::map::language_of(path).and_then(|lang| crate::syntax::parse(lang, path, source))
-        else {
-            continue;
-        };
-        let functions: Vec<_> = parsed
-            .functions
-            .into_iter()
-            .filter(|f| !seen.contains(&(path.clone(), f.name.clone())))
-            .collect();
-        if !functions.is_empty() {
-            files.push((path, changed, functions));
-        }
-    }
-    let mut counter = 0u64;
-    let mut index = |len: usize| {
-        let bytes = Sha256::new()
-            .chain_update(seed.to_le_bytes())
-            .chain_update(counter.to_le_bytes())
-            .finalize();
-        counter += 1;
-        (u64::from_le_bytes(bytes[..8].try_into().unwrap()) % len as u64) as usize
+    let files: Vec<Candidate> = tree
+        .iter()
+        .filter_map(|(path, source)| {
+            let changed = changed.contains(path.as_str());
+            let in_scope = match config.scope {
+                SpotScope::Off => false,
+                SpotScope::Changeset => changed,
+                SpotScope::Codebase => true,
+            };
+            let functions: Vec<_> = in_scope
+                .then(|| crate::map::language_of(path))
+                .flatten()
+                .and_then(|lang| crate::syntax::parse(lang, path, source))?
+                .functions
+                .into_iter()
+                .filter(|f| !seen.contains(&(path.clone(), f.name.clone())))
+                .collect();
+            (!functions.is_empty()).then_some(Candidate {
+                path,
+                changed,
+                functions,
+            })
+        })
+        .collect();
+    (0..config.count)
+        .fold(Vec::new(), |taken: Vec<(usize, usize)>, _| {
+            match next(&files, &taken, seed) {
+                Some(place) => taken.into_iter().chain([place]).collect(),
+                None => taken,
+            }
+        })
+        .into_iter()
+        .map(|(file, function)| {
+            let f = &files[file].functions[function];
+            Place {
+                path: files[file].path.clone(),
+                changed: files[file].changed,
+                function: f.name.clone(),
+                start: f.start,
+                end: f.end,
+            }
+        })
+        .collect()
+}
+
+/// A file the draw may pick from, with its functions that no earlier
+/// pick of the phase holds.
+struct Candidate<'a> {
+    path: &'a String,
+    changed: bool,
+    functions: Vec<crate::syntax::Function>,
+}
+
+/// The draw's next place, as the positions of a file and of a function
+/// in it: a file drawn evenly from those with a function not yet
+/// `taken`, then a function drawn evenly from those of the file. None
+/// when every function is taken.
+fn next(files: &[Candidate], taken: &[(usize, usize)], seed: u64) -> Option<(usize, usize)> {
+    let left = |file: usize| {
+        (0..files[file].functions.len()).filter(move |function| !taken.contains(&(file, *function)))
     };
-    let mut places = Vec::new();
-    while !files.is_empty() && places.len() < config.count {
-        let i = index(files.len());
-        let (path, changed, functions) = &mut files[i];
-        let f = functions.swap_remove(index(functions.len()));
-        places.push(Place {
-            path: (*path).clone(),
-            changed: *changed,
-            function: f.name,
-            start: f.start,
-            end: f.end,
-        });
-        if functions.is_empty() {
-            files.swap_remove(i);
-        }
-    }
-    places
+    let open: Vec<usize> = (0..files.len())
+        .filter(|file| left(*file).next().is_some())
+        .collect();
+    // Each place takes two numbers of the seed's sequence.
+    let step = 2 * taken.len() as u64;
+    let file = *open.get(index(seed, step, open.len())?)?;
+    let functions: Vec<usize> = left(file).collect();
+    Some((file, functions[index(seed, step + 1, functions.len())?]))
+}
+
+/// The `step`th number of the sequence `seed` gives, as a position in
+/// a list of `len`. None for an empty list.
+fn index(seed: u64, step: u64, len: usize) -> Option<usize> {
+    let bytes = Sha256::new()
+        .chain_update(seed.to_le_bytes())
+        .chain_update(step.to_le_bytes())
+        .finalize();
+    let number = u64::from_le_bytes(bytes[..8].try_into().expect("a digest has eight bytes"));
+    (len > 0).then(|| (number % len as u64) as usize)
 }
 
 pub fn totals(l: &Loaded, phase: PhaseId) -> Option<(usize, usize)> {
