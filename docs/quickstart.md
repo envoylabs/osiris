@@ -553,7 +553,8 @@ the window stays until you close it, across `ris up` and `ris down`
 and from one phase to the next. A project has one: `ris ui` while it
 is open says so and opens no second, and one that was killed leaves
 nothing to clear. It opens on its Progress view (`--view map`,
-`--view backlog` or `--view decisions` opens it on another): the phase
+`--view backlog`, `--view decisions` or `--view metrics` opens it on
+another): the phase
 and its state in one line, its items as
 the summary draws them (click one, or press Enter on it, for what it
 waits on, its failed checks and its events), each seat running or
@@ -617,6 +618,22 @@ out the decision shown, the first listed is shown. The page's address
 keeps the filters and the decision shown, so the page opens as you left
 it, and a redraw keeps them and where you scrolled to. There is no
 search: the list is read through.
+
+The fifth view, Metrics, shows what the work cost and how it went, as
+`ris metrics` gives it. It lists every phase, the newest first, and
+opens on the open phase, or on the last closed one where none is open.
+Click a phase in the list, or press `n` and `p` for the next and the
+previous one, to show it. For the phase shown it gives its sums first:
+tokens and spend by model and by seat, the runs and their sizes, the
+times to ship summed over its items, failed checks, refused merges and
+findings, rework within the phase and after it, decisions raised and
+taken by class, your steps by kind, and the reviews done and skipped.
+Then it gives a row for each of its items with that item's own numbers.
+Each number has its unit beside it: a time in hours, minutes and
+seconds, a spend in dollars, and the exact number in the cell's
+tooltip. What `ris` cannot measure reads "not known", with why. The
+page's address keeps the phase shown, and a redraw keeps it and where
+you scrolled to.
 
 The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built

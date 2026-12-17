@@ -1022,3 +1022,29 @@ it.
   progress document's.
 
 `crates/ris/tests/decisions.rs` pins these keys.
+
+## The measurements
+
+The Metrics view of the page `ris ui` opens shows what each phase's
+work cost and how it went. No command prints the document. It is in
+the schema as `page.metrics`. It is built from the log alone, by the
+code `ris metrics` prints with, again whenever the log's head moves and
+otherwise every 30 seconds.
+
+- `line` is what the view says at its top.
+- `opens_on` is the phase the view opens on: the open phase, or the
+  last closed where none is open, as `ris metrics` with no id chooses;
+  null when no phase has opened.
+- `phases` lists every phase the log has, the newest first, each with
+  `phase`, as `ris report --json` gives its phase (`id`, `goal`,
+  `state` and `branch`), `metrics`, what `ris metrics P-n --json`
+  gives for it, and `items`, what `ris metrics I-n --json` gives for
+  each item tagged for it, in id order. A measure not known is
+  `{"unknown": "…"}` with why, as there.
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+The view sums and counts nothing itself. It writes a time in hours,
+minutes and seconds and a spend in dollars, and keeps the number the
+document has in the cell's title.
+`crates/ris/src/render/tests/metrics.rs` pins these keys.

@@ -738,9 +738,11 @@ Functional core, imperative shell; hexagonal between components.
   and built again only when a merge moves the phase's branch or a risk
   judgement is recorded; a third, the items outside the open phase
   with the command that brings each in, built from the log alone by the
-  summary's own tree; and a fourth, every decision taken with its case,
+  summary's own tree; a fourth, every decision taken with its case,
   to read through, built from the log alone by the code `ris eli5`
-  prints one with. `ris ui` starts the window as a process of its
+  prints one with; and a fifth, what each phase's work cost and how it
+  went, by phase and by item, built from the log alone by the code
+  `ris metrics` prints with. `ris ui` starts the window as a process of its
   own and gives the prompt back; the window stays until it is closed,
   across `ris up` and `ris down` and from one phase to the next, since
   what it shows is followed from the store. A project has one: the

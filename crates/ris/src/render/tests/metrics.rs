@@ -34,11 +34,15 @@ fn loaded(events: Vec<Structure>) -> Loaded {
     Loaded::new(log, state, crate::config::SpotScope::Off)
 }
 
-#[test]
-fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
+/// A log of two phases: P-1, closed, in which I-1 was claimed by finch,
+/// failed a check, was done, had a merge refused and merged, and I-2
+/// was added to rework it; and P-2, open, in which I-3 was added to
+/// rework I-1 and I-2 failed a check and had a merge refused. Each event
+/// is at its sequence number times 100 ms.
+pub(in crate::render) fn two_phases() -> Loaded {
     let p = PhaseId(1);
     let i = ItemId(1);
-    let l = loaded(vec![
+    loaded(vec![
         Structure::PhaseOpened { phase: p },
         added(1, 1, None),
         Structure::ItemClaimed {
@@ -80,7 +84,14 @@ fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
             item: ItemId(2),
             reason: MergeReason::Conflict,
         },
-    ]);
+    ])
+}
+
+#[test]
+fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
+    let p = PhaseId(1);
+    let i = ItemId(1);
+    let l = two_phases();
     let mut row = item(&l, &l.state.items[&i]).json;
     assert_eq!(row["to_done_ms"], 300);
     assert_eq!(row["to_merge_ms"], 500);
@@ -230,4 +241,62 @@ fn phase_reports_the_reviews_skipped_and_the_items_raised() {
     assert_eq!(row["reviews"][2]["skipped"], true);
     assert_eq!(row["review_items"][0]["item"], "I-1");
     assert_eq!(row["review_items"][0]["kinds"][0], "code");
+}
+
+/// The Metrics view's document holds every phase, the newest first, each
+/// with what `ris metrics P-n --json` and `ris metrics I-n --json` give,
+/// and opens on the newest phase, the open one here.
+#[test]
+fn the_view_holds_every_phase_as_ris_metrics_gives_it() {
+    let l = two_phases();
+    let doc = serde_json::to_value(view(&l, 7)).unwrap();
+    assert_eq!(doc["opens_on"], "P-2");
+    assert_eq!(doc["built_at"], 7);
+    assert_eq!(doc["look_error"], Value::Null);
+    let ids: Vec<&Value> = doc["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["phase"]["id"])
+        .collect();
+    assert_eq!(ids, ["P-2", "P-1"]);
+    assert_eq!(doc["phases"][0]["phase"]["state"], "open");
+    assert_eq!(doc["phases"][1]["phase"]["state"], "closed");
+    for (n, phase) in [(0, PhaseId(2)), (1, PhaseId(1))] {
+        assert_eq!(doc["phases"][n]["metrics"], super::phase(&l, phase).json);
+    }
+    // A row for each of the phase's items, in id order, as `ris metrics
+    // I-n --json` gives it.
+    let rows = doc["phases"][1]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, id) in rows.iter().zip([ItemId(1), ItemId(2)]) {
+        assert_eq!(*row, item(&l, &l.state.items[&id]).json);
+    }
+    // A measure not known says why, in the document as in the command.
+    assert_eq!(
+        doc["phases"][0]["items"][0]["to_merge_ms"]["unknown"],
+        "item has not merged"
+    );
+}
+
+/// With every phase closed the view opens on the last closed; with none
+/// opened it has no phase and says so.
+#[test]
+fn the_view_opens_on_the_last_closed_phase_and_says_when_there_is_none() {
+    let closed = loaded(vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        Structure::PhaseClosed {
+            phase: PhaseId(1),
+            report: Hash::ZERO,
+        },
+    ]);
+    assert_eq!(view(&closed, 0).opens_on, Some(PhaseId(1)));
+
+    let none = view(&loaded(vec![]), 0);
+    assert_eq!(none.opens_on, None);
+    assert!(none.phases.is_empty());
+    assert_eq!(
+        none.line,
+        "no phase has opened, so there is nothing to measure yet"
+    );
 }

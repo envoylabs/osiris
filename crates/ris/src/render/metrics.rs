@@ -10,11 +10,11 @@ use serde_json::Value;
 
 #[cfg(test)]
 #[path = "tests/metrics.rs"]
-mod tests;
+pub(super) mod tests;
 
 use super::{Output, show::item_tokens};
 use crate::project::Loaded;
-use crate::schema::{ItemTokens, metrics::*};
+use crate::schema::{self, ItemTokens, metrics::*};
 
 pub fn item(l: &Loaded, i: &Item) -> Output {
     let data = item_metrics(l, i, item_tokens(l, i.id));
@@ -250,13 +250,63 @@ fn sizes(values: Vec<Option<u64>>) -> RunSizes {
 }
 
 fn phase_metrics(l: &Loaded, phase: PhaseId) -> PhaseMetrics {
-    let items: Vec<_> = l
-        .state
+    phase_of_items(l, phase, &items_of(l, phase))
+}
+
+/// The measurements of each item tagged for `phase`, in id order.
+fn items_of(l: &Loaded, phase: PhaseId) -> Vec<ItemMetrics> {
+    l.state
         .items
         .values()
         .filter(|i| i.phase == Some(phase))
         .map(|i| item_metrics(l, i, item_tokens(l, i.id)))
+        .collect()
+}
+
+/// The Metrics view's document (`ris ui`): every phase the log has, the
+/// newest first, each with what `ris metrics P-n --json` gives and what
+/// `ris metrics I-n --json` gives for each of its items, built by the
+/// same functions; it opens on the newest phase, the open one or else
+/// the last closed, as `ris metrics` with no id does. Built at
+/// `built_at` (milliseconds since the Unix epoch). No look has failed
+/// for a document just built.
+pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
+    let phases: Vec<schema::PhaseMeasures> = l
+        .state
+        .phases
+        .values()
+        .rev()
+        .map(|p| {
+            let items = items_of(l, p.id);
+            schema::PhaseMeasures {
+                phase: super::phase_head(l, p),
+                metrics: phase_of_items(l, p.id, &items),
+                items,
+            }
+        })
         .collect();
+    schema::MetricsView {
+        line: view_line(phases.len()),
+        opens_on: phases.first().map(|p| p.phase.id),
+        phases,
+        built_at,
+        stale_after_seconds: crate::progress::STALE_AFTER.as_secs(),
+        look_error: None,
+    }
+}
+
+/// What the Metrics view says at its top, for a log of `phases` phases.
+fn view_line(phases: usize) -> String {
+    match phases {
+        0 => "no phase has opened, so there is nothing to measure yet".to_owned(),
+        n => format!(
+            "what the work cost and how it went, by phase and by item: {n} phase(s), the newest first"
+        ),
+    }
+}
+
+/// The measurements of `phase`, whose items measure `items`.
+fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMetrics {
     let totals = Totals {
         output_tokens: sum(items.iter().map(|i| &i.output_tokens)),
         to_done_ms: sum(items.iter().map(|i| &i.to_done_ms)),

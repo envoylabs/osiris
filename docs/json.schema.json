@@ -3387,6 +3387,61 @@
         }
       ]
     },
+    "MetricsView": {
+      "description": "What the work cost and how it went, for the window's Metrics view to\ndraw: every phase, each with what `ris metrics P-n --json` gives and\nwhat `ris metrics I-n --json` gives for each of its items, built by\nthe same functions. Built from the log alone.",
+      "properties": {
+        "built_at": {
+          "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "description": "What the view says at its top.",
+          "type": "string"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the rest of the document is the last one\nbuilt. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opens_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The phase the view opens on: the open phase, or the last closed\nwhere none is open, as `ris metrics` with no id chooses; null\nwhen no phase has opened."
+        },
+        "phases": {
+          "description": "Every phase the log has, the newest first, with its measurements.",
+          "items": {
+            "$ref": "#/$defs/PhaseMeasures"
+          },
+          "type": "array"
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "opens_on",
+        "phases",
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
+      ],
+      "type": "object"
+    },
     "Missing": {
       "description": "One thing a writing seat would lack. In `--json` output it is an\nobject whose `kind` is `program`, `write` or `network`.",
       "oneOf": [
@@ -3761,6 +3816,32 @@
       "description": "A phase's id, such as P-3.",
       "pattern": "^P-[0-9]+$",
       "type": "string"
+    },
+    "PhaseMeasures": {
+      "description": "One phase's measurements, for the Metrics view.",
+      "properties": {
+        "items": {
+          "description": "What `ris metrics I-n --json` gives for each item tagged for it,\nin id order.",
+          "items": {
+            "$ref": "#/$defs/ItemMetrics"
+          },
+          "type": "array"
+        },
+        "metrics": {
+          "$ref": "#/$defs/PhaseMetrics",
+          "description": "What `ris metrics P-n --json` gives for it."
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseHead",
+          "description": "The phase, as `ris report --json` gives it."
+        }
+      },
+      "required": [
+        "phase",
+        "metrics",
+        "items"
+      ],
+      "type": "object"
     },
     "PhaseMetrics": {
       "properties": {
@@ -8730,6 +8811,9 @@
     },
     "page.map": {
       "$ref": "#/$defs/MapLive"
+    },
+    "page.metrics": {
+      "$ref": "#/$defs/MetricsView"
     },
     "page.progress": {
       "$ref": "#/$defs/Progress"

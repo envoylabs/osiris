@@ -1626,6 +1626,44 @@ pub struct Decisions {
     pub look_error: Option<String>,
 }
 
+/// What the work cost and how it went, for the window's Metrics view to
+/// draw: every phase, each with what `ris metrics P-n --json` gives and
+/// what `ris metrics I-n --json` gives for each of its items, built by
+/// the same functions. Built from the log alone.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MetricsView {
+    /// What the view says at its top.
+    pub line: String,
+    /// The phase the view opens on: the open phase, or the last closed
+    /// where none is open, as `ris metrics` with no id chooses; null
+    /// when no phase has opened.
+    pub opens_on: Option<PhaseId>,
+    /// Every phase the log has, the newest first, with its measurements.
+    pub phases: Vec<PhaseMeasures>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// One phase's measurements, for the Metrics view.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PhaseMeasures {
+    /// The phase, as `ris report --json` gives it.
+    pub phase: PhaseHead,
+    /// What `ris metrics P-n --json` gives for it.
+    pub metrics: metrics::PhaseMetrics,
+    /// What `ris metrics I-n --json` gives for each item tagged for it,
+    /// in id order.
+    pub items: Vec<metrics::ItemMetrics>,
+}
+
 /// A decision taken, with its case: what `ris eli5 --json` gives for it,
 /// and when it was taken.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1768,6 +1806,7 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("map", g.subschema_for::<MapLive>()),
         ("backlog", g.subschema_for::<Backlog>()),
         ("decisions", g.subschema_for::<Decisions>()),
+        ("metrics", g.subschema_for::<MetricsView>()),
     ]
 }
 

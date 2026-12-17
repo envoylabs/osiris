@@ -34,7 +34,7 @@ cd your-repo && ris init --local         # nothing tracked changes
 ris phase open "the goal"               # 1. branches phase/P-1 from main; --branch names it
 ris item add "a task"                    #    or: ris import backlog.toml
 ris up                                   # 2. worktrees, then every seat's agent
-ris ui                                   #    one window on the work, left open: its progress, the phase's map, the backlog and the decisions taken, kept current
+ris ui                                   #    one window on the work, left open: its progress, the phase's map, the backlog, the decisions taken and the metrics, kept current
 ris phase review                         # 3. review: the phase, each queued decision, its changes ranked by risk
 ris map                                  #    and what the phase did to the code: the window's Map view, or a page in the browser
 ris map main..feature                    #    or any git range, in any repository: Rust, TypeScript, Go, Clojure

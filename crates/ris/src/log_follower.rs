@@ -1,6 +1,7 @@
 //! A document built from the log alone, kept current for a window's
-//! view as the log moves: the Backlog view's (`crate::backlog`) and the
-//! Decisions view's (`crate::decisions`).
+//! view as the log moves: the Backlog view's (`crate::backlog`), the
+//! Decisions view's (`crate::decisions`) and the Metrics view's
+//! (`crate::metrics_view`).
 //!
 //! A [`Follower`], on a thread of its own, keeps the latest document as
 //! the progress follower keeps its own ([`crate::progress::Latest`]),

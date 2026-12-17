@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ris metrics</title>
+<style>
+  :root {
+    --ground: #06070d;
+    --panel: rgba(12, 14, 26, 0.86);
+    --line: #1c2140;
+    --text: #cdd6ff;
+    --faint: #6b7499;
+    --modified: #00e5ff;
+    --added: #39ff88;
+    --deleted: #ff3d6e;
+    --outside: #ff2bd6;
+    --risk: #ffb300;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    flex-direction: column;
+    background: radial-gradient(ellipse at 50% 40%, #0d1024 0%, var(--ground) 70%);
+    color: var(--text);
+    font: 13px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    overflow: hidden;
+  }
+  /* Every rule below the body's is for an element of this page by its
+     id, or inside one, so the page's parts can stand in a page that
+     holds another's (`crate::render::work_page`). */
+  #metrics-head, #metrics-phases, #metrics-detail {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 8px 12px;
+  }
+  #metrics-head { flex: none; margin: 12px 12px 0; }
+  #metrics-head h1 {
+    margin: 0 0 2px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--modified);
+    text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
+  }
+  #metrics-head p { margin: 0; color: var(--faint); }
+  /* A document older than a following window ever leaves one, or a
+     look at the work that failed: what is shown may not be now. */
+  #metrics-head p#metrics-built.stale, #metrics-head p#metrics-built.failed { color: var(--deleted); }
+  /* The phases on the left and the phase shown on the right, each
+     scrolling on its own and keeping its place when a new document is
+     drawn. */
+  #metrics-main {
+    flex: 1;
+    min-height: 0;
+    margin: 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 4fr);
+    gap: 12px;
+  }
+  #metrics-phases, #metrics-detail { overflow: auto; }
+  #metrics-main .quiet { color: var(--faint); }
+  #metrics-main .unknown { color: var(--risk); }
+  #metrics-phases .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  #metrics-phases .row:hover, #metrics-phases .row:focus-visible { background: rgba(0, 229, 255, 0.06); outline: none; }
+  #metrics-phases .row.picked { background: rgba(0, 229, 255, 0.13); }
+  #metrics-main .id { color: var(--text); font-weight: 600; }
+  #metrics-detail h2 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  #metrics-detail h3 {
+    margin: 10px 0 2px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--modified);
+  }
+  #metrics-detail .sum { white-space: pre-wrap; margin: 1px 0; padding-left: 2ch; }
+  #metrics-detail table { border-collapse: collapse; margin-top: 2px; }
+  #metrics-detail th, #metrics-detail td {
+    text-align: left;
+    padding: 1px 12px 1px 0;
+    white-space: nowrap;
+    vertical-align: top;
+  }
+  #metrics-detail th { color: var(--faint); font-weight: 400; border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header id="metrics-head">
+  <h1 id="metrics-title">metrics</h1>
+  <p id="metrics-line"></p>
+  <p id="metrics-built"></p>
+</header>
+<main id="metrics-main" aria-label="What the work cost and how it went">
+  <div id="metrics-phases" role="listbox" aria-label="Phases, the newest first"></div>
+  <article id="metrics-detail" aria-live="polite"></article>
+</main>
+<script id="metrics-data" type="application/json">/*DATA*/</script>
+<script>/*FOLLOW*/</script>
+<script>
+(function () {
+  "use strict";
+  // Everything drawn is read from the latest document given to
+  // `showMetrics`, as `ris metrics --json` gives each phase and item;
+  // nothing is summed or counted here. The page writes each number
+  // with its unit (a time in hours, minutes and seconds, a spend in
+  // dollars) and keeps the number as the document has it in the cell's
+  // title. It keeps only the reader's place: the phase shown, where the
+  // list and the phase are scrolled to, and the row with the keyboard's
+  // focus. It changes nothing.
+  var list = document.getElementById("metrics-phases");
+  var detail = document.getElementById("metrics-detail");
+  var where = window.location || { hash: "" };
+  var current = null;
+  // The phase shown, by id, and the one whose detail is drawn now.
+  var chosen = null;
+  var drawnDetail = null;
+  // The rows a reader can focus, by phase id, as last drawn.
+  var rows = {};
+
+  var el = function (tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined) { e.textContent = text; }
+    return e;
+  };
+  var add = function (parent, child) { parent.appendChild(child); return child; };
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+
+  // When the document was built, marked when it is older than a
+  // following window ever leaves one, or when the latest look at the
+  // work failed, as the progress view marks its own.
+  var built = function (doc) {
+    var p = document.getElementById("metrics-built");
+    var stale = Date.now() - doc.built_at > doc.stale_after_seconds * 1000;
+    var at = new Date(doc.built_at);
+    var text = "built " + pad(at.getHours()) + ":" + pad(at.getMinutes()) + ":" +
+      pad(at.getSeconds());
+    if (doc.look_error) { text += "; the latest look at the work failed: " + doc.look_error; }
+    if (stale) {
+      text = "stale: " + text + "; this window has stopped following the work: " +
+        "close it and run ris ui again";
+    }
+    p.textContent = text;
+    p.classList.toggle("stale", stale);
+    p.classList.toggle("failed", Boolean(doc.look_error));
+  };
+
+  // How each unit is written. A count is written as it is; the rest
+  // carry their unit.
+  var UNITS = {
+    count: function (n) { return String(n); },
+    tokens: function (n) { return n + " tokens"; },
+    turns: function (n) { return n + " turns"; },
+    ms: function (n) {
+      var s = Math.floor(n / 1000);
+      var h = Math.floor(s / 3600);
+      var m = Math.floor((s % 3600) / 60);
+      var text = (h ? h + "h " : "") + (h || m ? m + "m " : "") + (s % 60) + "s";
+      return n < 1000 ? n + " ms" : text;
+    },
+    nano_usd: function (n) { return "$" + (n / 1e9).toFixed(2); }
+  };
+  // A measure as a cell's text and its title: a number in `unit`, or,
+  // for a measure the document says is not known, that and why.
+  var measure = function (value, unit) {
+    if (value === null || value === undefined) {
+      return { text: "not recorded", title: "", unknown: true };
+    }
+    if (typeof value === "object" && "unknown" in value) {
+      return { text: "not known (" + value.unknown + ")", title: "", unknown: true };
+    }
+    return { text: UNITS[unit](value), title: String(value), unknown: false };
+  };
+  // An element holding `label` and the measure `value` in `unit`.
+  var put = function (parent, tag, label, value, unit) {
+    var m = measure(value, unit);
+    var e = add(parent, el(tag, m.unknown ? "unknown" : ""));
+    e.textContent = (label ? label + ": " : "") + m.text;
+    if (m.title) { e.title = m.title; }
+    return e;
+  };
+  // A sum's line: `label`, then the measure.
+  var sum = function (box, label, value, unit) {
+    put(box, "div", label, value, unit).classList.toggle("sum", true);
+  };
+  // A sum's line for a map of counts by kind, or that there were none.
+  var byKind = function (box, label, map, unit) {
+    var keys = Object.keys(map || {});
+    if (keys.length === 0) {
+      add(box, el("div", "sum quiet", label + ": none"));
+      return;
+    }
+    add(box, el("div", "sum", label + ": " + keys.map(function (k) {
+      return k.replace(/_/g, " ") + " " + UNITS[unit](map[k]);
+    }).join(", ")));
+  };
+  // A list of ids, or `none`.
+  var ids = function (list) { return list && list.length ? list.join(" ") : "none"; };
+
+  // The phase `id`'s entry in the document, or null.
+  var entry = function (id) {
+    var found = null;
+    current.phases.forEach(function (p) { if (p.phase.id === id) { found = p; } });
+    return found;
+  };
+
+  // A table with `heads` over the rows `cells` gives for each of
+  // `rows`: each cell a [value, unit] measure or a [text] as it is.
+  var table = function (box, heads, rows, cells) {
+    var t = add(box, el("table"));
+    var tr = add(t, el("tr"));
+    heads.forEach(function (h) { add(tr, el("th", "", h)); });
+    rows.forEach(function (r) {
+      var row = add(t, el("tr"));
+      cells(r).forEach(function (c) {
+        if (c.length === 1) { add(row, el("td", "", c[0])); } else { put(row, "td", "", c[0], c[1]); }
+      });
+    });
+    return t;
+  };
+
+  // Tokens and spend: the phase's runs by model and by seat, what the
+  // items' runs wrote, and why any is not known.
+  var drawTokens = function (box, m) {
+    add(box, el("h3", "", "tokens and spend"));
+    sum(box, "output of the phase's items", m.totals.output_tokens, "tokens");
+    var heads = ["input", "output", "cache read", "cache write", "reasoning", "spend"];
+    var cells = function (t) {
+      return [[t.input, "tokens"], [t.output, "tokens"], [t.cache_read, "tokens"],
+        [t.cache_write, "tokens"], [t.reasoning_output, "tokens"], [t.spend_nano_usd, "nano_usd"]];
+    };
+    if (m.by_model.length) {
+      table(box, ["model"].concat(heads), m.by_model, function (r) {
+        return [[r.model === null ? "not recorded" : r.model]].concat(cells(r.tokens));
+      });
+    }
+    var seats = Object.keys(m.by_seat);
+    if (seats.length) {
+      table(box, ["seat"].concat(heads), seats, function (s) {
+        var u = m.by_seat[s];
+        if ("unknown" in u) { return [[s], [u, "tokens"]]; }
+        return [[s]].concat(cells(u));
+      });
+    }
+    m.usage_notes.forEach(function (n) { add(box, el("div", "sum unknown", n)); });
+  };
+
+  // The phase's sums, in the order the view gives them.
+  var drawSums = function (box, m) {
+    drawTokens(box, m);
+    add(box, el("h3", "", "runs"));
+    sum(box, "runs", m.run_count, "count");
+    sum(box, "turns, largest", m.turns.largest, "turns");
+    sum(box, "turns, median", m.turns.median, "turns");
+    sum(box, "largest prompt, largest", m.largest_prompt.largest, "tokens");
+    sum(box, "largest prompt, median", m.largest_prompt.median, "tokens");
+    add(box, el("h3", "", "times to ship, summed over the items"));
+    sum(box, "to done", m.totals.to_done_ms, "ms");
+    sum(box, "to merge", m.totals.to_merge_ms, "ms");
+    sum(box, "to the phase's close", m.totals.to_phase_close_ms, "ms");
+    add(box, el("h3", "", "checks, merges and findings"));
+    sum(box, "failed checks", m.totals.failed_checks, "count");
+    sum(box, "refused merges", m.totals.refused_merges, "count");
+    sum(box, "findings", m.totals.findings, "count");
+    add(box, el("h3", "", "rework"));
+    sum(box, "within the phase", m.totals.rework_within_phase, "count");
+    sum(box, "after it", m.totals.rework_after_phase, "count");
+    add(box, el("h3", "", "decisions"));
+    sum(box, "raised", m.decisions_raised, "count");
+    byKind(box, "taken, by class", m.decisions_taken, "count");
+    add(box, el("h3", "", "the person's steps"));
+    byKind(box, "steps, by kind", m.steps, "count");
+    byKind(box, "answers, by kind", m.answers, "count");
+    add(box, el("h3", "", "reviews"));
+    m.reviews.forEach(function (r) {
+      var how = r.done ? "done" + (r.seat ? " by " + r.seat : "") : r.skipped ? "skipped" : "not done";
+      add(box, el("div", "sum" + (r.done ? "" : " unknown"), r.kind.replace(/_/g, " ") + ": " + how));
+    });
+    m.review_items.forEach(function (r) {
+      add(box, el("div", "sum", r.item + " raised by " + r.kinds.join(", ") + ": " + r.state));
+    });
+    add(box, el("h3", "", "items"));
+    sum(box, "items", m.items.length, "count");
+    add(box, el("div", "sum", "added while the phase was open: " + ids(m.items_added)));
+  };
+
+  // A row for each of the phase's items, with its own numbers.
+  var drawItems = function (box, items) {
+    if (items.length === 0) {
+      add(box, el("div", "quiet", "no item is tagged for this phase"));
+      return;
+    }
+    table(box, ["item", "seats", "runs", "output", "to done", "to merge", "to close",
+      "failed checks", "refused merges", "findings", "rework within", "rework after"],
+    items, function (i) {
+      var refused = Object.keys(i.refused_merges).map(function (k) {
+        return k.replace(/_/g, " ") + " " + i.refused_merges[k];
+      }).join(", ");
+      return [[i.item], [ids(i.seats)], [i.runs.length, "count"], [i.output_tokens, "tokens"],
+        [i.to_done_ms, "ms"], [i.to_merge_ms, "ms"], [i.to_phase_close_ms, "ms"],
+        [i.failed_checks, "count"], [refused || "none"], [i.findings, "count"],
+        [ids(i.rework.within_phase)], [ids(i.rework.after_phase)]];
+    }).setAttribute("data-part", "items");
+  };
+
+  // The phase shown, in full: its sums, then its items.
+  var drawDetail = function () {
+    var e = chosen === null ? null : entry(chosen);
+    var top = detail.scrollTop;
+    detail.textContent = "";
+    if (e === null) { drawnDetail = null; return; }
+    add(detail, el("h2", "", e.phase.id + "  " + e.phase.state + "  " + e.phase.goal));
+    drawSums(add(detail, el("section", "sums")), e.metrics);
+    add(detail, el("h3", "", "by item"));
+    drawItems(add(detail, el("section", "items")), e.items);
+    // The same phase drawn again keeps where it was read to.
+    detail.scrollTop = drawnDetail === e.phase.id ? top : 0;
+    drawnDetail = e.phase.id;
+  };
+
+  // A phase in the list: its id, its state and its goal.
+  var row = function (p) {
+    var id = p.phase.id;
+    var r = el("div", "row" + (id === chosen ? " picked" : ""));
+    r.setAttribute("data-id", id);
+    r.setAttribute("role", "option");
+    r.setAttribute("aria-selected", id === chosen ? "true" : "false");
+    r.tabIndex = 0;
+    add(r, el("span", "id", id));
+    add(r, el("span", "quiet", "  " + p.phase.state));
+    add(r, el("span", "", "  " + p.phase.goal));
+    r.addEventListener("click", function () { select(id); });
+    r.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); select(id); }
+    });
+    rows[id] = r;
+    return r;
+  };
+
+  // The phase whose row has the keyboard's focus, or null.
+  var focusedRow = function () {
+    var on = Object.keys(rows).filter(function (id) { return rows[id] === document.activeElement; });
+    return on.length ? on[0] : null;
+  };
+
+  // Every row is drawn again, so the reader's place is put back after.
+  // A phase shown that the document no longer has gives way to the one
+  // the document opens on.
+  var draw = function () {
+    var top = list.scrollTop;
+    var on = focusedRow();
+    document.getElementById("metrics-line").textContent = current.line;
+    built(current);
+    if (chosen === null || entry(chosen) === null) { chosen = current.opens_on; }
+    list.textContent = "";
+    rows = {};
+    current.phases.forEach(function (p) { add(list, row(p)); });
+    drawDetail();
+    list.scrollTop = top;
+    if (on !== null && rows[on]) { rows[on].focus({ preventScroll: true }); }
+  };
+
+  // The part `name` of the page's address (`name=value`, among the
+  // parts it holds), or "" when it has none.
+  var addressed = function (name) {
+    var part = new RegExp("(?:^#|&)" + name + "=([^&]*)(?=&|$)").exec(where.hash);
+    return part ? decodeURIComponent(part[1]) : "";
+  };
+  // The part of the page's address that names the phase shown: its own
+  // name, since the Decisions view keeps `phase` for its filter.
+  var ADDRESSED = "metrics_phase";
+  // Keep the phase shown in the page's address, beside the parts the
+  // page keeps there for anything else.
+  var keepInAddress = function () {
+    var parts = where.hash.replace(/^#/, "").split("&").filter(function (p) {
+      return p !== "" && p.split("=")[0] !== ADDRESSED;
+    });
+    if (chosen !== null) { parts.push(ADDRESSED + "=" + chosen); }
+    var want = parts.length ? "#" + parts.join("&") : "";
+    if (where.hash !== want) { where.hash = want; }
+  };
+
+  // Show the phase `id`, and keep it in the page's address. Where a row
+  // had the keyboard's focus, the focus goes with the reader to the row
+  // of the phase now shown.
+  var select = function (id) {
+    var focused = focusedRow() !== null;
+    chosen = id;
+    draw();
+    keepInAddress();
+    if (!rows[id]) { return; }
+    if (focused) { rows[id].focus({ preventScroll: true }); }
+    if (rows[id].scrollIntoView) { rows[id].scrollIntoView({ block: "nearest" }); }
+  };
+
+  // The address changed from outside the view (Back, Forward, or the
+  // reader editing it): the phase it names is drawn.
+  window.addEventListener("hashchange", function () {
+    if (current === null) { return; }
+    var named = addressed(ADDRESSED) || null;
+    if (named !== null && named !== chosen) {
+      chosen = named;
+      draw();
+    }
+  });
+
+  // Whether this view is the one shown: the window's page, the one
+  // page this view is served in, says which is on its body
+  // (`data-shown`).
+  var here = function () {
+    return document.body.getAttribute("data-shown") === "metrics";
+  };
+  // `n` shows the next phase in the list and `p` the previous one, as
+  // the Decisions view moves between decisions, wherever the focus is
+  // but in a field that takes text. A key with a modifier, or one taken
+  // already, is left as it is.
+  window.addEventListener("keydown", function (event) {
+    var key = event.key;
+    if (!/^[np]$/.test(key) || event.defaultPrevented || !here() || current === null) { return; }
+    if (event.altKey || event.ctrlKey || event.metaKey) { return; }
+    var t = event.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return; }
+    var order = current.phases.map(function (p) { return p.phase.id; });
+    var at = order.indexOf(chosen) + (key === "n" ? 1 : -1);
+    if (at < 0 || at >= order.length) { return; }
+    event.preventDefault();
+    select(order[at]);
+  });
+
+  // The one way a document reaches the page, for the first draw and
+  // every later one.
+  window.showMetrics = function (doc) {
+    current = doc;
+    draw();
+  };
+
+  chosen = addressed(ADDRESSED) || null;
+  window.showMetrics(JSON.parse(document.getElementById("metrics-data").textContent));
+
+  // The document's age grows with nothing drawn: look at it each second.
+  setInterval(function () { built(current); }, 1000);
+
+  // In the window, each later document is asked for and drawn the same
+  // way. Opened anywhere else, the asking fails and the page stays as
+  // first drawn.
+  if (typeof follow === "function") {
+    follow("metrics", window.showMetrics, 1000);
+  }
+}());
+</script>
+</body>
+</html>
