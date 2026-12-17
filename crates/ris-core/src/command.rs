@@ -834,6 +834,9 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 return Err(Refusal::SeatPaused(by.clone()));
             }
             let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            if *kind == ReviewKind::SpotCheck && !state.spot_picks.contains_key(&phase) {
+                return Err(Refusal::SpotPickChanged);
+            }
             if let Some(unknown) = raised.iter().find(|i| !state.items.contains_key(i)) {
                 return Err(Refusal::UnknownItem(*unknown));
             }

@@ -158,6 +158,7 @@ pub(crate) fn close(
     p: &mut Project,
     unreviewed: bool,
     skip: &[ReviewKind],
+    skip_spot: bool,
     merged_at: Option<&str>,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
@@ -181,7 +182,11 @@ pub(crate) fn close(
     }
     // An auditor did each of the three reviews over the phase, or the
     // close goes without it.
-    let missing = ris::reviews::asked(&l, phase_id, skip);
+    let missing_spot = l.spot_check_due == Some(phase_id);
+    let missing: Vec<_> = ris::reviews::asked(&l, phase_id, skip)
+        .into_iter()
+        .chain((missing_spot && !skip_spot).then_some(ReviewKind::SpotCheck))
+        .collect();
     if !missing.is_empty() {
         return Err(CliError::Other(ris::reviews::refusal(
             phase_id,
@@ -189,7 +194,10 @@ pub(crate) fn close(
             &ris::reviews::auditors(&p.config),
         )));
     }
-    let skipped_reviews = ris::reviews::gone_without(&l, phase_id, skip);
+    let skipped_reviews: Vec<_> = ris::reviews::gone_without(&l, phase_id, skip)
+        .into_iter()
+        .chain(missing_spot.then_some(ReviewKind::SpotCheck))
+        .collect();
     let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
     // The kinds the close goes without are recorded with it, once the
     // closing merge is made and nothing can refuse the close.

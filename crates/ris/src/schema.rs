@@ -460,6 +460,7 @@ pub struct PhaseState {
     /// the phase's work now, as `ris phase close` asks: nothing has
     /// reached the phase's branch since, by a merge or otherwise.
     pub reviewed: bool,
+    pub spot_check: crate::spot::Standing,
     /// Where each of the three reviews an auditor does over the phase
     /// stands, in the order code, simplify, security.
     pub reviews: Vec<KindReview>,
@@ -1126,6 +1127,7 @@ pub struct PhaseReviewed {
     /// The change set, as `ris map --json` gives it; null when it
     /// cannot be read (the project is not in git).
     pub map: Option<Box<Map>>,
+    pub spot_check: crate::spot::Standing,
     /// Where each of the three reviews an auditor does over the phase
     /// stands, in the order code, simplify, security.
     pub reviews: Vec<KindReview>,
@@ -1154,6 +1156,7 @@ pub struct Status {
     /// How many taken decisions wait for a follow-up: what `ris
     /// decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
+    pub spot_check: Option<crate::spot::Standing>,
     /// Where each of the three reviews an auditor does over the open
     /// phase stands; empty with no phase open.
     pub reviews: Vec<KindReview>,

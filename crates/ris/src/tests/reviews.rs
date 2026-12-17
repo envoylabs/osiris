@@ -75,7 +75,7 @@ fn a_refusal_names_the_kinds_missing_their_flags_and_the_auditor() {
     assert!(said.starts_with("refused: P-4 has had no code review, no security review"));
     assert!(said.contains("`ris up wren` starts the auditor"));
     assert!(said.contains("`ris phase close --skip-code-review --skip-security-review`"));
-    assert!(said.contains("--skip-reviews for all three"));
+    assert!(said.contains("--skip-reviews for all reviews and the spot check"));
     assert!(!said.contains("simplify"));
 
     let none = refusal(PhaseId(4), &[ReviewKind::Simplify], &[]);

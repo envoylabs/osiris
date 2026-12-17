@@ -157,9 +157,20 @@ fn spot_picks_record_the_commit_and_route_findings() {
     assert_eq!(merged["reworks"], "I-1");
     let report = ok(&dir, "person", &["report"]);
     assert!(report.contains("2 place(s), 3 finding item(s)"));
+    let completion = data("wren", &["audit", "--review", "spot-check"]);
+    assert_eq!(
+        completion["raised"],
+        serde_json::json!(["I-2", "I-4", "I-5"])
+    );
     // The review reads each pick back from the log, with the commit
     // and the places recorded, and each finding with where it went.
     let review = data("person", &["phase", "review"]);
+    assert_eq!(
+        review["spot_check"],
+        serde_json::json!({
+            "state": "done", "places": 2, "items": 3, "seat": "wren"
+        })
+    );
     assert_eq!(review["spot_checks"][0]["pick"], first["pick"]);
     assert_eq!(review["spot_checks"][0]["commit"], commit);
     assert_eq!(review["spot_checks"][0]["places"], first["places"]);

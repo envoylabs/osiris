@@ -3749,6 +3749,9 @@
           },
           "type": "array"
         },
+        "spot_check": {
+          "$ref": "#/$defs/Standing"
+        },
         "spot_checks": {
           "items": {
             "$ref": "#/$defs/SpotPick"
@@ -3782,6 +3785,7 @@
         "taken",
         "open",
         "map",
+        "spot_check",
         "reviews",
         "raised"
       ],
@@ -3867,6 +3871,9 @@
             "$ref": "#/$defs/ItemId"
           },
           "type": "array"
+        },
+        "spot_check": {
+          "$ref": "#/$defs/Standing"
         }
       },
       "required": [
@@ -3883,6 +3890,7 @@
         "running",
         "ready_to_close",
         "reviewed",
+        "spot_check",
         "reviews"
       ],
       "type": "object"
@@ -5036,7 +5044,8 @@
       "enum": [
         "code",
         "simplify",
-        "security"
+        "security",
+        "spot_check"
       ],
       "type": "string"
     },
@@ -6234,6 +6243,62 @@
       ],
       "type": "object"
     },
+    "Standing": {
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "places": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seat": {
+              "type": "string"
+            },
+            "state": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "seat",
+            "places",
+            "items"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Status": {
       "description": "`ris status`.",
       "properties": {
@@ -6255,11 +6320,22 @@
             "$ref": "#/$defs/SeatStatus"
           },
           "type": "array"
+        },
+        "spot_check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Standing"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "seats",
         "follow_ups",
+        "spot_check",
         "reviews"
       ],
       "type": "object"

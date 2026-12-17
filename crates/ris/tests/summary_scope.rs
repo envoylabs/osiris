@@ -123,7 +123,7 @@ fn summary_shows_the_open_phase_and_counts_the_rest() {
              wren       not started, idle; `ris up wren`\n\
              P-2 open: second\nitems: 1 ready\n\
              reviews: code review: not done; simplify pass: not done; \
-             security review: not done\n\nI-3  ready  this phase's work\n--\n"
+             security review: not done\nspot check: missing\n\nI-3  ready  this phase's work\n--\n"
         ),
         "{text}"
     );
@@ -293,7 +293,7 @@ fn a_merged_item_stays_on_the_picture_with_its_link() {
              heron      not started, on I-2; `ris up heron`\n\
              P-1 open: merged\nitems: 1 claimed, 1 merged\n\
              reviews: code review: not done; simplify pass: not done; \
-             security review: not done\n\n\
+             security review: not done\nspot check: missing\n\n\
              I-1  merged  first\n\
              └── I-2  claimed (heron)  second\n--\n"
         ),

@@ -350,6 +350,8 @@ from them; it does not define them.
   an item that merges after a kind was recorded does not ask for that
   kind again. `ris audit --review <kind>` records one with the tip it
   read, and `ris phase close` asks for each kind or its skip flag.
+  The phase also requires a completed spot check unless its scope is off
+  or the person skips it at close.
 
 | arrangement | width | audit | needs beyond the core |
 |---|---|---|---|

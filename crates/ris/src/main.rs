@@ -192,9 +192,8 @@ enum Cmd {
         /// One line of why.
         #[arg(long, requires = "file")]
         why: Option<String>,
-        /// Record that you did the review of this kind over the open
-        /// phase's whole change set, at the tip of its work now. An
-        /// auditor's, once for each kind in a phase.
+        /// Record an auditor's review of the open phase. For spot-check,
+        /// read the places from the phase's pick and record findings first.
         #[arg(long, value_enum, value_name = "KIND", conflicts_with_all = ["item", "all", "file", "spot_check", "finding"])]
         review: Option<ReviewOf>,
         /// With `--review`: an item you added for what the review
@@ -442,7 +441,10 @@ enum PhaseCmd {
         /// Close without an auditor's security review of the phase.
         #[arg(long)]
         skip_security_review: bool,
-        /// Close without any of the three. The checks still run, and
+        /// Close without the auditor's spot check.
+        #[arg(long)]
+        skip_spot_check: bool,
+        /// Close without the three reviews and the spot check. The checks still run, and
         /// your own review is still asked for.
         #[arg(long)]
         skip_reviews: bool,
@@ -872,6 +874,7 @@ enum ReviewOf {
     Code,
     Simplify,
     Security,
+    SpotCheck,
 }
 
 impl From<ReviewOf> for ris_core::primitives::ReviewKind {
@@ -880,6 +883,7 @@ impl From<ReviewOf> for ris_core::primitives::ReviewKind {
             ReviewOf::Code => Self::Code,
             ReviewOf::Simplify => Self::Simplify,
             ReviewOf::Security => Self::Security,
+            ReviewOf::SpotCheck => Self::SpotCheck,
         }
     }
 }
@@ -1414,13 +1418,20 @@ fn phase(
             skip_code_review,
             skip_simplify,
             skip_security_review,
+            skip_spot_check,
             skip_reviews,
         } => {
             let skip = ris::reviews::skipped(
                 *skip_reviews,
                 [*skip_code_review, *skip_simplify, *skip_security_review],
             );
-            cmd::phase::close(p, *unreviewed, &skip, merged_at.as_deref())
+            cmd::phase::close(
+                p,
+                *unreviewed,
+                &skip,
+                *skip_reviews || *skip_spot_check,
+                merged_at.as_deref(),
+            )
         }
     }
 }

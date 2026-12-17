@@ -24,6 +24,7 @@ pub fn skill(kind: ReviewKind) -> &'static str {
         ReviewKind::Code => "osiris-review",
         ReviewKind::Simplify => "osiris-simplify",
         ReviewKind::Security => "osiris-security",
+        ReviewKind::SpotCheck => "spot check",
     }
 }
 
@@ -33,6 +34,7 @@ pub fn said(kind: ReviewKind) -> &'static str {
         ReviewKind::Code => "code review",
         ReviewKind::Simplify => "simplify pass",
         ReviewKind::Security => "security review",
+        ReviewKind::SpotCheck => "spot check",
     }
 }
 
@@ -42,6 +44,7 @@ pub fn skip_flag(kind: ReviewKind) -> &'static str {
         ReviewKind::Code => "--skip-code-review",
         ReviewKind::Simplify => "--skip-simplify",
         ReviewKind::Security => "--skip-security-review",
+        ReviewKind::SpotCheck => "--skip-spot-check",
     }
 }
 
@@ -159,8 +162,8 @@ pub fn refusal(phase: PhaseId, missing: &[ReviewKind], auditors: &[&str]) -> Str
     let kinds: Vec<&str> = missing.iter().map(|k| said(*k)).collect();
     let flags: Vec<&str> = missing.iter().map(|k| skip_flag(*k)).collect();
     format!(
-        "refused: {phase} has had no {} over its change set\n  \
-         next: {}; `ris phase close {}` closes it without ({SKIP_ALL} for all three)",
+        "refused: {phase} has had no {}\n  \
+         next: {}; `ris phase close {}` closes it without ({SKIP_ALL} for all reviews and the spot check)",
         kinds.join(", no "),
         start(auditors),
         flags.join(" "),
@@ -200,6 +203,7 @@ pub fn raised(l: &Loaded, phase: PhaseId) -> Vec<schema::RaisedByReview> {
             item: item.id,
             kinds: ReviewKind::ALL
                 .into_iter()
+                .chain([ReviewKind::SpotCheck])
                 .filter(|kind| recorded().any(|r| r.kind == *kind && r.raised.contains(&item.id)))
                 .collect(),
             state: crate::render::shown_state(l, item).to_owned(),

@@ -231,6 +231,7 @@ pub enum ReviewKind {
     Code,
     Simplify,
     Security,
+    SpotCheck,
 }
 
 impl ReviewKind {
@@ -243,6 +244,7 @@ impl ReviewKind {
             Self::Code => "code",
             Self::Simplify => "simplify",
             Self::Security => "security",
+            Self::SpotCheck => "spot-check",
         }
     }
 }

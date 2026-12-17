@@ -125,6 +125,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   commit at the head of the phase's work then; `null` when the project
   is not in git) and `merged_since` (how many of the phase's items
   have merged after it); the three are `null` for a kind not done.
+  `spot_check` accompanies the reviews in summary phase state, status and
+  phase review. Its `state` is `off`, `missing` or `done`. A completed check
+  carries the auditor `seat`, the number of `places` read and the number of
+  finding `items` recorded by completion. Status gives `null` outside a phase.
   `skipped` says the phase was closed without the kind. An item merged
   after a review does not undo it. `merged`,
   `in_progress`, `set_aside` and `not_started` add up to `items`. It
@@ -157,8 +161,8 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris phase close`: `skipped_reviews`, the kinds of the auditor's
   reviews the close went without: those its flags skipped
   (`--skip-code-review`, `--skip-simplify`, `--skip-security-review`,
-  or `--skip-reviews` for all three) that had no review recorded. A
-  kind that was done is not listed. Each is written just before the
+  `--skip-spot-check`, or `--skip-reviews` for all four) that had no review recorded. A
+  skipped spot check has kind `spot_check`. A kind that was done is not listed. Each is written just before the
   close as a `review_skipped` event carrying `phase` and `kind`. With a
   kind neither recorded nor skipped the close fails with an `other`
   error naming the kinds missing, and the phase stays open. The flags

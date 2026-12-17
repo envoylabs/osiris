@@ -132,7 +132,7 @@ fn summary_opens_with_the_phases_state_in_one_line() {
             "  heron      not started, idle; `ris up heron`\n\
              P-1 open: one line\nitems: 3 ready, 1 superseded\n\
              reviews: code review: not done; simplify pass: not done; \
-             security review: not done\n\n"
+             security review: not done\nspot check: missing\n\n"
         ),
         "{text}"
     );
@@ -234,7 +234,7 @@ fn summary_opens_with_the_phases_state_in_one_line() {
     let (line, v) = state(&dir);
     assert!(
         line.starts_with(
-            "all 3 items merged: the auditor's code review, simplify pass, security review \
+            "all 3 items merged: the auditor's code review, simplify pass, security review, spot check \
              of the phase not done yet, and `ris phase close` asks for each or its skip flag"
         ),
         "{line}"

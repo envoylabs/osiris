@@ -99,7 +99,7 @@ fn setup(name: &str) -> PathBuf {
     fs::write(
         dir.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n\
-         [agents.wren]\nrole = \"auditor\"\n",
+         [agents.wren]\nrole = \"auditor\"\n[spot_check]\nscope = 'off'\n",
     )
     .unwrap();
     ok(&dir, "person", &["phase", "open", "review it"]);

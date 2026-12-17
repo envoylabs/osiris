@@ -142,19 +142,25 @@ fn a_close_is_refused_while_a_kind_is_missing_and_names_it() {
     );
     assert!(why.contains("`ris up wren` starts the auditor"), "{why}");
     assert!(
-        why.contains("`ris phase close --skip-code-review --skip-simplify --skip-security-review`"),
+        why.contains("`ris phase close --skip-code-review --skip-simplify --skip-security-review --skip-spot-check`"),
         "{why}"
     );
-    assert!(why.contains("--skip-reviews for all three"), "{why}");
+    assert!(
+        why.contains("--skip-reviews for all reviews and the spot check"),
+        "{why}"
+    );
 
-    // With two done, the refusal names the one left and its flag alone.
+    // With two done, only the simplify pass and the spot check remain.
     ok(&dir, "wren", &["audit", "--review", "code"]);
     ok(&dir, "wren", &["audit", "--review", "security"]);
     let out = close(&dir, &[]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let why = String::from_utf8(out.stderr).unwrap();
-    assert!(why.contains("P-1 has had no simplify pass over"), "{why}");
-    assert!(why.contains("`ris phase close --skip-simplify`"), "{why}");
+    assert!(why.contains("P-1 has had no simplify pass"), "{why}");
+    assert!(
+        why.contains("`ris phase close --skip-simplify --skip-spot-check`"),
+        "{why}"
+    );
     assert!(!why.contains("--skip-code-review"), "{why}");
 
     // A flag for another kind does not stand in for the one missing.
@@ -164,16 +170,27 @@ fn a_close_is_refused_while_a_kind_is_missing_and_names_it() {
     assert!(events(&dir, "review_skipped").is_empty());
     assert!(events(&dir, "phase_closed").is_empty());
 
-    // With that kind's flag it closes, and the close records the skip:
-    // of the kind that was missing, and of no kind that was done.
-    let out = close(&dir, &["--skip-simplify", "--skip-code-review", "--json"]);
+    // Skipping simplify still requires the spot check. Skipping both
+    // records exactly the two missing kinds at the close.
+    let out = close(&dir, &["--skip-simplify"]);
+    let why = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        why.contains("no spot check") && why.contains("ris up wren"),
+        "{why}"
+    );
+    let out = close(&dir, &["--skip-simplify", "--skip-spot-check", "--json"]);
     assert!(out.status.success(), "{out:?}");
     let closed: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(closed["data"]["skipped_reviews"], json!(["simplify"]));
+    assert_eq!(
+        closed["data"]["skipped_reviews"],
+        json!(["simplify", "spot_check"])
+    );
     let skipped = events(&dir, "review_skipped");
-    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped.len(), 2, "{skipped:?}");
     assert_eq!(skipped[0]["kind"], "simplify");
     assert_eq!(skipped[0]["phase"], "P-1");
+    assert_eq!(skipped[1]["kind"], "spot_check");
+    assert_eq!(skipped[1]["phase"], "P-1");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -205,9 +222,9 @@ fn skip_reviews_closes_with_none_recorded_and_the_checks_still_run() {
     let closed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         closed["data"]["skipped_reviews"],
-        json!(["code", "simplify", "security"])
+        json!(["code", "simplify", "security", "spot_check"])
     );
-    assert_eq!(events(&dir, "review_skipped").len(), 3);
+    assert_eq!(events(&dir, "review_skipped").len(), 4);
     assert_eq!(events(&dir, "phase_closed").len(), 1);
 
     let _ = fs::remove_dir_all(&dir);
@@ -246,7 +263,19 @@ fn with_all_three_recorded_it_closes_and_a_review_before_the_last_merge_still_co
     // The last item merges after the code review: the review stays, and
     // the views say how many items merged since.
     work(&dir, "I-2");
+    let (_, why) = refused(&dir, "wren", &["audit", "--review", "spot-check"]);
+    assert!(why.contains("ris audit --spot-check"), "{why}");
+    let pick = data(&dir, "wren", &["audit", "--spot-check"]);
+    ok(&dir, "wren", &["audit", "--review", "spot-check"]);
     let state = data(&dir, "person", &["summary"])["phase_state"].clone();
+    assert_eq!(
+        state["spot_check"],
+        json!({"state": "done", "seat": "wren", "places": pick["places"].as_array().unwrap().len(), "items": 0})
+    );
+    assert_eq!(
+        data(&dir, "person", &["status"])["spot_check"],
+        state["spot_check"]
+    );
     let code = &state["reviews"][0];
     assert_eq!(code["kind"], "code");
     assert_eq!(code["done"], true);
@@ -328,6 +357,7 @@ fn with_all_three_recorded_it_closes_and_a_review_before_the_last_merge_still_co
     // The person's review lists each kind, and the item the reviews
     // raised with where it stands.
     let review = data(&dir, "person", &["phase", "review"]);
+    assert_eq!(review["spot_check"], state["spot_check"]);
     assert_eq!(
         review["reviews"]
             .as_array()
@@ -365,6 +395,25 @@ fn with_all_three_recorded_it_closes_and_a_review_before_the_last_merge_still_co
     assert!(events(&dir, "review_skipped").is_empty());
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_phase_with_spot_checks_off_needs_no_completion_or_skip() {
+    let dir = setup("spot-off", "true");
+    let config = dir.join(".osiris/config.toml");
+    let settings = fs::read_to_string(&config).unwrap();
+    fs::write(config, format!("{settings}\n[spot_check]\nscope = 'off'\n")).unwrap();
+    assert_eq!(
+        data(&dir, "person", &["status"])["spot_check"]["state"],
+        "off"
+    );
+    for kind in ["code", "simplify", "security"] {
+        ok(&dir, "wren", &["audit", "--review", kind]);
+    }
+    let out = close(&dir, &[]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(events(&dir, "review_skipped").is_empty());
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

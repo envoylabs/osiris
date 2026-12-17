@@ -365,7 +365,10 @@ must deliver. That finding becomes an open-phase item and names the
 item it bears on. Other findings become backlog items.
 The project's `[spot_check]` table sets `scope` to `codebase`
 (the default), `changeset`, or `off`, and `count` to the number of
-functions to draw (default 12). Once all eligible functions have been
+functions to draw (default 12). After reading the places and recording findings, run `ris audit --review spot-check`.
+The close requires completion unless the check is off or the person uses
+`--skip-spot-check` or `--skip-reviews`.
+Once all eligible functions have been
 drawn, a pick can return fewer places.
 
 As it reads the phase's diffs, an auditor records how closely the
@@ -1303,6 +1306,7 @@ $ ris summary
 P-1 open: first slice
 items: 1 claimed, 2 merged, 1 ready
 reviews: code review: not done; simplify pass: not done; security review: not done
+spot check: missing
 
 I-1  merged  the event envelope
 └── I-2  ready  the fold
@@ -1334,6 +1338,7 @@ $ ris phase review
 P-1 open: first slice
 items: 1 claimed, 2 merged, 1 ready
 reviews: code review: not done; simplify pass: not done; security review: not done
+spot check: missing
 
 I-1  merged  the event envelope
 └── I-2  ready  the fold
@@ -1351,6 +1356,7 @@ the reviews of the phase's change set:
   simplify pass: not done
   security review: not done
   they raised no items
+spot check: missing
 
 reviewed P-1 at <hash>
   next: `ris phase close`; a merge before then moves the phase on, and the close asks for the review again
@@ -1364,6 +1370,7 @@ $ ris summary
 P-1 open: first slice
 items: 1 claimed, 2 merged, 1 ready
 reviews: code review: not done; simplify pass: not done; security review: not done
+spot check: missing
 
 I-1  merged  the event envelope
 └── I-2  ready  the fold
@@ -1401,12 +1408,12 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 44 events, head <hash>
+log: 45 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
 2 item(s) not merged have no phase now: tag one for a phase with `ris item phase <item> <P-n>`
-closed without, as its flags said: code review, simplify pass, security review; the checks ran all the same
+closed without, as its flags said: code review, simplify pass, security review, spot check; the checks ran all the same
 P-1's change set stays readable: `ris map P-1`, or `ris map P-1 --html <file>`
 [exit 0]
 
@@ -1482,7 +1489,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 44
+      "len": 45
     },
     "mechanical": [
       {

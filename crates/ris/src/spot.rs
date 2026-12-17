@@ -144,6 +144,59 @@ fn index(seed: u64, step: u64, len: usize) -> Option<usize> {
     (len > 0).then(|| (number % len as u64) as usize)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Standing {
+    Missing,
+    Off,
+    Done {
+        seat: String,
+        places: usize,
+        items: usize,
+    },
+}
+
+impl Standing {
+    pub fn line(&self) -> String {
+        match self {
+            Self::Missing => "spot check: missing".into(),
+            Self::Off => "spot check: off in configuration".into(),
+            Self::Done {
+                seat,
+                places,
+                items,
+            } => format!("spot check: done by {seat}, {places} place(s), {items} finding item(s)"),
+        }
+    }
+}
+
+pub fn standing(l: &Loaded, phase: PhaseId) -> Standing {
+    if let Some(done) = l
+        .state
+        .kind_review(phase, ris_core::primitives::ReviewKind::SpotCheck)
+    {
+        let (places, items) = l.log.iter().take_while(|e| e.seq < done.at).fold(
+            (0, 0),
+            |(places, items), e| match &e.structure {
+                Structure::SpotPicked {
+                    phase: p, count, ..
+                } if *p == phase => (places + count, items),
+                Structure::SpotFinding { phase: p, .. } if *p == phase => (places, items + 1),
+                _ => (places, items),
+            },
+        );
+        Standing::Done {
+            seat: done.seat.0.clone(),
+            places,
+            items,
+        }
+    } else if l.spot_scope == SpotScope::Off {
+        Standing::Off
+    } else {
+        Standing::Missing
+    }
+}
+
 pub fn totals(l: &Loaded, phase: PhaseId) -> Option<(usize, usize)> {
     let picks = l.state.spot_picks.get(&phase)?;
     let places = picks

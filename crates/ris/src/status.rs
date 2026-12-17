@@ -1097,6 +1097,14 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         .state
         .open_phase()
         .map_or(Vec::new(), |phase| crate::reviews::standing(l, phase.id));
+    let spot_check = l
+        .state
+        .open_phase()
+        .map(|phase| crate::spot::standing(l, phase.id));
+    if let Some(spot) = &spot_check {
+        text.push_str(&spot.line());
+        text.push('\n');
+    }
     if !reviews.is_empty() {
         text.push_str(&crate::reviews::line(&reviews));
         text.push('\n');
@@ -1134,6 +1142,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         &crate::schema::Status {
             seats: rows,
             follow_ups,
+            spot_check,
             reviews,
         },
     )

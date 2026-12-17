@@ -937,7 +937,10 @@ it would read if closed now.
 none recorded for the phase; the refusal names the kinds missing and
 the command that starts the auditor. To close without one, give the
 close its flag: `--skip-code-review`, `--skip-simplify` or
-`--skip-security-review`, or `--skip-reviews` for all three. The
+`--skip-security-review` or `--skip-spot-check`. Each phase also needs a
+completed spot check unless its configured scope is `off`. The auditor runs
+`ris audit --spot-check`, reads its places, records findings and runs
+`ris audit --review spot-check`. Use `--skip-reviews` to skip all four. The
 flags are on `ris phase close` alone, and nothing about the reviews is
 asked when a phase opens. A skip leaves out that review and nothing
 else: the close still runs the checks on the merged result, and still

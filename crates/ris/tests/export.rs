@@ -65,11 +65,11 @@ fn closed_phases_export_verify_and_replay() {
     );
     // Another machine can verify the chain and replay the state.
     let v = verify(&log).unwrap();
-    // Six events a phase (open, add, one for each of the three reviews
-    // its close skipped, close), and between the two the event that
+    // Seven events a phase (open, add, three reviews and a spot check
+    // skipped, close), and between the two the event that
     // cleared the tag of P-1's unmerged item. The one that cleared
     // P-2's follows its close, in the phase still open.
-    assert_eq!(v.len, 13);
+    assert_eq!(v.len, 15);
     let state = State::fold(&log).unwrap();
     assert_eq!(state.items.len(), 2);
     assert_eq!(state.phases.len(), 2);

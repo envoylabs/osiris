@@ -352,7 +352,10 @@ must deliver. That finding becomes an open-phase item and names the
 item it bears on. Other findings become backlog items.
 The project's `[spot_check]` table sets `scope` to `codebase`
 (the default), `changeset`, or `off`, and `count` to the number of
-functions to draw (default 12). Once all eligible functions have been
+functions to draw (default 12). After reading the places and recording findings, run `ris audit --review spot-check`.
+The close requires completion unless the check is off or the person uses
+`--skip-spot-check` or `--skip-reviews`.
+Once all eligible functions have been
 drawn, a pick can return fewer places.
 
 As it reads the phase's diffs, an auditor records how closely the

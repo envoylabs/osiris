@@ -111,9 +111,11 @@ pub fn run(
     let l = p.load()?;
     let reviews = crate::reviews::standing(&l, phase);
     let raised = crate::reviews::raised(&l, phase);
+    let spot_check = crate::spot::standing(&l, phase);
     let mut text = format!(
-        "{list}\n\n{}\n\nreviewed {phase}{at}",
-        crate::reviews::block(&reviews, &raised)
+        "{list}\n\n{}\n{}\n\nreviewed {phase}{at}",
+        crate::reviews::block(&reviews, &raised),
+        spot_check.line()
     );
     let (spot_checks, spot_findings) = crate::render::spot_review(&l, phase)?;
     for pick in &spot_checks {
@@ -161,6 +163,7 @@ pub fn run(
             taken,
             open,
             map,
+            spot_check,
             reviews,
             raised,
         },

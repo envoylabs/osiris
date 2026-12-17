@@ -293,6 +293,7 @@ impl From<std::io::Error> for CliError {
 
 /// The log and its fold, with text available by event.
 pub struct Loaded {
+    pub spot_scope: crate::config::SpotScope,
     pub spot_check_due: Option<ris_core::ids::PhaseId>,
     pub state: State,
     pub log: Vec<Event>,
@@ -303,12 +304,16 @@ impl Loaded {
     fn new(log: Vec<Event>, state: State, scope: crate::config::SpotScope) -> Self {
         let by_seq = log.iter().enumerate().map(|(i, e)| (e.seq, i)).collect();
         let spot_check_due = state.open_phase().map(|p| p.id).filter(|id| {
-            scope != crate::config::SpotScope::Off && !state.spot_picks.contains_key(id)
+            scope != crate::config::SpotScope::Off
+                && state
+                    .kind_review(*id, ris_core::primitives::ReviewKind::SpotCheck)
+                    .is_none()
         });
         Self {
             state,
             log,
             by_seq,
+            spot_scope: scope,
             spot_check_due,
         }
     }

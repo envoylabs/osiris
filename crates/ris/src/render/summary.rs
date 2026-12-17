@@ -67,10 +67,12 @@ pub fn phase_state(
         .collect();
     let ready_to_close = items > 0 && merged == items;
     let reviews = crate::reviews::standing(l, phase);
+    let spot_check = crate::spot::standing(l, phase);
     let undone: Vec<&str> = reviews
         .iter()
         .filter(|r| !r.done)
         .map(|r| crate::reviews::said(r.kind))
+        .chain((spot_check == crate::spot::Standing::Missing).then_some("spot check"))
         .collect();
 
     let mut parts = Vec::new();
@@ -154,6 +156,7 @@ pub fn phase_state(
         running: running.to_vec(),
         ready_to_close,
         reviewed,
+        spot_check,
         reviews,
     })
 }
@@ -273,7 +276,11 @@ pub fn summary(
             s.push_str(&format!("items: {counts}\n"));
         }
         if let Some(state) = &state {
-            s.push_str(&format!("{}\n", crate::reviews::line(&state.reviews)));
+            s.push_str(&format!(
+                "{}\n{}\n",
+                crate::reviews::line(&state.reviews),
+                state.spot_check.line()
+            ));
         }
         s.push_str(&format!("\n{}\n", graph.draw(l)));
         let open = l

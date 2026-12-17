@@ -151,12 +151,36 @@ pub(crate) fn review(
     raised: &[ItemId],
 ) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
-    let tip = ris::review::tip(p, &p.load()?);
+    let l = p.load()?;
+    let tip = ris::review::tip(p, &l);
+    let raised = if kind == ReviewKind::SpotCheck {
+        if !raised.is_empty() {
+            return Err(CliError::Other(
+                "spot-check findings are recorded with the pick; omit --raised".into(),
+            ));
+        }
+        let phase = l
+            .state
+            .open_phase()
+            .ok_or(ris_core::Refusal::NoOpenPhase)?
+            .id;
+        l.log
+            .iter()
+            .filter_map(|event| match event.structure {
+                ris_core::event::Structure::SpotFinding { phase: p, item, .. } if p == phase => {
+                    Some(item)
+                }
+                _ => None,
+            })
+            .collect()
+    } else {
+        raised.to_vec()
+    };
     let (l, _) = p.run(&Command::RecordReview {
         by: by.clone(),
         kind,
         tip: tip.clone(),
-        raised: raised.to_vec(),
+        raised: raised.clone(),
     })?;
     let phase = l
         .state
@@ -179,7 +203,7 @@ pub(crate) fn review(
             kind,
             seat: by.0,
             tip: tip.map(|c| c.0),
-            raised: raised.to_vec(),
+            raised,
         }),
     ))
 }
