@@ -8,12 +8,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+mod first_run;
 mod ris;
 mod run;
 mod seat;
 mod sources;
 mod stand_in;
 // As for dead code above: each test file uses its own part.
+#[allow(unused_imports)]
+pub use first_run::first_run;
 #[allow(unused_imports)]
 pub use ris::{RIS, program_command, ris, ris_command};
 #[allow(unused_imports)]
