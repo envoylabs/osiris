@@ -127,11 +127,11 @@ impl Rig {
                 start.elapsed() < bound,
                 "run {nth} of the seat had not recorded its stop after {bound:?}: \
                  the log holds {} run_started and {} run_stopped; status: {}; \
-                 its start printed: {:?}",
+                 {}",
                 self.logged("run_started"),
                 self.logged("run_stopped"),
                 self.seat(),
-                fs::read_to_string(self.repo.join(".osiris/runs/rook.start")).unwrap_or_default()
+                common::run_described(&self.repo, "rook")
             );
             std::thread::sleep(Duration::from_millis(100));
         }

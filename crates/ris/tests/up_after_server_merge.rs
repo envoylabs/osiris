@@ -134,10 +134,11 @@ impl Rig {
         self.git(&self.rook, &["rev-parse", "HEAD"])
     }
 
-    /// Stop the builder's agent and wait until the log says it stopped.
+    /// Stop the builder's agent and wait until the log says it stopped;
+    /// a wait that runs out says where the run stood.
     fn stop_rook(&self) {
         fs::write(self.repo.join(".osiris/stop-rook"), "").unwrap();
-        common::until("rook's agent stopped", || {
+        common::until_seat(&self.repo, "rook", "rook's agent stopped", || {
             self.ok(&self.repo, "person", &["log"])
                 .contains("\"run_stopped\"")
         });

@@ -573,7 +573,9 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
 
     // Stopped: rebased, with its own commit on top of the phase branch.
     rig.stop_all();
-    rig.until("rook stopped", |r| r.events("run_stopped").len() == 1);
+    common::until_seat(&rig.repo, "rook", "rook stopped", || {
+        rig.events("run_stopped").len() == 1
+    });
     let out = rig.ok(None, &["up", "rook"]);
     assert!(
         out.contains("rook: rebased onto phase/P-1 over its change to AGENTS.md"),
@@ -626,7 +628,9 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
     rig.stop_all();
-    rig.until("rook stopped", |r| r.events("run_stopped").len() == 1);
+    common::until_seat(&rig.repo, "rook", "rook stopped", || {
+        rig.events("run_stopped").len() == 1
+    });
     let out = rig.ok(None, &["up", "rook"]);
     let kept = format!("rook-kept-{}", &own[..12]);
     assert!(
@@ -1290,7 +1294,9 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
     rig.stop_all();
-    rig.until("rook stopped", |r| r.events("run_stopped").len() == 1);
+    common::until_seat(&rig.repo, "rook", "rook stopped", || {
+        rig.events("run_stopped").len() == 1
+    });
     let rebase = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(["rebase", "phase/P-1"])
