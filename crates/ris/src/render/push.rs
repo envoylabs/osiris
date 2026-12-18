@@ -21,7 +21,7 @@ pub fn recorded(r: &PushRecorded) -> String {
         PushSource::Pushed => "pushed from this checkout",
         PushSource::Fetched => "seen by a fetch",
         PushSource::FirstSeen => {
-            "first seen there now, as the reflog no longer shows when it arrived"
+            "recorded by an earlier ris when it first saw the work there, as the reflog no longer showed when it arrived"
         }
         PushSource::ByHand => "recorded by hand",
     };

@@ -304,6 +304,12 @@ fn a_push_the_reflog_no_longer_shows_is_not_recorded_and_is_recorded_by_hand() {
         text.replace("docs_item = false\n", &format!("docs_item = false\n{ON}")),
     )
     .unwrap();
+    assert!(
+        fs::read_to_string(&config)
+            .unwrap()
+            .contains("record = \"reflog\""),
+        "the key is not on"
+    );
     let opened = open(&r.here, 2);
     assert_eq!(opened["pushes"], json!([]), "{opened}");
     assert_eq!(opened["push_not_read"], Value::Null, "{opened}");
@@ -312,6 +318,24 @@ fn a_push_the_reflog_no_longer_shows_is_not_recorded_and_is_recorded_by_hand() {
         m["close_to_push_ms"]["unknown"],
         "no push recorded for phase"
     );
+    // With the key on, a phase whose push the reflog shows is recorded,
+    // and the earlier ones are not. P-2's push is the first entry after
+    // the expiry, with none before it that does not hold its commit, so
+    // its arrival is not shown either; P-3's push has P-2's entry before
+    // it, which does not hold P-3's commit, so P-3's arrival is shown.
+    work_and_close(&r.here, 2);
+    git(&r.here, &["push", "-q", "origin", "main"]);
+    assert_eq!(open(&r.here, 3)["pushes"], json!([]));
+    work_and_close(&r.here, 3);
+    git(&r.here, &["push", "-q", "origin", "main"]);
+    let opened = open(&r.here, 4);
+    assert_eq!(
+        opened["pushes"].as_array().map(Vec::len),
+        Some(1),
+        "{opened}"
+    );
+    assert_eq!(opened["pushes"][0]["phase"], "P-3", "{opened}");
+    assert_eq!(opened["pushes"][0]["source"], "pushed", "{opened}");
     // Recorded by hand, the push is measured from the close.
     ok(
         &r.here,
