@@ -549,7 +549,7 @@ the item detail. Elapsed times are milliseconds from the item
 being added to its finish, merge and phase close. The record counts failed
 checks, merge refusals by reason and findings. Rework lists the items
 from the same phase, later phases and those without a comparable phase.
-Run IDs are log sequence numbers. Token rows identify models and retain
+Run IDs are log sequence numbers, and `run_count` counts them. Token rows identify models and retain
 exact and shared usage. A measurement of the form `{"unknown":"…"}`
 gives the reason its value is unavailable.
 
@@ -1044,7 +1044,9 @@ otherwise every 30 seconds.
 - `built_at`, `stale_after_seconds` and `look_error` are as the
   progress document's.
 
-The view sums and counts nothing itself. It writes a time in hours,
-minutes and seconds and a spend in dollars, and keeps the number the
-document has in the cell's title.
+The view sums and counts nothing itself. It writes a time of a second
+or more in hours, minutes and seconds, and a spend in dollars to the
+cent, or to two significant digits for a spend under a cent, so a
+measured spend never reads as none. It keeps the number the document
+has in the cell's title.
 `crates/ris/src/render/tests/metrics.rs` pins these keys.

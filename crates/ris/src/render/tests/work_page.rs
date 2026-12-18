@@ -1753,6 +1753,61 @@ fn a_later_metrics_document_keeps_the_phase_shown() {
     assert_eq!(s["heading"], Value::Null);
 }
 
+/// Each unit is written as D-255 has it: a time of a second or more in
+/// hours, minutes and seconds, a spend to the cent or, under a cent, to
+/// two significant digits, the document's number kept in the title; a
+/// seat whose tokens are not known spans its row; and a count is the
+/// document's, not one the page makes.
+#[test]
+fn the_metrics_view_writes_each_unit_and_counts_nothing() {
+    let mut doc = metrics();
+    let p1 = &mut doc["phases"][1];
+    p1["items"][0]["to_done_ms"] = json!(3_723_000);
+    p1["items"][0]["run_count"] = json!(7);
+    let tokens = |spend: u64| {
+        json!({"input": 10, "output": 2, "cache_read": 0, "cache_write": 0,
+               "reasoning_output": {"unknown": "one or more runs did not report reasoning output"},
+               "spend_nano_usd": spend})
+    };
+    p1["metrics"]["by_model"] = json!([
+        {"model": "one", "tokens": tokens(1_234_567_890)},
+        {"model": "two", "tokens": tokens(1_200_000)}
+    ]);
+    p1["metrics"]["by_seat"] = json!({"finch": {"unknown": "run has no usage report"}});
+    let docs = Docs {
+        metrics: doc,
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let address = format!("{}&metrics_phase=P-1", at("metrics"));
+    let mut page = open_all(&docs, &address, View::Progress);
+    let s = metrics_state(&mut page);
+    let rows = item_rows(&s);
+    assert_eq!(rows[1][0], "I-1");
+    assert_eq!(rows[1][4], "1h 2m 3s");
+    // The runs cell is the document's count, though I-1 lists no run.
+    assert_eq!(rows[1][2], "7");
+    let titles: Vec<(String, String)> = serde_json::from_value(s["titles"].clone()).unwrap();
+    for (text, title) in [
+        ("1h 2m 3s", "3723000"),
+        ("$1.23", "1234567890"),
+        ("$0.0012", "1200000"),
+    ] {
+        assert!(
+            titles.contains(&(text.to_owned(), title.to_owned())),
+            "{text}: {titles:?}"
+        );
+    }
+    assert_eq!(
+        s["spans"],
+        json!([["not known (run has no usage report)", "6"]])
+    );
+    // The phase's items are listed by id, not counted.
+    assert_eq!(
+        sum_line(&s, "tagged for the phase"),
+        "tagged for the phase: I-1 I-2"
+    );
+}
+
 /// The page written to open on the Metrics view, as `ris ui --view
 /// metrics` writes it, opens on it where its address names no view.
 #[test]

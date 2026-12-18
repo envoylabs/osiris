@@ -24,7 +24,8 @@ function __leaves(el) {
 // phases listed, which is picked and which has the focus, the phase
 // shown (its heading, each line of its sums, and the item table's rows,
 // each a list of its cells' text), the titles that keep a cell's number
-// as the document has it, and the text marked as not known.
+// as the document has it, the text marked as not known, and each cell
+// that spans several heads with how many.
 function __metricsState() {
   var built = document.getElementById("metrics-built");
   var picked = __metricsRows().filter(function (r) { return r.classList.contains("picked"); });
@@ -52,6 +53,9 @@ function __metricsState() {
       return [e.textContent, e.title];
     }),
     unknown: detail.having("unknown").map(function (e) { return e.textContent; }),
+    spans: detail.all().filter(function (e) { return e.getAttribute("colspan"); }).map(function (e) {
+      return [e.textContent, e.getAttribute("colspan")];
+    }),
     detail_scroll: detail.scrollTop
   });
 }

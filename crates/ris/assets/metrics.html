@@ -157,7 +157,12 @@
       var text = (h ? h + "h " : "") + (h || m ? m + "m " : "") + (s % 60) + "s";
       return n < 1000 ? n + " ms" : text;
     },
-    nano_usd: function (n) { return "$" + (n / 1e9).toFixed(2); }
+    // To the cent; a spend under a cent but not none to two significant
+    // digits, so a measured spend never reads as nothing.
+    nano_usd: function (n) {
+      var usd = n / 1e9;
+      return "$" + (n > 0 && n < 1e7 ? String(Number(usd.toPrecision(2))) : usd.toFixed(2));
+    }
   };
   // A measure as a cell's text and its title: a number in `unit`, or,
   // for a measure the document says is not known, that and why.
@@ -204,7 +209,8 @@
   };
 
   // A table with `heads` over the rows `cells` gives for each of
-  // `rows`: each cell a [value, unit] measure or a [text] as it is.
+  // `rows`: each cell a [value, unit] measure or a [text] as it is,
+  // and a measure that spans heads gives how many as a third.
   var table = function (box, heads, rows, cells) {
     var t = add(box, el("table"));
     var tr = add(t, el("tr"));
@@ -212,7 +218,10 @@
     rows.forEach(function (r) {
       var row = add(t, el("tr"));
       cells(r).forEach(function (c) {
-        if (c.length === 1) { add(row, el("td", "", c[0])); } else { put(row, "td", "", c[0], c[1]); }
+        var cell = c.length === 1 ? add(row, el("td", "", c[0])) : put(row, "td", "", c[0], c[1]);
+        // A cell that stands for several heads, as a measure not known
+        // for a whole row does, spans them.
+        if (c[2]) { cell.setAttribute("colspan", String(c[2])); }
       });
     });
     return t;
@@ -237,7 +246,7 @@
     if (seats.length) {
       table(box, ["seat"].concat(heads), seats, function (s) {
         var u = m.by_seat[s];
-        if ("unknown" in u) { return [[s], [u, "tokens"]]; }
+        if ("unknown" in u) { return [[s], [u, "tokens", heads.length]]; }
         return [[s]].concat(cells(u));
       });
     }
@@ -279,7 +288,7 @@
       add(box, el("div", "sum", r.item + " raised by " + r.kinds.join(", ") + ": " + r.state));
     });
     add(box, el("h3", "", "items"));
-    sum(box, "items", m.items.length, "count");
+    add(box, el("div", "sum", "tagged for the phase: " + ids(m.items)));
     add(box, el("div", "sum", "added while the phase was open: " + ids(m.items_added)));
   };
 
@@ -295,7 +304,7 @@
       var refused = Object.keys(i.refused_merges).map(function (k) {
         return k.replace(/_/g, " ") + " " + i.refused_merges[k];
       }).join(", ");
-      return [[i.item], [ids(i.seats)], [i.runs.length, "count"], [i.output_tokens, "tokens"],
+      return [[i.item], [ids(i.seats)], [i.run_count, "count"], [i.output_tokens, "tokens"],
         [i.to_done_ms, "ms"], [i.to_merge_ms, "ms"], [i.to_phase_close_ms, "ms"],
         [i.failed_checks, "count"], [refused || "none"], [i.findings, "count"],
         [ids(i.rework.within_phase)], [ids(i.rework.after_phase)]];

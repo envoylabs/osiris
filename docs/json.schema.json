@@ -2518,6 +2518,12 @@
         "rework": {
           "$ref": "#/$defs/Rework"
         },
+        "run_count": {
+          "description": "How many runs `runs` lists, as a phase's `run_count`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
         "runs": {
           "items": {
             "format": "uint64",
@@ -2561,6 +2567,7 @@
         "findings",
         "rework",
         "runs",
+        "run_count",
         "seats",
         "models",
         "output_tokens"

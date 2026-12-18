@@ -35,6 +35,8 @@ pub struct ItemMetrics {
     pub findings: usize,
     pub rework: Rework,
     pub runs: Vec<u64>,
+    /// How many runs `runs` lists, as a phase's `run_count`.
+    pub run_count: usize,
     pub seats: Vec<AgentName>,
     pub models: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

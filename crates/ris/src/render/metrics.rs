@@ -193,6 +193,7 @@ pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> Ite
         item: i.id,
         tokens: Some(tokens),
         output_tokens,
+        run_count: runs.len(),
         runs: runs.into_iter().collect(),
         seats: seats.into_iter().collect(),
         models: models.into_iter().collect(),

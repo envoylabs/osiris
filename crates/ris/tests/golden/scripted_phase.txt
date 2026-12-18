@@ -1239,6 +1239,7 @@ I-1 merged  (phase P-1)
       after phase: []
       unscoped: []
       within phase: []
+    run count: 0
     runs: []
     seats: ["heron"]
     to done ms: <ms>
@@ -1266,6 +1267,7 @@ I-2 ready  (phase P-1)
       after phase: []
       unscoped: []
       within phase: []
+    run count: 0
     runs: []
     seats: ["wren"]
     to done ms: not known (item has not finished)
