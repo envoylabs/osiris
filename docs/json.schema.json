@@ -6990,7 +6990,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the process that ran it waits to start it again\nonce there is more for its role.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the supervisor, which is alive, will start it\nagain once there is more for its role.",
           "type": "string"
         },
         "resets": {

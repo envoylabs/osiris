@@ -211,8 +211,8 @@ pub struct Stopped {
     /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
     /// `nothing_left`, `holding` (it finished with an item in hand: one
     /// it claimed, or one it finished that has not merged), `ended`, or
-    /// `waiting` while the process that ran it waits to start it again
-    /// once there is more for its role.
+    /// `waiting` while the supervisor, which is alive, will start it
+    /// again once there is more for its role.
     pub reason: &'static str,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.

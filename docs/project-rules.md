@@ -168,8 +168,9 @@ refusal.
 The integration tests of `ris` are one test program,
 `crates/ris/tests/integration.rs`, and each file beside it is a module
 of it: a program file just linked starts slowly the first time it runs,
-and a program a file paid that once for each file on every rebuilt
-tree (`crates/ris/Cargo.toml` gives the measurement). A new test file is
+and with one program for each file that wait was paid once for every
+file on every rebuilt tree (`crates/ris/Cargo.toml` gives the
+measurement). A new test file is
 declared there with a `mod` line, and takes the shared helpers with
 `use crate::common;`; `test_layout.rs` fails on a file that is not
 declared. One file's tests run with

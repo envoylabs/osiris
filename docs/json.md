@@ -545,7 +545,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
-  setup; `risk_judged` (with `phase`, `seat` and `level`) when an
+  setup; `seat_up` (with `seat`) for each seat `ris up` brings up, which
+  the supervisor starts until its next run starts or a setup fault is
+  recorded for it; `risk_judged` (with `phase`, `seat` and `level`) when an
   auditor records a risk judgement; `kind_reviewed` (with `phase`,
   `kind`, `seat`, `tip` and `raised`) when an auditor records a review
   of one kind over the phase's whole change set; `review_skipped`
