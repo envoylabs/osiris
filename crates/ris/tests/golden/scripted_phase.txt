@@ -113,9 +113,10 @@ a check, the merge is refused and nothing moves: rebase onto the phase
 branch yourself, fix, and run `ris merge` again. That is how a later
 item is kept from undoing an earlier one. The checks run in your
 worktree, so it holds the commit and nothing else, uncommitted or
-untracked, from `ris merge` until the merge ends: a merge from a
-worktree that holds more, or that changes while the checks run, is
-refused.
+untracked, from `ris merge` until the merge ends. `ris merge` looks at
+the worktree before it starts and again when the checks end, and
+refuses a merge where it holds more at either look; a change made and
+undone in between is not seen, so make none.
 
 ## Decisions
 

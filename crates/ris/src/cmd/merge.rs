@@ -340,8 +340,10 @@ fn merge_from_worktree(
     one_commit_beyond(&count, &phase).map_err(form)?;
     let commit = checks::git_head(&p.work)?;
     let lines = vet_and_check(p, item, author, &commit)?;
-    // The checks ran in this worktree: a file changed under them means
-    // they did not run on the commit alone.
+    // The checks ran in this worktree: a change still here when they
+    // end means they did not run on the commit alone. This is a second
+    // look and not a watch: a change made and undone while they ran is
+    // not seen.
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::AfterChecks)?;
     move_phase_branch(p, item, &phase, &commit, &old)?;
     Ok((commit, lines))
