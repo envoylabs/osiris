@@ -746,11 +746,18 @@ newer build replaces. A seat's process whose run had ended carries on
 from that run: the newer program records the run's stop and waits as
 the seat would have. Where the program it is handed to does not know
 the kind either, the command says so in plain words and gives the
-command to run again once a newer `ris` is installed. A command whose
-own events were already appended when it met the newer kind is not
-handed over, since running it again would record it twice: it reports
-what it did, says the state after could not be read by this build, and
-exits as it would have.
+command to run again once a newer `ris` is installed. A command that
+has already appended events of its own when it meets the newer kind is
+not handed over, since the installed program would run it from the
+start and record them twice. Where it had nothing left to record, it
+reports what it did, says the state after could not be read by this
+build, and exits as it would have. Where it had more to do (`ris done`
+with a check still to record, `ris merge` at any point after its first
+check), it stops, names the events it recorded, and gives the command
+to run again with a newer `ris` to finish: a merge that had already
+moved the phase branch is then recorded with no check run again. A
+seat's process is the one exception, since it carries on from its run
+and is not run from the start.
 
 ## 5. Step three: review
 

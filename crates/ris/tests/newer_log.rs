@@ -311,6 +311,53 @@ fn done_meeting_an_unknown_kind_runs_no_check_and_says_so_plainly() {
 }
 
 #[test]
+fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded() {
+    // With `[install]`, a hand-over runs the stand-in, which records it.
+    let rig = Rig::new("recorded", true);
+    fs::write(
+        rig.repo.join(".osiris/checks.toml"),
+        "[checks.first]\ncommand = \"touch first-ran\"\n\
+         [checks.second]\ncommand = \"touch second-ran\"\n",
+    )
+    .unwrap();
+    rig.ok(&[
+        "item", "add", "the work", "--check", "first", "--check", "second",
+    ]);
+    rig.ok(&["worktree", "rook"]);
+    let tree = rig.repo.with_file_name("repo-rook");
+    let claimed = rig.ris_in(&tree, "rook", &["claim", "I-1"]);
+    assert!(claimed.status.success(), "{}", said(&claimed));
+    // A newer ris writes its event once the first check's run is
+    // recorded: the read before the second run's record meets it.
+    rig.plant_after_next("check_ran");
+    let out = rig.ris_in(&tree, "rook", &["done", "I-1"]);
+    let text = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert_eq!(rig.handed(), None, "{text}");
+    assert!(!text.contains("the installed ris ran"), "{text}");
+    assert_eq!(rig.stored("check_ran"), 1, "{text}");
+    assert_eq!(rig.stored(KIND), 1, "{text}");
+    assert_eq!(rig.stored("item_done"), 0, "{text}");
+    assert!(
+        text.contains(&format!("of a kind this ris does not know (`{KIND}`)"))
+            && text.contains("this command had recorded check_ran of first (event ")
+            && text.contains(
+                "and stops here: it is not handed to the installed ris, \
+                 which would run it from the start and record that again"
+            ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "next: install a ris that knows it, and run `ris done I-1` again with it \
+             to finish what this one had not recorded"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("store:"), "{text}");
+}
+
+#[test]
 fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program() {
     let rig = Rig::new("seat", true);
     rig.ok(&["up", "rook"]);
@@ -372,8 +419,12 @@ fn holds_git_once_moved(dir: &Path, branch: &str) -> String {
     )
 }
 
+/// A merge has appended by the time it moves the phase branch, so it is
+/// not handed over there either (D-268): it stops, and `ris merge` run
+/// again by a ris that knows the kind records it.
 #[test]
-fn a_merge_handed_over_after_the_phase_branch_moved_is_recorded_by_the_installed_program() {
+fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
+    // With `[install]`, a hand-over runs the stand-in, which records it.
     let rig = Rig::new("merge", true);
     rig.ok(&["item", "add", "the work", "--check", "ran"]);
     rig.ok(&["worktree", "rook"]);
@@ -428,19 +479,25 @@ fn a_merge_handed_over_after_the_phase_branch_moved_is_recorded_by_the_installed
         fs::write(rig.bin.join("go"), "").unwrap();
         (merge.join().unwrap(), seq)
     });
-    assert!(rig.bin.join("moved").exists(), "{}", said(&out));
-    // A merge is run by a worker process, which is what hands itself
-    // over: the stand-in ran in its place, with the worker's flag and
-    // directory before the command.
+    let text = said(&out);
+    assert!(rig.bin.join("moved").exists(), "{text}");
+    // The merge stopped where it was, naming what it had recorded and
+    // the command that finishes it, without the worker's own flags.
+    assert!(!out.status.success(), "{text}");
+    assert_eq!(rig.handed(), None, "{text}");
     assert!(
-        said(&out).contains("the installed ris ran"),
-        "{}",
-        said(&out)
+        text.contains("this command had recorded check_ran of ran (event ")
+            && text.contains("merge_checked (event ")
+            && text.contains("it is not handed to the installed ris"),
+        "{text}"
     );
-    let handed = rig.handed().unwrap();
-    assert_eq!(handed.len(), 5, "{handed:?}");
-    assert_eq!(handed[..2], ["--handed-over", "--work-in"]);
-    assert_eq!(handed[3..], ["merge", "I-1"]);
+    assert!(
+        text.contains(
+            "next: install a ris that knows it, and run `ris merge I-1` again with it \
+             to finish what this one had not recorded"
+        ),
+        "{text}"
+    );
     rig.unplant(seq);
     assert_eq!(rig.git_in(&rig.repo, &["rev-parse", &phase]), commit);
     assert!(rig.events("item_merged").is_empty());
@@ -450,10 +507,10 @@ fn a_merge_handed_over_after_the_phase_branch_moved_is_recorded_by_the_installed
     assert_eq!(checked[0]["structure"]["commit"], commit);
     let checks_run = rig.events("check_ran").len();
 
-    // The newer program, given those arguments, finds the commit on the
-    // phase branch and records its merge, running no check again.
-    let args: Vec<&str> = handed.iter().map(String::as_str).collect();
-    let out = rig.ris_in(&tree, "rook", &args);
+    // A ris that knows the kind, given the command again, finds the
+    // commit on the phase branch and records its merge, running no
+    // check again.
+    let out = rig.ris_in(&tree, "rook", &["merge", "I-1"]);
     assert!(out.status.success(), "{}", said(&out));
     assert!(
         String::from_utf8_lossy(&out.stdout).ends_with(&format!("I-1 merged at {commit}\n")),

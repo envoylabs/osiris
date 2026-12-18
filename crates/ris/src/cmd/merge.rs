@@ -364,10 +364,10 @@ fn merge_from_worktree(
 /// put `commit` on the phase branch and did not record itself. A merge
 /// records the commit it vetted and checked, moves the phase branch to
 /// it, and then records the merge; one that meets an event of a kind
-/// its build does not know at that last step is handed over
-/// (`ris::newer`) with the branch moved and nothing recorded, and the
-/// run it is handed to, like every run after it, finds no commit beyond
-/// the phase branch. Asked of the commit at the tip of the phase branch,
+/// its build does not know at that last step stops (`ris::newer`) with
+/// the branch moved and the merge not recorded, and `ris merge` run
+/// again, like every run after it, finds no commit beyond the phase
+/// branch. Asked of the commit at the tip of the phase branch,
 /// it is that state when a merge of `item` recorded `commit` as vetted
 /// and checked and no merge of any item is recorded at it: the scan and
 /// the checks that passed were of this commit, so none is run again,

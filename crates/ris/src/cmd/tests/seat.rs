@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use ris::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
 use ris::runner::GitDirs;
 
-use super::{Outcome, Places, agent_args, start_of, started_line};
+use ris::project::CliError;
+
+use super::{Outcome, Places, agent_args, handed_on, start_of, started_line};
 
 /// The value that follows `flag` in `args`.
 fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
@@ -301,4 +303,68 @@ fn a_start_is_said_by_whether_and_how_it_exited_and_what_it_printed() {
         "wren: started and already stopped: nothing to claim"
     );
     assert_eq!(stopped.seat, "wren");
+}
+
+/// The arguments `e` is handed over with, where it is a hand-over.
+fn carried(e: &CliError) -> Option<Vec<&str>> {
+    match e {
+        CliError::HandOver { args, .. } => Some(args.iter().map(String::as_str).collect()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
+    // What a read fails with once the process has appended its run's
+    // start: no other command is handed over then.
+    let interrupted = CliError::Interrupted {
+        kind: "spot_picked".into(),
+        seq: 42,
+        recorded: vec!["run_started (event 40)".into()],
+    };
+    let handed = handed_on(interrupted, "wren", true, true, Some(0));
+    assert_eq!(
+        carried(&handed),
+        Some(vec![
+            "seat",
+            "start",
+            "wren",
+            "--after-run",
+            "--status=0",
+            "--quiet",
+            "--wait"
+        ])
+    );
+    let met = handed.newer_log().unwrap();
+    assert_eq!((met.kind, met.seq), ("spot_picked", 42));
+    assert!(met.recorded.is_empty());
+}
+
+#[test]
+fn a_hand_over_already_made_keeps_its_own_arguments() {
+    let handed = handed_on(CliError::Other("x".into()), "wren", false, false, Some(1));
+    assert!(matches!(handed, CliError::Other(_)));
+    let first = handed_on(
+        CliError::Interrupted {
+            kind: "spot_picked".into(),
+            seq: 42,
+            recorded: vec!["run_started (event 40)".into()],
+        },
+        "wren",
+        false,
+        true,
+        Some(3),
+    );
+    let again = handed_on(first, "wren", false, true, Some(0));
+    assert_eq!(
+        carried(&again),
+        Some(vec![
+            "seat",
+            "start",
+            "wren",
+            "--after-run",
+            "--status=3",
+            "--wait"
+        ])
+    );
 }

@@ -475,7 +475,14 @@ pub(crate) fn start(
                 let last = last.expect("a start from a wait follows a run");
                 return Ok(stopped_output(seat, last, said));
             }
-            Err(e) => return Err(e),
+            // A start from a wait that could not read the log carries on
+            // from the run before it, as the wait itself does.
+            Err(e) => {
+                return Err(match &last {
+                    Some(before) => handed_on(e, seat, quiet, wait, before.status),
+                    None => e,
+                });
+            }
         };
         said.push(ran.line(seat));
         let waited = if wait {
@@ -673,14 +680,20 @@ fn latest_start(log: &[ris_core::event::Event], seat: &AgentName) -> Option<u64>
 /// the exit status `status`: where a newer ris wrote what this one could
 /// not read, the process is handed over (`ris::newer`) to carry on from
 /// that run, with the arguments it was started with; any other failure
-/// is `e`.
+/// is `e`, and so is one already made a hand-over. The process has
+/// appended by then, its run's start at the least, and is handed over
+/// all the same (D-236): the arguments it carries on with start no run
+/// and record nothing it has recorded.
 fn handed_on(e: CliError, seat: &str, quiet: bool, wait: bool, status: Option<i32>) -> CliError {
-    let Some((kind, seq, _)) = e.newer_log() else {
+    if matches!(e, CliError::HandOver { .. }) {
+        return e;
+    }
+    let Some(met) = e.newer_log() else {
         return e;
     };
     CliError::HandOver {
-        kind: kind.to_owned(),
-        seq,
+        kind: met.kind.to_owned(),
+        seq: met.seq,
         args: carry_on_args(seat, quiet, wait, status),
     }
 }

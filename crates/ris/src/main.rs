@@ -991,7 +991,9 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
             CliError::NoActor(_) => ErrorKind::NoActor,
             CliError::Contended => ErrorKind::Contended,
-            CliError::Store(_) | CliError::HandOver { .. } => ErrorKind::Store,
+            CliError::Store(_) | CliError::HandOver { .. } | CliError::Interrupted { .. } => {
+                ErrorKind::Store
+            }
             CliError::Io(_) => ErrorKind::Io,
             CliError::Other(_) => ErrorKind::Other,
         },
@@ -1075,19 +1077,29 @@ fn main() -> ExitCode {
 /// A command that failed because the log holds an event of a kind this
 /// build does not know is handed over to the installed program, which
 /// runs it in this process's place (D-236, `ris::newer`); where it
-/// cannot be, the failure says why in plain words. Any other failure is
-/// returned as it is.
+/// cannot be, or is not because this process has appended (D-268), the
+/// failure says why in plain words. Any other failure is returned as it
+/// is.
 fn hand_over(cli: &Cli, e: CliError) -> CliError {
     use std::os::unix::process::CommandExt;
-    let Some((kind, seq, own)) = e.newer_log() else {
+    let Some(met) = e.newer_log() else {
         return e;
     };
-    let args: Vec<std::ffi::OsString> = match own {
+    let (kind, seq) = (met.kind, met.seq);
+    let args: Vec<std::ffi::OsString> = match met.own {
         Some(args) => args.iter().map(Into::into).collect(),
         None => std::env::args_os().skip(1).collect(),
     };
     let program = installed_program();
-    match ris::newer::after_unknown_kind(kind, seq, cli.handed_over, program.as_deref(), &args) {
+    let next = ris::newer::after_unknown_kind(
+        kind,
+        seq,
+        met.recorded,
+        cli.handed_over,
+        program.as_deref(),
+        &args,
+    );
+    match next {
         ris::newer::Next::HandOver {
             program,
             args: with,

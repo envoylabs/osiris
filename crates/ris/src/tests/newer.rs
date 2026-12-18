@@ -11,6 +11,7 @@ fn a_command_is_handed_to_the_installed_program_with_its_own_arguments() {
         after_unknown_kind(
             "spot_picked",
             42,
+            &[],
             false,
             Some(&program),
             &args(&["merge", "I-7"])
@@ -28,6 +29,7 @@ fn a_handed_over_command_is_not_handed_on_and_says_what_to_do() {
     let Next::Say(text) = after_unknown_kind(
         "spot_picked",
         42,
+        &[],
         true,
         Some(&program),
         &args(&["merge", "I-7"]),
@@ -46,7 +48,7 @@ fn a_handed_over_command_is_not_handed_on_and_says_what_to_do() {
 #[test]
 fn with_no_program_to_hand_to_the_command_says_so() {
     assert_eq!(
-        after_unknown_kind("spot_picked", 42, false, None, &args(&["status"])),
+        after_unknown_kind("spot_picked", 42, &[], false, None, &args(&["status"])),
         Next::Say(
             "event 42 of the log is of a kind this ris does not know (`spot_picked`): a newer ris wrote it, \
              and no installed ris was found to hand the command to\n  \
@@ -61,6 +63,7 @@ fn the_command_to_run_again_leaves_out_the_flags_only_ris_gives() {
     let Next::Say(text) = after_unknown_kind(
         "spot_picked",
         42,
+        &[],
         true,
         None,
         &args(&[HANDED_OVER, crate::work::FLAG, "work-dir", "done", "I-7"]),
@@ -70,6 +73,68 @@ fn the_command_to_run_again_leaves_out_the_flags_only_ris_gives() {
     assert!(
         text.ends_with("run `ris done I-7` again with the newer ris"),
         "{text}"
+    );
+}
+
+#[test]
+fn a_command_whose_process_has_appended_is_not_handed_over_and_says_what_it_recorded() {
+    // With a program to hand to and no hand-over before: handed over,
+    // were it not for what the process recorded.
+    let program = Path::new("bin").join("ris");
+    let recorded = [
+        "check_ran of build (event 40)".to_owned(),
+        "check_ran of test (event 41)".to_owned(),
+    ];
+    assert_eq!(
+        after_unknown_kind(
+            "spot_picked",
+            42,
+            &recorded,
+            false,
+            Some(&program),
+            &args(&[crate::work::FLAG, "work-dir", "done", "I-7"])
+        ),
+        Next::Say(
+            "event 42 of the log is of a kind this ris does not know (`spot_picked`): a newer ris wrote it; \
+             this command had recorded check_ran of build (event 40), check_ran of test (event 41) \
+             and stops here: it is not handed to the installed ris, \
+             which would run it from the start and record that again\n  \
+             next: install a ris that knows it, and run `ris done I-7` again with it \
+             to finish what this one had not recorded"
+                .into()
+        )
+    );
+}
+
+#[test]
+fn an_appended_event_is_named_by_its_kind_and_number_and_a_check_run_by_its_check() {
+    use ris_core::ids::{CheckId, EvidenceId, Hash, ItemId, PhaseId};
+    let event = |seq, structure| Event {
+        seq,
+        version: 1,
+        prev: Hash::default(),
+        at: 0,
+        structure,
+        text_hash: Hash::default(),
+        salt: None,
+        text: None,
+        hash: Hash::default(),
+    };
+    assert_eq!(
+        recorded(&event(7, Structure::PhaseOpened { phase: PhaseId(1) })),
+        "phase_opened (event 7)"
+    );
+    assert_eq!(
+        recorded(&event(
+            8,
+            Structure::CheckRan {
+                item: ItemId(1),
+                check: CheckId("build".into()),
+                passed: true,
+                evidence: EvidenceId(Hash::default()),
+            }
+        )),
+        "check_ran of build (event 8)"
     );
 }
 

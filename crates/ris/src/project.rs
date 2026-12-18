@@ -147,16 +147,35 @@ pub enum CliError {
         seq: u64,
         args: Vec<String>,
     },
+    /// The log holds event `seq`, of a `kind` this build does not know,
+    /// and this process had already appended `recorded`: the command is
+    /// not handed over (`crate::newer`), since run from the start it
+    /// would append them a second time.
+    Interrupted {
+        kind: String,
+        seq: u64,
+        recorded: Vec<String>,
+    },
 }
 
 impl CliError {
     /// For a failure because the log holds an event of a kind this build
-    /// does not know: its kind and number, and the arguments the
-    /// command is handed over with where they are not its own.
-    pub fn newer_log(&self) -> Option<(&str, u64, Option<&[String]>)> {
+    /// does not know: the event as the command met it.
+    pub fn newer_log(&self) -> Option<crate::newer::Met<'_>> {
+        let met = |kind, seq, own, recorded| crate::newer::Met {
+            kind,
+            seq,
+            own,
+            recorded,
+        };
         match self {
-            Self::Store(StoreError::UnknownKind { seq, kind }) => Some((kind, *seq, None)),
-            Self::HandOver { kind, seq, args } => Some((kind, *seq, Some(args))),
+            Self::Store(StoreError::UnknownKind { seq, kind }) => Some(met(kind, *seq, None, &[])),
+            Self::HandOver { kind, seq, args } => Some(met(kind, *seq, Some(args), &[])),
+            Self::Interrupted {
+                kind,
+                seq,
+                recorded,
+            } => Some(met(kind, *seq, None, recorded)),
             _ => None,
         }
     }
@@ -259,7 +278,7 @@ impl std::fmt::Display for CliError {
             }
             Self::Io(e) => write!(f, "{e}"),
             Self::Other(e) => write!(f, "{e}"),
-            Self::HandOver { kind, seq, .. } => write!(
+            Self::HandOver { kind, seq, .. } | Self::Interrupted { kind, seq, .. } => write!(
                 f,
                 "{}",
                 StoreError::UnknownKind {
@@ -423,6 +442,10 @@ pub struct Project {
     pub policy: Policy,
     pub evidence: EvidenceStore,
     store: SqliteStore,
+    /// The events this process has appended: with any, a read that
+    /// meets a kind this build does not know fails as
+    /// [`CliError::Interrupted`].
+    appended: Vec<Event>,
 }
 
 impl Project {
@@ -528,6 +551,7 @@ impl Project {
             policy,
             evidence,
             store,
+            appended: Vec::new(),
         })
     }
 
@@ -571,12 +595,29 @@ impl Project {
     /// The events from `from` on, unverified: the caller verifies them
     /// against the head it holds.
     pub fn read_from(&self, from: u64) -> Result<Vec<Event>, CliError> {
-        Ok(self.store.read_from(from)?)
+        self.store.read_from(from).map_err(|e| self.unread(e))
+    }
+
+    /// A failure `e` to read the log, as this process fails with it: an
+    /// event of a kind this build does not know, met once the process
+    /// has appended, is [`CliError::Interrupted`], naming what it
+    /// appended.
+    fn unread(&self, e: StoreError) -> CliError {
+        match e {
+            StoreError::UnknownKind { seq, kind } if !self.appended.is_empty() => {
+                CliError::Interrupted {
+                    kind,
+                    seq,
+                    recorded: self.appended.iter().map(crate::newer::recorded).collect(),
+                }
+            }
+            e => e.into(),
+        }
     }
 
     /// Verify, fold and index the log.
     pub fn load(&self) -> Result<Loaded, CliError> {
-        let log = self.store.read_all()?;
+        let log = self.store.read_all().map_err(|e| self.unread(e))?;
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
         Ok(Loaded::new(log, state, self.config.spot_check.scope))
@@ -592,6 +633,7 @@ impl Project {
             match self.store.append(&events) {
                 Ok(()) => {
                     crate::wake::log_moved(&self.root);
+                    self.appended.extend(events.iter().cloned());
                     let after = self.after_append(loaded, &events)?;
                     return Ok((after, events));
                 }
@@ -606,12 +648,12 @@ impl Project {
     /// Read again from the log where this build can; where the log has
     /// since gained an event of a kind it does not know, which a newer
     /// ris wrote, the state is `before` with the command's own events,
-    /// and a line says so. The command is never handed over then
-    /// (`crate::newer`): its events are in the log, and running it again
-    /// would make them twice.
+    /// and a line says so. The command goes on from there and is never
+    /// handed over (`crate::newer`): its events are in the log, and
+    /// running it again would make them twice.
     fn after_append(&self, before: Loaded, events: &[Event]) -> Result<Loaded, CliError> {
         match self.load() {
-            Err(CliError::Store(StoreError::UnknownKind { seq, kind })) => {
+            Err(CliError::Interrupted { seq, kind, .. }) => {
                 eprintln!("{}", crate::newer::appended_unread(&kind, seq));
                 with_own(before, events, self.config.spot_check.scope)
             }
