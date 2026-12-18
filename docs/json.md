@@ -1046,7 +1046,7 @@ otherwise every 30 seconds.
 
 The view sums and counts nothing itself. It writes a time of a second
 or more in hours, minutes and seconds, and a spend in dollars to the
-cent, or to two significant digits for a spend under a cent, so a
-measured spend never reads as none. It keeps the number the document
+cent, or to two significant digits for a spend under a cent, written
+in digits however small, so a measured spend never reads as none. It keeps the number the document
 has in the cell's title.
 `crates/ris/src/render/tests/metrics.rs` pins these keys.

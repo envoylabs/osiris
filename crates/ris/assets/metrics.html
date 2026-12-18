@@ -158,10 +158,14 @@
       return n < 1000 ? n + " ms" : text;
     },
     // To the cent; a spend under a cent but not none to two significant
-    // digits, so a measured spend never reads as nothing.
+    // digits, so a measured spend never reads as nothing. Written in
+    // digits however small, where a number's own text would turn to an
+    // exponent below a millionth; a trailing zero is left off.
     nano_usd: function (n) {
       var usd = n / 1e9;
-      return "$" + (n > 0 && n < 1e7 ? String(Number(usd.toPrecision(2))) : usd.toFixed(2));
+      if (!(n > 0 && n < 1e7)) { return "$" + usd.toFixed(2); }
+      var places = 1 - Math.floor(Math.log10(usd));
+      return "$" + usd.toFixed(places).replace(/0+$/, "");
     }
   };
   // A measure as a cell's text and its title: a number in `unit`, or,

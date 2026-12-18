@@ -1755,7 +1755,8 @@ fn a_later_metrics_document_keeps_the_phase_shown() {
 
 /// Each unit is written as D-255 has it: a time of a second or more in
 /// hours, minutes and seconds, a spend to the cent or, under a cent, to
-/// two significant digits, the document's number kept in the title; a
+/// two significant digits in digits however small, the document's
+/// number kept in the title; a
 /// seat whose tokens are not known spans its row; and a count is the
 /// document's, not one the page makes.
 #[test]
@@ -1771,7 +1772,9 @@ fn the_metrics_view_writes_each_unit_and_counts_nothing() {
     };
     p1["metrics"]["by_model"] = json!([
         {"model": "one", "tokens": tokens(1_234_567_890)},
-        {"model": "two", "tokens": tokens(1_200_000)}
+        {"model": "two", "tokens": tokens(1_200_000)},
+        {"model": "three", "tokens": tokens(120)},
+        {"model": "four", "tokens": tokens(1)}
     ]);
     p1["metrics"]["by_seat"] = json!({"finch": {"unknown": "run has no usage report"}});
     let docs = Docs {
@@ -1791,6 +1794,9 @@ fn the_metrics_view_writes_each_unit_and_counts_nothing() {
         ("1h 2m 3s", "3723000"),
         ("$1.23", "1234567890"),
         ("$0.0012", "1200000"),
+        // Below a millionth of a dollar, still in digits.
+        ("$0.00000012", "120"),
+        ("$0.000000001", "1"),
     ] {
         assert!(
             titles.contains(&(text.to_owned(), title.to_owned())),
