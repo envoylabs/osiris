@@ -664,11 +664,11 @@ pub fn supervised(p: &Project) -> Vec<crate::supervise::Seat> {
         .collect()
 }
 
-/// Whether `seat`, in `role`, waits for the supervisor to start it again
-/// once there is more for it, its latest run having stopped as
-/// `stopped` says: where `[runner] wait_for_work` is on and the seat is
-/// one the supervisor starts (`crate::supervise::wait_next`).
-pub fn waits(p: &Project, l: &Loaded, seat: &str, stopped: Option<&Stopped>) -> bool {
+/// Whether `seat` waits for the supervisor to start it again once there
+/// is more for it, with the log as `l` holds it: where `[runner]
+/// wait_for_work` is on and the seat is one the supervisor starts
+/// (`crate::supervise::wait_next`).
+pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
     let Some(cfg) = p.config.agents.get(seat).filter(|c| c.start) else {
         return false;
     };
@@ -677,10 +677,14 @@ pub fn waits(p: &Project, l: &Loaded, seat: &str, stopped: Option<&Stopped>) -> 
         role: cfg.role,
     };
     p.config.runner.wait_for_work
-        && crate::supervise::wait_next(l, &seat, p.config.spot_check.scope, &|| {
-            stopped.map(|s| s.reason)
-        })
-        .is_some()
+        && crate::supervise::wait_next(l, &seat, p.config.spot_check.scope, &stop_reason_in(p))
+            .is_some()
+}
+
+/// Why a seat's latest run stopped, with the log as given, as the
+/// supervisor's rules ask it (`crate::supervise::Stopped`).
+pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<&'static str> + '_ {
+    move |l, seat| stop_reason(p, l, &seat.0).map(|st| st.reason)
 }
 
 /// Where the project's supervisor stands.
@@ -697,8 +701,7 @@ pub struct Supervisor {
 
 /// Where the project's supervisor stands, with the log as `l` holds it.
 pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
-    let waiting =
-        |s: &crate::supervise::Seat| waits(p, l, &s.name.0, stop_reason(p, l, &s.name.0).as_ref());
+    let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
     Supervisor {
         alive: supervisor_alive(p),
         due: crate::supervise::due(l, &supervised(p), &waiting),
@@ -729,7 +732,7 @@ fn shown_stop(
     stopped: Option<Stopped>,
 ) -> Option<Stopped> {
     stopped.map(|st| {
-        if supervised && waits(p, l, seat, Some(&st)) {
+        if supervised && waits(p, l, seat) {
             Stopped {
                 reason: "waiting",
                 resets: None,

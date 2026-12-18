@@ -26,7 +26,7 @@ use ris::log_wait::Moved;
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
-use ris::supervise::{Act, Happened, Looks};
+use ris::supervise::{Act, Happened, Looks, Plan};
 use ris_core::command::Command;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName};
@@ -100,13 +100,34 @@ impl Look {
 /// past what `look` read, or the plan's time to look again comes: the
 /// next look; none where the plan says the supervisor ends.
 fn next_look(actor: &Actor, look: Look) -> Result<Option<Look>, CliError> {
+    let plan = plan_of(&look);
+    if plan.end {
+        return Ok(None);
+    }
+    for act in &plan.acts {
+        act_on(&look.p, actor, &look.l, act)?;
+    }
+    let deadline = plan.look_again.map(|d| Instant::now() + d);
+    Ok(Some(
+        match ris::log_wait::past(&look.p, look.l.state.len, deadline)? {
+            Moved::To(_) => Look::of(&look.p.root, Happened::Log)?,
+            Moved::Deadline => Look {
+                happened: Happened::Time,
+                ..look
+            },
+        },
+    ))
+}
+
+/// What the rules say at `look`, asking the outside what they need of
+/// it: whether a run's process is alive, and why a run stopped.
+fn plan_of(look: &Look) -> Plan {
     let p = &look.p;
-    let seats = ris::status::supervised(p);
     let alive = |s: &AgentName| ris::status::run_alive(p, &s.0);
-    let stopped = |s: &AgentName| ris::status::stop_reason(p, &look.l, &s.0).map(|st| st.reason);
-    let plan = ris::supervise::plan(
+    let stopped = ris::status::stop_reason_in(p);
+    ris::supervise::plan(
         &look.l,
-        &seats,
+        &ris::status::supervised(p),
         p.config.runner.wait_for_work,
         p.config.spot_check.scope,
         look.happened,
@@ -114,23 +135,7 @@ fn next_look(actor: &Actor, look: Look) -> Result<Option<Look>, CliError> {
             alive: &alive,
             stopped: &stopped,
         },
-    );
-    if plan.end {
-        return Ok(None);
-    }
-    for act in &plan.acts {
-        act_on(p, actor, &look.l, act)?;
-    }
-    let deadline = plan.look_again.map(|d| Instant::now() + d);
-    Ok(Some(
-        match ris::log_wait::past(p, look.l.state.len, deadline)? {
-            Moved::To(_) => Look::of(&p.root, Happened::Log)?,
-            Moved::Deadline => Look {
-                happened: Happened::Time,
-                ..look
-            },
-        },
-    ))
+    )
 }
 
 /// Record `command` in the log of the project in `root`. The project's

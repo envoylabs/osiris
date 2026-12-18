@@ -103,13 +103,18 @@ pub struct Seat {
 
 /// What the supervisor asks the outside about a seat, given to [`plan`]
 /// so that the rules have no effect: whether the process holding its
-/// run is alive, and why its latest run stopped (a reason of
-/// `crate::status::Stopped`; `None` when it has none). Each is asked
-/// only of a seat a rule needs it for.
+/// run is alive, and why its latest run stopped with the log as the
+/// [`Loaded`] given held it (a reason of `crate::status::Stopped`;
+/// `None` when it has none). Each is asked only of a seat a rule needs
+/// it for.
 pub struct Looks<'a> {
     pub alive: &'a dyn Fn(&AgentName) -> bool,
-    pub stopped: &'a dyn Fn(&AgentName) -> Option<&'static str>,
+    pub stopped: &'a Stopped<'a>,
 }
+
+/// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
+/// held it.
+pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<&'static str> + 'a;
 
 /// What the supervisor does, with the log as `l` holds it, for `seats`
 /// after `happened`: for each seat the first of its rules that gives an
@@ -183,7 +188,7 @@ fn brought_up(l: &Loaded, seat: &AgentName) -> Option<Act> {
 /// [`Rule::NewWork`]: the seat waits for more work ([`wait_next`]) and
 /// its queue holds something new.
 fn new_work(l: &Loaded, seat: &Seat, scope: SpotScope, looks: &Looks) -> Option<Act> {
-    (wait_next(l, seat, scope, &|| (looks.stopped)(&seat.name)) == Some(Next::Start))
+    (wait_next(l, seat, scope, looks.stopped) == Some(Next::Start))
         .then(|| Act::Start(seat.name.clone(), Rule::NewWork))
 }
 
@@ -193,34 +198,36 @@ fn idle(l: &Loaded, seat: &AgentName) -> bool {
 }
 
 /// Where `seat` waits for more work, with the log as `l` holds it: what
-/// `crate::wait::next` says from where its wait started ([`since_stop`]),
-/// where its latest run stopped for want of work (`stopped`, asked only
-/// once the rest holds); `None` where it does not wait, as for a seat
-/// that has not run.
-pub fn wait_next(
-    l: &Loaded,
-    seat: &Seat,
-    scope: SpotScope,
-    stopped: &dyn Fn() -> Option<&'static str>,
-) -> Option<Next> {
+/// `crate::wait::next` says from where its wait started, the phase open
+/// and its queue as the log stood at its latest stop
+/// (`crate::wait::since`), where its latest run stopped for want of work
+/// as the log stood then (`stopped`, asked only once the rest holds).
+/// `None` where it does not wait: it has not run, it runs or is paused,
+/// or it was paused after that stop, which ends the wait until `ris up`
+/// starts it again. Reading the stop as it stood then means that work
+/// that came while the stop was recorded, or while no supervisor lived,
+/// still starts it, and that a resume does not undo a pause's end of it.
+pub fn wait_next(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> Option<Next> {
     if !idle(l, &seat.name) {
         return None;
     }
-    let since = since_stop(l, seat, scope)?;
+    let stop = latest_stop(&l.log, &seat.name)?;
+    if paused_after(&l.log, &seat.name, stop) {
+        return None;
+    }
+    let at = l.as_at(stop, scope).ok()?;
+    let since: Since = crate::wait::since(&at, &seat.name, seat.role)?;
     let next = crate::wait::next(l, &seat.name, seat.role, &since);
     let waits = !matches!(next, Next::End(_))
-        && stopped().is_some_and(|reason| crate::wait::waits_after(reason, true));
+        && stopped(&at, &seat.name).is_some_and(|reason| crate::wait::waits_after(reason, true));
     waits.then_some(next)
 }
 
-/// Where `seat`'s wait started: the phase open and its queue as the log
-/// stood at its latest stop (`crate::wait::since`), so that work that
-/// came while the stop was recorded, or while no supervisor lived, still
-/// starts it. `None` where it has not stopped, or no phase was open then.
-pub fn since_stop(l: &Loaded, seat: &Seat, scope: SpotScope) -> Option<Since> {
-    let stop = latest_stop(&l.log, &seat.name)?;
-    let at = l.as_at(stop, scope).ok()?;
-    crate::wait::since(&at, &seat.name, seat.role)
+/// Whether `log` records a pause of `seat` after event `stop`.
+fn paused_after(log: &[Event], seat: &AgentName, stop: u64) -> bool {
+    log.iter().any(|e| {
+        e.seq > stop && matches!(&e.structure, Structure::SeatPaused { seat: s } if s == seat)
+    })
 }
 
 /// The number of `seat`'s latest `RunStopped` in `log`.

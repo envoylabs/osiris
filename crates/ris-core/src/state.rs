@@ -41,8 +41,8 @@ pub struct State {
     #[serde(default)]
     pub faults: BTreeMap<crate::ids::AgentName, Vec<u64>>,
     /// Seats the person brought up (`SeatUp`) whose run has not started
-    /// since, and for which no setup fault has been recorded since: the
-    /// seats the supervisor is to start.
+    /// since, and that have not been paused, nor had a setup fault
+    /// recorded, since: the seats the supervisor is to start.
     #[serde(default)]
     pub brought_up: std::collections::BTreeSet<crate::ids::AgentName>,
     /// The risk judgements auditors recorded in each phase, as the
@@ -636,6 +636,9 @@ impl State {
             Structure::ConfigChanged { .. } => {}
             Structure::SeatPaused { seat } => {
                 self.paused.insert(seat.clone());
+                // A pause takes back the person's bringing it up: it is
+                // started again only by `ris up`.
+                self.brought_up.remove(seat);
             }
             Structure::SeatResumed { seat } => {
                 self.paused.remove(seat);

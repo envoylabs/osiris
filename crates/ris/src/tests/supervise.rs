@@ -109,6 +109,10 @@ fn pause(seats: Vec<AgentName>, actor: Actor) -> Command {
     Command::Pause { seats, actor }
 }
 
+fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
+    Command::Resume { seats, actor }
+}
+
 /// The plan with every run's process `alive` or not and every latest
 /// run stopped for `stopped`, for the log as `p` holds it.
 fn plan_of(
@@ -126,7 +130,7 @@ fn plan_of(
         happened,
         &Looks {
             alive: &|_| alive,
-            stopped: &|_| stopped,
+            stopped: &|_, _| stopped,
         },
     )
 }
@@ -220,6 +224,59 @@ fn a_paused_seat_is_not_started() {
     // Paused, neither rule starts it.
     person(&p, pause, "rook");
     assert!(acts(&p).is_empty());
+    // Nor resumed: the pause took back its bringing up and ended its
+    // wait, and only `ris up` starts it now.
+    person(&p, resume, "rook");
+    add_item(&p, "more new work");
+    assert!(acts(&p).is_empty());
+}
+
+#[test]
+fn a_pause_ends_a_wait_for_work_and_a_resume_does_not_start_it_again() {
+    let p = project("pause-ends-wait");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert!(acts(&p).is_empty());
+    // A run that starts and stops again begins a wait of its own.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "more work new to it");
+    assert_eq!(acts(&p), start(Rule::NewWork));
+}
+
+#[test]
+fn a_seat_brought_up_and_paused_before_its_start_is_not_started_on_resume() {
+    let p = project("up-then-pause");
+    person(&p, up, "rook");
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    assert!(acts(&p).is_empty());
+}
+
+#[test]
+fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
+    let p = project("reason-at-stop");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "work new to it");
+    let stop = latest_stop(&p.load().unwrap().log, &name("rook")).unwrap();
+    // The answer is `nothing_left` only for the log as it was at the stop.
+    let at_stop = |l: &Loaded, _: &AgentName| (l.state.len == stop).then_some("nothing_left");
+    let plan = plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            stopped: &at_stop,
+        },
+    );
+    assert_eq!(plan.acts, start(Rule::NewWork));
 }
 
 #[test]

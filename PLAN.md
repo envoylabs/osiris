@@ -667,7 +667,9 @@ Functional core, imperative shell; hexagonal between components.
   in it when the run ended (work the seat stopped beside and could not
   take, an item in hand among it, is no reason), while the phase it
   stopped in is open and `[runner] wait_for_work` is on. No rule starts
-  a paused or running seat. `ris status` says such a seat is waiting
+  a paused or running seat, and a pause ends a seat's wait and takes
+  back its bringing up, so that once resumed it is started again by
+  `ris up` and not by the resume. `ris status` says such a seat is waiting
   and for what. A start is a `ris seat start`, one run in a process of
   its own that holds the run's lock, records the run's start and stop
   and outlives the supervisor. The supervisor keeps nothing the log does
