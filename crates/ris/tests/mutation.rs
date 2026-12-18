@@ -9,12 +9,14 @@
 //! given is tokens and no tree, where a type cannot be told from an
 //! expression: `&mut` there is judged from the tokens after it, up to
 //! the next comma or semicolon. Where a name or a dereference comes
-//! first and no path, call or macro follows, it is passed over as a
-//! borrow of a binding, and a reference type written so (`&mut Vec<u8>`)
-//! with it. Anything else is reported as a mutable reference to a value
-//! made in place, and a reference type written otherwise (`&mut [u8]`,
-//! `&mut dyn Write`, `&mut std::fmt::Formatter`) with it, which it is
-//! not. A borrow of a name that is a constant or a unit struct
+//! first and no path, no macro and no group in round or curly brackets
+//! follows, it is passed over as a borrow of a binding, and a reference
+//! type written so (`&mut Vec<u8>`, `&mut dyn Write`, where `dyn` is
+//! read as a name) with it. Anything else is reported as a mutable
+//! reference to a value made in place, and a reference type written
+//! otherwise (`&mut [u8]`, `&mut std::fmt::Formatter`, and `&mut u8`,
+//! since a primitive type is read as no name) with it, which it is
+//! not. A test runs each of these examples. A borrow of a name that is a constant or a unit struct
 //! (`&mut NAME`) borrows a value made in place, and is passed over as a
 //! name. A method that takes a mutable `self`, called on a value made
 //! in place (`Command::new(..).arg(..)`), writes no `mut` and is not
@@ -666,6 +668,39 @@ fn body(o: Option<u8>) {
             "35: a mutable reference to a value made in place",
             "37: a mutable reference to a value made in place",
         ]
+    );
+}
+
+/// A borrow in what a macro is given is read from its tokens, and each
+/// example the opening comment gives is read as the comment says: the
+/// first list is passed over and the second is found.
+#[test]
+fn a_borrow_given_to_a_macro_is_read_from_its_tokens() {
+    let found = |tokens: &str| {
+        !unjustified(&format!("fn f() {{\n    given!({tokens});\n}}\n"), &kept).is_empty()
+    };
+    let passed_over = [
+        "&mut y",
+        "&mut y.field[0]",
+        "&mut *r",
+        "&mut Vec<u8>",
+        "&mut dyn Write",
+    ];
+    let reported = [
+        "&mut make()",
+        "&mut Vec::new()",
+        "&mut [u8]",
+        "&mut u8",
+        "&mut std::fmt::Formatter",
+        "&mut Point { x: 1 }",
+        "&mut vec![0]",
+    ];
+    let wrongly_found: Vec<&str> = passed_over.into_iter().filter(|t| found(t)).collect();
+    let wrongly_passed: Vec<&str> = reported.into_iter().filter(|t| !found(t)).collect();
+    assert_eq!(
+        (wrongly_found, wrongly_passed),
+        (Vec::new(), Vec::new()),
+        "found where it should be passed over, and passed over where it should be found"
     );
 }
 
