@@ -33,6 +33,8 @@ fn ris_without_identity(dir: &Path, args: &[&str]) -> Output {
     common::GIT_IDENTITY
         .iter()
         .fold(
+            // Mutable by interface: `std::process::Command` takes each
+            // change to a command's environment through `&mut self`.
             &mut common::ris_command(dir, Some("person")),
             |cmd, (key, _)| cmd.env_remove(key),
         )

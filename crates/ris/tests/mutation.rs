@@ -3,13 +3,17 @@
 //! source, tests included, is read for each place that mutates, and
 //! each is held to a justification in a comment beside it.
 //!
-//! What is read is syntax alone, so three things are out of its reach.
+//! What is read is syntax alone, so four things are out of its reach.
 //! A cell, a lock or an atomic is known by its name, and a type of the
 //! code's own with one of those names is taken for one. What a macro is
 //! given is tokens and no tree: a `mut` there counts unless it follows
-//! `&`, so a mutable reference type written there is passed over. And
-//! whether an interface named in a justification demands what the
-//! comment says of it is for a reader to judge.
+//! `&`, so a mutable reference type written there is passed over, and
+//! what a borrow there is of is judged from the tokens after it. A
+//! method that takes a mutable `self`, called on a value made in place
+//! (`Command::new(..).arg(..)`), writes no `mut` and is not seen: a
+//! passing test does not cover it. And whether an interface named in a
+//! justification demands what the comment says of it is for a reader
+//! to judge.
 
 mod common;
 
@@ -260,15 +264,61 @@ struct Place {
     what: String,
 }
 
-/// What the `mut` at `node` declares, or nothing where it borrows:
-/// `&mut x` changes nothing by itself, and is only written of a binding
-/// or a reference that is found where it is declared.
+/// Whether the expression at `node` is a place that begins at a
+/// binding: a name, a field of one, an index into one or a dereference
+/// of one. A call's result, a constructor's and a literal are values
+/// made in place.
+fn is_a_place(node: tree_sitter::Node) -> bool {
+    match node.kind() {
+        "identifier" | "self" | "scoped_identifier" => true,
+        "field_expression" => node.child_by_field_name("value").is_some_and(is_a_place),
+        "index_expression" | "parenthesized_expression" => {
+            node.named_child(0).is_some_and(is_a_place)
+        }
+        "unary_expression" => {
+            node.child(0).is_some_and(|sign| sign.kind() == "*")
+                && node.named_child(0).is_some_and(is_a_place)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the tokens after the `mut` at `node`, in what a macro is
+/// given, are a place that begins at a binding ([`is_a_place`]), as far
+/// as tokens show it: up to the next comma or semicolon they begin with
+/// a name or a dereference and hold no call, no path and no macro.
+fn is_a_place_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
+    let tokens: Vec<tree_sitter::Node> =
+        std::iter::successors(node.next_sibling(), |n| n.next_sibling())
+            .take_while(|n| !matches!(n.kind(), "," | ";"))
+            .collect();
+    let makes = |n: &tree_sitter::Node| match n.kind() {
+        "token_tree" => !source[n.byte_range()].starts_with('['),
+        "::" | "!" => true,
+        _ => false,
+    };
+    tokens
+        .first()
+        .is_some_and(|first| matches!(first.kind(), "identifier" | "self" | "*"))
+        && !tokens.iter().any(makes)
+}
+
+/// What the `mut` at `node` declares, or nothing where it borrows a
+/// place that begins at a binding: `&mut x` changes nothing by itself,
+/// and the binding or the reference it is written of is found where it
+/// is declared. A borrow of a value made in place has no such
+/// declaration, and is found here.
 fn declares(node: tree_sitter::Node, source: &str) -> Option<&'static str> {
     let parent = node.parent()?;
     let borrows = |n: tree_sitter::Node| n.prev_sibling().is_some_and(|p| p.kind() == "&");
+    const IN_PLACE: &str = "a mutable reference to a value made in place";
     match parent.kind() {
-        "reference_expression" => None,
-        "token_tree" if borrows(node) => None,
+        "reference_expression" if parent.child_by_field_name("value").is_some_and(is_a_place) => {
+            None
+        }
+        "reference_expression" => Some(IN_PLACE),
+        "token_tree" if borrows(node) && is_a_place_in_tokens(node, source) => None,
+        "token_tree" if borrows(node) => Some(IN_PLACE),
         "token_tree" => Some("a `mut` in what a macro is given"),
         "reference_type" | "pointer_type" => Some("a mutable reference"),
         "self_parameter" if source[parent.byte_range()].starts_with('&') => {
@@ -533,7 +583,9 @@ fn count() -> u8 {
 
 /// Every route the rule names is found: a binding, a parameter, a
 /// mutable reference in what the code writes, and a cell, a lock or an
-/// atomic. A borrow, a `use` line, a string and a comment are not.
+/// atomic, and a borrow of a value made in place. A borrow of a
+/// binding, of its field, of its index or through its dereference, a
+/// `use` line, a string and a comment are not.
 #[test]
 fn each_route_of_mutation_is_found() {
     let planted = r#"
@@ -566,6 +618,12 @@ fn body(o: Option<u8>) {
     given! { let mut inner = 0; }
     // let mut in_a_comment = 0;
     let s = "let mut in_a_string = Mutex::new(0);";
+    let o = take(&mut Vec::new());
+    let p = take(&mut y.field);
+    let q = take(&mut y[0]);
+    let d = take(&mut *r);
+    given!(&mut make());
+    given!(&mut y.field[0], &mut Vec::new());
 }
 "#;
     let found: Vec<String> = unjustified(planted, &kept)
@@ -595,6 +653,9 @@ fn body(o: Option<u8>) {
             "25: a use of `AtomicUsize`",
             "26: a use of `Mutex`",
             "28: a `mut` in what a macro is given",
+            "31: a mutable reference to a value made in place",
+            "35: a mutable reference to a value made in place",
+            "36: a mutable reference to a value made in place",
         ]
     );
 }
