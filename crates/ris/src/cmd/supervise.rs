@@ -12,8 +12,8 @@
 //!
 //! It keeps nothing the log does not hold, so it can be killed and
 //! started again and carry on. It ends when another supervisor is
-//! alive, when nothing is left that it could do until `ris up`
-//! (`ris::supervise::ends`), when the log cannot be read, or by handing
+//! alive, when nothing is left that it could do until `ris up` (the
+//! plan's `end`, `ris::supervise::Plan`), when the log cannot be read, or by handing
 //! itself over to the installed ris (`ris::newer`) on meeting an event
 //! of a kind it does not know, which then carries on from the log.
 
@@ -135,7 +135,7 @@ fn after_looks(
 /// something is left that it could do.
 fn last_look(root: &Path) -> Result<bool, CliError> {
     let look = Look::of(root, Happened::Log).map_err(handed_on)?;
-    Ok(!ends(&look))
+    Ok(!plan_of(&look).end)
 }
 
 /// Look at the project in `root` and act, each look giving the next,
@@ -151,16 +151,6 @@ fn look_while_due(actor: &Actor, root: &Path) -> Result<(), CliError> {
         ControlFlow::Continue(_) => unreachable!("the looks end only by a break"),
         ControlFlow::Break(result) => result,
     }
-}
-
-/// Whether, at `look`, nothing is left that the supervisor could do
-/// (`ris::supervise::ends`).
-fn ends(look: &Look) -> bool {
-    ris::supervise::ends(
-        &look.l,
-        &ris::status::supervised(&look.p),
-        look.p.config.runner.wait_for_work,
-    )
 }
 
 /// One look at the project: the project, its configuration as it was

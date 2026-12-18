@@ -355,33 +355,136 @@ fn a_gone_run_is_recorded_before_its_seat_is_started() {
 #[test]
 fn the_supervisor_ends_when_nothing_is_left_it_could_do_without_the_person() {
     let p = project("ends");
-    let ends_now =
-        |p: &Project, wait_for_work: bool| ends(&p.load().unwrap(), &rook(), wait_for_work);
-    // A seat that may wait for work keeps it.
-    assert!(!ends_now(&p, true));
-    assert!(ends_now(&p, false));
-    // So does a seat brought up and not started, and a run in the log.
+    // Each latest run stopped for want of work, and its process alive.
+    let ends_now = |p: &Project, wait_for_work: bool| {
+        plan_of(p, Happened::Log, wait_for_work, true, Some("nothing_left")).end
+    };
+    // A seat that never ran waits for nothing: only `ris up` starts it.
+    assert!(ends_now(&p, true));
+    // A seat brought up and not started keeps it, and so does a run in
+    // the log.
     person(&p, up, "rook");
     assert!(!ends_now(&p, false));
     run_start(&p, "rook");
     assert!(!ends_now(&p, false));
+    // A seat that stopped for want of work keeps it while it waits.
     run_stop(&p, "rook");
+    assert!(!ends_now(&p, true));
     assert!(ends_now(&p, false));
-    // Every seat paused, nothing can wait.
+    // Paused after its stop, it waits no more, and a resume does not
+    // bring the wait back.
     person(&p, pause, "rook");
     assert!(ends_now(&p, true));
-    // Nor with no phase open.
-    run(
-        &p,
-        &Command::Resume {
-            seats: vec![name("rook")],
-            actor: Actor::Person,
-        },
-    )
-    .unwrap();
+    person(&p, resume, "rook");
+    assert!(ends_now(&p, true));
+    // A run after the resume begins a wait of its own, which a closed
+    // phase ends.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
     assert!(!ends_now(&p, true));
     run(&p, &Command::PhaseClose).unwrap();
     assert!(ends_now(&p, true));
+}
+
+/// `project`, with rook in its configuration as a builder the
+/// supervisor starts, and `[runner] wait_for_work` on as `ris init`
+/// writes it.
+fn configured(name: &str) -> Project {
+    let p = project(name);
+    let config = p.root.join(crate::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{}\n\n[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n",
+            text.trim_end()
+        ),
+    )
+    .unwrap();
+    Project::open(&p.root).unwrap()
+}
+
+/// A run of `seat` that starts and finishes normally, with the file its
+/// output goes to, as the runner leaves it; `between` is done while it
+/// runs.
+fn ran(p: &Project, seat: &str, between: impl FnOnce()) {
+    run_start(p, seat);
+    let started = p.load().unwrap().log.last().unwrap().seq;
+    std::fs::create_dir_all(p.runs_dir()).unwrap();
+    std::fs::write(
+        crate::runner::run_file(&p.runs_dir(), seat, started),
+        "{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}\n",
+    )
+    .unwrap();
+    between();
+    run_stop(p, seat);
+}
+
+/// Whether `ris status` has rook waiting for work, and whether it says
+/// a supervisor is due, with the log as `p` holds it.
+fn status_waits(p: &Project) -> (bool, bool) {
+    let l = p.load().unwrap();
+    (
+        crate::status::waits(p, &l, "rook"),
+        crate::status::supervisor(p, &l).due,
+    )
+}
+
+/// The plan for the log as `p` holds it, with every run's process alive
+/// and the stop reasons `ris status` reads.
+fn status_plan(p: &Project) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            stopped: &crate::status::stop_reason_in(p),
+        },
+    )
+}
+
+#[test]
+fn ris_status_reads_a_pause_s_end_of_a_wait_as_the_supervisor_does() {
+    // A seat that stopped for want of work, then paused and resumed.
+    let p = configured("status-pause");
+    ran(&p, "rook", || {});
+    assert_eq!(status_waits(&p), (true, true));
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert_eq!(status_waits(&p), (false, false));
+    let plan = status_plan(&p);
+    assert!(plan.acts.is_empty() && plan.end, "{plan:?}");
+
+    // A seat brought up, then paused and resumed before its start.
+    let p = configured("status-up-pause");
+    person(&p, up, "rook");
+    assert_eq!(status_waits(&p), (false, true));
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    assert_eq!(status_waits(&p), (false, false));
+    let plan = status_plan(&p);
+    assert!(plan.acts.is_empty() && plan.end, "{plan:?}");
+}
+
+#[test]
+fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() {
+    let p = configured("stop-paused");
+    ran(&p, "rook", || person(&p, pause, "rook"));
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    let l = p.load().unwrap();
+    let stop = latest_stop(&l.log, &name("rook")).unwrap();
+    let at_stop = l.as_at(stop, SpotScope::Off).unwrap();
+    assert_eq!(
+        crate::status::stop_reason_in(&p)(&at_stop, &name("rook")),
+        Some("paused")
+    );
+    assert_eq!(status_waits(&p), (false, false));
+    assert!(status_plan(&p).acts.is_empty());
 }
 
 #[test]

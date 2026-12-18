@@ -665,9 +665,9 @@ pub fn supervised(p: &Project) -> Vec<crate::supervise::Seat> {
 }
 
 /// Whether `seat` waits for the supervisor to start it again once there
-/// is more for it, with the log as `l` holds it: where `[runner]
-/// wait_for_work` is on and the seat is one the supervisor starts
-/// (`crate::supervise::wait_next`).
+/// is more for it, with the log as `l` holds it: where the seat is one
+/// the supervisor starts, by the supervisor's rule
+/// (`crate::supervise::waits`) under the project's configuration.
 pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
     let Some(cfg) = p.config.agents.get(seat).filter(|c| c.start) else {
         return false;
@@ -676,9 +676,13 @@ pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
         name: AgentName(seat.to_owned()),
         role: cfg.role,
     };
-    p.config.runner.wait_for_work
-        && crate::supervise::wait_next(l, &seat, p.config.spot_check.scope, &stop_reason_in(p))
-            .is_some()
+    crate::supervise::waits(
+        l,
+        &seat,
+        p.config.runner.wait_for_work,
+        p.config.spot_check.scope,
+        &stop_reason_in(p),
+    )
 }
 
 /// Why a seat's latest run stopped, with the log as given, as the

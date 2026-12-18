@@ -85,7 +85,10 @@ pub enum Act {
 /// What the supervisor does at one look: the acts, in the order of the
 /// configuration's seats; when to look again if the log has not moved
 /// by then; and whether it ends, there being nothing left that it could
-/// do without the person ([`ends`]).
+/// do without the person, who brings it back with `ris up`: no seat is
+/// [`due`], where a seat waits for work only as [`wait_next`] says. A
+/// run in the log keeps it, to record the run's stop if its process
+/// goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub acts: Vec<Act>,
@@ -147,28 +150,12 @@ pub fn plan(
         .iter()
         .any(|s| l.state.running.contains_key(&s.name))
         .then_some(RUN_LOOK);
+    let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped);
     Plan {
-        end: ends(l, seats, wait_for_work),
+        end: !due(l, seats, &waiting),
         acts,
         look_again,
     }
-}
-
-/// Whether nothing is left that the supervisor could do without the
-/// person, who brings it back with `ris up`: no run of `seats` is in the
-/// log, none is brought up and not started, and none can wait for more
-/// work, since `wait_for_work` is off, no phase is open, or every one is
-/// paused. A run of a seat in the log keeps it, to record the run's stop
-/// if its process goes.
-pub fn ends(l: &Loaded, seats: &[Seat], wait_for_work: bool) -> bool {
-    let running = seats.iter().any(|s| l.state.running.contains_key(&s.name));
-    let brought_up = seats
-        .iter()
-        .any(|s| l.state.brought_up.contains(&s.name) && idle(l, &s.name));
-    let can_wait = wait_for_work
-        && l.state.open_phase().is_some()
-        && seats.iter().any(|s| !l.state.paused.contains(&s.name));
-    !running && !brought_up && !can_wait
 }
 
 /// [`Rule::GoneRun`]: the seat's run is in the log and its process is
@@ -221,6 +208,19 @@ pub fn wait_next(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -
     let waits = !matches!(next, Next::End(_))
         && stopped(&at, &seat.name).is_some_and(|reason| crate::wait::waits_after(reason, true));
     waits.then_some(next)
+}
+
+/// Whether `seat` waits for the supervisor to start it again once there
+/// is more for it, with the log as `l` holds it: where `wait_for_work`
+/// is on and [`wait_next`] has it wait.
+pub fn waits(
+    l: &Loaded,
+    seat: &Seat,
+    wait_for_work: bool,
+    scope: SpotScope,
+    stopped: &Stopped,
+) -> bool {
+    wait_for_work && wait_next(l, seat, scope, stopped).is_some()
 }
 
 /// Whether `log` records a pause of `seat` after event `stop`.
