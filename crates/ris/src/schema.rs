@@ -475,6 +475,8 @@ pub struct PhaseState {
 pub struct KindReview {
     pub kind: ris_core::primitives::ReviewKind,
     /// The skill a review of this kind follows, as `ris skill` names it.
+    /// The spot check follows no skill: its row holds the words
+    /// `spot check`, which `ris skill` does not take.
     pub skill: String,
     /// An auditor recorded one for the phase.
     pub done: bool,

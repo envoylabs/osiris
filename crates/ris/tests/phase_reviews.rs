@@ -471,6 +471,11 @@ fn metrics_reports_the_spot_check_done_in_one_phase_and_skipped_in_another() {
     let spot = |phase: &str| data(&dir, "person", &["metrics", phase])["spot_check_review"].clone();
     let done = spot("P-1");
     assert_eq!(done["kind"], "spot_check");
+    // The spot check follows no skill: the row holds these words, which
+    // `ris skill` refuses, and docs/json.md says so.
+    assert_eq!(done["skill"], "spot check");
+    let (_, why) = refused(&dir, "person", &["skill", "spot check"]);
+    assert!(!why.is_empty());
     assert_eq!(done["done"], true);
     assert_eq!(done["seat"], "wren");
     assert_eq!(done["skipped"], false);

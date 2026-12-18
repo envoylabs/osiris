@@ -596,7 +596,9 @@ and the person's steps. The `reviews` rows show which kinds were done
 or skipped. `spot_check_review` is the spot check as one more such row,
 with kind `spot_check`: done, with the seat that recorded it; skipped at
 the close; or neither, for a phase still open or one closed with the
-spot check off. The `review_items` rows link each item to the kinds that
+spot check off. The spot check follows no skill, so its row's `skill`
+holds the words `spot check`, which `ris skill` does not take. The
+`review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
 `close_to_push_ms` runs from the phase's close to its push; where the

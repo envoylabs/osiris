@@ -19,6 +19,7 @@ use crate::project::Loaded;
 use crate::schema;
 
 /// The skill a review of `kind` follows, by the name `ris skill` takes.
+/// The spot check follows none, and has its own words in the place.
 pub fn skill(kind: ReviewKind) -> &'static str {
     match kind {
         ReviewKind::Code => "osiris-review",

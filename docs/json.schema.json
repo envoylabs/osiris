@@ -2715,7 +2715,7 @@
           ]
         },
         "skill": {
-          "description": "The skill a review of this kind follows, as `ris skill` names it.",
+          "description": "The skill a review of this kind follows, as `ris skill` names it.\nThe spot check follows no skill: its row holds the words\n`spot check`, which `ris skill` does not take.",
           "type": "string"
         },
         "skipped": {
