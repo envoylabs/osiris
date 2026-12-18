@@ -88,12 +88,18 @@ impl Rig {
     }
 
     fn git(&self, args: &[&str]) {
+        self.git_in(&self.repo, args);
+    }
+
+    /// `git <args>` in `dir`, and what it printed, trimmed.
+    fn git_in(&self, dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
-            .current_dir(&self.repo)
+            .current_dir(dir)
             .run();
         assert!(out.status.success(), "git {}", args.join(" "));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
     /// `ris <args>` in `dir` as `agent`, with the stand-ins first on PATH.
@@ -297,4 +303,114 @@ fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program()
         "{}",
         said(&out)
     );
+}
+
+/// Git's hook for a change of refs (`reference-transaction`, which git
+/// has from 2.28), as a script: once the test has
+/// armed it, it says that `branch` has moved, by a file in `dir`, and
+/// holds git there until the test lets it go. It is how a test puts an
+/// event in the log between a merge's move of the phase branch and its
+/// record of the merge.
+fn holds_git_once_moved(dir: &Path, branch: &str) -> String {
+    let dir = dir.display();
+    format!(
+        "[ \"$1\" = committed ] || exit 0\n\
+         [ -f \"{dir}/armed\" ] || exit 0\n\
+         grep -q \" {branch}$\" || exit 0\n\
+         rm \"{dir}/armed\"\n\
+         touch \"{dir}/moved\"\n\
+         while [ ! -f \"{dir}/go\" ]; do sleep 0.05; done\n"
+    )
+}
+
+#[test]
+fn a_merge_handed_over_after_the_phase_branch_moved_is_recorded_by_the_installed_program() {
+    let rig = Rig::new("merge", true);
+    rig.ok(&["item", "add", "the work", "--check", "ran"]);
+    rig.ok(&["worktree", "rook"]);
+    let tree = rig.repo.with_file_name("repo-rook");
+    let rook = |args: &[&str]| {
+        let out = rig.ris_in(&tree, "rook", args);
+        assert!(
+            out.status.success(),
+            "ris {}: {}",
+            args.join(" "),
+            said(&out)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    rook(&["claim", "I-1"]);
+    fs::write(tree.join("work"), "done\n").unwrap();
+    rook(&["done", "I-1"]);
+    // The file the check leaves is committed with the work, so the
+    // merge's run of the check changes nothing in the worktree.
+    rig.git_in(&tree, &["add", "-A"]);
+    rig.git_in(
+        &tree,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: the work",
+            "-m",
+            "Item: I-1\nAgent: rook",
+        ],
+    );
+    let commit = rig.git_in(&tree, &["rev-parse", "HEAD"]);
+    let phase = rig.git_in(
+        &rig.repo,
+        &["for-each-ref", "--format=%(refname)", "refs/heads/phase"],
+    );
+    common::stand_in(
+        &rig.repo.join(".git/hooks/reference-transaction"),
+        &holds_git_once_moved(&rig.bin, &phase),
+    );
+
+    // The older ris merges: once it has moved the phase branch, a newer
+    // one writes an event of a kind it does not know, and its record of
+    // the merge meets it.
+    fs::write(rig.bin.join("armed"), "").unwrap();
+    let (out, seq) = std::thread::scope(|s| {
+        let merge = s.spawn(|| rig.ris_in(&tree, "rook", &["merge", "I-1"]));
+        common::until("the merge moved the phase branch", || {
+            rig.bin.join("moved").exists() || merge.is_finished()
+        });
+        let seq = rig.plant();
+        fs::write(rig.bin.join("go"), "").unwrap();
+        (merge.join().unwrap(), seq)
+    });
+    assert!(rig.bin.join("moved").exists(), "{}", said(&out));
+    // A merge is run by a worker process, which is what hands itself
+    // over: the stand-in ran in its place, with the worker's flag and
+    // directory before the command.
+    assert!(
+        said(&out).contains("the installed ris ran"),
+        "{}",
+        said(&out)
+    );
+    let handed = rig.handed().unwrap();
+    assert_eq!(handed.len(), 5, "{handed:?}");
+    assert_eq!(handed[..2], ["--handed-over", "--work-in"]);
+    assert_eq!(handed[3..], ["merge", "I-1"]);
+    rig.unplant(seq);
+    assert_eq!(rig.git_in(&rig.repo, &["rev-parse", &phase]), commit);
+    assert!(rig.events("item_merged").is_empty());
+    let checks_run = rig.events("check_ran").len();
+
+    // The newer program, given those arguments, finds the commit on the
+    // phase branch and records its merge, running no check again.
+    let args: Vec<&str> = handed.iter().map(String::as_str).collect();
+    let out = rig.ris_in(&tree, "rook", &args);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).ends_with(&format!("I-1 merged at {commit}\n")),
+        "{}",
+        said(&out)
+    );
+    let merged = rig.events("item_merged");
+    assert_eq!(merged.len(), 1, "{merged:?}");
+    assert_eq!(merged[0]["structure"]["item"], "I-1");
+    assert_eq!(merged[0]["structure"]["commit"], commit);
+    assert!(rig.events("merge_refused").is_empty());
+    assert_eq!(rig.events("check_ran").len(), checks_run);
 }
