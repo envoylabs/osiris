@@ -291,6 +291,9 @@ fn merge_from_worktree(
     item: ItemId,
     author: &str,
 ) -> Result<(String, Vec<String>), LandingError> {
+    // Before the wait for the lock, so a merge that cannot go through
+    // is refused at once.
+    holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::BeforeChecks)?;
     let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load()?;
     let phase = landing_branch(p, &l)?;
@@ -337,8 +340,72 @@ fn merge_from_worktree(
     one_commit_beyond(&count, &phase).map_err(form)?;
     let commit = checks::git_head(&p.work)?;
     let lines = vet_and_check(p, item, author, &commit)?;
+    // The checks ran in this worktree: a file changed under them means
+    // they did not run on the commit alone.
+    holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::AfterChecks)?;
     move_phase_branch(p, item, &phase, &commit, &old)?;
     Ok((commit, lines))
+}
+
+/// What git reports of the worktree of `dir` that its HEAD does not
+/// hold: `git status --porcelain`, a line for each tracked file changed,
+/// staged or not, and each untracked file git does not ignore.
+fn worktree_status(dir: &Path) -> Result<String, CliError> {
+    git(dir, &["status", "--porcelain", "--untracked-files=all"]).map_err(CliError::Other)
+}
+
+/// When a worktree was looked at for files its commit does not hold.
+#[derive(Clone, Copy)]
+enum Seen {
+    /// Before the merge starts.
+    BeforeChecks,
+    /// After the checks passed, before the phase branch moves.
+    AfterChecks,
+}
+
+/// The most files a refusal names; the rest are counted.
+const NAMED: usize = 10;
+
+/// A merge's checks run in the seat's worktree, so they check the
+/// item's commit only while the worktree holds nothing else. `status`
+/// is `worktree_status` there: any line of it refuses the merge, naming
+/// the files, since a check that passes with an uncommitted edit in the
+/// tree says nothing of the commit that merges.
+fn holds_only_the_commit(item: ItemId, status: &str, seen: Seen) -> Result<(), CliError> {
+    // A line is two status letters, a space and the path; the first
+    // line's leading space, where it has one, is trimmed with the output.
+    let files: Vec<&str> = status
+        .lines()
+        .filter_map(|line| line.trim_start().split_once(' '))
+        .map(|(_, path)| path.trim_start())
+        .collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let named = files
+        .iter()
+        .take(NAMED)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match files.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    Err(CliError::Other(match seen {
+        Seen::BeforeChecks => format!(
+            "refused: your worktree holds changes that are not in {item}'s commit ({named}{more}), \
+             and the checks would run on them and not on the commit alone\n  \
+             next: put what belongs to {item} into its one commit (`git commit --amend`), \
+             clear the rest, and run `ris merge {item}` again"
+        ),
+        Seen::AfterChecks => format!(
+            "refused: your worktree changed while {item}'s checks ran ({named}{more}), \
+             so they did not run on the commit alone\n  \
+             next: clear the changes and run `ris merge {item}` again, leaving the worktree \
+             as it is until the merge ends; a file a check writes is named in .gitignore"
+        ),
+    }))
 }
 
 /// The lock every merge onto a branch the seats share is made under,

@@ -247,6 +247,88 @@ fn a_conflicting_merge_is_refused_and_a_clean_one_goes_through() {
     assert_eq!(show(&main, "phase/P-1:NEW"), "kite's file\n");
 }
 
+/// A merge's checks run in the seat's worktree, so they say something
+/// of the commit only while the worktree holds nothing else. A commit
+/// that fails its check, under an uncommitted edit that makes the check
+/// pass, is refused before any check runs, and the phase branch does
+/// not move; with the edit cleared the checks run on the commit.
+#[test]
+fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
+    let (main, trees) = setup(
+        "only-the-commit",
+        "[checks.good]\ncommand = \"grep -q good value.txt\"\n",
+        &["heron"],
+    );
+    let h = &trees[0];
+    ok(
+        &main,
+        "person",
+        &["item", "add", "a value", "--check", "good"],
+    );
+    ok(h, "heron", &["claim", "I-1"]);
+    fs::write(h.join("value.txt"), "good\n").unwrap();
+    ok(h, "heron", &["done", "I-1"]);
+    // What is committed fails the check; the edit over it passes.
+    fs::write(h.join("value.txt"), "bad\n").unwrap();
+    commit(h, "I-1", "heron");
+    fs::write(h.join("value.txt"), "good\n").unwrap();
+    fs::write(h.join("stray.txt"), "untracked\n").unwrap();
+    let before = rev(&main, "phase/P-1");
+
+    let out = ris(h, "heron", &["merge", "I-1"]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("changes that are not in I-1's commit (value.txt, stray.txt)"),
+        "{err}"
+    );
+    assert!(!err.contains("check good"), "no check ran: {err}");
+    assert_eq!(rev(&main, "phase/P-1"), before, "the phase branch moved");
+
+    // With the worktree holding the commit alone, the check runs on it
+    // and fails.
+    git(h, &["checkout", "-q", "--", "value.txt"]);
+    fs::remove_file(h.join("stray.txt")).unwrap();
+    let out = ris(h, "heron", &["merge", "I-1"]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(err.contains("check good FAILED"), "{err}");
+    assert_eq!(rev(&main, "phase/P-1"), before, "the phase branch moved");
+}
+
+/// A worktree that changes while the checks run did not have them run
+/// on the commit alone: here the check itself writes to a tracked file.
+/// The merge is refused after the checks pass, and nothing moves.
+#[test]
+fn a_merge_whose_worktree_changes_under_the_checks_is_refused() {
+    let (main, trees) = setup(
+        "changed-under-checks",
+        "[checks.writes]\ncommand = \"echo ran >> runs.txt\"\n",
+        &["heron"],
+    );
+    let h = &trees[0];
+    ok(
+        &main,
+        "person",
+        &["item", "add", "a file", "--check", "writes"],
+    );
+    ok(h, "heron", &["claim", "I-1"]);
+    ok(h, "heron", &["done", "I-1"]);
+    commit(h, "I-1", "heron");
+    let before = rev(&main, "phase/P-1");
+
+    let out = ris(h, "heron", &["merge", "I-1"]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("your worktree changed while I-1's checks ran (runs.txt)"),
+        "{err}"
+    );
+    assert_eq!(rev(&main, "phase/P-1"), before, "the phase branch moved");
+    let report = ok(&main, "person", &["report"]);
+    assert!(report.contains("I-1   done"), "{report}");
+}
+
 fn porcelain_of(dir: &Path) -> String {
     let out = Command::new("git")
         .args(["status", "--porcelain"])

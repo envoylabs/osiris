@@ -111,7 +111,11 @@ the phase branch forward by a ref update, one merge at a time. If your
 change conflicts with work merged before it, or the combined tree fails
 a check, the merge is refused and nothing moves: rebase onto the phase
 branch yourself, fix, and run `ris merge` again. That is how a later
-item is kept from undoing an earlier one.
+item is kept from undoing an earlier one. The checks run in your
+worktree, so it holds the commit and nothing else, uncommitted or
+untracked, from `ris merge` until the merge ends: a merge from a
+worktree that holds more, or that changes while the checks run, is
+refused.
 
 ## Decisions
 
