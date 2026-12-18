@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ris_core::event::Structure;
-use ris_core::ids::PhaseId;
-use ris_core::primitives::{Item, MessageKind, ModelTokens, ShareTo};
+use itertools::Itertools;
+use ris_core::event::{Event, Structure};
+use ris_core::ids::{AgentName, ItemId, PhaseId};
+use ris_core::primitives::{Item, MessageKind, ModelTokens, RunUsage, ShareTo};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -27,39 +28,40 @@ pub fn phase(l: &Loaded, phase: PhaseId) -> Output {
 }
 
 fn measurements_text(record: &impl Serialize) -> String {
-    let mut lines = Vec::new();
     fields(
         &serde_json::to_value(record).expect("metric record serializes"),
         "",
-        &mut lines,
-    );
-    lines.join("\n")
+    )
+    .join("\n")
 }
 
-fn fields(value: &Value, indent: &str, lines: &mut Vec<String>) {
-    for (key, value) in value.as_object().into_iter().flatten() {
-        let label = key.replace('_', " ");
-        let line = format!("{indent}{label}");
-        match value {
-            Value::Object(v) if v.contains_key("unknown") => lines.push(format!(
-                "{line}: not known ({})",
-                v["unknown"].as_str().unwrap_or_default()
-            )),
-            Value::Object(v) if !v.is_empty() => {
-                lines.push(line);
-                fields(value, &format!("{indent}  "), lines);
+/// The lines of an object's fields, each indented by `indent`, and the
+/// fields of a nested object or a list of objects beneath its own line.
+fn fields(value: &Value, indent: &str) -> Vec<String> {
+    let deeper = format!("{indent}  ");
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(key, value)| {
+            let line = format!("{indent}{}", key.replace('_', " "));
+            match value {
+                Value::Object(v) if v.contains_key("unknown") => vec![format!(
+                    "{line}: not known ({})",
+                    v["unknown"].as_str().unwrap_or_default()
+                )],
+                Value::Object(v) if !v.is_empty() => std::iter::once(line)
+                    .chain(fields(value, &deeper))
+                    .collect(),
+                Value::Array(rows) if rows.iter().any(Value::is_object) => std::iter::once(line)
+                    .chain(rows.iter().flat_map(|row| fields(row, &deeper)))
+                    .collect(),
+                Value::Null => vec![format!("{line}: not recorded")],
+                Value::String(s) => vec![format!("{line}: {s}")],
+                _ => vec![format!("{line}: {value}")],
             }
-            Value::Array(rows) if rows.iter().any(Value::is_object) => {
-                lines.push(line);
-                for row in rows {
-                    fields(row, &format!("{indent}  "), lines);
-                }
-            }
-            Value::Null => lines.push(format!("{line}: not recorded")),
-            Value::String(s) => lines.push(format!("{line}: {s}")),
-            _ => lines.push(format!("{line}: {value}")),
-        }
-    }
+        })
+        .collect()
 }
 
 pub(super) fn item_text(metrics: &ItemMetrics) -> String {
@@ -98,79 +100,132 @@ fn close_to_push(closed: Option<u64>, pushed: Option<u64>) -> Measure<u64> {
 }
 
 pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> ItemMetrics {
-    let mut done = None;
-    let mut merged = None;
-    let mut closed = None;
-    let mut runs = BTreeSet::new();
-    let mut seats = BTreeSet::new();
-    let mut active = BTreeMap::new();
-    let mut holder = None;
-    let mut refusals = BTreeMap::new();
-    let mut findings = 0;
-    let mut attributed = BTreeSet::new();
-    for e in &l.log {
-        match &e.structure {
-            Structure::ItemDone { item, .. } if *item == i.id => done = Some(e.at),
-            Structure::ItemMerged { item, .. } if *item == i.id => {
-                merged = Some(e.at);
-                holder = None;
-            }
-            Structure::ItemReady { item, .. } | Structure::ItemBlocked { item, .. }
-                if *item == i.id =>
-            {
-                holder = None
-            }
-            Structure::PhaseClosed { phase, .. } if Some(*phase) == i.phase => closed = Some(e.at),
-            Structure::RunStarted { seat, holding, .. } => {
-                active.insert(seat, e.seq);
-                if holder == Some(seat) || holding.contains(&i.id) {
-                    seats.insert(seat.clone());
-                    runs.insert(e.seq);
-                }
-            }
-            Structure::RunStopped { seat, .. } => {
-                active.remove(seat);
-            }
-            Structure::ItemClaimed { item, agent } if *item == i.id => {
-                seats.insert(agent.clone());
-                holder = Some(agent);
-                if let Some(run) = active.get(agent) {
-                    runs.insert(*run);
-                }
-            }
-            Structure::RunUsed {
-                seat, run, usage, ..
-            } if usage.shares.iter().any(|s| match &s.to {
-                ShareTo::Item(id) => *id == i.id,
-                ShareTo::Shared(ids) => ids.contains(&i.id),
-                ShareTo::Overhead => false,
-            }) =>
-            {
-                seats.insert(seat.clone());
-                runs.insert(*run);
-                attributed.insert(*run);
-            }
-            Structure::MergeRefused { item, reason } if *item == i.id => {
-                *refusals.entry(name(reason)).or_default() += 1;
-            }
-            Structure::MessageSent {
-                about,
-                kind: MessageKind::Finding,
-                ..
-            } if *about == Some(i.id) => findings += 1,
-            _ => {}
-        }
-    }
-    let mut rework = Rework::default();
-    for id in l.state.reworked_by(i.id) {
-        match (i.phase, l.state.items[id].phase) {
-            (Some(a), Some(b)) if a == b => rework.within_phase.push(*id),
-            (Some(a), Some(b)) if a < b => rework.after_phase.push(*id),
-            _ => rework.unscoped.push(*id),
-        }
-    }
+    let worked = l
+        .log
+        .iter()
+        .fold(Worked::default(), |w, e| worked(w, e, i.id));
     let start = l.log.iter().find(|e| e.seq == i.at).map(|e| e.at);
-    let output_tokens = if tokens.is_empty() || runs != attributed {
+    let done = last_at(
+        l,
+        |s| matches!(s, Structure::ItemDone { item, .. } if *item == i.id),
+    );
+    let merged = last_at(
+        l,
+        |s| matches!(s, Structure::ItemMerged { item, .. } if *item == i.id),
+    );
+    let closed = i.phase.and_then(|phase| crate::push::closed_at(l, phase));
+    ItemMetrics {
+        item: i.id,
+        output_tokens: output_tokens(&tokens, &worked),
+        tokens: Some(tokens),
+        run_count: worked.runs.len(),
+        models: run_models(l, &worked.runs).into_iter().collect(),
+        runs: worked.runs.into_iter().collect(),
+        seats: worked.seats.into_iter().collect(),
+        to_done_ms: elapsed(start, done, "item has not finished"),
+        to_merge_ms: elapsed(start, merged, "item has not merged"),
+        to_phase_close_ms: elapsed(start, closed, "no phase close recorded for item"),
+        to_push_ms: elapsed(
+            start,
+            i.phase
+                .and_then(|phase| l.state.pushed.get(&phase))
+                .map(|p| p.at),
+            "no push recorded for item's phase",
+        ),
+        failed_checks: i.check_runs.iter().filter(|r| !r.passed).count(),
+        refused_merges: refusals(l, i.id),
+        findings: findings(l, i.id),
+        rework: rework(l, i),
+    }
+}
+
+/// The time of the last event of the log that `is`.
+fn last_at(l: &Loaded, is: impl Fn(&Structure) -> bool) -> Option<u64> {
+    l.log.iter().rev().find(|e| is(&e.structure)).map(|e| e.at)
+}
+
+/// Which runs worked an item and which seats, as the log tells it up to
+/// an event: what [`worked`] folds the log into.
+#[derive(Default)]
+struct Worked {
+    /// Each seat's run going on, by the seq of its start.
+    active: BTreeMap<AgentName, u64>,
+    /// The seat that holds the item.
+    holder: Option<AgentName>,
+    /// The runs that worked it: started while holding it or by its
+    /// holder, going on when it was claimed, or giving it a share.
+    runs: BTreeSet<u64>,
+    seats: BTreeSet<AgentName>,
+    /// The runs whose usage report gives the item a share.
+    attributed: BTreeSet<u64>,
+}
+
+/// `set` with `more` in it, as a new set.
+fn with<T: Ord>(set: BTreeSet<T>, more: impl IntoIterator<Item = T>) -> BTreeSet<T> {
+    set.into_iter().chain(more).collect()
+}
+
+/// `w` after event `e`, for `item`.
+fn worked(w: Worked, e: &Event, item: ItemId) -> Worked {
+    match &e.structure {
+        Structure::ItemMerged { item: x, .. }
+        | Structure::ItemReady { item: x, .. }
+        | Structure::ItemBlocked { item: x, .. }
+            if *x == item =>
+        {
+            Worked { holder: None, ..w }
+        }
+        Structure::RunStarted { seat, holding, .. } => {
+            let ours = w.holder.as_ref() == Some(seat) || holding.contains(&item);
+            Worked {
+                active: w
+                    .active
+                    .into_iter()
+                    .filter(|(s, _)| s != seat)
+                    .chain([(seat.clone(), e.seq)])
+                    .collect(),
+                runs: with(w.runs, ours.then_some(e.seq)),
+                seats: with(w.seats, ours.then(|| seat.clone())),
+                ..w
+            }
+        }
+        Structure::RunStopped { seat, .. } => Worked {
+            active: w.active.into_iter().filter(|(s, _)| s != seat).collect(),
+            ..w
+        },
+        Structure::ItemClaimed { item: x, agent } if *x == item => {
+            let going_on = w.active.get(agent).copied();
+            Worked {
+                runs: with(w.runs, going_on),
+                seats: with(w.seats, [agent.clone()]),
+                holder: Some(agent.clone()),
+                ..w
+            }
+        }
+        Structure::RunUsed {
+            seat, run, usage, ..
+        } if usage.shares.iter().any(|s| match &s.to {
+            ShareTo::Item(id) => *id == item,
+            ShareTo::Shared(ids) => ids.contains(&item),
+            ShareTo::Overhead => false,
+        }) =>
+        {
+            Worked {
+                runs: with(w.runs, [*run]),
+                seats: with(w.seats, [seat.clone()]),
+                attributed: with(w.attributed, [*run]),
+                ..w
+            }
+        }
+        _ => w,
+    }
+}
+
+/// An item's output tokens, from its `tokens` by run and the runs that
+/// `worked` it: unknown where a run gave it no share, where output was
+/// shared with other work, or where a run has no closing count.
+fn output_tokens(tokens: &[ItemTokens], worked: &Worked) -> Measure<u64> {
+    if tokens.is_empty() || worked.runs != worked.attributed {
         Measure::unknown("no item usage report for one or more runs")
     } else if tokens
         .iter()
@@ -184,46 +239,92 @@ pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> Ite
             .sum::<Option<u64>>()
             .map(Measure::Known)
             .unwrap_or_else(|| Measure::unknown("run has no closing output count"))
-    };
-    let mut models = BTreeSet::new();
-    for e in &l.log {
-        if runs.contains(&e.seq)
-            && let Some(model) = l.log_text(e.seq, "model")
-        {
-            models.insert(model.to_owned());
-        }
-        if let Structure::RunUsed { run, usage, .. } = &e.structure
-            && runs.contains(run)
-        {
-            for n in 0..usage.models.len() {
-                if let Some(model) = l.log_text(e.seq, &format!("model.{n}")) {
-                    models.insert(model.to_owned());
-                }
-            }
-        }
     }
-    ItemMetrics {
-        item: i.id,
-        tokens: Some(tokens),
-        output_tokens,
-        run_count: runs.len(),
-        runs: runs.into_iter().collect(),
-        seats: seats.into_iter().collect(),
-        models: models.into_iter().collect(),
-        to_done_ms: elapsed(start, done, "item has not finished"),
-        to_merge_ms: elapsed(start, merged, "item has not merged"),
-        to_phase_close_ms: elapsed(start, closed, "no phase close recorded for item"),
-        to_push_ms: elapsed(
-            start,
-            i.phase
-                .and_then(|phase| l.state.pushed.get(&phase))
-                .map(|p| p.at),
-            "no push recorded for item's phase",
-        ),
-        failed_checks: i.check_runs.iter().filter(|r| !r.passed).count(),
-        refused_merges: refusals,
-        findings,
-        rework,
+}
+
+/// The models `runs` used: each run's own, and each its usage reports
+/// name.
+fn run_models(l: &Loaded, runs: &BTreeSet<u64>) -> BTreeSet<String> {
+    l.log
+        .iter()
+        .flat_map(|e| {
+            let started = runs
+                .contains(&e.seq)
+                .then(|| l.log_text(e.seq, "model"))
+                .flatten();
+            let reported: Vec<&str> = match &e.structure {
+                Structure::RunUsed { run, usage, .. } if runs.contains(run) => {
+                    (0..usage.models.len())
+                        .filter_map(|n| l.log_text(e.seq, &format!("model.{n}")))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+            started.into_iter().chain(reported)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// How many times a merge of `item` was refused, by reason.
+fn refusals(l: &Loaded, item: ItemId) -> BTreeMap<String, usize> {
+    l.log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::MergeRefused { item: x, reason } if *x == item => Some(name(reason)),
+            _ => None,
+        })
+        .counts()
+        .into_iter()
+        .collect()
+}
+
+/// How many findings were sent about `item`.
+fn findings(l: &Loaded, item: ItemId) -> usize {
+    l.log
+        .iter()
+        .filter(|e| {
+            matches!(&e.structure, Structure::MessageSent {
+                about,
+                kind: MessageKind::Finding,
+                ..
+            } if *about == Some(item))
+        })
+        .count()
+}
+
+/// Where an item that reworks another stands to the other's phase.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reworked {
+    WithinPhase,
+    AfterPhase,
+    /// Either has no phase, or the rework's is the earlier.
+    Unscoped,
+}
+
+/// Where a rework tagged for `by` stands to an item tagged for `of`.
+fn reworked(of: Option<PhaseId>, by: Option<PhaseId>) -> Reworked {
+    match (of, by) {
+        (Some(a), Some(b)) if a == b => Reworked::WithinPhase,
+        (Some(a), Some(b)) if a < b => Reworked::AfterPhase,
+        _ => Reworked::Unscoped,
+    }
+}
+
+/// The items that rework `i`, by where each stands to its phase.
+fn rework(l: &Loaded, i: &Item) -> Rework {
+    let standing = |class: Reworked| -> Vec<ItemId> {
+        l.state
+            .reworked_by(i.id)
+            .iter()
+            .filter(|id| reworked(i.phase, l.state.items[*id].phase) == class)
+            .copied()
+            .collect()
+    };
+    Rework {
+        within_phase: standing(Reworked::WithinPhase),
+        after_phase: standing(Reworked::AfterPhase),
+        unscoped: standing(Reworked::Unscoped),
     }
 }
 
@@ -235,15 +336,15 @@ fn name(v: &impl Serialize) -> String {
         .to_owned()
 }
 
+/// The sum of `values`, or the first of them that is not known.
 fn sum<'a>(values: impl Iterator<Item = &'a Measure<u64>>) -> Measure<u64> {
-    let mut sum = 0;
-    for value in values {
-        match value {
-            Measure::Known(n) => sum += n,
-            unknown => return unknown.clone(),
-        }
-    }
-    Measure::Known(sum)
+    values
+        .map(|value| match value {
+            Measure::Known(n) => Ok(*n),
+            unknown => Err(unknown.clone()),
+        })
+        .sum::<Result<u64, _>>()
+        .map_or_else(|unknown| unknown, Measure::Known)
 }
 
 fn sizes(values: Vec<Option<u64>>) -> RunSizes {
@@ -252,17 +353,17 @@ fn sizes(values: Vec<Option<u64>>) -> RunSizes {
     } else {
         "one or more runs did not report the measure"
     };
-    let Some(mut values) = values
+    let Some(values) = values
         .into_iter()
         .collect::<Option<Vec<_>>>()
         .filter(|v| !v.is_empty())
+        .map(|v| v.into_iter().sorted_unstable().collect::<Vec<_>>())
     else {
         return RunSizes {
             largest: Measure::unknown(why),
             median: Measure::unknown(why),
         };
     };
-    values.sort_unstable();
     let n = values.len();
     RunSizes {
         largest: Measure::Known(values[n - 1]),
@@ -271,7 +372,10 @@ fn sizes(values: Vec<Option<u64>>) -> RunSizes {
 }
 
 fn phase_metrics(l: &Loaded, phase: PhaseId) -> PhaseMetrics {
-    phase_of_items(l, phase, &items_of(l, phase))
+    let counts = crate::steps::count(&l.log)
+        .remove(&phase)
+        .unwrap_or_default();
+    phase_of_items(l, phase, &items_of(l, phase), counts)
 }
 
 /// The measurements of each item tagged for `phase`, in id order.
@@ -292,6 +396,7 @@ fn items_of(l: &Loaded, phase: PhaseId) -> Vec<ItemMetrics> {
 /// `built_at` (milliseconds since the Unix epoch). No look has failed
 /// for a document just built.
 pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
+    let steps = crate::steps::count(&l.log);
     let phases: Vec<schema::PhaseMeasures> = l
         .state
         .phases
@@ -301,7 +406,12 @@ pub fn view(l: &Loaded, built_at: u64) -> schema::MetricsView {
             let items = items_of(l, p.id);
             schema::PhaseMeasures {
                 phase: super::phase_head(l, p),
-                metrics: phase_of_items(l, p.id, &items),
+                metrics: phase_of_items(
+                    l,
+                    p.id,
+                    &items,
+                    steps.get(&p.id).cloned().unwrap_or_default(),
+                ),
                 items,
             }
         })
@@ -326,8 +436,14 @@ fn view_line(phases: usize) -> String {
     }
 }
 
-/// The measurements of `phase`, whose items measure `items`.
-fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMetrics {
+/// The measurements of `phase`, whose items measure `items` and whose
+/// steps of the person's and answers `counts` counts.
+fn phase_of_items(
+    l: &Loaded,
+    phase: PhaseId,
+    items: &[ItemMetrics],
+    counts: crate::steps::Counts,
+) -> PhaseMetrics {
     let totals = Totals {
         output_tokens: sum(items.iter().map(|i| &i.output_tokens)),
         to_done_ms: sum(items.iter().map(|i| &i.to_done_ms)),
@@ -340,80 +456,49 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
         rework_within_phase: items.iter().map(|i| i.rework.within_phase.len()).sum(),
         rework_after_phase: items.iter().map(|i| i.rework.after_phase.len()).sum(),
     };
-    let mut in_phase = false;
-    let mut runs = BTreeMap::new();
-    let mut decisions_raised = 0;
-    let mut decisions_taken = BTreeMap::new();
-    let mut items_added = Vec::new();
-    for e in &l.log {
-        match &e.structure {
-            Structure::PhaseOpened { phase: id } => in_phase = *id == phase,
-            Structure::PhaseClosed { .. } => in_phase = false,
-            Structure::RunStarted { seat, .. } if in_phase => {
-                runs.insert(e.seq, seat.clone());
+    let during: Vec<&Event> = during(&l.log, phase).collect();
+    let runs: BTreeMap<u64, AgentName> = during
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::RunStarted { seat, .. } => Some((e.seq, seat.clone())),
+            _ => None,
+        })
+        .collect();
+    let decisions_raised = during
+        .iter()
+        .filter(|e| matches!(e.structure, Structure::DecisionRaised { .. }))
+        .count();
+    let decisions_taken: BTreeMap<String, usize> = during
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::DecisionTaken { decision, .. } => {
+                Some(name(&l.state.decisions[decision].class))
             }
-            Structure::DecisionRaised { .. } if in_phase => decisions_raised += 1,
-            Structure::DecisionTaken { decision, .. } if in_phase => {
-                *decisions_taken
-                    .entry(name(&l.state.decisions[decision].class))
-                    .or_default() += 1;
-            }
+            _ => None,
+        })
+        .counts()
+        .into_iter()
+        .collect();
+    let items_added: Vec<ItemId> = during
+        .iter()
+        .filter_map(|e| match &e.structure {
             Structure::ItemAdded {
                 item,
                 phase: Some(id),
                 ..
-            } if in_phase && phase == *id => items_added.push(*item),
-            _ => {}
-        }
-    }
-    let usage: BTreeMap<_, _> = l
-        .log
-        .iter()
-        .filter_map(|e| match &e.structure {
-            Structure::RunUsed { run, usage, .. } => Some((*run, (e.seq, usage))),
+            } if *id == phase => Some(*item),
             _ => None,
         })
         .collect();
-    let mut turns = Vec::new();
-    let mut prompts = Vec::new();
-    let mut by_seat: BTreeMap<_, Measure<ModelTokens>> = BTreeMap::new();
-    let mut models = BTreeMap::<Option<String>, ModelTokens>::new();
-    let mut notes = BTreeSet::new();
-    for (run, seat) in &runs {
-        let report = usage.get(run);
-        turns.push(report.and_then(|(_, u)| u.turns));
-        prompts.push(report.and_then(|(_, u)| u.largest_prompt));
-        let Some((seq, u)) = report.filter(|(_, u)| !u.models.is_empty()) else {
-            notes.insert(format!(
-                "run {run}: token use and spend not known (no usage report)"
-            ));
-            by_seat.insert(seat.clone(), Measure::unknown("run has no usage report"));
-            continue;
-        };
-        if u.partial {
-            notes.insert(format!(
-                "run {run}: output tokens and spend not known (no closing report)"
-            ));
-        }
-        for (n, t) in u.models.iter().enumerate() {
-            let model = l.log_text(*seq, &format!("model.{n}")).map(str::to_owned);
-            models
-                .entry(model)
-                .and_modify(|total| total.add(t))
-                .or_insert_with(|| t.clone());
-            by_seat
-                .entry(seat.clone())
-                .and_modify(|total| {
-                    if let Measure::Known(total) = total {
-                        total.add(t);
-                    }
-                })
-                .or_insert_with(|| Measure::Known(t.clone()));
-        }
-    }
-    let counts = crate::steps::count(&l.log)
-        .remove(&phase)
-        .unwrap_or_default();
+    let reports = usage_reports(l);
+    let turns = runs
+        .keys()
+        .map(|run| reports.get(run).and_then(|(_, u)| u.turns))
+        .collect();
+    let prompts = runs
+        .keys()
+        .map(|run| reports.get(run).and_then(|(_, u)| u.largest_prompt))
+        .collect();
     PhaseMetrics {
         phase,
         reviews: crate::reviews::standing(l, phase),
@@ -427,10 +512,10 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
         push_source: l.state.pushed.get(&phase).map(|p| p.source),
         items: items.iter().map(|i| i.item).collect(),
         run_count: runs.len(),
-        runs: runs.into_keys().collect(),
+        runs: runs.keys().copied().collect(),
         turns: sizes(turns),
         largest_prompt: sizes(prompts),
-        by_seat: by_seat
+        by_seat: by_seat(&runs, &reports)
             .into_iter()
             .map(|(seat, usage)| {
                 let usage = match usage {
@@ -440,14 +525,14 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
                 (seat, usage)
             })
             .collect(),
-        by_model: models
+        by_model: by_model(l, &runs, &reports)
             .into_iter()
             .map(|(model, tokens)| ModelUsage {
                 model,
                 tokens: tokens.into(),
             })
             .collect(),
-        usage_notes: notes.into_iter().collect(),
+        usage_notes: usage_notes(&runs, &reports),
         items_added,
         decisions_raised,
         decisions_taken,
@@ -462,4 +547,122 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
             .map(|(k, n)| (name(&k), n))
             .collect(),
     }
+}
+
+/// The events written while `phase` was open: from each of its
+/// openings, which is not one of them, to the next close or opening.
+fn during(log: &[Event], phase: PhaseId) -> impl Iterator<Item = &Event> {
+    log.iter()
+        .enumerate()
+        .filter(
+            move |(_, e)| matches!(e.structure, Structure::PhaseOpened { phase: p } if p == phase),
+        )
+        .flat_map(move |(at, _)| {
+            log[at + 1..].iter().take_while(|e| {
+                !matches!(
+                    e.structure,
+                    Structure::PhaseOpened { .. } | Structure::PhaseClosed { .. }
+                )
+            })
+        })
+}
+
+/// Each run's usage report, by the run's seq: the seq of the report's
+/// event, where its text names the models, and the report. Where a run
+/// has more than one, the last.
+fn usage_reports(l: &Loaded) -> BTreeMap<u64, (u64, &RunUsage)> {
+    l.log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::RunUsed { run, usage, .. } => Some((*run, (e.seq, usage))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A run's report where it names any model: one that names none says
+/// nothing of the run's use.
+fn reported<'a>(
+    reports: &'a BTreeMap<u64, (u64, &'a RunUsage)>,
+    run: &u64,
+) -> Option<&'a (u64, &'a RunUsage)> {
+    reports.get(run).filter(|(_, u)| !u.models.is_empty())
+}
+
+/// The tokens each seat's `runs` used, summed over every model: not
+/// known for a seat any of whose runs has no report.
+fn by_seat(
+    runs: &BTreeMap<u64, AgentName>,
+    reports: &BTreeMap<u64, (u64, &RunUsage)>,
+) -> BTreeMap<AgentName, Measure<ModelTokens>> {
+    runs.iter()
+        .map(|(run, seat)| (seat.clone(), reported(reports, run)))
+        .into_group_map()
+        .into_iter()
+        .map(|(seat, of_runs)| {
+            let used = of_runs
+                .into_iter()
+                .collect::<Option<Vec<_>>>()
+                .and_then(|of_runs| {
+                    of_runs
+                        .iter()
+                        .flat_map(|(_, u)| u.models.iter())
+                        .cloned()
+                        .reduce(|a, b| a.plus(&b))
+                });
+            (
+                seat,
+                used.map(Measure::Known)
+                    .unwrap_or_else(|| Measure::unknown("run has no usage report")),
+            )
+        })
+        .collect()
+}
+
+/// The tokens `runs` used, by model as each report's text names it.
+fn by_model(
+    l: &Loaded,
+    runs: &BTreeMap<u64, AgentName>,
+    reports: &BTreeMap<u64, (u64, &RunUsage)>,
+) -> BTreeMap<Option<String>, ModelTokens> {
+    runs.keys()
+        .filter_map(|run| reported(reports, run))
+        .flat_map(|(seq, u)| {
+            u.models.iter().enumerate().map(move |(n, t)| {
+                (
+                    l.log_text(*seq, &format!("model.{n}")).map(str::to_owned),
+                    t,
+                )
+            })
+        })
+        .into_group_map()
+        .into_iter()
+        .filter_map(|(model, used)| {
+            used.into_iter()
+                .cloned()
+                .reduce(|a, b| a.plus(&b))
+                .map(|sum| (model, sum))
+        })
+        .collect()
+}
+
+/// What is not known of `runs`' use: a run with no report, and one
+/// whose report has no closing count.
+fn usage_notes(
+    runs: &BTreeMap<u64, AgentName>,
+    reports: &BTreeMap<u64, (u64, &RunUsage)>,
+) -> Vec<String> {
+    runs.keys()
+        .filter_map(|run| match reported(reports, run) {
+            None => Some(format!(
+                "run {run}: token use and spend not known (no usage report)"
+            )),
+            Some((_, u)) if u.partial => Some(format!(
+                "run {run}: output tokens and spend not known (no closing report)"
+            )),
+            Some(_) => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }

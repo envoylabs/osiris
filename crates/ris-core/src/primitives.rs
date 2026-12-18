@@ -488,13 +488,22 @@ impl ModelTokens {
     /// not known on either side is not known in the sum, never taken as
     /// zero.
     pub fn add(&mut self, other: &Self) {
+        *self = self.plus(other);
+    }
+
+    /// These and `other` summed, a count of each kind, as a new value.
+    /// A count that is not known on either side is not known in the sum,
+    /// never taken as zero.
+    pub fn plus(&self, other: &Self) -> Self {
         let known = |a: Option<u64>, b: Option<u64>| Some(a? + b?);
-        self.input += other.input;
-        self.output = known(self.output, other.output);
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
-        self.reasoning_output = known(self.reasoning_output, other.reasoning_output);
-        self.spend_nano_usd = known(self.spend_nano_usd, other.spend_nano_usd);
+        Self {
+            input: self.input + other.input,
+            output: known(self.output, other.output),
+            cache_read: self.cache_read + other.cache_read,
+            cache_write: self.cache_write + other.cache_write,
+            reasoning_output: known(self.reasoning_output, other.reasoning_output),
+            spend_nano_usd: known(self.spend_nano_usd, other.spend_nano_usd),
+        }
     }
 }
 
