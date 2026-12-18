@@ -9,7 +9,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

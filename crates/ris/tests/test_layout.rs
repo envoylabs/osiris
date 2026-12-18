@@ -3,8 +3,11 @@
 //! A unit test's module is a file under a `tests` directory beside the
 //! source it tests, declared from the source file by a `mod` line.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::common;
 
 /// Every `.rs` file under `dir`, leaving out `tests` directories, whose
 /// files are the tests themselves.
@@ -203,6 +206,50 @@ fn the_map_leaves_out_every_unit_test_file_by_default() {
             "{path} is a unit test file the map's default tests pattern misses"
         );
     }
+}
+
+/// The modules of the test program: each `.rs` file beside its root,
+/// and each directory there that holds a `mod.rs`, by name.
+fn test_modules(dir: &Path) -> BTreeSet<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            if path.is_dir() {
+                path.join("mod.rs").is_file()
+            } else {
+                path.extension().is_some_and(|e| e == "rs")
+                    && path.file_name().is_some_and(|n| n != "integration.rs")
+            }
+        })
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The modules `root` declares, one `mod name;` a line.
+fn declared_modules(root: &str) -> BTreeSet<String> {
+    root.lines()
+        .filter_map(|line| line.strip_prefix("mod ")?.strip_suffix(';'))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn the_test_program_declares_every_file_beside_it() {
+    let dir = common::tests_dir();
+    let declared = declared_modules(&fs::read_to_string(dir.join("integration.rs")).unwrap());
+    let present = test_modules(&dir);
+    assert!(
+        present.contains("common") && present.len() > 1,
+        "the test files are read: {present:?}"
+    );
+    let undeclared: Vec<_> = present.difference(&declared).collect();
+    let missing: Vec<_> = declared.difference(&present).collect();
+    assert!(
+        undeclared.is_empty() && missing.is_empty(),
+        "tests/integration.rs and the files beside it disagree: not declared, so never \
+         compiled or run: {undeclared:?}; declared with no file: {missing:?}"
+    );
 }
 
 #[test]

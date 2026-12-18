@@ -4,7 +4,7 @@
 //! conflict with the main line. The phase stays open and the main line
 //! does not move.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

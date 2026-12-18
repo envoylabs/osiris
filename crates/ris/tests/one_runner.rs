@@ -3,7 +3,7 @@
 //! in one place. The test sources are read for a test that builds a
 //! command of its own for the program under test.
 
-mod common;
+use crate::common;
 
 /// Whether `node` names the program under test outside the helper: an
 /// `env!` of `CARGO_BIN_EXE_ris`, or a `Command::new` whose argument

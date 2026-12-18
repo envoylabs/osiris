@@ -9,7 +9,7 @@
 //! the test pushes and fetches, as the person does, and ris reads only
 //! what git recorded of it.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

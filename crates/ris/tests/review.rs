@@ -5,7 +5,7 @@
 //! unless told to close unreviewed, and the summary's ready line points
 //! at the review until it stands.
 
-mod common;
+use crate::common;
 use common::{Run, ris, ris_command};
 
 use std::fs;

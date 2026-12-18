@@ -2,7 +2,7 @@
 //! source files of a small fixture repository, the page that embeds
 //! it, and the same map of the phase once it is closed.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

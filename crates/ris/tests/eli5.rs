@@ -1,10 +1,10 @@
 //! `ris eli5`: a decision's full case on demand, while the summary
 //! screen stays terse.
 
+use crate::common;
+use common::ris;
 use std::fs;
 use std::path::Path;
-mod common;
-use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);

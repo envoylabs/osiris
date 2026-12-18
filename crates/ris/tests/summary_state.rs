@@ -5,7 +5,7 @@
 //! same state as `phase_state`. The counts add up to the item list
 //! below the line, superseded items left out.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

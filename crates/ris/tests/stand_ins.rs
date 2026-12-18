@@ -6,7 +6,7 @@
 //! helper is tested here, and the test sources are read for a change of
 //! a file's permissions made anywhere but where this file names.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

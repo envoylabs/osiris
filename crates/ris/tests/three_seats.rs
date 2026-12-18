@@ -9,7 +9,7 @@
 //! recording a person action done. The phase ends with every item
 //! merged and reviewed and the chain verified.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

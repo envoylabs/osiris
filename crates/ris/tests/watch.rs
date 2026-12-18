@@ -2,7 +2,7 @@
 //! seen by a running watcher, each event verified and printed as one
 //! JSON line.
 
-mod common;
+use crate::common;
 use common::{Run, ris, ris_command};
 
 use std::fs;

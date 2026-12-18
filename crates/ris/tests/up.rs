@@ -4,7 +4,7 @@
 //! each seat's output read back. A fake agent program on PATH stands in
 //! for the agent tool.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

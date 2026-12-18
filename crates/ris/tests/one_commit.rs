@@ -3,7 +3,7 @@
 //! phase the merged item was added in), or from where
 //! the phase branch left the main line before the first.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

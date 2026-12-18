@@ -7,7 +7,7 @@
 //! ... --check`, which CI runs on the main line, says whether a file is
 //! current.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

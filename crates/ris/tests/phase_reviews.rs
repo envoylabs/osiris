@@ -6,7 +6,7 @@
 //! stays when an item merges after it. `ris summary`, `ris status` and
 //! `ris phase review` say where each kind stands.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

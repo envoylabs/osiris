@@ -7,7 +7,7 @@
 //! no such phase carries still leaves it alone. A fake agent program on
 //! PATH stands in for the agent tool.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

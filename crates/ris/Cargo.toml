@@ -5,10 +5,35 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+# The files under tests/ are modules of one test program, not a program
+# each. A program file just linked starts slowly the first time it runs,
+# and cargo runs test programs one after another, so with a program a
+# file the waits add up on every rebuilt tree. Measured on macOS (Darwin
+# 25.5) on 2026-12-18 at a load average of about 14: one rebuilt test
+# program took 121 s to list its tests the first time and 1.9 s the
+# second, and a run that only listed the tests of every test program of
+# the workspace, each starting for the first time, was stopped after 20
+# minutes unfinished. What holds the first run is not established; that
+# it is the operating system's check of a new program is inferred.
+# tests/common/ris.rs gives the same slow first run, measured for
+# scripts and for ris itself. tests/integration.rs declares the modules,
+# and tests/test_layout.rs holds it to the files there.
+autotests = false
+
+[lib]
+# No doc tests here or in the other crates: a test lives in a file of
+# its own, never in a source file, and a doc test is one. Each crate's
+# doc-test pass costs time with none to run: on 2026-12-18 the four
+# passes took 27 s together to run no test.
+doctest = false
 
 [[bin]]
 name = "ris"
 path = "src/main.rs"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 [features]
 # `ris map` opens its page in a native window (D-138). Off by default,

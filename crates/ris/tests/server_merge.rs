@@ -8,7 +8,7 @@
 //! for whatever merges there. `ris` reaches neither: the test pushes
 //! and pulls, as the person does.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

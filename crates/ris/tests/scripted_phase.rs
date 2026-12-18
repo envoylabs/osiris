@@ -3,7 +3,7 @@
 //! a merging and a close. Output is compared to a golden file with
 //! hashes normalised. Set `UPDATE_GOLDEN=1` to rewrite the golden file.
 
-mod common;
+use crate::common;
 use common::Run as _;
 
 use std::fs;

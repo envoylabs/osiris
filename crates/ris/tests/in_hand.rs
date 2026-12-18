@@ -10,7 +10,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 /// git with an identity of the test's own, so that nothing depends on

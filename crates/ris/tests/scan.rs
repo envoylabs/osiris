@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 fn git(dir: &Path, args: &[&str]) {

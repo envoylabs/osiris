@@ -9,7 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
-mod common;
+use crate::common;
 
 fn ris_in(dir: &Path, agent: &str, args: &[&str], stdin: &str) -> Output {
     let mut child = common::ris_command(dir, Some(agent))

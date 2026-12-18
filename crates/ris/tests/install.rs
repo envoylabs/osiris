@@ -4,7 +4,7 @@
 //! work in progress is never installed and the install never goes stale.
 //! A failed build leaves the last good program in place.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

@@ -1,6 +1,6 @@
 //! Several builders, each in its own git worktree, sharing one store.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

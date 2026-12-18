@@ -9,7 +9,7 @@
 //! until the test writes a file saying whether it passes, so no test
 //! waits a fixed time.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

@@ -5,7 +5,7 @@
 //! branch is still there. An open under a name the branch cannot take
 //! is refused with nothing created.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

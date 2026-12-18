@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-mod common;
+use crate::common;
 use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

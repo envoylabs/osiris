@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-mod common;
+use crate::common;
 use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {

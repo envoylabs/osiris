@@ -7,7 +7,7 @@
 //!
 //! A fake agent program on PATH stands in for the agent tool.
 
-mod common;
+use crate::common;
 use common::Run as _;
 
 use std::cell::RefCell;

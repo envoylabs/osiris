@@ -3,7 +3,7 @@
 //! envelope per line; the top-level keys of each command's data are
 //! pinned here, so changing them is a deliberate format change.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

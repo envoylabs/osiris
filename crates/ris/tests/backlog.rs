@@ -4,7 +4,7 @@
 //! superseded ones left out; and the whole fits `page.backlog` of the
 //! committed schema with every object closed.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

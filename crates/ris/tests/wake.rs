@@ -4,7 +4,7 @@
 //! system's notice of that rename reaches the wait, and the wait for
 //! the log's head ends at the event written.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};

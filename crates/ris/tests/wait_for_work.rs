@@ -7,7 +7,7 @@
 //! stand-in agent program on PATH finishes each run normally, doing
 //! nothing, so the seat holds what the test gave it.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

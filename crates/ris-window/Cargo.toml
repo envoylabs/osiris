@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[lib]
+# No doc tests: crates/ris/Cargo.toml says why.
+doctest = false
+
 [dependencies]
 wry.workspace = true
 tao.workspace = true

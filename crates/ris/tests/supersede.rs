@@ -2,10 +2,10 @@
 //! the old one leaves `ris ready` for good and what depended on it waits
 //! on the replacement.
 
+use crate::common;
+use common::ris;
 use std::fs;
 use std::path::Path;
-mod common;
-use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);

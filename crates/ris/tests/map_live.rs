@@ -4,7 +4,7 @@
 //! as the person and the seats would. No test waits, and none opens a
 //! window.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

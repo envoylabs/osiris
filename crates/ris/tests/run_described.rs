@@ -2,7 +2,7 @@
 //! time (`common::run_described`) shows what the start printed, the end
 //! of the latest run file, and whether the run lock is owned.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::PathBuf;

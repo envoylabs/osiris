@@ -15,7 +15,7 @@
 //! justification demands what the comment says of it is for a reader
 //! to judge.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

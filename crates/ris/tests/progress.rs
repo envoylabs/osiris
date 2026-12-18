@@ -7,7 +7,7 @@
 //! seat, refuses a second window while one is open, and in a ris built
 //! without a window refuses the person; no test opens one.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

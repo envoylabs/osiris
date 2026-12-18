@@ -1,9 +1,9 @@
 //! `ris import`: all or nothing, scanned, decisions as the person's.
 
+use crate::common;
+use common::ris;
 use std::fs;
 use std::path::Path;
-mod common;
-use common::ris;
 
 fn ok(dir: &Path, args: &[&str]) -> String {
     let out = ris(dir, "person", args);

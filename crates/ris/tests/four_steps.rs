@@ -4,7 +4,7 @@
 //! phase close merges what is merged, carries the rest over, and its
 //! report counts the items opened with, planned, merged and carried over.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;

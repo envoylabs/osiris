@@ -10,7 +10,7 @@
 //! A stand-in for the installed program records the arguments it was
 //! handed; a stand-in for the agent tool runs until the test lets it end.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

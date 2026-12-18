@@ -1,10 +1,10 @@
 //! `ris seat pause` and `resume`: the person stops seats at the end of
 //! what they hold, without typing into an agent's prompt.
 
+use crate::common;
+use common::ris;
 use std::fs;
 use std::path::Path;
-mod common;
-use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);

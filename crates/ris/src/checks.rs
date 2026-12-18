@@ -30,32 +30,42 @@ pub fn run_check(
     check: &CheckConfig,
     evidence: &EvidenceStore,
 ) -> Result<CheckOutcome, CliError> {
+    let started = std::time::Instant::now();
     let out = Command::new("sh")
         .arg("-c")
         .arg(&check.command)
         .current_dir(root)
         .output()?;
-    let status = out
-        .status
-        .code()
-        .map(|c| c.to_string())
-        .unwrap_or_else(|| "signal".to_owned());
-    let mut blob = format!(
-        "check: {name}\ncommand: {}\nexit: {status}\n\n",
-        check.command
-    )
-    .into_bytes();
-    blob.extend_from_slice(&out.stdout);
-    if !out.stderr.is_empty() {
-        blob.extend_from_slice(b"\n--- stderr ---\n");
-        blob.extend_from_slice(&out.stderr);
-    }
+    let header = evidence_header(name, &check.command, out.status.code(), started.elapsed());
+    let stderr: &[u8] = if out.stderr.is_empty() {
+        &[]
+    } else {
+        b"\n--- stderr ---\n"
+    };
+    let blob = [header.as_bytes(), &out.stdout, stderr, &out.stderr].concat();
     let id = evidence.put(&blob)?;
     Ok(CheckOutcome {
         name: name.to_owned(),
         passed: out.status.success(),
         evidence: id,
     })
+}
+
+/// The lines a check's evidence opens with: the check, its command, its
+/// exit status (`signal` when a signal ended it, so it has none) and
+/// how long it ran, in seconds to a tenth, so that a slow check is read
+/// from one line.
+pub fn evidence_header(
+    name: &str,
+    command: &str,
+    exit: Option<i32>,
+    took: std::time::Duration,
+) -> String {
+    let status = exit.map_or_else(|| "signal".to_owned(), |c| c.to_string());
+    format!(
+        "check: {name}\ncommand: {command}\nexit: {status}\ntook: {:.1}s\n\n",
+        took.as_secs_f64()
+    )
 }
 
 /// Run `check` in `dir` without recording anything: whether it passed,

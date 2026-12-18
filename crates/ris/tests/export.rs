@@ -7,7 +7,7 @@ use std::path::Path;
 use ris_core::event::{Event, verify};
 use ris_core::state::State;
 
-mod common;
+use crate::common;
 use common::ris;
 
 fn ok(dir: &Path, args: &[&str]) {
