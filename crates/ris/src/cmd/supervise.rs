@@ -45,33 +45,77 @@ pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> 
         ));
     }
     std::fs::create_dir_all(p.runs_dir())?;
-    let Some(held) = ris::lock::own(&ris::status::supervisor_lock_file(p))? else {
-        return Ok(Output::of(
-            "supervisor: another is alive; this one ends".to_owned(),
-            &schema::Supervised {
-                ended: "another supervisor is alive".to_owned(),
-            },
-        ));
+    let lock = ris::status::supervisor_lock_file(p);
+    // Each round owns the lock and looks while there is something to do;
+    // the rounds end once a last look finds nothing, or another
+    // supervisor holds the lock.
+    let ended = std::iter::repeat(())
+        .map(|()| round(actor, &lock, &p.root))
+        .find_map(|round| match round {
+            Ok(Round::Again) => None,
+            other => Some(other),
+        })
+        .expect("the rounds end only by finding an end")?;
+    let why = match ended {
+        Round::Another => "another supervisor is alive",
+        _ => "nothing is left that it could do until `ris up`",
     };
-    say("supervisor: started");
-    let looked = look_while_due(actor, &p.root);
-    // The lock is let go before the last look: a `ris up` that brought a
-    // seat up while it was held started no supervisor, and wrote its
-    // event before it looked for one, so this look sees it.
-    drop(held);
-    looked?;
-    let last = Look::of(&p.root, Happened::Log).map_err(handed_on)?;
-    if !ends(&last) {
-        say("supervisor: there is more to do since it planned its end; it carries on");
-        return supervise(p, actor);
-    }
-    let why = "nothing is left that it could do until `ris up`";
     Ok(Output::of(
         format!("supervisor: ended: {why}"),
         &schema::Supervised {
             ended: why.to_owned(),
         },
     ))
+}
+
+/// How a round of the supervisor's ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Round {
+    /// The last look found something to do: another round.
+    Again,
+    /// Nothing is left that it could do until `ris up`.
+    Ended,
+    /// Another supervisor holds the lock.
+    Another,
+}
+
+/// One round: own the `lock`, look at the project in `root` and act
+/// while there is something to do, then the step after the looks
+/// ([`after_looks`]).
+fn round(actor: &Actor, lock: &Path, root: &Path) -> Result<Round, CliError> {
+    let Some(held) = ris::lock::own(lock)? else {
+        return Ok(Round::Another);
+    };
+    say("supervisor: started");
+    look_while_due(actor, root)?;
+    after_looks(held, root, &last_look)
+}
+
+/// The step after the looks end: let go of `held`, the supervisor's
+/// lock, and only then look once more at the project in `root` with
+/// `look`, which says whether something is left to do. A `ris up` that
+/// brought a seat up while the lock was held started no supervisor, and
+/// wrote its event before it looked for one, so a look after the lock is
+/// let go sees it.
+fn after_looks(
+    held: std::fs::File,
+    root: &Path,
+    look: &dyn Fn(&Path) -> Result<bool, CliError>,
+) -> Result<Round, CliError> {
+    drop(held);
+    if look(root)? {
+        say("supervisor: there is more to do since it planned its end; it carries on");
+        Ok(Round::Again)
+    } else {
+        Ok(Round::Ended)
+    }
+}
+
+/// The supervisor's last look at the project in `root`: whether
+/// something is left that it could do.
+fn last_look(root: &Path) -> Result<bool, CliError> {
+    let look = Look::of(root, Happened::Log).map_err(handed_on)?;
+    Ok(!ends(&look))
 }
 
 /// Look at the project in `root` and act, each look giving the next,
@@ -338,3 +382,7 @@ fn handed_on(e: CliError) -> CliError {
 fn say(line: &str) {
     println!("{line}");
 }
+
+#[cfg(test)]
+#[path = "tests/supervise.rs"]
+mod tests;
