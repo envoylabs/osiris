@@ -1,9 +1,9 @@
 //! A seat whose run ends with nothing left for it waits for more: the
-//! process that started the run (`ris seat start --wait`, as `ris up`
-//! runs it) stays while the phase is open, follows the log, and starts
-//! the seat again in a fresh session once there is something for its
-//! role. What is decided here has no effect; the waiting itself is
-//! `cmd::seat`'s, and how it learns that the log moved is
+//! supervisor starts it again in a fresh session once there is
+//! something for its role, while the phase it stopped in is open. What
+//! is decided here has no effect; the rule that applies it is
+//! `crate::supervise`'s, the process that acts on it is
+//! `cmd::supervise`, and how it learns that the log moved is
 //! `crate::log_wait`'s.
 //!
 //! A seat is not started in a loop: it starts again only when its queue
@@ -20,12 +20,6 @@ use ris_core::primitives::FollowUp;
 
 use crate::config::Role;
 use crate::project::Loaded;
-
-/// The name of the file a waiting seat's process holds locked, under
-/// `.osiris/runs/`, which also names the process.
-pub fn lock_name(seat: &str) -> String {
-    format!("{seat}.wait")
-}
 
 /// Whether a seat whose run stopped for `reason` (a reason of
 /// `crate::status::Stopped`) waits for more: a run that finished

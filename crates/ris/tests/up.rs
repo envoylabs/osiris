@@ -111,6 +111,34 @@ impl Rig {
         }
     }
 
+    /// The process named in the lock file `name` under `.osiris/runs/`,
+    /// once one is: a seat's run (`<seat>.lock`) or the supervisor
+    /// (`supervisor.lock`).
+    fn pid(&self, name: &str) -> String {
+        let lock = self.repo.join(".osiris/runs").join(name);
+        self.until(&format!("{name} names its process"), |_| {
+            fs::read_to_string(&lock).is_ok_and(|s| !s.trim().is_empty())
+        });
+        fs::read_to_string(&lock).unwrap().trim().to_owned()
+    }
+
+    /// Kill the process named in the lock file `name` outright, so that
+    /// it records nothing.
+    fn kill(&self, name: &str) {
+        let pid = self.pid(name);
+        assert!(
+            Command::new("kill")
+                .args(["-KILL", &pid])
+                .run()
+                .status
+                .success(),
+            "kill {name}"
+        );
+        self.until(&format!("{name} is free"), |r| {
+            !lock_owned(&r.repo.join(".osiris/runs").join(name))
+        });
+    }
+
     /// Wait until `f` holds, or fail at the tests' deadline.
     fn until(&self, what: &str, f: impl Fn(&Self) -> bool) {
         common::until(what, || f(self));
@@ -121,6 +149,16 @@ impl Rig {
     fn until_seats(&self, seats: &[&str], what: &str, f: impl Fn(&Self) -> bool) {
         common::until_seats(&self.repo, seats, what, || f(self));
     }
+}
+
+/// Whether a process holds the lock on the file at `path`, exclusively
+/// as its owner does: a probe that cannot take it shared.
+fn lock_owned(path: &std::path::Path) -> bool {
+    fs::File::open(path).is_ok_and(|f| match f.try_lock_shared() {
+        Ok(()) => false,
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(fs::TryLockError::Error(_)) => false,
+    })
 }
 
 /// A failing test must not leave agents running in the background:
@@ -676,11 +714,13 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     assert_eq!(unmerged, "shared");
 }
 
-/// A `ris seat start` killed outright never records its stop. Up sees
-/// its process is gone, clears the run and starts the seat again,
-/// instead of counting it as running for good.
+/// The supervisor and a seat's `ris seat start` killed outright while
+/// the run goes on record nothing, and status says no seat will be
+/// started. Up starts a supervisor again, which, from the log alone,
+/// records the stop of the run that ended without it and starts the
+/// seat again, instead of counting it as running for good.
 #[test]
-fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
+fn a_supervisor_started_again_records_a_run_that_ended_without_it_and_starts_the_seat() {
     let rig = Rig::new("up-gone", WAITING_AGENT);
     let rook_runs = |r: &Rig, event: &str| {
         r.events(event)
@@ -689,23 +729,15 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
             .count()
     };
     rig.ok(None, &["up"]);
-    let lock = rig.repo.join(".osiris/runs/rook.lock");
-    rig.until("rook's run names its process", |_| {
-        fs::read_to_string(&lock).is_ok_and(|s| !s.trim().is_empty())
-    });
     // The lock names the process before it starts the agent: wait for
     // the agent's first line, so the kill leaves an agent behind.
     rig.until("rook's agent has started", |r| {
         r.ok(None, &["logs", "rook"]).contains("hello from rook")
     });
-    let pid = fs::read_to_string(&lock).unwrap().trim().to_owned();
-    assert!(
-        Command::new("kill")
-            .args(["-KILL", &pid])
-            .run()
-            .status
-            .success()
-    );
+    // The supervisor goes first, so nothing records the run's end; then
+    // the run's own process.
+    rig.kill("supervisor.lock");
+    rig.kill("rook.lock");
     // Its agent is left behind; let it go too, then clear the way for
     // the next one.
     let stop = rig.repo.join(".osiris/stop-rook");
@@ -719,21 +751,63 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
         0,
         "the kill recorded nothing"
     );
+    // With no supervisor, status says nothing will be started, and how
+    // to bring it back.
+    let status = rig.ok(None, &["status"]);
+    assert!(
+        status.contains("supervisor: not running, so no seat will be started or started again"),
+        "{status}"
+    );
+    assert!(status.contains("next: `ris up` brings it back"), "{status}");
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
+    assert_eq!(
+        v["data"]["supervisor"],
+        serde_json::json!({"alive": false, "due": true})
+    );
 
+    // Up starts a supervisor again, which records the run's stop and
+    // starts the seat it was brought up.
     let out = rig.ok(None, &["up"]);
     assert!(
         out.contains("rook: its last run ended without being recorded"),
         "{out}"
     );
-    assert!(out.contains("rook: started"), "{out}");
-    assert_eq!(rook_runs(&rig, "run_stopped"), 1);
-    // The new run's start is recorded by the `ris seat start` process up
-    // launched, which may not have reached it when up returns.
-    rig.until("rook's second run is recorded as started", |r| {
-        rook_runs(r, "run_started") == 2
+    assert!(out.contains("supervisor: started"), "{out}");
+    rig.until("rook's stop is recorded and its second run started", |r| {
+        rook_runs(r, "run_stopped") == 1 && rook_runs(r, "run_started") == 2
     });
     // The live ones are left as they are.
     assert!(!out.contains("heron:"), "{out}");
+}
+
+/// The supervisor, once alive, is the only process that starts a seat:
+/// `ris up` run again starts no second one, and each seat's one run is
+/// one the supervisor started, as its output says. (Which process is a
+/// run's parent is not asked: the tools that say so differ between
+/// systems.)
+#[test]
+fn up_twice_leaves_one_supervisor_and_only_it_starts_the_seats() {
+    let rig = Rig::new("up-one-supervisor", WAITING_AGENT);
+    rig.ok(None, &["up"]);
+    let supervisor = rig.pid("supervisor.lock");
+    rig.ok(None, &["up"]);
+    assert_eq!(rig.pid("supervisor.lock"), supervisor);
+    let printed =
+        || fs::read_to_string(rig.repo.join(".osiris/runs/supervisor.out")).unwrap_or_default();
+    rig.until("the supervisor says it started each seat", |_| {
+        SEATS
+            .iter()
+            .all(|s| printed().contains(&format!("{s}: started (brought up by the person)")))
+    });
+    assert_eq!(
+        rig.events("run_started").len(),
+        SEATS.len(),
+        "{}",
+        printed()
+    );
+    assert_eq!(printed().matches(": started (").count(), SEATS.len());
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "summary"]).stdout).unwrap();
+    assert_eq!(v["data"]["supervisor"]["alive"], true);
 }
 
 /// The summary's opening line names `ris up` only when no seat is
@@ -760,19 +834,10 @@ fn summary_says_when_no_seat_is_running() {
     let text = rig.ok(None, &["summary"]);
     assert!(!text.lines().next().unwrap().contains(none), "{text}");
 
-    // Its `ris seat start` killed outright: nothing records the stop.
-    let lock = rig.repo.join(".osiris/runs/rook.lock");
-    rig.until("rook's run names its process", |_| {
-        fs::read_to_string(&lock).is_ok_and(|s| !s.trim().is_empty())
-    });
-    let pid = fs::read_to_string(&lock).unwrap().trim().to_owned();
-    assert!(
-        Command::new("kill")
-            .args(["-KILL", &pid])
-            .run()
-            .status
-            .success()
-    );
+    // The supervisor and its `ris seat start` killed outright: nothing
+    // records the stop.
+    rig.kill("supervisor.lock");
+    rig.kill("rook.lock");
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
     rig.until("the gone run is not counted", |r| {
         state(r)["running"] == serde_json::json!([])
@@ -787,6 +852,12 @@ fn summary_says_when_no_seat_is_running() {
         text.lines().any(|l| l.trim_start().starts_with("rook")
             && l.contains("stopped: ended")
             && l.ends_with("`ris up rook` starts it again")),
+        "{text}"
+    );
+    // And that, with the supervisor gone while a run is in the log,
+    // nothing will be started until `ris up`.
+    assert!(
+        text.contains("supervisor: not running, so no seat will be started or started again"),
         "{text}"
     );
 }
@@ -897,12 +968,13 @@ fn summary_shows_a_running_seat_and_what_it_holds() {
     );
 }
 
-/// A start that fails is reported as failing, with why, not as started.
-/// `ris up` says at once what it saw within its window, so on a loaded
-/// machine a start that has not failed yet is said to have started; in
-/// every case the start's failure ends up in the file it prints to,
-/// which the test waits for. Which line `ris up` writes for a start that
-/// has exited is checked without a window, through `start_of`.
+/// A run whose agent tool cannot be run is reported as stopped, with
+/// why, not as running. `ris up` says at once what it saw within its
+/// window, so on a loaded machine a start that has not ended yet is said
+/// to have started; in every case the run's failure ends up in the file
+/// its `ris seat start` prints to, which the test waits for. Which line
+/// `ris up` writes for each way a start goes is checked without a
+/// window, through `start_of`.
 #[test]
 fn up_reports_a_start_that_fails() {
     let rig = Rig::new("up-fails", WAITING_AGENT);
@@ -912,7 +984,7 @@ fn up_reports_a_start_that_fails() {
     let out = rig.ok(None, &["up", "wren"]);
     let failure = "could not run `no-such-agent-tool`";
     assert!(
-        out.contains(&format!("wren: failed to start: {failure}"))
+        out.contains(&format!("wren: started and already stopped: {failure}"))
             || out.contains("wren: started; "),
         "{out}"
     );

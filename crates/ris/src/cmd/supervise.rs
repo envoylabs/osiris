@@ -1,0 +1,313 @@
+//! `ris supervise`: the supervisor's process (D-238), and the way a ris
+//! command starts another in the background.
+//!
+//! One supervisor lives for a project at a time, holding its lock
+//! (`ris::status::supervisor_lock_file`); `ris up` starts it where none
+//! is alive. It is the only thing that starts a seat's run, and records
+//! the stop of a run whose process is gone. At each look it asks the
+//! rules (`ris::supervise::plan`) what to do, does it, and waits until
+//! the log moves or the plan's time to look again comes. Nothing is sent
+//! to it: every command already writes to the log, and a write wakes it
+//! (`ris::log_wait`).
+//!
+//! It keeps nothing the log does not hold, so it can be killed and
+//! started again and carry on. It ends when another supervisor is
+//! alive, when nothing is left that it could do until `ris up`
+//! (`ris::supervise::ends`), when the log cannot be read, or by handing
+//! itself over to the installed ris (`ris::newer`) on meeting an event
+//! of a kind it does not know, which then carries on from the log.
+
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::time::Instant;
+
+use ris::log_wait::Moved;
+use ris::project::{CliError, Loaded, Project};
+use ris::render::Output;
+use ris::schema;
+use ris::supervise::{Act, Happened, Looks};
+use ris_core::command::Command;
+use ris_core::event::Structure;
+use ris_core::ids::{Actor, AgentName};
+
+/// The arguments the supervisor is started with, and carries on with
+/// when it hands itself over.
+pub(crate) const ARGS: [&str; 1] = ["supervise"];
+
+/// `ris supervise`: be the project's supervisor until the log cannot be
+/// read or a newer ris takes over; at once where another supervisor is
+/// alive.
+pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> {
+    if *actor != Actor::Person {
+        return Err(CliError::Refused(
+            ris_core::Refusal::SeatControlIsForThePerson,
+        ));
+    }
+    std::fs::create_dir_all(p.runs_dir())?;
+    let Some(_held) = ris::lock::own(&ris::status::supervisor_lock_file(p))? else {
+        return Ok(Output::of(
+            "supervisor: another is alive; this one ends".to_owned(),
+            &schema::Supervised {
+                ended: "another supervisor is alive".to_owned(),
+            },
+        ));
+    };
+    say("supervisor: started");
+    let first = Look::of(&p.root, Happened::Log).map_err(handed_on)?;
+    // Each look gives the next, until one finds nothing left to do or
+    // fails.
+    let ended = std::iter::repeat(()).try_fold(first, |look, ()| match next_look(actor, look) {
+        Ok(Some(next)) => ControlFlow::Continue(next),
+        Ok(None) => ControlFlow::Break(Ok(())),
+        Err(e) => ControlFlow::Break(Err(handed_on(e))),
+    });
+    match ended {
+        ControlFlow::Continue(_) => unreachable!("the looks end only by a break"),
+        ControlFlow::Break(Err(e)) => Err(e),
+        ControlFlow::Break(Ok(())) => {
+            let why = "nothing is left that it could do until `ris up`";
+            Ok(Output::of(
+                format!("supervisor: ended: {why}"),
+                &schema::Supervised {
+                    ended: why.to_owned(),
+                },
+            ))
+        }
+    }
+}
+
+/// One look at the project: the project, its configuration as it was
+/// read for the look, the log as it was read, and what happened that it
+/// is looked at for.
+struct Look {
+    p: Project,
+    l: Loaded,
+    happened: Happened,
+}
+
+impl Look {
+    /// A look after `happened` at the project in `root`, opened afresh so
+    /// that its configuration is as the person left it.
+    fn of(root: &Path, happened: Happened) -> Result<Self, CliError> {
+        let p = Project::open(root)?;
+        let l = p.load()?;
+        Ok(Self { p, l, happened })
+    }
+}
+
+/// Act on what the rules say at `look`, then wait until the log moves
+/// past what `look` read, or the plan's time to look again comes: the
+/// next look; none where the plan says the supervisor ends.
+fn next_look(actor: &Actor, look: Look) -> Result<Option<Look>, CliError> {
+    let p = &look.p;
+    let seats = ris::status::supervised(p);
+    let alive = |s: &AgentName| ris::status::run_alive(p, &s.0);
+    let stopped = |s: &AgentName| ris::status::stop_reason(p, &look.l, &s.0).map(|st| st.reason);
+    let plan = ris::supervise::plan(
+        &look.l,
+        &seats,
+        p.config.runner.wait_for_work,
+        p.config.spot_check.scope,
+        look.happened,
+        &Looks {
+            alive: &alive,
+            stopped: &stopped,
+        },
+    );
+    if plan.end {
+        return Ok(None);
+    }
+    for act in &plan.acts {
+        act_on(p, actor, &look.l, act)?;
+    }
+    let deadline = plan.look_again.map(|d| Instant::now() + d);
+    Ok(Some(
+        match ris::log_wait::past(p, look.l.state.len, deadline)? {
+            Moved::To(_) => Look::of(&p.root, Happened::Log)?,
+            Moved::Deadline => Look {
+                happened: Happened::Time,
+                ..look
+            },
+        },
+    ))
+}
+
+/// Record `command` in the log of the project in `root`. The project's
+/// way to append (`Project::run`) takes the project mutably; it is
+/// opened for this write alone, so that the supervisor holds no mutable
+/// value of its own.
+pub(crate) fn record(root: &Path, command: &Command) -> Result<(), CliError> {
+    Project::open(root)?.run(command).map(|_| ())
+}
+
+/// Do `act`, with the log as `l` held it when the act was planned, and
+/// say what came of it. A failure that is the seat's alone (a refusal,
+/// a start that could not be made) is said and the supervisor goes on;
+/// a log it cannot read is the error.
+fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<(), CliError> {
+    let (seat, rule, done) = match act {
+        Act::RecordStop(seat, rule) => (
+            seat,
+            rule,
+            super::seat::record_gone_stop(p, actor, l, &seat.0)
+                .map(|()| "its run's stop recorded".to_owned()),
+        ),
+        Act::Start(seat, rule) => (seat, rule, start(p, seat, l.state.len)),
+    };
+    match done {
+        Ok(what) => say(&format!("{seat}: {what} ({})", rule.said())),
+        Err(e) if e.newer_log().is_some() || matches!(e, CliError::Store(_)) => return Err(e),
+        Err(e) => say(&format!("{seat}: {e} ({})", rule.said())),
+    }
+    Ok(())
+}
+
+/// What a start of a seat came to.
+enum Begun {
+    /// Its run's start is in the log.
+    Started,
+    /// Its `ris seat start` ended without starting a run.
+    Failed,
+}
+
+/// Start `seat` by running `ris seat start` for it in the background,
+/// the log having held `from` events before, and wait until its run's
+/// start is in the log or the process has ended without one, so that
+/// the next look sees the seat running. A start that ends without a run
+/// is recorded as a setup fault of the seat, with the first line it
+/// printed, so that it is not tried again until the person brings the
+/// seat up again; the words said of it.
+fn start(p: &Project, seat: &AgentName, from: u64) -> Result<String, CliError> {
+    let out_file = start_file(p, &seat.0);
+    // Mutable by interface: `std::process::Child` is waited on, by
+    // `try_wait` and `wait`, through `&mut self`.
+    let mut child = spawn(p, &["seat", "start", &seat.0, "--quiet"], &out_file)?;
+    let begun = begun(p, seat, from, &mut child);
+    // Waited on in a thread of its own for as long as the run goes, so
+    // that its process is reaped when it ends.
+    std::thread::spawn(move || child.wait());
+    match begun? {
+        Begun::Started => Ok("started".to_owned()),
+        Begun::Failed => {
+            let printed = std::fs::read_to_string(&out_file).unwrap_or_default();
+            let first = printed.lines().next().unwrap_or("").trim();
+            let what = p
+                .text("what", &format!("its start failed before its run: {first}"))
+                .or_else(|_| {
+                    p.text(
+                        "what",
+                        &format!(
+                            "its start failed before its run; .osiris/runs/{seat}.start says why"
+                        ),
+                    )
+                })?;
+            record(
+                &p.root,
+                &Command::SetupFault {
+                    seat: seat.clone(),
+                    what,
+                },
+            )?;
+            Ok(format!("failed to start: {first}"))
+        }
+    }
+}
+
+/// Look until `seat`'s run has started after event `from`, or the `ris
+/// seat start` that `child` is has ended without starting it.
+// Mutable by interface: `std::process::Child` is waited on, by
+// `try_wait`, through `&mut self`.
+fn begun(p: &Project, seat: &AgentName, from: u64, child: &mut Child) -> Result<Begun, CliError> {
+    std::iter::repeat(())
+        .map(|()| begun_at_a_look(p, seat, from, child))
+        .find_map(Result::transpose)
+        .expect("the looks end only when one finds")
+}
+
+/// One look at whether `seat`'s run has started after event `from`, or
+/// its `child` ended without starting it; where neither, wait until the
+/// log moves or [`ris::wake::SAFETY`] passes, and say nothing.
+// Mutable by interface: `std::process::Child` is waited on, by
+// `try_wait`, through `&mut self`.
+fn begun_at_a_look(
+    p: &Project,
+    seat: &AgentName,
+    from: u64,
+    child: &mut Child,
+) -> Result<Option<Begun>, CliError> {
+    // Asked before the log is read, so that a process that has ended has
+    // written all it will by the read.
+    let ended = child.try_wait()?.is_some();
+    let l = p.load()?;
+    if started_after(&l, seat, from) {
+        return Ok(Some(Begun::Started));
+    }
+    if ended {
+        return Ok(Some(Begun::Failed));
+    }
+    ris::log_wait::past(p, l.state.len, Some(Instant::now() + ris::wake::SAFETY))?;
+    Ok(None)
+}
+
+/// Whether `l` records a start of `seat`'s run after event `from`.
+fn started_after(l: &Loaded, seat: &AgentName, from: u64) -> bool {
+    l.log.iter().any(|e| {
+        e.seq > from && matches!(&e.structure, Structure::RunStarted { seat: s, .. } if s == seat)
+    })
+}
+
+/// The file what the `ris seat start` of `seat` prints goes to.
+pub(crate) fn start_file(p: &Project, seat: &str) -> PathBuf {
+    p.runs_dir().join(format!("{seat}.start"))
+}
+
+/// The file what the supervisor prints goes to.
+pub(crate) fn supervisor_file(p: &Project) -> PathBuf {
+    p.runs_dir().join("supervisor.out")
+}
+
+/// Start `ris <args>` in the background as the person, in the project's
+/// root and in a process group of its own, so that it outlives the
+/// command that started it and the terminal's interrupt does not reach
+/// it; what it prints goes to the file `out`, made afresh.
+pub(crate) fn spawn(p: &Project, args: &[&str], out: &Path) -> Result<Child, CliError> {
+    use std::os::unix::process::CommandExt;
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::File::create(out)?;
+    Ok(std::process::Command::new(std::env::current_exe()?)
+        .args(args)
+        .current_dir(&p.root)
+        .env("RIS_AGENT", ris::project::PERSON)
+        .stdin(std::process::Stdio::null())
+        .stdout(file.try_clone()?)
+        .stderr(file)
+        .process_group(0)
+        .spawn()?)
+}
+
+/// Where the log holds an event of a kind this build does not know, the
+/// supervisor hands itself over to the installed ris, with the
+/// arguments it was started with ([`ARGS`]): it carries on from the log,
+/// and what this one appended is not appended again. Any other error is
+/// `e`.
+fn handed_on(e: CliError) -> CliError {
+    if matches!(e, CliError::HandOver { .. }) {
+        return e;
+    }
+    let Some((kind, seq)) = e.newer_log().map(|met| (met.kind.to_owned(), met.seq)) else {
+        return e;
+    };
+    CliError::HandOver {
+        kind,
+        seq,
+        args: ARGS.iter().map(|a| (*a).to_owned()).collect(),
+    }
+}
+
+/// Say `line` on the supervisor's output.
+fn say(line: &str) {
+    println!("{line}");
+}

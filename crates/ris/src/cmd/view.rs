@@ -101,8 +101,11 @@ pub(crate) fn summary_with(
     closed: Vec<String>,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
-    let r = ris::status::reads(p, &l);
     Ok(render::summary(
-        &l, actor, all, closed, &r.running, r.seats, r.reviewed,
+        &l,
+        actor,
+        all,
+        closed,
+        ris::status::reads(p, &l),
     ))
 }

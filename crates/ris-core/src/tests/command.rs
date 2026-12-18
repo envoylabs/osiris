@@ -214,6 +214,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::ItemAdd
         | CommandKind::Pause
         | CommandKind::Resume
+        | CommandKind::Up
         | CommandKind::ActionDone
         | CommandKind::SetActionCheck
         | CommandKind::RunStart

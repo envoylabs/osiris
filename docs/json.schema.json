@@ -1124,6 +1124,11 @@
           "type": "string"
         },
         {
+          "const": "Up",
+          "description": "The person bringing seats up, for the supervisor to start.",
+          "type": "string"
+        },
+        {
           "const": "RunStart",
           "description": "The runner recording that a seat's agent started or stopped.",
           "type": "string"
@@ -6924,13 +6929,18 @@
               "type": "null"
             }
           ]
+        },
+        "supervisor": {
+          "$ref": "#/$defs/Supervisor",
+          "description": "Whether the supervisor, which starts the seats, is alive."
         }
       },
       "required": [
         "seats",
         "follow_ups",
         "spot_check",
-        "reviews"
+        "reviews",
+        "supervisor"
       ],
       "type": "object"
     },
@@ -7668,6 +7678,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "The person brought a seat up (`ris up`): the supervisor starts it\nuntil its next run starts, or a setup fault is recorded for it,\nwhichever comes first.",
+          "properties": {
+            "event": {
+              "const": "seat_up",
+              "type": "string"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "An auditor reviewed a done or merged item. Findings travel as\nmessages; this records only that the review happened.",
           "properties": {
             "by": {
@@ -8216,6 +8244,10 @@
             "$ref": "#/$defs/SummarySeat"
           },
           "type": "array"
+        },
+        "supervisor": {
+          "$ref": "#/$defs/Supervisor",
+          "description": "Whether the supervisor, which starts the seats, is alive."
         }
       },
       "required": [
@@ -8228,7 +8260,8 @@
         "next_phase",
         "carried_over",
         "checks",
-        "seats"
+        "seats",
+        "supervisor"
       ],
       "type": "object"
     },
@@ -8319,6 +8352,36 @@
       "required": [
         "item",
         "superseded_by"
+      ],
+      "type": "object"
+    },
+    "Supervised": {
+      "description": "`ris supervise`: why the supervisor ended, where it ends without an\nerror.",
+      "properties": {
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ended"
+      ],
+      "type": "object"
+    },
+    "Supervisor": {
+      "description": "Where the project's supervisor stands.",
+      "properties": {
+        "alive": {
+          "description": "The supervisor is alive: it starts the seats when their rules say\n(`crate::supervise`).",
+          "type": "boolean"
+        },
+        "due": {
+          "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, or waits for more work.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "alive",
+        "due"
       ],
       "type": "object"
     },
@@ -8785,6 +8848,9 @@
     "data.summary": {
       "$ref": "#/$defs/Summary"
     },
+    "data.supervise": {
+      "$ref": "#/$defs/Supervised"
+    },
     "data.up": {
       "$ref": "#/$defs/Up"
     },
@@ -8833,6 +8899,9 @@
             },
             {
               "$ref": "#/$defs/data.down"
+            },
+            {
+              "$ref": "#/$defs/data.supervise"
             },
             {
               "$ref": "#/$defs/data.logs"

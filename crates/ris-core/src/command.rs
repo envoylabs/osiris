@@ -352,6 +352,12 @@ pub enum Command {
         seats: Vec<AgentName>,
         actor: Actor,
     },
+    /// Bring seats up, for the supervisor to start each. The person's
+    /// only.
+    Up {
+        seats: Vec<AgentName>,
+        actor: Actor,
+    },
     /// Replace an item that has not been started with another, which
     /// must exist and stand for itself. The person's only.
     Supersede {
@@ -443,6 +449,7 @@ impl Command {
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
             Self::Pause { .. } => CommandKind::Pause,
             Self::Resume { .. } => CommandKind::Resume,
+            Self::Up { .. } => CommandKind::Up,
             Self::FollowUpTake { .. } => CommandKind::FollowUpTake,
             Self::FollowUpReturn { .. } => CommandKind::FollowUpReturn,
             Self::FollowUpRecord { .. } => CommandKind::FollowUpRecord,
@@ -940,21 +947,18 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             note,
         } => action_done(state, kind, *action, by, evidence, note.as_ref()),
 
-        Command::Pause { seats, actor } | Command::Resume { seats, actor } => {
+        Command::Pause { seats, actor }
+        | Command::Resume { seats, actor }
+        | Command::Up { seats, actor } => {
             if *actor != Actor::Person {
                 return Err(Refusal::SeatControlIsForThePerson);
             }
-            let pause = matches!(command, Command::Pause { .. });
-            Ok(seats
-                .iter()
-                .map(|seat| {
-                    Effect::new(if pause {
-                        Structure::SeatPaused { seat: seat.clone() }
-                    } else {
-                        Structure::SeatResumed { seat: seat.clone() }
-                    })
-                })
-                .collect())
+            let of = |seat: &AgentName| match command {
+                Command::Pause { .. } => Structure::SeatPaused { seat: seat.clone() },
+                Command::Resume { .. } => Structure::SeatResumed { seat: seat.clone() },
+                _ => Structure::SeatUp { seat: seat.clone() },
+            };
+            Ok(seats.iter().map(|seat| Effect::new(of(seat))).collect())
         }
 
         Command::Supersede { item, by, actor } => supersede(state, kind, *item, *by, actor),

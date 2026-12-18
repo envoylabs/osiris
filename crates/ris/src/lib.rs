@@ -43,6 +43,7 @@ pub mod spot;
 pub mod status;
 pub mod steps;
 pub mod style;
+pub mod supervise;
 pub mod syntax;
 pub mod ui;
 pub mod wait;

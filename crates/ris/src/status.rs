@@ -510,6 +510,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let holder = crate::merge_lock::holder(&p.root);
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
+    let supervised = supervisor_alive(p);
     p.config
         .agents
         .iter()
@@ -567,16 +568,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let stopped = if running {
                 None
             } else {
-                let st = stop_of(
-                    &runs,
-                    name,
-                    reads,
-                    !faults.is_empty(),
-                    paused,
-                    claim.is_some(),
-                    claimable(l, cfg.role),
-                );
-                shown_stop(p, name, st)
+                shown_stop(p, l, name, supervised, run_stop(l, &runs, name, cfg))
             };
             Seat {
                 seat: name.clone(),
@@ -646,23 +638,98 @@ pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
     p.runs_dir().join(format!("{seat}.lock"))
 }
 
-/// The lock a seat's process holds while it waits for more work
-/// (`crate::wait`), which also names the process.
-pub fn wait_lock_file(p: &Project, seat: &str) -> PathBuf {
-    p.runs_dir().join(crate::wait::lock_name(seat))
+/// The lock the project's supervisor (`crate::supervise`) holds for as
+/// long as it lives, which also names its process.
+pub fn supervisor_lock_file(p: &Project) -> PathBuf {
+    p.runs_dir().join("supervisor.lock")
 }
 
-/// Whether a process is waiting to start `seat` again: whether its wait
-/// lock is owned. No lock file, or one that is free, is no wait.
-pub fn waiting(p: &Project, seat: &str) -> bool {
-    crate::lock::owned(&wait_lock_file(p, seat)) == Some(true)
+/// Whether the project's supervisor is alive: whether its lock is
+/// owned. No lock file, or one that is free, is no supervisor.
+pub fn supervisor_alive(p: &Project) -> bool {
+    crate::lock::owned(&supervisor_lock_file(p)) == Some(true)
 }
 
-/// A stopped seat's stop as shown: `waiting` while a process waits to
-/// start it again, and otherwise as its run ended.
-fn shown_stop(p: &Project, seat: &str, stopped: Option<Stopped>) -> Option<Stopped> {
+/// The seats the supervisor starts: those the configuration has `ris
+/// up` start, with their roles, in its order.
+pub fn supervised(p: &Project) -> Vec<crate::supervise::Seat> {
+    p.config
+        .agents
+        .iter()
+        .filter(|(_, cfg)| cfg.start)
+        .map(|(name, cfg)| crate::supervise::Seat {
+            name: AgentName(name.clone()),
+            role: cfg.role,
+        })
+        .collect()
+}
+
+/// Whether `seat`, in `role`, waits for the supervisor to start it again
+/// once there is more for it, its latest run having stopped as
+/// `stopped` says: where `[runner] wait_for_work` is on and the seat is
+/// one the supervisor starts (`crate::supervise::wait_next`).
+pub fn waits(p: &Project, l: &Loaded, seat: &str, stopped: Option<&Stopped>) -> bool {
+    let Some(cfg) = p.config.agents.get(seat).filter(|c| c.start) else {
+        return false;
+    };
+    let seat = crate::supervise::Seat {
+        name: AgentName(seat.to_owned()),
+        role: cfg.role,
+    };
+    p.config.runner.wait_for_work
+        && crate::supervise::wait_next(l, &seat, p.config.spot_check.scope, &|| {
+            stopped.map(|s| s.reason)
+        })
+        .is_some()
+}
+
+/// Where the project's supervisor stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Supervisor {
+    /// The supervisor is alive: it starts the seats when their rules say
+    /// (`crate::supervise`).
+    pub alive: bool,
+    /// A seat is due to run or waits to be started again, which no one
+    /// does while the supervisor is not alive: one is running, brought
+    /// up and not started yet, or waits for more work.
+    pub due: bool,
+}
+
+/// Where the project's supervisor stands, with the log as `l` holds it.
+pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
+    let waiting =
+        |s: &crate::supervise::Seat| waits(p, l, &s.name.0, stop_reason(p, l, &s.name.0).as_ref());
+    Supervisor {
+        alive: supervisor_alive(p),
+        due: crate::supervise::due(l, &supervised(p), &waiting),
+    }
+}
+
+/// What is said of the supervisor: that it is running; or, where it is
+/// not while a seat is due to run, that nothing will be started and the
+/// command that brings it back; or that it is not running.
+pub fn supervisor_line(s: &Supervisor) -> String {
+    match (s.alive, s.due) {
+        (true, _) => "supervisor: running; it starts the seats".to_owned(),
+        (false, true) => "supervisor: not running, so no seat will be started or started again\n  \
+                          next: `ris up` brings it back"
+            .to_owned(),
+        (false, false) => "supervisor: not running; `ris up` starts it".to_owned(),
+    }
+}
+
+/// A stopped seat's stop as shown: `waiting` while the supervisor is
+/// alive (`supervised`) and will start it again once there is more for
+/// it ([`waits`]), and otherwise as its run ended.
+fn shown_stop(
+    p: &Project,
+    l: &Loaded,
+    seat: &str,
+    supervised: bool,
+    stopped: Option<Stopped>,
+) -> Option<Stopped> {
     stopped.map(|st| {
-        if waiting(p, seat) {
+        if supervised && waits(p, l, seat, Some(&st)) {
             Stopped {
                 reason: "waiting",
                 resets: None,
@@ -672,6 +739,33 @@ fn shown_stop(p: &Project, seat: &str, stopped: Option<Stopped>) -> Option<Stopp
             st
         }
     })
+}
+
+/// Why `seat`'s latest run stopped, as its run file and the log `l` say,
+/// before any wait is shown in its place: `None` where it has not run.
+pub fn stop_reason(p: &Project, l: &Loaded, seat: &str) -> Option<Stopped> {
+    let cfg = p.config.agents.get(seat)?;
+    run_stop(l, &p.runs_dir(), seat, cfg)
+}
+
+/// A seat's stop from its latest run in `runs` and the log `l`, its
+/// configuration `cfg` naming its role and the tool that reads it.
+fn run_stop(
+    l: &Loaded,
+    runs: &Path,
+    seat: &str,
+    cfg: &crate::config::AgentConfig,
+) -> Option<Stopped> {
+    let name = AgentName(seat.to_owned());
+    stop_of(
+        runs,
+        seat,
+        reads_latest(l, runs, seat, cfg),
+        l.state.faults.get(&name).is_some_and(|f| !f.is_empty()),
+        l.state.paused.contains(&name),
+        l.state.in_hand(&name).next().is_some(),
+        claimable(l, cfg.role),
+    )
 }
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits
@@ -715,12 +809,15 @@ pub struct Reads {
     /// Whether the person's review stands at the tip of the phase's
     /// work now.
     pub reviewed: bool,
+    /// Where the supervisor stands.
+    pub supervisor: Supervisor,
 }
 
-/// Read the seats' runs and the review, for the work as `l` holds it.
+/// Read the seats' runs, the review and the supervisor, for the work as
+/// `l` holds it.
 pub fn reads(p: &Project, l: &Loaded) -> Reads {
-    // A run whose process is gone stays in the log as running until
-    // `ris up` clears it; it is not counted here.
+    // A run whose process is gone stays in the log as running until the
+    // supervisor records its stop; it is not counted here.
     let running: Vec<AgentName> = l
         .state
         .running
@@ -735,6 +832,7 @@ pub fn reads(p: &Project, l: &Loaded) -> Reads {
         running,
         seats,
         reviewed,
+        supervisor: supervisor(p, l),
     }
 }
 
@@ -768,6 +866,7 @@ pub fn summary_seats(
     let runs = p.runs_dir();
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
+    let supervised = supervisor_alive(p);
     p.config
         .agents
         .iter()
@@ -776,20 +875,10 @@ pub fn summary_seats(
             let (claim, claim_state) = in_hand_of(l, name).unzip();
             let reads = reads_latest(l, &runs, name, cfg);
             let running = l.state.running.contains_key(&seat) && alive(name);
-            let faulted = l.state.faults.get(&seat).is_some_and(|f| !f.is_empty());
             let stopped = if running {
                 None
             } else {
-                let st = stop_of(
-                    &runs,
-                    name,
-                    reads,
-                    faulted,
-                    l.state.paused.contains(&seat),
-                    claim.is_some(),
-                    claimable(l, cfg.role),
-                );
-                shown_stop(p, name, st)
+                shown_stop(p, l, name, supervised, run_stop(l, &runs, name, cfg))
             };
             crate::schema::SummarySeat {
                 seat: name.clone(),
@@ -1045,6 +1134,9 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         text.push_str(&crate::reviews::line(&reviews));
         text.push('\n');
     }
+    let supervisor = supervisor(p, l);
+    text.push_str(&supervisor_line(&supervisor));
+    text.push('\n');
     text.push_str("--\n+n -n: commits ahead of and behind the phase branch");
     let rows = seats
         .iter()
@@ -1080,6 +1172,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             follow_ups,
             spot_check,
             reviews,
+            supervisor,
         },
     )
 }

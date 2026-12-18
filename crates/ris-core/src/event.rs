@@ -276,6 +276,12 @@ pub enum Structure {
     SeatResumed {
         seat: AgentName,
     },
+    /// The person brought a seat up (`ris up`): the supervisor starts it
+    /// until its next run starts, or a setup fault is recorded for it,
+    /// whichever comes first.
+    SeatUp {
+        seat: AgentName,
+    },
     /// An auditor reviewed a done or merged item. Findings travel as
     /// messages; this records only that the review happened.
     ItemAudited {

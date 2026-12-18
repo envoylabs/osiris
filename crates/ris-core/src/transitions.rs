@@ -56,6 +56,8 @@ pub enum CommandKind {
     /// The person pausing seats, or resuming them.
     Pause,
     Resume,
+    /// The person bringing seats up, for the supervisor to start.
+    Up,
     /// The runner recording that a seat's agent started or stopped.
     RunStart,
     RunStop,
@@ -115,6 +117,7 @@ impl CommandKind {
         Self::Tag,
         Self::Pause,
         Self::Resume,
+        Self::Up,
         Self::RaiseAction,
         Self::ActionDone,
         Self::SetActionCheck,

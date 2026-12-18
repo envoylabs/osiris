@@ -497,7 +497,7 @@ enum Structure {                              // an event's structural part
     SetupFault { seat },                      // a seat's sandbox or permissions lack something
     ConfigChanged { command },                // a command of the person's changed the configuration
     RiskJudged { phase, seat, level },        // an auditor's judgement of one changed file, for the map
-    SeatPaused { seat }, SeatResumed { seat },
+    SeatPaused { seat }, SeatResumed { seat }, SeatUp { seat },
     DecisionRaised { decision, class, by, about, options, recommended },
     DecisionTaken { decision, by, chosen },
     ItemCarries { item, decisions },          // an item names the decisions it carries out
@@ -646,19 +646,44 @@ Functional core, imperative shell; hexagonal between components.
   claim, which it names), finished with an item in hand (one it
   claimed, or one it finished that has not merged), paused by the
   person, a setup fault, or the agent tool's usage limit with the time
-  it resets. A seat whose run finishes normally is started again once
-  there is work for its role: the process that ran it follows the log
-  while the phase is open and starts a fresh session when the role's
-  queue, which for a writing seat begins with the items it has in hand,
-  holds something that was not in it when the run ended (work the seat
-  stopped beside and could not take, an item in hand among it, is no
-  reason), and `ris status` says it is waiting and for what. The wait
-  ends with the phase it started in, even where another opens before
-  the process looks, a pause or `ris down`. `ris seat start`
-  is one run; `ris up` asks for the wait with `--wait`, and
-  `[runner] wait_for_work = false` has it ask for none. A process waits
-  for the log through one port (`log_wait`), which blocks until the
-  log's head has moved past a given point or a deadline passes.
+  it resets.
+- **The supervisor:** one process for a project, `ris supervise`, is
+  the only thing that starts a seat's run (D-238). `ris up` writes to
+  the log which seats the person brought up (`seat_up`) and starts the
+  supervisor where none is alive; `ris down` pauses seats, as before.
+  The supervisor is not an agent and nothing is sent to it: it reads
+  the events every command already writes, woken by a write as any
+  process that waits for the log is, and applies fixed rules
+  (`supervise::plan`), a function with no effect from the log, and what
+  the operating system says of the processes holding the seats' runs,
+  to what to do. Each rule has a name and is tested by itself:
+  *gone run* records the stop of a run whose process is gone, looked
+  for again every few seconds while a run is in the log, since a
+  process's end writes nothing; *brought up* starts a seat the person
+  brought up, until its run starts or its start fails, which is
+  recorded as a setup fault; *new work* starts again a seat whose run
+  finished normally once the role's queue, which for a writing seat
+  begins with the items it has in hand, holds something that was not
+  in it when the run ended (work the seat stopped beside and could not
+  take, an item in hand among it, is no reason), while the phase it
+  stopped in is open and `[runner] wait_for_work` is on. No rule starts
+  a paused or running seat. `ris status` says such a seat is waiting
+  and for what. A start is a `ris seat start`, one run in a process of
+  its own that holds the run's lock, records the run's start and stop
+  and outlives the supervisor. The supervisor keeps nothing the log does
+  not hold: killed and started again, it records the stop of a run that
+  ended while none lived and starts what fell due. It ends when nothing
+  is left that it could do until `ris up` (no run in the log, no seat
+  brought up and not started, and none that can wait for work), and on
+  meeting an event of a kind it does not know it hands itself over to
+  the installed ris (`newer`), which carries on from the log. `ris
+  status` and `ris summary` say whether it is alive, and where it is not
+  while a seat is due to run, that nothing will be started and that
+  `ris up` brings it back. It is not the daemon below: it decides when
+  seats start and does not own the store; each command still opens the
+  store itself. A process waits for the log through one port
+  (`log_wait`), which blocks until the log's head has moved past a
+  given point or a deadline passes.
 - **Rules, rendered per tool:** one source, rendered into whatever each
   agent tool reads (`CLAUDE.md`, `AGENTS.md`, and so on).
 - **Human interface:** the CLI's `inbox` and `report` first, or a local

@@ -100,7 +100,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   attached to any of those, whatever phase raised them; `unlinked`
   counts the nodes with no edge, which are listed all the same.
   `carried_over` counts the unmerged `items` and open `decisions`
-  outside the open phase that are left out. `next_phase` is `null`
+  outside the open phase that are left out. `supervisor` is where the
+  process that starts the seats stands: `alive`, and `due` (a seat is
+  running, brought up by `ris up` and not started yet, or waiting for
+  more work, which nothing acts on while it is not alive; `ris up`
+  starts it). `next_phase` is `null`
   with a phase open; with none open it is the `phase` that opens next
   and the `items` tagged for it. `phase_state` is where the open
   phase stands, `null` with no phase open: `line` (the one line the
@@ -305,7 +309,8 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
   follow-up, as the phase state counts them; `reviews`, the auditor's
   three reviews of the open phase as `phase_state` gives them in `ris
-  summary`, empty with no phase open; and `seats`, each with its role, place, branch,
+  summary`, empty with no phase open; `supervisor`, as `ris summary`
+  gives it; and `seats`, each with its role, place, branch,
   `claim`, the item it has in hand (one it claimed, or one it finished
   that has not merged), and `claim_state`, that item's state, `claimed`
   or `done` (both null when it holds none), `paused`, `running` and `activity`: for a running seat with a run
@@ -324,10 +329,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   `holding` (its run finished normally with an item in hand, claimed
   or done and not merged), `ended` (anything else: killed, or an
   error) and `waiting` (its run finished as for `work_ready`,
-  `nothing_left` or `holding`, and the process that ran it waits, while the phase is
-  open, to start it again once there is more for its role; with
-  `ris seat start --wait`, which `ris up` runs where
-  `[runner] wait_for_work` is on); `resets`, for `usage_limit`, when the limit resets in the
+  `nothing_left` or `holding`, and the supervisor, which is alive,
+  starts it again once there is more for its role while the phase it
+  stopped in is open, where `[runner] wait_for_work` is on); `resets`, for `usage_limit`, when the limit resets in the
   tool's own words, or null; and `ready`, for `work_ready`, the ids of
   the items it could claim, in id order, and empty for any other
   reason; `runner`, the name of the runner adapter the seat's next run

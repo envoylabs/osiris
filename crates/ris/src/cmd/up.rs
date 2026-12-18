@@ -2,7 +2,7 @@
 //! configuration, and brought down without losing work.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::{CliError, Loaded, Project};
@@ -15,7 +15,7 @@ use ris_core::primitives::MessageKind;
 use super::action::close_checked;
 use super::git::{git, git_identity_missing, rules_changed};
 use super::merge::{RebaseOutlook, rebase_outlook};
-use super::seat::{Outcome, Start, clear_gone_runs, names_in_log, settle_starts};
+use super::seat::{Outcome, Start, names_in_log, start_of};
 use super::setup::{make_worktree, preflight, shown_beside};
 
 /// `ris up`: make the harness match the configuration, doing only the
@@ -73,17 +73,14 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .collect();
     changed.extend(unread.into_iter().map(|(_, said)| said));
     changed.extend(resume_paused(p, actor, &l, &seats)?);
-    // A run the log holds whose process is gone is cleared, so the seat
-    // is started again below rather than counted as running for good.
-    let cleared = clear_gone_runs(p, actor, &l, &seats)?;
-    // Read again whatever was cleared: a run may also have recorded its
-    // own stop since the first read, and its seat is then started below.
-    let l = p.load()?;
-    changed.extend(cleared);
-    // After the cleared runs, so a seat whose process is gone does not
-    // count as running when its worktree is brought up.
+    changed.extend(gone_lines(p, &l, &seats));
     changed.extend(bring_up_to_phase(p, &l, &seats));
-    let starts = settle_starts(start_stopped(p, &l, &seats)?);
+    // The supervisor starts each seat brought up; this command watches
+    // the log for what came of it.
+    let asked = not_running(p, &l, &seats);
+    let from = bring_up(p, actor, &asked)?;
+    changed.extend(start_supervisor(p)?);
+    let starts = watch_starts(p, from, &asked)?;
     let running = starts
         .iter()
         .filter(|s| s.outcome == Outcome::Running)
@@ -385,52 +382,147 @@ fn resume_paused(
     Ok(paused.iter().map(|s| format!("{s}: resumed")).collect())
 }
 
-/// Start the agent of each of `seats` that is not running: `ris seat
-/// start` ([`seat_start_args`]), in the background, in its own process group, so it outlives
-/// this command and the terminal's interrupt does not reach it; it
-/// records its own start and stop. What it prints goes to a file, read
-/// by [`settle_starts`] if it fails early. Each seat started, with its
-/// process and that file.
-fn start_stopped(
-    p: &Project,
-    l: &Loaded,
-    seats: &[String],
-) -> Result<Vec<(String, std::process::Child, PathBuf)>, CliError> {
-    use std::os::unix::process::CommandExt;
-    let exe = std::env::current_exe()?;
-    let mut starting = Vec::new();
-    for seat in seats {
-        if l.state.running.contains_key(&AgentName(seat.clone())) {
-            continue;
-        }
-        let out_file = p.runs_dir().join(format!("{seat}.start"));
-        if let Some(runs) = out_file.parent() {
-            std::fs::create_dir_all(runs)?;
-        }
-        let out = std::fs::File::create(&out_file)?;
-        let child = std::process::Command::new(&exe)
-            .args(seat_start_args(seat, p.config.runner.wait_for_work))
-            .current_dir(&p.root)
-            .env("RIS_AGENT", ris::project::PERSON)
-            .stdin(std::process::Stdio::null())
-            .stdout(out.try_clone()?)
-            .stderr(out)
-            .process_group(0)
-            .spawn()?;
-        starting.push((seat.clone(), child, out_file));
-    }
-    Ok(starting)
+/// Whether `seat`'s run is in the log `l` and its process is alive.
+fn running_alive(p: &Project, l: &Loaded, seat: &str) -> bool {
+    l.state.running.contains_key(&AgentName(seat.to_owned())) && ris::status::run_alive(p, seat)
 }
 
-/// The arguments of the `ris seat start` that `ris up` runs for `seat`:
-/// quiet, since its output goes to a file, and asking for the wait for
-/// more work where `[runner] wait_for_work` is on.
-fn seat_start_args(seat: &str, wait_for_work: bool) -> Vec<&str> {
-    let mut args = vec!["seat", "start", seat, "--quiet"];
-    if wait_for_work {
-        args.push("--wait");
+/// A line for each of `seats` whose run the log has as running and whose
+/// process is gone: the supervisor records its stop, and starts it again
+/// as one brought up.
+fn gone_lines(p: &Project, l: &Loaded, seats: &[String]) -> Vec<String> {
+    seats
+        .iter()
+        .filter(|s| l.state.running.contains_key(&AgentName((*s).clone())))
+        .filter(|s| !ris::status::run_alive(p, s))
+        .map(|s| {
+            format!(
+                "{s}: its last run ended without being recorded (its process is gone); \
+                 the supervisor records its stop"
+            )
+        })
+        .collect()
+}
+
+/// Those of `seats` whose agent is not running: not in the log as
+/// running, or in it with its process gone.
+fn not_running(p: &Project, l: &Loaded, seats: &[String]) -> Vec<String> {
+    seats
+        .iter()
+        .filter(|s| !running_alive(p, l, s))
+        .cloned()
+        .collect()
+}
+
+/// Bring `seats` up, for the supervisor to start each: the log's length
+/// before, after which what came of each start is looked for.
+fn bring_up(p: &mut Project, actor: &Actor, seats: &[String]) -> Result<u64, CliError> {
+    let before = p.load()?.state.len;
+    if !seats.is_empty() {
+        p.run(&Command::Up {
+            seats: seats.iter().map(|s| AgentName(s.clone())).collect(),
+            actor: actor.clone(),
+        })?;
     }
-    args
+    Ok(before)
+}
+
+/// Start the supervisor where none is alive: the line that says so.
+fn start_supervisor(p: &Project) -> Result<Option<String>, CliError> {
+    if ris::status::supervisor_alive(p) {
+        return Ok(None);
+    }
+    // Not waited on: it outlives this command, which ends first.
+    super::supervise::spawn(
+        p,
+        &super::supervise::ARGS,
+        &super::supervise::supervisor_file(p),
+    )?;
+    Ok(Some(
+        "supervisor: started; it starts the seats and starts them again when there is work"
+            .to_owned(),
+    ))
+}
+
+/// How long `ris up` watches the seats it brought up before saying they
+/// started: a start that fails (no agent tool, nowhere to work) fails
+/// well within it.
+const START_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Watch the log after event `from` for [`START_GRACE`], or until each of
+/// `seats` has stopped or failed to start, and say for each how its start
+/// went.
+fn watch_starts(p: &Project, from: u64, seats: &[String]) -> Result<Vec<Start>, CliError> {
+    if seats.is_empty() {
+        return Ok(Vec::new());
+    }
+    let deadline = std::time::Instant::now() + START_GRACE;
+    let l = watched(p, from, seats, deadline)?;
+    Ok(seats
+        .iter()
+        .map(|seat| {
+            let (outcome, said) = start_seen(&l, from, seat);
+            let said = match outcome {
+                Outcome::Stopped => std::fs::read_to_string(super::supervise::start_file(p, seat))
+                    .unwrap_or_default(),
+                _ => said,
+            };
+            start_of(seat, outcome, &said)
+        })
+        .collect())
+}
+
+/// The log once each of `seats` has settled after event `from`
+/// ([`settled`]), or as it is at `deadline`.
+fn watched(
+    p: &Project,
+    from: u64,
+    seats: &[String],
+    deadline: std::time::Instant,
+) -> Result<Loaded, CliError> {
+    let l = p.load()?;
+    if seats.iter().all(|s| settled(p, &l, from, s)) {
+        return Ok(l);
+    }
+    match ris::log_wait::past(p, l.state.len, Some(deadline))? {
+        ris::log_wait::Moved::To(_) => watched(p, from, seats, deadline),
+        ris::log_wait::Moved::Deadline => Ok(l),
+    }
+}
+
+/// Whether `seat`'s start after event `from` is settled in `l`: failed,
+/// or stopped with its `ris seat start` having printed why, which it
+/// does after it records the run's stop.
+fn settled(p: &Project, l: &Loaded, from: u64, seat: &str) -> bool {
+    match start_seen(l, from, seat).0 {
+        Outcome::Running => false,
+        Outcome::Failed => true,
+        Outcome::Stopped => {
+            std::fs::metadata(super::supervise::start_file(p, seat)).is_ok_and(|m| m.len() > 0)
+        }
+    }
+}
+
+/// How `seat`'s start after event `from` stands in `l`: running (or not
+/// started yet), stopped, or failed, with the setup fault's words for a
+/// start that failed.
+fn start_seen(l: &Loaded, from: u64, seat: &str) -> (Outcome, String) {
+    use ris_core::event::Structure;
+    l.log.iter().filter(|e| e.seq > from).fold(
+        (Outcome::Running, String::new()),
+        |seen, e| match &e.structure {
+            Structure::RunStarted { seat: s, .. } if s.0 == seat => {
+                (Outcome::Running, String::new())
+            }
+            Structure::RunStopped { seat: s, .. } if s.0 == seat => {
+                (Outcome::Stopped, String::new())
+            }
+            Structure::SetupFault { seat: s } if s.0 == seat => {
+                (Outcome::Failed, l.text(e.seq, "what").to_owned())
+            }
+            _ => seen,
+        },
+    )
 }
 
 /// Bring each named writing seat's worktree that is behind the phase

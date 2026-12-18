@@ -1,5 +1,5 @@
 //! A seat that stops because nothing is left for it is started again
-//! once there is something: the process `ris up` started stays while
+//! once there is something: the supervisor `ris up` started stays while
 //! the phase is open, `ris status` and `ris summary` say the seat is
 //! waiting and for what, a new item starts it again in a fresh session,
 //! and `ris down` ends the wait. A seat waiting with an item it
@@ -125,14 +125,20 @@ impl Rig {
         self.stopped("status")["reason"].clone()
     }
 
-    /// What `ris seat start`, started by `ris up`, printed.
+    /// What rook's latest `ris seat start`, started by the supervisor,
+    /// printed.
     fn started_printed(&self) -> String {
         fs::read_to_string(self.repo.join(".osiris/runs/rook.start")).unwrap_or_default()
     }
+
+    /// What the supervisor, started by `ris up`, printed.
+    fn supervisor_printed(&self) -> String {
+        fs::read_to_string(self.repo.join(".osiris/runs/supervisor.out")).unwrap_or_default()
+    }
 }
 
-/// A failing test must not leave a seat's process waiting in the
-/// background: `ris down` pauses the seat, which ends the wait.
+/// A failing test must not leave the supervisor in the background:
+/// `ris down` pauses the seat, and with nothing left to do it ends.
 impl Drop for Rig {
     fn drop(&mut self) {
         let _ = self.ris(&["down"]);
@@ -174,18 +180,19 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
     // start.
     rig.until_waiting();
 
-    // Down ends the wait: the seat is paused and its process exits.
+    // Down ends the wait: the seat is paused, and the supervisor, with
+    // nothing left to do, ends.
     rig.ok(&["down"]);
-    common::until("the wait ended", || {
-        rig.reason() == "paused" && rig.started_printed().contains("stopped waiting")
+    common::until("the supervisor ended", || {
+        rig.reason() == "paused" && rig.supervisor_printed().contains("supervisor: ended")
     });
-    let printed = rig.started_printed();
+    let printed = rig.supervisor_printed();
     assert!(
-        printed.contains("rook: there is more for it; started again"),
+        printed.contains("rook: started (brought up by the person)"),
         "{printed}"
     );
     assert!(
-        printed.contains("rook: stopped waiting: paused by the person"),
+        printed.contains("rook: started (there is new work for it)"),
         "{printed}"
     );
     assert_eq!(rig.runs(), 2, "{printed}");
@@ -238,11 +245,12 @@ fn a_wait_ends_when_the_phase_closes() {
     rig.ok(&["up"]);
     rig.until_waiting();
     rig.ok(&["phase", "close", "--unreviewed", "--skip-reviews"]);
-    common::until("the wait ended", || {
-        rig.started_printed()
-            .contains("rook: stopped waiting: no phase is open")
+    // With no phase open nothing can wait, and the supervisor ends.
+    common::until("the supervisor ended", || {
+        rig.supervisor_printed().contains("supervisor: ended")
     });
     assert_ne!(rig.reason(), "waiting");
+    assert_eq!(rig.runs(), 1);
 }
 
 #[test]
@@ -270,8 +278,7 @@ fn with_wait_for_work_off_up_starts_one_run() {
 }
 
 /// A bare `ris seat start` is one run whatever the configuration says:
-/// with wait_for_work on, as here, it still returns once its run ends,
-/// and only `--wait` asks for the wait.
+/// with wait_for_work on, as here, it returns once its run ends.
 #[test]
 fn a_bare_start_is_one_run_with_wait_for_work_on() {
     let rig = Rig::new("bare");

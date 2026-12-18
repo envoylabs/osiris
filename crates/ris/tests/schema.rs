@@ -475,6 +475,13 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     assert_eq!(stopped["status"], 0, "{stopped}");
     fs::remove_file(r.repo.join(".osiris/stop-rook")).unwrap();
     r.ok(None, &["logs", "rook"]);
+    // The supervisor ends at once where another is alive: the test holds
+    // its lock, as a live one would, so that this one returns.
+    let lock = fs::File::create(r.repo.join(".osiris/runs/supervisor.lock")).unwrap();
+    lock.lock().unwrap();
+    let ended = r.ok(None, &["supervise"]);
+    assert_eq!(ended["ended"], "another supervisor is alive", "{ended}");
+    drop(lock);
     r.ok(None, &["up"]);
     r.ok(None, &["status"]);
     r.ok(None, &["seat", "stopped", "heron"]);

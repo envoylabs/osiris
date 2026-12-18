@@ -404,6 +404,8 @@ pub struct Summary {
     /// Every seat: whether it is running, what it holds, and for one
     /// that is not running why it stopped and what brings it back.
     pub seats: Vec<SummarySeat>,
+    /// Whether the supervisor, which starts the seats, is alive.
+    pub supervisor: crate::status::Supervisor,
 }
 
 /// A seat as `ris summary` shows it.
@@ -1035,6 +1037,13 @@ pub struct RunnersNamed {
     pub runner: String,
 }
 
+/// `ris supervise`: why the supervisor ended, where it ends without an
+/// error.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Supervised {
+    pub ended: String,
+}
+
 /// `ris seat start`: the run it waited for, once it has stopped.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SeatStopped {
@@ -1198,6 +1207,8 @@ pub struct Status {
     /// Where each of the three reviews an auditor does over the open
     /// phase stands; empty with no phase open.
     pub reviews: Vec<KindReview>,
+    /// Whether the supervisor, which starts the seats, is alive.
+    pub supervisor: crate::status::Supervisor,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1759,6 +1770,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("worktree", g.subschema_for::<Worktree>()),
         ("up", g.subschema_for::<Up>()),
         ("down", g.subschema_for::<Down>()),
+        ("supervise", g.subschema_for::<Supervised>()),
         ("logs", g.subschema_for::<Logs>()),
         ("rules", g.subschema_for::<Rules>()),
         ("skill", g.subschema_for::<Skills>()),

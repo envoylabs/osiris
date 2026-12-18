@@ -520,23 +520,41 @@ what it needs next: its commit, where the seat's branch has none, and
 then `ris merge`. A seat finishes what it has in hand before it claims
 another.
 
+The seats are started by the supervisor, one process for the project
+that `ris up` starts in the background where none is running. It is
+not an agent: it follows the log and starts seats by fixed rules, and
+it is the only thing that starts them. `ris up` records which seats you
+brought up and the supervisor starts each; a start that fails before
+its run is recorded as a setup fault of the seat, which `ris status`
+shows, and is not tried again until you run `ris up` again. Where a
+seat's run ends with its process gone (killed, or the machine
+restarted), the supervisor records the stop.
+
 A seat whose run finishes normally does not wait for you to start it
-again. While the phase is open, the process `ris up` started
-for it stays and follows the log, and `ris status` says the seat is
+again. While the phase is open, `ris status` says the seat is
 waiting and for what: an item to claim or a decision to follow up for
 the lead and the builders, a decision to follow up for an advisor, an
 item to review for an auditor. Once there is such work that was not
-there when the run ended, it starts the seat again in a fresh session;
-work the seat stopped beside, which it could not take, does not start
-it, and nor does an item it stopped holding, so it is never started in
-a loop. A seat started again for new work while it holds an item reads
-in `ris inbox` that it finishes that one first; `ris up <seat>` starts
-it at once. The wait ends when the phase closes, when
-the seat is paused, or with `ris down`; a run that ends on a usage
-limit, a setup fault or a pause is not followed by a wait. `ris up`
-asks for the wait by starting each seat with `ris seat start --wait`;
-set `[runner] wait_for_work = false` for one run per `ris up`. A bare
-`ris seat start` is always one run.
+there when the run ended, the supervisor starts the seat again in a
+fresh session; work the seat stopped beside, which it could not take,
+does not start it, and nor does an item it stopped holding, so it is
+never started in a loop. A seat started again for new work while it
+holds an item reads in `ris inbox` that it finishes that one first;
+`ris up <seat>` starts it at once. The wait ends when the phase closes,
+when the seat is paused, or with `ris down`; a run that ends on a usage
+limit, a setup fault or a pause is not followed by a wait. Set
+`[runner] wait_for_work = false` for one run per `ris up`. `ris seat
+start` is one run, in the foreground.
+
+The supervisor keeps nothing of its own: killed and started again with
+`ris up`, it carries on from the log. It ends by itself once nothing is
+left that it could do until the next `ris up`: no seat running, none
+brought up and not started, and none that can wait for work. `ris
+status` says whether it is running, and `ris summary` says so where it
+is not while a seat is due to run, since nothing is started then; `ris
+up` brings it back. When a newer ris is installed while it runs, it
+hands itself over to that one on meeting an event only the newer one
+knows.
 
 Beneath each seat, `ris status` names the agent tool that runs it,
 whether with your own setup for that tool, the reasoning level its next

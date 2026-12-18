@@ -117,6 +117,11 @@ enum Cmd {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
     },
+    /// Be the project's supervisor, which starts the seats by fixed rules
+    /// over the log: `ris up` starts it in the background where none is
+    /// alive. Not run by hand.
+    #[command(hide = true)]
+    Supervise,
     /// A seat's latest run output, as text. With no seat, every seat's,
     /// each line prefixed with its seat.
     Logs {
@@ -687,22 +692,17 @@ enum SeatCmd {
     /// changes. The person's only.
     NameRunners,
     /// Start a seat's agent unattended through the runner, in its own
-    /// directory, and wait for it to stop. The person's only.
+    /// directory, and wait for it to stop: one run. The supervisor runs
+    /// it to start a seat. The person's only.
     Start {
         seat: String,
         /// Copy the agent's output to its log only, not to the screen.
         #[arg(long)]
         quiet: bool,
-        /// When the run ends holding nothing, wait while the phase is
-        /// open and start the seat again once there is something for
-        /// it; `ris up` passes this where [runner] wait_for_work is on.
-        #[arg(long)]
-        wait: bool,
         /// Carry on from a run an older ris was watching when it met an
         /// event of a kind it did not know and handed its process over
         /// (`ris::newer`): record the run's stop where that ris could
-        /// not, then wait as it would have. Given by that ris, never by
-        /// hand.
+        /// not. Given by that ris, never by hand.
         #[arg(long, hide = true)]
         after_run: bool,
         /// With `--after-run`: the exit status the older ris saw the
@@ -1234,6 +1234,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Up { seats } => cmd::up::up(p, actor, seats),
         Cmd::Install => cmd::install::install(p, actor),
         Cmd::Down { seats } => cmd::up::down(p, actor, seats),
+        Cmd::Supervise => cmd::supervise::supervise(p, actor),
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),
             None => cmd::logs::logs_all(p, *follow, json),
@@ -1439,17 +1440,9 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
         SeatCmd::Start {
             seat,
             quiet,
-            wait,
             after_run,
             status,
-        } => cmd::seat::start(
-            p,
-            actor,
-            seat,
-            *quiet || json,
-            *wait,
-            after_run.then_some(*status),
-        ),
+        } => cmd::seat::start(p, actor, seat, *quiet || json, after_run.then_some(*status)),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),

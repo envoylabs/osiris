@@ -17,10 +17,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Records the arguments it was run with, one to a line, beside itself,
-/// and says it ran.
+/// Records the arguments it was run with, one to a line, beside itself:
+/// the last run's in `handed`, and every run's in `handed-all`, each
+/// ended by an empty line, since more than one process can be handed
+/// over at once (a seat's, and the supervisor's). Then says it ran.
 const INSTALLED: &str = "\
-    printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\necho 'the installed ris ran'\n";
+    printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\n\
+    printf '%s\\n' \"$@\" '' >> \"$(dirname \"$0\")/handed-all\"\n\
+    echo 'the installed ris ran'\n";
 
 /// Runs until the test writes its stop file, then finishes normally.
 const AGENT: &str = "\
@@ -198,6 +202,29 @@ impl Rig {
             .map(|t| t.lines().map(str::to_owned).collect())
     }
 
+    /// The arguments of every command handed over so far, in the order
+    /// they were.
+    fn handovers(&self) -> Vec<Vec<String>> {
+        fs::read_to_string(self.bin.join("handed-all"))
+            .unwrap_or_default()
+            .split("\n\n")
+            .filter(|run| !run.trim().is_empty())
+            .map(|run| run.lines().map(str::to_owned).collect())
+            .collect()
+    }
+
+    /// The handed-over command whose arguments begin, after the flag,
+    /// with `first`, once there is one.
+    fn handed_over(&self, first: &str) -> Vec<String> {
+        let of = |r: &Self| {
+            r.handovers()
+                .into_iter()
+                .find(|args| args.get(1).map(String::as_str) == Some(first))
+        };
+        common::until(&format!("`{first}` handed over"), || of(self).is_some());
+        of(self).unwrap()
+    }
+
     /// The log's events of `kind`.
     fn events(&self, kind: &str) -> Vec<serde_json::Value> {
         self.ok(&["log"])
@@ -365,9 +392,12 @@ fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program()
         !rig.events("run_started").is_empty()
     });
     let seq = rig.plant();
+    // The supervisor, woken by the planted event, gives way to the
+    // installed ris too, with its own arguments: it carries on from the
+    // log.
+    assert_eq!(rig.handed_over("supervise"), ["--handed-over", "supervise"]);
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
-    common::until("rook's process handed over", || rig.handed().is_some());
-    let handed = rig.handed().unwrap();
+    let handed = rig.handed_over("seat");
     assert_eq!(
         handed,
         [

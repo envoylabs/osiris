@@ -40,6 +40,11 @@ pub struct State {
     /// the events that recorded them, oldest first.
     #[serde(default)]
     pub faults: BTreeMap<crate::ids::AgentName, Vec<u64>>,
+    /// Seats the person brought up (`SeatUp`) whose run has not started
+    /// since, and for which no setup fault has been recorded since: the
+    /// seats the supervisor is to start.
+    #[serde(default)]
+    pub brought_up: std::collections::BTreeSet<crate::ids::AgentName>,
     /// The risk judgements auditors recorded in each phase, as the
     /// events that recorded them, oldest first. The file each is about
     /// is in the event's text, which the fold does not read.
@@ -543,9 +548,14 @@ impl State {
                 // A new run is the person's retry after fixing the
                 // setup: what the last run reported is cleared.
                 self.faults.remove(seat);
+                self.brought_up.remove(seat);
             }
             Structure::SetupFault { seat } => {
                 self.faults.entry(seat.clone()).or_default().push(seq);
+                // A start that failed before its run is recorded as a
+                // fault: the seat is not started again until the person
+                // brings it up again.
+                self.brought_up.remove(seat);
             }
             Structure::RiskJudged { phase, .. } => {
                 self.risks.entry(*phase).or_default().push(seq);
@@ -629,6 +639,9 @@ impl State {
             }
             Structure::SeatResumed { seat } => {
                 self.paused.remove(seat);
+            }
+            Structure::SeatUp { seat } => {
+                self.brought_up.insert(seat.clone());
             }
             Structure::ItemSuperseded { item, by } => {
                 self.item_mut(seq, *item)?.state = ItemState::Superseded { by: *by };

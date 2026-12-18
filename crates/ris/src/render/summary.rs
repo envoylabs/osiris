@@ -180,13 +180,17 @@ pub fn summary(
     actor: &Actor,
     all: bool,
     checks: Vec<String>,
-    running: &[AgentName],
-    seats: Vec<schema::SummarySeat>,
-    reviewed: bool,
+    reads: crate::status::Reads,
 ) -> Output {
     use crate::graph::Node;
+    let crate::status::Reads {
+        running,
+        seats,
+        reviewed,
+        supervisor,
+    } = reads;
     let scope = Scope::of(l, all);
-    let state = phase_state(l, running, super::follower_running(&seats), reviewed);
+    let state = phase_state(l, &running, super::follower_running(&seats), reviewed);
     // The summary reads no git: a seat's done item is shown with its
     // commit as not known, which `ris inbox` reads.
     let (queue_text, queue) = inbox_in(l, actor, scope, all, &Default::default());
@@ -266,6 +270,13 @@ pub fn summary(
         for seat in &seats {
             s.push_str(&format!("  {}\n", crate::status::summary_line(seat)));
         }
+        // Said only where it matters: no seat will be started.
+        if !supervisor.alive && supervisor.due {
+            s.push_str(&format!(
+                "{}\n",
+                crate::status::supervisor_line(&supervisor)
+            ));
+        }
         s.push_str(&format!(
             "{} open: {}\n",
             phase.id,
@@ -329,6 +340,7 @@ pub fn summary(
             all,
             phase_state: state,
             seats,
+            supervisor,
             next_phase: next.map(|(phase, items)| next_phase_json(l, phase, &items)),
             carried_over: schema::CarriedOver {
                 items: carried_items,

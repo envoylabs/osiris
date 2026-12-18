@@ -279,8 +279,10 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     fs::write(&config, c.replace("fake-agent", "no-such-agent-tool")).unwrap();
     let out = r("person", &["seat", "start", "rook"]);
     assert!(!out.status.success());
+    // No seat's line is marked running (the supervisor has a line of its
+    // own, which says it is not running).
     let status = String::from_utf8(r("person", &["status"]).stdout).unwrap();
-    assert!(!status.contains("running"), "{status}");
+    assert!(!status.contains("  running"), "{status}");
 }
 
 /// An agent tool may run each command in a shell that replays the
