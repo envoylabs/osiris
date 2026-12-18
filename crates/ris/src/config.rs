@@ -815,8 +815,10 @@ wait_for_work = true
 # branch and records once when the branch's reflog shows it arrived, by
 # a push from this checkout or a fetch. The branch is main_line's
 # upstream unless remote and branch name another (both, or neither).
-# Where git does not show it, the person or the advisor records a push
-# with `ris phase pushed P-n`.
+# Where the reflog no longer shows when it arrived, as for a phase
+# closed long before the key is turned on, nothing is recorded, and
+# metrics give that phase no push: the person or the advisor may record
+# one with `ris phase pushed P-n --at <time>`.
 [push]
 record = \"off\"
 # remote = \"origin\"

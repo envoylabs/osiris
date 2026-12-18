@@ -4663,7 +4663,7 @@
       "type": "object"
     },
     "PushSource": {
-      "description": "How a phase's push was learned. From the reflog of the main line's\nremote-tracking branch: `pushed`, where a push from this checkout\nmoved it; `fetched`, where a fetch moved it, and the time is when\nthis checkout first saw the work there; `first_seen`, where the\nreflog no longer holds the entry that brought it, and the time is\nwhen ris first saw it there. `by_hand`: the person or the advisor\nrecorded it.",
+      "description": "How a phase's push was learned. From the reflog of the main line's\nremote-tracking branch: `pushed`, where a push from this checkout\nmoved it; `fetched`, where a fetch moved it, and the time is when\nthis checkout first saw the work there. `by_hand`: the person or the\nadvisor recorded it. `first_seen` is in logs written before ris\nstopped recording a push the reflog no longer showed: the time is\nwhen ris first saw the work there, not when it arrived; no ris\nrecords it now.",
       "enum": [
         "pushed",
         "fetched",

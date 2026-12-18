@@ -290,14 +290,47 @@ fn work_merged_on_the_remote_and_fetched_before_the_close_is_pushed_before_it() 
 }
 
 #[test]
-fn a_push_the_reflog_no_longer_shows_is_recorded_as_first_seen() {
-    let r = setup("first-seen", ON);
+fn a_push_the_reflog_no_longer_shows_is_not_recorded_and_is_recorded_by_hand() {
+    let r = setup("unshown", "");
     open(&r.here, 1);
     work_and_close(&r.here, 1);
     git(&r.here, &["push", "-q", "origin", "main"]);
     git(&r.here, &["reflog", "expire", "--expire=now", "--all"]);
+    // The key is turned on after the phase's push left the reflog.
+    let config = r.here.join(".osiris/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        text.replace("docs_item = false\n", &format!("docs_item = false\n{ON}")),
+    )
+    .unwrap();
     let opened = open(&r.here, 2);
-    assert_eq!(opened["pushes"][0]["source"], "first_seen", "{opened}");
+    assert_eq!(opened["pushes"], json!([]), "{opened}");
+    assert_eq!(opened["push_not_read"], Value::Null, "{opened}");
+    let m = data(&r.here, "person", &["metrics", "P-1"]);
+    assert_eq!(
+        m["close_to_push_ms"]["unknown"],
+        "no push recorded for phase"
+    );
+    // Recorded by hand, the push is measured from the close.
+    ok(
+        &r.here,
+        "person",
+        &["phase", "pushed", "P-1", "--at", "2030-01-01T00:00:00Z"],
+    );
+    let closed_at = ok(&r.here, "person", &["log"])
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|e| e["structure"]["event"] == "phase_closed")
+        .and_then(|e| e["at"].as_u64())
+        .unwrap();
+    let m = data(&r.here, "person", &["metrics", "P-1"]);
+    assert_eq!(m["push_source"], "by_hand");
+    assert_eq!(
+        m["close_to_push_ms"],
+        json!(1_893_456_000_000_u64 - closed_at),
+        "{m}"
+    );
 }
 
 #[test]

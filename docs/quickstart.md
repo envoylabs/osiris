@@ -295,9 +295,11 @@ branch, its upstream unless `remote` and `branch` under `[push]` name
 another. When you next open a phase, it records once, for each closed
 phase whose closing commit is on that branch, when the branch's reflog
 shows the commit arrived, by a push from this checkout or a fetch, and
-says so in a line. Where the reflog no longer shows it, the time is
-when ris first saw it there, and is marked as that. A project whose
-pushes git does not show records one by hand:
+says so in a line. Where the reflog no longer shows when it arrived,
+as for a phase closed long before you turn the key on, nothing is
+recorded and `ris metrics` gives that phase no push, rather than a
+time ris made up. A project whose pushes git does not show, or that
+wants an older phase measured, records one by hand:
 
 ```sh
 ris phase pushed P-1 --at 2026-12-17T10:00:00Z   # or now, without --at

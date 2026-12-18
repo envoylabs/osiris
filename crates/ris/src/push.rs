@@ -141,8 +141,11 @@ pub struct Look {
 
 /// With `[push]` on, record the push of each closed phase that has none
 /// recorded and whose closing commit is on the remote-tracking branch,
-/// once. Nothing is recorded for a phase whose closing commit is not
-/// there yet, or not found.
+/// once, at the time the branch's reflog shows it arrived. Nothing is
+/// recorded for a phase whose closing commit is not there yet, or not
+/// found, or whose arrival the reflog no longer shows: a time ris made
+/// up for it would be wrong, and could not be put right after. Such a
+/// phase is recorded by hand with `ris phase pushed`, or not at all.
 pub fn look(p: &mut Project) -> Result<Look, CliError> {
     if p.config.push.record == PushRecord::Off {
         return Ok(Look::default());
@@ -170,12 +173,16 @@ pub fn look(p: &mut Project) -> Result<Look, CliError> {
     let reflog = git_line(&dir, &["log", "-g", "--date=unix", REFLOG_FORMAT, &branch])
         .map(|text| reflog_entries(&text))
         .unwrap_or_default();
-    let recorded = waiting
+    let arrived: Vec<(PhaseId, u64, PushSource)> = waiting
         .into_iter()
-        .map(|(phase, commit)| {
-            let (pushed_at, source) =
-                arrival(&reflog, |at| at == commit || is_ancestor(&dir, &commit, at))
-                    .unwrap_or((now_millis(), PushSource::FirstSeen));
+        .filter_map(|(phase, commit)| {
+            arrival(&reflog, |at| at == commit || is_ancestor(&dir, &commit, at))
+                .map(|(pushed_at, source)| (phase, pushed_at, source))
+        })
+        .collect();
+    let recorded = arrived
+        .into_iter()
+        .map(|(phase, pushed_at, source)| {
             p.run(&Command::PhasePushed {
                 phase,
                 pushed_at,

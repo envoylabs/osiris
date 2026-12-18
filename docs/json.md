@@ -401,9 +401,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   `after_close_ms`, from the phase's close to the push, null where the
   push is recorded as earlier. `source` is `pushed` (the reflog shows a
   push from this checkout), `fetched` (a fetch brought it; the time is
-  when this checkout first saw it), `first_seen` (the reflog no longer
-  shows when it arrived; the time is when ris first saw it there) or
-  `by_hand`. Each records a `phase_pushed` event carrying `phase`,
+  when this checkout first saw it) or `by_hand`; `first_seen` (the time
+  is when ris first saw the work there, not when it arrived) is in logs
+  written before ris stopped recording a push the reflog no longer
+  shows, and no ris records it now. Each records a `phase_pushed` event carrying `phase`,
   `pushed_at` and `source`, once for a phase: a second is refused
   (`push_recorded`), as is one for a phase not closed
   (`phase_not_closed`) or not known (`unknown_phase`).
