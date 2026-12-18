@@ -291,7 +291,7 @@
     byKind(box, "steps, by kind", m.steps, "count");
     byKind(box, "answers, by kind", m.answers, "count");
     add(box, el("h3", "", "reviews"));
-    m.reviews.forEach(function (r) {
+    m.reviews.concat([m.spot_check_review]).forEach(function (r) {
       var how = r.done ? "done" + (r.seat ? " by " + r.seat : "") : r.skipped ? "skipped" : "not done";
       add(box, el("div", "sum" + (r.done ? "" : " unknown"), r.kind.replace(/_/g, " ") + ": " + how));
     });

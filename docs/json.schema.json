@@ -3966,6 +3966,10 @@
           },
           "type": "array"
         },
+        "spot_check_review": {
+          "$ref": "#/$defs/KindReview",
+          "description": "The spot check, as a row of `reviews`: recorded, skipped at the\nclose, or neither."
+        },
         "steps": {
           "additionalProperties": {
             "format": "uint64",
@@ -3990,6 +3994,7 @@
       "required": [
         "phase",
         "reviews",
+        "spot_check_review",
         "review_items",
         "items",
         "totals",

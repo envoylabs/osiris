@@ -173,22 +173,32 @@ pub fn refusal(phase: PhaseId, missing: &[ReviewKind], auditors: &[&str]) -> Str
 /// Where each kind stands for `phase`, in the order of
 /// [`ReviewKind::ALL`]: the latest review recorded, or none.
 pub fn standing(l: &Loaded, phase: PhaseId) -> Vec<schema::KindReview> {
-    let skipped = l.state.skipped_reviews.get(&phase);
     ReviewKind::ALL
         .into_iter()
-        .map(|kind| {
-            let done = l.state.kind_review(phase, kind);
-            schema::KindReview {
-                kind,
-                skill: skill(kind).to_owned(),
-                done: done.is_some(),
-                seat: done.map(|r| r.seat.0.clone()),
-                tip: done.and_then(|r| r.tip.as_ref().map(|c| c.0.clone())),
-                merged_since: done.map(|r| r.merged_since),
-                skipped: skipped.is_some_and(|s| s.contains(&kind)),
-            }
-        })
+        .map(|kind| standing_of(l, phase, kind))
         .collect()
+}
+
+/// Where the spot check stands for `phase`, as [`standing`] gives each
+/// of the three reviews: recorded, skipped at the close, or neither,
+/// which is a phase still open or one whose project had it off.
+pub fn spot_check(l: &Loaded, phase: PhaseId) -> schema::KindReview {
+    standing_of(l, phase, ReviewKind::SpotCheck)
+}
+
+/// Where `kind` stands for `phase`: the latest review recorded, or none.
+fn standing_of(l: &Loaded, phase: PhaseId, kind: ReviewKind) -> schema::KindReview {
+    let done = l.state.kind_review(phase, kind);
+    let skipped = l.state.skipped_reviews.get(&phase);
+    schema::KindReview {
+        kind,
+        skill: skill(kind).to_owned(),
+        done: done.is_some(),
+        seat: done.map(|r| r.seat.0.clone()),
+        tip: done.and_then(|r| r.tip.as_ref().map(|c| c.0.clone())),
+        merged_since: done.map(|r| r.merged_since),
+        skipped: skipped.is_some_and(|s| s.contains(&kind)),
+    }
 }
 
 /// The items the reviews recorded for `phase` raised, each once, in id

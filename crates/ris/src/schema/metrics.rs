@@ -78,6 +78,9 @@ pub struct Totals {
 pub struct PhaseMetrics {
     pub phase: PhaseId,
     pub reviews: Vec<KindReview>,
+    /// The spot check, as a row of `reviews`: recorded, skipped at the
+    /// close, or neither.
+    pub spot_check_review: KindReview,
     pub review_items: Vec<RaisedByReview>,
     pub items: Vec<ItemId>,
     pub totals: Totals,

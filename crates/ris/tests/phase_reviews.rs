@@ -444,6 +444,45 @@ fn a_phase_with_spot_checks_off_needs_no_completion_or_skip() {
     fs::remove_dir_all(dir).unwrap();
 }
 
+/// `ris metrics` gives the spot check with the phase's reviews: recorded
+/// in one phase, skipped at the close of the next.
+#[test]
+fn metrics_reports_the_spot_check_done_in_one_phase_and_skipped_in_another() {
+    let dir = setup("metrics-spot", "true");
+    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
+    work(&dir, "I-1");
+    data(&dir, "wren", &["audit", "--spot-check"]);
+    ok(&dir, "wren", &["audit", "--review", "spot-check"]);
+    let flags = [
+        "--skip-code-review",
+        "--skip-simplify",
+        "--skip-security-review",
+    ];
+    let out = close(&dir, &flags);
+    assert!(out.status.success(), "{out:?}");
+
+    ok(&dir, "person", &["phase", "open", "the next"]);
+    git(&dir, &["switch", "-q", "phase/P-2"]);
+    ok(&dir, "person", &["item", "add", "second", "--check", "ok"]);
+    work(&dir, "I-2");
+    let out = close(&dir, &["--skip-reviews"]);
+    assert!(out.status.success(), "{out:?}");
+
+    let spot = |phase: &str| data(&dir, "person", &["metrics", phase])["spot_check_review"].clone();
+    let done = spot("P-1");
+    assert_eq!(done["kind"], "spot_check");
+    assert_eq!(done["done"], true);
+    assert_eq!(done["seat"], "wren");
+    assert_eq!(done["skipped"], false);
+    let skipped = spot("P-2");
+    assert_eq!(skipped["done"], false);
+    assert_eq!(skipped["skipped"], true);
+    // The three reviews stay three rows.
+    let reviews = data(&dir, "person", &["metrics", "P-2"])["reviews"].clone();
+    assert_eq!(reviews.as_array().unwrap().len(), 3, "{reviews}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_kind_recorded_again_stands_beside_the_earlier_and_is_the_one_read() {
     let dir = setup("again", "true");

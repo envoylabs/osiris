@@ -417,6 +417,7 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
     PhaseMetrics {
         phase,
         reviews: crate::reviews::standing(l, phase),
+        spot_check_review: crate::reviews::spot_check(l, phase),
         review_items: crate::reviews::raised(l, phase),
         totals,
         close_to_push_ms: close_to_push(

@@ -317,6 +317,42 @@ fn phase_reports_the_reviews_skipped_and_the_items_raised() {
     assert_eq!(row["reviews"][2]["skipped"], true);
     assert_eq!(row["review_items"][0]["item"], "I-1");
     assert_eq!(row["review_items"][0]["kinds"][0], "code");
+    // The spot check is not one of the three, and neither done nor
+    // skipped here.
+    assert_eq!(row["reviews"].as_array().unwrap().len(), 3);
+    assert_eq!(row["spot_check_review"]["kind"], "spot_check");
+    assert_eq!(row["spot_check_review"]["done"], false);
+    assert_eq!(row["spot_check_review"]["skipped"], false);
+}
+
+#[test]
+fn phase_reports_the_spot_check_done_or_skipped() {
+    use ris_core::primitives::ReviewKind;
+    let phase = PhaseId(1);
+    let kind = ReviewKind::SpotCheck;
+    let done = loaded(vec![
+        Structure::PhaseOpened { phase },
+        Structure::KindReviewed {
+            phase,
+            kind,
+            seat: AgentName("wren".into()),
+            tip: None,
+            raised: Vec::new(),
+        },
+    ]);
+    let row = super::phase(&done, phase).json;
+    assert_eq!(row["spot_check_review"]["done"], true);
+    assert_eq!(row["spot_check_review"]["seat"], "wren");
+    assert_eq!(row["spot_check_review"]["skipped"], false);
+
+    let skipped = loaded(vec![
+        Structure::PhaseOpened { phase },
+        Structure::ReviewSkipped { phase, kind },
+    ]);
+    let shown = super::phase(&skipped, phase);
+    assert_eq!(shown.json["spot_check_review"]["done"], false);
+    assert_eq!(shown.json["spot_check_review"]["skipped"], true);
+    assert!(shown.text.contains("spot check review"), "{}", shown.text);
 }
 
 /// The Metrics view's document holds every phase, the newest first, each
