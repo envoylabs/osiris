@@ -7,17 +7,21 @@
 //! A cell, a lock or an atomic is known by its name, and a type of the
 //! code's own with one of those names is taken for one. What a macro is
 //! given is tokens and no tree, where a type cannot be told from an
-//! expression: `&mut` there is judged from the tokens after it, so a
-//! reference type that begins with a name (`&mut Vec<u8>`) is passed
-//! over as a borrow of a binding, and one that does not (`&mut [u8]`,
-//! `&mut dyn Write`) is reported as a mutable reference to a value made
-//! in place, which it is not. A borrow of a name that is a constant or
-//! a unit struct (`&mut NAME`) borrows a value made in place, and is
-//! passed over as a name. A method that takes a mutable `self`, called
-//! on a value made in place (`Command::new(..).arg(..)`), writes no
-//! `mut` and is not seen: a passing test covers neither. And whether an
-//! interface named in a justification demands what the comment says of
-//! it is for a reader to judge.
+//! expression: `&mut` there is judged from the tokens after it, up to
+//! the next comma or semicolon. Where a name or a dereference comes
+//! first and no path, call or macro follows, it is passed over as a
+//! borrow of a binding, and a reference type written so (`&mut Vec<u8>`)
+//! with it. Anything else is reported as a mutable reference to a value
+//! made in place, and a reference type written otherwise (`&mut [u8]`,
+//! `&mut dyn Write`, `&mut std::fmt::Formatter`) with it, which it is
+//! not. A borrow of a name that is a constant or a unit struct
+//! (`&mut NAME`) borrows a value made in place, and is passed over as a
+//! name. A method that takes a mutable `self`, called on a value made
+//! in place (`Command::new(..).arg(..)`), writes no `mut` and is not
+//! seen. A passing test covers neither of those two: the borrow of a
+//! constant or a unit struct, and the method called on a value made in
+//! place. And whether an interface named in a justification demands
+//! what the comment says of it is for a reader to judge.
 
 use crate::common;
 
