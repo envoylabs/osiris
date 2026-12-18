@@ -25,6 +25,10 @@
 //!   `ris status` look for.
 //! - `group`: the worker's process group, which holds the checks it
 //!   runs and which `ris down` stops.
+//! - `pid`: the worker's process id, put in place before `group`.
+//!   `ris down` kills the recorded group only while that process runs
+//!   and is in it, and never group 1, so a file another process wrote
+//!   cannot aim its kill at a group ris did not start ([`stop`]).
 //! - `start.lock`: held while a command looks for a worker and starts
 //!   one, so two commands at once start one worker between them.
 //! - `waiting`: held shared by each command that waits for the worker,
@@ -41,6 +45,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use ris_core::ids::ItemId;
+use rustix::process::Pid;
 
 use crate::project::{CliError, DIR};
 
@@ -53,6 +58,7 @@ const ERR: &str = "err";
 const EXIT: &str = "exit";
 const SEAT: &str = "seat";
 const GROUP: &str = "group";
+const PID: &str = "pid";
 const START: &str = "start.lock";
 const WAITING: &str = "waiting";
 
@@ -242,9 +248,11 @@ pub fn printed(dir: &Path) -> Vec<u8> {
     fs::read(dir.join(OUT)).unwrap_or_default()
 }
 
-/// For the worker, as it begins: record its process group, which
-/// `ris down` stops.
+/// For the worker, as it begins: record its process id, then its
+/// process group, which `ris down` stops.
 pub fn begun(dir: &Path) -> std::io::Result<()> {
+    let pid = rustix::process::getpid();
+    put(dir, PID, &pid.as_raw_nonzero().to_string())?;
     let group = rustix::process::getpgrp();
     put(dir, GROUP, &group.as_raw_nonzero().to_string())
 }
@@ -301,16 +309,63 @@ pub fn running(root: &Path) -> Vec<Running> {
 /// Stop `work`: kill its worker's process group, with the checks it
 /// runs. `None` when it is stopped; otherwise why it may still run.
 pub fn stop(work: &Running) -> Option<String> {
-    let group = fs::read_to_string(work.dir.join(GROUP))
+    stop_with(work, crate::checks::kill_group)
+}
+
+/// [`stop`], killing a group by `kill`, which a test replaces to see
+/// whether anything was signalled. The group is killed only when
+/// [`killable`] finds it is the recorded worker's own.
+fn stop_with(work: &Running, kill: impl Fn(Pid) -> Option<String>) -> Option<String> {
+    let group = recorded(&work.dir, GROUP);
+    let worker = recorded(&work.dir, PID);
+    let worker_group = worker.map(|w| rustix::process::getpgid(Some(w)));
+    match killable(group, worker, worker_group) {
+        Ok(g) => kill(g),
+        Err(why) => Some(format!("{} of {} {why}", work.kind.word(), work.item)),
+    }
+}
+
+/// The process id in `dir/name`: a positive number, or nothing.
+fn recorded(dir: &Path, name: &str) -> Option<Pid> {
+    fs::read_to_string(dir.join(name))
         .ok()
-        .and_then(|g| g.trim().parse::<i32>().ok())
-        .and_then(rustix::process::Pid::from_raw);
-    match group {
-        Some(g) => crate::checks::kill_group(g),
-        None => Some(format!(
-            "{} of {} has recorded no process group to stop",
-            work.kind.word(),
-            work.item
+        .and_then(|n| n.trim().parse::<i32>().ok())
+        .filter(|n| *n > 0)
+        .and_then(Pid::from_raw)
+}
+
+/// Whether the recorded `group` may be killed: it is greater than 1,
+/// and the recorded `worker` runs in it, as `worker_group`, the
+/// system's answer for the worker's group, says. The group to kill,
+/// or why not, worded to follow the work's name.
+fn killable(
+    group: Option<Pid>,
+    worker: Option<Pid>,
+    worker_group: Option<rustix::io::Result<Pid>>,
+) -> Result<Pid, String> {
+    let Some(group) = group else {
+        return Err("has recorded no process group to stop".to_string());
+    };
+    if group.as_raw_nonzero().get() <= 1 {
+        return Err(format!(
+            "has recorded process group {group}, which ris never starts; nothing was signalled"
+        ));
+    }
+    let (Some(worker), Some(found)) = (worker, worker_group) else {
+        return Err(format!(
+            "has recorded no worker process, so its group {group} cannot be checked; nothing was signalled"
+        ));
+    };
+    match found {
+        Ok(found) if found == group => Ok(group),
+        Ok(found) => Err(format!(
+            "has recorded process group {group}, but its worker {worker} runs in group {found}; nothing was signalled"
+        )),
+        Err(rustix::io::Errno::SRCH) => Err(format!(
+            "has recorded worker {worker}, which no longer runs; group {group} was not signalled"
+        )),
+        Err(e) => Err(format!(
+            "could not read the group of its worker {worker} ({e}); group {group} was not signalled"
         )),
     }
 }
