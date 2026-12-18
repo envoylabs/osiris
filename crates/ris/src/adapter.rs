@@ -26,6 +26,16 @@ use crate::runner::RunEnd;
 pub mod claude;
 pub mod codex;
 
+/// The lines of a run's output `text` that are JSON objects or values,
+/// each parsed, in order; a line that is not JSON is skipped. Both
+/// tools print one JSON value a line, so this is how either adapter
+/// reads a run's output. Lazy, and from either end, so a reader that
+/// wants only the first or the last such line parses no more.
+pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Value> + '_ {
+    text.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+}
+
 /// What every adapter is given to start a seat's agent, the same for
 /// every tool.
 pub struct Inputs<'a> {

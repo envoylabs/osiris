@@ -9,7 +9,7 @@ use ris_core::ids::ItemId;
 
 use serde_json::{Value, json};
 
-use super::{Adapter, Inputs, Used};
+use super::{Adapter, Inputs, Used, json_lines};
 
 mod usage;
 use crate::config::{ChecksConfig, Role, RunnerConfig};
@@ -335,10 +335,7 @@ fn rate_limit(info: &Value) -> Option<String> {
 /// your 5-hour limit · resets 3:20am (UTC)"); the reset time
 /// is the text after "resets".
 pub fn run_end(text: &str) -> RunEnd {
-    let Some(result) = text.lines().rev().find_map(|line| {
-        let v = serde_json::from_str::<Value>(line).ok()?;
-        (v["type"] == "result").then_some(v)
-    }) else {
+    let Some(result) = json_lines(text).rev().find(|v| v["type"] == "result") else {
         return RunEnd::NoResult;
     };
     if result["is_error"] != true {
@@ -370,9 +367,7 @@ pub fn run_model(text: &str) -> Option<String> {
 
 /// The first line of type `system` and subtype `init` in `text`.
 fn init_line(text: &str) -> Option<Value> {
-    text.lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|v| v["type"] == "system" && v["subtype"] == "init")
+    json_lines(text).find(|v| v["type"] == "system" && v["subtype"] == "init")
 }
 
 /// The plugins and MCP servers a run loaded, by name, from its `init`
@@ -398,15 +393,16 @@ pub fn run_setup(text: &str) -> Option<super::Setup> {
 /// Every tool use in a run log, in order. Lines that are not Claude
 /// Code's stream JSON are skipped.
 pub fn tool_uses(log: &str) -> Vec<ToolUse> {
-    log.lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+    tool_uses_in(&json_lines(log).collect::<Vec<_>>())
+}
+
+/// Every tool use in a run's output already parsed into `records`
+/// ([`json_lines`]), in order.
+pub fn tool_uses_in(records: &[Value]) -> Vec<ToolUse> {
+    records
+        .iter()
         .filter(|v| v["type"] == "assistant")
-        .flat_map(|v| {
-            v["message"]["content"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        })
+        .flat_map(|v| v["message"]["content"].as_array().into_iter().flatten())
         .filter(|c| c["type"] == "tool_use")
         .map(|c| ToolUse {
             name: c["name"].as_str().unwrap_or_default().to_owned(),

@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn json_lines_parses_each_json_line_in_order_and_skips_the_rest() {
+    let text = "{\"n\":1}\nnot json\n\n{\"n\":2}\n[3]\n";
+    let all: Vec<serde_json::Value> = json_lines(text).collect();
+    assert_eq!(
+        all,
+        [
+            serde_json::json!({"n": 1}),
+            serde_json::json!({"n": 2}),
+            serde_json::json!([3])
+        ]
+    );
+    assert_eq!(json_lines(text).next_back(), Some(serde_json::json!([3])));
+    assert_eq!(json_lines("").next(), None);
+}
+
+#[test]
 fn a_command_that_claims_merges_or_releases_an_item_names_it() {
     let i = |n| ItemId(n);
     assert_eq!(item_calls("ris claim I-7"), [ItemCall::Claim(i(7))]);

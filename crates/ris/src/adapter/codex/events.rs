@@ -64,7 +64,7 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
 
-use crate::adapter::{ItemCall, item_calls};
+use crate::adapter::{ItemCall, item_calls, json_lines};
 
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
@@ -266,10 +266,7 @@ pub fn script(line: &str) -> String {
 /// tool wrote it; and whether one run is one turn, so the run's ending
 /// is its last turn's.
 pub fn run_end(text: &str) -> RunEnd {
-    let records: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect();
+    let records: Vec<Value> = json_lines(text).collect();
     let Some(last) = records.iter().rev().find(|v| ends(v)) else {
         return RunEnd::NoResult;
     };
@@ -337,11 +334,16 @@ fn resets(said: &str) -> Option<String> {
 /// first seen: a command starts and completes under one `id`. Lines that
 /// are not the tool's events are skipped.
 pub fn tool_uses(log: &str) -> Vec<ToolUse> {
+    tool_uses_in(&json_lines(log).collect::<Vec<_>>())
+}
+
+/// [`tool_uses`] of a run's output already parsed into `records`
+/// ([`json_lines`]).
+pub fn tool_uses_in(records: &[Value]) -> Vec<ToolUse> {
     let mut seen: Vec<String> = Vec::new();
     let mut uses = Vec::new();
-    for v in log
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    for v in records
+        .iter()
         .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
     {
         let item = &v["item"];
@@ -402,10 +404,7 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
 /// counts, "used during the turn", and in one run `input_tokens` was
 /// 2,213,638 with `cached_input_tokens` 2,176,512.
 pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super::Used> {
-    let records: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect();
+    let records: Vec<Value> = json_lines(text).collect();
     let turns: Vec<&Value> = records
         .iter()
         .filter(|v| v["type"] == "turn.completed")
@@ -434,7 +433,7 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super:
         models: Vec::new(),
         turns: None,
         messages: agent_messages(&records),
-        tool_calls: tool_uses(text).len() as u64,
+        tool_calls: tool_uses_in(&records).len() as u64,
         largest_prompt: None,
         shares: vec![Share {
             to: worked(&records, holding),

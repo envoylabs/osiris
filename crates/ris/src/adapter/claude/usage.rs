@@ -26,8 +26,8 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::Value;
 
-use super::tool_uses;
-use crate::adapter::{ItemCall, Used, item_calls};
+use super::tool_uses_in;
+use crate::adapter::{ItemCall, Used, item_calls, json_lines};
 
 /// What a run used and how large it was, from its whole output `text`,
 /// with its tokens given to the items it worked (`shares`), the items
@@ -37,10 +37,7 @@ use crate::adapter::{ItemCall, Used, item_calls};
 /// `None` for an output with neither a result line nor a message that
 /// carries a usage.
 pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
-    let records: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect();
+    let records: Vec<Value> = json_lines(text).collect();
     let walk = walk(&records, holding);
     let closing = walk
         .results
@@ -71,7 +68,7 @@ pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
         models: Vec::new(),
         turns,
         messages: walk.messages.len() as u64,
-        tool_calls: tool_uses(text).len() as u64,
+        tool_calls: tool_uses_in(&records).len() as u64,
         largest_prompt: walk
             .messages
             .iter()
