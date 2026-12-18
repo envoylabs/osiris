@@ -744,7 +744,11 @@ newer build replaces. A seat's process whose run had ended carries on
 from that run: the newer program records the run's stop and waits as
 the seat would have. Where the program it is handed to does not know
 the kind either, the command says so in plain words and gives the
-command to run again once a newer `ris` is installed.
+command to run again once a newer `ris` is installed. A command whose
+own events were already appended when it met the newer kind is not
+handed over, since running it again would record it twice: it reports
+what it did, says the state after could not be read by this build, and
+exits as it would have.
 
 ## 5. Step three: review
 

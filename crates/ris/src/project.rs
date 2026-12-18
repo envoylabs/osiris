@@ -586,7 +586,7 @@ impl Project {
             match self.store.append(&events) {
                 Ok(()) => {
                     crate::wake::log_moved(&self.root);
-                    let after = self.load()?;
+                    let after = self.after_append(loaded, &events)?;
                     return Ok((after, events));
                 }
                 Err(StoreError::Conflict { .. }) => continue,
@@ -596,10 +596,43 @@ impl Project {
         Err(CliError::Contended)
     }
 
+    /// The state after a command's `events` were appended to `before`.
+    /// Read again from the log where this build can; where the log has
+    /// since gained an event of a kind it does not know, which a newer
+    /// ris wrote, the state is `before` with the command's own events,
+    /// and a line says so. The command is never handed over then
+    /// (`crate::newer`): its events are in the log, and running it again
+    /// would make them twice.
+    fn after_append(&self, before: Loaded, events: &[Event]) -> Result<Loaded, CliError> {
+        match self.load() {
+            Err(CliError::Store(StoreError::UnknownKind { seq, kind })) => {
+                eprintln!("{}", crate::newer::appended_unread(&kind, seq));
+                with_own(before, events, self.config.spot_check.scope)
+            }
+            after => after,
+        }
+    }
+
     /// The chain head, for display.
     pub fn head(&self) -> Result<(u64, ris_core::ids::Hash), CliError> {
         Ok(self.store.head()?)
     }
+}
+
+/// The log `before` with a command's own `events` after it, folded: the
+/// state just after the command, as this build reads it.
+fn with_own(
+    before: Loaded,
+    events: &[Event],
+    scope: crate::config::SpotScope,
+) -> Result<Loaded, CliError> {
+    let log: Vec<Event> = before
+        .log
+        .into_iter()
+        .chain(events.iter().cloned())
+        .collect();
+    let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
+    Ok(Loaded::new(log, state, scope))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:

@@ -81,6 +81,17 @@ pub fn hand_over_failed(
     )
 }
 
+/// What a command says when its events were appended and the log, read
+/// again after, held event `seq` of `kind`, which this build does not
+/// know: it is done, and is not run again.
+pub fn appended_unread(kind: &str, seq: u64) -> String {
+    format!(
+        "{}; this command's events are in the log, and the state after them could not be read by this build\n  \
+         next: install a ris that knows it; the command is done and is not to be run again",
+        unknown(kind, seq)
+    )
+}
+
 /// The first part of every line this module says.
 fn unknown(kind: &str, seq: u64) -> String {
     format!(

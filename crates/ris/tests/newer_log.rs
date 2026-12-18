@@ -151,6 +151,36 @@ impl Rig {
             .unwrap() as u64
     }
 
+    /// Have the store append an event of [`KIND`] right after the next
+    /// event of `event` it stores, in the same write: as a newer ris
+    /// would where it appended between a command's append and the read
+    /// that follows it, which no test can time from outside.
+    fn plant_after_next(&self, event: &str) {
+        self.store()
+            .execute_batch(&format!(
+                "CREATE TRIGGER plant_after AFTER INSERT ON events
+                 WHEN NEW.structure LIKE '%\"event\":\"{event}\"%'
+                 BEGIN
+                   INSERT INTO events (seq, version, prev, at, structure, text_hash, salt, text, hash)
+                   VALUES (NEW.seq + 1, NEW.version, NEW.hash, NEW.at, '{{\"event\":\"{KIND}\"}}',
+                           NEW.text_hash, NULL, NULL, NEW.hash);
+                 END;"
+            ))
+            .unwrap();
+    }
+
+    /// How many stored events are of `event`, read from the store, since
+    /// no ris reads a log that holds [`KIND`].
+    fn stored(&self, event: &str) -> i64 {
+        self.store()
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE structure LIKE ?1",
+                [format!("%\"event\":\"{event}\"%")],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
     /// Take the planted event `seq` out again: the log as a ris that
     /// knows its kind would go on reading it, for the steps after a
     /// hand-over that the newer program takes.
@@ -213,6 +243,25 @@ fn a_command_meeting_an_unknown_kind_is_handed_to_the_installed_program() {
     assert_eq!(
         rig.handed().unwrap(),
         vec!["--handed-over".to_owned(), "status".to_owned()]
+    );
+}
+
+#[test]
+fn a_command_whose_events_were_appended_is_done_and_not_handed_over() {
+    // With `[install]`, a hand-over runs the stand-in, which records it.
+    let rig = Rig::new("appended", true);
+    rig.plant_after_next("message_sent");
+    let out = rig.ris(&["send", "rook", "--kind", "question", "is it settled?"]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(rig.handed(), None, "{}", said(&out));
+    assert_eq!(rig.stored("message_sent"), 1);
+    assert_eq!(rig.stored(KIND), 1);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "sent M-1 to rook\n");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains(&format!("of a kind this ris does not know (`{KIND}`)"))
+            && text.contains("this command's events are in the log, and the state after them could not be read by this build"),
+        "{text}"
     );
 }
 
