@@ -1066,6 +1066,11 @@
           "type": "string"
         },
         {
+          "const": "MergeChecked",
+          "description": "Recording that a merge vetted and checked an item's commit.",
+          "type": "string"
+        },
+        {
           "const": "PhasePushed",
           "description": "Recording when a closed phase's work reached the remote.",
           "type": "string"
@@ -7313,6 +7318,28 @@
             "event",
             "item",
             "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A merge vetted `commit` (its trailers and the exit scan) and\npassed every project check on it, and is about to put it on the\nbranch merges land on. Written before the branch moves, so a\nmerge that moved the branch and could not record itself is told\nfrom a commit no merge passed.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "merge_checked",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "commit"
           ],
           "type": "object"
         },

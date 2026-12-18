@@ -161,6 +161,10 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             passed: true,
             evidence: evidence(2),
         },
+        CommandKind::MergeChecked => Command::MergeChecked {
+            item,
+            commit: CommitHash("def".into()),
+        },
         CommandKind::Done => Command::Done {
             item,
             by: agent("heron"),

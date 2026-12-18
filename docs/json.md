@@ -577,6 +577,13 @@ scan refusal records a `merge_refused` event for the item. Its reason is
 `conflict`, `check`, `commit_form` or `scan`. Counts cover refusals of
 the work since this event was introduced.
 
+A merge from a seat's worktree records a `merge_checked` event, naming
+the item and the commit, once the commit has passed its trailers, the
+scan and every check, and before the phase branch moves to it. A later
+`ris merge` that finds that commit at the tip of the phase branch with
+no merge recorded at it records the merge and runs no check again; a
+commit with no such event is never recorded as merged that way.
+
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by
 seat and model. It lists items added during the phase and counts decisions

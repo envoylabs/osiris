@@ -175,6 +175,15 @@ pub enum Structure {
         item: ItemId,
         reason: crate::primitives::MergeReason,
     },
+    /// A merge vetted `commit` (its trailers and the exit scan) and
+    /// passed every project check on it, and is about to put it on the
+    /// branch merges land on. Written before the branch moves, so a
+    /// merge that moved the branch and could not record itself is told
+    /// from a commit no merge passed.
+    MergeChecked {
+        item: ItemId,
+        commit: CommitHash,
+    },
     ItemMerged {
         item: ItemId,
         commit: CommitHash,

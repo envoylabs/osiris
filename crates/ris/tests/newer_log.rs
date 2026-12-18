@@ -395,6 +395,10 @@ fn a_merge_handed_over_after_the_phase_branch_moved_is_recorded_by_the_installed
     rig.unplant(seq);
     assert_eq!(rig.git_in(&rig.repo, &["rev-parse", &phase]), commit);
     assert!(rig.events("item_merged").is_empty());
+    let checked = rig.events("merge_checked");
+    assert_eq!(checked.len(), 1, "{checked:?}");
+    assert_eq!(checked[0]["structure"]["item"], "I-1");
+    assert_eq!(checked[0]["structure"]["commit"], commit);
     let checks_run = rig.events("check_ran").len();
 
     // The newer program, given those arguments, finds the commit on the
@@ -413,4 +417,71 @@ fn a_merge_handed_over_after_the_phase_branch_moved_is_recorded_by_the_installed
     assert_eq!(merged[0]["structure"]["commit"], commit);
     assert!(rig.events("merge_refused").is_empty());
     assert_eq!(rig.events("check_ran").len(), checks_run);
+}
+
+/// The other side of the test above: a commit at the tip of the phase
+/// branch that no merge checked is not recorded as merged, though the
+/// item is done and a merge's run of every check passed on the commit
+/// it replaced.
+#[test]
+fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
+    let rig = Rig::new("unchecked", false);
+    rig.ok(&["item", "add", "the work", "--check", "ran"]);
+    rig.ok(&["worktree", "rook"]);
+    let tree = rig.repo.with_file_name("repo-rook");
+    let rook = |args: &[&str]| rig.ris_in(&tree, "rook", args);
+    assert!(rook(&["claim", "I-1"]).status.success());
+    fs::write(tree.join("work"), "done\n").unwrap();
+    assert!(rook(&["done", "I-1"]).status.success());
+    // The commit leaves out the file the check writes, so the merge's
+    // run of the check passes and the merge is then refused for the
+    // file it left: checks passed, and the phase branch did not move.
+    fs::remove_file(tree.join("check-ran")).unwrap();
+    rig.git_in(&tree, &["add", "-A"]);
+    let trailers = "Item: I-1\nAgent: rook";
+    rig.git_in(
+        &tree,
+        &["commit", "-q", "-m", "feat: the work", "-m", trailers],
+    );
+    let out = rook(&["merge", "I-1"]);
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(
+        said(&out).contains("changed while I-1's checks ran"),
+        "{}",
+        said(&out)
+    );
+    assert!(
+        rig.events("check_ran")
+            .iter()
+            .any(|e| e["structure"]["passed"] == true)
+    );
+    assert!(rig.events("merge_checked").is_empty());
+
+    // The commit is amended, and git, not a merge, puts it on the phase
+    // branch.
+    fs::write(tree.join("work"), "something else\n").unwrap();
+    rig.git_in(&tree, &["add", "-A"]);
+    rig.git_in(
+        &tree,
+        &[
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            "feat: the work",
+            "-m",
+            trailers,
+        ],
+    );
+    let amended = rig.git_in(&tree, &["rev-parse", "HEAD"]);
+    let phase = rig.git_in(
+        &rig.repo,
+        &["for-each-ref", "--format=%(refname)", "refs/heads/phase"],
+    );
+    rig.git(&["update-ref", &phase, &amended]);
+
+    let out = rook(&["merge", "I-1"]);
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("nothing to merge"), "{}", said(&out));
+    assert!(rig.events("item_merged").is_empty());
 }

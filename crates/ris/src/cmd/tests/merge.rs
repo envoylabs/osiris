@@ -1,25 +1,16 @@
 use ris::project::CliError;
 use ris_core::event::Structure;
-use ris_core::ids::{CheckId, CommitHash, EvidenceId, Hash, ItemId};
+use ris_core::ids::{CommitHash, ItemId};
 
 use super::{
     RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, one_commit_beyond,
     refuse_rebase,
 };
 
-fn done(item: ItemId) -> Structure {
-    Structure::ItemDone {
+fn checked(item: ItemId, commit: &str) -> Structure {
+    Structure::MergeChecked {
         item,
-        evidence: Vec::new(),
-    }
-}
-
-fn ran(item: ItemId, check: &str, passed: bool) -> Structure {
-    Structure::CheckRan {
-        item,
-        check: CheckId(check.to_owned()),
-        passed,
-        evidence: EvidenceId(Hash([0; 32])),
+        commit: CommitHash(commit.to_owned()),
     }
 }
 
@@ -31,61 +22,25 @@ fn merged(item: ItemId, commit: &str) -> Structure {
 }
 
 #[test]
-fn a_merge_left_unrecorded_is_one_whose_checks_passed_after_done_at_a_commit_no_merge_names() {
+fn a_merge_left_unrecorded_is_of_a_commit_a_merge_of_the_item_checked_and_no_merge_names() {
     let item = ItemId(7);
     let other = ItemId(8);
     let left = |log: &[Structure]| {
         let log: Vec<&Structure> = log.iter().collect();
-        merge_left_unrecorded(&log, item, "abc", &["build", "test"])
+        merge_left_unrecorded(&log, item, "abc")
     };
-    // The merge's runs of both checks passed after the item was done.
-    let landed = [
-        ran(item, "test", true),
-        done(item),
-        ran(item, "build", true),
-        ran(item, "test", true),
-    ];
-    assert!(left(&landed));
+    assert!(left(&[checked(item, "abc")]));
 
-    // The runs before done are `ris done`'s own, not a merge's.
-    assert!(!left(&[
-        ran(item, "build", true),
-        ran(item, "test", true),
-        done(item)
-    ]));
-    // An item that is not done has no merge to record.
-    assert!(!left(&[ran(item, "build", true), ran(item, "test", true)]));
-    // One check has no run since done, or its run was another item's.
-    assert!(!left(&[done(item), ran(item, "build", true)]));
-    assert!(!left(&[
-        done(item),
-        ran(item, "build", true),
-        ran(other, "test", true)
-    ]));
-    // The latest run of each check decides: a failure after a pass does
-    // not stand as passed, and a pass after a failure does.
-    assert!(!left(&[
-        done(item),
-        ran(item, "build", true),
-        ran(item, "test", true),
-        ran(item, "test", false),
-    ]));
-    assert!(left(&[
-        done(item),
-        ran(item, "build", true),
-        ran(item, "test", false),
-        ran(item, "build", true),
-        ran(item, "test", true),
-    ]));
-    // A commit the log records as merged, for any item, is not left.
-    let recorded: Vec<Structure> = landed.into_iter().chain([merged(other, "abc")]).collect();
-    assert!(!left(&recorded));
-    let elsewhere: Vec<Structure> = recorded
-        .into_iter()
-        .filter(|s| !matches!(s, Structure::ItemMerged { .. }))
-        .chain([merged(other, "def")])
-        .collect();
-    assert!(left(&elsewhere));
+    // Nothing checked, another commit checked (the item's commit was
+    // amended after), or the commit checked as another item's.
+    assert!(!left(&[]));
+    assert!(!left(&[checked(item, "def")]));
+    assert!(!left(&[checked(other, "abc")]));
+    // A commit the log records as merged, for any item, is not left;
+    // a merge recorded at another commit does not change the answer.
+    assert!(!left(&[checked(item, "abc"), merged(item, "abc")]));
+    assert!(!left(&[checked(item, "abc"), merged(other, "abc")]));
+    assert!(left(&[checked(item, "abc"), merged(other, "def")]));
 }
 
 #[test]

@@ -171,6 +171,13 @@ pub enum Command {
         item: ItemId,
         reason: crate::primitives::MergeReason,
     },
+    /// Record that a merge vetted `commit` and passed every check on
+    /// it, before the commit is put on the branch merges land on. A
+    /// done item only.
+    MergeChecked {
+        item: ItemId,
+        commit: CommitHash,
+    },
     /// Record when a closed phase's closing commit reached the main
     /// line's remote-tracking branch. Once for a phase.
     PhasePushed {
@@ -411,6 +418,7 @@ impl Command {
             Self::Explain { .. } => CommandKind::Explain,
             Self::CheckRan { .. } => CommandKind::CheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
+            Self::MergeChecked { .. } => CommandKind::MergeChecked,
             Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
@@ -709,6 +717,14 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             Ok(vec![Effect::new(Structure::MergeRefused {
                 item: *item,
                 reason: *reason,
+            })])
+        }
+
+        Command::MergeChecked { item, commit } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::MergeChecked {
+                item: *item,
+                commit: commit.clone(),
             })])
         }
 

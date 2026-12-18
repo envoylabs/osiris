@@ -506,6 +506,7 @@ enum Structure {                              // an event's structural part
     FollowedUp { decision, by, items },       // the items that carry it, or none, with why
     DecisionExplained { decision, by, pros, cons },
     CheckRan { item, check, passed, evidence },
+    MergeChecked { item, commit },            // a merge passed the commit, before the branch moves
     MessageSent { message, from, to, kind, about },
 }
 ```

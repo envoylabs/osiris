@@ -337,7 +337,8 @@ fn merge_from_worktree(
     let count = git(&p.work, &["rev-list", "--count", &format!("{phase}..HEAD")])
         .map_err(CliError::Other)?;
     let commit = checks::git_head(&p.work)?;
-    if count == "0" && landed_unrecorded(p, &l, item, author, &commit)? {
+    let structures: Vec<&Structure> = l.log.iter().map(|e| &e.structure).collect();
+    if count == "0" && merge_left_unrecorded(&structures, item, &commit) {
         let line = format!(
             "{item}: {phase} already holds its commit, with every check passed; recording the merge"
         );
@@ -350,73 +351,35 @@ fn merge_from_worktree(
     // look and not a watch: a change made and undone while they ran is
     // not seen.
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::AfterChecks)?;
+    // Recorded before the branch moves: `merge_left_unrecorded` reads it.
+    p.run(&Command::MergeChecked {
+        item,
+        commit: CommitHash(commit.clone()),
+    })?;
     move_phase_branch(p, item, &phase, &commit, &old)?;
     Ok((commit, lines))
 }
 
-/// Whether `commit`, the tip of the phase branch and of this worktree,
-/// is `item`'s own, put there by a merge that passed and did not record
-/// itself. A merge moves the phase branch and then records the merge;
-/// one that meets an event of a kind its build does not know at that
-/// last step is handed over (`ris::newer`) with the branch moved and
-/// nothing recorded, and the run it is handed to, like every run after
-/// it, finds no commit beyond the phase branch. It is that state when
-/// the log says so ([`merge_left_unrecorded`]), the commit is beyond the
-/// main line, so that a merge put it on the phase branch, and it carries
-/// the item's trailers where the project has them. A project whose
-/// merges land on the main line itself has no such state to find.
-fn landed_unrecorded(
-    p: &Project,
-    l: &Loaded,
-    item: ItemId,
-    author: &str,
-    commit: &str,
-) -> Result<bool, CliError> {
-    let structures: Vec<&Structure> = l.log.iter().map(|e| &e.structure).collect();
-    let checks: Vec<&str> = p.checks.checks.keys().map(String::as_str).collect();
-    if !merge_left_unrecorded(&structures, item, commit, &checks) {
-        return Ok(false);
-    }
-    let on_main_line = git(
-        &p.work,
-        &["merge-base", "--is-ancestor", commit, &p.config.main_line],
-    )
-    .is_ok();
-    if on_main_line || !p.config.trailers {
-        return Ok(!on_main_line);
-    }
-    let message = checks::commit_message(&p.work, commit)?;
-    Ok(checks::require_trailer(&message, item, commit).is_ok()
-        && checks::require_agent_trailer(&message, author, commit).is_ok())
-}
-
-/// What the log (`log`, oldest first) says of a merge of `item` at
-/// `commit` that moved the phase branch and recorded nothing: no merge
-/// of any item is recorded at `commit`, and since `item` was last done,
-/// the latest run of every one of the project's `checks` for it passed,
-/// which only a merge's run of them records.
-fn merge_left_unrecorded(log: &[&Structure], item: ItemId, commit: &str, checks: &[&str]) -> bool {
+/// Whether the log (`log`, oldest first) says that a merge of `item`
+/// put `commit` on the phase branch and did not record itself. A merge
+/// records the commit it vetted and checked, moves the phase branch to
+/// it, and then records the merge; one that meets an event of a kind
+/// its build does not know at that last step is handed over
+/// (`ris::newer`) with the branch moved and nothing recorded, and the
+/// run it is handed to, like every run after it, finds no commit beyond
+/// the phase branch. Asked of the commit at the tip of the phase branch,
+/// it is that state when a merge of `item` recorded `commit` as vetted
+/// and checked and no merge of any item is recorded at it: the scan and
+/// the checks that passed were of this commit, so none is run again,
+/// and a commit that reached the branch any other way is not taken.
+fn merge_left_unrecorded(log: &[&Structure], item: ItemId, commit: &str) -> bool {
+    let checked = log.iter().any(|s| {
+        matches!(s, Structure::MergeChecked { item: i, commit: c } if *i == item && c.0 == commit)
+    });
     let recorded = log
         .iter()
         .any(|s| matches!(s, Structure::ItemMerged { commit: c, .. } if c.0 == commit));
-    let Some(done) = log
-        .iter()
-        .rposition(|s| matches!(s, Structure::ItemDone { item: i, .. } if *i == item))
-    else {
-        return false;
-    };
-    let last_run = |name: &str| {
-        log[done..].iter().rev().find_map(|s| match s {
-            Structure::CheckRan {
-                item: i,
-                check,
-                passed,
-                ..
-            } if *i == item && check.0 == name => Some(*passed),
-            _ => None,
-        })
-    };
-    !recorded && checks.iter().all(|name| last_run(name) == Some(true))
+    checked && !recorded
 }
 
 /// What git reports of the worktree of `dir` that its HEAD does not

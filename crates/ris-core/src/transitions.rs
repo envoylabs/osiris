@@ -27,6 +27,8 @@ pub enum CommandKind {
     /// Recording a check's run against an item.
     CheckRan,
     MergeRefused,
+    /// Recording that a merge vetted and checked an item's commit.
+    MergeChecked,
     /// Recording when a closed phase's work reached the remote.
     PhasePushed,
     Done,
@@ -99,6 +101,7 @@ impl CommandKind {
         Self::Decide,
         Self::CheckRan,
         Self::MergeRefused,
+        Self::MergeChecked,
         Self::PhasePushed,
         Self::Done,
         Self::Merge,
@@ -206,6 +209,10 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // Checks may run again on a done item (the merge runs them
         // all); its state does not change.
         (S::Done, C::CheckRan, Move::Stay),
+        // A merge records the commit it vetted and checked before it
+        // puts it on the branch; the item is merged by the record of
+        // the merge, after.
+        (S::Done, C::MergeChecked, Move::Stay),
         (S::Done, C::Merge, Move::To(S::Merged)),
         // Audit never holds anything up: it is recorded against a done
         // or merged item, and findings are fixed forward.
