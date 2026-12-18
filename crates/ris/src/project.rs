@@ -543,6 +543,12 @@ impl Project {
         Ok(())
     }
 
+    /// Where the project keeps its runs: each run's output, and the
+    /// locks of the seats' live and waiting processes.
+    pub fn runs_dir(&self) -> PathBuf {
+        self.root.join(DIR).join("runs")
+    }
+
     /// Who is acting, from the environment as [`actor_from`] reads it.
     pub fn actor(&self) -> Result<Actor, CliError> {
         let mark = env::var(SEAT_MARK).ok();

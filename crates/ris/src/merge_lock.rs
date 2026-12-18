@@ -8,7 +8,7 @@
 //! merge lock. The operating system frees both when the holder dies, so
 //! a record whose lock is free names no one: a reader trusts the record
 //! only while its lock is owned, as `ris status` reads a worker's
-//! (`crate::status::owned`).
+//! (`crate::lock::owned`).
 //!
 //! A merge that finds the lock held says once, in one line, which merge
 //! it waits for, and then waits for as long as that one holds it.
@@ -58,7 +58,7 @@ pub fn parse(text: &str) -> Option<Holder> {
 /// has recorded holding it.
 pub fn holder(root: &Path) -> Option<Holder> {
     let file = holder_file(root);
-    if crate::status::owned(&file) != Some(true) {
+    if crate::lock::owned(&file) != Some(true) {
         return None;
     }
     parse(&fs::read_to_string(file).ok()?)
@@ -122,12 +122,10 @@ pub fn take(root: &Path, me: &Holder, say: impl FnOnce(&str)) -> Result<Held, Cl
 /// whole. Returns the file whose lock is to be held.
 fn put_record(record: &Path, me: &Holder) -> Result<File, CliError> {
     use std::io::Write;
-    let fresh = record.with_extension(format!("holder.{}", std::process::id()));
-    let file = File::create(&fresh)?;
-    file.lock()?;
-    (&file).write_all(record_text(me).as_bytes())?;
-    fs::rename(&fresh, record)?;
-    Ok(file)
+    Ok(crate::whole::put_with(record, |file| {
+        file.lock()?;
+        (&*file).write_all(record_text(me).as_bytes())
+    })?)
 }
 
 #[cfg(test)]

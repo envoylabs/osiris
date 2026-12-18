@@ -16,7 +16,7 @@
 //! moving is when to look again.
 
 use ris_core::ids::{AgentName, PhaseId};
-use ris_core::primitives::{FollowUp, ItemState};
+use ris_core::primitives::FollowUp;
 
 use crate::config::Role;
 use crate::project::Loaded;
@@ -97,8 +97,7 @@ fn to_review(l: &Loaded, seat: &AgentName) -> Vec<String> {
         .items
         .values()
         .filter(|i| i.phase == Some(open))
-        .filter(|i| matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. }))
-        .filter(|i| i.author.as_ref() != Some(seat) && !i.audited_by.contains(seat))
+        .filter(|i| i.awaits_review_by(seat))
         .map(|i| i.id.to_string())
         .chain(l.spot_check_due.map(|phase| phase.to_string()))
         .collect()

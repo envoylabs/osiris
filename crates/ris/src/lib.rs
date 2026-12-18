@@ -18,6 +18,7 @@ pub mod graph;
 pub mod hook;
 pub mod import;
 pub mod install;
+pub mod lock;
 pub mod log_follower;
 pub mod log_wait;
 pub mod map;
@@ -46,6 +47,7 @@ pub mod syntax;
 pub mod ui;
 pub mod wait;
 pub mod wake;
+pub mod whole;
 pub mod work;
 
 #[cfg(test)]

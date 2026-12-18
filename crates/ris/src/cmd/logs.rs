@@ -14,7 +14,7 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
     let Some(cfg) = p.config.agents.get(seat) else {
         return Err(CliError::UnknownAgent(seat.to_owned()));
     };
-    let dir = p.root.join(ris::project::DIR).join("runs");
+    let dir = p.runs_dir();
     let l = p.load()?;
     let reads = ris::status::reads_latest(&l, &dir, seat, cfg);
     let Some(path) = ris::runner::latest_run(&dir, seat) else {
@@ -106,7 +106,7 @@ fn emit_line(seat: &str, shown: &str, json: bool) {
 /// picked up when it starts, and it ends once no seat is running and
 /// what they wrote has been read.
 pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, CliError> {
-    let dir = p.root.join(ris::project::DIR).join("runs");
+    let dir = p.runs_dir();
     let seats: Vec<String> = p.config.agents.keys().cloned().collect();
     let width = seats.iter().map(|s| s.len()).max().unwrap_or(0);
     // Per seat, the run file being read, how far, and whether the model

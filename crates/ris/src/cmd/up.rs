@@ -403,11 +403,7 @@ fn start_stopped(
         if l.state.running.contains_key(&AgentName(seat.clone())) {
             continue;
         }
-        let out_file = p
-            .root
-            .join(ris::project::DIR)
-            .join("runs")
-            .join(format!("{seat}.start"));
+        let out_file = p.runs_dir().join(format!("{seat}.start"));
         if let Some(runs) = out_file.parent() {
             std::fs::create_dir_all(runs)?;
         }

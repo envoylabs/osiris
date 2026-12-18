@@ -161,7 +161,7 @@ pub struct Signal {
 /// The signal now, with the output of the seats in `running`: the log's
 /// head and the sizes of their run files. Reads no more than those.
 pub fn signal(p: &Project, running: &[AgentName]) -> Result<Signal, CliError> {
-    let runs = p.root.join(crate::project::DIR).join("runs");
+    let runs = p.runs_dir();
     let outputs = running
         .iter()
         .map(|seat| {

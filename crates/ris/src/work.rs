@@ -16,7 +16,7 @@
 //!   hands the worker the file as its standard output, so the lock is
 //!   held through the worker's own descriptor for exactly as long as the
 //!   worker lives. A probe holds it shared, for a moment
-//!   ([`crate::status::owned`]). There is no window in which a worker
+//!   ([`crate::lock::owned`]). There is no window in which a worker
 //!   that runs has not taken its lock, and a process id that the system
 //!   has given to another process is never mistaken for the worker.
 //! - `exit`: the worker's exit code, put in place as its last act. A
@@ -139,7 +139,7 @@ pub fn stands_from(owned: Option<bool>, exit: Option<&str>) -> Stands {
 
 /// Where the work in `dir` stands.
 pub fn stands(dir: &Path) -> Stands {
-    let owned = crate::status::owned(&dir.join(OUT));
+    let owned = crate::lock::owned(&dir.join(OUT));
     let exit = fs::read_to_string(dir.join(EXIT)).ok();
     stands_from(owned, exit.as_deref())
 }
@@ -233,13 +233,9 @@ fn relay_err(dir: &Path, shown: usize, relay: &impl Fn(&[u8])) -> usize {
 }
 
 /// Whether any command waits for the work in `dir`: whether its
-/// waiting lock is held. The probe holds it exclusively for a moment,
-/// which a command beginning to wait just waits out.
+/// waiting lock, which each holds shared, is held.
 pub fn waited(dir: &Path) -> bool {
-    let Ok(file) = File::open(dir.join(WAITING)) else {
-        return false;
-    };
-    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    crate::lock::held(&dir.join(WAITING))
 }
 
 /// What the work in `dir` printed to its standard output. Its error
@@ -265,9 +261,7 @@ pub fn ended(dir: &Path, code: u8) -> std::io::Result<()> {
 /// Put `text` in `dir/name` whole, by a rename, so a reader never sees
 /// half of it, and a wait following `dir` is told.
 fn put(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
-    let fresh = dir.join(format!(".{name}.{}", std::process::id()));
-    fs::write(&fresh, text)?;
-    fs::rename(&fresh, dir.join(name))
+    crate::whole::put(&dir.join(name), text.as_bytes())
 }
 
 /// One piece of work whose worker runs.

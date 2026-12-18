@@ -702,18 +702,7 @@ fn carry_on_args(seat: &str, quiet: bool, wait: bool, status: Option<i32>) -> Ve
 /// `ris status` says the seat is waiting for as long as the file
 /// returned is held; `None` when another process holds it.
 fn hold_wait_lock(p: &Project, seat: &str) -> Result<Option<std::fs::File>, CliError> {
-    let lock_path = ris::status::wait_lock_file(p, seat);
-    let held = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock_path)?;
-    if !ris::status::hold(&held)? {
-        return Ok(None);
-    }
-    held.set_len(0)?;
-    std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
-    Ok(Some(held))
+    Ok(ris::lock::own(&ris::status::wait_lock_file(p, seat))?)
 }
 
 /// One run of a seat's agent through the runner, its start and stop
@@ -790,7 +779,7 @@ fn start_once(
         reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
     })?;
     let at = l.state.running[&name];
-    let log = ris::runner::run_file(&runs_dir(p), seat, at);
+    let log = ris::runner::run_file(&p.runs_dir(), seat, at);
     let shown_log = shown_run_file(p, seat, at);
     let program = adapter.program(&p.config.runner);
     // The run holds a lock for as long as this process lives, so `ris
@@ -801,13 +790,11 @@ fn start_once(
     if let Some(runs) = lock_path.parent() {
         std::fs::create_dir_all(runs)?;
     }
-    let held = std::fs::File::create(&lock_path)?;
-    if !ris::status::hold(&held)? {
+    let Some(held) = ris::lock::own(&lock_path)? else {
         return Err(CliError::Other(format!(
             "{seat}'s run lock is held by another process"
         )));
-    }
-    std::fs::write(&lock_path, format!("{}\n", std::process::id()))?;
+    };
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
     let status = result.as_ref().ok().copied().flatten();
     let usage = run_used(p, adapter, &log, &held_at_start(&l, at));
@@ -1007,15 +994,10 @@ pub(crate) fn clear_gone_runs(
     Ok(lines)
 }
 
-/// Where the project keeps its runs' output.
-fn runs_dir(p: &Project) -> PathBuf {
-    p.root.join(ris::project::DIR).join("runs")
-}
-
 /// The output file of `seat`'s run started at event `at`, as shown: from
 /// the project's root.
 fn shown_run_file(p: &Project, seat: &str, at: u64) -> String {
-    let log = ris::runner::run_file(&runs_dir(p), seat, at);
+    let log = ris::runner::run_file(&p.runs_dir(), seat, at);
     log.strip_prefix(&p.root)
         .unwrap_or(&log)
         .display()
@@ -1071,7 +1053,7 @@ fn gone_run_used(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<Ru
     run_used(
         p,
         reads,
-        &ris::runner::run_file(&runs_dir(p), seat, *at),
+        &ris::runner::run_file(&p.runs_dir(), seat, *at),
         &held_at_start(l, *at),
     )
 }

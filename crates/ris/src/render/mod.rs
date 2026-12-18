@@ -1106,10 +1106,12 @@ pub fn audit_queue(
         .items
         .values()
         .filter(|i| scope.item(i))
-        .filter(|i| matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. }))
         .filter(|i| match actor {
-            Actor::Agent(me) => i.author.as_ref() != Some(me) && !i.audited_by.contains(me),
-            Actor::Person => i.audited_by.is_empty(),
+            Actor::Agent(me) => i.awaits_review_by(me),
+            Actor::Person => {
+                matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. })
+                    && i.audited_by.is_empty()
+            }
         })
         .collect();
     // The reviews of the whole phase are an auditor's, and are listed

@@ -76,6 +76,18 @@ pub struct Item {
     pub reworks: Option<ItemId>,
 }
 
+impl Item {
+    /// Whether the item is in `seat`'s review queue: done or merged,
+    /// not its own work, and not reviewed by it yet.
+    pub fn awaits_review_by(&self, seat: &AgentName) -> bool {
+        matches!(
+            self.state,
+            ItemState::Done { .. } | ItemState::Merged { .. }
+        ) && self.author.as_ref() != Some(seat)
+            && !self.audited_by.contains(seat)
+    }
+}
+
 /// One run of one check against an item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckRun {
@@ -539,3 +551,7 @@ pub struct ModelTokens {
     /// where it reports none. ris holds no prices and works none out.
     pub spend_nano_usd: Option<u64>,
 }
+
+#[cfg(test)]
+#[path = "tests/primitives.rs"]
+mod tests;

@@ -47,8 +47,7 @@ pub const SAFETY: Duration = Duration::from_secs(1);
 /// in, where an append to the log is said ([`log_moved`]), and the
 /// directory of the runs, where a run's output file is made.
 pub fn paths(p: &Project) -> Vec<PathBuf> {
-    let osiris = p.root.join(DIR);
-    vec![osiris.join("runs"), osiris]
+    vec![p.runs_dir(), p.root.join(DIR)]
 }
 
 /// The file in the store's directory that a process which appended to
@@ -62,11 +61,7 @@ pub const MOVED: &str = "log-moved";
 /// failure is passed over: a wait still finds the move at its next slow
 /// re-check.
 pub fn log_moved(root: &Path) {
-    let dir = root.join(DIR);
-    let fresh = dir.join(format!(".{MOVED}.{}", std::process::id()));
-    if std::fs::write(&fresh, b"").is_ok() {
-        let _ = std::fs::rename(&fresh, dir.join(MOVED));
-    }
+    let _ = crate::whole::put(&root.join(DIR).join(MOVED), b"");
 }
 
 /// A subscription to changes to some files and directories. Made
