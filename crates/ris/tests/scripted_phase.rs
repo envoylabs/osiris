@@ -633,50 +633,72 @@ fn a_differing_transcript_names_only_the_lines_that_differ() {
     assert!(differing_lines("a\n", "a").contains("final newline"));
 }
 
+/// The help `ris <path> --help` prints. Help needs no project and no seat.
+fn help_of(path: &[String]) -> String {
+    let out = common::ris_command(Path::new(env!("CARGO_MANIFEST_DIR")), None)
+        .args(path)
+        .arg("--help")
+        .run();
+    assert!(out.status.success(), "`ris {} --help`", path.join(" "));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The names a help text lists under its `Commands:` heading. clap writes
+/// each command as two spaces, its name and its description; a line
+/// indented further continues the one before, and the section ends at the
+/// first line that is blank or not indented.
+fn listed_commands(help: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|line| *line != "Commands:")
+        .skip(1)
+        .take_while(|line| line.starts_with(' '))
+        .filter(|line| !line.starts_with("   "))
+        .filter_map(|line| line.split_whitespace().next())
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn listed_commands_are_the_commands_section_and_nothing_else() {
+    let help = "osiris: about\n\
+                Usage: ris <COMMAND>\n\
+                Commands:\n  \
+                  init     Start a project\n  \
+                  phase    Phases: open one,\n           \
+                           close one\n  \
+                  show     One record\n\
+                \n\
+                Options:\n  \
+                  --json  Print JSON\n";
+    assert_eq!(listed_commands(help), ["init", "phase", "show"]);
+    assert!(listed_commands("Usage: ris init\n\nOptions:\n  --json  JSON\n").is_empty());
+}
+
 #[test]
 fn every_help_fits_one_screen() {
-    let subcommands: &[&[&str]] = &[
-        &[],
-        &["init"],
-        &["rules"],
-        &["worktree"],
-        &["phase"],
-        &["phase", "open"],
-        &["item", "add"],
-        &["ready"],
-        &["claim"],
-        &["release"],
-        &["audit"],
-        &["check"],
-        &["decision", "raise"],
-        &["decide"],
-        &["done"],
-        &["merge"],
-        &["inbox"],
-        &["send"],
-        &["show"],
-        &["metrics"],
-        &["summary"],
-        &["report"],
-        &["map"],
-        &["scan"],
-        &["verify"],
-        &["export"],
-        &["import"],
-        &["log"],
-    ];
-    for sub in subcommands {
-        // Help needs no project and no seat.
-        let out = common::ris_command(Path::new(env!("CARGO_MANIFEST_DIR")), None)
-            .args(*sub)
-            .arg("--help")
-            .run();
-        assert!(out.status.success(), "{sub:?} --help");
-        let lines = String::from_utf8(out.stdout).unwrap().lines().count();
+    let mut todo: Vec<Vec<String>> = vec![vec![]];
+    let mut checked = Vec::new();
+    while let Some(path) = todo.pop() {
+        let help = help_of(&path);
+        let lines = help.lines().count();
         assert!(
             lines <= 40,
             "`ris {} --help` is {lines} lines",
-            sub.join(" ")
+            path.join(" ")
+        );
+        todo.extend(
+            listed_commands(&help)
+                .into_iter()
+                .map(|name| path.iter().cloned().chain([name]).collect()),
+        );
+        checked.push(path.join(" "));
+    }
+    // A change of clap's layout that the reading above no longer follows
+    // would check the root alone; these show the walk reached the commands.
+    for want in ["metrics", "item", "item add", "decision raise", "seat"] {
+        assert!(
+            checked.iter().any(|c| c == want),
+            "`ris {want} --help` was not checked; checked: {checked:?}"
         );
     }
 }
