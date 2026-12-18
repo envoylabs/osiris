@@ -5,20 +5,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 use serde_json::Value;
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
+mod common;
+use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -287,7 +278,11 @@ fn a_retired_item_is_not_brought_in_tagged_or_carried_over_and_the_report_counts
         .collect();
     assert_eq!(ids, ["I-4"], "{v}");
 
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
 
     // In the backlog now, but neither brought in nor tagged.
     ok(&dir, "person", &["phase", "open", "second"]);

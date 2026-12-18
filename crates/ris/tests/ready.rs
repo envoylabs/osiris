@@ -5,18 +5,9 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
+mod common;
+use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -51,7 +42,11 @@ fn project(name: &str) -> std::path::PathBuf {
     fs::write(&config, c).unwrap();
     ok(&dir, "person", &["phase", "open", "first"]);
     ok(&dir, "person", &["item", "add", "old work"]);
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     ok(&dir, "person", &["phase", "open", "second"]);
     ok(&dir, "person", &["item", "add", "this phase's work"]);
     dir

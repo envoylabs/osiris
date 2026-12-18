@@ -9,6 +9,7 @@ use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId, PhaseId};
+use ris_core::primitives::ReviewKind;
 
 use super::git::{branch_exists, git, require_git_identity};
 use super::setup::preflight;
@@ -57,6 +58,8 @@ pub(crate) fn open(
         .tagged(l.state.next_phase_id())
         .map(|i| i.id)
         .collect();
+    // Before the open, so each push is recorded in the phase it ends.
+    let look = ris::push::look(p)?;
     let (l, _) = p.run(&command)?;
     let phase = l.state.open_phase().expect("just opened").id;
     let mut text = match &branch {
@@ -64,6 +67,14 @@ pub(crate) fn open(
         None => format!("opened {phase}"),
     };
     text.push_str(&said_of_tagged(&l, phase, &tagged, move_on));
+    for line in look
+        .recorded
+        .iter()
+        .map(render::push::recorded)
+        .chain(look.not_read.as_deref().map(render::push::not_read))
+    {
+        text.push_str(&format!("\n  {line}"));
+    }
     let (brought_in, moved_on) = if move_on {
         (Vec::new(), tagged)
     } else {
@@ -91,8 +102,28 @@ pub(crate) fn open(
             preflight: missing,
             brought_in,
             moved_on,
+            pushes: look.recorded,
+            push_not_read: look.not_read,
         },
     ))
+}
+
+/// `ris phase pushed`: record by hand when a closed phase's work was
+/// pushed, at `at` (RFC 3339) or now.
+pub(crate) fn pushed(
+    p: &mut Project,
+    phase: PhaseId,
+    at: Option<&str>,
+) -> Result<Output, CliError> {
+    let pushed_at = ris::push::hand_time(at).map_err(CliError::Other)?;
+    let source = ris_core::primitives::PushSource::ByHand;
+    let (l, _) = p.run(&Command::PhasePushed {
+        phase,
+        pushed_at,
+        source,
+    })?;
+    let record = ris::push::recorded(&l, phase, None, pushed_at, source);
+    Ok(Output::of(render::push::recorded(&record), &record))
 }
 
 /// What the open says of the items that were tagged for `phase`: that
@@ -133,6 +164,7 @@ fn add_docs_item(p: &mut Project) -> Result<Option<ItemId>, CliError> {
         depends_on: Vec::new(),
         tag: ris_core::command::Tag::Open,
         carries: Vec::new(),
+        reworks: None,
     })?;
     Ok(Some(*l.state.items.keys().last().expect("just added")))
 }
@@ -155,6 +187,8 @@ pub(crate) fn review(p: &mut Project, actor: &Actor, json: bool) -> Result<Outpu
 pub(crate) fn close(
     p: &mut Project,
     unreviewed: bool,
+    skip: &[ReviewKind],
+    skip_spot: bool,
     merged_at: Option<&str>,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
@@ -176,7 +210,32 @@ pub(crate) fn close(
     {
         return Err(CliError::Other(why));
     }
+    // An auditor did each of the three reviews over the phase, or the
+    // close goes without it.
+    let missing_spot = l.spot_check_due == Some(phase_id);
+    let missing: Vec<_> = ris::reviews::asked(&l, phase_id, skip)
+        .into_iter()
+        .chain((missing_spot && !skip_spot).then_some(ReviewKind::SpotCheck))
+        .collect();
+    if !missing.is_empty() {
+        return Err(CliError::Other(ris::reviews::refusal(
+            phase_id,
+            &missing,
+            &ris::reviews::auditors(&p.config),
+        )));
+    }
+    let skipped_reviews: Vec<_> = ris::reviews::gone_without(&l, phase_id, skip)
+        .into_iter()
+        .chain(missing_spot.then_some(ReviewKind::SpotCheck))
+        .collect();
     let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
+    // The kinds the close goes without are recorded with it, once the
+    // closing merge is made and nothing can refuse the close.
+    if !skipped_reviews.is_empty() {
+        p.run(&Command::SkipReviews {
+            kinds: skipped_reviews.clone(),
+        })?;
+    }
     let (l, events) = p.run(&match &closing.on_main {
         Some(on) => Command::PhaseCloseMerged {
             first: ris_core::ids::CommitHash(on.first.clone()),
@@ -202,15 +261,17 @@ pub(crate) fn close(
     } else {
         String::new()
     };
+    let without = ris::reviews::closed_without(&skipped_reviews);
     let (text, phase) = render::report_data(&l);
     Ok(Output::of(
         format!(
-            "{text}\n{closing}{left}\n{phase_id}'s change set stays readable: `ris map {phase_id}`, or `ris map {phase_id} --html <file>`"
+            "{text}\n{closing}{left}{without}\n{phase_id}'s change set stays readable: `ris map {phase_id}`, or `ris map {phase_id} --html <file>`"
         ),
         &schema::PhaseClosed {
             report,
             phase,
             closing_merge: closing,
+            skipped_reviews,
         },
     ))
 }
@@ -403,7 +464,8 @@ fn closing_merge(
     goal: &str,
     named: String,
 ) -> Result<String, CliError> {
-    let _lock = super::merge::merge_lock(p)?;
+    // Closing a phase is the person's alone.
+    let _lock = super::merge::merge_lock(p, &phase.to_string(), ris::project::PERSON)?;
     if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
         return Ok("closing merge: none; the project is not a git repository".to_owned());
     }

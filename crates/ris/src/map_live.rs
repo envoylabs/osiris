@@ -17,14 +17,16 @@
 //! head has moved, to learn which phase is open and its latest
 //! judgement; and asks git for the commit at the branch's tip, which a
 //! merge moves by a ref update that the log records in a separate step.
+//! A change to the project's configuration, which names the main line
+//! and the map's settings, builds it again too.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ris_core::event::Structure;
 use ris_core::ids::{Hash, PhaseId};
 
-use crate::progress::{Followed, Latest, Moment, STALE, STALE_AFTER};
+use crate::progress::{Followed, Latest, Moment, Reread, STALE, STALE_AFTER};
 use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
@@ -159,12 +161,16 @@ pub struct Follower {
     built: Option<Shown>,
     /// When the document last said it had been looked at.
     said: Option<Moment>,
+    /// The configuration as last read, which names the main line and
+    /// the map's settings; taken in when it changes.
+    config: Reread,
 }
 
 impl Follower {
     /// A follower of the project `p`, which it keeps to itself.
     pub fn new(p: Project) -> Self {
         Self {
+            config: Reread::new(&p),
             p,
             latest: Latest::default(),
             read: None,
@@ -216,7 +222,12 @@ impl Follower {
     /// What is seen is read before the build, so a change that lands
     /// while the map is being built is seen at the next look. A build
     /// that fails is not counted as built: the next look tries again.
+    /// A changed configuration is taken in and builds the map again;
+    /// one that cannot be read or parsed leaves the last good one.
     fn look_at(&mut self, now: Moment) -> Result<bool, CliError> {
+        if self.config.look(&mut self.p) {
+            self.built = None;
+        }
         let seen = self.seen()?;
         if self.built.as_ref() == Some(&seen) {
             return Ok(false);
@@ -248,12 +259,15 @@ impl Follower {
     }
 }
 
-/// Look at the work every `every` until `stop` is set. A look that
-/// fails is passed over: the document stays as it was, naming why,
-/// until a look succeeds.
-pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
-    while !stop.load(Ordering::Relaxed) {
+/// Look at the work when the log changes, and at least every `every`,
+/// until `stop` is set. A look that fails is passed over: the document
+/// stays as it was, naming why, until a look succeeds. A merge moves
+/// the branch's tip before the log records it; the log's change brings
+/// the look that sees both.
+pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
+    let paths = crate::wake::paths(&follower.p);
+    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
         let _ = follower.look(Moment::now());
-        std::thread::sleep(every);
-    }
+        follower
+    });
 }

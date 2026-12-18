@@ -1,0 +1,401 @@
+//! What a waiting seat decides, against a real store: a project of the
+//! test's own, changed through the core's commands as the shell's would
+//! change it. No test waits: each look is one call.
+
+use std::path::PathBuf;
+
+use ris_core::command::{Choice, Command, Tag};
+use ris_core::ids::{Actor, AgentName, CommitHash, EvidenceId, Hash, ItemId};
+use ris_core::primitives::{DecisionClass, ReviewKind};
+
+use super::*;
+use crate::project::Project;
+
+/// A project in a directory of the test's own, named in its canonical
+/// form, with a phase open. Not a git repository: nothing here asks git.
+fn project(name: &str) -> Project {
+    let dir: PathBuf = std::env::temp_dir().join(format!("ris-wait-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let mut p = Project::init(&dir, false).unwrap();
+    p.config.spot_check.scope = crate::config::SpotScope::Off;
+    let goal = p.text("goal", "the phase").unwrap();
+    p.run(&Command::PhaseOpen {
+        goal,
+        move_on: false,
+        branch: None,
+    })
+    .unwrap();
+    p
+}
+
+fn add_item(p: &mut Project, goal: &str) {
+    let goal = p.text("goal", goal).unwrap();
+    p.run(&Command::ItemAdd {
+        goal,
+        checks: Vec::new(),
+        depends_on: Vec::new(),
+        tag: Tag::Open,
+        carries: Vec::new(),
+        reworks: None,
+    })
+    .unwrap();
+}
+
+fn seat(name: &str) -> AgentName {
+    AgentName(name.to_owned())
+}
+
+#[test]
+fn a_due_spot_check_wakes_the_auditor_once_for_the_phase() {
+    let mut p = project("spot");
+    let auditor = seat("wren");
+    let off = since_now(&p, &auditor, Role::Auditor);
+    assert!(off.queue.is_empty());
+    p.config.spot_check.scope = crate::config::SpotScope::Codebase;
+    let l = p.load().unwrap();
+    assert_eq!(next(&l, &auditor, Role::Auditor, &off), Next::Start);
+    let due = since_now(&p, &auditor, Role::Auditor);
+    assert_eq!(due.queue, [due.phase.to_string()]);
+    assert_eq!(next(&l, &auditor, Role::Auditor, &due), Next::Wait);
+}
+
+#[test]
+fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open() {
+    for reason in ["nothing_left", "work_ready", "holding"] {
+        assert!(waits_after(reason, true), "{reason}");
+        assert!(!waits_after(reason, false), "{reason} with no phase open");
+    }
+    for reason in ["usage_limit", "setup_fault", "paused", "ended", "waiting"] {
+        assert!(!waits_after(reason, true), "{reason}");
+    }
+}
+
+/// Where `seat`'s wait in `role` starts with the project as it is now.
+fn since_now(p: &Project, seat: &AgentName, role: Role) -> Since {
+    since(&p.load().unwrap(), seat, role).unwrap()
+}
+
+/// A run of `who` started and stopped: two events that change nothing in
+/// any seat's queue.
+fn unrelated_run(p: &mut Project, who: &str) {
+    let runner = p.text("runner", "claude").unwrap();
+    p.run(&Command::RunStart {
+        seat: seat(who),
+        actor: Actor::Person,
+        runner,
+        model: None,
+        reasoning: None,
+    })
+    .unwrap();
+    p.run(&Command::RunStop {
+        seat: seat(who),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_waiting_builder_starts_again_only_once_its_queue_holds_something_new() {
+    let mut p = project("builder");
+    let rook = seat("rook");
+    let empty = since_now(&p, &rook, Role::Builder);
+    assert_eq!(
+        next(&p.load().unwrap(), &rook, Role::Builder, &empty),
+        Next::Wait
+    );
+
+    add_item(&mut p, "the work");
+    let l = p.load().unwrap();
+    assert_eq!(queue(&l, &rook, Role::Builder), vec!["I-1".to_owned()]);
+    assert_eq!(next(&l, &rook, Role::Builder, &empty), Next::Start);
+    // An auditor has nothing in an item that is only ready.
+    let wren = seat("wren");
+    let wren_since = Since {
+        phase: empty.phase,
+        queue: Vec::new(),
+    };
+    assert_eq!(next(&l, &wren, Role::Auditor, &wren_since), Next::Wait);
+}
+
+#[test]
+fn a_seat_that_stopped_with_work_it_could_not_take_is_not_started_by_unrelated_events() {
+    let mut p = project("unrelated");
+    let rook = seat("rook");
+    add_item(&mut p, "the work it cannot take");
+    let at_stop = since_now(&p, &rook, Role::Builder);
+    assert_eq!(at_stop.queue, vec!["I-1".to_owned()]);
+
+    // The log moves, the queue does not: it waits on.
+    let before = p.load().unwrap().state.len;
+    unrelated_run(&mut p, "finch");
+    let l = p.load().unwrap();
+    assert!(l.state.len > before, "the log moved");
+    assert_eq!(next(&l, &rook, Role::Builder, &at_stop), Next::Wait);
+
+    // Something new in the queue starts it.
+    add_item(&mut p, "more work");
+    let l = p.load().unwrap();
+    assert_eq!(next(&l, &rook, Role::Builder, &at_stop), Next::Start);
+}
+
+#[test]
+fn a_waiting_auditor_starts_again_for_a_done_item_it_did_not_write_and_has_not_reviewed() {
+    let mut p = project("auditor");
+    add_item(&mut p, "the work");
+    let since = since_now(&p, &seat("wren"), Role::Auditor);
+    let item = ItemId(1);
+    p.run(&Command::Claim {
+        item,
+        agent: seat("rook"),
+    })
+    .unwrap();
+    // The core asks for evidence and does not read it.
+    p.run(&Command::Done {
+        item,
+        by: seat("rook"),
+        evidence: vec![EvidenceId(Hash([1; 32]))],
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(
+        queue(&l, &seat("wren"), Role::Auditor),
+        vec!["I-1".to_owned()]
+    );
+    assert_eq!(next(&l, &seat("wren"), Role::Auditor, &since), Next::Start);
+    // Its author does not review it.
+    assert!(queue(&l, &seat("rook"), Role::Auditor).is_empty());
+
+    p.run(&Command::Audit {
+        item,
+        by: seat("wren"),
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert!(queue(&l, &seat("wren"), Role::Auditor).is_empty());
+    assert_eq!(next(&l, &seat("wren"), Role::Auditor, &since), Next::Wait);
+}
+
+#[test]
+fn a_done_item_not_merged_heads_its_seat_s_queue_and_only_new_work_starts_it() {
+    let mut p = project("done-in-hand");
+    let rook = seat("rook");
+    add_item(&mut p, "the work");
+    let item = ItemId(1);
+    p.run(&Command::Claim {
+        item,
+        agent: rook.clone(),
+    })
+    .unwrap();
+    p.run(&Command::Done {
+        item,
+        by: rook.clone(),
+        evidence: vec![EvidenceId(Hash([1; 32]))],
+    })
+    .unwrap();
+    // Nothing is ready: the done item alone is its work, and another
+    // builder holds none of it.
+    let l = p.load().unwrap();
+    assert!(crate::status::claimable(&l, Role::Builder).is_empty());
+    assert_eq!(queue(&l, &rook, Role::Builder), vec!["I-1".to_owned()]);
+    assert!(queue(&l, &seat("heron"), Role::Builder).is_empty());
+
+    // A run that stopped holding it is not started again for it alone,
+    // which would start a seat that stops so in a loop.
+    let at_stop = since_now(&p, &rook, Role::Builder);
+    unrelated_run(&mut p, "finch");
+    assert_eq!(
+        next(&p.load().unwrap(), &rook, Role::Builder, &at_stop),
+        Next::Wait
+    );
+
+    // New work starts it, with the item in hand first in its queue.
+    add_item(&mut p, "more work");
+    let l = p.load().unwrap();
+    assert_eq!(
+        queue(&l, &rook, Role::Builder),
+        vec!["I-1".to_owned(), "I-2".to_owned()]
+    );
+    assert_eq!(next(&l, &rook, Role::Builder, &at_stop), Next::Start);
+}
+
+#[test]
+fn a_waiting_auditor_starts_again_for_the_reviews_of_the_phase_once_every_item_has_merged() {
+    let mut p = project("reviews");
+    add_item(&mut p, "the work");
+    let item = ItemId(1);
+    let (rook, wren) = (seat("rook"), seat("wren"));
+    p.run(&Command::Claim {
+        item,
+        agent: rook.clone(),
+    })
+    .unwrap();
+    p.run(&Command::Done {
+        item,
+        by: rook,
+        evidence: vec![EvidenceId(Hash([1; 32]))],
+    })
+    .unwrap();
+    p.run(&Command::Audit {
+        item,
+        by: wren.clone(),
+    })
+    .unwrap();
+    // The item is reviewed and not merged: no review of the phase yet.
+    let since = since_now(&p, &wren, Role::Auditor);
+    assert!(since.queue.is_empty());
+
+    p.run(&Command::Merge {
+        item,
+        commit: CommitHash("abc".into()),
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(
+        queue(&l, &wren, Role::Auditor),
+        vec!["code review", "simplify pass", "security review"]
+    );
+    assert_eq!(next(&l, &wren, Role::Auditor, &since), Next::Start);
+
+    // A kind recorded leaves the queue, and with all three the seat waits.
+    for kind in ReviewKind::ALL {
+        p.run(&Command::RecordReview {
+            by: wren.clone(),
+            kind,
+            tip: None,
+            raised: Vec::new(),
+        })
+        .unwrap();
+    }
+    let l = p.load().unwrap();
+    assert!(queue(&l, &wren, Role::Auditor).is_empty());
+    assert_eq!(next(&l, &wren, Role::Auditor, &since), Next::Wait);
+}
+
+#[test]
+fn a_taken_decision_no_seat_follows_up_is_work_for_every_role_but_the_auditor() {
+    let mut p = project("follow-up");
+    let since = since_now(&p, &seat("kite"), Role::Advisor);
+    let question = p.text("question", "which way").unwrap();
+    let options = vec![
+        p.text("option", "a").unwrap(),
+        p.text("option", "b").unwrap(),
+    ];
+    let rationale = p.text("rationale", "because").unwrap();
+    p.run(&Command::DecisionRaise {
+        by: Actor::Agent(seat("kite")),
+        about: None,
+        class: DecisionClass::Substantive,
+        question,
+        options,
+        recommended: 0,
+        rationale: rationale.clone(),
+    })
+    .unwrap();
+    // Open, it is the person's and nobody's work yet.
+    let l = p.load().unwrap();
+    assert!(queue(&l, &seat("kite"), Role::Advisor).is_empty());
+
+    let id = l.state.decisions.keys().next().copied().unwrap();
+    p.run(&Command::Decide {
+        decision: id,
+        by: Actor::Person,
+        chosen: Choice::Option(0),
+        rationale,
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    let d = vec![id.to_string()];
+    assert_eq!(queue(&l, &seat("kite"), Role::Advisor), d);
+    assert_eq!(queue(&l, &seat("heron"), Role::Lead), d);
+    assert_eq!(queue(&l, &seat("rook"), Role::Builder), d);
+    assert!(queue(&l, &seat("wren"), Role::Auditor).is_empty());
+    assert_eq!(next(&l, &seat("kite"), Role::Advisor, &since), Next::Start);
+
+    // Held by a seat, it is no longer waiting for one.
+    p.run(&Command::FollowUpTake {
+        decision: id,
+        by: Actor::Agent(seat("heron")),
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert!(queue(&l, &seat("kite"), Role::Advisor).is_empty());
+}
+
+#[test]
+fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
+    let mut p = project("ends");
+    add_item(&mut p, "the work");
+    let rook = seat("rook");
+    let since = Since {
+        phase: since_now(&p, &rook, Role::Builder).phase,
+        queue: Vec::new(),
+    };
+
+    let runner = p.text("runner", "claude").unwrap();
+    p.run(&Command::RunStart {
+        seat: rook.clone(),
+        actor: Actor::Person,
+        runner,
+        model: None,
+        reasoning: None,
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(
+        next(&l, &rook, Role::Builder, &since),
+        Next::End("another run of it started")
+    );
+    p.run(&Command::RunStop {
+        seat: rook.clone(),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+    })
+    .unwrap();
+
+    p.run(&Command::Pause {
+        seats: vec![rook.clone()],
+        actor: Actor::Person,
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(
+        next(&l, &rook, Role::Builder, &since),
+        Next::End("paused by the person")
+    );
+
+    p.run(&Command::PhaseClose).unwrap();
+    let l = p.load().unwrap();
+    assert_eq!(
+        next(&l, &rook, Role::Builder, &since),
+        Next::End("no phase is open")
+    );
+}
+
+#[test]
+fn a_wait_ends_when_its_phase_closed_and_another_opened_between_two_looks() {
+    let mut p = project("reopened");
+    let rook = seat("rook");
+    let since = since_now(&p, &rook, Role::Builder);
+    p.run(&Command::PhaseClose).unwrap();
+    let goal = p.text("goal", "the next phase").unwrap();
+    p.run(&Command::PhaseOpen {
+        goal,
+        move_on: false,
+        branch: None,
+    })
+    .unwrap();
+    // The new phase has work for it, and it is still not the phase the
+    // seat waited in.
+    add_item(&mut p, "work of the next phase");
+    let l = p.load().unwrap();
+    assert!(l.state.open_phase().is_some_and(|o| o.id != since.phase));
+    assert_eq!(
+        next(&l, &rook, Role::Builder, &since),
+        Next::End("the phase it waited in closed")
+    );
+}

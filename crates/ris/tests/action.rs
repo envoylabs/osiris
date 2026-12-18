@@ -4,32 +4,23 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::Value;
+
+mod common;
+use common::{Run, ris};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
 }
 
-fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent.unwrap_or("person"))
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
-
-fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
+fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
     assert!(
         out.status.success(),
@@ -43,7 +34,7 @@ fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
 fn json(dir: &Path, args: &[&str]) -> Value {
     let mut all = vec!["--json"];
     all.extend_from_slice(args);
-    serde_json::from_slice::<Value>(&ris(dir, None, &all).stdout).unwrap()["data"].clone()
+    serde_json::from_slice::<Value>(&ris(dir, "person", &all).stdout).unwrap()["data"].clone()
 }
 
 #[test]
@@ -55,7 +46,7 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
     fs::write(dir.join("README"), "base\n").unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, None, &["init", "--local"]);
+    ok(&dir, "person", &["init", "--local"]);
     fs::write(
         dir.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
@@ -66,10 +57,10 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
         "denylist = [\"example client\"]\ndocs_item = false\nphase_branches = false\n[agents.heron]\nrole = \"lead\"\n",
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "actions"]);
-    ok(&dir, None, &["item", "add", "the runner"]);
-    ok(&dir, None, &["item", "add", "go"]);
-    let heron = Some("heron");
+    ok(&dir, "person", &["phase", "open", "actions"]);
+    ok(&dir, "person", &["item", "add", "the runner"]);
+    ok(&dir, "person", &["item", "add", "go"]);
+    let heron = "heron";
 
     let raise: &[&str] = &[
         "action",
@@ -84,7 +75,7 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
     ];
     // An agent cannot raise one: it raises an item or a decision, and
     // nothing is written.
-    let head = ok(&dir, None, &["verify"]);
+    let head = ok(&dir, "person", &["verify"]);
     let r = ris(&dir, heron, raise);
     assert_eq!(r.status.code(), Some(2));
     let err = String::from_utf8_lossy(&r.stderr);
@@ -96,11 +87,11 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
         err.contains("`ris item add`") && err.contains("`ris decision raise`"),
         "{err}"
     );
-    assert_eq!(ok(&dir, None, &["verify"]), head);
+    assert_eq!(ok(&dir, "person", &["verify"]), head);
     assert_eq!(json(&dir, &["show", "I-1"])["state"], "ready");
 
     // The person raises it: I-1 waits, I-2 proceeds.
-    let out = ok(&dir, None, raise);
+    let out = ok(&dir, "person", raise);
     assert!(
         out.contains("A-1 raised for the person; I-1 set aside"),
         "{out}"
@@ -109,7 +100,7 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
         json(&dir, &["show", "I-1"])["blocked_on"],
         serde_json::json!([{ "kind": "action", "id": "A-1" }])
     );
-    let inbox = ok(&dir, None, &["inbox"]);
+    let inbox = ok(&dir, "person", &["inbox"]);
     assert!(inbox.contains("1 action(s) for you"), "{inbox}");
     assert!(inbox.contains("A-1 add a builder seat"), "{inbox}");
     assert_eq!(json(&dir, &["inbox"])["actions"][0]["id"], "A-1");
@@ -142,8 +133,8 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
             "Item: I-2\nAgent: heron",
         ],
     );
-    ok(&dir, None, &["merge", "I-2"]);
-    let report = ok(&dir, None, &["report"]);
+    ok(&dir, "person", &["merge", "I-2"]);
+    let report = ok(&dir, "person", &["report"]);
     assert!(
         report.contains("I-2 merged before A-1 was done"),
         "{report}"
@@ -153,15 +144,15 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
     let r = ris(&dir, heron, &["action", "done", "A-1", "--note", "added"]);
     assert_eq!(r.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&r.stderr).contains("only the person does A-1"));
-    let r = ris(&dir, None, &["action", "done", "A-1"]);
+    let r = ris(&dir, "person", &["action", "done", "A-1"]);
     assert_eq!(r.status.code(), Some(2));
     let out = ok(
         &dir,
-        None,
+        "person",
         &["action", "done", "a1", "--note", "rook added"],
     );
     assert!(out.contains("A-1 done; ready again: I-1"), "{out}");
-    assert!(ok(&dir, None, &["show", "A-1"]).contains("done: rook added"));
+    assert!(ok(&dir, "person", &["show", "A-1"]).contains("done: rook added"));
     assert_eq!(json(&dir, &["show", "A-1"])["state"], "done");
     // Still flagged: the merge happened before it was done.
     assert_eq!(
@@ -169,7 +160,7 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
         serde_json::json!([{ "item": "I-2", "action": "A-1" }])
     );
     ok(&dir, heron, &["claim", "I-1"]);
-    ok(&dir, None, &["verify"]);
+    ok(&dir, "person", &["verify"]);
 }
 
 /// An action with a check closes itself at the person's next check-in
@@ -180,7 +171,7 @@ fn an_action_with_a_check_closes_itself_at_a_check_in() {
     let dir = std::env::temp_dir().join(format!("ris-action-check-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    ok(&dir, None, &["init"]);
+    ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -193,13 +184,13 @@ fn an_action_with_a_check_closes_itself_at_a_check_in() {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "checks"]);
-    ok(&dir, None, &["item", "add", "needs the seat"]);
+    ok(&dir, "person", &["phase", "open", "checks"]);
+    ok(&dir, "person", &["item", "add", "needs the seat"]);
 
     // An agent can neither raise an action nor give one a check.
     let r = ris(
         &dir,
-        Some("heron"),
+        "heron",
         &[
             "action",
             "raise",
@@ -213,7 +204,7 @@ fn an_action_with_a_check_closes_itself_at_a_check_in() {
     assert_eq!(r.status.code(), Some(2));
     ok(
         &dir,
-        None,
+        "person",
         &[
             "action",
             "raise",
@@ -226,7 +217,7 @@ fn an_action_with_a_check_closes_itself_at_a_check_in() {
     );
     let r = ris(
         &dir,
-        Some("heron"),
+        "heron",
         &["action", "check", "A-1", "--command", "true"],
     );
     assert_eq!(r.status.code(), Some(2));
@@ -234,7 +225,7 @@ fn an_action_with_a_check_closes_itself_at_a_check_in() {
     // The person gives it a check that does not pass yet.
     let out = ok(
         &dir,
-        None,
+        "person",
         &[
             "action",
             "check",
@@ -244,12 +235,12 @@ fn an_action_with_a_check_closes_itself_at_a_check_in() {
         ],
     );
     assert!(out.contains("A-1: its check does not pass yet"), "{out}");
-    assert!(ok(&dir, None, &["show", "A-1"]).contains("check: grep -q rook"));
+    assert!(ok(&dir, "person", &["show", "A-1"]).contains("check: grep -q rook"));
 
     // Once it is true, the next check-in closes it and frees I-1.
     let c = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{c}\n[agents.rook]\nrole = \"builder\"\n")).unwrap();
-    let out = ok(&dir, None, &["summary"]);
+    let out = ok(&dir, "person", &["summary"]);
     assert!(
         out.starts_with("A-1 closed itself: its check passed"),
         "{out}"
@@ -270,7 +261,7 @@ fn a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped() {
     let dir = std::env::temp_dir().join(format!("ris-action-slow-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    ok(&dir, None, &["init"]);
+    ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -283,10 +274,10 @@ fn a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped() {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "slow checks"]);
+    ok(&dir, "person", &["phase", "open", "slow checks"]);
     ok(
         &dir,
-        None,
+        "person",
         &["action", "raise", "wait for it", "--done-when", "it comes"],
     );
     // It would pass, and its background child would leave a file
@@ -297,7 +288,7 @@ fn a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped() {
     let start = std::time::Instant::now();
     let out = ok(
         &dir,
-        None,
+        "person",
         &[
             "action",
             "check",
@@ -311,7 +302,7 @@ fn a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped() {
         !out.contains("stopping it failed"),
         "stopping reported a fault:\n{out}"
     );
-    let out = ok(&dir, None, &["summary"]);
+    let out = ok(&dir, "person", &["summary"]);
     assert!(out.contains("A-1: its check ran past 1s"), "{out}");
     assert!(
         !out.contains("stopping it failed"),
@@ -346,7 +337,7 @@ fn left_in_groups(groups: &str) -> String {
     let groups: Vec<&str> = groups.split_whitespace().collect();
     let out = match Command::new("ps")
         .args(["-A", "-o", "pid=,pgid=,ppid=,stat=,args="])
-        .output()
+        .try_run()
     {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
         Ok(out) => {
@@ -408,8 +399,7 @@ fn the_diagnostic_lists_a_live_group_and_only_that() {
         .spawn()
         .unwrap();
     let left = left_in_groups(&child.id().to_string());
-    let _ = child.kill();
-    let _ = child.wait();
+    common::stop(&mut child);
     if left.starts_with("(ps ") {
         // No usable `ps` here: the diagnostic said so, which is all it
         // promises.

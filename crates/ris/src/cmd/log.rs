@@ -75,6 +75,9 @@ pub(crate) fn watch(
     };
     drop(l);
     let interval = std::time::Duration::from_millis(interval_ms.max(10));
+    // Subscribed before the first look, so a write between that look
+    // and the wait still wakes it.
+    let change = ris::wake::Change::of(p);
     loop {
         let (stored, _) = p.head()?;
         if stored < len {
@@ -102,7 +105,7 @@ pub(crate) fn watch(
                 }
             }
         }
-        std::thread::sleep(interval);
+        change.wait(Some(std::time::Instant::now() + interval));
     }
 }
 

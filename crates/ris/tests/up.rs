@@ -5,16 +5,20 @@
 //! for the agent tool.
 
 mod common;
+use common::Run;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::mpsc;
 use std::time::Instant;
 
 use serde_json::Value;
+
+/// The seats [`Rig::new`] declares.
+const SEATS: [&str; 3] = ["heron", "rook", "wren"];
 
 struct Rig {
     repo: PathBuf,
@@ -29,9 +33,7 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, agent_script).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&bin.join("fake-agent"), agent_script);
         let rig = Self { repo, bin };
         rig.git(&["init", "-q", "-b", "main"]);
         fs::write(rig.repo.join("README"), "base\n").unwrap();
@@ -43,9 +45,13 @@ impl Rig {
             "[checks.ok]\ncommand = \"true\"\n",
         )
         .unwrap();
+        // ris up starts each seat for one run: these tests read how a
+        // run ended, and the wait for more work that ris up otherwise
+        // asks for is tested in wait_for_work.rs.
         fs::write(
             rig.repo.join(".osiris/config.toml"),
             "denylist = [\"example client\"]\ndocs_item = false\n[runner]\nprogram = \"fake-agent\"\n\
+             wait_for_work = false\n\
              [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n\
              [agents.wren]\nrole = \"auditor\"\n",
         )
@@ -59,8 +65,7 @@ impl Rig {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(&self.repo)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {}", args.join(" "));
     }
 
@@ -70,15 +75,14 @@ impl Rig {
             self.bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        // A home of the test's own, so the skills `ris up` checks for are
+        // in a folder the test controls and never the machine's.
+        let home = self.bin.with_file_name("home");
+        common::ris_command(&self.repo, Some(agent.unwrap_or("person")))
             .args(args)
-            .current_dir(&self.repo)
-            .env("RIS_AGENT", agent.unwrap_or("person"))
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", path)
-            .output()
-            .unwrap()
+            .env("HOME", home)
+            .run()
     }
 
     fn ok(&self, agent: Option<&str>, args: &[&str]) -> String {
@@ -110,6 +114,12 @@ impl Rig {
     /// Wait until `f` holds, or fail at the tests' deadline.
     fn until(&self, what: &str, f: impl Fn(&Self) -> bool) {
         common::until(what, || f(self));
+    }
+
+    /// As [`Rig::until`] for a wait on `seats`' runs: a failure describes
+    /// where each of their runs stood ([`common::run_described`]).
+    fn until_seats(&self, seats: &[&str], what: &str, f: impl Fn(&Self) -> bool) {
+        common::until_seats(&self.repo, seats, what, || f(self));
     }
 }
 
@@ -163,18 +173,34 @@ impl Follower {
         }
     }
 
-    /// Everything it printed, once it has exited.
+    /// Everything it printed, once it has exited and closed its output,
+    /// or fail at the tests' deadline.
     fn finish(mut self) -> String {
-        self.out.extend(self.lines.iter().map(|l| l + "\n"));
-        self.child.wait().unwrap();
-        self.out
+        common::exited(&mut self.child, "the follower");
+        let deadline = Instant::now() + common::DEADLINE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    self.out.push_str(&line);
+                    self.out.push('\n');
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return self.out,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!(
+                        "timed out: the follower's output to close; printed:\n{}",
+                        self.out
+                    )
+                }
+            }
+        }
     }
 }
 
 /// The fake agent prints who it is and waits until a file appears, so
 /// the test decides when each agent stops. As it exits it leaves a
 /// file saying so, which a test can wait for.
-const WAITING_AGENT: &str = "#!/bin/sh\nprintf 'hello from %s\\n' \"$RIS_AGENT\"\n\
+const WAITING_AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
     : > \"$RIS_ROOT/.osiris/gone-$RIS_AGENT\"\nexit 0\n";
 
@@ -199,9 +225,9 @@ fn a_wait_ends_as_soon_as_its_condition_holds() {
 #[should_panic(expected = "timed out: a condition that never holds")]
 fn a_wait_for_what_never_happens_fails_naming_it() {
     common::until_within(
-        "a condition that never holds",
         std::time::Duration::from_millis(100),
         || false,
+        || "a condition that never holds".to_owned(),
     );
 }
 
@@ -235,8 +261,7 @@ fn up_puts_a_worktree_where_the_configuration_says() {
     let porcelain = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(&rig.repo)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         porcelain.stdout.is_empty(),
         "the main checkout stays clean: {}",
@@ -278,8 +303,20 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
         assert!(out.contains(&format!("{seat}: started")), "{out}");
     }
     rig.until("all three running", |r| running(r).len() == 3);
+    // The runner's program is on PATH and the test's home holds no
+    // skills: up says so, writes nothing, and names the command.
+    assert!(
+        out.contains("skills osiris ships are missing or differ for claude (.claude/skills:"),
+        "{out}"
+    );
+    assert!(
+        out.contains("next: `ris skill --install` writes them"),
+        "{out}"
+    );
+    assert!(!rig.bin.with_file_name("home").join(".claude").exists());
+    rig.ok(None, &["skill", "--install"]);
 
-    // Again: nothing to do.
+    // Again, with the skills in place: nothing to do.
     let out = rig.ok(None, &["up"]);
     assert_eq!(
         out.trim(),
@@ -295,10 +332,10 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     // Down: every seat is paused and lets its agent finish.
     let out = rig.ok(None, &["down"]);
     assert!(out.contains("rook: paused"), "{out}");
-    for seat in ["heron", "rook", "wren"] {
+    for seat in SEATS {
         fs::write(rig.repo.join(format!(".osiris/stop-{seat}")), "").unwrap();
     }
-    rig.until("all stopped", |r| running(r).is_empty());
+    rig.until_seats(&SEATS, "all stopped", |r| running(r).is_empty());
     assert_eq!(rig.events("run_stopped").len(), 3);
     assert!(
         rig.repo.with_file_name("repo-rook").exists(),
@@ -322,7 +359,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     assert!(!out.contains("heron"), "{out}");
     rig.until("rook running", |r| running(r) == ["rook"]);
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
-    rig.until("rook stopped", |r| running(r).is_empty());
+    rig.until_seats(&["rook"], "rook stopped", |r| running(r).is_empty());
 
     // Followed with --json, every line out is an envelope: JSON lines,
     // with no text or trailing document mixed in.
@@ -369,15 +406,14 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
         "{out}"
     );
     fs::write(rig.repo.join(".osiris/stop-wren"), "").unwrap();
-    rig.until("wren stopped", |r| running(r).is_empty());
+    rig.until_seats(&["wren"], "wren stopped", |r| running(r).is_empty());
 }
 
 fn head_branch(dir: &std::path::Path) -> String {
     let out = Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
@@ -408,8 +444,7 @@ impl Rig {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(dir)
-            .output()
-            .unwrap();
+            .run();
         assert!(out.status.success(), "git {}", args.join(" "));
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
@@ -544,7 +579,9 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
 
     // Stopped: rebased, with its own commit on top of the phase branch.
     rig.stop_all();
-    rig.until("rook stopped", |r| r.events("run_stopped").len() == 1);
+    rig.until_seats(&["rook"], "rook stopped", |r| {
+        r.events("run_stopped").len() == 1
+    });
     let out = rig.ok(None, &["up", "rook"]);
     assert!(
         out.contains("rook: rebased onto phase/P-1 over its change to AGENTS.md"),
@@ -597,7 +634,9 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
     rig.stop_all();
-    rig.until("rook stopped", |r| r.events("run_stopped").len() == 1);
+    rig.until_seats(&["rook"], "rook stopped", |r| {
+        r.events("run_stopped").len() == 1
+    });
     let out = rig.ok(None, &["up", "rook"]);
     let kept = format!("rook-kept-{}", &own[..12]);
     assert!(
@@ -631,8 +670,7 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     let pick = Command::new("git")
         .current_dir(&wt)
         .args(["cherry-pick", &range])
-        .output()
-        .unwrap();
+        .run();
     assert!(!pick.status.success());
     let unmerged = rig.git_in(&wt, &["diff", "--name-only", "--diff-filter=U"]);
     assert_eq!(unmerged, "shared");
@@ -664,8 +702,8 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
     assert!(
         Command::new("kill")
             .args(["-KILL", &pid])
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success()
     );
     // Its agent is left behind; let it go too, then clear the way for
@@ -689,7 +727,11 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
     );
     assert!(out.contains("rook: started"), "{out}");
     assert_eq!(rook_runs(&rig, "run_stopped"), 1);
-    assert_eq!(rook_runs(&rig, "run_started"), 2);
+    // The new run's start is recorded by the `ris seat start` process up
+    // launched, which may not have reached it when up returns.
+    rig.until("rook's second run is recorded as started", |r| {
+        rook_runs(r, "run_started") == 2
+    });
     // The live ones are left as they are.
     assert!(!out.contains("heron:"), "{out}");
 }
@@ -727,8 +769,8 @@ fn summary_says_when_no_seat_is_running() {
     assert!(
         Command::new("kill")
             .args(["-KILL", &pid])
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success()
     );
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
@@ -800,7 +842,7 @@ fn summary_shows_each_seat_under_its_first_line() {
     // Each run ends its own way, heron's while it holds an item.
     rig.ok(Some("heron"), &["claim", "I-1"]);
     rig.ok(None, &["up"]);
-    rig.until("every seat's run has ended", |r| {
+    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
         seats(r)
             .as_array()
             .unwrap()
@@ -809,13 +851,15 @@ fn summary_shows_each_seat_under_its_first_line() {
     });
     let v = seats(&rig);
     assert_eq!(seat(&v, "heron")["claim"], "I-1");
-    assert_eq!(seat(&v, "heron")["stopped"]["reason"], "ended");
+    // Its run finished normally with the item in hand: holding.
+    assert_eq!(seat(&v, "heron")["stopped"]["reason"], "holding");
+    assert_eq!(seat(&v, "heron")["claim_state"], "claimed");
     assert_eq!(seat(&v, "rook")["stopped"]["reason"], "usage_limit");
     assert_eq!(seat(&v, "rook")["next"], "ris up rook");
     assert_eq!(
         lines(&rig),
         [
-            "heron      stopped: ended, on I-1; `ris logs heron` shows how it ended, `ris up heron` starts it again",
+            "heron      stopped: finished with an item in hand, on I-1; `ris up heron` starts it again to finish what it holds",
             "rook       stopped: usage limit, resets 3:20am (UTC), idle; `ris up rook` once the limit resets",
             "wren       stopped: ended, idle; `ris logs wren` shows how it ended, `ris up wren` starts it again",
         ]
@@ -854,6 +898,11 @@ fn summary_shows_a_running_seat_and_what_it_holds() {
 }
 
 /// A start that fails is reported as failing, with why, not as started.
+/// `ris up` says at once what it saw within its window, so on a loaded
+/// machine a start that has not failed yet is said to have started; in
+/// every case the start's failure ends up in the file it prints to,
+/// which the test waits for. Which line `ris up` writes for a start that
+/// has exited is checked without a window, through `start_of`.
 #[test]
 fn up_reports_a_start_that_fails() {
     let rig = Rig::new("up-fails", WAITING_AGENT);
@@ -861,11 +910,16 @@ fn up_reports_a_start_that_fails() {
     let c = fs::read_to_string(&config).unwrap();
     fs::write(&config, c.replace("fake-agent", "no-such-agent-tool")).unwrap();
     let out = rig.ok(None, &["up", "wren"]);
+    let failure = "could not run `no-such-agent-tool`";
     assert!(
-        out.contains("wren: failed to start: could not run `no-such-agent-tool`"),
+        out.contains(&format!("wren: failed to start: {failure}"))
+            || out.contains("wren: started; "),
         "{out}"
     );
-    assert!(!out.contains("wren: started"), "{out}");
+    let printed = rig.repo.join(".osiris/runs/wren.start");
+    rig.until("wren's start prints its failure", |_| {
+        fs::read_to_string(&printed).is_ok_and(|p| p.starts_with(failure))
+    });
 }
 
 /// A seat marked `start = false` is attended: a person runs it. Up gives
@@ -929,7 +983,7 @@ fn up_and_down_leave_an_attended_seat_alone() {
 /// limit, heron having finished with nothing held, wren cut off with no
 /// result record. A result record is one line of the tool's stream
 /// JSON, with only the keys read.
-const ENDING_AGENT: &str = "#!/bin/sh\ncase \"$RIS_AGENT\" in\n\
+const ENDING_AGENT: &str = "case \"$RIS_AGENT\" in\n\
     rook) echo '{\"type\":\"result\",\"is_error\":true,\"result\":\"You have hit your 5-hour limit - resets 3:20am (UTC)\"}' ;;\n\
     heron) echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing left\"}' ;;\n\
     esac\nexit 0\n";
@@ -953,7 +1007,7 @@ fn status_says_why_each_stopped_seat_stopped() {
         "{seats}"
     );
     rig.ok(None, &["up"]);
-    rig.until("every seat's run has ended", |r| {
+    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
         let v = status(r);
         v["data"]["seats"]
             .as_array()
@@ -1012,7 +1066,7 @@ fn status_says_why_each_stopped_seat_stopped() {
 
 /// Every seat's run finishes normally holding nothing, as a seat's does
 /// when it takes what it was shown for an empty list.
-const FINISHING_AGENT: &str = "#!/bin/sh\n\
+const FINISHING_AGENT: &str = "\
     echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing ready\"}'\nexit 0\n";
 
 /// A seat that stops holding nothing while the open phase has an item
@@ -1031,7 +1085,7 @@ fn a_seat_that_stops_with_work_ready_for_it_is_not_said_to_have_nothing_left() {
         common::validate_output(&[command], &serde_json::to_string(&v).unwrap());
         v
     };
-    rig.until("every seat's run has ended", |r| {
+    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
         json(r, "status")["data"]["seats"]
             .as_array()
             .unwrap()
@@ -1157,14 +1211,11 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
         std::env::var("PATH").unwrap_or_default()
     );
     let follow = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        common::ris_command(&rig.repo, Some("person"))
             .args(args)
-            .current_dir(&rig.repo)
-            .env("RIS_AGENT", "person")
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", &path)
             .stdout(std::process::Stdio::piped())
+            .process_group(0)
             .spawn()
             .unwrap()
     };
@@ -1207,4 +1258,142 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
             .iter()
             .all(|s| seat(&status(&rig), s)["activity"].is_null())
     );
+}
+
+/// The fake agent writes the arguments it was started with, one to a
+/// line, where the test reads them, then waits as `WAITING_AGENT` does.
+const TELLING_AGENT: &str = "\
+    printf '%s\\n' \"$@\" > \"$RIS_ROOT/.osiris/args-$RIS_AGENT\"\n\
+    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
+    exit 0\n";
+
+/// A seat's run can end in the middle of the rebase it does before `ris
+/// merge`, leaving its worktree on a detached head with a conflict. The
+/// worktree is still the seat's: status shows it with the rebase named,
+/// `ris worktree` says it is there and advises removing nothing, and up
+/// starts the seat in it, makes no other, and tells it the rebase is
+/// unfinished.
+#[test]
+fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
+    let rig = Rig::new("up-mid-rebase", TELLING_AGENT);
+    rig.ok(None, &["up", "rook"]);
+    let wt = rig.repo.with_file_name("repo-rook");
+    fs::write(wt.join("shared"), "rook's\n").unwrap();
+    rig.git_in(&wt, &["add", "shared"]);
+    rig.git_in(&wt, &["commit", "-q", "-m", "mine"]);
+
+    // The phase branch adds the same file, differently.
+    let side = rig.repo.with_file_name("repo-side");
+    rig.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "--detach",
+        side.to_str().unwrap(),
+        "phase/P-1",
+    ]);
+    fs::write(side.join("shared"), "the phase's\n").unwrap();
+    rig.git_in(&side, &["add", "shared"]);
+    rig.git_in(&side, &["commit", "-q", "-m", "theirs"]);
+    let tip = rig.git_in(&side, &["rev-parse", "HEAD"]);
+    rig.git(&["update-ref", "refs/heads/phase/P-1", &tip]);
+    rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
+
+    rig.stop_all();
+    rig.until_seats(&["rook"], "rook stopped", |r| {
+        r.events("run_stopped").len() == 1
+    });
+    let rebase = Command::new("git")
+        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+        .args(["rebase", "phase/P-1"])
+        .current_dir(&wt)
+        .run();
+    assert!(!rebase.status.success(), "the rebase stops on the conflict");
+    assert_eq!(head_branch(&wt), "HEAD", "git leaves the head detached");
+
+    let text = rig.ok(None, &["status"]);
+    let line = text.lines().find(|l| l.starts_with("rook ")).unwrap();
+    assert!(
+        line.contains("[rebase of rook onto phase/P-1 unfinished]"),
+        "{text}"
+    );
+    assert!(!line.contains("no worktree"), "{text}");
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
+    let rook = v["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "rook")
+        .unwrap()
+        .clone();
+    assert!(rook["worktree"].is_string(), "{rook}");
+    assert!(rook["branch"].is_null(), "{rook}");
+    assert_eq!(rook["rebase"]["branch"], "rook", "{rook}");
+    assert_eq!(rook["rebase"]["onto"], "phase/P-1", "{rook}");
+
+    let again = rig.ris(None, &["worktree", "rook"]);
+    let said = String::from_utf8_lossy(&again.stderr);
+    assert!(!again.status.success());
+    assert!(said.contains("rook's worktree is already at"), "{said}");
+    assert!(!said.contains("git worktree remove"), "{said}");
+
+    // Up starts it there, and the run is told of the rebase.
+    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+    let args = rig.repo.join(".osiris/args-rook");
+    fs::remove_file(&args).unwrap();
+    let out = rig.ok(None, &["up", "rook"]);
+    assert!(!out.contains("worktree at"), "no worktree is made: {out}");
+    assert!(!out.contains("failed to start"), "{out}");
+    rig.until("rook's run is told its arguments", |_| args.exists());
+    let told = fs::read_to_string(&args).unwrap();
+    assert!(
+        told.contains("a rebase of rook onto phase/P-1 is unfinished in your worktree"),
+        "{told}"
+    );
+    let unmerged = rig.git_in(&wt, &["diff", "--name-only", "--diff-filter=U"]);
+    assert_eq!(unmerged, "shared", "the rebase is left as it was");
+}
+
+/// A path at a seat's place that is no worktree of the repository is
+/// refused, in words that advise removing no worktree; and a seat that
+/// cannot be started does not stop the others named with it.
+#[test]
+fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
+    let rig = Rig::new("up-plain-dir", TELLING_AGENT);
+    let place = rig.repo.with_file_name("repo-rook");
+    fs::create_dir_all(&place).unwrap();
+    fs::write(place.join("notes"), "someone's\n").unwrap();
+
+    let out = rig.ok(None, &["up", "rook", "wren"]);
+    assert!(
+        out.contains("rook: failed to start: ")
+            && out.contains("exists and is not a worktree of this repository"),
+        "{out}"
+    );
+    assert!(!out.contains("git worktree remove"), "{out}");
+    rig.until("wren started", |r| {
+        r.events("run_started")
+            .iter()
+            .any(|e| e["structure"]["seat"] == "wren")
+    });
+    assert!(
+        !rig.events("run_started")
+            .iter()
+            .any(|e| e["structure"]["seat"] == "rook"),
+        "rook is not started"
+    );
+    assert_eq!(
+        fs::read_to_string(place.join("notes")).unwrap(),
+        "someone's\n",
+        "what is there is left as it was"
+    );
+
+    let alone = rig.ris(None, &["worktree", "rook"]);
+    let said = String::from_utf8_lossy(&alone.stderr);
+    assert!(!alone.status.success());
+    assert!(
+        said.contains("exists and is not a worktree of this repository"),
+        "{said}"
+    );
+    assert!(!said.contains("git worktree remove"), "{said}");
 }

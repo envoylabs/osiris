@@ -34,12 +34,24 @@ cd your-repo && ris init --local         # nothing tracked changes
 ris phase open "the goal"               # 1. branches phase/P-1 from main; --branch names it
 ris item add "a task"                    #    or: ris import backlog.toml
 ris up                                   # 2. worktrees, then every seat's agent
-ris ui                                   #    one window on the work, left open: its progress, the phase's map, the backlog and the decisions taken, kept current
+ris ui                                   #    one window on the work, left open: its progress, the phase's map, the backlog, the decisions taken and the metrics, kept current
 ris phase review                         # 3. review: the phase, each queued decision, its changes ranked by risk
 ris map                                  #    and what the phase did to the code: the window's Map view, or a page in the browser
 ris map main..feature                    #    or any git range, in any repository: Rust, TypeScript, Go, Clojure
 ris down && ris phase close              # 4. merges the phase; the rest carries over
 ```
+
+Init gives the project editable starter rules in `.osiris/project-rules.md`
+for a local setup or `docs/project-rules.md` for a tracked setup. Reviews
+and spot checks use the rules the project keeps.
+
+The skills osiris ships (onboarding a project, a code review, a simplify
+pass and a security review) are built into `ris`: `ris skill` lists
+them, and `ris skill --install` writes them into the skills folder of
+each agent tool whose program it finds on PATH; for a tool it does not
+find it writes nothing and says so. When a seat's run stops, what it used is recorded:
+`ris logs <seat>` shows the run's tokens and spend, and `ris show I-n`
+the tokens of the runs that worked the item.
 
 Where a git server makes the merge (`merge_on_close = false`), step 4
 waits for it: push the phase's branch, have it merged there, pull, and

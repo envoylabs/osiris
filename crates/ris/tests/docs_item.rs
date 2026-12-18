@@ -3,18 +3,9 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
+mod common;
+use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -52,7 +43,11 @@ fn a_phase_closes_only_with_its_docs_item_settled() {
         "every declared check: {item}"
     );
 
-    let r = ris(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let r = ris(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(!r.status.success());
     assert!(
         String::from_utf8_lossy(&r.stderr).contains("I-1 (the docs) is not merged"),
@@ -67,7 +62,11 @@ fn a_phase_closes_only_with_its_docs_item_settled() {
         &["item", "add", "docs, rewritten", "--no-checks"],
     );
     ok(&dir, "person", &["item", "supersede", "I-1", "--by", "I-2"]);
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
 
     // Turned off, a phase opens with no docs item.
     let c = fs::read_to_string(&config).unwrap();
@@ -78,5 +77,9 @@ fn a_phase_closes_only_with_its_docs_item_settled() {
     .unwrap();
     let out = ok(&dir, "person", &["phase", "open", "without docs"]);
     assert!(!out.contains("docs up to date"), "{out}");
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
 }

@@ -1,0 +1,7 @@
+#!/bin/sh
+# What a test's stand-in for a program is a link to. It runs the script
+# the test wrote beside the link, named as the link is with .sh after
+# it, with the arguments the stand-in was given.
+# crates/ris/tests/common/stand_in.rs says why a test's script is run
+# through this file and not by its own path.
+exec /bin/sh "$0.sh" "$@"

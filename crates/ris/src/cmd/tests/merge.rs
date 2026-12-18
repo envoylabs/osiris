@@ -1,7 +1,79 @@
 use ris::project::CliError;
-use ris_core::ids::ItemId;
+use ris_core::event::Structure;
+use ris_core::ids::{CommitHash, ItemId};
 
-use super::{RebaseOutlook, one_commit_beyond, refuse_rebase};
+use super::{
+    RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, one_commit_beyond,
+    refuse_rebase,
+};
+
+fn checked(item: ItemId, commit: &str) -> Structure {
+    Structure::MergeChecked {
+        item,
+        commit: CommitHash(commit.to_owned()),
+    }
+}
+
+fn merged(item: ItemId, commit: &str) -> Structure {
+    Structure::ItemMerged {
+        item,
+        commit: CommitHash(commit.to_owned()),
+    }
+}
+
+#[test]
+fn a_merge_left_unrecorded_is_of_a_commit_a_merge_of_the_item_checked_and_no_merge_names() {
+    let item = ItemId(7);
+    let other = ItemId(8);
+    let left = |log: &[Structure]| {
+        let log: Vec<&Structure> = log.iter().collect();
+        merge_left_unrecorded(&log, item, "abc")
+    };
+    assert!(left(&[checked(item, "abc")]));
+
+    // Nothing checked, another commit checked (the item's commit was
+    // amended after), or the commit checked as another item's.
+    assert!(!left(&[]));
+    assert!(!left(&[checked(item, "def")]));
+    assert!(!left(&[checked(other, "abc")]));
+    // A commit the log records as merged, for any item, is not left;
+    // a merge recorded at another commit does not change the answer.
+    assert!(!left(&[checked(item, "abc"), merged(item, "abc")]));
+    assert!(!left(&[checked(item, "abc"), merged(other, "abc")]));
+    assert!(left(&[checked(item, "abc"), merged(other, "def")]));
+}
+
+#[test]
+fn a_worktree_that_holds_more_than_the_commit_is_refused_naming_the_files() {
+    let item = ItemId(7);
+    let before = |status| refusal(holds_only_the_commit(item, status, Seen::BeforeChecks));
+    assert_eq!(before(""), None);
+
+    // Git's lines as `git` hands them over: the first has lost its
+    // leading space, the others keep theirs.
+    let why = before("M src/a.rs\n M src/b.rs\nA  staged.rs\n?? new.txt").unwrap();
+    assert!(
+        why.starts_with(
+            "refused: your worktree holds changes that are not in I-7's commit \
+             (src/a.rs, src/b.rs, staged.rs, new.txt), and the checks would run on them"
+        ),
+        "{why}"
+    );
+    assert!(why.contains("run `ris merge I-7` again"), "{why}");
+
+    // Past ten, the rest are counted.
+    let many: String = (0..13).map(|n| format!("?? f{n}\n")).collect();
+    let why = before(&many).unwrap();
+    assert!(why.contains("f9 and 3 more)"), "{why}");
+    assert!(!why.contains("f10"), "{why}");
+
+    // After the checks, the refusal says they did not check the commit.
+    let why = refusal(holds_only_the_commit(item, "?? out.log", Seen::AfterChecks)).unwrap();
+    assert!(
+        why.starts_with("refused: your worktree changed while I-7's checks ran (out.log)"),
+        "{why}"
+    );
+}
 
 /// The message of a refusal, or `None` when nothing was refused.
 fn refusal(result: Result<(), CliError>) -> Option<String> {

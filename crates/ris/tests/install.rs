@@ -5,6 +5,7 @@
 //! A failed build leaves the last good program in place.
 
 mod common;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,21 +16,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> Output {
@@ -144,16 +133,10 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
             .map(|s| s.trim().to_owned())
     };
     let close = |program: &Path| {
-        Command::new(program)
-            .args(["phase", "close", "--unreviewed"])
-            .current_dir(&dir)
-            .envs(common::GIT_IDENTITY)
-            .env("RIS_UNDER_TEST", env!("CARGO_BIN_EXE_ris"))
-            .env("RIS_AGENT", "person")
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap()
+        common::program_command(program, &dir, Some("person"))
+            .args(["phase", "close", "--unreviewed", "--skip-reviews"])
+            .env("RIS_UNDER_TEST", common::RIS)
+            .run()
     };
     ok(&dir, "heron", &["claim", "I-1"]);
     ok(&dir, "heron", &["done", "I-1"]);
@@ -170,7 +153,7 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
         );
     };
 
-    let out = close(Path::new(env!("CARGO_BIN_EXE_ris")));
+    let out = close(Path::new(common::RIS));
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     let err = stderr(&out);
     assert!(err.contains("installed ris from"), "{err}");
@@ -186,7 +169,7 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
 
     // Again, with the build current, by a program that is not the
     // installed one: refused, though nothing is left to install.
-    let out = close(Path::new(env!("CARGO_BIN_EXE_ris")));
+    let out = close(Path::new(common::RIS));
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     let err = stderr(&out);
     assert!(!err.contains("installed ris from"), "{err}");

@@ -59,6 +59,11 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 - `ris done` and `ris merge` exit 3 when a check fails. The output is
   evidence under `.osiris/evidence/`, named in the message. Fix and run
   again.
+- An item you hold is finished before you claim another. `ris inbox`
+  names each item you hold, claimed or done and not merged, with what
+  it needs next: for a done item, its one commit if your branch has
+  none, and then `ris merge`. A session that starts holding one
+  carries it on from there.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person
@@ -72,6 +77,11 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   phase is open. Tagging an item for a later phase (`--phase P-9`,
   `ris item phase I-7 P-9`) is planning: the person's and the
   advisor's, and `ris` refuses any other seat.
+- An item raised to fix work that has merged names that work:
+  `ris item add --reworks I-7 "..."`. Where the fault is in older
+  code, `ris item changed <path>:<line>` names the item that last
+  changed the line. Work not yet merged is not reworked: its fault is
+  a finding for its author.
 - A question that stops you goes into `ris`, never only into your
   output: raise it as a decision about the item (see Decisions), set
   the item aside, and take another. Nobody reads a question left in a
@@ -88,7 +98,12 @@ the phase branch forward by a ref update, one merge at a time. If your
 change conflicts with work merged before it, or the combined tree fails
 a check, the merge is refused and nothing moves: rebase onto the phase
 branch yourself, fix, and run `ris merge` again. That is how a later
-item is kept from undoing an earlier one.
+item is kept from undoing an earlier one. The checks run in your
+worktree, so it holds the commit and nothing else, uncommitted or
+untracked, from `ris merge` until the merge ends. `ris merge` looks at
+the worktree before it starts and again when the checks end, and
+refuses a merge where it holds more at either look; a change made and
+undone in between is not seen, so make none.
 
 ## Decisions
 
@@ -120,6 +135,55 @@ The test is the cost of reversing, not whether reversal is possible.
   Adding a dependency is substantive. Prefer an existing library to
   writing the thing yourself; raise the dependency rather than working
   around it. Never take a substantive decision yourself; `ris` refuses.
+
+### Writing a decision for the person
+
+The person reads a queued decision without having followed the work,
+and the decisions are their part of a phase. Write each for that
+reader.
+
+- The question says in one sentence what the person is asked to choose,
+  as what `ris` or the project will then do, in the words the person
+  would use for it. It names no key, function, file, event or part of
+  an item; those go in the case, with file and line.
+- Each option says in one sentence what happens if it is chosen, from
+  the person's side, and says so where it is what happens today.
+- An option that adds or changes a command names the command or the
+  flag as the person would type it, and says whether a command that
+  exists behaves differently afterwards. A name the person has to read
+  to judge the option is not left to the builder.
+- No general word stands in for the thing itself: not a form, a
+  mechanism or a shape, but the command, the file or the step.
+- A decision asks one thing: two questions are two decisions.
+- A change that is already merged and needed the person's say is put
+  as that, by itself: what was changed, who is touched by it, and
+  whether it stays.
+- The case opens with what happened and what is asked, in the same
+  plain words, before any detail. It then walks through what happens
+  under each option step by step, starting from what the person types,
+  and says what happens today in the same way.
+
+One decision, written both ways. Not this, which names keys, a function
+and a part of an item, and asks two things:
+
+```
+--question "Should holding and claim_state keep covering a done item per part Five of I-7, and should next() start a seat stopped as holding?"
+--option "keep, and build part Five" --option "revert"
+```
+
+But this, and what to build next as a decision of its own:
+
+```
+--question "Does a seat stay shown as holding an item it has finished and not yet merged, in ris inbox and ris status, as a change already merged made it?"
+--option "It stays: a seat is shown holding an item from ris claim until its merge"
+--option "It goes back to how it was: a seat is shown holding an item only until ris done"
+```
+
+A decision puts a judgement to the person. The facts it rests on are
+yours to check before you raise it, and its case quotes them; a
+decision never asks the person to find a fact out (read documentation,
+run a search, look a thing up). Where you cannot reach what would check
+a fact, that is a setup fault (Person actions), not a decision.
 
 ### What follows from a decision
 
@@ -159,7 +223,10 @@ When you are blocked, raise one of three things and take another item:
   the work: a path you cannot write, a host you cannot reach, a command
   you may not run. `ris seat fault "what is missing, and what needed
   it"`. It is not a decision: the person fixes the configuration, and
-  `ris status` shows it until your seat's next run.
+  `ris status` shows it until your seat's next run. When what you
+  cannot reach is what would check a fact (a documentation host, a
+  tool), name the host or the tool and the fact that needed it, take
+  another item, and build nothing on the unchecked fact.
 - **An item**, for a fault in the harness or the code:
   `ris item add "what is wrong and what fixes it"`.
 - **A decision**, for a judgement, as under Decisions. When what you
@@ -169,6 +236,15 @@ When you are blocked, raise one of three things and take another item:
 
 Never mark an action done; `ris` refuses. Never do the person's part
 of the work by another route.
+
+## Facts from outside the repository
+
+A fact taken from documentation outside the repository (a tool's
+behaviour, a path it reads, a format it writes) is recorded where it is
+used with the page, the section, the words quoted and the date read: in
+an item's text as in a comment in the code. A seat that cannot fetch
+the page can then tell that the fact was checked, and when. A fact
+recorded without them is unchecked, and is said to be.
 
 ## Confidentiality: the ground rule
 
@@ -199,6 +275,13 @@ The one fixed wait a test may keep is a wait whose length is itself
 what the test checks (that nothing happens within it, or that a limit
 is passed), with a comment beside it saying so.
 
+Every wait is bounded. A test that waits for a condition, or for a
+process it started, has a deadline; when the deadline passes the test
+fails saying what it waited for, and stops the process with everything
+it started. The deadline bounds a hang and is no measure of speed: it
+is long enough that no machine fails it by being slow, and it is one
+named value the tests share.
+
 ## Messages
 
 Typed and targeted; no broadcasts.
@@ -222,7 +305,63 @@ that should have been substantive. Findings go to the author with
 `ris send <author> --kind finding --about I-n "..."`; a finding the
 author disputes is raised as a substantive decision. `ris audit I-n`
 records the review. Merges never wait for it: findings are fixed
-forward.
+forward. A fault the auditor raises as an item, rather than as a
+finding, names the merged work it corrects with `ris item add
+--reworks I-n`.
+
+An auditor reads the open phase's queued decisions as it reads its
+items, each as the person will (`ris eli5 D-n`), against Writing a
+decision for the person. Where a question or an option cannot be
+answered without reading the code, it sends the seat that raised the
+decision a finding about the decision's item. `ris` has no command
+that changes a queued decision's question or its options, so what the
+person reads there stays as it was raised. That seat attaches the case
+again (`ris decision explain`, which replaces the case), and the case
+opens by restating the question and each option in plain words.
+
+What an auditor looks for in the code is in three skills osiris ships,
+each a procedure over a change set: the review (`ris skill
+osiris-review`) for defects, the simplify pass (`ris skill
+osiris-simplify`) for code that could be said more simply, and the
+security review (`ris skill osiris-security`) for what a change
+exposes. A finding of any of them goes to the author as above, or into
+`ris` as an item (`ris item add`) where the fault is older than the
+item reviewed. A finding is written without the secret, the name or
+the machine it is about: it says where the secret is, never what it
+is.
+
+Each of the three is also done once in a phase over the phase's whole
+change set, from its start to the tip of its work, when every item of
+the phase has merged: `ris audit` then lists the kinds still to do.
+For each, the auditor follows the kind's skill and records the review:
+
+```
+ris audit --review code --raised I-12 --raised I-13
+```
+
+The kind is `code`, `simplify` or `security`. What such a review finds
+goes into the open phase as items, each naming the item of the phase
+it corrects (`ris item add --reworks I-n "..."`), so that the builders
+fix it before the phase closes; a fault in code the phase did not
+change goes to the backlog (`--phase none`). `--raised` names the
+items the review added. An item that merges after a kind was recorded
+does not ask for that kind again. `ris phase close` is refused while a
+kind has no review recorded, unless the person's close skips it.
+
+Once in each phase the auditor runs `ris audit --spot-check` and reads
+each numbered function at the printed commit against the rules the
+seats read, including the project's own rules. For each finding it runs
+`ris audit --pick N --place N --finding "what breaks the rule and how to fix it"`.
+Add `--about I-n` for a changed file or a fault in what a phase item
+must deliver. That finding becomes an open-phase item and names the
+item it bears on. Other findings become backlog items.
+The project's `[spot_check]` table sets `scope` to `codebase`
+(the default), `changeset`, or `off`, and `count` to the number of
+functions to draw (default 12). After reading the places and recording findings, run `ris audit --review spot-check`.
+The close requires completion unless the check is off or the person uses
+`--skip-spot-check` or `--skip-reviews`.
+Once all eligible functions have been
+drawn, a pick can return fewer places.
 
 As it reads the phase's diffs, an auditor records how closely the
 person should read each changed file, for the map (`ris map`):
@@ -245,18 +384,35 @@ later one stands. Only an auditor records one.
 An advisor works beside the person and never writes to the tree. It
 reads, adds items (`ris item add`), sends messages (`ris send`), puts
 judgements to the person (`ris decision raise --substantive`, then
-`ris decision explain`), and follows taken decisions up as the other
-seats do (What follows from a decision). `ris` refuses it everything
+`ris decision explain`), follows taken decisions up as the other
+seats do (What follows from a decision), and records when a closed
+phase's work was pushed where git does not show it (`ris phase
+pushed`). `ris` refuses it everything
 else: claiming, finishing, merging, releasing, deciding, a mechanical
 decision (which is taken as it is raised), recording a review, running
 checks, and any command that changes the harness.
 
+## Skills
+
+Osiris ships skills, procedures for a kind of work, and every seat
+reads them the same way, whatever its agent tool has loaded: `ris
+skill` lists them with what each is for, and `ris skill <name>` prints
+one. Follow a skill as its text says.
+
+Three of them read a change set, a range of commits, and report on it:
+the review (`ris skill osiris-review`) looks for defects, the
+simplify pass (`ris skill osiris-simplify`) for code that could be
+said more simply, and the security review (`ris skill
+osiris-security`) for what a change exposes. A writing seat may run
+the simplify pass over its own change before `ris done`, and makes the
+changes it finds itself; nothing waits for it.
+
 ## Onboarding a project
 
 To load an existing project's backlog and standing decisions, follow
-the osiris-onboard skill (in the osiris repository under
-`skills/osiris-onboard`): checks first, then what the log already
-holds, then an import file kept in `.osiris/`, checked with `ris import
+the osiris-onboard skill (`ris skill osiris-onboard`): checks first,
+then what the log already holds, then an import file kept in
+`.osiris/`, checked with `ris import
 --dry-run`, approved by the person, then imported. Never record a
 decision the project has not made; import an undecided question open,
 for the person to answer.

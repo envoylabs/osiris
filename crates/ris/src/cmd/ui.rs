@@ -1,11 +1,11 @@
 //! `ris ui`: one window on the work, left open. The window shows one
-//! page with four views, the progress of the work, the map of the open
-//! phase, the items outside it and the decisions taken
-//! (`ris::render::work_page`); each view asks the window for its own
-//! document on a timer (`ris::follow`), and the window answers with the
-//! latest, which a follower keeps current (`ris::progress`,
-//! `ris::map_live`, and `ris::log_follower` for `ris::backlog` and
-//! `ris::decisions`).
+//! page with five views, the progress of the work, the map of the open
+//! phase, the items outside it, the decisions taken and what the work
+//! cost and how it went (`ris::render::work_page`); each view asks the
+//! window for its own document on a timer (`ris::follow`), and the
+//! window answers with the latest, which a follower keeps current
+//! (`ris::progress`, `ris::map_live`, and `ris::log_follower` for
+//! `ris::backlog`, `ris::decisions` and `ris::metrics_view`).
 //!
 //! The command starts the window as a process of its own, `ris` run
 //! again to hold it (`ris::ui`), waits until it is shown and gives the
@@ -91,13 +91,25 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
         let never = std::sync::atomic::AtomicBool::new(false);
         ris::map_live::follow(map, ris::progress::EVERY, &never);
     });
-    // The items outside the open phase and the decisions taken, each
-    // built from the log alone and followed the same way.
+    // The items outside the open phase, the decisions taken and the
+    // measurements, each built from the log alone and followed the same
+    // way.
     let (first_backlog, latest_backlog) =
         follow_log(ris::backlog::follower(Project::open(&p.root)?));
     let (first_decisions, latest_decisions) =
         follow_log(ris::decisions::follower(Project::open(&p.root)?));
-    let page = ris::render::work_page(&first, &first_map, &first_backlog, &first_decisions, view);
+    let (first_metrics, latest_metrics) =
+        follow_log(ris::metrics_view::follower(Project::open(&p.root)?));
+    let page = ris::render::work_page(
+        &ris::render::Firsts {
+            progress: &first,
+            map: &first_map,
+            backlog: &first_backlog,
+            decisions: &first_decisions,
+            metrics: &first_metrics,
+        },
+        view,
+    );
     let Err(why) = ris_window::show_live(
         "ris",
         page,
@@ -111,6 +123,9 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
             }),
             ris_window::Live::new(&format!("/{}", ris::decisions::ASKS), move || {
                 latest_decisions.get()
+            }),
+            ris_window::Live::new(&format!("/{}", ris::metrics_view::ASKS), move || {
+                latest_metrics.get()
             }),
         ],
         || say(ris::map::SHOWN),

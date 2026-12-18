@@ -28,6 +28,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+pub mod metrics;
+
 use crate::config::Role;
 use crate::render::JSON_FORMAT;
 
@@ -73,6 +75,14 @@ pub struct Item {
     /// The decisions it carries out, in id order; absent when none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub carries: Vec<DecisionId>,
+    /// The merged item whose work it corrects; absent when it names
+    /// none. Unlike `depends_on`, it holds nothing back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reworks: Option<ItemId>,
+    /// The items added to correct its merged work, in the order added;
+    /// in `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reworked_by: Option<Vec<ItemId>>,
     /// The decisions about it; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decisions: Option<Vec<Decision>>,
@@ -83,6 +93,39 @@ pub struct Item {
     /// reader did not send, newest first; in `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub messages: Option<Vec<Message>>,
+    /// The tokens the runs that worked it used on it, by seat and model,
+    /// summed over the runs, as their `run_used` events give them to it;
+    /// in `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<ItemTokens>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<metrics::ItemMetrics>,
+}
+
+/// The tokens one seat's runs on one model used on an item.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ItemTokens {
+    pub seat: AgentName,
+    /// The model, in the agent tool's own naming; null where the runs'
+    /// output names none.
+    pub model: Option<String>,
+    /// Exactly the item's. A count is null where a run that gave it
+    /// some could not say it (a run with no closing report gives no
+    /// output tokens).
+    pub exact: ris_core::primitives::ModelTokens,
+    /// What was used across this item's work and other work and not
+    /// divided, so given to none: one entry for each set of items it
+    /// was used across, this item among them, in the order first met
+    /// in the log.
+    pub shared: Vec<SharedTokens>,
+}
+
+/// Tokens used across the work on several items, or on one item and
+/// work that was no item's, and given to none of them.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SharedTokens {
+    pub items: Vec<ItemId>,
+    pub tokens: ris_core::primitives::ModelTokens,
 }
 
 /// One run of a check against an item.
@@ -230,7 +273,7 @@ pub struct GraphNode {
 pub struct GraphEdge {
     pub from: String,
     pub to: String,
-    /// `blocks`, `informs` or `met`.
+    /// `blocks`, `informs`, `met` or `reworks`.
     pub kind: &'static str,
 }
 
@@ -255,7 +298,11 @@ pub enum Inbox {
         checks: Option<Vec<String>>,
     },
     Seat {
+        /// The items it has in hand: those it claimed, and those it
+        /// finished (done) that have not merged.
         holding: Vec<Item>,
+        /// For each item in `holding`, in its order, what it needs next.
+        next: Vec<HeldNext>,
         /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
         /// The ids of the current messages, newest first: those about
@@ -268,6 +315,16 @@ pub enum Inbox {
         #[serde(skip_serializing_if = "Option::is_none")]
         checks: Option<Vec<String>>,
     },
+}
+
+/// What an item a seat has in hand needs next.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct HeldNext {
+    pub item: ItemId,
+    /// In words, ending in the command that carries it on: `ris done`
+    /// for a claimed item, `ris merge` for a done one, after its commit
+    /// where the seat's branch has none.
+    pub next: String,
 }
 
 /// `ris report`: the phase report, or that there is no phase yet.
@@ -283,6 +340,8 @@ pub enum Report {
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PhaseReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_check: Option<SpotTotals>,
     pub phase: PhaseHead,
     pub items: Vec<Item>,
     pub tally: crate::render::Tally,
@@ -355,8 +414,11 @@ pub struct SummarySeat {
     /// Its agent is running now. A run whose process is gone is not
     /// running, whatever the log says.
     pub running: bool,
-    /// The item it holds; null when it is idle.
+    /// The item it has in hand: one it claimed, or one it finished
+    /// (done) that has not merged; null when it is idle.
     pub claim: Option<String>,
+    /// That item's state, `claimed` or `done`; null when it is idle.
+    pub claim_state: Option<&'static str>,
     /// For a running seat: what it last did and how long ago.
     pub activity: Option<crate::status::Activity>,
     /// For a seat not running that has run: why it stopped, as
@@ -402,6 +464,58 @@ pub struct PhaseState {
     /// the phase's work now, as `ris phase close` asks: nothing has
     /// reached the phase's branch since, by a merge or otherwise.
     pub reviewed: bool,
+    pub spot_check: crate::spot::Standing,
+    /// Where each of the three reviews an auditor does over the phase
+    /// stands, in the order code, simplify, security.
+    pub reviews: Vec<KindReview>,
+}
+
+/// One kind of review over a phase's change set, and where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct KindReview {
+    pub kind: ris_core::primitives::ReviewKind,
+    /// The skill a review of this kind follows, as `ris skill` names it.
+    /// The spot check follows no skill: its row holds the words
+    /// `spot check`, which `ris skill` does not take.
+    pub skill: String,
+    /// An auditor recorded one for the phase.
+    pub done: bool,
+    /// The auditor seat that recorded the latest one; null when none.
+    pub seat: Option<String>,
+    /// The commit at the head of the phase's work when it was recorded;
+    /// null when none, or the project is not in git.
+    pub tip: Option<String>,
+    /// How many of the phase's items have merged since it was recorded;
+    /// null when none was.
+    pub merged_since: Option<u32>,
+    /// The phase was closed without it: the close skipped this kind.
+    pub skipped: bool,
+}
+
+/// An item a review of the phase added for what it found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RaisedByReview {
+    pub item: ItemId,
+    /// The kinds of review that named it.
+    pub kinds: Vec<ris_core::primitives::ReviewKind>,
+    /// Where the item stands, as `ris report` words it.
+    pub state: String,
+    /// Its phase; null in the backlog.
+    pub phase: Option<PhaseId>,
+}
+
+/// `ris audit --review`: the review of a kind recorded for the phase.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ReviewRecorded {
+    pub phase: PhaseId,
+    pub kind: ris_core::primitives::ReviewKind,
+    /// The auditor seat that recorded it.
+    pub seat: String,
+    /// The commit at the head of the phase's work; null when the project
+    /// is not in git.
+    pub tip: Option<String>,
+    /// The items the review added for what it found.
+    pub raised: Vec<ItemId>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -453,7 +567,23 @@ pub struct EvidenceContent {
 /// `ris audit` with no item.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct AuditQueue {
+    /// The open phase, while its spot check is owed: from the time it
+    /// is due until `ris audit --review spot-check` records it, whether
+    /// or not its pick is drawn. Absent when none is owed, and for the
+    /// person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_check_due: Option<PhaseId>,
+    /// Whether the owed spot check's pick is drawn: when `false`, the
+    /// next step is `ris audit --spot-check`; when `true`, reading the
+    /// pick and recording the review. Present only beside
+    /// `spot_check_due`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_check_drawn: Option<bool>,
     pub queue: Vec<Item>,
+    /// The kinds of review over the open phase's whole change set that
+    /// are due: those with none recorded, once every item of the phase
+    /// has merged. Empty before then, and for the person.
+    pub reviews_due: Vec<ris_core::primitives::ReviewKind>,
 }
 
 /// `ris audit I-n`.
@@ -468,9 +598,37 @@ pub struct Audited {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Audit {
+    Pick(SpotPick),
+    Finding(SpotFinding),
     Queue(AuditQueue),
     Recorded(Audited),
     Risk(RiskRecorded),
+    Review(ReviewRecorded),
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotPick {
+    pub phase: PhaseId,
+    pub pick: Option<u64>,
+    pub commit: Option<String>,
+    pub places: Vec<crate::spot::Place>,
+    pub off: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotFinding {
+    pub goal: String,
+    pub pick: u64,
+    pub place: usize,
+    pub item: ItemId,
+    pub about: Option<ItemId>,
+    pub phase: Option<PhaseId>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SpotTotals {
+    pub places: usize,
+    pub items: usize,
 }
 
 /// `ris claim`: the brief.
@@ -548,6 +706,21 @@ pub struct ItemAdded {
     pub item: ItemId,
     /// The phase it is tagged for; null when it has none.
     pub phase: Option<PhaseId>,
+}
+
+/// `ris item changed`: what last changed one line of a file.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct LineChanged {
+    /// The file, as the command named it.
+    pub path: String,
+    pub line: u32,
+    /// The commit that last changed the line; null where the change is
+    /// not committed yet.
+    pub commit: Option<String>,
+    /// The item whose work that commit is: the item the log records as
+    /// merged at it, or else the item its `Item:` trailer names; null
+    /// where it is no item's.
+    pub item: Option<ItemId>,
 }
 
 /// `ris item phase`.
@@ -691,6 +864,10 @@ pub struct Init {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Rules {
+    Starter {
+        source: String,
+        created: bool,
+    },
     Text {
         rules: String,
     },
@@ -711,6 +888,78 @@ pub enum Rules {
         checked: String,
         current: bool,
     },
+}
+
+/// `ris skill`: the skills osiris ships, or with a name that skill's
+/// text.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Skills {
+    List {
+        skills: Vec<SkillEntry>,
+    },
+    Text {
+        name: String,
+        description: String,
+        /// The skill's `SKILL.md` as shipped, front matter and all.
+        text: String,
+    },
+    /// `--install`, or with `--check` what it would write.
+    Tools {
+        /// Whether this was `--check`, which writes nothing.
+        check: bool,
+        tools: Vec<SkillTool>,
+    },
+}
+
+/// One agent tool's user skills folder, as `ris skill --install` and
+/// `ris up` find it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SkillTool {
+    /// The adapter's name, as a seat's `runner` names it.
+    pub tool: String,
+    /// The program looked for on PATH.
+    pub program: String,
+    pub found: bool,
+    /// The tool's user skills folder, relative to the home directory.
+    pub folder: String,
+    /// The shipped skills with no folder there, before anything was
+    /// written; empty for a tool not found.
+    pub missing: Vec<String>,
+    /// The shipped skills whose folder there was not as shipped.
+    pub differs: Vec<String>,
+    /// The shipped skills whose name there is held by something that is
+    /// not a folder, which an install leaves alone; empty for a tool not
+    /// found.
+    pub blocked: Vec<String>,
+    /// The skills written: with `--install`, those missing and those
+    /// that differed; always empty with `--check` and from `ris up`.
+    pub wrote: Vec<String>,
+}
+
+impl SkillTool {
+    /// A tool as the check found it, with the skills written.
+    pub fn of(t: &crate::skills::ToolSkills, wrote: &[&str]) -> Self {
+        let owned = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect();
+        SkillTool {
+            tool: t.tool.to_owned(),
+            program: t.program.clone(),
+            found: t.found,
+            folder: t.folder.to_owned(),
+            missing: owned(&t.missing),
+            differs: owned(&t.differs),
+            blocked: owned(&t.blocked),
+            wrote: owned(wrote),
+        }
+    }
+}
+
+/// A skill osiris ships, as `ris skill` lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SkillEntry {
+    pub name: String,
+    /// What it is for, from its front matter.
+    pub description: String,
 }
 
 /// `ris worktree`.
@@ -822,6 +1071,10 @@ pub struct Up {
     pub changed: Vec<String>,
     pub not_in_file: Vec<String>,
     pub attended: Vec<String>,
+    /// The agent tools found on PATH whose user skills folder lacks a
+    /// skill osiris ships or holds one not as shipped; nothing is
+    /// written, and `ris skill --install` puts them right.
+    pub skills_behind: Vec<SkillTool>,
 }
 
 /// `ris down`.
@@ -870,11 +1123,37 @@ pub struct PhaseOpened {
     /// The items that were tagged for the phase and whose tags were
     /// moved on to the phase after it instead.
     pub moved_on: Vec<ItemId>,
+    /// The pushes of closed phases recorded as the phase opened, with
+    /// `[push] record = "reflog"`; empty with it off.
+    pub pushes: Vec<PushRecorded>,
+    /// Why the remote-tracking branch could not be read for pushes;
+    /// null where it was read, or `[push]` is off.
+    pub push_not_read: Option<String>,
+}
+
+/// A closed phase's push, recorded: by `ris phase open` from the
+/// remote-tracking branch's reflog, or by `ris phase pushed`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PushRecorded {
+    pub phase: PhaseId,
+    /// The remote-tracking branch it reached, as a full ref; null for a
+    /// push recorded by hand.
+    pub branch: Option<String>,
+    /// When, in milliseconds since the Unix epoch.
+    pub pushed_at_ms: u64,
+    pub source: ris_core::primitives::PushSource,
+    /// From the phase's close to the push, in milliseconds; null where
+    /// the push is recorded as earlier than the close.
+    pub after_close_ms: Option<u64>,
 }
 
 /// `ris phase review`: the review recorded, and what it covered.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct PhaseReviewed {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spot_checks: Vec<SpotPick>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spot_findings: Vec<SpotFinding>,
     pub phase: PhaseId,
     /// The commit at the head of the phase's work that was reviewed;
     /// null when the project is not in git.
@@ -886,6 +1165,13 @@ pub struct PhaseReviewed {
     /// The change set, as `ris map --json` gives it; null when it
     /// cannot be read (the project is not in git).
     pub map: Option<Box<Map>>,
+    pub spot_check: crate::spot::Standing,
+    /// Where each of the three reviews an auditor does over the phase
+    /// stands, in the order code, simplify, security.
+    pub reviews: Vec<KindReview>,
+    /// The items those reviews raised, in id order, and where each
+    /// stands.
+    pub raised: Vec<RaisedByReview>,
 }
 
 /// `ris phase close`.
@@ -896,6 +1182,9 @@ pub struct PhaseClosed {
     pub phase: Report,
     /// What the closing merge did, in words.
     pub closing_merge: String,
+    /// The kinds of review the phase was closed without, as the close's
+    /// flags skipped them; empty when each was done.
+    pub skipped_reviews: Vec<ris_core::primitives::ReviewKind>,
 }
 
 /// `ris status`.
@@ -905,6 +1194,10 @@ pub struct Status {
     /// How many taken decisions wait for a follow-up: what `ris
     /// decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
+    pub spot_check: Option<crate::spot::Standing>,
+    /// Where each of the three reviews an auditor does over the open
+    /// phase stands; empty with no phase open.
+    pub reviews: Vec<KindReview>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -913,7 +1206,15 @@ pub struct SeatStatus {
     pub role: Role,
     pub worktree: Option<String>,
     pub branch: Option<String>,
+    /// A rebase left unfinished in the seat's worktree: the branch it
+    /// is of and what it is onto; null when none is. While one is,
+    /// `branch` is null, since git leaves the head detached for it.
+    pub rebase: Option<crate::status::Rebase>,
+    /// The item it has in hand: one it claimed, or one it finished
+    /// (done) that has not merged; null when it is idle.
     pub claim: Option<String>,
+    /// That item's state, `claimed` or `done`; null when it is idle.
+    pub claim_state: Option<&'static str>,
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
     pub uncommitted: Option<u32>,
@@ -924,6 +1225,10 @@ pub struct SeatStatus {
     /// For a seat not running that has run: why it stopped. Null while
     /// it runs and before its first run.
     pub stopped: Option<crate::status::Stopped>,
+    /// What the seat's latest run that has stopped used and how long it
+    /// ran, as the log records it when a run stops. Null before a run
+    /// has stopped, and for a run whose output reported no use.
+    pub last_run: Option<crate::status::RunUse>,
     /// The runner adapter the seat's next run uses, by name.
     pub runner: String,
     /// The model the seat's binding asks for, in the agent tool's own
@@ -941,6 +1246,38 @@ pub struct SeatStatus {
     /// What holds the seat on that agent tool, a line each, where that
     /// is not the per-role list of commands; empty where it is.
     pub held_by: Vec<String>,
+    /// The work of `ris done` or `ris merge` that the seat's commands
+    /// left running apart from them; empty where none runs.
+    pub work: Vec<SeatWork>,
+}
+
+/// A piece of work running apart from the command that started it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SeatWork {
+    pub item: ItemId,
+    /// The command whose work it is: `done` or `merge`.
+    pub command: String,
+    /// Whether a command waits for it. False once every command that
+    /// waited was cut off: the work runs on to its end all the same,
+    /// and the command run again joins it.
+    pub waited: bool,
+    /// For a merge, where it stands with the merge lock: null for the
+    /// work of `ris done`, and where no merge records holding the lock.
+    pub merge_lock: Option<SeatMergeLock>,
+}
+
+/// Where a merge running apart from its command stands with the merge
+/// lock, as the merge that holds it records.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SeatMergeLock {
+    /// Whether this merge holds the lock; false while it waits for the
+    /// one that does.
+    pub holds: bool,
+    /// What the merge holding the lock merges: an item's id, or a
+    /// phase's for its closing merge.
+    pub holder: String,
+    /// The seat that merge is for.
+    pub holder_seat: String,
 }
 
 /// `ris scan`, clean. A hit is the `leak` error instead.
@@ -1189,6 +1526,11 @@ pub struct Progress {
     /// since has succeeded: the rest of the document is the last one
     /// built. Null while looks succeed.
     pub look_error: Option<String>,
+    /// The configuration or the checks file changed while the window
+    /// was open and can no longer be read as text or no longer parses:
+    /// the seats are as the last one that parsed gives them. False
+    /// outside a window that follows the work.
+    pub config_unreadable: bool,
 }
 
 /// An item as the progress page lists it.
@@ -1318,6 +1660,44 @@ pub struct Decisions {
     pub look_error: Option<String>,
 }
 
+/// What the work cost and how it went, for the window's Metrics view to
+/// draw: every phase, each with what `ris metrics P-n --json` gives and
+/// what `ris metrics I-n --json` gives for each of its items, built by
+/// the same functions. Built from the log alone.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MetricsView {
+    /// What the view says at its top.
+    pub line: String,
+    /// The phase the view opens on: the open phase, or the last closed
+    /// where none is open, as `ris metrics` with no id chooses; null
+    /// when no phase has opened.
+    pub opens_on: Option<PhaseId>,
+    /// Every phase the log has, the newest first, with its measurements.
+    pub phases: Vec<PhaseMeasures>,
+    /// When the document was built, in milliseconds since the Unix
+    /// epoch, as the log's times are.
+    pub built_at: u64,
+    /// How old the document may be, by the reader's clock, before the
+    /// page marks it stale, as the progress document's. In seconds; 60.
+    pub stale_after_seconds: u64,
+    /// Why the window's latest look at the work failed, while no look
+    /// since has succeeded: the rest of the document is the last one
+    /// built. Null while looks succeed.
+    pub look_error: Option<String>,
+}
+
+/// One phase's measurements, for the Metrics view.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PhaseMeasures {
+    /// The phase, as `ris report --json` gives it.
+    pub phase: PhaseHead,
+    /// What `ris metrics P-n --json` gives for it.
+    pub metrics: metrics::PhaseMetrics,
+    /// What `ris metrics I-n --json` gives for each item tagged for it,
+    /// in id order.
+    pub items: Vec<metrics::ItemMetrics>,
+}
+
 /// A decision taken, with its case: what `ris eli5 --json` gives for it,
 /// and when it was taken.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1381,6 +1761,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("down", g.subschema_for::<Down>()),
         ("logs", g.subschema_for::<Logs>()),
         ("rules", g.subschema_for::<Rules>()),
+        ("skill", g.subschema_for::<Skills>()),
         ("seat add", g.subschema_for::<SeatAdded>()),
         ("seat set", g.subschema_for::<SeatBound>()),
         ("seat name-runners", g.subschema_for::<RunnersNamed>()),
@@ -1394,11 +1775,13 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("phase open", g.subschema_for::<PhaseOpened>()),
         ("phase review", g.subschema_for::<PhaseReviewed>()),
         ("phase close", g.subschema_for::<PhaseClosed>()),
+        ("phase pushed", g.subschema_for::<PushRecorded>()),
         ("item add", g.subschema_for::<ItemAdded>()),
         ("item phase", g.subschema_for::<ItemTagged>()),
         ("item supersede", g.subschema_for::<Superseded>()),
         ("item retire", g.subschema_for::<Retired>()),
         ("item bring-in", g.subschema_for::<BroughtIn>()),
+        ("item changed", g.subschema_for::<LineChanged>()),
         ("ready", g.subschema_for::<Ready>()),
         ("claim", g.subschema_for::<Brief>()),
         ("release", g.subschema_for::<ItemRef>()),
@@ -1420,6 +1803,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("inbox", g.subschema_for::<Inbox>()),
         ("send", g.subschema_for::<Sent>()),
         ("show", g.subschema_for::<Show>()),
+        ("metrics", g.subschema_for::<metrics::Metrics>()),
         ("summary", g.subschema_for::<Summary>()),
         ("report", g.subschema_for::<Report>()),
         ("map", g.subschema_for::<Map>()),
@@ -1457,6 +1841,7 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("map", g.subschema_for::<MapLive>()),
         ("backlog", g.subschema_for::<Backlog>()),
         ("decisions", g.subschema_for::<Decisions>()),
+        ("metrics", g.subschema_for::<MetricsView>()),
     ]
 }
 

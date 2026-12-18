@@ -11,7 +11,8 @@ use crate::ids::{
 };
 use crate::primitives::ActionState;
 use crate::primitives::{
-    Blocker, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind, RiskLevel,
+    Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
+    ModelTokens, PhaseState, PushSource, ReviewKind, RiskLevel, RunUsage,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -19,6 +20,48 @@ use crate::text::Text;
 use crate::transitions::{
     self, ActionStateKind, CommandKind, DecisionStateKind, FollowUpStateKind, ItemStateKind, Move,
 };
+
+/// What a run used, as a run's stop records it: the numbers, and what
+/// is known of the name of each of `usage.models`, in its order. Built
+/// only by [`RunUsed::new`], from one list of each model's name with its
+/// tokens, so it holds exactly one name for each model, and the event
+/// recorded from it names no position past the models the run used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunUsed {
+    usage: RunUsage,
+    models: Vec<ModelName>,
+}
+
+impl RunUsed {
+    /// The use `usage` of the run's `models`, each its name with its
+    /// tokens, in order; the use's own `models` are replaced by those
+    /// tokens, so each name is beside its own.
+    pub fn new(
+        usage: RunUsage,
+        models: impl IntoIterator<Item = (ModelName, ModelTokens)>,
+    ) -> RunUsed {
+        let (names, tokens) = models.into_iter().unzip();
+        RunUsed {
+            usage: RunUsage {
+                models: tokens,
+                ..usage
+            },
+            models: names,
+        }
+    }
+}
+
+/// The name of one model a run used, as the run's output gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelName {
+    /// The output names it, and the name passes the text checks.
+    Named(Text),
+    /// The output does not name it.
+    NotGiven,
+    /// The output names it, and the text checks (the confidentiality
+    /// scan, a length limit) refuse the name, so it is not recorded.
+    LeftOut,
+}
 
 /// What an actor asks for. Every free-text field is a [`Text`], so it
 /// has already passed the confidentiality scan.
@@ -64,6 +107,9 @@ pub enum Command {
         tag: Tag,
         /// The decisions the item carries out; each must exist.
         carries: Vec<DecisionId>,
+        /// The item whose merged work this one corrects; it must have
+        /// merged.
+        reworks: Option<ItemId>,
     },
     /// Take a queued decision's follow-up, so no one else queues work
     /// for it while it is held. A paused seat is refused.
@@ -120,6 +166,24 @@ pub enum Command {
         pros: Vec<(usize, Text)>,
         cons: Vec<(usize, Text)>,
         why: Text,
+    },
+    MergeRefused {
+        item: ItemId,
+        reason: crate::primitives::MergeReason,
+    },
+    /// Record that a merge vetted `commit` and passed every check on
+    /// it, before the commit is put on the branch merges land on. A
+    /// done item only.
+    MergeChecked {
+        item: ItemId,
+        commit: CommitHash,
+    },
+    /// Record when a closed phase's closing commit reached the main
+    /// line's remote-tracking branch. Once for a phase.
+    PhasePushed {
+        phase: PhaseId,
+        pushed_at: u64,
+        source: PushSource,
     },
     /// Record a check's run against an item. Any state but Merged.
     CheckRan {
@@ -194,11 +258,13 @@ pub enum Command {
         model: Option<Text>,
         reasoning: Option<Text>,
     },
-    /// The seat's agent stopped.
+    /// The seat's agent stopped. `usage` is what the run used, where its
+    /// output reports any.
     RunStop {
         seat: AgentName,
         actor: Actor,
         status: Option<i32>,
+        usage: Option<RunUsed>,
     },
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
@@ -207,6 +273,46 @@ pub enum Command {
     SetupFault {
         seat: AgentName,
         what: Text,
+    },
+    /// A command of the person's changed the harness's configuration (a
+    /// seat's binding, an allow list). Recorded by its name alone, so the
+    /// person's steps can be counted. The person's only.
+    ConfigChange {
+        command: ConfigCommand,
+        actor: Actor,
+    },
+    /// An auditor's spot check of `phase`: the `count` functions drawn
+    /// for reading, at the commit `tip`, with their locations in
+    /// `places`. `previous` is the phase's latest pick as the shell saw
+    /// it when it drew, or none: the pick is refused where another has
+    /// been recorded since, so no two picks draw the same functions,
+    /// and where `phase` is no longer the open phase. That the seat is
+    /// an auditor, and which functions the tree holds, are the shell's
+    /// to check: the core knows neither roles nor files.
+    SpotPick {
+        by: AgentName,
+        phase: PhaseId,
+        previous: Option<u64>,
+        tip: CommitHash,
+        places: Text,
+        count: usize,
+    },
+    /// An auditor's finding at one place of a spot check: an item with
+    /// `goal` is added, and the finding records which `pick` and which
+    /// numbered `place` of it the item came from. A finding `about` an
+    /// item of the open phase goes into that phase, and reworks the
+    /// item where it is merged; one about no item goes to the backlog.
+    /// Refused where `pick` is not a pick of `phase`, where `phase` is
+    /// no longer the open phase, and where `about` is not an item of
+    /// it. That the place is one of the pick's is the shell's to check.
+    SpotFinding {
+        by: AgentName,
+        phase: PhaseId,
+        pick: u64,
+        place: usize,
+        about: Option<ItemId>,
+        goal: Text,
+        checks: Vec<CheckId>,
     },
     /// An auditor's judgement of how closely one file's change in the
     /// open phase should be read, with one line of why. Recorded again
@@ -218,6 +324,23 @@ pub enum Command {
         level: RiskLevel,
         path: Text,
         why: Text,
+    },
+    /// An auditor's review of one kind over the open phase's whole
+    /// change set, done at `tip`. A kind may be recorded again: the
+    /// later record stands beside the earlier. That the seat is an
+    /// auditor is the shell's to check: the core knows no roles.
+    RecordReview {
+        by: AgentName,
+        kind: ReviewKind,
+        tip: Option<CommitHash>,
+        /// The items the review added for what it found.
+        raised: Vec<ItemId>,
+    },
+    /// The open phase is about to close without a review of each of
+    /// `kinds`. The shell runs it only inside the person's close, just
+    /// before the close itself.
+    SkipReviews {
+        kinds: Vec<ReviewKind>,
     },
     /// Pause seats: each finishes what it holds, and its next claim or
     /// audit is refused until it is resumed. The person's only.
@@ -294,6 +417,9 @@ impl Command {
             Self::Decide { .. } => CommandKind::Decide,
             Self::Explain { .. } => CommandKind::Explain,
             Self::CheckRan { .. } => CommandKind::CheckRan,
+            Self::MergeRefused { .. } => CommandKind::MergeRefused,
+            Self::MergeChecked { .. } => CommandKind::MergeChecked,
+            Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
             Self::MessageSend { .. } => CommandKind::MessageSend,
@@ -306,7 +432,12 @@ impl Command {
             Self::RunStart { .. } => CommandKind::RunStart,
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
+            Self::ConfigChange { .. } => CommandKind::ConfigChange,
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
+            Self::SpotPick { .. } => CommandKind::SpotPick,
+            Self::SpotFinding { .. } => CommandKind::SpotFinding,
+            Self::RecordReview { .. } => CommandKind::RecordReview,
+            Self::SkipReviews { .. } => CommandKind::SkipReviews,
             Self::RaiseAction { .. } => CommandKind::RaiseAction,
             Self::ActionDone { .. } => CommandKind::ActionDone,
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
@@ -491,7 +622,18 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             depends_on,
             tag,
             carries,
-        } => item_add(state, goal, checks, depends_on, tag, carries),
+            reworks,
+        } => item_add(
+            state,
+            goal,
+            Links {
+                checks,
+                depends_on,
+                carries,
+                reworks: *reworks,
+            },
+            tag,
+        ),
 
         Command::FollowUpTake { decision, by } => follow_up_take(state, kind, *decision, by),
         Command::FollowUpReturn { decision, by } => follow_up_return(state, kind, *decision, by),
@@ -568,6 +710,30 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
+        Command::MergeRefused { item, reason } => {
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![Effect::new(Structure::MergeRefused {
+                item: *item,
+                reason: *reason,
+            })])
+        }
+
+        Command::MergeChecked { item, commit } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::MergeChecked {
+                item: *item,
+                commit: commit.clone(),
+            })])
+        }
+
+        Command::PhasePushed {
+            phase,
+            pushed_at,
+            source,
+        } => phase_pushed(state, *phase, *pushed_at, *source),
+
         Command::Done { item, by, evidence } => {
             item_move(state, *item, kind)?;
             require_claimant(state, *item, &Actor::Agent(by.clone()))?;
@@ -595,7 +761,10 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             if *by != Actor::Person {
                 require_claimant(state, *item, by)?;
             }
-            Ok(vec![Effect::new(Structure::ItemReady { item: *item })])
+            Ok(vec![Effect::new(Structure::ItemReady {
+                item: *item,
+                by: Some(by.clone()),
+            })])
         }
 
         Command::RunStart {
@@ -616,29 +785,132 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             seat,
             actor,
             status,
-        } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::SeatControlIsForThePerson);
-            }
-            if !state.running.contains_key(seat) {
-                return Err(Refusal::NotRunning(seat.clone()));
-            }
-            Ok(vec![Effect::new(Structure::RunStopped {
-                seat: seat.clone(),
-                status: *status,
-            })])
-        }
+            usage,
+        } => run_stop(state, seat, actor, *status, usage.as_ref()),
 
         Command::SetupFault { seat, what } => Ok(vec![
             Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
         ]),
 
+        Command::ConfigChange { command, actor } => {
+            if *actor != Actor::Person {
+                return Err(Refusal::SeatControlIsForThePerson);
+            }
+            Ok(vec![Effect::new(Structure::ConfigChanged {
+                command: *command,
+            })])
+        }
+
+        Command::SpotPick {
+            by,
+            phase,
+            previous,
+            tip,
+            places,
+            count,
+        } => {
+            check_spot_phase(state, by, *phase)?;
+            if state.spot_picks.get(phase).and_then(|v| v.last()).copied() != *previous {
+                return Err(Refusal::SpotPickChanged);
+            }
+            Ok(vec![
+                Effect::new(Structure::SpotPicked {
+                    phase: *phase,
+                    by: by.clone(),
+                    tip: tip.clone(),
+                    count: *count,
+                })
+                .with("places", places),
+            ])
+        }
+        Command::SpotFinding {
+            by,
+            phase,
+            pick,
+            place,
+            about,
+            goal,
+            checks,
+        } => {
+            check_spot_phase(state, by, *phase)?;
+            if !state
+                .spot_picks
+                .get(phase)
+                .is_some_and(|v| v.contains(pick))
+            {
+                return Err(Refusal::SpotPickChanged);
+            }
+            if let Some(id) = about
+                && state.items.get(id).and_then(|i| i.phase) != Some(*phase)
+            {
+                return Err(Refusal::NotInOpenPhase {
+                    item: *id,
+                    phase: state.items.get(id).and_then(|i| i.phase),
+                });
+            }
+            let tag = if about.is_some() {
+                Tag::Open
+            } else {
+                Tag::None
+            };
+            let links = Links {
+                checks,
+                depends_on: &[],
+                carries: &[],
+                reworks: about
+                    .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. })),
+            };
+            let finding = Effect::new(Structure::SpotFinding {
+                phase: *phase,
+                pick: *pick,
+                place: *place,
+                about: *about,
+                item: state.next_item_id(),
+            });
+            Ok(item_add(state, goal, links, &tag)?
+                .into_iter()
+                .chain([finding])
+                .collect())
+        }
         Command::JudgeRisk {
             by,
             level,
             path,
             why,
         } => judge_risk(state, by, *level, path, why),
+
+        Command::RecordReview {
+            by,
+            kind,
+            tip,
+            raised,
+        } => {
+            if state.paused.contains(by) {
+                return Err(Refusal::SeatPaused(by.clone()));
+            }
+            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            if *kind == ReviewKind::SpotCheck && !state.spot_picks.contains_key(&phase) {
+                return Err(Refusal::SpotPickChanged);
+            }
+            if let Some(unknown) = raised.iter().find(|i| !state.items.contains_key(i)) {
+                return Err(Refusal::UnknownItem(*unknown));
+            }
+            Ok(vec![Effect::new(Structure::KindReviewed {
+                phase,
+                kind: *kind,
+                seat: by.clone(),
+                tip: tip.clone(),
+                raised: raised.clone(),
+            })])
+        }
+
+        Command::SkipReviews { kinds } => {
+            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            Ok(kinds
+                .iter()
+                .map(|kind| Effect::new(Structure::ReviewSkipped { phase, kind: *kind }))
+                .collect())
+        }
 
         Command::RaiseAction {
             by,
@@ -705,6 +977,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             Ok(vec![Effect::new(Structure::ItemScoped {
                 item: *item,
                 phase: Some(open),
+                by: Some(actor.clone()),
             })])
         }
 
@@ -741,6 +1014,7 @@ fn phase_open(
             Effect::new(Structure::ItemScoped {
                 item: i.id,
                 phase: Some(next),
+                by: None,
             })
         }));
     }
@@ -769,6 +1043,7 @@ fn phase_close(
                 Effect::new(Structure::ItemScoped {
                     item: i.id,
                     phase: None,
+                    by: None,
                 })
             }),
     );
@@ -784,14 +1059,46 @@ fn phase_close(
     Ok(effects)
 }
 
-fn item_add(
+/// A closed phase's push, recorded once.
+fn phase_pushed(
     state: &State,
-    goal: &Text,
-    checks: &[CheckId],
-    depends_on: &[ItemId],
-    tag: &Tag,
-    carries: &[DecisionId],
+    phase: PhaseId,
+    pushed_at: u64,
+    source: PushSource,
 ) -> Result<Vec<Effect>, Refusal> {
+    let known = state
+        .phases
+        .get(&phase)
+        .ok_or(Refusal::UnknownPhase(phase))?;
+    if matches!(known.state, PhaseState::Open) {
+        return Err(Refusal::PhaseNotClosed(phase));
+    }
+    if state.pushed.contains_key(&phase) {
+        return Err(Refusal::PushRecorded(phase));
+    }
+    Ok(vec![Effect::new(Structure::PhasePushed {
+        phase,
+        pushed_at,
+        source,
+    })])
+}
+
+/// What a new item is linked to: its checks, the items it waits on,
+/// the decisions it carries out and the merged work it corrects.
+struct Links<'a> {
+    checks: &'a [CheckId],
+    depends_on: &'a [ItemId],
+    carries: &'a [DecisionId],
+    reworks: Option<ItemId>,
+}
+
+fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<Effect>, Refusal> {
+    let Links {
+        checks,
+        depends_on,
+        carries,
+        reworks,
+    } = links;
     for d in carries {
         if !state.decisions.contains_key(d) {
             return Err(Refusal::UnknownDecision(*d));
@@ -811,6 +1118,12 @@ fn item_add(
             return Err(Refusal::DependsOnRetired(*d));
         }
     }
+    if let Some(r) = reworks {
+        let reworked = state.items.get(&r).ok_or(Refusal::UnknownItem(r))?;
+        if !matches!(reworked.state, ItemState::Merged { .. }) {
+            return Err(Refusal::ReworksUnmerged(r));
+        }
+    }
     let item = state.next_item_id();
     // Added where the log stands, in the open phase or in none, which is
     // what a phase's tally counts by; a tag for anywhere else is its own
@@ -821,11 +1134,16 @@ fn item_add(
             phase: open,
             checks: checks.to_vec(),
             depends_on: depends_on.to_vec(),
+            reworks,
         })
         .with("goal", goal),
     ];
     if to != open {
-        effects.push(Effect::new(Structure::ItemScoped { item, phase: to }));
+        effects.push(Effect::new(Structure::ItemScoped {
+            item,
+            phase: to,
+            by: None,
+        }));
     }
     if !carries.is_empty() {
         let mut decisions = carries.to_vec();
@@ -1177,7 +1495,10 @@ fn follow_up_record(
 fn unblocked_by(state: &State, blocker: Blocker) -> impl Iterator<Item = Effect> + '_ {
     state.items.values().filter_map(move |i| match &i.state {
         ItemState::Blocked { on } if on.iter().all(|b| *b == blocker) => {
-            Some(Effect::new(Structure::ItemReady { item: i.id }))
+            Some(Effect::new(Structure::ItemReady {
+                item: i.id,
+                by: None,
+            }))
         }
         _ => None,
     })
@@ -1209,8 +1530,9 @@ fn audit(
     })])
 }
 
-/// A run's start, its text the runner and each of `given` (the model
-/// and the reasoning level) that the run was given.
+/// A run's start, naming the items its seat holds as it starts, its
+/// text the runner and each of `given` (the model and the reasoning
+/// level) that the run was given.
 fn run_start(
     state: &State,
     seat: &AgentName,
@@ -1230,13 +1552,78 @@ fn run_start(
             since: *at,
         });
     }
-    let mut e = Effect::new(Structure::RunStarted { seat: seat.clone() }).with("runner", runner);
+    let mut e = Effect::new(Structure::RunStarted {
+        seat: seat.clone(),
+        by: Some(actor.clone()),
+        holding: state.held_by(seat),
+    })
+    .with("runner", runner);
     for (field, text) in given {
         if let Some(t) = text {
             e = e.with(field, t);
         }
     }
     Ok(vec![e])
+}
+
+/// A run's stop, and what it used where its output reports any: the
+/// use as an event of its own beside the stop, naming the run by the
+/// event that started it, with each model's name in its text and the
+/// position of each name left out in its `left_out`.
+fn run_stop(
+    state: &State,
+    seat: &AgentName,
+    actor: &Actor,
+    status: Option<i32>,
+    used: Option<&RunUsed>,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::SeatControlIsForThePerson);
+    }
+    let Some(run) = state.running.get(seat) else {
+        return Err(Refusal::NotRunning(seat.clone()));
+    };
+    let mut effects = vec![Effect::new(Structure::RunStopped {
+        seat: seat.clone(),
+        status,
+    })];
+    if let Some(used) = used {
+        effects.push(run_used_effect(seat, *run, used));
+    }
+    Ok(effects)
+}
+
+/// The `run_used` event of a run: `left_out` and the text part both
+/// read from the one name per model, so they cannot disagree.
+fn run_used_effect(seat: &AgentName, run: u64, used: &RunUsed) -> Effect {
+    let left_out = (0u32..)
+        .zip(&used.models)
+        .filter(|(_, m)| **m == ModelName::LeftOut)
+        .map(|(n, _)| n)
+        .collect();
+    let event = Effect::new(Structure::RunUsed {
+        seat: seat.clone(),
+        run,
+        usage: used.usage.clone(),
+        left_out,
+    });
+    used.models
+        .iter()
+        .enumerate()
+        .fold(event, |e, (n, model)| match model {
+            ModelName::Named(name) => e.with(&format!("model.{n}"), name),
+            ModelName::NotGiven | ModelName::LeftOut => e,
+        })
+}
+
+fn check_spot_phase(state: &State, by: &AgentName, phase: PhaseId) -> Result<(), Refusal> {
+    if state.paused.contains(by) {
+        return Err(Refusal::SeatPaused(by.clone()));
+    }
+    if state.open_phase().map(|p| p.id) != Some(phase) {
+        return Err(Refusal::SpotPickChanged);
+    }
+    Ok(())
 }
 
 fn judge_risk(
@@ -1443,7 +1830,11 @@ fn tag(
     if *actor != Actor::Person && open.is_some() && (from == open || phase == open) {
         return Err(Refusal::ScopeIsForThePerson(item));
     }
-    Ok(vec![Effect::new(Structure::ItemScoped { item, phase })])
+    Ok(vec![Effect::new(Structure::ItemScoped {
+        item,
+        phase,
+        by: Some(actor.clone()),
+    })])
 }
 
 fn message_send(

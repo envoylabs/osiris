@@ -3,25 +3,18 @@
 //! JSON line.
 
 mod common;
+use common::{Run, ris, ris_command};
 
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-fn cmd(dir: &Path) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ris"));
-    c.current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    c
-}
-
 fn ok(dir: &Path, args: &[&str]) -> Output {
-    let out = cmd(dir).args(args).output().unwrap();
+    let out = ris(dir, "person", args);
     assert!(
         out.status.success(),
         "ris {}: {}",
@@ -59,9 +52,10 @@ fn a_watcher_sees_what_another_process_appends() {
     assert_eq!(first["structure"]["event"], "phase_opened", "{first}");
 
     // A running watcher sees only what comes after it started.
-    let mut child = cmd(&dir)
+    let mut child = ris_command(&dir, Some("person"))
         .args(["watch", "--interval-ms", "20"])
         .stdout(Stdio::piped())
+        .process_group(0)
         .spawn()
         .unwrap();
     let stdout = child.stdout.take().unwrap();
@@ -105,8 +99,7 @@ fn a_watcher_sees_what_another_process_appends() {
             .expect("the watcher printed the new events");
         seen.push(event(line));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    common::stop(&mut child);
     let first = seen[0].0;
     assert!(first > 1, "the event before it started is not printed");
     assert_eq!(
@@ -118,9 +111,8 @@ fn a_watcher_sees_what_another_process_appends() {
     );
 
     // Asking to start beyond the log is an error, not a silent wait.
-    let r = cmd(&dir)
+    let r = ris_command(&dir, Some("person"))
         .args(["watch", "--from", "99", "--once"])
-        .output()
-        .unwrap();
+        .run();
     assert!(!r.status.success());
 }

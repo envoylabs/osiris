@@ -70,6 +70,22 @@ pub struct Item {
     /// added, or recorded as a decision's follow-up.
     #[serde(default)]
     pub carries: Vec<DecisionId>,
+    /// The merged item whose work this one corrects, named when it was
+    /// added. Unlike `depends_on`, it holds nothing back.
+    #[serde(default)]
+    pub reworks: Option<ItemId>,
+}
+
+impl Item {
+    /// Whether the item is in `seat`'s review queue: done or merged,
+    /// not its own work, and not reviewed by it yet.
+    pub fn awaits_review_by(&self, seat: &AgentName) -> bool {
+        matches!(
+            self.state,
+            ItemState::Done { .. } | ItemState::Merged { .. }
+        ) && self.author.as_ref() != Some(seat)
+            && !self.audited_by.contains(seat)
+    }
 }
 
 /// One run of one check against an item.
@@ -217,6 +233,34 @@ pub enum RiskLevel {
     High,
 }
 
+/// A kind of review an auditor does once in a phase, over the phase's
+/// whole change set: for defects, for code that could be simpler, and
+/// for what the change exposes.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewKind {
+    Code,
+    Simplify,
+    Security,
+    SpotCheck,
+}
+
+impl ReviewKind {
+    /// Every kind, in the order they are listed.
+    pub const ALL: [ReviewKind; 3] = [Self::Code, Self::Simplify, Self::Security];
+
+    /// The kind's word, as a command takes it and the log stores it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Code => "code",
+            Self::Simplify => "simplify",
+            Self::Security => "security",
+            Self::SpotCheck => "spot-check",
+        }
+    }
+}
+
 /// The decision rule: the test is the cost of reversing.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,3 +382,176 @@ pub enum MessageKind {
     /// An auditor's finding on an item.
     Finding,
 }
+
+/// A command of the person's that changes the harness's configuration
+/// and leaves no other event, as `ConfigChanged` records it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigCommand {
+    /// `ris seat add`.
+    SeatAdd,
+    /// `ris seat set`: a seat's binding or its own allow lists.
+    SeatSet,
+    /// `ris seat allow`: the project-wide allow lists.
+    SeatAllow,
+    /// `ris seat name-runners`.
+    SeatNameRunners,
+}
+
+/// The stage that kept a merge from landing. Contains no command output.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeReason {
+    Conflict,
+    Check,
+    CommitForm,
+    Scan,
+    State,
+    Setup,
+}
+
+/// How a phase's push was learned. From the reflog of the main line's
+/// remote-tracking branch: `pushed`, where a push from this checkout
+/// moved it; `fetched`, where a fetch moved it, and the time is when
+/// this checkout first saw the work there. `by_hand`: the person or the
+/// advisor recorded it. `first_seen` is in logs written before ris
+/// stopped recording a push the reflog no longer showed: the time is
+/// when ris first saw the work there, not when it arrived; no ris
+/// records it now.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushSource {
+    Pushed,
+    Fetched,
+    FirstSeen,
+    ByHand,
+}
+
+/// What one run of a seat's agent used and how large it was, as its
+/// agent tool reported it in the run's output. Recorded once, when the
+/// run stops, in a `run_used` event; a run whose output reports no use
+/// at all has none. A number the output does not give is `None`, never
+/// zero.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunUsage {
+    /// The run ended without the tool's closing report of its use, so
+    /// these numbers are summed from its messages, and its output tokens
+    /// and spend are not known.
+    pub partial: bool,
+    /// The tokens by model, one entry a model, in the order the adapter
+    /// reads them. The event's text part carries each model's name as
+    /// `model.{n}`, where the output names it.
+    pub models: Vec<ModelTokens>,
+    /// The turns the tool reports for the run; `None` for a tool that
+    /// reports none, or a run with no closing report.
+    pub turns: Option<u64>,
+    /// The model's messages in the output, each counted once.
+    pub messages: u64,
+    /// The tool calls in the output.
+    pub tool_calls: u64,
+    /// The largest prompt of the run: for one message, its input, cache
+    /// read and cache write tokens together. `None` for a tool that does
+    /// not report a message's use.
+    pub largest_prompt: Option<u64>,
+    /// The run's tokens given to the items it worked, exactly where its
+    /// output allows: each share has an entry for each of `models`, in
+    /// their order. The shares are summed from the output's messages and
+    /// the totals taken from its closing report, so the shares of a kind
+    /// need not add up to the run's: use no message shows is in no
+    /// share. Empty where the run's output allowed no split. Left out of
+    /// the stored form when empty, so that an event written before it
+    /// existed keeps its hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shares: Vec<Share>,
+}
+
+/// Part of a run's tokens and who it is given to.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Share {
+    pub to: ShareTo,
+    /// The tokens by model, in the order of the run's `models`.
+    pub models: Vec<ModelTokens>,
+}
+
+/// Who a share of a run's tokens is given to.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareTo {
+    /// Exactly this item's.
+    Item(ItemId),
+    /// Used across these items' work, or across one item's and work
+    /// that was no item's, and not divided: given to none of them.
+    Shared(Vec<ItemId>),
+    /// Used outside any item's work: reading the inbox and the queue,
+    /// finding something to claim.
+    Overhead,
+}
+
+impl ModelTokens {
+    /// `other` added to these, a count of each kind. A count that is
+    /// not known on either side is not known in the sum, never taken as
+    /// zero.
+    pub fn add(&mut self, other: &Self) {
+        *self = self.plus(other);
+    }
+
+    /// These and `other` summed, a count of each kind, as a new value.
+    /// A count that is not known on either side is not known in the sum,
+    /// never taken as zero.
+    pub fn plus(&self, other: &Self) -> Self {
+        let known = |a: Option<u64>, b: Option<u64>| Some(a? + b?);
+        Self {
+            input: self.input + other.input,
+            output: known(self.output, other.output),
+            cache_read: self.cache_read + other.cache_read,
+            cache_write: self.cache_write + other.cache_write,
+            reasoning_output: known(self.reasoning_output, other.reasoning_output),
+            spend_nano_usd: known(self.spend_nano_usd, other.spend_nano_usd),
+        }
+    }
+}
+
+impl ShareTo {
+    /// Who the tokens of work on `items` go to: none of them is
+    /// overhead, one is that item's, more are shared between them.
+    pub fn of(items: &std::collections::BTreeSet<ItemId>) -> Self {
+        let mut each = items.iter().copied();
+        match (each.next(), items.len()) {
+            (None, _) => Self::Overhead,
+            (Some(item), 1) => Self::Item(item),
+            _ => Self::Shared(items.iter().copied().collect()),
+        }
+    }
+}
+
+/// The tokens one model used in a run, by kind, as the tool names
+/// them. What each kind includes is the tool's, and each adapter's notes
+/// say what is known of it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelTokens {
+    pub input: u64,
+    /// `None` where it is not known: a run with no closing report.
+    pub output: Option<u64>,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    /// Reasoning output tokens, for a tool that reports them apart from
+    /// its output tokens; `None` for one that does not.
+    pub reasoning_output: Option<u64>,
+    /// The spend the tool reported, in billionths of a US dollar; `None`
+    /// where it reports none. ris holds no prices and works none out.
+    pub spend_nano_usd: Option<u64>,
+}
+
+#[cfg(test)]
+#[path = "tests/primitives.rs"]
+mod tests;

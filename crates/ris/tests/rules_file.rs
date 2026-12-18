@@ -8,26 +8,15 @@
 //! current.
 
 mod common;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 /// The project's own part and the rules file, from the repository root.
 const SOURCE: &str = "docs/project-rules.md";
 const RULES_FILE: &str = "AGENTS.md";
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -45,8 +34,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .current_dir(dir)
         .envs(common::GIT_IDENTITY)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -54,6 +42,206 @@ fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn init_renders_editable_starter_rules_in_both_layouts() {
+    let starter = include_str!("../src/starter-rules.md");
+    for (init, source, target) in [
+        (vec!["init"], SOURCE, "OSIRIS.md"),
+        (
+            vec!["init", "--local"],
+            ".osiris/project-rules.md",
+            ".osiris/OSIRIS.md",
+        ),
+    ] {
+        let dir = scratch("starter");
+        ok(&dir, "person", &init);
+        assert_eq!(fs::read_to_string(dir.join(source)).unwrap(), starter);
+        assert_eq!(
+            fs::read_to_string(dir.join(target)).unwrap(),
+            ris::rules_file::render(source, target, starter)
+        );
+        fs::write(dir.join(source), "").unwrap();
+        ok(&dir, "person", &["rules", "--starter", source]);
+        ok(
+            &dir,
+            "person",
+            &["rules", "--render", source, "--to", target],
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(target)).unwrap(),
+            ris::rules_file::render(source, target, "")
+        );
+        let new_source = "alternative.md";
+        assert!(
+            !ris(&dir, "heron", &["rules", "--starter", new_source])
+                .status
+                .success()
+        );
+        assert!(!dir.join(new_source).exists());
+        ok(&dir, "person", &["rules", "--starter", new_source]);
+        assert_eq!(fs::read_to_string(dir.join(new_source)).unwrap(), starter);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    for line in starter.lines().filter(|line| line.starts_with('#')) {
+        assert!(!ris::project::RULES.lines().any(|general| general == line));
+    }
+    assert!(!starter.contains("ris ") && !starter.contains("crates/"));
+}
+
+/// The paths `ris rules` is given are from the project's root, wherever
+/// in the project it runs: a starter installed and a file rendered from
+/// a subdirectory land at the root. `--starter` with `--check` is
+/// refused and writes nothing, since a check writes nothing.
+#[test]
+fn rules_paths_are_from_the_root_and_a_starter_is_not_checked() {
+    let dir = scratch("rules-root");
+    ok(&dir, "person", &["init"]);
+    let sub = dir.join("src/deep");
+    fs::create_dir_all(&sub).unwrap();
+    let source = "rules/own.md";
+    let target = "OWN.md";
+
+    let refused = ris(&sub, "person", &["rules", "--starter", source, "--check"]);
+    assert!(!refused.status.success());
+    assert!(!dir.join(source).exists() && !sub.join(source).exists());
+
+    ok(&sub, "person", &["rules", "--starter", source]);
+    assert!(dir.join(source).exists() && !sub.join(source).exists());
+    ok(
+        &sub,
+        "person",
+        &["rules", "--render", source, "--to", target],
+    );
+    assert!(dir.join(target).exists() && !sub.join(target).exists());
+    ok(
+        &sub,
+        "heron",
+        &["rules", "--render", source, "--to", target, "--check"],
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// This repository's own part of the rules, rendered, states that each
+/// piece of knowledge is stated once, and that two pieces that only
+/// read alike are not copies.
+#[test]
+fn this_repositorys_rules_state_each_piece_of_knowledge_once() {
+    let flat = this_repositorys_rules();
+    for words in [
+        "Each piece of knowledge is stated once.",
+        "is stated in one place, and every other place uses that one",
+        "Duplication is a fault and not a matter of style",
+        "What the rule counts is knowledge and not text",
+        "a check holds the two in agreement",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
+}
+
+/// The starter a project is seeded with states each piece of knowledge
+/// once, under how code is judged.
+#[test]
+fn the_starter_rules_state_each_piece_of_knowledge_once() {
+    let judged = starter_judged();
+    for words in [
+        "Each piece of knowledge is stated once.",
+        "is stated in one place, and every other place uses that one",
+        "Duplication is a fault and not a matter of style",
+        "What counts is knowledge and not text",
+        "a check holds the two in agreement",
+    ] {
+        assert!(judged.contains(words), "missing: {words}");
+    }
+}
+
+/// The starter a project is seeded with holds code to simple, not easy,
+/// under how code is judged.
+#[test]
+fn the_starter_rules_hold_code_to_simple_not_easy() {
+    let judged = starter_judged();
+    for words in [
+        "Simple, not easy.",
+        "Simple is un-interwoven",
+        "That a design is easy is not a reason for it.",
+        "that it works is a low bar, and not the one a change is held to",
+        "Where a change does not take the simple design, it says why.",
+    ] {
+        assert!(judged.contains(words), "missing: {words}");
+    }
+}
+
+/// This repository's own part of the rules, rendered, holds values
+/// immutable, takes only measured speed as a reason to mutate, and puts
+/// the mutation an outside interface demands in the shell.
+#[test]
+fn this_repositorys_rules_hold_values_immutable() {
+    let flat = this_repositorys_rules();
+    for words in [
+        "Values are immutable, always",
+        "The justification is speed, and the speed is measured",
+        "a benchmark kept in the repository shows it",
+        "A justification with no measurement is none.",
+        "Scope is no justification",
+        "a cell, a lock or an atomic",
+        "the code does with the `itertools` crate, from an iterator to a value",
+        "the place is in the shell",
+        "The core has none.",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
+}
+
+/// The starter a project is seeded with holds values immutable, under
+/// how code is judged, in words for any language.
+#[test]
+fn the_starter_rules_hold_values_immutable() {
+    let judged = starter_judged();
+    for words in [
+        "Immutable, always.",
+        "Where the language lets a value be immutable, it is",
+        "The justification is speed, and it is measured",
+        "A justification with no measurement is none",
+        "the core of the code has none",
+    ] {
+        assert!(judged.contains(words), "missing: {words}");
+    }
+}
+
+/// This repository's own part of the rules, rendered as the seats read
+/// it, with each run of white space made one space.
+fn this_repositorys_rules() -> String {
+    let part = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/project-rules.md"
+    ))
+    .unwrap();
+    ris::rules_file::render(SOURCE, RULES_FILE, &part)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The starter rules' section on how code is judged, to the end.
+fn starter_judged() -> &'static str {
+    include_str!("../src/starter-rules.md")
+        .split("## How we judge code")
+        .nth(1)
+        .expect("a section on how code is judged")
+}
+
+#[test]
+fn init_preserves_and_renders_an_existing_project_source() {
+    let dir = scratch("starter-existing");
+    fs::write(dir.join(SOURCE), "Our rule.\n").unwrap();
+    ok(&dir, "person", &["init"]);
+    assert_eq!(fs::read_to_string(dir.join(SOURCE)).unwrap(), "Our rule.\n");
+    assert_eq!(
+        fs::read_to_string(dir.join("OSIRIS.md")).unwrap(),
+        ris::rules_file::render(SOURCE, "OSIRIS.md", "Our rule.\n")
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
 
 /// A directory of the test's own, named in its canonical form.
@@ -189,7 +377,11 @@ fn closing_a_phase_renders_the_rules_file_into_the_closing_merge() {
         fs::read_to_string(dir.join(RULES_FILE)).unwrap(),
         rendered("The first rule.")
     );
-    let out = ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let out = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         out.contains(
             "closing merge: rendered AGENTS.md from the rules and docs/project-rules.md, which the phase changed; the merge carries it"
@@ -216,7 +408,11 @@ fn closing_a_phase_renders_the_rules_file_into_the_closing_merge() {
     // A phase that leaves the rules alone renders nothing.
     ok(&dir, "person", &["phase", "open", "two"]);
     phase_commit("phase/P-2", &[("a.txt", "a\n")]);
-    let out = ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let out = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(out.contains("closing merge: phase/P-2 into main"), "{out}");
     assert!(!out.contains("rendered"), "{out}");
     assert_eq!(git(&dir, &["diff", "--name-only", "main^2", "main"]), "");
@@ -229,7 +425,11 @@ fn closing_a_phase_renders_the_rules_file_into_the_closing_merge() {
         &[(SOURCE, "# Ours\n\nThe third rule.\n"), ("stop", "")],
     );
     let before = git(&dir, &["rev-parse", "main"]);
-    let out = ris(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let out = ris(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(!out.status.success(), "{out:?}");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("the merge was undone"), "{err}");
@@ -303,4 +503,41 @@ fn the_person_renders_a_rules_file_and_a_seat_is_refused() {
     assert!(!out.status.success());
     assert!(!dir.with_file_name("escaped.md").exists());
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// This repository's own part of the rules holds code to simple, not
+/// easy, so the rules file rendered from it does. The test renders the
+/// part as the person's command does, and reads no rendered file.
+#[test]
+fn this_repositorys_rules_hold_code_to_simple_not_easy() {
+    let flat = this_repositorys_rules();
+    for words in [
+        "Code is simple, not easy.",
+        "Simple is un-interwoven",
+        "That a design is easy is not a reason for it.",
+        "that it works is a low bar, and not the one a change is held to",
+        "Where a change does not take the simple design, it says why.",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
+}
+
+/// The rules every seat is given say that finding a fact out is the
+/// seat's work: a decision never asks the person to, a seat that cannot
+/// reach what would check one raises a setup fault and builds nothing on
+/// it, and a fact from outside the repository is recorded with where and
+/// when it was read.
+#[test]
+fn the_rules_keep_finding_a_fact_out_with_the_seat() {
+    let rendered = ris::rules_file::render(SOURCE, RULES_FILE, "");
+    let flat = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+    for words in [
+        "a decision never asks the person to find a fact out",
+        "The facts it rests on are yours to check before you raise it, and its case quotes them",
+        "name the host or the tool and the fact that needed it, take another item, \
+         and build nothing on the unchecked fact",
+        "with the page, the section, the words quoted and the date read",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
 }

@@ -8,18 +8,18 @@
 //! A fake agent program on PATH stands in for the agent tool.
 
 mod common;
+use common::Run as _;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
 /// Waits until told to stop, as an agent at work does.
-const AGENT: &str = "#!/bin/sh\nprintf 'hello from %s\\n' \"$RIS_AGENT\"\n\
+const AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\nexit 0\n";
 
 struct Run {
@@ -38,9 +38,7 @@ impl Run {
         let repo = base.join("repo");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(base.join("bin")).unwrap();
-        let fake = base.join("bin/fake-agent");
-        fs::write(&fake, AGENT).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&base.join("bin/fake-agent"), AGENT);
         Self {
             base,
             repo,
@@ -54,8 +52,7 @@ impl Run {
             .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
             .args(args)
             .current_dir(&self.repo)
-            .output()
-            .unwrap();
+            .run();
         assert!(
             out.status.success(),
             "git {}: {}",
@@ -70,28 +67,16 @@ impl Run {
             self.base.join("bin").display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let mut c = Command::new(env!("CARGO_BIN_EXE_ris"));
-        c.current_dir(dir)
-            .envs(common::GIT_IDENTITY)
-            .env_remove("RIS_ROOT")
-            .env_remove("RIS_AGENT")
-            .env("NO_COLOR", "1")
-            .env("PATH", path);
-        if let Some(agent) = agent {
-            c.env("RIS_AGENT", agent);
-        }
+        // `Command` is built through `&mut self`: std offers no other way.
+        let mut c = common::ris_command(dir, agent);
+        c.env("PATH", path);
         c
     }
 
     /// Run `ris --json <args>` in `dir` and validate everything it
     /// printed; the last envelope.
     fn run_in(&self, dir: &Path, agent: Option<&str>, args: &[&str]) -> (Output, Value) {
-        let out = self
-            .command(dir, agent)
-            .arg("--json")
-            .args(args)
-            .output()
-            .unwrap();
+        let out = self.command(dir, agent).arg("--json").args(args).run();
         let stdout = String::from_utf8(out.stdout.clone()).unwrap();
         common::validate_output(args, &stdout);
         let last: Value = serde_json::from_str(&stdout).unwrap_or_else(|_| {
@@ -144,6 +129,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.fails(&r.repo, person, &["ready"], "not_a_project");
     r.ok(None, &["schema"]);
     r.ok(None, &["rules"]);
+    r.ok(None, &["skill"]);
+    r.ok(None, &["skill", "osiris-onboard"]);
     r.ok(None, &["init", "--local"]);
     r.fails(&r.repo, person, &["init", "--local"], "already_a_project");
     r.fails(&r.repo, None, &["ready"], "no_actor");
@@ -264,6 +251,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.ok(None, &["eli5", "D-1"]);
     let queue = r.ok(None, &["decide"]);
     assert_eq!(queue["queue"][0]["decision"]["id"], "D-2", "{queue}");
+    r.ok(None, &["metrics", "I-1"]);
+    r.ok(None, &["metrics"]);
     let aside = r.ok(None, &["show", "I-1"]);
     assert_eq!(aside["blocked_on"][0]["kind"], "decision", "{aside}");
     let taken = r.ok(
@@ -367,6 +356,10 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     let done = r.ok(heron, &["done", "I-1"]);
     let evidence = done["evidence"][0].as_str().expect("evidence").to_owned();
     r.ok(heron, &["merge", "I-1"]);
+    let changed = r.ok(None, &["item", "changed", "src/lib.rs:3"]);
+    assert_eq!(changed["item"], "I-1", "{changed}");
+    let base = r.ok(None, &["item", "changed", "README:1"]);
+    assert_eq!(base["item"], Value::Null, "{base}");
     r.ok(None, &["show", &evidence]);
     r.ok(None, &["show", "I-1"]);
     r.ok(None, &["show", "D-1"]);
@@ -495,7 +488,11 @@ fn every_command_s_real_output_fits_the_committed_schema() {
 
     // Review and close, then what reads the closed phase and the log.
     r.ok(None, &["phase", "review"]);
-    r.ok(None, &["phase", "close"]);
+    r.ok(None, &["phase", "close", "--skip-reviews"]);
+    r.ok(
+        None,
+        &["phase", "pushed", "P-1", "--at", "2030-01-01T00:00:00Z"],
+    );
     r.ok(None, &["report"]);
     r.ok(None, &["export", r.base.join("export").to_str().unwrap()]);
     r.ok(None, &["log"]);

@@ -3,7 +3,7 @@
 use ris::project::{CliError, Project};
 use ris_core::ids::Actor;
 
-use crate::{Cmd, DecisionCmd, ItemCmd, SeatCmd};
+use crate::{Cmd, DecisionCmd, ItemCmd, PhaseCmd, SeatCmd};
 
 /// What a seat's role rules out, checked before anything runs. An
 /// auditor reviews and never writes to the tree, so it cannot take,
@@ -38,6 +38,20 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
     let Actor::Agent(name) = actor else {
         return Ok(());
     };
+    if matches!(
+        command,
+        Cmd::Audit {
+            spot_check: true,
+            ..
+        } | Cmd::Audit {
+            finding: Some(_),
+            ..
+        }
+    ) && let Some(role) = role_of(&name.0)
+        && role != Role::Auditor
+    {
+        return refuse(&name.0, role, "record a spot check or its findings");
+    }
     // A risk judgement is the reviewer's: a seat that writes the change
     // does not grade it.
     if let (Cmd::Audit { file: Some(_), .. }, Some(role)) = (command, role_of(&name.0))
@@ -47,6 +61,21 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
             &name.0,
             role,
             "record a risk judgement: an auditor does, as it reviews the phase",
+        );
+    }
+    // A review of a kind over the phase is the reviewer's too.
+    if let (
+        Cmd::Audit {
+            review: Some(_), ..
+        },
+        Some(role),
+    ) = (command, role_of(&name.0))
+        && role != Role::Auditor
+    {
+        return refuse(
+            &name.0,
+            role,
+            "record a review of the phase: an auditor does, once for each kind",
         );
     }
     // Tagging an item for a phase is planning: the person's, and the
@@ -60,6 +89,22 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
         && role != Role::Advisor
     {
         return refuse(&name.0, role, ris::project::PLANS_PHASES);
+    }
+    // When a phase's work was pushed is the person's to say, and the
+    // advisor's beside them: no seat pushes.
+    if let (
+        Cmd::Phase {
+            action: PhaseCmd::Pushed { .. },
+        },
+        Some(role),
+    ) = (command, role_of(&name.0))
+        && role != Role::Advisor
+    {
+        return refuse(
+            &name.0,
+            role,
+            "record a phase's push: the person or the advisor does",
+        );
     }
     match role_of(&name.0) {
         Some(Role::Auditor) => match command {
@@ -78,22 +123,29 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 
 /// What an advisor may not do with `command`, or `None` when it may:
 /// read, add an item, send a message, raise a substantive decision and
-/// explain it, and follow a taken decision up, as anyone who may add
-/// an item may. A mechanical decision is taken as it is raised, which is
+/// explain it, follow a taken decision up, as anyone who may add an item
+/// may, and record a phase's push. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
     match command {
         Cmd::Ready
         | Cmd::Inbox { .. }
         | Cmd::Show { .. }
+        | Cmd::Metrics { .. }
         | Cmd::Summary { .. }
         | Cmd::Report
         | Cmd::Map { html: None, .. }
         | Cmd::Status
         | Cmd::Verify
         | Cmd::Eli5 { .. }
-        | Cmd::Rules { render: None, .. }
+        | Cmd::Rules {
+            render: None,
+            starter: None,
+            ..
+        }
         | Cmd::Rules { check: true, .. }
+        | Cmd::Skill { install: false, .. }
+        | Cmd::Skill { check: true, .. }
         | Cmd::Logs { .. }
         | Cmd::Log { .. }
         | Cmd::Watch { .. }
@@ -101,14 +153,18 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Audit {
             item: None,
             file: None,
+            review: None,
             ..
         }
         | Cmd::Send { .. }
+        | Cmd::Phase {
+            action: PhaseCmd::Pushed { .. },
+        }
         | Cmd::Seat {
             action: SeatCmd::Fault { .. },
         }
         | Cmd::Item {
-            action: ItemCmd::Add(_) | ItemCmd::Phase { .. },
+            action: ItemCmd::Add(_) | ItemCmd::Phase { .. } | ItemCmd::Changed { .. },
         }
         | Cmd::Decision {
             action:

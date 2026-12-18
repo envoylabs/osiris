@@ -12,11 +12,62 @@
 //! without writing it.
 
 use std::path::{Component, Path};
+use std::{fs, io::Write};
 
 use crate::project::{CliError, RULES};
 
 /// How a rendered file opens, up to the source it names.
 const HEADER: &str = "<!-- Rendered by `ris rules --render ";
+
+/// Seed the project's editable source once, including when two callers
+/// try to install it together. An empty existing file is a valid choice.
+pub fn seed(dir: &Path, source: &Path) -> Result<bool, CliError> {
+    named(source)?;
+    let path = dir.join(source);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match fs::File::create_new(path) {
+        Ok(mut file) => {
+            file.write_all(include_bytes!("starter-rules.md"))?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Reuse the source named by an existing rendered rules file, including
+/// projects that keep it somewhere other than the quickstart's location.
+fn existing_source(root: &Path) -> Option<String> {
+    crate::adapter::rules_files().into_iter().find_map(|name| {
+        let (source, to) = sources(&fs::read_to_string(root.join(name)).ok()?)?;
+        (to == name && named(Path::new(&source)).is_ok()).then_some(source)
+    })
+}
+
+pub(crate) fn init(root: &Path, local: bool) -> Result<(), CliError> {
+    let target = if local {
+        ".osiris/OSIRIS.md"
+    } else {
+        "OSIRIS.md"
+    };
+    let existing = existing_source(root);
+    let source = existing.as_deref().unwrap_or_else(|| {
+        if local && !root.join("docs/project-rules.md").exists() {
+            ".osiris/project-rules.md"
+        } else {
+            "docs/project-rules.md"
+        }
+    });
+    if existing.is_none() {
+        seed(root, Path::new(source))?;
+    }
+    if !root.join(target).try_exists()? {
+        write(root, Path::new(source), Path::new(target))?;
+    }
+    Ok(())
+}
 
 /// The rendered file: a comment naming the command that renders it and
 /// its sources, the rules template, and `project` as it is written.

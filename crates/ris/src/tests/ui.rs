@@ -21,12 +21,14 @@ fn a_view_is_named_as_the_command_and_the_page_name_it() {
     assert_eq!(View::Map.as_str(), "map");
     assert_eq!(View::Backlog.as_str(), "backlog");
     assert_eq!(View::Decisions.as_str(), "decisions");
+    assert_eq!(View::Metrics.as_str(), "metrics");
     assert_eq!(View::parse("elsewhere"), None);
     // The page asks for each view's document at a path of the same name.
     assert_eq!(View::Progress.as_str(), crate::progress::ASKS);
     assert_eq!(View::Map.as_str(), crate::map_live::ASKS);
     assert_eq!(View::Backlog.as_str(), crate::backlog::ASKS);
     assert_eq!(View::Decisions.as_str(), crate::decisions::ASKS);
+    assert_eq!(View::Metrics.as_str(), crate::metrics_view::ASKS);
 }
 
 /// A window is the person's, a project has one, and it needs a ris

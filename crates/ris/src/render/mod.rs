@@ -16,7 +16,10 @@
 mod backlog;
 pub mod brief;
 mod decisions;
+pub mod help;
+pub mod metrics;
 mod progress;
+pub mod push;
 mod report;
 mod show;
 mod summary;
@@ -28,7 +31,9 @@ pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
 pub use report::{Tally, report, report_data, tally};
 pub use show::show;
 pub use summary::{phase_state, summary};
-pub use work::work_page;
+pub use work::{Firsts, work_page};
+
+use std::collections::BTreeMap;
 
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{
@@ -170,9 +175,13 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         retired_reason: None,
         waiting_on: None,
         carries: i.carries.clone(),
+        reworks: i.reworks,
+        reworked_by: None,
         decisions: None,
         check_runs: None,
         messages: None,
+        tokens: None,
+        metrics: None,
     };
     match &i.state {
         ItemState::Claimed { agent } => v.agent = Some(agent.clone()),
@@ -885,9 +894,18 @@ ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<has
 /// with `every` all of them.
 ///
 /// `checks` is what running the person's action checks did before
-/// this, which goes ahead of the text and into the data.
-pub fn inbox(l: &Loaded, actor: &Actor, every: bool, checks: Vec<String>) -> Output {
-    let (text, mut data) = inbox_in(l, actor, Scope::All, every);
+/// this, which goes ahead of the text and into the data. `commits`
+/// says, for each done item a seat has in hand, whether its branch
+/// carries the item's commit; an item it leaves out is one git could
+/// not say for.
+pub fn inbox(
+    l: &Loaded,
+    actor: &Actor,
+    every: bool,
+    checks: Vec<String>,
+    commits: &BTreeMap<ItemId, bool>,
+) -> Output {
+    let (text, mut data) = inbox_in(l, actor, Scope::All, every, commits);
     let text = with_checks(text, &checks);
     match &mut data {
         schema::Inbox::Person { checks: c, .. } | schema::Inbox::Seat { checks: c, .. } => {
@@ -909,7 +927,14 @@ fn with_checks(text: String, checks: &[String]) -> String {
 /// The inbox with the person's decisions limited to `scope`. Held items
 /// and person actions are not phase work and always show; a seat's
 /// messages are its current ones, or with `every` all of them.
-fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope, every: bool) -> (String, schema::Inbox) {
+/// `commits` is as `inbox` takes it.
+fn inbox_in(
+    l: &Loaded,
+    actor: &Actor,
+    scope: Scope,
+    every: bool,
+    commits: &BTreeMap<ItemId, bool>,
+) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
             let open: Vec<&Decision> = l
@@ -952,21 +977,40 @@ fn inbox_in(l: &Loaded, actor: &Actor, scope: Scope, every: bool) -> (String, sc
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name, every),
+        Actor::Agent(name) => agent_inbox(l, name, every, commits),
     }
 }
 
-/// A seat's inbox: the items it holds, then its current messages,
-/// newest first, then one line counting the earlier ones and naming
-/// the flag that shows them; with `every`, the earlier ones follow,
-/// newest first, in place of the count.
-fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::Inbox) {
-    let held: Vec<&Item> = l
-        .state
-        .items
-        .values()
-        .filter(|i| matches!(&i.state, ItemState::Claimed { agent } if agent == name))
-        .collect();
+/// What an item a seat has in hand needs next, as a command line: for
+/// one it claimed, its work and `ris done`; for one it finished, its
+/// commit where `commits` says the branch has none, or does not know,
+/// and then `ris merge`.
+fn next_for_held(i: &Item, commits: &BTreeMap<ItemId, bool>) -> String {
+    let id = i.id;
+    match (&i.state, commits.get(&id)) {
+        (ItemState::Done { .. }, Some(true)) => format!("ris merge {id}"),
+        (ItemState::Done { .. }, Some(false)) => {
+            format!("commit it once, with its trailers, then ris merge {id}")
+        }
+        (ItemState::Done { .. }, None) => format!(
+            "commit it once, with its trailers, if your branch has no commit for it, then ris merge {id}"
+        ),
+        _ => format!("finish it, then ris done {id}"),
+    }
+}
+
+/// A seat's inbox: the items it has in hand (`State::in_hand`), each
+/// with what it needs next, then its current messages, newest first,
+/// then one line counting the earlier ones and naming the flag that
+/// shows them; with `every`, the earlier ones follow, newest first, in
+/// place of the count.
+fn agent_inbox(
+    l: &Loaded,
+    name: &AgentName,
+    every: bool,
+    commits: &BTreeMap<ItemId, bool>,
+) -> (String, schema::Inbox) {
+    let held: Vec<&Item> = l.state.in_hand(name).collect();
     let messages: Vec<&Message> = l.state.messages.iter().filter(|m| &m.to == name).collect();
     let (current, earlier): (Vec<&Message>, Vec<&Message>) = messages
         .iter()
@@ -978,8 +1022,13 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::In
         s.push_str("holding nothing; see `ris ready`\n");
     } else {
         for i in &held {
-            s.push_str(&format!("holding {}\n", item_line(l, i)));
+            s.push_str(&format!(
+                "holding {}\n  next: {}\n",
+                item_line(l, i),
+                next_for_held(i, commits)
+            ));
         }
+        s.push_str("finish what you hold before you claim another\n");
     }
     let line = |m: &Message| {
         format!(
@@ -1018,6 +1067,13 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool) -> (String, schema::In
         s.trim_end().to_owned(),
         schema::Inbox::Seat {
             holding: held.iter().map(|i| item_json(l, i)).collect(),
+            next: held
+                .iter()
+                .map(|i| schema::HeldNext {
+                    item: i.id,
+                    next: next_for_held(i, commits),
+                })
+                .collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
             current: current.iter().map(|m| m.id).collect(),
             earlier: earlier.len(),
@@ -1039,20 +1095,45 @@ fn branch_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
 /// items unless `--all` is asked for). For an agent, done and merged
 /// items it did not author and has not reviewed; for the person, those
 /// nobody has reviewed.
-pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
+pub fn audit_queue(
+    l: &Loaded,
+    actor: &Actor,
+    scope: Scope,
+    due: Option<ris_core::ids::PhaseId>,
+) -> Output {
     let queue: Vec<&Item> = l
         .state
         .items
         .values()
         .filter(|i| scope.item(i))
-        .filter(|i| matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. }))
         .filter(|i| match actor {
-            Actor::Agent(me) => i.author.as_ref() != Some(me) && !i.audited_by.contains(me),
-            Actor::Person => i.audited_by.is_empty(),
+            Actor::Agent(me) => i.awaits_review_by(me),
+            Actor::Person => {
+                matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. })
+                    && i.audited_by.is_empty()
+            }
         })
         .collect();
-    let text = if queue.is_empty() {
+    // The reviews of the whole phase are an auditor's, and are listed
+    // for the open phase alone.
+    let reviews = match (actor, scope) {
+        (Actor::Agent(_), Scope::Open(Some(_))) => crate::reviews::due(l),
+        _ => Vec::new(),
+    };
+    let kinds = crate::reviews::due_lines(&reviews)
+        .into_iter()
+        .map(|line| format!("\n{line}"))
+        .collect::<String>();
+    let nothing = queue.is_empty() && reviews.is_empty();
+    let listed = if nothing {
         "nothing to review".to_owned()
+    } else if queue.is_empty() {
+        format!(
+            "no item to review; every item of the phase has merged, so the reviews of the phase are due:{kinds}\n\
+             --\nwhat a review finds goes in as items: `ris item add --reworks I-n \"...\"` for a fault in \
+             an item of the phase, `--phase none` for one in code the phase did not change; \
+             name each when you record the review: `--raised I-n`"
+        )
     } else {
         queue
             .iter()
@@ -1060,11 +1141,32 @@ pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
             .collect::<Vec<_>>()
             .join("\n")
             + "\n--\nreview: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n \"...\"; then ris audit I-n"
+            + &if reviews.is_empty() {
+                String::new()
+            } else {
+                format!("\nthen, every item of the phase having merged:{kinds}")
+            }
+    };
+    // A spot check due stands alone where nothing else is listed, and
+    // after what is listed otherwise.
+    let drawn = due.map(|phase| l.state.spot_picks.contains_key(&phase));
+    let spot = due.zip(drawn).map(|(phase, drawn)| if drawn {
+        format!("spot check due for {phase}: after reading the pick, run ris audit --review spot-check")
+    } else {
+        format!("spot check due for {phase}: ris audit --spot-check")
+    });
+    let text = match spot {
+        Some(next) if nothing => next,
+        Some(next) => format!("{listed}\n{next}"),
+        None => listed,
     };
     Output::of(
         text,
         &schema::Audit::Queue(schema::AuditQueue {
+            spot_check_due: due,
+            spot_check_drawn: drawn,
             queue: queue.iter().map(|i| item_json(l, i)).collect(),
+            reviews_due: reviews,
         }),
     )
 }
@@ -1072,3 +1174,62 @@ pub fn audit_queue(l: &Loaded, actor: &Actor, scope: Scope) -> Output {
 #[cfg(test)]
 #[path = "tests/rule.rs"]
 mod tests;
+pub fn spot_pick(pick: &crate::schema::SpotPick) -> String {
+    let mut lines = vec![format!(
+        "spot check {} at {}: {} place(s)",
+        pick.pick.unwrap_or_default(),
+        pick.commit.as_deref().unwrap_or("unknown"),
+        pick.places.len()
+    )];
+    for (index, place) in pick.places.iter().enumerate() {
+        lines.push(format!(
+            "  {}. {}:{}-{} {}",
+            index + 1,
+            place.path,
+            place.start,
+            place.end,
+            place.function
+        ));
+    }
+    lines.join("\n")
+}
+
+pub fn spot_review(
+    l: &Loaded,
+    phase: ris_core::ids::PhaseId,
+) -> Result<(Vec<schema::SpotPick>, Vec<schema::SpotFinding>), crate::project::CliError> {
+    use ris_core::event::Structure;
+    let mut picks = Vec::new();
+    let mut findings = Vec::new();
+    for event in &l.log {
+        match &event.structure {
+            Structure::SpotPicked { phase: p, tip, .. } if *p == phase => {
+                picks.push(schema::SpotPick {
+                    phase,
+                    pick: Some(event.seq),
+                    commit: Some(tip.0.clone()),
+                    places: crate::spot::recorded(l, event.seq)?,
+                    off: false,
+                });
+            }
+            Structure::SpotFinding {
+                phase: p,
+                pick,
+                place,
+                about,
+                item,
+            } if *p == phase => {
+                findings.push(schema::SpotFinding {
+                    pick: *pick,
+                    place: *place,
+                    about: *about,
+                    item: *item,
+                    phase: about.map(|_| phase),
+                    goal: l.text(l.state.items[item].at, "goal").to_owned(),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok((picks, findings))
+}

@@ -36,7 +36,9 @@ use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId,
 };
-use crate::primitives::{Blocker, DecisionClass, MessageKind, RiskLevel};
+use crate::primitives::{
+    Blocker, ConfigCommand, DecisionClass, MessageKind, ReviewKind, RiskLevel, RunUsage,
+};
 use crate::text::Text;
 
 /// The event format version. Events are versioned from the first
@@ -97,6 +99,15 @@ pub enum Structure {
         first: CommitHash,
         last: CommitHash,
     },
+    /// The closing commit of `phase`, a closed phase, reached the main
+    /// line's remote-tracking branch at `pushed_at`, in milliseconds
+    /// since the Unix epoch, learned as `source` says. Written once for
+    /// a phase, at most.
+    PhasePushed {
+        phase: PhaseId,
+        pushed_at: u64,
+        source: crate::primitives::PushSource,
+    },
     /// The person reviewed the open phase: read its state, walked the
     /// open decisions and read its change set, at `tip`, the commit at
     /// the head of the phase's work, or null when the project is not in
@@ -108,11 +119,17 @@ pub enum Structure {
     },
     /// `phase` is the phase open when the item was added, or null when
     /// none was: the item then has no phase, which is the backlog.
+    /// `reworks` is the merged item whose work this one corrects, where
+    /// it names one; it holds nothing back, as `depends_on` does. Left
+    /// out of the stored form when absent, so that an event written
+    /// before it existed keeps its hash.
     ItemAdded {
         item: ItemId,
         phase: Option<PhaseId>,
         checks: Vec<CheckId>,
         depends_on: Vec<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reworks: Option<ItemId>,
     },
     /// An item's phase tag changed: to the open phase, to a later phase
     /// by number (one not opened yet, which has the item when it
@@ -121,10 +138,15 @@ pub enum Structure {
     /// one, and when a phase closes, for each of its items left
     /// unsettled. An item's current phase is the last of its
     /// `ItemAdded` and its `ItemScoped` events; the phase it was added
-    /// in does not change.
+    /// in does not change. `by` is who tagged it, for a tag or a
+    /// bring-in someone asked for; absent for one the harness wrote
+    /// (an item added with a tag, a phase opening or closing), and on
+    /// events written before it existed, which keep their hash.
     ItemScoped {
         item: ItemId,
         phase: Option<PhaseId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
     },
     ItemClaimed {
         item: ItemId,
@@ -136,13 +158,31 @@ pub enum Structure {
         item: ItemId,
         on: Vec<Blocker>,
     },
-    /// An item's blockers all cleared.
+    /// An item's blockers all cleared, or its holder or the person
+    /// released it. `by` is who released it; absent where its blockers
+    /// cleared, and on events written before it existed, which keep
+    /// their hash.
     ItemReady {
         item: ItemId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
     },
     ItemDone {
         item: ItemId,
         evidence: Vec<EvidenceId>,
+    },
+    MergeRefused {
+        item: ItemId,
+        reason: crate::primitives::MergeReason,
+    },
+    /// A merge vetted `commit` (its trailers and the exit scan) and
+    /// passed every project check on it, and is about to put it on the
+    /// branch merges land on. Written before the branch moves, so a
+    /// merge that moved the branch and could not record itself is told
+    /// from a commit no merge passed.
+    MergeChecked {
+        item: ItemId,
+        commit: CommitHash,
     },
     ItemMerged {
         item: ItemId,
@@ -180,14 +220,40 @@ pub enum Structure {
     },
     /// The runner started a seat's agent. The text part carries
     /// `runner` and, when configured, `model`: the binding behind the
-    /// seat's name for this run.
+    /// seat's name for this run. `by` is who started it; absent on
+    /// events written before it existed, which keep their hash.
+    /// `holding` is the items the seat held as the run started
+    /// (`State::held_by`), which the run's token split counts as worked
+    /// from its first message; left out where it held none, and read as
+    /// none on events written before it existed, which keep their hash.
     RunStarted {
         seat: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Actor>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holding: Vec<ItemId>,
     },
     /// The seat's agent stopped, with its exit status when it had one.
     RunStopped {
         seat: AgentName,
         status: Option<i32>,
+    },
+    /// What a seat's run used, as its agent tool reported it, written
+    /// with the `RunStopped` of a run whose output reports any use.
+    /// `run` is the `RunStarted` event of the run, whose sequence number
+    /// its run file carries. The text part carries `model.{n}` for each
+    /// of `usage.models` whose model the output names. `left_out` lists,
+    /// in order, the positions in `usage.models` of each model the
+    /// output named whose name the text checks refused (the
+    /// confidentiality scan, a length limit), so it is not in the text
+    /// part; it is left out when empty, as an event written before it
+    /// existed has none.
+    RunUsed {
+        seat: AgentName,
+        run: u64,
+        usage: RunUsage,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<u32>,
     },
     /// A seat reported a fault in its setup: something its sandbox or
     /// permissions do not let it do, for the person to fix in the
@@ -195,6 +261,12 @@ pub enum Structure {
     /// start clears it.
     SetupFault {
         seat: AgentName,
+    },
+    /// The person changed the harness's configuration with one of its
+    /// commands: a seat's binding or an allow list. It names the
+    /// command and nothing it wrote: no value from the configuration.
+    ConfigChanged {
+        command: ConfigCommand,
     },
     /// The person paused a seat: its next claim or audit is refused
     /// until it is resumed. What it holds now it finishes.
@@ -218,6 +290,41 @@ pub enum Structure {
         phase: PhaseId,
         seat: AgentName,
         level: RiskLevel,
+    },
+    /// Function locations are in the scanned text field `places`.
+    SpotPicked {
+        phase: PhaseId,
+        by: AgentName,
+        tip: CommitHash,
+        count: usize,
+    },
+    SpotFinding {
+        phase: PhaseId,
+        pick: u64,
+        place: usize,
+        item: ItemId,
+        about: Option<ItemId>,
+    },
+    /// An auditor did a review of one kind over the phase's whole
+    /// change set as it stood at `tip`, the commit at the head of the
+    /// phase's work, or null when the project is not in git. What it
+    /// found travels as items and messages; this records only that the
+    /// review was done. An item merged after it does not undo it, and a
+    /// kind recorded again stands beside the earlier record. `raised`
+    /// is the items the review added for what it found, as the seat
+    /// named them.
+    KindReviewed {
+        phase: PhaseId,
+        kind: ReviewKind,
+        seat: AgentName,
+        tip: Option<CommitHash>,
+        raised: Vec<ItemId>,
+    },
+    /// The person closed the phase without a review of this kind.
+    /// Written with the close, before it.
+    ReviewSkipped {
+        phase: PhaseId,
+        kind: ReviewKind,
     },
     DecisionRaised {
         decision: DecisionId,
@@ -705,6 +812,50 @@ pub fn verify_after(len: u64, head: Hash, events: &[Event]) -> Result<Verified, 
         len: len + events.len() as u64,
         missing_text,
     })
+}
+
+/// Whether `kind` is the `event` tag of one of [`Structure`]'s
+/// variants: a kind of event this build knows. A stored event of a kind
+/// it does not know was written by a newer build.
+///
+/// The answer comes from serde's own derive: the tag alone is offered to
+/// [`Structure`]'s deserializer, whose rejection of a tag it does not
+/// have is the `unknown_variant` call of the error type, so no list of
+/// kinds is kept beside the enum and no error text is read.
+pub fn known_kind(kind: &str) -> bool {
+    let tag_alone =
+        serde::de::value::MapDeserializer::<_, KindProbe>::new(std::iter::once(("event", kind)));
+    !matches!(Structure::deserialize(tag_alone), Err(KindProbe::Unknown))
+}
+
+/// What [`known_kind`]'s deserializer was refused for: a tag
+/// [`Structure`] does not have, or anything else (a known kind offered
+/// without its fields).
+#[derive(Debug)]
+enum KindProbe {
+    Unknown,
+    Other,
+}
+
+impl std::fmt::Display for KindProbe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown => write!(f, "a kind of event this build does not know"),
+            Self::Other => write!(f, "not a whole event"),
+        }
+    }
+}
+
+impl std::error::Error for KindProbe {}
+
+impl serde::de::Error for KindProbe {
+    fn custom<T: std::fmt::Display>(_: T) -> Self {
+        Self::Other
+    }
+
+    fn unknown_variant(_: &str, _: &'static [&'static str]) -> Self {
+        Self::Unknown
+    }
 }
 
 #[cfg(test)]

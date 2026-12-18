@@ -39,7 +39,9 @@ pub fn prompt(seat: &str, role: Role) -> String {
             "Work the loop: read `ris inbox`, take the next item from `ris ready` \
              with `ris claim` (its output is your brief), do it, run `ris done`, \
              commit once with the Item and Agent trailers, then `ris merge`. \
-             Repeat. When you start and between items, also read `ris decision \
+             Repeat. An item `ris inbox` says you hold, claimed or done and not \
+             merged, is finished first, as its next line says, before you claim \
+             another. When you start and between items, also read `ris decision \
              follow-ups`, and follow up each taken decision no seat is following \
              up, as the rules say: `ris decision follow`, add the items it needs \
              that ris does not hold yet with `ris item add --carries`, and record \
@@ -98,6 +100,18 @@ pub fn prompt(seat: &str, role: Role) -> String {
          around it: go on with an allowed command where one does the work. \
          Where the work cannot be done without what was refused, record that \
          with `ris seat fault`{release} and then stop."
+    )
+}
+
+/// What a seat is told at its start when a rebase of `branch` onto
+/// `onto` is unfinished in its worktree: a run that ended mid-rebase
+/// left it, and finishing it is the seat's.
+pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
+    format!(
+        "Before anything else: a rebase of {branch} onto {onto} is unfinished \
+         in your worktree, left by an earlier run. Finish it first: `git status` \
+         shows where it stands; resolve what conflicts, then `git rebase \
+         --continue`, and go on with the item it was for."
     )
 }
 
@@ -199,6 +213,12 @@ pub fn latest_run(runs: &Path, seat: &str) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
+/// The file in `runs` of the run of `seat` whose start the event at
+/// sequence number `run` recorded (`<seat>-<n>.jsonl`).
+pub fn run_file(runs: &Path, seat: &str, run: u64) -> PathBuf {
+    runs.join(format!("{seat}-{run}.jsonl"))
+}
+
 /// The number in the name of `seat`'s run file `file`
 /// (`<seat>-<n>.jsonl`): the sequence number of the event that recorded
 /// the run's start. `None` for any other file.
@@ -268,6 +288,65 @@ pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
         ),
         None => "plugins and MCP servers: not named in this tool's output".to_owned(),
     }
+}
+
+/// The lines `ris logs` shows at the top of a run that has stopped for
+/// what it used, as the log records it: its size and length, then a
+/// line for each model's tokens. A number the run's output did not give
+/// is said to be not known.
+pub fn usage_lines(used: &crate::status::RunUse) -> Vec<String> {
+    let mut size = vec![
+        format!("{} messages", used.messages),
+        format!("{} tool calls", used.tool_calls),
+    ];
+    size.extend(used.turns.map(|t| format!("{t} turns")));
+    size.extend(
+        used.largest_prompt
+            .map(|t| format!("largest prompt {t} tokens")),
+    );
+    size.extend(
+        used.length_ms
+            .map(|ms| format!("ran {}", crate::status::ago(ms / 1000))),
+    );
+    let mut out = vec![format!("used: {}", size.join(", "))];
+    if used.partial {
+        out.push(
+            "  partial: the run ended with no closing report of its use, so its output tokens \
+             and spend are not known"
+                .to_owned(),
+        );
+    }
+    out.extend(used.models.iter().map(model_use_line));
+    out
+}
+
+/// One model's tokens in a run, on one line. A model whose name the text
+/// checks refused is said to be left out, not unnamed.
+fn model_use_line(m: &crate::status::ModelUse) -> String {
+    let name = match (&m.model, m.left_out) {
+        (Some(name), _) => name.as_str(),
+        (None, true) => "model's name left out: the text checks refused it",
+        (None, false) => "model not named",
+    };
+    format!("  {name}: {}", tokens_words(&m.tokens))
+}
+
+/// Tokens of each kind in words, a count that is not known said to be
+/// not known, and reasoning output only where the tool reports it.
+pub fn tokens_words(t: &ris_core::primitives::ModelTokens) -> String {
+    let mut parts = vec![
+        format!("input {}", t.input),
+        t.output
+            .map_or_else(|| "output not known".to_owned(), |o| format!("output {o}")),
+        format!("cache read {}", t.cache_read),
+        format!("cache write {}", t.cache_write),
+    ];
+    parts.extend(t.reasoning_output.map(|r| format!("reasoning output {r}")));
+    parts.push(t.spend_nano_usd.map_or_else(
+        || "spend not known".to_owned(),
+        |n| format!("spend ${:.4}", n as f64 / 1e9),
+    ));
+    parts.join(", ")
 }
 
 /// The lines `ris logs` shows at the top of a run, from `lines`, the

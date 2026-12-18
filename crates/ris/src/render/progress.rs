@@ -80,6 +80,7 @@ pub fn progress(
         built_at,
         stale_after_seconds: crate::progress::STALE_AFTER.as_secs(),
         look_error: None,
+        config_unreadable: false,
     }
 }
 
@@ -261,7 +262,7 @@ fn progress_event(l: &Loaded, e: &Event) -> Option<schema::ProgressEvent> {
                 format!("{} took {decision}: {answer}", who(by)),
             )
         }
-        Structure::RunStarted { seat: s } => {
+        Structure::RunStarted { seat: s, .. } => {
             event("seat_started", seat(s), None, None, format!("{s} started"))
         }
         Structure::RunStopped { seat: s, .. } => {

@@ -8,25 +8,55 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+mod first_run;
+mod ris;
+mod run;
+mod seat;
+mod sources;
+mod stand_in;
+// As for dead code above: each test file uses its own part.
+#[allow(unused_imports)]
+pub use first_run::first_run;
+#[allow(unused_imports)]
+pub use ris::{RIS, program_command, ris, ris_command};
+#[allow(unused_imports)]
+pub use run::{Run, describe, exited, finish, finish_within, stop};
+#[allow(unused_imports)]
+pub use seat::{run_described, until_seats};
+#[allow(unused_imports)]
+pub use sources::{Call, Called, calls, parse_rust, test_sources, tests_dir};
+#[allow(unused_imports)]
+pub use stand_in::stand_in;
+
 /// The longest a test waits for a condition that a working `ris` meets
-/// in well under a second. Seats run their checks at the same time,
-/// each a full workspace test run, and on a machine loaded that way a
-/// bound of seconds is passed by tests that would have succeeded; this
-/// one is long enough that only a condition that never holds reaches
-/// it. A wait ends as soon as its condition holds.
+/// in well under a second, or for a process it started to end. Seats
+/// run their checks at the same time, each a full workspace test run,
+/// and on a machine loaded that way a bound of seconds is passed by
+/// tests that would have succeeded; this one is long enough that only
+/// a condition that never holds, or a process that never ends, reaches
+/// it. It bounds a hang and is no measure of speed. A wait ends as soon
+/// as its condition holds.
 pub const DEADLINE: Duration = Duration::from_secs(180);
 
 /// Wait until `done` holds, looking again every 50 ms, or fail naming
 /// `what` once [`DEADLINE`] has passed.
 pub fn until(what: &str, done: impl FnMut() -> bool) {
-    until_within(what, DEADLINE, done);
+    until_within(DEADLINE, done, || what.to_owned());
 }
 
-/// As [`until`], failing once `bound` has passed.
-pub fn until_within(what: &str, bound: Duration, mut done: impl FnMut() -> bool) {
+/// Wait until `done` holds, looking again every 50 ms, or fail once
+/// `bound` has passed with the text `failed` gives, which is worked out
+/// only then. Every wait of the tests is this one loop.
+pub fn until_within(
+    bound: Duration,
+    mut done: impl FnMut() -> bool,
+    failed: impl FnOnce() -> String,
+) {
     let start = Instant::now();
     while !done() {
-        assert!(start.elapsed() < bound, "timed out: {what}");
+        if start.elapsed() >= bound {
+            panic!("timed out: {}", failed());
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }

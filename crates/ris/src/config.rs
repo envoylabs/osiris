@@ -79,6 +79,62 @@ pub struct Config {
     /// What `ris map` marks beside what it finds for itself.
     #[serde(default)]
     pub map: MapConfig,
+    #[serde(default)]
+    pub spot_check: SpotCheckConfig,
+    /// Whether ris records when each closed phase's work reached the
+    /// remote. Off unless set.
+    #[serde(default)]
+    pub push: PushConfig,
+}
+
+/// What ris reads to learn that a phase's work was pushed: nothing
+/// (`off`), or the reflog of the main line's remote-tracking branch
+/// (`reflog`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PushRecord {
+    #[default]
+    Off,
+    Reflog,
+}
+
+/// `[push]`: recording when a closed phase's closing commit reached the
+/// main line's remote-tracking branch. The branch read is the main
+/// line's upstream, as git's own configuration gives it, unless
+/// `remote` and `branch` name another, as `refs/remotes/<remote>/<branch>`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PushConfig {
+    pub record: PushRecord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SpotScope {
+    #[default]
+    Codebase,
+    Changeset,
+    Off,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpotCheckConfig {
+    pub scope: SpotScope,
+    pub count: usize,
+}
+
+impl Default for SpotCheckConfig {
+    fn default() -> Self {
+        Self {
+            scope: SpotScope::Codebase,
+            count: 12,
+        }
+    }
 }
 
 /// `ris map`: the phase's change set drawn over the source code.
@@ -214,6 +270,15 @@ pub struct RunnerConfig {
     /// every seat whose binding does not say. Unset: loaded (D-187).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person_setup: Option<bool>,
+    /// Whether `ris up` starts each seat with `ris seat start --wait`:
+    /// once a seat's run ends holding nothing (not for a usage limit, a
+    /// setup fault or a pause), its process stays while the phase is
+    /// open and starts the seat again in a fresh session once there is
+    /// something for its role (`crate::wait`). Off, a seat `ris up`
+    /// starts runs once. A bare `ris seat start` is one run either way.
+    /// Unset: on.
+    #[serde(default = "default_true")]
+    pub wait_for_work: bool,
 }
 
 fn default_quiet_after_seconds() -> u64 {
@@ -282,6 +347,7 @@ impl Default for RunnerConfig {
             quiet_after_seconds: default_quiet_after_seconds(),
             preflight: true,
             person_setup: None,
+            wait_for_work: true,
         }
     }
 }
@@ -314,6 +380,8 @@ impl Default for Config {
             action_check_seconds: default_action_check_seconds(),
             install: None,
             map: MapConfig::default(),
+            spot_check: SpotCheckConfig::default(),
+            push: PushConfig::default(),
         }
     }
 }
@@ -446,6 +514,13 @@ impl Config {
         if !c.worktrees.contains("{seat}") {
             return Err(
                 "config.toml: `worktrees` must contain {seat}, so no two seats share a path".into(),
+            );
+        }
+        if c.push.remote.is_some() != c.push.branch.is_some() {
+            return Err(
+                "config.toml: [push] names the remote-tracking branch with both \
+                 remote and branch, or with neither for the main line's upstream"
+                    .into(),
             );
         }
         for (language, kinds) in &c.map.effects {
@@ -708,10 +783,14 @@ worktrees = \"../{repo}-{seat}\"
 # run the checks: each check's program is on PATH, and the build tools
 # it names may write their caches (write) and reach their registries
 # (network); it names any line missing. Set preflight = false if the
-# build needs none of that.
+# build needs none of that. A seat ris up starts whose run ends with
+# nothing left for it waits, while the phase is open, and starts again
+# in a fresh session once there is something for its role; set
+# wait_for_work = false for one run per ris up.
 [runner]
 quiet_after_seconds = 600
 preflight = true
+wait_for_work = true
 
 # What seats may use beyond their role's built-in list and the project's
 # checks, in Claude Code's syntax: Bash(command *) for a command, a tool's
@@ -727,6 +806,23 @@ preflight = true
 # [runner.allow]
 # read = [\"Bash(cat *)\", \"Bash(ls *)\", \"Bash(head *)\", \"Bash(tail *)\", \"Bash(wc *)\", \"Bash(nl *)\", \"Bash(sed -n *)\", \"Bash(rg *)\", \"Bash(grep *)\"]
 # write = []
+
+# Whether ris records when each closed phase's work reached the remote,
+# so that metrics can run to the push. off records nothing. reflog reads
+# git's own record, reaching no network: when the person next runs a
+# command that reads git (ris phase open at the latest), ris looks for
+# each closed phase's closing commit on the main line's remote-tracking
+# branch and records once when the branch's reflog shows it arrived, by
+# a push from this checkout or a fetch. The branch is main_line's
+# upstream unless remote and branch name another (both, or neither).
+# Where the reflog no longer shows when it arrived, as for a phase
+# closed long before the key is turned on, nothing is recorded, and
+# metrics give that phase no push: the person or the advisor may record
+# one with `ris phase pushed P-n --at <time>`.
+[push]
+record = \"off\"
+# remote = \"origin\"
+# branch = \"main\"
 
 # The person's ris, rebuilt from the last merged commit (which passed
 # every check) and installed on your PATH, by `ris install` and on your

@@ -1,5 +1,119 @@
 use super::*;
 
+#[test]
+fn json_lines_parses_each_json_line_in_order_and_skips_the_rest() {
+    let text = "{\"n\":1}\nnot json\n\n{\"n\":2}\n[3]\n";
+    let all: Vec<serde_json::Value> = json_lines(text).collect();
+    assert_eq!(
+        all,
+        [
+            serde_json::json!({"n": 1}),
+            serde_json::json!({"n": 2}),
+            serde_json::json!([3])
+        ]
+    );
+    assert_eq!(json_lines(text).next_back(), Some(serde_json::json!([3])));
+    assert_eq!(json_lines("").next(), None);
+}
+
+#[test]
+fn a_command_that_claims_merges_or_releases_an_item_names_it() {
+    let i = |n| ItemId(n);
+    assert_eq!(item_calls("ris claim I-7"), [ItemCall::Claim(i(7))]);
+    assert_eq!(item_calls("ris merge I-7"), [ItemCall::Merge(i(7))]);
+    assert_eq!(item_calls("ris release i7"), [ItemCall::Release(i(7))]);
+    assert_eq!(
+        item_calls("bash -lc 'cd x && ris claim I-12'"),
+        [ItemCall::Claim(i(12))]
+    );
+    assert_eq!(
+        item_calls("bin/ris claim I-3; ris inbox"),
+        [ItemCall::Claim(i(3))]
+    );
+    assert_eq!(
+        item_calls("ris merge I-7 2>&1 | tail -3"),
+        [ItemCall::Merge(i(7))]
+    );
+    assert_eq!(
+        item_calls("RIS_X=1 ris --json claim I-7"),
+        [ItemCall::Claim(i(7))]
+    );
+    for other in [
+        "ris done I-7",
+        "ris show I-7",
+        "ris claim",
+        "echo ris claim D-2",
+        "echo ris claim I-2",
+        "cargo test",
+        "ris claim 'I-7",
+    ] {
+        assert_eq!(item_calls(other), [], "{other}");
+    }
+}
+
+/// A flag with a value may stand before the item id as well as after
+/// it: the id is the first word after the verb that is one.
+#[test]
+fn a_flag_with_a_value_before_the_id_leaves_the_call_seen() {
+    let merge = [ItemCall::Merge(ItemId(7))];
+    assert_eq!(item_calls("ris merge --commit 1f677ac I-7"), merge);
+    assert_eq!(item_calls("ris merge I-7 --commit 1f677ac"), merge);
+    assert_eq!(item_calls("ris --json merge --commit 1f677ac I-7"), merge);
+    // A value that is not an item id and no id after it: no call.
+    assert_eq!(item_calls("ris merge --commit 1f677ac"), []);
+}
+
+/// Every call in a line is taken, in order: a merge and the next claim
+/// written together are both seen.
+#[test]
+fn every_call_in_a_command_line_is_taken_in_order() {
+    let i = |n| ItemId(n);
+    assert_eq!(
+        item_calls("ris merge I-1 && ris inbox && ris claim I-2"),
+        [ItemCall::Merge(i(1)), ItemCall::Claim(i(2))]
+    );
+    assert_eq!(
+        item_calls("ris merge I-1\nris claim I-2"),
+        [ItemCall::Merge(i(1)), ItemCall::Claim(i(2))]
+    );
+}
+
+/// Words inside quotes are an argument: a commit message or a message's
+/// text that names a call makes none.
+#[test]
+fn a_call_named_inside_a_quoted_argument_is_none() {
+    for line in [
+        r#"git commit -m "fix: ris merge I-1 now refuses""#,
+        "ris send rook --kind finding 'run ris claim I-4 next'",
+        r#"git commit -m "a; ris merge I-1""#,
+    ] {
+        assert_eq!(item_calls(line), [], "{line}");
+    }
+}
+
+/// What ris printed decides whether a call succeeded, before the tool's
+/// flag, which is the last program's status when ris is piped.
+#[test]
+fn a_call_succeeded_as_what_ris_printed_says() {
+    let merge = ItemCall::Merge(ItemId(265));
+    let refused = "I-265: check test failed (E-1)\n\
+                   I-265 not merged: 1 check(s) failed\n  next: read the evidence";
+    assert!(!merge.succeeded(refused, false), "piped into tail");
+    assert!(merge.succeeded("I-265: check test passed (E-1)\nI-265 merged at abc", false));
+    assert!(!merge.succeeded("refused: I-265 conflicts with work merged", false));
+    // Output cut short by what it was piped into: the flag decides.
+    assert!(merge.succeeded("I-265: check build passed (E-1)", false));
+    assert!(!merge.succeeded("", true));
+
+    let claim = ItemCall::Claim(ItemId(7));
+    assert!(claim.succeeded("claimed I-7\nrules: ...", false));
+    assert!(!claim.succeeded("refused: I-7 is done, which does not accept Claim", false));
+    assert!(!claim.succeeded("refused: rook is paused by the person", false));
+    assert!(!ItemCall::Claim(ItemId(70)).succeeded("claimed I-7", true));
+    let release = ItemCall::Release(ItemId(7));
+    assert!(release.succeeded("released I-7; it is ready again", true));
+}
+
 fn seat(runner: Option<&str>) -> AgentConfig {
     AgentConfig {
         role: Role::Builder,
@@ -10,6 +124,28 @@ fn seat(runner: Option<&str>) -> AgentConfig {
         allow_read: Vec::new(),
         allow_write: Vec::new(),
         start: true,
+    }
+}
+
+/// Every adapter names the folder its tool reads a user's skills from,
+/// under the home directory, so `ris skill --install` has somewhere to
+/// write for each tool it finds.
+#[test]
+fn every_adapter_names_its_user_skills_folder() {
+    for a in all() {
+        let dir = std::path::Path::new(a.skills_dir());
+        assert!(
+            !a.skills_dir().is_empty(),
+            "{} names no skills folder",
+            a.name()
+        );
+        assert!(
+            dir.components()
+                .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "{}: {} is not a folder under the home directory",
+            a.name(),
+            a.skills_dir()
+        );
     }
 }
 
@@ -121,4 +257,34 @@ fn a_seat_reading_by_shell_needs_a_command_to_read_with() {
             "{command}"
         );
     }
+}
+
+#[test]
+fn a_use_holds_each_models_name_beside_its_own_tokens() {
+    let tokens = |input| ModelTokens {
+        input,
+        ..ModelTokens::default()
+    };
+    // The use given holds other tokens; the models given replace them.
+    let usage = RunUsage {
+        models: vec![tokens(1)],
+        ..RunUsage::default()
+    };
+    let used = Used::new(
+        usage,
+        [
+            (Some("a-model".to_owned()), tokens(10)),
+            (None, tokens(20)),
+            (Some("c-model".to_owned()), tokens(30)),
+        ],
+    );
+    assert_eq!(
+        used.models().collect::<Vec<_>>(),
+        [
+            (Some("a-model"), &tokens(10)),
+            (None, &tokens(20)),
+            (Some("c-model"), &tokens(30)),
+        ]
+    );
+    assert_eq!(used.usage().models, [tokens(10), tokens(20), tokens(30)]);
 }

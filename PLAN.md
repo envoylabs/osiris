@@ -1,8 +1,8 @@
 # Osiris: a harness for parallel agent work
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
-2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22 and
-2026-12-02.
+2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
+2026-12-02 and 2026-12-15.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -68,7 +68,7 @@ participants or volume.
 | anchoring design | harness |
 |---|---|
 | transactions submitted in a window | agent output: mechanical decisions, check results, asserted claims |
-| the window | the phase (about half a day by default) |
+| the window | the phase, as long as the person chooses |
 | closing the window's set | closing a phase: asserted claims become final |
 | one anchoring per window, whatever the volume | one human review per phase, whatever the number of agents |
 | one slot per key per window, last write wins | the human reviews an item's final state, not its churn |
@@ -86,9 +86,9 @@ Three conditions make it hold:
    falsified claims) are read in full; mechanical work appears as counts
    with drill-down on request.
 2. **A decision budget per phase.** The number of substantive decisions a
-   phase may queue is capped to the human's attention at a check-in.
+   phase may queue is capped to the human's attention at a review.
    Similar questions are merged; anything over budget waits for the next
-   window, and agents keep working on what it does not block. More
+   phase, and agents keep working on what it does not block. More
    agents mean more surface and more genuine questions, so without the
    cap the cost per window grows with the agent count.
 3. **The window is chosen by the budget, not by habit.** Longer phases
@@ -136,7 +136,12 @@ decisions, and the change set ranked by risk, recorded as reviewed at
 the tip of the phase's work. The close refuses a tip that has not been
 reviewed, so whatever reaches the phase's branch after the review, by
 a merge or by hand, is read before the phase closes; the person may
-close unreviewed by saying so. An item's phase is a
+close unreviewed by saying so. The close also refuses while one of the
+three reviews an auditor does over the phase's whole change set (the
+code review, the simplify pass, the security review) has not been
+recorded, unless a flag on the close skips that kind; a skip is
+recorded with the close, and leaves the checks and the person's own
+review as they are. An item's phase is a
 tag: the open phase, a later phase by number, or none, which is the
 backlog. Seats work only the open phase's items. Planning lives in the
 harness between phases: an item is added and tagged with no phase open,
@@ -144,8 +149,8 @@ opening a phase brings in every item tagged for it (or moves their tags
 on by one), and closing a phase merges what is merged and clears the
 tag of each item left unmerged, which waits in the backlog until the
 person tags it again. How long a phase
-runs is the person's choice; a phase fits a working day, by default at
-most two a day.
+runs is the person's choice, and nothing sets a default length or a
+schedule for it (Check-ins on demand).
 
 1. **Plan.** From a goal, an agent drafts the items and the decisions
    they need. The person answers the decision batch in one sitting.
@@ -161,55 +166,22 @@ most two a day.
    the person overturns becomes a new item. `ris phase review` is that
    step, and the close waits for it.
 
-### Window schedule
+### Check-ins on demand
 
-When the check-ins fall is configuration, not design. The default of
-two decision check-ins a day (start of the morning, start of the
-afternoon) and a close-out is a prior, to be tested against the data
-below; some people and some projects will want more windows.
+The person checks in when they choose, and there is no schedule. The
+phase's four steps (open, up, review, close) are the only points at
+which the person acts, so they have taken the place of a schedule of
+check-ins: no default number a day, no boundaries, no close-out, and no
+`[windows]` table in the configuration. A timer that issues check-ins
+is not built, and none is planned.
 
-A schedule is a list of boundaries. It lives in the personal rule
-layer, and a project or environment layer may override it. A boundary
-takes one of two forms:
-
-```toml
-[windows]
-boundaries = ["09:00", "13:30"]   # wall-clock, local time
-close_out  = "17:30"
-
-# or offsets from the start of the session:
-# boundaries = ["+2h", "+4h", "+6h"]
-# close_out  = "+8h"
-```
-
-- **Wall-clock or offset.** Wall-clock times suit a day with a fixed
-  shape; offsets suit a day whose start moves. To the harness they are
-  the same thing: a time at which the shell issues a command.
-- **A session, not a calendar.** A session starts when the person does
-  the first check-in of the day, which is always the person's act.
-  Boundaries fire only inside a session, so the schedule needs times of
-  day and none of cron's recurrence across weekdays or months.
-- **A boundary is a target, not a close.** At a boundary the daemon
-  assembles the report and the decision batch. The phase closes when
-  the person completes the review, whether early, on time or late; the
-  agents carry on meanwhile with whatever is not blocked. The person
-  can also check in before a boundary. Checking in on demand is
-  therefore the simplest schedule, and the first slice needs no timer.
-- **Time enters the core as a command.** The pure core never reads the
-  clock or the schedule; the shell turns a timer, or the person's
-  check-in, into a command. Replay does not depend on the
-  configuration, and the log records when check-ins happened rather
-  than when they were meant to.
-
-**What each window records,** so that schedules can be compared: its
-scheduled and actual length; items done; substantive decisions queued
-against the budget, and when the budget filled; agent time with no
-unblocked item to take; the person's minutes at the check-in; the size
-of the report; decisions overturned, and the provisional work discarded
-with them. These make the cost model's third condition measurable. The
-budget filling, or agents running out of unblocked work, well before
-the boundary says the window is too long. Check-ins with little to
-decide say it is too short.
+Time still enters the core only as a command: the pure core never reads
+the clock, the person's command is what moves a phase on, and the log
+records when each step happened. How long a phase should run is judged
+from the phases themselves, as the cost model's third condition asks:
+the budget filling, or agents running out of unblocked work, long
+before the person reviews says the phase ran too long; a review with
+little to decide says it was too short.
 
 ### The decision rule
 
@@ -241,6 +213,21 @@ A check is a command and its pass condition, declared per project. For
 most projects it is "the tests are green". A phase pauses when its items
 are done or blocked and its substantive decisions are waiting; usually
 nothing needs running at that point, only the decision queue draining.
+
+The checks of `ris done`, and the checks and the merge of `ris merge`,
+run in a process of ris's own, apart from the command that asked for
+them (D-229). The command starts that process, waits for it, and prints
+what it printed with its exit code, so a seat sees what it always saw;
+but the work's life is no longer the life of an agent tool's command,
+which the tool ends at its own limit. A command cut off leaves the work
+running to its end, with its outcome in the log; the same command run
+again for the item joins the work in progress instead of starting it
+again, and once a merge has landed it gives the merge the log records.
+Each piece of work is found by its item under `.osiris/work/`, where a
+lock its process holds for its life tells work that runs from work
+whose process died. `ris down` stops a seat's work with the seat, and
+`ris status` shows the seat waiting on it. Item checks have no deadline
+of ris's own (D-232); a check that hangs is stopped by `ris down`.
 
 ### Commits
 
@@ -354,6 +341,17 @@ from them; it does not define them.
   substantive. The auditor reviews the open phase's items: `ris audit`
   is that queue, and `ris audit --all` adds earlier phases' unreviewed
   items, so audit cost is bounded by the phase rather than by history.
+  Beside the items, the auditor does three reviews once in a phase,
+  each over the phase's whole change set and each following a skill
+  osiris ships: the code review, the simplify pass and the security
+  review. They are due when every item of the phase has merged, while
+  there is still room in the phase to fix what they find: a finding
+  goes into the open phase as an item naming the item it corrects, and
+  an item that merges after a kind was recorded does not ask for that
+  kind again. `ris audit --review <kind>` records one with the tip it
+  read, and `ris phase close` asks for each kind or its skip flag.
+  The phase also requires a completed spot check unless its scope is off
+  or the person skips it at close.
 
 | arrangement | width | audit | needs beyond the core |
 |---|---|---|---|
@@ -395,8 +393,8 @@ per-builder working trees and per-agent environments exist.
 
 ### Agent names
 
-Each agent seat has a durable name, set in configuration beside the
-window schedule, so that its record can be followed across sessions:
+Each agent seat has a durable name, set in configuration, so that its
+record can be followed across sessions:
 whose items reopen, whose findings are upheld, whose mechanical
 decisions are reclassified at review.
 
@@ -428,7 +426,9 @@ unrepresentable in them.
 
 - **Phase:** a set of items with an exit review.
 - **Item:** goal, checks, dependencies, a claim (agent, and later a
-  lease) and, at width above one, a working ref.
+  lease), at width above one a working ref, and, for an item that
+  corrects merged work, the item whose work it corrects (which holds
+  nothing back, so rework can be counted).
 - **Decision:** question, options, a recommendation, class (mechanical
   or substantive), state, rationale, who decided.
 - **Evidence:** an artefact attached to an item or decision, stored by
@@ -437,7 +437,13 @@ unrepresentable in them.
 - **Rule:** standing practice in three layers: personal (in the harness
   repo), project (in the project repo), environment (for example "this
   client forbids X"). Above them sits one ground rule that no layer can
-  relax (Confidentiality).
+  relax (Confidentiality). A project's constraints (whether agents may
+  work on its code, where the code may be hosted, processed or sent,
+  how the work must flow, what may be committed) are asked about when
+  it is onboarded, before any of its code is read, and the person's
+  answer is written into the project's own part of the rules, so every
+  seat reads it on every run. The answer informs the seats; it changes
+  no setting of the harness by itself.
 - **Actor:** who did something: the person, or an agent under its
   configured name (Agent names). Never a real person's name or an
   address.
@@ -476,15 +482,20 @@ enum ClaimState {                             // the type exists; no events yet
 
 enum Structure {                              // an event's structural part
     PhaseOpened { phase }, PhaseClosed { phase, report: Hash },
-    ItemAdded { item, phase?, checks, depends_on }, // no phase: added to the backlog
+    PhaseMerged { phase, first, last },       // a phase merged by a git server, found on the main line
+    PhaseReviewed { phase, tip? },            // the person's review, at the phase branch's tip
+    ItemAdded { item, phase?, checks, depends_on, reworks? }, // no phase: the backlog; reworks: the merged item it corrects
     ItemClaimed { item, agent },
-    ItemScoped { item, phase? },              // an item's phase tag changed: open, later, or none
-    ItemBlocked { item, on }, ItemReady { item }, ItemDone { item, evidence },
+    ItemScoped { item, phase?, by? },         // an item's phase tag changed: open, later, or none
+    ItemBlocked { item, on }, ItemReady { item, by? }, ItemDone { item, evidence },
     ItemMerged { item, commit }, ItemAudited { item, by }, ItemSuperseded { item, by },
+    ItemsRetired { items },                   // out of the work for good, with nothing to replace them
     ActionRaised { action, by, blocks, informs }, ActionCheckSet { action },
     ActionDone { action, evidence },
-    RunStarted { seat }, RunStopped { seat, status },
+    RunStarted { seat, by? }, RunStopped { seat, status },
+    RunUsed { seat, run, usage },             // what a run used, and its tokens given to the items it worked
     SetupFault { seat },                      // a seat's sandbox or permissions lack something
+    ConfigChanged { command },                // a command of the person's changed the configuration
     RiskJudged { phase, seat, level },        // an auditor's judgement of one changed file, for the map
     SeatPaused { seat }, SeatResumed { seat },
     DecisionRaised { decision, class, by, about, options, recommended },
@@ -495,6 +506,7 @@ enum Structure {                              // an event's structural part
     FollowedUp { decision, by, items },       // the items that carry it, or none, with why
     DecisionExplained { decision, by, pros, cons },
     CheckRan { item, check, passed, evidence },
+    MergeChecked { item, commit },            // a merge passed the commit, before the branch moves
     MessageSent { message, from, to, kind, about },
 }
 ```
@@ -631,8 +643,22 @@ Functional core, imperative shell; hexagonal between components.
   `ris status` reads how a seat's last run ended and says why it
   stopped: nothing left to claim, work ready for it (a run that
   finished holding nothing while the open phase had items it could
-  claim, which it names), paused by the person, a setup fault, or the
-  agent tool's usage limit with the time it resets.
+  claim, which it names), finished with an item in hand (one it
+  claimed, or one it finished that has not merged), paused by the
+  person, a setup fault, or the agent tool's usage limit with the time
+  it resets. A seat whose run finishes normally is started again once
+  there is work for its role: the process that ran it follows the log
+  while the phase is open and starts a fresh session when the role's
+  queue, which for a writing seat begins with the items it has in hand,
+  holds something that was not in it when the run ended (work the seat
+  stopped beside and could not take, an item in hand among it, is no
+  reason), and `ris status` says it is waiting and for what. The wait
+  ends with the phase it started in, even where another opens before
+  the process looks, a pause or `ris down`. `ris seat start`
+  is one run; `ris up` asks for the wait with `--wait`, and
+  `[runner] wait_for_work = false` has it ask for none. A process waits
+  for the log through one port (`log_wait`), which blocks until the
+  log's head has moved past a given point or a deadline passes.
 - **Rules, rendered per tool:** one source, rendered into whatever each
   agent tool reads (`CLAUDE.md`, `AGENTS.md`, and so on).
 - **Human interface:** the CLI's `inbox` and `report` first, or a local
@@ -699,15 +725,25 @@ Functional core, imperative shell; hexagonal between components.
   what is new: the window serves, beside the page and under the same
   scheme, the document as it is at each request, and the page fetches
   it on a timer, so still no port is opened. The window's process keeps
-  that document current on a thread that only reads the store. The
+  that document current on a thread that only reads the store, woken
+  when the log moves and at least on a slow timer behind that: every
+  wait in ris for another process's write goes through one port
+  (`crates/ris/src/wake.rs`), with the operating system's file notice
+  behind it through the notify crate (D-212; kqueue on macOS, since an
+  FSEvents stream cannot start inside a seat's sandbox). A process that
+  appends to the log puts a small file in place in the store's
+  directory, and waits follow that directory, never the store's own
+  files, whose descriptors SQLite's locks depend on (D-227). The
   page has a second view, the map of the open phase, drawn by the map
   page's own script from a document of its own, served at its own path
   and built again only when a merge moves the phase's branch or a risk
   judgement is recorded; a third, the items outside the open phase
   with the command that brings each in, built from the log alone by the
-  summary's own tree; and a fourth, every decision taken with its case,
+  summary's own tree; a fourth, every decision taken with its case,
   to read through, built from the log alone by the code `ris eli5`
-  prints one with. `ris ui` starts the window as a process of its
+  prints one with; and a fifth, what each phase's work cost and how it
+  went, by phase and by item, built from the log alone by the code
+  `ris metrics` prints with. `ris ui` starts the window as a process of its
   own and gives the prompt back; the window stays until it is closed,
   across `ris up` and `ris down` and from one phase to the next, since
   what it shows is followed from the store. A project has one: the
@@ -828,7 +864,14 @@ ties the history to one engine. Evidence blobs are not exported either
 (Confidentiality): the other machine gets their hashes, and confirms a
 claim by re-running its falsifier.
 
-- **Nothing is exported before a check-in.** Phase close is the
+Exported state lives in the project's own repository, and is
+self-contained to it: an export may go only where the project's code
+may go, and the project's repository meets that with nothing new to
+create or secure. A project may still leave the exported files out of
+git with its ignore file even where export is configured, which keeps a
+client's history free of them.
+
+- **Nothing is exported before the phase closes.** Phase close is the
   person's review, and the export passes the confidentiality scan
   first; the report shows the scan's result.
 - **One writer at a time.** Another machine pulls, replays and
@@ -990,9 +1033,9 @@ What follows for the design:
   ground rule, enforced in the command path and at both exits; evidence kept
   local; free text removable from the log without breaking its chain
   (see Confidentiality).
-- **Errors accumulate between reviews.** Checks on every item, phases no
-  longer than half a day by default, substantive decisions always
-  queued, and an auditor on each item where an audit is running.
+- **Errors accumulate between reviews.** Checks run on every item.
+  Seats queue substantive decisions for phase review. When an auditor
+  finds a fault in merged work, builders fix it in a later item.
 - **Provisional work built on a decision later overturned.** The report
   shows which items depend on which decisions, so overturning one shows
   its blast radius.
@@ -1001,7 +1044,7 @@ What follows for the design:
   conflicts is refused and returns to its author.
 - **Merges queue behind slow checks.** Merging is serialised and runs
   the full checks, so its rate is bounded by the suite's run time. The
-  time items spend waiting to merge is recorded per window; if it grows,
+  time items spend waiting to merge is recorded per phase; if it grows,
   merges are batched.
 - **Event format changes over time.** Versioned events with an upgrade
   step, from the first release.
@@ -1023,8 +1066,8 @@ to dogfood it from there.
 2. The CLI, native, hosting the core with no daemon yet: `phase open`
    and `phase close`, `item add`, `claim`, `decision raise` and
    `decide`, `done`, `merge`, `inbox`, `report`. The confidentiality
-   scan is in from the first version. Check-ins are on demand; no
-   timer yet.
+   scan is in from the first version. Check-ins are on demand, and no
+   timer is built (Check-ins on demand).
 3. Use it at once to build the rest of the harness, as a pair: a lead
    and an auditor.
 4. Then drive the next phases of an existing project with it: import
@@ -1063,7 +1106,13 @@ Each claim above, and the test that would show it false:
   the budget.
 - **Centaur (principle 2):** every human action in a phase is logged and
   classified as design/decision or mechanical. The mechanical count per
-  phase should be zero; each one found is an item to automate.
+  phase should be zero; each one found is an item to automate. The
+  person's steps are counted from the log by kind
+  (`crates/ris/src/steps.rs`): the process and decisions, which the
+  working model asks of the person, and corrections to the plan and
+  unsticking, the mechanical count, one step a command. Pausing seats
+  that stay paused across a phase's close, and resuming them after it,
+  is how a phase closes and is not counted.
 - **Finality (principle 3):** every final claim has a falsifier, and
   `verify all` on the current tree either passes or names the claims it
   falsified. A final claim with no runnable falsifier is refused at
@@ -1097,13 +1146,9 @@ Each claim above, and the test that would show it false:
 - **Decision rule:** across a phase, the count of mechanical decisions
   the person reclassified at review; if it is high, the rule's wording
   is wrong.
-- **The window schedule:** the per-window record, compared across
-  schedules. The default of two a day is wrong for a project if, over a
-  run of windows, the budget fills or agents run out of unblocked work
-  well before the boundary (too long), or check-ins arrive with little
-  to decide (too short).
-- **Schedule independence:** replaying a log under a different window
-  configuration gives the same state.
+- **Phase length:** a project's phases are too long if, over a run of
+  them, the budget fills or agents run out of unblocked work well before
+  the review, and too short if reviews arrive with little to decide.
 - **Audit earns its place:** the share of findings upheld, by the author
   or by the person, out of findings raised; and a seeded defect (a
   weakened check, a contract change logged as mechanical) is found by
@@ -1141,11 +1186,4 @@ Each claim above, and the test that would show it false:
 
 ## Open questions
 
-- Exported state: whether it lives in the project's repository or in
-  one of its own, and how a fork between two machines is resolved.
-- The default window schedule: two a day is the prior, settled by the
-  per-window record.
-- Which agent runner comes first, and which second, for the portability
-  test.
-- Client constraints: whether any client forbids running agents on its
-  code, or restricts where code may be processed or sent.
+- Exported state: how a fork between two machines is resolved.

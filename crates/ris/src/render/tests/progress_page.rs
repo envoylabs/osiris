@@ -61,7 +61,8 @@ fn first() -> Value {
             "in_progress": [{"item": "I-3", "seat": "heron"}],
             "set_aside": ["I-2"], "not_started": 1,
             "open_decisions": ["D-1"], "follow_ups": 0, "faults": [], "running": ["heron"],
-            "ready_to_close": false, "reviewed": false
+            "ready_to_close": false, "reviewed": false, "reviews": [],
+            "spot_check": {"state": "missing"}
         },
         "next_phase": null,
         "items": [
@@ -91,10 +92,11 @@ fn first() -> Value {
         },
         "seats": [
             {"seat": "heron", "role": "lead", "running": true, "claim": "I-3",
+             "claim_state": "claimed",
              "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
              "stopped": null, "attended": false, "next": null},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
-             "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": []},
+             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": []},
              "attended": false, "next": "ris up wren"}
         ],
         "decisions": [
@@ -118,7 +120,8 @@ fn first() -> Value {
         ],
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
-        "look_error": null
+        "look_error": null,
+        "config_unreadable": false
     })
 }
 
@@ -161,7 +164,8 @@ fn between_phases() -> Value {
         "events": [],
         "built_at": AT,
         "stale_after_seconds": STALE_AFTER.as_secs(),
-        "look_error": null
+        "look_error": null,
+        "config_unreadable": false
     })
 }
 
@@ -171,7 +175,7 @@ fn work_ready() -> Value {
     let mut doc = first();
     doc["seats"].as_array_mut().unwrap().push(json!({
         "seat": "rook", "role": "builder", "running": false, "claim": null,
-        "activity": null,
+        "claim_state": null, "activity": null,
         "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"]},
         "attended": false, "next": "ris up rook"
     }));
@@ -455,6 +459,23 @@ fn a_document_older_than_its_bound_is_marked_stale_and_one_within_it_is_not() {
     clock_at(&mut page, 3 * bound);
     show(&mut page, &first());
     assert_eq!(page.state()["stale"], true);
+}
+
+#[test]
+fn a_configuration_that_could_not_be_read_is_named_on_the_page() {
+    let mut doc = first();
+    doc["config_unreadable"] = json!(true);
+    let mut page = run(&first());
+    show(&mut page, &doc);
+    let s = page.state();
+    assert_eq!(s["look_failed"], true);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .ends_with("; the configuration could not be read, so the seats are as it last read them: fix .osiris/config.toml or .osiris/checks.toml"),
+        "{s}"
+    );
 }
 
 #[test]

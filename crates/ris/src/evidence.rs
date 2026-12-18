@@ -39,11 +39,7 @@ impl EvidenceStore {
         if path.exists() {
             return Ok(id);
         }
-        let tmp = self
-            .dir
-            .join(format!(".tmp-{}-{}", std::process::id(), id.0));
-        fs::write(&tmp, bytes)?;
-        fs::rename(&tmp, &path)?;
+        crate::whole::put(&path, bytes)?;
         Ok(id)
     }
 

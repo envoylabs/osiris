@@ -125,7 +125,10 @@
 //! - whether a `.git` pointer file, which a seat's worktree has, marks a
 //!   project root.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+use ris_core::ids::ItemId;
 
 use toml::{Table, Value};
 
@@ -189,6 +192,10 @@ impl Adapter for Codex {
         RULES_FILES
     }
 
+    fn skills_dir(&self) -> &'static str {
+        SKILLS_DIR
+    }
+
     fn render_line(&self, line: &str) -> Option<String> {
         events::render_line(line)
     }
@@ -199,6 +206,10 @@ impl Adapter for Codex {
 
     fn tool_uses(&self, log: &str) -> Vec<ToolUse> {
         events::tool_uses(log)
+    }
+
+    fn run_usage(&self, text: &str, holding: &BTreeSet<ItemId>) -> Option<super::Used> {
+        events::run_usage(text, holding)
     }
 
     fn held_by(&self) -> &'static [&'static str] {
@@ -277,6 +288,17 @@ const HELD_BY: &[&str] = &[
     "[runner] network limits the commands it runs through the tool's network proxy, \
      which the tool marks experimental, and not the tool's own web search",
 ];
+
+/// Where the tool reads a user's own skills, under the home directory:
+/// `.agents/skills`. Checked 2026-12-15 against the tool's skills
+/// documentation (developers.openai.com/codex/skills, which redirects
+/// to learn.chatgpt.com/docs/build-skills), section "Where Codex loads
+/// local skills": its USER row gives the HOME variable followed by
+/// `.agents/skills`, "Any skills checked into the user's personal
+/// folder." The REPO rows give the same folder under the working
+/// directory, its parent and the repository root, which an install
+/// for the user does not write.
+const SKILLS_DIR: &str = ".agents/skills";
 
 /// The instruction files the tool loads from a directory, by name: its
 /// override file, which takes precedence over `AGENTS.md` where both

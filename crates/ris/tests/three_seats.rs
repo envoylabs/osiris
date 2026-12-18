@@ -10,36 +10,24 @@
 //! merged and reviewed and the chain verified.
 
 mod common;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
         args.join(" "),
         String::from_utf8_lossy(&out.stderr)
     );
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -217,7 +205,7 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
         .map(|(dir, agent, item)| {
             let barrier = barrier.clone();
             std::thread::spawn(move || {
-                barrier.wait();
+                std::sync::Barrier::wait(&barrier);
                 (dir.clone(), agent, item, ris(&dir, agent, &["merge", item]))
             })
         })
@@ -281,8 +269,8 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
         let on = Command::new("git")
             .args(["cat-file", "-e", &format!("phase/P-1:{f}")])
             .current_dir(&main)
-            .status()
-            .unwrap();
+            .run()
+            .status;
         assert!(on.success(), "{f} is on the phase branch");
         assert!(!main.join(f).exists(), "the main checkout is untouched");
     }

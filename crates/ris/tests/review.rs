@@ -6,9 +6,11 @@
 //! at the review until it stands.
 
 mod common;
+use common::{Run, ris, ris_command};
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -19,25 +21,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-fn command(dir: &Path, agent: &str, args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_ris"));
-    c.args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    c
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    command(dir, agent, args).output().unwrap()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -61,10 +47,12 @@ fn data(dir: &Path, args: &[&str]) -> Value {
 
 /// The person's command with `input` on its standard input, as lines.
 fn with_input(dir: &Path, args: &[&str], input: &str) -> Output {
-    let mut child = command(dir, "person", args)
+    let mut child = ris_command(dir, Some("person"))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .unwrap();
     child
@@ -73,7 +61,7 @@ fn with_input(dir: &Path, args: &[&str], input: &str) -> Output {
         .unwrap()
         .write_all(input.as_bytes())
         .unwrap();
-    child.wait_with_output().unwrap()
+    common::finish(child, &format!("ris {}", args.join(" ")))
 }
 
 fn refused_close(dir: &Path) -> String {
@@ -110,11 +98,17 @@ fn setup(name: &str) -> PathBuf {
     .unwrap();
     fs::write(
         dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
+        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n\
+         [agents.wren]\nrole = \"auditor\"\n[spot_check]\nscope = 'off'\n",
     )
     .unwrap();
     ok(&dir, "person", &["phase", "open", "review it"]);
     git(&dir, &["switch", "-q", "phase/P-1"]);
+    // The auditor's three reviews of the phase are recorded, so what
+    // these tests read is the person's review alone.
+    for kind in ["code", "simplify", "security"] {
+        ok(&dir, "wren", &["audit", "--review", kind]);
+    }
     dir
 }
 
@@ -308,7 +302,11 @@ fn the_review_walks_the_open_decisions_and_close_may_skip_it() {
     );
     assert!(refused_close(&dir).contains("its work has moved since"));
     git(&dir, &["switch", "-q", "main"]);
-    let closed = ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(closed.contains("P-1 closed"), "{closed}");
 
     let _ = fs::remove_dir_all(&dir);

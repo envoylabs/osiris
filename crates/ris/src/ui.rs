@@ -37,11 +37,19 @@ pub enum View {
     Backlog,
     /// The decisions taken, to read through.
     Decisions,
+    /// What the work cost and how it went, by phase and by item.
+    Metrics,
 }
 
 impl View {
     /// Every view, in the order the page's bar has them.
-    pub const ALL: &[View] = &[View::Progress, View::Map, View::Backlog, View::Decisions];
+    pub const ALL: &[View] = &[
+        View::Progress,
+        View::Map,
+        View::Backlog,
+        View::Decisions,
+        View::Metrics,
+    ];
 
     /// The view's name: as `--view` takes it, as the page's address
     /// keeps it, and as the page's own script names it.
@@ -51,6 +59,7 @@ impl View {
             View::Map => "map",
             View::Backlog => "backlog",
             View::Decisions => "decisions",
+            View::Metrics => "metrics",
         }
     }
 
@@ -66,6 +75,7 @@ impl View {
             View::Map => "Map",
             View::Backlog => "Backlog",
             View::Decisions => "Decisions",
+            View::Metrics => "Metrics",
         }
     }
 }

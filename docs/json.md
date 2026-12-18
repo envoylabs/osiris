@@ -66,9 +66,23 @@ is `plugins and MCP servers: not named in this tool's output`.
   unmerged dependency also has `waiting_on`, the ids it waits on; the
   text output shows it as `waiting`, and `ris ready` leaves it out.
 - Graph edges (`ris summary`'s `graph`) have `from`, `to` and `kind`:
-  `blocks` (the target waits), `informs` (it proceeds) or `met` (the
-  target depended on an item that has merged). Graph nodes have `id`
-  and `state`, and an item node has its `phase`.
+  `blocks` (the target waits), `informs` (it proceeds), `met` (the
+  target depended on an item that has merged) or `reworks` (the target
+  corrects the source's merged work, and waits on nothing). Graph nodes
+  have `id` and `state`, and an item node has its `phase`.
+- An item names the merged work it corrects in `reworks`, an item id,
+  absent when it names none; `depends_on` keeps its form and meaning.
+  `ris show I-n` adds `reworked_by`, the items added to correct its
+  merged work, in the order added. `ris item add --reworks I-n` writes
+  the link as `reworks` on its `item_added` event, left out of the
+  event when absent, and is refused with `{"reworks_unmerged": "I-n"}`
+  for an item that has not merged.
+- `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
+  commit `git blame` gives for the line in the current checkout (null
+  where it is not committed yet), and `item`, the item the log records
+  as merged at that commit, or else the merged item its `Item:` trailer
+  names (null where it is no item's, and where the trailer names an
+  item that has not merged).
 - Hashes are 64 lowercase hex characters.
 - Actors are typed: `{"kind": "person"}` or
   `{"kind": "agent", "seat": "heron"}`.
@@ -102,7 +116,21 @@ is `plugins and MCP servers: not named in this tool's output`.
   `ready_to_close` (every item merged, and at least one) and
   `reviewed` (the person's review with `ris phase review` stands at
   the tip of the phase's work now, as `ris phase close` asks: nothing
-  has reached the phase's branch since). `merged`,
+  has reached the phase's branch since). `reviews` is where each of
+  the three reviews an auditor does over the phase's whole change set
+  stands, in the order code, simplify, security: its `kind` (`code`,
+  `simplify` or `security`), the `skill` it follows (the name `ris
+  skill` takes), `done` (one is recorded for the phase), and for the
+  latest one recorded the `seat` that did it, the `tip` it read (the
+  commit at the head of the phase's work then; `null` when the project
+  is not in git) and `merged_since` (how many of the phase's items
+  have merged after it); the three are `null` for a kind not done.
+  `spot_check` accompanies the reviews in summary phase state, status and
+  phase review. Its `state` is `off`, `missing` or `done`. A completed check
+  carries the auditor `seat`, the number of `places` read and the number of
+  finding `items` recorded by completion. Status gives `null` outside a phase.
+  `skipped` says the phase was closed without the kind. An item merged
+  after a review does not undo it. `merged`,
   `in_progress`, `set_aside` and `not_started` add up to `items`. It
   is the open phase's whether or not `--all` is given, though only the
   default text output shows the line. `seats` is every configured
@@ -122,10 +150,23 @@ is `plugins and MCP servers: not named in this tool's output`.
   git), `taken` (decisions taken during the review's walk of the
   queue; with `--json` there is no walk, so none), `open` (substantive
   decisions still open) and `map` (the change set, as `ris map --json`
-  gives it; `null` when it cannot be read). The review is recorded as a
+  gives it; `null` when it cannot be read). `reviews` is the auditor's
+  three reviews of the phase, as in `phase_state` above, and `raised`
+  the items those reviews raised, each once in id order: its `item`,
+  the `kinds` that raised it, its `state` and its `phase` (`null` in
+  the backlog). The review is recorded as a
   `phase_reviewed` event carrying `phase` and `tip`. `ris phase close`
   refuses unless the latest review stands at the tip of the phase's
   work now; `--unreviewed` closes without one.
+- `ris phase close`: `skipped_reviews`, the kinds of the auditor's
+  reviews the close went without: those its flags skipped
+  (`--skip-code-review`, `--skip-simplify`, `--skip-security-review`,
+  `--skip-spot-check`, or `--skip-reviews` for all four) that had no review recorded. A
+  skipped spot check has kind `spot_check`. A kind that was done is not listed. Each is written just before the
+  close as a `review_skipped` event carrying `phase` and `kind`. With a
+  kind neither recorded nor skipped the close fails with an `other`
+  error naming the kinds missing, and the phase stays open. The flags
+  leave the checks and the person's own review as they are.
 - `ris phase close` where the closing merge is left to the git server
   (`merge_on_close = false`): the close of a phase whose work it found
   on the main line writes, after the phase's own events, a
@@ -194,10 +235,18 @@ is `plugins and MCP servers: not named in this tool's output`.
   merged, superseded or retired, and not named in the same command,
   waits on it (directly, or through an item it replaced), and
   `{"depends_on_retired": "I-n"}` for `ris item add --depends` naming a
-  retired item.
+  retired item, and `{"reworks_unmerged": "I-n"}` for `ris item add
+  --reworks` naming an item that has not merged.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
-- `ris inbox` as a seat: `holding`, the items it has claimed;
+- `ris inbox` as a seat: `holding`, the items it has in hand: those it
+  has claimed, and those of the open phase it finished (done) that have
+  not merged (a done item of a phase that closed without its merge is
+  not in hand, here or wherever an item in hand is spoken of);
+  `next`, for each of them in the same order, its `item` and `next`,
+  what it needs next in words ending in the command that carries it
+  on (`ris done` for a claimed item; for a done one `ris merge`, after
+  its commit where the seat's branch carries none);
   `messages`, every message sent to it, oldest first; `current`, the
   ids of those that are current, newest first: about an item not yet
   merged, retired or superseded, or sent since the open phase opened;
@@ -209,17 +258,57 @@ is `plugins and MCP servers: not named in this tool's output`.
   newest first, at most eight, each its `id`, `kind` and `from`, and
   `messages_left_out`, how many older ones it left out. `ris show I-n`
   carries the same messages in full under `messages`, every one, as
-  the seat or person running it reads them.
+  the seat or person running it reads them. It also carries `tokens`,
+  what the runs that worked the item used on it, summed over every
+  `run_used` event whose `shares` name it: one entry for each seat and
+  model, in the order first met in the log, with `seat`, `model` (null
+  where the runs' output names none), `exact`, the tokens exactly the
+  item's, and `shared`, each set of items whose work some tokens were
+  used across and not divided (the item among them; the item alone
+  where the other work was no item's), with those `items` and their
+  `tokens`. A count is null where a run that gave it some could not
+  say it; an entry with no exact share has zeros there.
 - `ris audit`: `queue`, the open phase's done and merged items the
   caller has still to review, each with its `id`, `phase`, `goal`,
-  `state` and `checks`; with `--all`, earlier phases' too. With an
-  item, the review recorded: `item` and `by`. With `--file <path>
-  --risk <low|medium|high> --why "<one line>"`, an auditor's risk
+  `state` and `checks`; with `--all`, earlier phases' too; and
+  `reviews_due`, the kinds of review of the whole phase an auditor has
+  still to do: those the open phase has none recorded for, once every
+  item of the phase has merged, and empty before then, for the person
+  and with `--all`. With an
+  item, the review recorded: `item` and `by`. With `--review
+  <code|simplify|security>`, an auditor's review of that kind over the
+  open phase's change set, recorded: `phase`, `kind`, `seat`, `tip`
+  (the commit at the head of the phase's work; `null` when the project
+  is not in git) and `raised` (the items given with `--raised`, which
+  the review added for what it found). It is written as a
+  `kind_reviewed` event carrying the same five; a kind recorded again
+  stands beside the earlier record, and the later is the one read.
+  With
+  `--file <path> --risk <low|medium|high> --why "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
+  An auditor's queue includes `spot_check_due` with the open phase ID
+  while its spot check is owed: from when it is due until `ris audit
+  --review spot-check` records it, whether or not its pick is drawn.
+  Beside it, `spot_check_drawn` says whether the pick is drawn: `false`
+  when the next step is `ris audit --spot-check`, `true` when it is to
+  read the pick and record the review. `ris audit --spot-check` returns `phase`,
+  `pick` (the event number), `commit`, `places` and `off`. Each place
+  gives its path, function, inclusive line range (`start`, `end`) and
+  whether the phase changed the file. When the configuration turns the
+  check off, `pick` and `commit` are null and `places` is empty.
+  A finding records the pick, one-based place, new item, goal,
+  originating phase item (`about`) and destination phase, null for the
+  backlog. The phase report includes sampled place and finding item
+  counts under `spot_check`. Phase review includes the recorded picks
+  and findings under `spot_checks` and `spot_findings`.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
-  follow-up, as the phase state counts them; and `seats`, each with its role, place, branch, claim,
-  `paused`, `running` and `activity`: for a running seat with a run
+  follow-up, as the phase state counts them; `reviews`, the auditor's
+  three reviews of the open phase as `phase_state` gives them in `ris
+  summary`, empty with no phase open; and `seats`, each with its role, place, branch,
+  `claim`, the item it has in hand (one it claimed, or one it finished
+  that has not merged), and `claim_state`, that item's state, `claimed`
+  or `done` (both null when it holds none), `paused`, `running` and `activity`: for a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
@@ -231,9 +320,14 @@ is `plugins and MCP servers: not named in this tool's output`.
   person), `work_ready` (its run finished normally holding no item
   while the open phase has an item it could claim: ready, with every
   dependency merged, for a lead or a builder), `nothing_left` (its run
-  finished normally holding no item, with none it could claim) and
-  `ended` (anything else: killed, an error, or a stop while holding an
-  item); `resets`, for `usage_limit`, when the limit resets in the
+  finished normally holding no item, with none it could claim),
+  `holding` (its run finished normally with an item in hand, claimed
+  or done and not merged), `ended` (anything else: killed, or an
+  error) and `waiting` (its run finished as for `work_ready`,
+  `nothing_left` or `holding`, and the process that ran it waits, while the phase is
+  open, to start it again once there is more for its role; with
+  `ris seat start --wait`, which `ris up` runs where
+  `[runner] wait_for_work` is on); `resets`, for `usage_limit`, when the limit resets in the
   tool's own words, or null; and `ready`, for `work_ready`, the ids of
   the items it could claim, in id order, and empty for any other
   reason; `runner`, the name of the runner adapter the seat's next run
@@ -248,7 +342,29 @@ is `plugins and MCP servers: not named in this tool's output`.
   that is not the per-role list of commands alone: empty for `claude`,
   and for `codex` the sandbox with a hook that refuses a command
   outside the list and fails open, and the two features of that tool
-  its limits rest on.
+  its limits rest on; and `last_run`, what the seat's latest run that
+  has stopped used, as its `run_used` event records it (below), or null
+  before a run has stopped and where that run's output reported no use:
+  `run`, the sequence number of the event that started it, which its
+  file under `.osiris/runs` carries; `length_ms`, from its start to the
+  record of its use, or null where either event's time is unknown;
+  `partial`, `turns`, `messages`, `tool_calls` and `largest_prompt` as
+  the event has them; and `models`, each with `model`, its name in the
+  tool's own naming or null where the run's output names none or its
+  name was left out, `left_out`, true where the output named it and the
+  text checks refused the name, and `tokens`, the event's counts for it.
+  `work` is the work of the seat's `ris done` or `ris merge` that runs
+  apart from the command that asked for it, and is empty where none
+  runs: each with `item`; `command`, `done` or `merge`; `waited`,
+  whether a command waits for it, false once every command that waited
+  was cut off (the work runs on to its end all the same, and the
+  command run again joins it); and `merge_lock`, for a merge, where it
+  stands with the lock that lets one merge move the shared branch at a
+  time, or null for the work of `ris done` and where no merge records
+  holding the lock: `holds`, whether this merge holds it, false while
+  it waits for the one that does; `holder`, what the merge holding it
+  merges, an item's id, or a phase's for its closing merge; and
+  `holder_seat`, the seat that merge is for.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -273,12 +389,33 @@ is `plugins and MCP servers: not named in this tool's output`.
   "path"}` or `{"kind": "network", "tool", "host"}`; empty when nothing
   is missing or `[runner] preflight` is off. `ris up` refuses with the
   same findings, as a `config` error, before it starts any seat.
+  `pushes` lists the pushes of closed phases the open recorded, with
+  `[push] record = "reflog"` (empty with it off), each as `ris phase
+  pushed` gives one; `push_not_read` says why the remote-tracking branch
+  could not be read (the main line has no upstream and `[push]` names
+  no branch), or is null.
+- `ris phase pushed P-n [--at <time>]`, the person's or the advisor's:
+  `phase`; `branch`, the remote-tracking branch the push reached as a
+  full ref (`refs/remotes/origin/main`), null for one recorded by hand;
+  `pushed_at_ms`, in milliseconds since the Unix epoch; `source`; and
+  `after_close_ms`, from the phase's close to the push, null where the
+  push is recorded as earlier. `source` is `pushed` (the reflog shows a
+  push from this checkout), `fetched` (a fetch brought it; the time is
+  when this checkout first saw it) or `by_hand`; `first_seen` (the time
+  is when ris first saw the work there, not when it arrived) is in logs
+  written before ris stopped recording a push the reflog no longer
+  shows, and no ris records it now. Each records a `phase_pushed` event carrying `phase`,
+  `pushed_at` and `source`, once for a phase: a second is refused
+  (`push_recorded`), as is one for a phase not closed
+  (`phase_not_closed`) or not known (`unknown_phase`).
   `branch` is the phase's branch: `phase/P-n`, or the name `--branch
   <name>` gave it, which the `phase_opened` event then carries as its
   `branch` text beside `goal`; `null` when phase branches are off.
 - `ris show A-n`: a person action, with `blocks`, `informs`, `state`
   and, when it has one, its `check`.
-- `ris rules`: `rules`, the agents' rules as text. With `--render
+- `ris rules`: `rules`, the agents' rules as text. With `--starter <path>`,
+  the person gets `source` and `created` (true if a new file was written).
+  With `--render
   <project part> --to <rules file>`, the person's only, it writes the
   rules file (those rules, then the project's part) and gives `source`
   and `rendered`, the two paths as given, and `changed`, whether the
@@ -286,6 +423,27 @@ is `plugins and MCP servers: not named in this tool's output`.
   writes nothing and gives `source`, `checked` (the rules file) and
   `current`, which is true: a file that is not what the two render is
   the error `check_failed`, exit status 3.
+- `ris skill`: `skills`, the skills osiris ships, each `{"name",
+  "description"}`, the description from the skill's front matter. With
+  a name, `name`, `description` and `text`, the skill's `SKILL.md` as
+  shipped, front matter and all. A name that is no skill is the error
+  `other`, whose message lists the names. Runs in a project or not, and
+  for every role. With `--install`, the person's, in a project: `check`
+  (false) and `tools`, one entry for each agent tool's adapter, `{"tool",
+  "program", "found", "folder", "missing", "differs", "blocked",
+  "wrote"}`: the program looked for on PATH and whether it was found,
+  the tool's user skills folder relative to the home directory, the
+  shipped skills missing there, those there but not as shipped, and
+  those whose name there is held by something that is not a folder
+  (all three empty for a tool not found), and the skills written. An
+  install never replaces a name in `blocked`; where any tool has one,
+  or a write fails, the install writes what it can for every tool and
+  then fails with the error `other`, whose message has each tool's
+  line. With `--check` added, anyone's, `check` is true and `wrote` is
+  empty: nothing is written.
+  `ris up` gives the same entries as `skills_behind`, for each tool
+  found whose folder is missing a skill or holds one not as shipped,
+  with `wrote` empty; it writes none.
 - `ris decide` with no decision: `queue`, the open substantive
   decisions oldest first, whatever phase raised them, each entry the
   `data` that `ris eli5 D-n` gives (`decision`, and `explanation` or
@@ -337,13 +495,119 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris watch`: every event as it is appended, including `run_started`
   (its text `runner`, and `model` and `reasoning` where the run was
   given them) and `run_stopped` when the runner starts and stops a
-  seat's agent,
-  `setup_fault` (with `seat`) when a seat reports a fault in its
-  setup, and `risk_judged` (with `phase`, `seat` and `level`) when an
-  auditor records a risk judgement.
+  seat's agent, and after `run_stopped`, for a run whose output reports
+  any use, `run_used`: `seat`; `run`, the sequence number of the run's
+  `run_started`; and `usage`, with `partial` (the run ended with no
+  closing report of its use, so its numbers are summed from its
+  messages and its output tokens and spend are null), `models` (one
+  entry a model, each with `input`, `output`, `cache_read`,
+  `cache_write`, `reasoning_output` and `spend_nano_usd`, the spend the
+  tool reported in billionths of a US dollar; a count the tool does not
+  report is null, never zero), `turns`, `messages` (each counted once),
+  `tool_calls`, `largest_prompt` (one message's input, cache read
+  and cache write tokens together) and, left out where empty, `shares`:
+  the run's tokens given to the items it worked, each share a `to`
+  (`{"item": "I-n"}`, exactly that item's; `{"shared": [...]}`, used
+  across those items' work, or one item's and work that was no item's,
+  and given to none; or `"overhead"`, outside any item's work) and
+  `models`, its tokens for each of the run's models in their order. The
+  shares are summed from the run's messages and the totals taken from
+  its closing report, so the shares of a kind need not add up to the
+  run's: use no message shows is in no share. An item's work runs from
+  a `ris claim` of it that succeeded, or from the run's first message
+  for an item its `run_started` names in `holding`, to a `ris merge` or
+  `ris release` of it that succeeded, or the run's end; whether a call succeeded is
+  read from what ris printed (the claimed or merged line, against a
+  refusal or a merge whose checks failed), and from the tool's report
+  of an error only where the output shows neither, since a command
+  piped into another reports the last one's status. Every claim, merge
+  and release a command line runs is taken, in order, and words inside
+  quotes (a commit message, a message's text) are none. For
+  `claude` a message's input and cache tokens go to the items being
+  worked as it began, and each stretch's output tokens and spend (from
+  one result line to the next) to an item only where every message of
+  the stretch was that item's alone, shared otherwise; a message after
+  the last result line is in no share. For `codex`, which reports use
+  once for the run, every token goes to the one item the run worked
+  (held as it started, or claimed), is shared between the items where
+  it worked more, and is overhead where it worked none. Its text carries `model.{n}`, the
+  name of `models[n]` where the run's output names it and the name
+  passes the checks every text passes; a name they refuse is left out
+  and the model's numbers kept, so the run's stop is still recorded,
+  and its position in `models` listed in the event's `left_out`, which
+  is itself left out where empty, so a name refused is told from one
+  the output never gave.
+  What each count includes is the agent tool's: for `codex` whether the cache counts
+  are part of `input` and `reasoning_output` part of `output` is not
+  established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
+  says so; `setup_fault` (with `seat`) when a seat reports a fault in its
+  setup; `risk_judged` (with `phase`, `seat` and `level`) when an
+  auditor records a risk judgement; `kind_reviewed` (with `phase`,
+  `kind`, `seat`, `tip` and `raised`) when an auditor records a review
+  of one kind over the phase's whole change set; `review_skipped`
+  (with `phase` and `kind`) for each kind a close goes without, written
+  just before the close; and `config_changed` (with
+  `command`: `seat_add`, `seat_set`, `seat_allow` or
+  `seat_name_runners`) when one of the person's commands changes the
+  configuration, naming the command and no value from the
+  configuration, and only where the command changed the file.
+  `run_started` carries `by`, the actor who started the run, absent on
+  events written before it existed, and `holding`, the items the seat
+  held as the run started (claimed, or done and not merged, by it), in
+  id order; `holding` is left out where the seat held none, and an
+  event written before it existed, which has none, held none. `item_scoped` carries `by`, the actor who tagged the
+  item or brought it in, and `item_ready` carries `by`, the actor who
+  released it; each is absent where the harness wrote the event (an
+  item added with a tag, a phase opening or closing, blockers that
+  cleared) and on events written before it existed.
 
 `crates/ris/tests/json_contract.rs` pins the envelope and the top-level
 keys of the most-read commands' `data`.
+
+## Metrics
+
+`ris metrics I-n --json` includes the token rows that `ris show I-n --json`
+gives under `tokens`. The remaining fields appear under `metrics` in
+the item detail. Elapsed times are milliseconds from the item
+being added to its finish, merge, phase close and, as `to_push_ms`, its
+phase's push, where one is recorded. The record counts failed
+checks, merge refusals by reason and findings. Rework lists the items
+from the same phase, later phases and those without a comparable phase.
+Run IDs are log sequence numbers, and `run_count` counts them. Token rows identify models and retain
+exact and shared usage. A measurement of the form `{"unknown":"…"}`
+gives the reason its value is unavailable.
+
+A conflict, failed combined-tree check, invalid commit or confidentiality
+scan refusal records a `merge_refused` event for the item. Its reason is
+`conflict`, `check`, `commit_form` or `scan`. Counts cover refusals of
+the work since this event was introduced.
+
+A merge from a seat's worktree records a `merge_checked` event, naming
+the item and the commit, once the commit has passed its trailers, the
+scan and every check, and before the phase branch moves to it. A later
+`ris merge` that finds that commit at the tip of the phase branch with
+no merge recorded at it records the merge and runs no check again; a
+commit with no such event is never recorded as merged that way.
+
+`ris metrics P-n --json` gives that phase's item totals, run IDs and
+count, largest and median turns and largest-prompt sizes, and usage by
+seat and model. It lists items added during the phase and counts decisions
+and the person's steps. The `reviews` rows show which kinds were done
+or skipped. `spot_check_review` is the spot check as one more such row,
+with kind `spot_check`: done, with the seat that recorded it; skipped at
+the close; or neither, for a phase still open or one closed with the
+spot check off. The spot check follows no skill, so its row's `skill`
+holds the words `spot check`, which `ris skill` does not take. The
+`review_items` rows link each item to the kinds that
+raised it and report its current state. Usage notes identify incomplete reports. Omitting
+the ID selects the open phase or the most recently closed phase.
+`close_to_push_ms` runs from the phase's close to its push; where the
+work reached the remote before the close was recorded (merged there and
+fetched before `ris phase close`, or recorded by hand at an earlier
+time) it is unknown, as `pushed before the phase's close was recorded`.
+`push_source` says how the push was learned, as `ris phase pushed`'s
+`source` does, or is null where none is recorded; a `first_seen` time
+is when ris first saw the work on the remote, not when it arrived.
 
 ## The schema
 
@@ -694,6 +958,15 @@ disagree.
   window's latest look at the work failed, while no look since has
   succeeded, the rest being the last document built; null while looks
   succeed.
+- `config_unreadable` is true when `.osiris/config.toml` or
+  `.osiris/checks.toml` changed while the window was open and can no
+  longer be read as text or no longer parses: the window reads both
+  again whenever their contents change, and where a change cannot be
+  read or does not parse it keeps the last that did, so the seats are
+  as that one gives them. Nothing from the file is in the document.
+  False otherwise. The map view takes in a changed configuration the
+  same way (its main line and `[map]` settings), keeping the last good
+  one, and carries no such key.
 
 ## The open phase's map, kept current
 
@@ -792,3 +1065,31 @@ it.
   progress document's.
 
 `crates/ris/tests/decisions.rs` pins these keys.
+
+## The measurements
+
+The Metrics view of the page `ris ui` opens shows what each phase's
+work cost and how it went. No command prints the document. It is in
+the schema as `page.metrics`. It is built from the log alone, by the
+code `ris metrics` prints with, again whenever the log's head moves and
+otherwise every 30 seconds.
+
+- `line` is what the view says at its top.
+- `opens_on` is the phase the view opens on: the open phase, or the
+  last closed where none is open, as `ris metrics` with no id chooses;
+  null when no phase has opened.
+- `phases` lists every phase the log has, the newest first, each with
+  `phase`, as `ris report --json` gives its phase (`id`, `goal`,
+  `state` and `branch`), `metrics`, what `ris metrics P-n --json`
+  gives for it, and `items`, what `ris metrics I-n --json` gives for
+  each item tagged for it, in id order. A measure not known is
+  `{"unknown": "…"}` with why, as there.
+- `built_at`, `stale_after_seconds` and `look_error` are as the
+  progress document's.
+
+The view sums and counts nothing itself. It writes a time of a second
+or more in hours, minutes and seconds, and a spend in dollars to the
+cent, or to two significant digits for a spend under a cent, written
+in digits however small, so a measured spend never reads as none. It keeps the number the document
+has in the cell's title.
+`crates/ris/src/render/tests/metrics.rs` pins these keys.

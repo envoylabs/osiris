@@ -55,11 +55,15 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .collect();
     let l = p.load()?;
     changed.extend(leave_phase_branch(p, &l)?);
-    changed.extend(make_worktrees(p, &l, &seats)?);
+    let made = make_worktrees(p, &seats);
+    changed.extend(made.lines);
+    // A seat with nowhere to work is not started; the others are.
     // An attended seat has its worktree and nothing more: the person
     // running it decides when it moves, pauses and runs.
-    let (seats, attended): (Vec<String>, Vec<String>) =
-        seats.into_iter().partition(|s| p.config.agents[s].start);
+    let (seats, attended): (Vec<String>, Vec<String>) = seats
+        .into_iter()
+        .filter(|s| !made.unplaced.contains(s))
+        .partition(|s| p.config.agents[s].start);
     // A seat with nothing to read files with is named and left alone;
     // the others start.
     let unread = cannot_read(&p.config.agents, &p.config.runner, &seats);
@@ -89,20 +93,50 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .into_iter()
         .filter(|n| !p.config.agents.contains_key(n))
         .collect();
+    let behind = skills_behind(p);
+    let mut text = said(
+        &changed,
+        &retired,
+        &attended,
+        running,
+        cfg!(feature = "window"),
+    );
+    if let Some(line) = ris::skills::behind_line(&behind) {
+        text.push('\n');
+        text.push_str(&line);
+    }
     Ok(Output::of(
-        said(
-            &changed,
-            &retired,
-            &attended,
-            running,
-            cfg!(feature = "window"),
-        ),
+        text,
         &schema::Up {
             changed,
             not_in_file: retired,
             attended,
+            skills_behind: behind
+                .iter()
+                .map(|t| schema::SkillTool::of(t, &[]))
+                .collect(),
         },
     ))
+}
+
+/// The agent tools found on PATH whose user skills folder lacks a skill
+/// osiris ships or holds one not as shipped, the same check as `ris
+/// skill --install --check`. It writes nothing, and says nothing where
+/// the home directory is unknown or a folder cannot be read: `ris skill
+/// --install --check` says why.
+fn skills_behind(p: &Project) -> Vec<ris::skills::ToolSkills> {
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+        return Vec::new();
+    };
+    let path = std::env::var("PATH").ok();
+    ris::skills::check(Path::new(&home), &p.config.runner, path.as_deref())
+        .map(|tools| {
+            tools
+                .into_iter()
+                .filter(|t| t.found && !t.current())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The seats a command is for: those `named`, each of which must be a
@@ -296,24 +330,38 @@ fn leave_phase_branch(p: &Project, l: &Loaded) -> Result<Option<String>, CliErro
     ))
 }
 
+/// The worktrees `ris up` made, and the seats it could not make one for.
+struct Made {
+    /// One line per worktree made, or per seat whose worktree could not
+    /// be made, saying why.
+    lines: Vec<String>,
+    /// The seats with nowhere to work, which are not started.
+    unplaced: Vec<String>,
+}
+
 /// Make the worktree of each of `seats` that works in one
-/// ([`works_in_a_worktree`]) and has none on its own branch. One line
-/// per worktree made.
-fn make_worktrees(p: &Project, l: &Loaded, seats: &[String]) -> Result<Vec<String>, CliError> {
-    let places = ris::status::seats(p, l);
-    let mut made = Vec::new();
-    for seat in seats {
-        let place = places
-            .iter()
-            .find(|s| &s.seat == seat)
-            .filter(|s| s.branch.as_deref() == Some(seat.as_str()));
-        let writes = works_in_a_worktree(p.config.agents[seat].role, p.config.phase_branches);
-        if writes && place.and_then(|s| s.worktree.as_ref()).is_none() {
-            let path = make_worktree(p, seat)?;
-            made.push(format!("{seat}: worktree at {}", shown_beside(p, &path)));
-        }
+/// ([`works_in_a_worktree`]) and has none
+/// ([`ris::status::seat_worktree`]). A seat whose worktree cannot be
+/// made is named with why, as a start that fails is, and the others go
+/// on.
+fn make_worktrees(p: &Project, seats: &[String]) -> Made {
+    let trees = ris::status::worktrees(&p.root);
+    let (lines, unplaced): (Vec<String>, Vec<Option<String>>) = seats
+        .iter()
+        .filter(|seat| works_in_a_worktree(p.config.agents[*seat].role, p.config.phase_branches))
+        .filter(|seat| ris::status::seat_worktree(p, &trees, seat).is_none())
+        .map(|seat| match make_worktree(p, seat) {
+            Ok(path) => (
+                format!("{seat}: worktree at {}", shown_beside(p, &path)),
+                None,
+            ),
+            Err(e) => (format!("{seat}: failed to start: {e}"), Some(seat.clone())),
+        })
+        .unzip();
+    Made {
+        lines,
+        unplaced: unplaced.into_iter().flatten().collect(),
     }
-    Ok(made)
 }
 
 /// Resume each of `seats` that is paused. One line per seat resumed.
@@ -338,7 +386,7 @@ fn resume_paused(
 }
 
 /// Start the agent of each of `seats` that is not running: `ris seat
-/// start`, in the background, in its own process group, so it outlives
+/// start` ([`seat_start_args`]), in the background, in its own process group, so it outlives
 /// this command and the terminal's interrupt does not reach it; it
 /// records its own start and stop. What it prints goes to a file, read
 /// by [`settle_starts`] if it fails early. Each seat started, with its
@@ -355,17 +403,13 @@ fn start_stopped(
         if l.state.running.contains_key(&AgentName(seat.clone())) {
             continue;
         }
-        let out_file = p
-            .root
-            .join(ris::project::DIR)
-            .join("runs")
-            .join(format!("{seat}.start"));
+        let out_file = p.runs_dir().join(format!("{seat}.start"));
         if let Some(runs) = out_file.parent() {
             std::fs::create_dir_all(runs)?;
         }
         let out = std::fs::File::create(&out_file)?;
         let child = std::process::Command::new(&exe)
-            .args(["seat", "start", seat, "--quiet"])
+            .args(seat_start_args(seat, p.config.runner.wait_for_work))
             .current_dir(&p.root)
             .env("RIS_AGENT", ris::project::PERSON)
             .stdin(std::process::Stdio::null())
@@ -376,6 +420,17 @@ fn start_stopped(
         starting.push((seat.clone(), child, out_file));
     }
     Ok(starting)
+}
+
+/// The arguments of the `ris seat start` that `ris up` runs for `seat`:
+/// quiet, since its output goes to a file, and asking for the wait for
+/// more work where `[runner] wait_for_work` is on.
+fn seat_start_args(seat: &str, wait_for_work: bool) -> Vec<&str> {
+    let mut args = vec!["seat", "start", seat, "--quiet"];
+    if wait_for_work {
+        args.push("--wait");
+    }
+    args
 }
 
 /// Bring each named writing seat's worktree that is behind the phase
@@ -699,7 +754,10 @@ fn hand_back_conflict(
 }
 
 /// `ris down`: pause each seat, so it finishes what it holds and its
-/// agent stops at its next claim. Nothing is killed and nothing lost.
+/// agent stops at its next claim, and stop the work of `ris done` or
+/// `ris merge` its commands left running apart from them (`ris::work`):
+/// the one thing that is killed. What it was doing is in the log, and
+/// the command run again starts it afresh.
 pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(
@@ -721,16 +779,26 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
             attended.join(", ")
         )
     };
+    let stopped = stop_work(p, &seats);
     let l = p.load()?;
     let to_pause: Vec<AgentName> = seats
         .into_iter()
         .filter(|s| !l.state.paused.contains(s))
         .collect();
-    if to_pause.is_empty() {
+    if to_pause.is_empty() && stopped.is_empty() {
         return Ok(Output::of(
             format!("nothing to do: every seat named is already down{note}"),
             &schema::Down {
                 changed: Vec::new(),
+                attended,
+            },
+        ));
+    }
+    if to_pause.is_empty() {
+        return Ok(Output::of(
+            format!("{}{note}", stopped.join("\n")),
+            &schema::Down {
+                changed: stopped,
                 attended,
             },
         ));
@@ -741,21 +809,35 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
     })?;
     let changed: Vec<String> = to_pause
         .iter()
-        .map(|s| {
-            let holds = l.state.items.values().find(|i| {
-                matches!(&i.state, ris_core::primitives::ItemState::Claimed { agent } if agent == s)
-            });
-            match (holds, l.state.running.contains_key(s)) {
+        .map(
+            |s| match (l.state.in_hand(s).next(), l.state.running.contains_key(s)) {
                 (Some(i), _) => format!("{s}: paused; finishes {} first", i.id),
                 (None, true) => format!("{s}: paused; its agent stops at its next claim"),
                 (None, false) => format!("{s}: paused"),
-            }
-        })
+            },
+        )
+        .chain(stopped)
         .collect();
     Ok(Output::of(
         format!("{}{note}", changed.join("\n")),
         &schema::Down { changed, attended },
     ))
+}
+
+/// Stop the work each of `seats` left running apart from its command:
+/// a line for each piece, saying it stopped or why it may not have.
+fn stop_work(p: &Project, seats: &[AgentName]) -> Vec<String> {
+    ris::work::running(&p.root)
+        .iter()
+        .filter(|w| seats.iter().any(|s| s.0 == w.seat))
+        .map(|w| {
+            let what = format!("{}: `ris {} {}`", w.seat, w.kind.word(), w.item);
+            match ris::work::stop(w) {
+                None => format!("{what} stopped; run it again to start it afresh"),
+                Some(fault) => format!("{what} may still run: {fault}"),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

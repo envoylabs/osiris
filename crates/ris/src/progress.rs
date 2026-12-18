@@ -9,13 +9,13 @@
 //! never written, and in its write-ahead log mode a read holds up no
 //! seat's write.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ris_core::ids::{AgentName, Hash};
 
-use crate::project::{CliError, Project};
+use crate::project::{CliError, ConfigText, Project};
 use crate::schema;
 
 /// How often the follower looks at the store and the seats' output.
@@ -161,7 +161,7 @@ pub struct Signal {
 /// The signal now, with the output of the seats in `running`: the log's
 /// head and the sizes of their run files. Reads no more than those.
 pub fn signal(p: &Project, running: &[AgentName]) -> Result<Signal, CliError> {
-    let runs = p.root.join(crate::project::DIR).join("runs");
+    let runs = p.runs_dir();
     let outputs = running
         .iter()
         .map(|seat| {
@@ -228,6 +228,59 @@ impl std::ops::Add<Duration> for Moment {
     }
 }
 
+/// What a follower last read of the project's configuration and checks
+/// file, so that it takes in a change to either without being made
+/// again, and whether that read parsed.
+pub struct Reread {
+    /// The files' contents as last read; `None` where they could not be
+    /// read as text.
+    seen: Option<ConfigText>,
+    /// The files as last read could not be read or do not parse, and
+    /// the project keeps the configuration it had before.
+    pub unreadable: bool,
+}
+
+impl Reread {
+    /// What `p` was opened with, as the files now read.
+    pub fn new(p: &Project) -> Self {
+        let seen = ConfigText::read(&p.root).ok();
+        Self {
+            unreadable: seen.is_none(),
+            seen,
+        }
+    }
+
+    /// Read the files again, and where their contents have changed
+    /// since the last read, take them into `p`, or, where they cannot be
+    /// read as text or do not parse, leave `p` as it was and mark them
+    /// unreadable. Whether that changed what the follower shows.
+    pub fn look(&mut self, p: &mut Project) -> bool {
+        match ConfigText::read(&p.root) {
+            Ok(now) => self.take(p, now),
+            Err(_) => self.not_read(),
+        }
+    }
+
+    /// [`Reread::look`] with the files' contents given.
+    pub fn take(&mut self, p: &mut Project, now: ConfigText) -> bool {
+        if self.seen.as_ref() == Some(&now) {
+            return false;
+        }
+        self.unreadable = p.reconfigure(&now).is_err();
+        self.seen = Some(now);
+        true
+    }
+
+    /// [`Reread::look`] where the files could not be read: the project
+    /// keeps what it had, marked unreadable. Whether that is news.
+    pub fn not_read(&mut self) -> bool {
+        let news = self.seen.is_some() || !self.unreadable;
+        self.seen = None;
+        self.unreadable = true;
+        news
+    }
+}
+
 /// The document as the work stands, read as `ris summary` reads it,
 /// built at `wall` (milliseconds since the Unix epoch), and the seats
 /// running.
@@ -248,6 +301,8 @@ pub struct Follower {
     /// The seats running when it was last built, whose output is
     /// watched.
     running: Vec<AgentName>,
+    /// The configuration as last read; `None` until the first look.
+    config: Option<Reread>,
 }
 
 impl Follower {
@@ -258,6 +313,7 @@ impl Follower {
             latest: Latest::default(),
             built: None,
             running: Vec::new(),
+            config: None,
         }
     }
 
@@ -286,13 +342,22 @@ impl Follower {
     }
 
     fn look_at(&mut self, now: Moment) -> Result<Option<schema::Progress>, CliError> {
+        let reconfigured = match &mut self.config {
+            Some(config) => config.look(&mut self.p),
+            None => {
+                self.config = Some(Reread::new(&self.p));
+                false
+            }
+        };
         let seen = signal(&self.p, &self.running)?;
         if let Some((last, at)) = &self.built
+            && !reconfigured
             && !due(last, &seen, now.since(*at))
         {
             return Ok(None);
         }
-        let (doc, running) = build(&self.p, now.wall)?;
+        let (mut doc, running) = build(&self.p, now.wall)?;
+        doc.config_unreadable = self.config.as_ref().is_some_and(|c| c.unreadable);
         self.latest.set(doc.clone());
         self.built = Some((seen, now));
         self.running = running;
@@ -300,16 +365,18 @@ impl Follower {
     }
 }
 
-/// Look at the work every `every` until `stop` is set. A look that
-/// fails (the store busy past its wait, a file mid-write) is passed
-/// over: the document stays as it was, naming why, until a look
-/// succeeds. Should the looks stop altogether, the document's age says
-/// so on the page.
-pub fn follow(mut follower: Follower, every: Duration, stop: &AtomicBool) {
-    while !stop.load(Ordering::Relaxed) {
+/// Look at the work when the log changes or a run starts, and at least
+/// every `every`, which is when a running seat's output that grew is
+/// seen, until `stop` is set. A look that fails (the
+/// store busy past its wait, a file mid-write) is passed over: the
+/// document stays as it was, naming why, until a look succeeds. Should
+/// the looks stop altogether, the document's age says so on the page.
+pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
+    let paths = crate::wake::paths(&follower.p);
+    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
         let _ = follower.look(Moment::now());
-        std::thread::sleep(every);
-    }
+        follower
+    });
 }
 
 #[cfg(test)]

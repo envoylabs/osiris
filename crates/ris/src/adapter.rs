@@ -13,7 +13,11 @@
 //! OpenAI agent CLI's. Adding a tool is adding a module beside them and
 //! a line in `ALL`.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+use ris_core::ids::ItemId;
+use ris_core::primitives::{ModelTokens, RunUsage};
 
 use crate::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
 use crate::drill::ToolUse;
@@ -21,6 +25,16 @@ use crate::runner::RunEnd;
 
 pub mod claude;
 pub mod codex;
+
+/// The lines of a run's output `text` that are JSON objects or values,
+/// each parsed, in order; a line that is not JSON is skipped. Both
+/// tools print one JSON value a line, so this is how either adapter
+/// reads a run's output. Lazy, and from either end, so a reader that
+/// wants only the first or the last such line parses no more.
+pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Value> + '_ {
+    text.lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+}
 
 /// What every adapter is given to start a seat's agent, the same for
 /// every tool.
@@ -64,6 +78,139 @@ pub struct Setup {
     pub mcp_servers: Vec<String>,
 }
 
+/// What a run used, as its output reports it (`Adapter::run_usage`):
+/// the numbers, and the name of each model in `usage.models`, in its
+/// order, where the output names it. Built only by [`Used::new`], from
+/// one list of each model's name with its tokens, so it holds exactly
+/// one name for each model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Used {
+    usage: RunUsage,
+    names: Vec<Option<String>>,
+}
+
+impl Used {
+    /// The use `usage` of the run's `models`, each its name (`None`
+    /// where the output names none) with its tokens, in order; the use's
+    /// own `models` are replaced by those tokens, so each name is beside
+    /// its own.
+    pub fn new(
+        usage: RunUsage,
+        models: impl IntoIterator<Item = (Option<String>, ModelTokens)>,
+    ) -> Used {
+        let (names, tokens) = models.into_iter().unzip();
+        Used {
+            usage: RunUsage {
+                models: tokens,
+                ..usage
+            },
+            names,
+        }
+    }
+
+    /// The numbers.
+    pub fn usage(&self) -> &RunUsage {
+        &self.usage
+    }
+
+    /// Each model's name where the output names it, beside its tokens,
+    /// in the order of `usage.models`.
+    pub fn models(&self) -> impl Iterator<Item = (Option<&str>, &ModelTokens)> {
+        self.names
+            .iter()
+            .map(Option::as_deref)
+            .zip(&self.usage.models)
+    }
+}
+
+/// A seat's command that starts or ends its work on an item, as a run's
+/// output shows it: `ris claim` starts it, `ris merge` and `ris
+/// release` end it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemCall {
+    Claim(ItemId),
+    Merge(ItemId),
+    Release(ItemId),
+}
+
+impl ItemCall {
+    /// The item it names.
+    pub fn item(self) -> ItemId {
+        match self {
+            Self::Claim(item) | Self::Merge(item) | Self::Release(item) => item,
+        }
+    }
+
+    /// Whether it starts the work on its item; otherwise it ends it.
+    pub fn starts(self) -> bool {
+        matches!(self, Self::Claim(_))
+    }
+
+    /// Whether `line` is the line ris prints when this call succeeds:
+    /// `claimed I-n` (`cmd::item::claim`), `I-n merged at <commit>`
+    /// (`cmd::merge`), `released I-n; ...` (`cmd::item::release`).
+    fn done_by(self, line: &str) -> bool {
+        match self {
+            Self::Claim(item) => line == format!("claimed {item}"),
+            Self::Merge(item) => line.starts_with(&format!("{item} merged at ")),
+            Self::Release(item) => line.starts_with(&format!("released {item};")),
+        }
+    }
+
+    /// Whether `line` is one that ris prints when this call fails: a
+    /// refusal (`refused: ...`, or the hook's `refused by osiris: ...`),
+    /// or a merge whose checks failed (`I-n not merged: ...`).
+    fn failed_by(self, line: &str) -> bool {
+        line.starts_with("refused") || line.starts_with(&format!("{} not merged", self.item()))
+    }
+
+    /// Whether the call succeeded, from what its command printed,
+    /// `output`, and whether the agent tool reported the command as
+    /// failed, `flagged`. The tool's flag is the last program's status,
+    /// so a ris command piped into another reads as having succeeded
+    /// whatever ris did; what ris printed decides first: the line it
+    /// prints on success, else a line it prints on failure, and only
+    /// where the output holds neither (cut short by the program it was
+    /// piped into) the flag.
+    pub fn succeeded(self, output: &str, flagged: bool) -> bool {
+        let lines = || output.lines().map(str::trim);
+        if lines().any(|l| self.done_by(l)) {
+            return true;
+        }
+        !flagged && !lines().any(|l| self.failed_by(l))
+    }
+}
+
+/// The item calls a shell command line makes (`ItemCall`), in order:
+/// each command of the line (`shell::commands`) whose program is `ris`,
+/// or a path ending in `/ris`, followed by `claim`, `merge` or
+/// `release` and an item id. The verb is the first word that is not a
+/// flag (ris's global flags take no value), and the item is the first
+/// word after it that is an item id, so a flag and its value may stand
+/// on either side of the id (`ris merge --commit <hash> I-7`). Words
+/// inside quotes are an argument, never a command: a commit message or
+/// a message's text that names a call makes none.
+pub fn item_calls(line: &str) -> Vec<ItemCall> {
+    crate::shell::commands(line)
+        .iter()
+        .filter_map(|words| {
+            let (program, args) = words.split_first()?;
+            if program != "ris" && !program.ends_with("/ris") {
+                return None;
+            }
+            let mut rest = args.iter().map(String::as_str);
+            let verb = rest.find(|a| !a.starts_with('-'))?;
+            let item = rest.find_map(|a| a.parse::<ItemId>().ok())?;
+            match verb {
+                "claim" => Some(ItemCall::Claim(item)),
+                "merge" => Some(ItemCall::Merge(item)),
+                "release" => Some(ItemCall::Release(item)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 /// The reasoning level a seat runs at when its binding names none. Each
 /// adapter passes it, so the level a run was given is chosen in the
 /// project and recorded, never the tool's own default or the person's
@@ -86,6 +233,11 @@ pub trait Adapter: Sync {
 
     /// The rules files the tool loads from a directory, by name.
     fn rules_files(&self) -> &'static [&'static str];
+
+    /// The folder the tool reads a user's skills from, relative to the
+    /// home directory, from the tool's own documentation. `ris skill
+    /// --install` writes the skills osiris ships there.
+    fn skills_dir(&self) -> &'static str;
 
     /// One line of a run's output as text: what was said and which tool
     /// was used, anything not understood shown as it is; `None` for a
@@ -132,6 +284,14 @@ pub trait Adapter: Sync {
     /// run loaded.
     fn names_setup(&self) -> bool {
         false
+    }
+
+    /// What a run used and how large it was, from its whole output
+    /// `text`, with the items its seat held as it started (`holding`)
+    /// counted as worked from its first message; `None` where the output
+    /// reports no use at all.
+    fn run_usage(&self, _text: &str, _holding: &BTreeSet<ItemId>) -> Option<Used> {
+        None
     }
 
     /// Whether the tool reads files by shell command, having no reading
@@ -208,6 +368,11 @@ pub fn reads_nothing_said(seat: &str, runner: &str) -> String {
 
 /// Every adapter. The first is the one a seat gets when it names none.
 static ALL: &[&dyn Adapter] = &[&claude::Claude, &codex::Codex];
+
+/// Every adapter, the one a seat naming none gets first.
+pub fn all() -> &'static [&'static dyn Adapter] {
+    ALL
+}
 
 /// Every adapter's name, in the order of `ALL`.
 pub fn names() -> Vec<&'static str> {

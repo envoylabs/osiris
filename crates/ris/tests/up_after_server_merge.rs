@@ -8,15 +8,15 @@
 //! PATH stands in for the agent tool.
 
 mod common;
+use common::Run;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// The fake agent waits until a file appears, so the test decides when
 /// it stops.
-const WAITING_AGENT: &str = "#!/bin/sh\n\
+const WAITING_AGENT: &str = "\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\nexit 0\n";
 
 struct Rig {
@@ -37,9 +37,7 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        let fake = bin.join("fake-agent");
-        fs::write(&fake, WAITING_AGENT).unwrap();
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+        common::stand_in(&bin.join("fake-agent"), WAITING_AGENT);
         let rig = Self {
             rook: base.join("repo-rook"),
             base,
@@ -73,11 +71,7 @@ impl Rig {
     }
 
     fn git(&self, dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
+        let out = Command::new("git").args(args).current_dir(dir).run();
         assert!(
             out.status.success(),
             "git {}: {}",
@@ -93,15 +87,10 @@ impl Rig {
             self.bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        common::ris_command(dir, Some(agent))
             .args(args)
-            .current_dir(dir)
-            .env("RIS_AGENT", agent)
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", path)
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -142,10 +131,11 @@ impl Rig {
         self.git(&self.rook, &["rev-parse", "HEAD"])
     }
 
-    /// Stop the builder's agent and wait until the log says it stopped.
+    /// Stop the builder's agent and wait until the log says it stopped;
+    /// a wait that runs out says where the run stood.
     fn stop_rook(&self) {
         fs::write(self.repo.join(".osiris/stop-rook"), "").unwrap();
-        common::until("rook's agent stopped", || {
+        common::until_seats(&self.repo, &["rook"], "rook's agent stopped", || {
             self.ok(&self.repo, "person", &["log"])
                 .contains("\"run_stopped\"")
         });
@@ -162,7 +152,11 @@ impl Rig {
     /// Close the first phase, whose work is on the main line by now,
     /// and open the next.
     fn next_phase(&self) {
-        let closed = self.ok(&self.repo, "person", &["phase", "close", "--unreviewed"]);
+        let closed = self.ok(
+            &self.repo,
+            "person",
+            &["phase", "close", "--unreviewed", "--skip-reviews"],
+        );
         assert!(closed.contains("closing merge: made elsewhere"), "{closed}");
         self.ok(&self.repo, "person", &["phase", "open", "the next"]);
     }
@@ -220,8 +214,8 @@ fn a_seat_is_brought_to_the_next_phase_after_a_squash() {
         !Command::new("git")
             .args(["merge-base", "--is-ancestor", &own, "phase/P-2"])
             .current_dir(&rig.repo)
-            .status()
-            .unwrap()
+            .run()
+            .status
             .success(),
         "the seat's commit is no ancestor of the next phase's branch"
     );

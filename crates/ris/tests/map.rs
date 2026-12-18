@@ -3,10 +3,11 @@
 //! it, and the same map of the phase once it is closed.
 
 mod common;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -15,8 +16,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -24,18 +24,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -600,7 +588,11 @@ fn an_auditor_s_judgement_of_a_file_stands_on_the_map_over_the_computed_level() 
 
     // The closed phase's map keeps its judgements, and with no phase
     // open there is no change set to judge.
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert_eq!(data(&dir, &["map"])["nodes"], doc["nodes"]);
     refused("wren", &judge, "no phase is open");
 }
@@ -1018,7 +1010,11 @@ fn the_page_embeds_the_document_and_a_closed_phase_keeps_its_map() {
 
     // Closing names the command, and the closed phase's map is read
     // from its closing merge: the same files with the same numbers.
-    let closed = ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         closed.contains(
             "P-1's change set stays readable: `ris map P-1`, or `ris map P-1 --html <file>`"

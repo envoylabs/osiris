@@ -16,6 +16,64 @@ fn leaves(command: &clap::Command, path: &[&str], out: &mut BTreeSet<String>) {
     }
 }
 
+/// The root help lists the top-level commands by area, from a table
+/// kept beside them; a command added without an area would be missing
+/// from it, and an area naming a command that is gone or hidden would
+/// list one nobody can run. Either fails here, as does a command in two
+/// areas.
+#[test]
+fn every_visible_command_is_in_one_area_of_the_root_help() {
+    let command = super::Cli::command();
+    let visible: BTreeSet<&str> = command
+        .get_subcommands()
+        .filter(|sub| !sub.is_hide_set())
+        .map(|sub| sub.get_name())
+        .collect();
+    let listed: Vec<&str> = super::COMMAND_AREAS
+        .iter()
+        .flat_map(|(_, commands)| commands.iter().copied())
+        .collect();
+    let once: BTreeSet<&str> = listed.iter().copied().collect();
+    assert_eq!(
+        once.len(),
+        listed.len(),
+        "a command in two areas: {listed:?}"
+    );
+    assert_eq!(once, visible);
+}
+
+/// Every help `ris` prints, `ris --help` and each command's, hidden
+/// ones included, as the command's path and the text. clap renders a
+/// help only from a `&mut` command.
+fn helps(command: &mut clap::Command, path: &str) -> Vec<(String, String)> {
+    let own = (path.to_owned(), command.render_help().to_string());
+    std::iter::once(own)
+        .chain(command.get_subcommands_mut().flat_map(|sub| {
+            let here = format!("{path} {}", sub.get_name());
+            helps(sub, here.trim())
+        }))
+        .collect()
+}
+
+/// Each help fits one screen of 40 lines, so a person reads it without
+/// scrolling. The root help stays within it however many commands
+/// there are, since it lists them several to a line.
+#[test]
+fn every_help_fits_one_screen() {
+    let mut command = super::command();
+    command.build();
+    let all = helps(&mut command, "");
+    assert!(
+        all.len() > super::COMMAND_AREAS.len(),
+        "{} helps",
+        all.len()
+    );
+    for (path, text) in all {
+        let lines = text.lines().count();
+        assert!(lines <= 40, "`ris {path} --help` is {lines} lines:\n{text}");
+    }
+}
+
 /// A command added without a type for its `--json` data has no
 /// place in the schema; a schema entry for a command that is gone
 /// describes nothing. Either fails here.

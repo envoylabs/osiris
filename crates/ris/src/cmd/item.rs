@@ -6,8 +6,10 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, ItemId, PhaseId};
+use ris_core::primitives::ItemState;
 
 use super::agent_only;
+use super::git::git;
 use crate::{ItemAdd, PhaseTag};
 
 /// `ris item add`: a new item in the open phase, in a named phase, or
@@ -39,6 +41,7 @@ pub(crate) fn add(p: &mut Project, actor: &Actor, a: &ItemAdd) -> Result<Output,
         }),
         depends_on: a.depends_on.clone(),
         carries: a.carries.clone(),
+        reworks: a.reworks,
     })?;
     let id = *l.state.items.keys().last().expect("just added");
     let phase = l.state.items[&id].phase;
@@ -165,6 +168,88 @@ pub(crate) fn bring_in(p: &mut Project, actor: &Actor, item: ItemId) -> Result<O
         format!("{item} brought into {phase}"),
         &schema::BroughtIn { item, phase },
     ))
+}
+
+/// `ris item changed <path>:<line>`: the item that last changed a line,
+/// from the commit `git blame` gives for it in the current checkout.
+pub(crate) fn changed(p: &Project, at: &str) -> Result<Output, CliError> {
+    let (path, line) = file_line(at)?;
+    let here = std::env::current_dir()?;
+    let range = format!("{line},{line}");
+    let blame = git(&here, &["blame", "--porcelain", "-L", &range, "--", path])
+        .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
+    let commit = blamed_commit(&blame);
+    let trailer = match commit {
+        Some(c) => git(
+            &here,
+            &["log", "-1", "--format=%(trailers:key=Item,valueonly)", c],
+        )
+        .ok(),
+        None => None,
+    };
+    let l = p.load()?;
+    let item = commit.and_then(|c| item_of_commit(&l, c, trailer.as_deref()));
+    let text = match (commit, item) {
+        (None, _) => format!("{at} is not committed yet"),
+        (Some(c), Some(item)) => format!("{at} was last changed by {item}, at commit {c}"),
+        (Some(c), None) => format!("{at} was last changed at commit {c}, which is no item's"),
+    };
+    Ok(Output::of(
+        text,
+        &schema::LineChanged {
+            path: path.to_owned(),
+            line,
+            commit: commit.map(str::to_owned),
+            item,
+        },
+    ))
+}
+
+/// A file and a line from `<path>:<line>`, the line counted from 1.
+fn file_line(at: &str) -> Result<(&str, u32), CliError> {
+    at.rsplit_once(':')
+        .and_then(|(path, line)| Some((path, line.parse::<u32>().ok().filter(|n| *n > 0)?)))
+        .filter(|(path, _)| !path.is_empty())
+        .ok_or_else(|| {
+            CliError::Other(format!(
+                "`{at}` is not a file and a line\n  next: name them as <path>:<line>, \
+                 such as src/main.rs:12"
+            ))
+        })
+}
+
+/// The commit `git blame --porcelain` names for its first line: the
+/// first word of its output. `None` where the line is not committed
+/// yet, which blame gives as a commit of zeros.
+fn blamed_commit(blame: &str) -> Option<&str> {
+    blame
+        .split_whitespace()
+        .next()
+        .filter(|c| !c.bytes().all(|b| b == b'0'))
+}
+
+/// The item whose work `commit` is: the item the log records as merged
+/// at it, or else the item its `Item:` trailer (`trailer`) names, where
+/// that item is merged. A trailer naming an item not merged (a done
+/// commit in a seat's worktree) names no item: its work is not merged
+/// work, which is what an item that reworks it must name.
+fn item_of_commit(l: &ris::project::Loaded, commit: &str, trailer: Option<&str>) -> Option<ItemId> {
+    let merged_at = l
+        .state
+        .items
+        .values()
+        .find(|i| matches!(&i.state, ItemState::Merged { commit: c, .. } if c.0 == commit));
+    merged_at.map(|i| i.id).or_else(|| {
+        trailer?
+            .lines()
+            .find_map(|t| t.trim().parse::<ItemId>().ok())
+            .filter(|i| {
+                l.state
+                    .items
+                    .get(i)
+                    .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
+            })
+    })
 }
 
 /// `ris claim`: take an item; what it prints is the seat's brief.

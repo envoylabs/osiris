@@ -164,11 +164,6 @@ fn entry(text: &str) -> Entry {
 /// which the list is written in.
 const EDIT_TOOLS: &[&str] = &["apply_patch", "Edit", "Write"];
 
-/// The shells a tool may wrap a command in, and the flags that give one
-/// a command to run.
-const SHELLS: &[&str] = &["bash", "sh", "zsh"];
-const SHELL_COMMAND_FLAGS: &[&str] = &["-c", "-lc"];
-
 /// How much of a refused command a refusal quotes back.
 const SHOWN: usize = 120;
 
@@ -310,7 +305,7 @@ fn command_verdict(role: Role, entries: &[Entry], text: &str, unwrap: bool) -> V
     if entries.iter().any(|e| permits_words(e, &words)) {
         return Verdict::Allowed;
     }
-    if unwrap && let Some(inner) = wrapped(&words) {
+    if unwrap && let Some(inner) = shell::wrapped(&words) {
         return command_verdict(role, entries, inner, false);
     }
     refused(
@@ -355,17 +350,6 @@ fn permits_words(entry: &Entry, words: &[String]) -> bool {
         }
         _ => false,
     }
-}
-
-/// The command inside a shell wrapper: `words` being a shell, a flag
-/// that gives it a command, and the command as one word.
-fn wrapped(words: &[String]) -> Option<&str> {
-    let [program, flag, inner] = words else {
-        return None;
-    };
-    let name = Path::new(program).file_name()?.to_str()?;
-    (SHELLS.contains(&name) && SHELL_COMMAND_FLAGS.contains(&flag.as_str()))
-        .then_some(inner.as_str())
 }
 
 /// Whether `entry` names the MCP tool `tool`: by its whole name, by its

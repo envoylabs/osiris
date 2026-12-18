@@ -65,6 +65,7 @@ fn with_phase_and_item() -> Harness {
         checks: vec![CheckId("test".into())],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     });
     h
 }
@@ -80,6 +81,7 @@ fn item_in(kind: ItemStateKind) -> Harness {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     });
     if kind == ItemStateKind::Ready {
         return h;
@@ -159,6 +161,10 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             passed: true,
             evidence: evidence(2),
         },
+        CommandKind::MergeChecked => Command::MergeChecked {
+            item,
+            commit: CommitHash("def".into()),
+        },
         CommandKind::Done => Command::Done {
             item,
             by: agent("heron"),
@@ -213,7 +219,14 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::RunStart
         | CommandKind::RunStop
         | CommandKind::SetupFault
+        | CommandKind::ConfigChange
+        | CommandKind::MergeRefused
+        | CommandKind::PhasePushed
         | CommandKind::JudgeRisk
+        | CommandKind::SpotPick
+        | CommandKind::SpotFinding
+        | CommandKind::RecordReview
+        | CommandKind::SkipReviews
         | CommandKind::FollowUpTake
         | CommandKind::FollowUpReturn
         | CommandKind::FollowUpRecord
@@ -276,6 +289,7 @@ fn backlog_item() -> Harness {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     });
     h
 }
@@ -318,6 +332,7 @@ fn the_person_brings_a_backlog_item_into_the_open_phase() {
         Structure::ItemScoped {
             item: ItemId(1),
             phase: Some(PhaseId(2)),
+            by: Some(Actor::Person),
         }
     ));
     let i = &h.state.items[&ItemId(1)];
@@ -644,6 +659,7 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
+        reworks: None,
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -740,6 +756,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
+        reworks: None,
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -760,6 +777,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
                 checks: vec![],
                 depends_on: vec![dep],
                 carries: vec![],
+                reworks: None,
             }),
             Err(Refusal::DependsOnRetired(dep))
         );
@@ -776,6 +794,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
 /// and replacements, and against a fresh fold of the log.
 #[test]
 fn the_reverse_index_always_matches_a_scan() {
+    let mut reworked = 0;
     for seed in 1..=20u64 {
         let mut rng = seed;
         let mut next = |n: u32| {
@@ -792,9 +811,9 @@ fn the_reverse_index_always_matches_a_scan() {
             move_on: false,
             branch: None,
         });
-        for _ in 0..60 {
+        for _ in 0..100 {
             let items = h.state.items.len() as u32;
-            match next(6) {
+            match next(8) {
                 0 | 1 => {
                     let depends_on = if items == 0 {
                         vec![]
@@ -810,6 +829,7 @@ fn the_reverse_index_always_matches_a_scan() {
                         checks: vec![],
                         depends_on,
                         carries: vec![],
+                        reworks: None,
                     });
                 }
                 2 if items > 0 => {
@@ -864,6 +884,28 @@ fn the_reverse_index_always_matches_a_scan() {
                         note: Some(t("did it")),
                     });
                 }
+                6 if items > 0 => {
+                    // Merged where it can be, so that it can be reworked.
+                    let item = ItemId(next(items) + 1);
+                    let by = agent("heron");
+                    let _ = h.run(Command::Claim {
+                        item,
+                        agent: by.clone(),
+                    });
+                    let _ = h.run(Command::Done {
+                        item,
+                        by,
+                        evidence: vec![evidence(1)],
+                    });
+                    let _ = h.run(Command::Merge {
+                        item,
+                        commit: CommitHash(format!("c{item}")),
+                    });
+                }
+                7 if items > 0 => {
+                    // Refused unless the item it names has merged.
+                    let _ = h.run(rework_of(ItemId(next(items) + 1)));
+                }
                 _ => {}
             }
             assert_eq!(h.state.check_index(), Ok(()), "seed {seed}");
@@ -874,7 +916,42 @@ fn the_reverse_index_always_matches_a_scan() {
                 && !h.state.index.actions_about.is_empty(),
             "seed {seed} exercised too little"
         );
+        reworked += h.state.index.reworked_by.len();
         assert_eq!(State::fold(&h.log).unwrap(), h.state, "seed {seed}");
+    }
+    assert!(reworked > 0, "no history reworked an item");
+}
+
+/// The rework link is not a dependency: an item whose `reworks` names
+/// an item that has not merged is still ready, waits on nothing, and is
+/// no dependent of it. The command never adds such a link, so the state
+/// is given one directly; a ready computation or a dependency walk that
+/// followed `reworks` would hold the item back here.
+#[test]
+fn ready_and_the_dependency_walk_ignore_the_rework_link() {
+    let mut h = item_in(ItemStateKind::Ready);
+    h.must(unlinked_item());
+    let fix = *h.state.items.keys().last().unwrap();
+    h.state.items.get_mut(&fix).unwrap().reworks = Some(ItemId(1));
+    assert!(matches!(h.state.items[&ItemId(1)].state, ItemState::Ready));
+    assert!(h.state.ready().any(|i| i.id == fix));
+    assert!(
+        h.state
+            .unlanded_dependencies(&h.state.items[&fix])
+            .is_empty()
+    );
+    assert!(!h.state.dependents(ItemId(1)).contains(&fix));
+}
+
+/// An item added with no link of any kind.
+fn unlinked_item() -> Command {
+    Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t("fix what it left"),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: None,
     }
 }
 
@@ -1096,6 +1173,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         seat: agent("rook"),
         actor: Actor::Person,
         status: Some(0),
+        usage: None,
     };
     h.must(stop.clone());
     assert_eq!(h.run(stop), Err(Refusal::NotRunning(agent("rook"))));
@@ -1111,6 +1189,326 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
 }
 
 #[test]
+fn a_run_start_names_the_items_its_seat_holds() {
+    let mut h = with_phase_and_item();
+    for goal in ["second", "third", "fourth"] {
+        h.must(Command::ItemAdd {
+            tag: crate::command::Tag::Open,
+            goal: t(goal),
+            checks: vec![CheckId("test".into())],
+            depends_on: vec![],
+            carries: vec![],
+            reworks: None,
+        });
+    }
+    let claim = |n, by| Command::Claim {
+        item: ItemId(n),
+        agent: agent(by),
+    };
+    // rook holds I-1, claimed, and I-2, done and not merged; I-3 is
+    // another seat's, and I-4 nobody's.
+    h.must(claim(1, "rook"));
+    h.must(claim(2, "rook"));
+    h.must(Command::Done {
+        item: ItemId(2),
+        by: agent("rook"),
+        evidence: vec![evidence(1)],
+    });
+    h.must(claim(3, "heron"));
+    let start = |seat| Command::RunStart {
+        seat: agent(seat),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+    };
+    let holding = |h: &Harness| match &h.log.last().unwrap().structure {
+        Structure::RunStarted { holding, .. } => holding.clone(),
+        other => panic!("not a run's start: {other:?}"),
+    };
+    h.must(start("rook"));
+    assert_eq!(holding(&h), [ItemId(1), ItemId(2)]);
+    h.must(start("kite"));
+    assert_eq!(holding(&h), [], "a seat that holds nothing names none");
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
+    let mut h = with_phase_and_item();
+    h.must(Command::RunStart {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+    });
+    let run = h.log.last().unwrap().seq;
+    let usage = crate::primitives::RunUsage {
+        partial: false,
+        models: vec![
+            crate::primitives::ModelTokens {
+                input: 8,
+                output: Some(744),
+                ..Default::default()
+            },
+            crate::primitives::ModelTokens::default(),
+            crate::primitives::ModelTokens::default(),
+        ],
+        turns: Some(6),
+        messages: 3,
+        tool_calls: 2,
+        largest_prompt: Some(159_085),
+        shares: vec![],
+    };
+    let before = h.log.len();
+    h.must(Command::RunStop {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: Some(crate::command::RunUsed::new(
+            usage.clone(),
+            [
+                ModelName::Named(t("a-model")),
+                ModelName::LeftOut,
+                ModelName::NotGiven,
+            ]
+            .into_iter()
+            .zip(usage.models.clone()),
+        )),
+    });
+    let written = &h.log[before..];
+    assert_eq!(written.len(), 2, "the stop and one record of its use");
+    assert!(matches!(written[0].structure, Structure::RunStopped { .. }));
+    assert_eq!(
+        written[1].structure,
+        Structure::RunUsed {
+            seat: agent("rook"),
+            run,
+            usage,
+            left_out: vec![1],
+        },
+        "only the name the text checks refused is listed as left out"
+    );
+    let said = |field| written[1].text_field(field).map(|t| t.as_str().to_owned());
+    assert_eq!(said("model.0").as_deref(), Some("a-model"));
+    assert_eq!(said("model.1"), None);
+    assert_eq!(said("model.2"), None);
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
+    let mut h = with_phase_and_item();
+    h.must(Command::RunStart {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+    });
+    let tokens = |input| crate::primitives::ModelTokens {
+        input,
+        ..Default::default()
+    };
+    // The use given holds three models' tokens; the run's models are the
+    // two pairs, and they replace them.
+    let usage = crate::primitives::RunUsage {
+        models: vec![tokens(1), tokens(2), tokens(3)],
+        ..Default::default()
+    };
+    let used = crate::command::RunUsed::new(
+        usage,
+        [
+            (ModelName::LeftOut, tokens(10)),
+            (ModelName::Named(t("b-model")), tokens(20)),
+        ],
+    );
+    let before = h.log.len();
+    h.must(Command::RunStop {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: Some(used),
+    });
+    let recorded = &h.log[before + 1];
+    let Structure::RunUsed {
+        usage, left_out, ..
+    } = &recorded.structure
+    else {
+        panic!("not a run's use: {:?}", recorded.structure)
+    };
+    assert_eq!(usage.models, [tokens(10), tokens(20)]);
+    assert_eq!(*left_out, [0]);
+    let said = |field| recorded.text_field(field).map(|t| t.as_str().to_owned());
+    assert_eq!(said("model.0"), None);
+    assert_eq!(said("model.1").as_deref(), Some("b-model"));
+    assert_eq!(said("model.2"), None, "no name past the run's models");
+}
+
+#[test]
+fn a_seat_has_in_hand_what_it_claimed_and_what_it_finished_until_the_merge() {
+    let heron = agent("heron");
+    let held = |kind| {
+        let h = item_in(kind);
+        h.state.in_hand(&heron).map(|i| i.id).collect::<Vec<_>>()
+    };
+    assert_eq!(held(ItemStateKind::Claimed), [ItemId(1)]);
+    assert_eq!(held(ItemStateKind::Done), [ItemId(1)]);
+    for kind in [
+        ItemStateKind::Ready,
+        ItemStateKind::Blocked,
+        ItemStateKind::Merged,
+        ItemStateKind::Superseded,
+        ItemStateKind::Retired,
+    ] {
+        assert!(held(kind).is_empty(), "{kind:?}");
+    }
+    // Only its own.
+    let h = item_in(ItemStateKind::Done);
+    assert_eq!(h.state.in_hand(&agent("kite")).count(), 0);
+}
+
+/// A done item whose phase closed without its merge has no merge left
+/// to be carried to, so its seat does not hold it: not once the phase
+/// has closed, and not in the phase opened after it.
+#[test]
+fn a_done_item_of_a_closed_phase_is_not_in_hand() {
+    let heron = agent("heron");
+    let mut h = item_in(ItemStateKind::Done);
+    assert_eq!(h.state.held_by(&heron), [ItemId(1)]);
+    h.must(Command::PhaseClose);
+    assert!(h.state.held_by(&heron).is_empty(), "with no phase open");
+    h.must(Command::PhaseOpen {
+        goal: t("next"),
+        move_on: false,
+        branch: None,
+    });
+    assert!(matches!(
+        h.state.items[&ItemId(1)].state,
+        ItemState::Done { .. }
+    ));
+    assert!(h.state.held_by(&heron).is_empty(), "in the phase after");
+}
+
+/// An item added to correct `reworked`'s work.
+fn rework_of(reworked: ItemId) -> Command {
+    Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t("fix what it left"),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: Some(reworked),
+    }
+}
+
+#[test]
+fn an_item_names_the_merged_work_it_reworks_and_is_not_held_back() {
+    let mut h = item_in(ItemStateKind::Merged);
+    h.must(rework_of(ItemId(1)));
+    let rework = *h.state.items.keys().last().unwrap();
+    assert_eq!(h.state.items[&rework].reworks, Some(ItemId(1)));
+    assert!(h.state.items[&rework].depends_on.is_empty());
+    assert_eq!(h.state.reworked_by(ItemId(1)), [rework]);
+    assert!(
+        h.state.ready().any(|i| i.id == rework),
+        "a rework link holds nothing back"
+    );
+    assert_eq!(h.state.check_index(), Ok(()));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn reworking_an_item_that_has_not_merged_is_refused() {
+    for kind in [
+        ItemStateKind::Ready,
+        ItemStateKind::Claimed,
+        ItemStateKind::Done,
+    ] {
+        let mut h = item_in(kind);
+        assert_eq!(
+            h.run(rework_of(ItemId(1))),
+            Err(Refusal::ReworksUnmerged(ItemId(1))),
+            "{kind:?}"
+        );
+    }
+    let mut h = with_phase_and_item();
+    assert_eq!(
+        h.run(rework_of(ItemId(9))),
+        Err(Refusal::UnknownItem(ItemId(9)))
+    );
+}
+
+#[test]
+fn an_item_added_before_reworks_existed_loads_and_is_stored_as_written() {
+    // The stored form is what the chain hashes: an event without the key
+    // loads with none and serialises as it was written.
+    let before = r#"{"event":"item_added","item":"I-1","phase":"P-1","checks":[],"depends_on":[]}"#;
+    let s: Structure = serde_json::from_str(before).unwrap();
+    assert!(matches!(s, Structure::ItemAdded { reworks: None, .. }));
+    assert_eq!(serde_json::to_string(&s).unwrap(), before);
+    let with = Structure::ItemAdded {
+        item: ItemId(2),
+        phase: None,
+        checks: vec![],
+        depends_on: vec![],
+        reworks: Some(ItemId(1)),
+    };
+    let stored = serde_json::to_value(&with).unwrap();
+    assert_eq!(stored["reworks"], "I-1");
+    assert_eq!(stored["depends_on"], serde_json::json!([]));
+}
+
+#[test]
+fn a_runs_use_with_no_shares_is_stored_as_before_shares_existed() {
+    // The stored form is what the chain hashes, so a record of use
+    // written before shares existed must serialise as it was written.
+    let before = r#"{"partial":false,"models":[],"turns":null,"messages":1,"tool_calls":0,"largest_prompt":null}"#;
+    let usage: crate::primitives::RunUsage = serde_json::from_str(before).unwrap();
+    assert!(usage.shares.is_empty());
+    assert_eq!(serde_json::to_string(&usage).unwrap(), before);
+    let shared = crate::primitives::RunUsage {
+        shares: vec![crate::primitives::Share {
+            to: crate::primitives::ShareTo::Shared(vec![ItemId(1), ItemId(2)]),
+            models: vec![],
+        }],
+        ..usage
+    };
+    let stored = serde_json::to_value(&shared).unwrap();
+    assert_eq!(
+        stored["shares"],
+        serde_json::json!([{"to": {"shared": ["I-1", "I-2"]}, "models": []}])
+    );
+}
+
+#[test]
+fn a_run_used_event_with_no_name_left_out_serialises_as_before() {
+    // An event written before left_out existed must serialise as it was
+    // written, so its hash holds.
+    let before = r#"{"event":"run_used","seat":"rook","run":4,"usage":{"partial":false,"models":[],"turns":null,"messages":1,"tool_calls":0,"largest_prompt":null}}"#;
+    let event: Structure = serde_json::from_str(before).unwrap();
+    assert!(matches!(&event, Structure::RunUsed { left_out, .. } if left_out.is_empty()));
+    assert_eq!(serde_json::to_string(&event).unwrap(), before);
+    let Structure::RunUsed {
+        seat, run, usage, ..
+    } = event
+    else {
+        unreachable!()
+    };
+    let refused = Structure::RunUsed {
+        seat,
+        run,
+        usage,
+        left_out: vec![0],
+    };
+    assert_eq!(
+        serde_json::to_value(&refused).unwrap()["left_out"],
+        serde_json::json!([0])
+    );
+}
+
+#[test]
 fn dependencies_must_merge_before_a_claim() {
     let mut h = with_phase_and_item();
     h.must(Command::ItemAdd {
@@ -1119,6 +1517,7 @@ fn dependencies_must_merge_before_a_claim() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
+        reworks: None,
     });
     assert_eq!(h.state.ready().count(), 1);
     assert_eq!(
@@ -1253,6 +1652,7 @@ fn add(tag: Tag) -> Command {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
+        reworks: None,
     }
 }
 
@@ -1471,7 +1871,8 @@ fn closing_a_phase_clears_the_tag_of_what_has_not_merged() {
         [
             Structure::ItemScoped {
                 item: ItemId(2),
-                phase: None
+                phase: None,
+                by: None,
             },
             Structure::PhaseClosed { .. }
         ]
@@ -1513,6 +1914,78 @@ fn messages_go_to_another_agent() {
     h.must(send(Actor::Agent(agent("wren")), "heron"));
     h.must(send(Actor::Person, "heron"));
     assert_eq!(h.state.messages.len(), 2);
+}
+
+#[test]
+fn a_review_of_a_kind_is_recorded_for_the_open_phase_and_stays_after_a_merge() {
+    let record = |kind, tip: &str| Command::RecordReview {
+        by: agent("wren"),
+        kind,
+        tip: Some(CommitHash(tip.into())),
+        raised: vec![],
+    };
+    let mut h = Harness::new();
+    assert_eq!(
+        h.run(record(ReviewKind::Code, "a1")),
+        Err(Refusal::NoOpenPhase)
+    );
+
+    let mut h = with_phase_and_item();
+    assert_eq!(h.state.reviews_missing(PhaseId(1)), ReviewKind::ALL);
+    h.must(record(ReviewKind::Code, "a1"));
+    h.must(record(ReviewKind::Security, "a1"));
+    assert_eq!(
+        h.state.reviews_missing(PhaseId(1)),
+        vec![ReviewKind::Simplify]
+    );
+    // Recorded again, the later record stands beside the earlier and is
+    // the one read.
+    h.must(record(ReviewKind::Code, "b2"));
+    assert_eq!(h.state.kind_reviews[&PhaseId(1)].len(), 3);
+    let latest = h.state.kind_review(PhaseId(1), ReviewKind::Code).unwrap();
+    assert_eq!(latest.tip, Some(CommitHash("b2".into())));
+    assert_eq!(latest.seat, agent("wren"));
+
+    // The items a review raised are named with it, and must exist.
+    let raising = |item| Command::RecordReview {
+        by: agent("wren"),
+        kind: ReviewKind::Simplify,
+        tip: None,
+        raised: vec![ItemId(item)],
+    };
+    assert_eq!(h.run(raising(99)), Err(Refusal::UnknownItem(ItemId(99))));
+    h.must(raising(1));
+    let simplify = h.state.kind_review(PhaseId(1), ReviewKind::Simplify);
+    assert_eq!(simplify.unwrap().raised, vec![ItemId(1)]);
+    assert!(h.state.reviews_missing(PhaseId(1)).is_empty());
+
+    // A paused seat records nothing.
+    h.must(Command::Pause {
+        seats: vec![agent("wren")],
+        actor: Actor::Person,
+    });
+    assert_eq!(
+        h.run(record(ReviewKind::Simplify, "b2")),
+        Err(Refusal::SeatPaused(agent("wren")))
+    );
+}
+
+#[test]
+fn the_kinds_a_close_goes_without_are_recorded_before_it() {
+    let mut h = Harness::new();
+    let skip = || Command::SkipReviews {
+        kinds: vec![ReviewKind::Simplify, ReviewKind::Security],
+    };
+    assert_eq!(h.run(skip()), Err(Refusal::NoOpenPhase));
+
+    let mut h = with_phase_and_item();
+    h.must(skip());
+    assert_eq!(
+        h.state.skipped_reviews[&PhaseId(1)],
+        vec![ReviewKind::Simplify, ReviewKind::Security]
+    );
+    // A skip is not a review: the kinds are still missing.
+    assert_eq!(h.state.reviews_missing(PhaseId(1)), ReviewKind::ALL);
 }
 
 #[test]
@@ -1620,6 +2093,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
         checks: vec![],
         depends_on: vec![],
         carries: vec![DecisionId(1), DecisionId(1)],
+        reworks: None,
     });
     assert_eq!(h.state.items[&ItemId(3)].carries, vec![DecisionId(1)]);
     assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(3)]);
@@ -1630,6 +2104,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
             checks: vec![],
             depends_on: vec![],
             carries: vec![DecisionId(9)],
+            reworks: None,
         }),
         Err(Refusal::UnknownDecision(DecisionId(9)))
     );
@@ -1880,5 +2355,41 @@ fn a_decision_taken_before_follow_ups_were_recorded_is_not_queued() {
     );
     // What followed from it may still be recorded.
     h.must(record(1, Actor::Person, &[1], None));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+fn pushed(phase: u32, at: u64, source: PushSource) -> Command {
+    Command::PhasePushed {
+        phase: PhaseId(phase),
+        pushed_at: at,
+        source,
+    }
+}
+
+#[test]
+fn a_closed_phase_s_push_is_recorded_once() {
+    let mut h = with_phase_and_item();
+    assert_eq!(
+        h.run(pushed(2, 5, PushSource::Pushed)),
+        Err(Refusal::UnknownPhase(PhaseId(2)))
+    );
+    assert_eq!(
+        h.run(pushed(1, 5, PushSource::Pushed)),
+        Err(Refusal::PhaseNotClosed(PhaseId(1)))
+    );
+    h.must(Command::PhaseClose);
+    h.must(pushed(1, 5, PushSource::Fetched));
+    assert_eq!(
+        h.state.pushed[&PhaseId(1)],
+        crate::state::Pushed {
+            at: 5,
+            source: PushSource::Fetched
+        }
+    );
+    assert_eq!(
+        h.run(pushed(1, 9, PushSource::ByHand)),
+        Err(Refusal::PushRecorded(PhaseId(1)))
+    );
+    assert_eq!(h.state.pushed[&PhaseId(1)].at, 5, "the first record stands");
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }

@@ -66,10 +66,24 @@ pub fn phase_state(
         .map(|(seat, _)| seat.clone())
         .collect();
     let ready_to_close = items > 0 && merged == items;
+    let reviews = crate::reviews::standing(l, phase);
+    let spot_check = crate::spot::standing(l, phase);
+    let undone: Vec<&str> = reviews
+        .iter()
+        .filter(|r| !r.done)
+        .map(|r| crate::reviews::said(r.kind))
+        .chain((spot_check == crate::spot::Standing::Missing).then_some("spot check"))
+        .collect();
 
     let mut parts = Vec::new();
     if items == 0 {
         parts.push("no items yet: add one with `ris item add \"<goal>\"`".to_owned());
+    } else if ready_to_close && !undone.is_empty() {
+        parts.push(format!(
+            "all {items} items merged: the auditor's {} of the phase not done yet, \
+             and `ris phase close` asks for each or its skip flag",
+            undone.join(", ")
+        ));
     } else if ready_to_close && reviewed {
         parts.push(format!(
             "all {items} items merged and reviewed: ready to close with `ris phase close`"
@@ -142,6 +156,8 @@ pub fn phase_state(
         running: running.to_vec(),
         ready_to_close,
         reviewed,
+        spot_check,
+        reviews,
     })
 }
 
@@ -171,7 +187,9 @@ pub fn summary(
     use crate::graph::Node;
     let scope = Scope::of(l, all);
     let state = phase_state(l, running, super::follower_running(&seats), reviewed);
-    let (queue_text, queue) = inbox_in(l, actor, scope, all);
+    // The summary reads no git: a seat's done item is shown with its
+    // commit as not known, which `ris inbox` reads.
+    let (queue_text, queue) = inbox_in(l, actor, scope, all, &Default::default());
     let (rep_text, rep) = report_in(l, scope);
     let (rdy_text, rdy) = ready_in(l, scope);
     let graph = crate::graph::Graph::of_scope(l, scope);
@@ -234,8 +252,14 @@ pub fn summary(
     } else if let Some(phase) = l.state.open_phase() {
         let counts = state_counts(l, l.state.items.values().filter(|i| scope.item(i)));
         let mut s = String::new();
+        let spot = crate::spot::totals(l, phase.id);
         if let Some(state) = &state {
             s.push_str(&format!("{}\n", state.line));
+        }
+        if let Some((places, items)) = spot {
+            s.push_str(&format!(
+                "spot check: {places} place(s), {items} finding item(s)\n"
+            ));
         }
         // The seats, under the first line: whether to wait, look into
         // one, or run `ris up` again is read from here.
@@ -250,6 +274,13 @@ pub fn summary(
         s.push_str(&branch_line(l, phase));
         if !counts.is_empty() {
             s.push_str(&format!("items: {counts}\n"));
+        }
+        if let Some(state) = &state {
+            s.push_str(&format!(
+                "{}\n{}\n",
+                crate::reviews::line(&state.reviews),
+                state.spot_check.line()
+            ));
         }
         s.push_str(&format!("\n{}\n", graph.draw(l)));
         let open = l

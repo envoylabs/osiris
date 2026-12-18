@@ -1237,6 +1237,21 @@ pub fn closing_subject(phase: PhaseId) -> String {
     format!("chore: close {phase}: ")
 }
 
+/// The closing merge `ris phase close` made of `phase` on the main line
+/// `main`, found by its title, where there is one.
+pub(crate) fn closing_merge(dir: &Path, main: &str, phase: PhaseId) -> Option<String> {
+    let subject = closing_subject(phase);
+    git_line(
+        dir,
+        &["log", "--first-parent", "--merges", "--format=%H %s", main],
+    )
+    .unwrap_or_default()
+    .lines()
+    .filter_map(|line| line.split_once(' '))
+    .find(|(_, s)| s.starts_with(&subject))
+    .map(|(sha, _)| sha.to_owned())
+}
+
 /// What to compare for `phase`, or for the open phase, or with none
 /// open for the last one closed.
 ///
@@ -1318,18 +1333,7 @@ pub fn range(p: &Project, l: &Loaded, phase: Option<PhaseId>) -> Result<Range, C
         });
     }
     // Closed, and its branch merged and deleted: the closing merge.
-    let subject = closing_subject(phase.id);
-    let log = git_line(
-        dir,
-        &["log", "--first-parent", "--merges", "--format=%H %s", main],
-    )
-    .unwrap_or_default();
-    let merge = log
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .find(|(_, s)| s.starts_with(&subject))
-        .map(|(sha, _)| sha.to_owned());
-    match merge {
+    match closing_merge(dir, main, phase.id) {
         Some(tip) => Ok(Range {
             phase: Some(phase.id),
             base: head(&format!("{tip}^1")).ok(),
@@ -1556,7 +1560,7 @@ pub fn survey(p: &Project, l: &Loaded, range: &Range) -> Result<crate::schema::M
 }
 
 /// [`survey`], with the files it read at the tip.
-fn read(
+pub(crate) fn read(
     dir: &Path,
     config: &crate::config::MapConfig,
     judged: &BTreeMap<String, Judged>,

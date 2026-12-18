@@ -138,6 +138,47 @@ pub enum CliError {
     Io(std::io::Error),
     /// Anything else, in one line.
     Other(String),
+    /// The log holds event `seq`, of a `kind` this build does not know,
+    /// and the command is handed over (`crate::newer`) with `args` in
+    /// place of its own: for a seat's process, which carries on from
+    /// where it was rather than starting again.
+    HandOver {
+        kind: String,
+        seq: u64,
+        args: Vec<String>,
+    },
+    /// The log holds event `seq`, of a `kind` this build does not know,
+    /// and this process had already appended `recorded`: the command is
+    /// not handed over (`crate::newer`), since run from the start it
+    /// would append them a second time.
+    Interrupted {
+        kind: String,
+        seq: u64,
+        recorded: Vec<String>,
+    },
+}
+
+impl CliError {
+    /// For a failure because the log holds an event of a kind this build
+    /// does not know: the event as the command met it.
+    pub fn newer_log(&self) -> Option<crate::newer::Met<'_>> {
+        let met = |kind, seq, own, recorded| crate::newer::Met {
+            kind,
+            seq,
+            own,
+            recorded,
+        };
+        match self {
+            Self::Store(StoreError::UnknownKind { seq, kind }) => Some(met(kind, *seq, None, &[])),
+            Self::HandOver { kind, seq, args } => Some(met(kind, *seq, Some(args), &[])),
+            Self::Interrupted {
+                kind,
+                seq,
+                recorded,
+            } => Some(met(kind, *seq, None, recorded)),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for CliError {
@@ -237,6 +278,14 @@ impl std::fmt::Display for CliError {
             }
             Self::Io(e) => write!(f, "{e}"),
             Self::Other(e) => write!(f, "{e}"),
+            Self::HandOver { kind, seq, .. } | Self::Interrupted { kind, seq, .. } => write!(
+                f,
+                "{}",
+                StoreError::UnknownKind {
+                    seq: *seq,
+                    kind: kind.clone()
+                }
+            ),
         }
     }
 }
@@ -263,15 +312,39 @@ impl From<std::io::Error> for CliError {
 
 /// The log and its fold, with text available by event.
 pub struct Loaded {
+    pub spot_scope: crate::config::SpotScope,
+    pub spot_check_due: Option<ris_core::ids::PhaseId>,
     pub state: State,
     pub log: Vec<Event>,
     by_seq: BTreeMap<u64, usize>,
 }
 
 impl Loaded {
-    fn new(log: Vec<Event>, state: State) -> Self {
+    pub(crate) fn new(log: Vec<Event>, state: State, scope: crate::config::SpotScope) -> Self {
         let by_seq = log.iter().enumerate().map(|(i, e)| (e.seq, i)).collect();
-        Self { state, log, by_seq }
+        let spot_check_due = state.open_phase().map(|p| p.id).filter(|id| {
+            scope != crate::config::SpotScope::Off
+                && state
+                    .kind_review(*id, ris_core::primitives::ReviewKind::SpotCheck)
+                    .is_none()
+        });
+        Self {
+            state,
+            log,
+            by_seq,
+            spot_scope: scope,
+            spot_check_due,
+        }
+    }
+
+    /// The log as it stood when event `seq` was its last, folded again;
+    /// the whole log where it has no such event. `scope` is the
+    /// project's spot-check scope, as [`Project::load`] uses it.
+    pub fn as_at(&self, seq: u64, scope: crate::config::SpotScope) -> Result<Self, StoreError> {
+        let end = self.by_seq.get(&seq).map_or(self.log.len(), |i| i + 1);
+        let log = self.log[..end].to_vec();
+        let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
+        Ok(Self::new(log, state, scope))
     }
 
     /// The event at `seq`, if the log has it.
@@ -321,6 +394,42 @@ pub fn default_phase_branch(phase: PhaseId) -> String {
     format!("phase/{phase}")
 }
 
+/// The configuration and the checks file of a project, as their
+/// contents were read, so that a process keeping the project open can
+/// tell by contents, and not by a file's time, that one has changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigText {
+    pub config: String,
+    /// `None` where the project has no checks file.
+    pub checks: Option<String>,
+}
+
+impl ConfigText {
+    /// Read both from the project whose `.osiris/` is in `root`.
+    pub fn read(root: &Path) -> Result<Self, CliError> {
+        let dir = root.join(DIR);
+        let config = fs::read_to_string(dir.join("config.toml"))?;
+        let checks = match fs::read_to_string(dir.join("checks.toml")) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(Self { config, checks })
+    }
+
+    /// The configuration and the checks they hold, or why they do not
+    /// parse.
+    pub fn parse(&self) -> Result<(Config, ChecksConfig), CliError> {
+        let config = Config::parse(&self.config).map_err(CliError::Config)?;
+        config.check_agent_names().map_err(CliError::Config)?;
+        let checks = match &self.checks {
+            Some(t) => ChecksConfig::parse(t).map_err(CliError::Config)?,
+            None => ChecksConfig::default(),
+        };
+        Ok((config, checks))
+    }
+}
+
 /// An open project.
 pub struct Project {
     /// Where `.osiris/` lives: the main worktree of the repository.
@@ -333,6 +442,10 @@ pub struct Project {
     pub policy: Policy,
     pub evidence: EvidenceStore,
     store: SqliteStore,
+    /// The events this process has appended: with any, a read that
+    /// meets a kind this build does not know fails as
+    /// [`CliError::Interrupted`].
+    appended: Vec<Event>,
 }
 
 impl Project {
@@ -393,8 +506,8 @@ impl Project {
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("config.toml"), Config::TEMPLATE)?;
         fs::write(dir.join("checks.toml"), ChecksConfig::TEMPLATE)?;
+        crate::rules_file::init(root, local)?;
         if local {
-            fs::write(dir.join(RULES_FILE), RULES)?;
             if git_path(root, &["rev-parse", "--git-dir"]).is_some() {
                 exclude_locally(root, &[&format!("{DIR}/"), LOCAL_IMPORT_FILE])?;
                 // The agent tool's local rules file imports the rules.
@@ -405,11 +518,6 @@ impl Project {
                 }
             }
             return Self::open(root);
-        }
-        // The agents' rules, generic to any project. Never overwritten.
-        let rules = root.join(RULES_FILE);
-        if !rules.exists() {
-            fs::write(&rules, RULES)?;
         }
         // The store stays out of git. Export, when wanted, is explicit.
         if root.join(".git").exists() {
@@ -431,14 +539,7 @@ impl Project {
     /// alone: unlike [`Project::find`], `RIS_ROOT` plays no part.
     pub fn open(root: &Path) -> Result<Self, CliError> {
         let dir = root.join(DIR);
-        let config = Config::parse(&fs::read_to_string(dir.join("config.toml"))?)
-            .map_err(CliError::Config)?;
-        config.check_agent_names().map_err(CliError::Config)?;
-        let checks = match fs::read_to_string(dir.join("checks.toml")) {
-            Ok(t) => ChecksConfig::parse(&t).map_err(CliError::Config)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => ChecksConfig::default(),
-            Err(e) => return Err(e.into()),
-        };
+        let (config, checks) = ConfigText::read(root)?.parse()?;
         let policy = config.policy();
         let evidence = EvidenceStore::open(dir.join("evidence"))?;
         let store = SqliteStore::open(&dir.join("store.sqlite"))?;
@@ -450,7 +551,26 @@ impl Project {
             policy,
             evidence,
             store,
+            appended: Vec::new(),
         })
+    }
+
+    /// Take in the configuration and the checks file as `text` holds
+    /// them, as a process that keeps the project open reads them again.
+    /// Where they do not parse, the project keeps what it had, and the
+    /// error says why.
+    pub fn reconfigure(&mut self, text: &ConfigText) -> Result<(), CliError> {
+        let (config, checks) = text.parse()?;
+        self.policy = config.policy();
+        self.config = config;
+        self.checks = checks;
+        Ok(())
+    }
+
+    /// Where the project keeps its runs: each run's output, and the
+    /// locks of the seats' live and waiting processes.
+    pub fn runs_dir(&self) -> PathBuf {
+        self.root.join(DIR).join("runs")
     }
 
     /// Who is acting, from the environment as [`actor_from`] reads it.
@@ -475,15 +595,32 @@ impl Project {
     /// The events from `from` on, unverified: the caller verifies them
     /// against the head it holds.
     pub fn read_from(&self, from: u64) -> Result<Vec<Event>, CliError> {
-        Ok(self.store.read_from(from)?)
+        self.store.read_from(from).map_err(|e| self.unread(e))
+    }
+
+    /// A failure `e` to read the log, as this process fails with it: an
+    /// event of a kind this build does not know, met once the process
+    /// has appended, is [`CliError::Interrupted`], naming what it
+    /// appended.
+    fn unread(&self, e: StoreError) -> CliError {
+        match e {
+            StoreError::UnknownKind { seq, kind } if !self.appended.is_empty() => {
+                CliError::Interrupted {
+                    kind,
+                    seq,
+                    recorded: self.appended.iter().map(crate::newer::recorded).collect(),
+                }
+            }
+            e => e.into(),
+        }
     }
 
     /// Verify, fold and index the log.
     pub fn load(&self) -> Result<Loaded, CliError> {
-        let log = self.store.read_all()?;
+        let log = self.store.read_all().map_err(|e| self.unread(e))?;
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
-        Ok(Loaded::new(log, state))
+        Ok(Loaded::new(log, state, self.config.spot_check.scope))
     }
 
     /// Apply a command and append its events, retrying when another
@@ -495,7 +632,9 @@ impl Project {
             let events = seal(&loaded.state, effects, now_millis(), fresh_salt);
             match self.store.append(&events) {
                 Ok(()) => {
-                    let after = self.load()?;
+                    crate::wake::log_moved(&self.root);
+                    self.appended.extend(events.iter().cloned());
+                    let after = self.after_append(loaded, &events)?;
                     return Ok((after, events));
                 }
                 Err(StoreError::Conflict { .. }) => continue,
@@ -505,10 +644,43 @@ impl Project {
         Err(CliError::Contended)
     }
 
+    /// The state after a command's `events` were appended to `before`.
+    /// Read again from the log where this build can; where the log has
+    /// since gained an event of a kind it does not know, which a newer
+    /// ris wrote, the state is `before` with the command's own events,
+    /// and a line says so. The command goes on from there and is never
+    /// handed over (`crate::newer`): its events are in the log, and
+    /// running it again would make them twice.
+    fn after_append(&self, before: Loaded, events: &[Event]) -> Result<Loaded, CliError> {
+        match self.load() {
+            Err(CliError::Interrupted { seq, kind, .. }) => {
+                eprintln!("{}", crate::newer::appended_unread(&kind, seq));
+                with_own(before, events, self.config.spot_check.scope)
+            }
+            after => after,
+        }
+    }
+
     /// The chain head, for display.
     pub fn head(&self) -> Result<(u64, ris_core::ids::Hash), CliError> {
         Ok(self.store.head()?)
     }
+}
+
+/// The log `before` with a command's own `events` after it, folded: the
+/// state just after the command, as this build reads it.
+fn with_own(
+    before: Loaded,
+    events: &[Event],
+    scope: crate::config::SpotScope,
+) -> Result<Loaded, CliError> {
+    let log: Vec<Event> = before
+        .log
+        .into_iter()
+        .chain(events.iter().cloned())
+        .collect();
+    let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
+    Ok(Loaded::new(log, state, scope))
 }
 
 /// Who is acting in the project at `root`, configured by `config`:

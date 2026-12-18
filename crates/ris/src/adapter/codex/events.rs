@@ -54,10 +54,17 @@
 //! Each needs a run of the tool, and each is marked `Unknown:` where it
 //! is handled: whether a usage limit arrives in `turn.failed` or in
 //! `error`; how TIME is written; whether anything but these lines
-//! reaches the output; whether one run of a seat is one turn; and how
-//! the command line of a command is quoted.
+//! reaches the output; whether one run of a seat is one turn; how
+//! the command line of a command is quoted; and what a turn's token
+//! counts include of one another (`run_usage`).
 
+use std::collections::BTreeSet;
+
+use ris_core::ids::ItemId;
+use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
+
+use crate::adapter::{ItemCall, item_calls, json_lines};
 
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
@@ -232,82 +239,19 @@ fn command(item: &Value) -> String {
     script(item["command"].as_str().unwrap_or(""))
 }
 
-/// The shells the tool's command line may name before the script it
-/// runs.
-const SHELLS: &[&str] = &["bash", "zsh", "sh"];
-
 /// The script a command line runs. The tool gives a command as the
 /// shell it runs and the script, the documentation's sample being `bash
-/// -lc ls`: for a shell in `SHELLS`, by name or by path, with `-c` or
-/// `-lc` and one word after it, that word, read as a POSIX shell reads
-/// it. Any other command line is kept whole.
+/// -lc ls`: where the line is one of the shells the shell module knows,
+/// by name or by path, with a flag that gives it a command and one word
+/// after it, that word, read as a POSIX shell reads it
+/// (`shell::unwrapped`). Any other command line is kept whole.
 ///
 /// Unknown: how the tool quotes a script with spaces or quotes in it;
 /// the documentation's sample has none. A word in single quotes, in
 /// double quotes or with backslashes is read as a shell reads it, so a
 /// line quoted by any of those rules gives its script.
 pub fn script(line: &str) -> String {
-    let mut rest = line.trim_start();
-    let mut next_word = || {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let word = &rest[..end];
-        rest = rest[end..].trim_start();
-        word
-    };
-    let shell = next_word();
-    let flag = next_word();
-    let shell_name = shell.rsplit('/').next().unwrap_or(shell);
-    if !SHELLS.contains(&shell_name) || !["-c", "-lc"].contains(&flag) {
-        return line.to_owned();
-    }
-    one_word(rest).unwrap_or_else(|| line.to_owned())
-}
-
-/// `text` as one shell word with its quoting taken off, as a POSIX shell
-/// reads it: inside single quotes every character as it is; inside
-/// double quotes a backslash escaping only `$`, `` ` ``, `"`, `\` and a
-/// newline; outside quotes a backslash escaping any character, a
-/// backslash before a newline joining the lines. `None` for text that
-/// is not exactly one word: empty, unquoted space within it, or a quote
-/// left open.
-fn one_word(text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let mut word = String::new();
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' => loop {
-                match chars.next()? {
-                    '\'' => break,
-                    c => word.push(c),
-                }
-            },
-            '"' => loop {
-                match chars.next()? {
-                    '"' => break,
-                    '\\' => match chars.next()? {
-                        '\n' => {}
-                        c @ ('$' | '`' | '"' | '\\') => word.push(c),
-                        c => {
-                            word.push('\\');
-                            word.push(c);
-                        }
-                    },
-                    c => word.push(c),
-                }
-            },
-            '\\' => match chars.next()? {
-                '\n' => {}
-                c => word.push(c),
-            },
-            c if c.is_whitespace() => return None,
-            c => word.push(c),
-        }
-    }
-    Some(word)
+    crate::shell::unwrapped(line).unwrap_or_else(|| line.to_owned())
 }
 
 /// How a run ended, from its whole output `text`: the last line that
@@ -322,10 +266,7 @@ fn one_word(text: &str) -> Option<String> {
 /// tool wrote it; and whether one run is one turn, so the run's ending
 /// is its last turn's.
 pub fn run_end(text: &str) -> RunEnd {
-    let records: Vec<Value> = text
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect();
+    let records: Vec<Value> = json_lines(text).collect();
     let Some(last) = records.iter().rev().find(|v| ends(v)) else {
         return RunEnd::NoResult;
     };
@@ -393,11 +334,16 @@ fn resets(said: &str) -> Option<String> {
 /// first seen: a command starts and completes under one `id`. Lines that
 /// are not the tool's events are skipped.
 pub fn tool_uses(log: &str) -> Vec<ToolUse> {
+    tool_uses_in(&json_lines(log).collect::<Vec<_>>())
+}
+
+/// [`tool_uses`] of a run's output already parsed into `records`
+/// ([`json_lines`]).
+pub fn tool_uses_in(records: &[Value]) -> Vec<ToolUse> {
     let mut seen: Vec<String> = Vec::new();
     let mut uses = Vec::new();
-    for v in log
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    for v in records
+        .iter()
         .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
     {
         let item = &v["item"];
@@ -434,6 +380,107 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
         )],
         _ => Vec::new(),
     }
+}
+
+/// What a run used and how large it was, from its whole output `text`:
+/// the `usage` of each `turn.completed`, summed, since the source
+/// describes it as the use "during a turn". The tool names no model and
+/// reports no spend, no count of the model's turns, and no message's
+/// use, so the one entry of tokens has no model's name, and the turns,
+/// the spend and the largest prompt are not given. The messages are the
+/// `agent_message` items, each once by its `id`, and the tool calls are
+/// those `tool_uses` reads. `None` for an output with no
+/// `turn.completed`.
+///
+/// The counts are recorded as the tool names them: `input_tokens` as
+/// input, `cached_input_tokens` as cache read, `cache_write_input_tokens`
+/// as cache write, `output_tokens` as output and `reasoning_output_tokens`
+/// as reasoning output, each with no sum taken across them.
+///
+/// Unknown: whether `cached_input_tokens` and `cache_write_input_tokens`
+/// are part of `input_tokens` or in addition to it, and whether
+/// `reasoning_output_tokens` is part of `output_tokens`. The source's
+/// comments (`codex-rs/exec/src/exec_events.rs`) say only what each
+/// counts, "used during the turn", and in one run `input_tokens` was
+/// 2,213,638 with `cached_input_tokens` 2,176,512.
+pub fn run_usage(text: &str, holding: &BTreeSet<ItemId>) -> Option<super::super::Used> {
+    let records: Vec<Value> = json_lines(text).collect();
+    let turns: Vec<&Value> = records
+        .iter()
+        .filter(|v| v["type"] == "turn.completed")
+        .map(|v| &v["usage"])
+        .filter(|usage| usage.is_object())
+        .collect();
+    // No turn that reports its usage: the run reported none, which is
+    // recorded as none and never as zeros.
+    if turns.is_empty() {
+        return None;
+    }
+    let sum = |key: &str| turns.iter().filter_map(|u| u[key].as_u64()).sum::<u64>();
+    let reported = |key: &str| turns.iter().any(|u| u[key].is_u64());
+    let tokens = ModelTokens {
+        input: sum("input_tokens"),
+        output: Some(sum("output_tokens")),
+        cache_read: sum("cached_input_tokens"),
+        cache_write: sum("cache_write_input_tokens"),
+        reasoning_output: reported("reasoning_output_tokens")
+            .then(|| sum("reasoning_output_tokens")),
+        spend_nano_usd: None,
+    };
+    let usage = RunUsage {
+        partial: false,
+        // Taken from the one model below by `Used::new`.
+        models: Vec::new(),
+        turns: None,
+        messages: agent_messages(&records),
+        tool_calls: tool_uses_in(&records).len() as u64,
+        largest_prompt: None,
+        shares: vec![Share {
+            to: worked(&records, holding),
+            models: vec![tokens.clone()],
+        }],
+    };
+    // The tool names no model.
+    Some(super::super::Used::new(usage, [(None, tokens)]))
+}
+
+/// Who a run's tokens go to, since the tool reports them once for the
+/// run and not by message: the one item the run worked, shared between
+/// the items where it worked more than one, and overhead where it worked
+/// none. The items it worked are those its seat held as it started
+/// (`holding`) and those it claimed. A claim is a call in a completed
+/// command (`item_calls`) that succeeded, as its `aggregated_output` and
+/// its `exit_code` show (`ItemCall::succeeded`).
+fn worked(records: &[Value], holding: &BTreeSet<ItemId>) -> ShareTo {
+    let items: BTreeSet<ItemId> = records
+        .iter()
+        .filter(|v| v["type"] == "item.completed")
+        .map(|v| &v["item"])
+        .filter(|item| item["type"] == "command_execution")
+        .flat_map(|item| {
+            let output = item["aggregated_output"].as_str().unwrap_or("");
+            let flagged = item["exit_code"] != 0;
+            item_calls(&command(item))
+                .into_iter()
+                .filter(move |c| c.starts() && c.succeeded(output, flagged))
+                .map(ItemCall::item)
+        })
+        .chain(holding.iter().copied())
+        .collect();
+    ShareTo::of(&items)
+}
+
+/// The agent's messages in a run: its `agent_message` items, each once
+/// by its `id`, an item with none counted where it is seen.
+fn agent_messages(records: &[Value]) -> u64 {
+    let mut seen = std::collections::BTreeSet::new();
+    records
+        .iter()
+        .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
+        .map(|v| &v["item"])
+        .filter(|item| item["type"] == "agent_message")
+        .filter(|item| item["id"].as_str().is_none_or(|id| seen.insert(id)))
+        .count() as u64
 }
 
 #[cfg(test)]

@@ -3,22 +3,10 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+mod common;
+use common::ris;
 
-fn ris(dir: &Path, agent: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1");
-    if let Some(a) = agent {
-        cmd.env("RIS_AGENT", a);
-    }
-    cmd.output().unwrap()
-}
-
-fn ok(dir: &Path, agent: Option<&str>, args: &[&str]) -> String {
+fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
     assert!(
         out.status.success(),
@@ -34,7 +22,7 @@ fn a_paused_seat_finishes_its_item_and_takes_nothing_new() {
     let dir = std::env::temp_dir().join(format!("ris-pause-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    ok(&dir, None, &["init"]);
+    ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -47,20 +35,20 @@ fn a_paused_seat_finishes_its_item_and_takes_nothing_new() {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
-    ok(&dir, None, &["phase", "open", "pause"]);
-    ok(&dir, None, &["item", "add", "one", "--no-checks"]);
-    ok(&dir, None, &["item", "add", "two", "--no-checks"]);
-    let heron = Some("heron");
+    ok(&dir, "person", &["phase", "open", "pause"]);
+    ok(&dir, "person", &["item", "add", "one", "--no-checks"]);
+    ok(&dir, "person", &["item", "add", "two", "--no-checks"]);
+    let heron = "heron";
     ok(&dir, heron, &["claim", "I-1"]);
 
     let r = ris(&dir, heron, &["seat", "pause", "--all"]);
     assert_eq!(r.status.code(), Some(2), "an agent cannot pause seats");
-    let r = ris(&dir, None, &["seat", "pause", "nobody"]);
+    let r = ris(&dir, "person", &["seat", "pause", "nobody"]);
     assert!(!r.status.success(), "an unknown seat is refused");
 
-    let out = ok(&dir, None, &["seat", "pause", "--all"]);
+    let out = ok(&dir, "person", &["seat", "pause", "--all"]);
     assert!(out.contains("heron finishes I-1"), "{out}");
-    let status = ok(&dir, None, &["status"]);
+    let status = ok(&dir, "person", &["status"]);
     assert!(
         status
             .lines()
@@ -78,9 +66,9 @@ fn a_paused_seat_finishes_its_item_and_takes_nothing_new() {
     assert!(err.contains("heron is paused by the person"), "{err}");
     assert!(err.contains("ris seat resume heron"), "{err}");
 
-    ok(&dir, None, &["seat", "resume", "heron"]);
+    ok(&dir, "person", &["seat", "resume", "heron"]);
     ok(&dir, heron, &["claim", "I-2"]);
-    let status = ok(&dir, None, &["status"]);
+    let status = ok(&dir, "person", &["status"]);
     assert!(
         status
             .lines()

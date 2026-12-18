@@ -20,14 +20,44 @@ rules hold throughout:
    osiris repository with `cargo install --path crates/ris`.
 2. In the repository root, if there is no `.osiris/`, run
    `ris init --local`. Then `git status --porcelain` must print
-   nothing; if it prints anything, stop and tell the person.
+   nothing; if it prints anything, stop and tell the person. Show them
+   the editable project source named in the first line of
+   `.osiris/OSIRIS.md` when present. A new local setup starts with
+   rules in `.osiris/project-rules.md`. They can add, edit or cut rules
+   and render the file again with the command in that first line.
+   Reviews and spot checks use the rules the project keeps.
 3. Ask the person to fill the denylist in `.osiris/config.toml`: their
    name, the client's name, product and codenames, their home
    directory. Do not suggest the terms yourself and do not repeat them
    back. Then ask them to open a phase: `ris phase open "<goal>"`. That
    command refuses while the denylist is empty, which is the check that
    it was done.
-4. Draft the harness in `.osiris/config.toml` for the person to
+4. Before you read any of the project's code, ask the person what
+   constraints the project works under, from a client, an employer or
+   anyone else: whether agents may work on the code at all; where the
+   code may be hosted, processed or sent; how the work must flow
+   (branches, reviews, who merges); what may be committed; and any
+   other constraint. They may need to put the question to whoever can
+   answer it: wait for the answer, and never take the lack of one for
+   there being no constraint. An answer of none is recorded too.
+   - If agents may not work on the code, stop here and say so.
+   - Draft the answer in the person's words, leaving out anything the
+     denylist would refuse, under a heading of its own (`## Constraints
+     on this project`), and show it to them. Once they approve, it goes
+     into the project's own part of the rules, so every seat has it with
+     its rules on every run: append it to the source named on the first
+     line of the rules file the seats read (`.osiris/project-rules.md`
+     for a project set up with `--local`, the file `ris rules --render`
+     reads, such as `docs/project-rules.md`, for one that commits its
+     rules file). The person then renders the rules file again with the
+     command on that first line, and commits it where it is tracked.
+     Never write the rendered file itself: its next render drops
+     whatever was written there.
+   - The answer does not change what `ris` does by itself. Where a
+     constraint needs a setting (a host the seats must not reach, a path
+     they must not write), name the setting in `.osiris/config.toml` for
+     the person to make, and make none yourself.
+5. Draft the harness in `.osiris/config.toml` for the person to
    approve: an `[agents.<name>]` table per seat (pseudonyms, never a
    real name; one lead and one auditor at least, builders as wanted;
    `role`, `runner` (`claude` or `codex`, the agent tool that runs the
@@ -148,6 +178,12 @@ role. The main checkout is the person's and stays on the main line; the
 phase branch is checked out nowhere and moves only by merges. The
 auditor reads merged work from the phase branch and never writes. Tell the person that `ris summary` is where they check in
 and `ris down` stops the seats.
+
+The skills osiris ships, this one among them, are compiled into `ris`:
+a seat reads one with `ris skill <name>`, whatever its agent tool has
+loaded. For the person's own sessions, and a seat that loads their
+setup, `ris skill --install` writes them into the user skills folder of
+each agent tool on PATH; `ris up` says when that folder is behind.
 
 Each standing decision imported with an answer is a taken decision
 about no item, so it waits in the follow-up queue (`ris decision

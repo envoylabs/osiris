@@ -18,23 +18,37 @@ pub mod graph;
 pub mod hook;
 pub mod import;
 pub mod install;
+pub mod lock;
 pub mod log_follower;
+pub mod log_wait;
 pub mod map;
 pub mod map_live;
+pub mod merge_lock;
+pub mod metrics_view;
+pub mod newer;
 pub mod onmain;
 pub mod preflight;
 pub mod progress;
 pub mod project;
+pub mod push;
 pub mod render;
 pub mod review;
+pub mod reviews;
 pub mod rules_file;
 pub mod runner;
 pub mod schema;
 pub mod shell;
+pub mod skills;
+pub mod spot;
 pub mod status;
+pub mod steps;
 pub mod style;
 pub mod syntax;
 pub mod ui;
+pub mod wait;
+pub mod wake;
+pub mod whole;
+pub mod work;
 
 #[cfg(test)]
 #[path = "tests/page_stand_in.rs"]

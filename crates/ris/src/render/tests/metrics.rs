@@ -1,0 +1,414 @@
+use super::*;
+use ris_core::event::{Event, Salt};
+use ris_core::ids::{Actor, AgentName, CheckId, CommitHash, EvidenceId, Hash, ItemId};
+use ris_core::primitives::{MergeReason, RunUsage, Share};
+use ris_core::state::State;
+
+fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
+    Structure::ItemAdded {
+        item: ItemId(id),
+        phase: Some(PhaseId(phase)),
+        reworks,
+        checks: vec![],
+        depends_on: vec![],
+    }
+}
+
+fn loaded(events: Vec<Structure>) -> Loaded {
+    let mut log = Vec::new();
+    let mut prev = Hash::ZERO;
+    for (index, structure) in events.into_iter().enumerate() {
+        let seq = index as u64 + 1;
+        let event = Event::new(
+            seq,
+            prev,
+            seq * 100,
+            structure,
+            Default::default(),
+            Salt([0; 16]),
+        );
+        prev = event.hash;
+        log.push(event);
+    }
+    let state = State::fold(&log).unwrap();
+    Loaded::new(log, state, crate::config::SpotScope::Off)
+}
+
+/// A log of two phases: P-1, closed, in which I-1 was claimed by finch,
+/// failed a check, was done, had a merge refused and merged, and I-2
+/// was added to rework it; and P-2, open, in which I-3 was added to
+/// rework I-1 and I-2 failed a check and had a merge refused. Each event
+/// is at its sequence number times 100 ms.
+pub(in crate::render) fn two_phases() -> Loaded {
+    let p = PhaseId(1);
+    let i = ItemId(1);
+    loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        added(1, 1, None),
+        Structure::ItemClaimed {
+            item: i,
+            agent: AgentName("finch".into()),
+        },
+        Structure::CheckRan {
+            item: i,
+            check: CheckId("build".into()),
+            passed: false,
+            evidence: EvidenceId(Hash::ZERO),
+        },
+        Structure::ItemDone {
+            item: i,
+            evidence: vec![],
+        },
+        Structure::MergeRefused {
+            item: i,
+            reason: MergeReason::CommitForm,
+        },
+        Structure::ItemMerged {
+            item: i,
+            commit: CommitHash("abc".into()),
+        },
+        added(2, 1, Some(i)),
+        Structure::PhaseClosed {
+            phase: p,
+            report: Hash::ZERO,
+        },
+        Structure::PhaseOpened { phase: PhaseId(2) },
+        added(3, 2, Some(i)),
+        Structure::CheckRan {
+            item: ItemId(2),
+            check: CheckId("test".into()),
+            passed: false,
+            evidence: EvidenceId(Hash::ZERO),
+        },
+        Structure::MergeRefused {
+            item: ItemId(2),
+            reason: MergeReason::Conflict,
+        },
+    ])
+}
+
+#[test]
+fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
+    let p = PhaseId(1);
+    let i = ItemId(1);
+    let l = two_phases();
+    let mut row = item(&l, &l.state.items[&i]).json;
+    assert_eq!(row["to_done_ms"], 300);
+    assert_eq!(row["to_merge_ms"], 500);
+    assert_eq!(row["to_phase_close_ms"], 700);
+    assert_eq!(row["rework"]["within_phase"][0], "I-2");
+    assert_eq!(row["rework"]["after_phase"][0], "I-3");
+    assert_eq!(row["refused_merges"]["commit_form"], 1);
+    let phase = phase(&l, p).json;
+    assert_eq!(phase["totals"]["failed_checks"], 2);
+    assert_eq!(phase["totals"]["refused_merges"], 2);
+    assert_eq!(phase["totals"]["rework_after_phase"], 1);
+    let detail = super::super::show(&l, "I-1", &Actor::Person).unwrap().json;
+    assert_eq!(
+        row.as_object_mut().unwrap().remove("tokens").unwrap(),
+        detail["tokens"]
+    );
+    assert_eq!(detail["metrics"], row);
+}
+
+#[test]
+fn the_time_to_the_push_runs_from_the_close_and_from_each_item_s_adding() {
+    let p = PhaseId(1);
+    let unpushed = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        added(1, 1, None),
+        Structure::PhaseClosed {
+            phase: p,
+            report: Hash::ZERO,
+        },
+    ]);
+    let none = phase(&unpushed, p).json;
+    assert_eq!(
+        none["close_to_push_ms"]["unknown"],
+        "no push recorded for phase"
+    );
+    assert_eq!(none["push_source"], serde_json::Value::Null);
+    let row = item(&unpushed, &unpushed.state.items[&ItemId(1)]).json;
+    assert_eq!(
+        row["to_push_ms"]["unknown"],
+        "no push recorded for item's phase"
+    );
+    // Added at 200 ms, closed at 400, pushed at 1000.
+    let pushed = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        added(1, 1, None),
+        added(2, 1, None),
+        Structure::PhaseClosed {
+            phase: p,
+            report: Hash::ZERO,
+        },
+        Structure::PhasePushed {
+            phase: p,
+            pushed_at: 1000,
+            source: ris_core::primitives::PushSource::Fetched,
+        },
+    ]);
+    let m = phase(&pushed, p).json;
+    assert_eq!(m["close_to_push_ms"], 600);
+    assert_eq!(m["push_source"], "fetched");
+    assert_eq!(m["totals"]["to_push_ms"], 800 + 700);
+    let row = item(&pushed, &pushed.state.items[&ItemId(1)]).json;
+    assert_eq!(row["to_push_ms"], 800);
+}
+
+#[test]
+fn a_push_before_the_close_was_recorded_is_named_and_not_a_clock_fault() {
+    let p = PhaseId(1);
+    // Added at 200 ms, closed at 300; the push arrived at 250, before the
+    // close was recorded.
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        added(1, 1, None),
+        Structure::PhaseClosed {
+            phase: p,
+            report: Hash::ZERO,
+        },
+        Structure::PhasePushed {
+            phase: p,
+            pushed_at: 250,
+            source: ris_core::primitives::PushSource::Fetched,
+        },
+    ]);
+    let m = phase(&l, p);
+    assert_eq!(
+        m.json["close_to_push_ms"]["unknown"],
+        "pushed before the phase's close was recorded"
+    );
+    assert!(
+        m.text
+            .contains("not known (pushed before the phase's close was recorded)"),
+        "{}",
+        m.text
+    );
+}
+
+#[test]
+fn partial_run_names_its_missing_output_in_both_formats() {
+    let i = ItemId(1);
+    let seat = AgentName("finch".into());
+    let tokens = ModelTokens {
+        input: 21,
+        ..Default::default()
+    };
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        added(1, 1, None),
+        Structure::RunStarted {
+            seat: seat.clone(),
+            by: None,
+            holding: vec![],
+        },
+        Structure::ItemClaimed {
+            item: i,
+            agent: seat.clone(),
+        },
+        Structure::RunUsed {
+            seat,
+            run: 3,
+            left_out: vec![],
+            usage: RunUsage {
+                partial: true,
+                models: vec![tokens.clone()],
+                shares: vec![Share {
+                    to: ShareTo::Item(i),
+                    models: vec![tokens],
+                }],
+                ..Default::default()
+            },
+        },
+    ]);
+    let row = item(&l, &l.state.items[&i]);
+    assert!(
+        row.text
+            .contains("not known (run has no closing output count)")
+    );
+    assert_eq!(
+        row.json["output_tokens"]["unknown"],
+        "run has no closing output count"
+    );
+    assert_eq!(row.json["runs"][0], 3);
+    let phase = phase(&l, PhaseId(1));
+    assert_eq!(phase.json["run_count"], 1);
+    for totals in [
+        &phase.json["by_seat"]["finch"],
+        &phase.json["by_model"][0]["tokens"],
+    ] {
+        assert_eq!(
+            totals["output"]["unknown"],
+            "run has no closing output count"
+        );
+    }
+    assert!(phase.text.contains("no closing report"));
+}
+
+#[test]
+fn phase_counts_whole_runs_once_when_their_output_is_shared() {
+    let seat = AgentName("finch".into());
+    let mut events = vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        added(1, 1, None),
+        added(2, 1, None),
+    ];
+    for (turns, prompt, output) in [(2, 50, 8), (5, 10, 13)] {
+        let run = events.len() as u64 + 1;
+        let tokens = ModelTokens {
+            output: Some(output),
+            ..Default::default()
+        };
+        events.push(Structure::RunStarted {
+            seat: seat.clone(),
+            by: None,
+            holding: vec![],
+        });
+        events.push(Structure::RunUsed {
+            seat: seat.clone(),
+            run,
+            left_out: vec![],
+            usage: RunUsage {
+                turns: Some(turns),
+                largest_prompt: Some(prompt),
+                models: vec![tokens.clone()],
+                shares: vec![Share {
+                    to: ShareTo::Shared(vec![ItemId(1), ItemId(2)]),
+                    models: vec![tokens],
+                }],
+                ..Default::default()
+            },
+        });
+    }
+    let log = loaded(events);
+    let phase = phase(&log, PhaseId(1)).json;
+    assert_eq!(phase["turns"]["median"], 3.5);
+    assert_eq!(phase["largest_prompt"]["largest"], 50);
+    assert_eq!(phase["by_seat"]["finch"]["output"], 21);
+    assert_eq!(phase["by_model"][0]["tokens"]["output"], 21);
+    assert_eq!(
+        phase["totals"]["output_tokens"]["unknown"],
+        "output shared with other work"
+    );
+}
+
+#[test]
+fn phase_reports_the_reviews_skipped_and_the_items_raised() {
+    use ris_core::primitives::ReviewKind;
+    let phase = PhaseId(1);
+    let log = loaded(vec![
+        Structure::PhaseOpened { phase },
+        added(1, 1, None),
+        Structure::KindReviewed {
+            phase,
+            kind: ReviewKind::Code,
+            seat: AgentName("wren".into()),
+            tip: None,
+            raised: vec![ItemId(1)],
+        },
+        Structure::ReviewSkipped {
+            phase,
+            kind: ReviewKind::Security,
+        },
+    ]);
+    let row = super::phase(&log, phase).json;
+    assert_eq!(row["reviews"][0]["done"], true);
+    assert_eq!(row["reviews"][2]["skipped"], true);
+    assert_eq!(row["review_items"][0]["item"], "I-1");
+    assert_eq!(row["review_items"][0]["kinds"][0], "code");
+    // The spot check is not one of the three, and neither done nor
+    // skipped here.
+    assert_eq!(row["reviews"].as_array().unwrap().len(), 3);
+    assert_eq!(row["spot_check_review"]["kind"], "spot_check");
+    assert_eq!(row["spot_check_review"]["done"], false);
+    assert_eq!(row["spot_check_review"]["skipped"], false);
+}
+
+#[test]
+fn phase_reports_the_spot_check_done_or_skipped() {
+    use ris_core::primitives::ReviewKind;
+    let phase = PhaseId(1);
+    let kind = ReviewKind::SpotCheck;
+    let done = loaded(vec![
+        Structure::PhaseOpened { phase },
+        Structure::KindReviewed {
+            phase,
+            kind,
+            seat: AgentName("wren".into()),
+            tip: None,
+            raised: Vec::new(),
+        },
+    ]);
+    let row = super::phase(&done, phase).json;
+    assert_eq!(row["spot_check_review"]["done"], true);
+    assert_eq!(row["spot_check_review"]["seat"], "wren");
+    assert_eq!(row["spot_check_review"]["skipped"], false);
+
+    let skipped = loaded(vec![
+        Structure::PhaseOpened { phase },
+        Structure::ReviewSkipped { phase, kind },
+    ]);
+    let shown = super::phase(&skipped, phase);
+    assert_eq!(shown.json["spot_check_review"]["done"], false);
+    assert_eq!(shown.json["spot_check_review"]["skipped"], true);
+    assert!(shown.text.contains("spot check review"), "{}", shown.text);
+}
+
+/// The Metrics view's document holds every phase, the newest first, each
+/// with what `ris metrics P-n --json` and `ris metrics I-n --json` give,
+/// and opens on the newest phase, the open one here.
+#[test]
+fn the_view_holds_every_phase_as_ris_metrics_gives_it() {
+    let l = two_phases();
+    let doc = serde_json::to_value(view(&l, 7)).unwrap();
+    assert_eq!(doc["opens_on"], "P-2");
+    assert_eq!(doc["built_at"], 7);
+    assert_eq!(doc["look_error"], Value::Null);
+    let ids: Vec<&Value> = doc["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["phase"]["id"])
+        .collect();
+    assert_eq!(ids, ["P-2", "P-1"]);
+    assert_eq!(doc["phases"][0]["phase"]["state"], "open");
+    assert_eq!(doc["phases"][1]["phase"]["state"], "closed");
+    for (n, phase) in [(0, PhaseId(2)), (1, PhaseId(1))] {
+        assert_eq!(doc["phases"][n]["metrics"], super::phase(&l, phase).json);
+    }
+    // A row for each of the phase's items, in id order, as `ris metrics
+    // I-n --json` gives it.
+    let rows = doc["phases"][1]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, id) in rows.iter().zip([ItemId(1), ItemId(2)]) {
+        assert_eq!(*row, item(&l, &l.state.items[&id]).json);
+    }
+    // A measure not known says why, in the document as in the command.
+    assert_eq!(
+        doc["phases"][0]["items"][0]["to_merge_ms"]["unknown"],
+        "item has not merged"
+    );
+}
+
+/// With every phase closed the view opens on the last closed; with none
+/// opened it has no phase and says so.
+#[test]
+fn the_view_opens_on_the_last_closed_phase_and_says_when_there_is_none() {
+    let closed = loaded(vec![
+        Structure::PhaseOpened { phase: PhaseId(1) },
+        Structure::PhaseClosed {
+            phase: PhaseId(1),
+            report: Hash::ZERO,
+        },
+    ]);
+    assert_eq!(view(&closed, 0).opens_on, Some(PhaseId(1)));
+
+    let none = view(&loaded(vec![]), 0);
+    assert_eq!(none.opens_on, None);
+    assert!(none.phases.is_empty());
+    assert_eq!(
+        none.line,
+        "no phase has opened, so there is nothing to measure yet"
+    );
+}

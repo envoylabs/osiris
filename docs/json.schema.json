@@ -222,6 +222,12 @@
     "Audit": {
       "anyOf": [
         {
+          "$ref": "#/$defs/SpotPick"
+        },
+        {
+          "$ref": "#/$defs/SpotFinding"
+        },
+        {
           "$ref": "#/$defs/AuditQueue"
         },
         {
@@ -229,6 +235,9 @@
         },
         {
           "$ref": "#/$defs/RiskRecorded"
+        },
+        {
+          "$ref": "#/$defs/ReviewRecorded"
         }
       ],
       "description": "`ris audit`: the queue, the review recorded, or the risk judgement\nrecorded."
@@ -241,10 +250,36 @@
             "$ref": "#/$defs/Item"
           },
           "type": "array"
+        },
+        "reviews_due": {
+          "description": "The kinds of review over the open phase's whole change set that\nare due: those with none recorded, once every item of the phase\nhas merged. Empty before then, and for the person.",
+          "items": {
+            "$ref": "#/$defs/ReviewKind"
+          },
+          "type": "array"
+        },
+        "spot_check_drawn": {
+          "description": "Whether the owed spot check's pick is drawn: when `false`, the\nnext step is `ris audit --spot-check`; when `true`, reading the\npick and recording the review. Present only beside\n`spot_check_due`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "spot_check_due": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open phase, while its spot check is owed: from the time it\nis due until `ris audit --review spot-check` records it, whether\nor not its pick is drawn. Absent when none is owed, and for the\nperson."
         }
       },
       "required": [
-        "queue"
+        "queue",
+        "reviews_due"
       ],
       "type": "object"
     },
@@ -1007,11 +1042,14 @@
             "ItemAdd",
             "Claim",
             "Decide",
+            "MergeRefused",
             "Done",
             "Merge",
             "MessageSend",
             "Resume",
-            "RunStop"
+            "RunStop",
+            "SpotPick",
+            "SpotFinding"
           ],
           "type": "string"
         },
@@ -1033,6 +1071,16 @@
         {
           "const": "CheckRan",
           "description": "Recording a check's run against an item.",
+          "type": "string"
+        },
+        {
+          "const": "MergeChecked",
+          "description": "Recording that a merge vetted and checked an item's commit.",
+          "type": "string"
+        },
+        {
+          "const": "PhasePushed",
+          "description": "Recording when a closed phase's work reached the remote.",
           "type": "string"
         },
         {
@@ -1086,8 +1134,23 @@
           "type": "string"
         },
         {
+          "const": "ConfigChange",
+          "description": "The person recording that a command of theirs changed the\nharness's configuration.",
+          "type": "string"
+        },
+        {
           "const": "JudgeRisk",
           "description": "An auditor judging how closely a file's change should be read.",
+          "type": "string"
+        },
+        {
+          "const": "RecordReview",
+          "description": "An auditor recording a review of one kind over the phase.",
+          "type": "string"
+        },
+        {
+          "const": "SkipReviews",
+          "description": "The person's close recording the kinds of review it goes without.",
           "type": "string"
         },
         {
@@ -1145,6 +1208,31 @@
         "signals"
       ],
       "type": "object"
+    },
+    "ConfigCommand": {
+      "description": "A command of the person's that changes the harness's configuration\nand leaves no other event, as `ConfigChanged` records it.",
+      "oneOf": [
+        {
+          "const": "seat_add",
+          "description": "`ris seat add`.",
+          "type": "string"
+        },
+        {
+          "const": "seat_set",
+          "description": "`ris seat set`: a seat's binding or its own allow lists.",
+          "type": "string"
+        },
+        {
+          "const": "seat_allow",
+          "description": "`ris seat allow`: the project-wide allow lists.",
+          "type": "string"
+        },
+        {
+          "const": "seat_name_runners",
+          "description": "`ris seat name-runners`.",
+          "type": "string"
+        }
+      ]
     },
     "Decide": {
       "anyOf": [
@@ -1913,7 +2001,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "`blocks`, `informs` or `met`.",
+          "description": "`blocks`, `informs`, `met` or `reworks`.",
           "type": "string"
         },
         "to": {
@@ -1958,6 +2046,23 @@
       "description": "A SHA-256 hash: 64 lowercase hex characters.",
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
+    },
+    "HeldNext": {
+      "description": "What an item a seat has in hand needs next.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "next": {
+          "description": "In words, ending in the command that carries it on: `ris done`\nfor a claimed item, `ris merge` for a done one, after its commit\nwhere the seat's branch has none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "next"
+      ],
+      "type": "object"
     },
     "Hit": {
       "properties": {
@@ -2097,6 +2202,7 @@
               "type": "integer"
             },
             "holding": {
+              "description": "The items it has in hand: those it claimed, and those it\nfinished (done) that have not merged.",
               "items": {
                 "$ref": "#/$defs/Item"
               },
@@ -2108,10 +2214,18 @@
                 "$ref": "#/$defs/Message"
               },
               "type": "array"
+            },
+            "next": {
+              "description": "For each item in `holding`, in its order, what it needs next.",
+              "items": {
+                "$ref": "#/$defs/HeldNext"
+              },
+              "type": "array"
             }
           },
           "required": [
             "holding",
+            "next",
             "messages",
             "current",
             "earlier"
@@ -2263,6 +2377,16 @@
             "null"
           ]
         },
+        "metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemMetrics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "phase": {
           "anyOf": [
             {
@@ -2281,6 +2405,27 @@
             "null"
           ]
         },
+        "reworked_by": {
+          "description": "The items added to correct its merged work, in the order added;\nin `ris show I-n` only.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reworks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The merged item whose work it corrects; absent when it names\nnone. Unlike `depends_on`, it holds nothing back."
+        },
         "state": {
           "description": "`ready`, `claimed`, `blocked`, `done`, `merged`, `superseded` or\n`retired`.",
           "type": "string"
@@ -2293,6 +2438,16 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "tokens": {
+          "description": "The tokens the runs that worked it used on it, by seat and model,\nsummed over the runs, as their `run_used` events give them to it;\nin `ris show I-n` only.",
+          "items": {
+            "$ref": "#/$defs/ItemTokens"
+          },
+          "type": [
+            "array",
+            "null"
           ]
         },
         "waiting_on": {
@@ -2346,6 +2501,102 @@
       "pattern": "^I-[0-9]+$",
       "type": "string"
     },
+    "ItemMetrics": {
+      "properties": {
+        "failed_checks": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "findings": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/Measure"
+        },
+        "refused_merges": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "rework": {
+          "$ref": "#/$defs/Rework"
+        },
+        "run_count": {
+          "description": "How many runs `runs` lists, as a phase's `run_count`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "seats": {
+          "items": {
+            "$ref": "#/$defs/AgentName"
+          },
+          "type": "array"
+        },
+        "to_done_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_merge_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_phase_close_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_push_ms": {
+          "$ref": "#/$defs/Measure",
+          "description": "From the item's adding to its phase's push, where one is\nrecorded."
+        },
+        "tokens": {
+          "items": {
+            "$ref": "#/$defs/ItemTokens"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item",
+        "to_done_ms",
+        "to_merge_ms",
+        "to_phase_close_ms",
+        "to_push_ms",
+        "failed_checks",
+        "refused_merges",
+        "findings",
+        "rework",
+        "runs",
+        "run_count",
+        "seats",
+        "models",
+        "output_tokens"
+      ],
+      "type": "object"
+    },
     "ItemRef": {
       "description": "A command that names one item.",
       "properties": {
@@ -2382,6 +2633,39 @@
       ],
       "type": "object"
     },
+    "ItemTokens": {
+      "description": "The tokens one seat's runs on one model used on an item.",
+      "properties": {
+        "exact": {
+          "$ref": "#/$defs/ModelTokens",
+          "description": "Exactly the item's. A count is null where a run that gave it\nsome could not say it (a run with no closing report gives no\noutput tokens)."
+        },
+        "model": {
+          "description": "The model, in the agent tool's own naming; null where the runs'\noutput names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName"
+        },
+        "shared": {
+          "description": "What was used across this item's work and other work and not\ndivided, so given to none: one entry for each set of items it\nwas used across, this item among them, in the order first met\nin the log.",
+          "items": {
+            "$ref": "#/$defs/SharedTokens"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "seat",
+        "model",
+        "exact",
+        "shared"
+      ],
+      "type": "object"
+    },
     "Judged": {
       "description": "An auditor's judgement of one file's change.",
       "properties": {
@@ -2401,6 +2685,98 @@
         "level",
         "why",
         "seat"
+      ],
+      "type": "object"
+    },
+    "KindReview": {
+      "description": "One kind of review over a phase's change set, and where it stands.",
+      "properties": {
+        "done": {
+          "description": "An auditor recorded one for the phase.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/ReviewKind"
+        },
+        "merged_since": {
+          "description": "How many of the phase's items have merged since it was recorded;\nnull when none was.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seat": {
+          "description": "The auditor seat that recorded the latest one; null when none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skill": {
+          "description": "The skill a review of this kind follows, as `ris skill` names it.\nThe spot check follows no skill: its row holds the words\n`spot check`, which `ris skill` does not take.",
+          "type": "string"
+        },
+        "skipped": {
+          "description": "The phase was closed without it: the close skipped this kind.",
+          "type": "boolean"
+        },
+        "tip": {
+          "description": "The commit at the head of the phase's work when it was recorded;\nnull when none, or the project is not in git.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "skill",
+        "done",
+        "seat",
+        "tip",
+        "merged_since",
+        "skipped"
+      ],
+      "type": "object"
+    },
+    "LineChanged": {
+      "description": "`ris item changed`: what last changed one line of a file.",
+      "properties": {
+        "commit": {
+          "description": "The commit that last changed the line; null where the change is\nnot committed yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The item whose work that commit is: the item the log records as\nmerged at it, or else the item its `Item:` trailer names; null\nwhere it is no item's."
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "The file, as the command named it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "commit",
+        "item"
       ],
       "type": "object"
     },
@@ -2860,6 +3236,75 @@
       ],
       "type": "object"
     },
+    "Measure": {
+      "anyOf": [
+        {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure2": {
+      "anyOf": [
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure3": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TokenTotals"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MergeReason": {
+      "description": "The stage that kept a merge from landing. Contains no command output.",
+      "enum": [
+        "conflict",
+        "check",
+        "commit_form",
+        "scan",
+        "state",
+        "setup"
+      ],
+      "type": "string"
+    },
     "Merged": {
       "description": "`ris merge`.",
       "properties": {
@@ -2962,6 +3407,71 @@
         }
       ]
     },
+    "Metrics": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ItemMetrics"
+        },
+        {
+          "$ref": "#/$defs/PhaseMetrics"
+        }
+      ]
+    },
+    "MetricsView": {
+      "description": "What the work cost and how it went, for the window's Metrics view to\ndraw: every phase, each with what `ris metrics P-n --json` gives and\nwhat `ris metrics I-n --json` gives for each of its items, built by\nthe same functions. Built from the log alone.",
+      "properties": {
+        "built_at": {
+          "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "description": "What the view says at its top.",
+          "type": "string"
+        },
+        "look_error": {
+          "description": "Why the window's latest look at the work failed, while no look\nsince has succeeded: the rest of the document is the last one\nbuilt. Null while looks succeed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opens_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The phase the view opens on: the open phase, or the last closed\nwhere none is open, as `ris metrics` with no id chooses; null\nwhen no phase has opened."
+        },
+        "phases": {
+          "description": "Every phase the log has, the newest first, with its measurements.",
+          "items": {
+            "$ref": "#/$defs/PhaseMeasures"
+          },
+          "type": "array"
+        },
+        "stale_after_seconds": {
+          "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "opens_on",
+        "phases",
+        "built_at",
+        "stale_after_seconds",
+        "look_error"
+      ],
+      "type": "object"
+    },
     "Missing": {
       "description": "One thing a writing seat would lack. In `--json` output it is an\nobject whose `kind` is `program`, `write` or `network`.",
       "oneOf": [
@@ -3029,6 +3539,106 @@
           "type": "object"
         }
       ]
+    },
+    "ModelTokens": {
+      "additionalProperties": false,
+      "description": "The tokens one model used in a run, by kind, as the tool names\nthem. What each kind includes is the tool's, and each adapter's notes\nsay what is known of it.",
+      "properties": {
+        "cache_read": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "description": "`None` where it is not known: a run with no closing report.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reasoning_output": {
+          "description": "Reasoning output tokens, for a tool that reports them apart from\nits output tokens; `None` for one that does not.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "spend_nano_usd": {
+          "description": "The spend the tool reported, in billionths of a US dollar; `None`\nwhere it reports none. ris holds no prices and works none out.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "reasoning_output",
+        "spend_nano_usd"
+      ],
+      "type": "object"
+    },
+    "ModelUsage": {
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "$ref": "#/$defs/TokenTotals"
+        }
+      },
+      "required": [
+        "model",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ModelUse": {
+      "description": "The tokens one model used in a run.",
+      "properties": {
+        "left_out": {
+          "description": "The run's output named the model, and the name was left out of\nthe log because the text checks (the confidentiality scan, a\nlength limit) refused it.",
+          "type": "boolean"
+        },
+        "model": {
+          "description": "The model, in the agent tool's own naming; null where the run's\noutput names none, or where `left_out` is true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "$ref": "#/$defs/ModelTokens"
+        }
+      },
+      "required": [
+        "model",
+        "left_out",
+        "tokens"
+      ],
+      "type": "object"
     },
     "NextPhase": {
       "description": "The phase that opens next, and what is tagged for it.",
@@ -3187,12 +3797,20 @@
         "report": {
           "$ref": "#/$defs/Hash",
           "description": "The report's hash."
+        },
+        "skipped_reviews": {
+          "description": "The kinds of review the phase was closed without, as the close's\nflags skipped them; empty when each was done.",
+          "items": {
+            "$ref": "#/$defs/ReviewKind"
+          },
+          "type": "array"
         }
       },
       "required": [
         "report",
         "phase",
-        "closing_merge"
+        "closing_merge",
+        "skipped_reviews"
       ],
       "type": "object"
     },
@@ -3228,6 +3846,174 @@
       "description": "A phase's id, such as P-3.",
       "pattern": "^P-[0-9]+$",
       "type": "string"
+    },
+    "PhaseMeasures": {
+      "description": "One phase's measurements, for the Metrics view.",
+      "properties": {
+        "items": {
+          "description": "What `ris metrics I-n --json` gives for each item tagged for it,\nin id order.",
+          "items": {
+            "$ref": "#/$defs/ItemMetrics"
+          },
+          "type": "array"
+        },
+        "metrics": {
+          "$ref": "#/$defs/PhaseMetrics",
+          "description": "What `ris metrics P-n --json` gives for it."
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseHead",
+          "description": "The phase, as `ris report --json` gives it."
+        }
+      },
+      "required": [
+        "phase",
+        "metrics",
+        "items"
+      ],
+      "type": "object"
+    },
+    "PhaseMetrics": {
+      "properties": {
+        "answers": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "by_model": {
+          "items": {
+            "$ref": "#/$defs/ModelUsage"
+          },
+          "type": "array"
+        },
+        "by_seat": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Measure3"
+          },
+          "type": "object"
+        },
+        "close_to_push_ms": {
+          "$ref": "#/$defs/Measure",
+          "description": "From the phase's close to its push, where one is recorded."
+        },
+        "decisions_raised": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decisions_taken": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "items_added": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "largest_prompt": {
+          "$ref": "#/$defs/RunSizes"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "push_source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PushSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the push was learned; null where none is recorded. A\n`first_seen` push's time is when ris first saw it, not when it\narrived."
+        },
+        "review_items": {
+          "items": {
+            "$ref": "#/$defs/RaisedByReview"
+          },
+          "type": "array"
+        },
+        "reviews": {
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
+        "run_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "items": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "spot_check_review": {
+          "$ref": "#/$defs/KindReview",
+          "description": "The spot check, as a row of `reviews`: recorded, skipped at the\nclose, or neither."
+        },
+        "steps": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "totals": {
+          "$ref": "#/$defs/Totals"
+        },
+        "turns": {
+          "$ref": "#/$defs/RunSizes"
+        },
+        "usage_notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "phase",
+        "reviews",
+        "spot_check_review",
+        "review_items",
+        "items",
+        "totals",
+        "close_to_push_ms",
+        "push_source",
+        "runs",
+        "run_count",
+        "turns",
+        "largest_prompt",
+        "by_seat",
+        "by_model",
+        "usage_notes",
+        "items_added",
+        "decisions_raised",
+        "decisions_taken",
+        "steps",
+        "answers"
+      ],
+      "type": "object"
     },
     "PhaseOpened": {
       "description": "`ris phase open`.",
@@ -3273,6 +4059,20 @@
             "$ref": "#/$defs/Missing"
           },
           "type": "array"
+        },
+        "push_not_read": {
+          "description": "Why the remote-tracking branch could not be read for pushes;\nnull where it was read, or `[push]` is off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pushes": {
+          "description": "The pushes of closed phases recorded as the phase opened, with\n`[push] record = \"reflog\"`; empty with it off.",
+          "items": {
+            "$ref": "#/$defs/PushRecorded"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -3281,7 +4081,9 @@
         "docs_item",
         "preflight",
         "brought_in",
-        "moved_on"
+        "moved_on",
+        "pushes",
+        "push_not_read"
       ],
       "type": "object"
     },
@@ -3334,6 +4136,16 @@
           "minimum": 0,
           "type": "integer"
         },
+        "spot_check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpotTotals"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "substantive": {
           "items": {
             "$ref": "#/$defs/Decision"
@@ -3384,6 +4196,35 @@
         "phase": {
           "$ref": "#/$defs/PhaseId"
         },
+        "raised": {
+          "description": "The items those reviews raised, in id order, and where each\nstands.",
+          "items": {
+            "$ref": "#/$defs/RaisedByReview"
+          },
+          "type": "array"
+        },
+        "reviews": {
+          "description": "Where each of the three reviews an auditor does over the phase\nstands, in the order code, simplify, security.",
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
+        "spot_check": {
+          "$ref": "#/$defs/Standing"
+        },
+        "spot_checks": {
+          "items": {
+            "$ref": "#/$defs/SpotPick"
+          },
+          "type": "array"
+        },
+        "spot_findings": {
+          "items": {
+            "$ref": "#/$defs/SpotFinding"
+          },
+          "type": "array"
+        },
         "taken": {
           "description": "Decisions taken during the review's walk of the queue.",
           "items": {
@@ -3404,7 +4245,10 @@
         "tip",
         "taken",
         "open",
-        "map"
+        "map",
+        "spot_check",
+        "reviews",
+        "raised"
       ],
       "type": "object"
     },
@@ -3468,6 +4312,13 @@
           "description": "The person's review (`ris phase review`) stands at the tip of\nthe phase's work now, as `ris phase close` asks: nothing has\nreached the phase's branch since, by a merge or otherwise.",
           "type": "boolean"
         },
+        "reviews": {
+          "description": "Where each of the three reviews an auditor does over the phase\nstands, in the order code, simplify, security.",
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
         "running": {
           "description": "Seats whose agent is running.",
           "items": {
@@ -3481,6 +4332,9 @@
             "$ref": "#/$defs/ItemId"
           },
           "type": "array"
+        },
+        "spot_check": {
+          "$ref": "#/$defs/Standing"
         }
       },
       "required": [
@@ -3496,7 +4350,40 @@
         "faults",
         "running",
         "ready_to_close",
-        "reviewed"
+        "reviewed",
+        "spot_check",
+        "reviews"
+      ],
+      "type": "object"
+    },
+    "Place": {
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "function": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "start": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "function",
+        "start",
+        "end",
+        "changed"
       ],
       "type": "object"
     },
@@ -3508,6 +4395,10 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "config_unreadable": {
+          "description": "The configuration or the checks file changed while the window\nwas open and can no longer be read as text or no longer parses:\nthe seats are as the last one that parsed gives them. False\noutside a window that follows the work.",
+          "type": "boolean"
         },
         "decisions": {
           "description": "The open substantive decisions of every phase, which wait on the\nperson: what `ris decide` walks.",
@@ -3607,7 +4498,8 @@
         "events",
         "built_at",
         "stale_after_seconds",
-        "look_error"
+        "look_error",
+        "config_unreadable"
       ],
       "type": "object"
     },
@@ -3729,6 +4621,94 @@
       ],
       "type": "object"
     },
+    "PushRecorded": {
+      "description": "A closed phase's push, recorded: by `ris phase open` from the\nremote-tracking branch's reflog, or by `ris phase pushed`.",
+      "properties": {
+        "after_close_ms": {
+          "description": "From the phase's close to the push, in milliseconds; null where\nthe push is recorded as earlier than the close.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "description": "The remote-tracking branch it reached, as a full ref; null for a\npush recorded by hand.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "pushed_at_ms": {
+          "description": "When, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/PushSource"
+        }
+      },
+      "required": [
+        "phase",
+        "branch",
+        "pushed_at_ms",
+        "source",
+        "after_close_ms"
+      ],
+      "type": "object"
+    },
+    "PushSource": {
+      "description": "How a phase's push was learned. From the reflog of the main line's\nremote-tracking branch: `pushed`, where a push from this checkout\nmoved it; `fetched`, where a fetch moved it, and the time is when\nthis checkout first saw the work there. `by_hand`: the person or the\nadvisor recorded it. `first_seen` is in logs written before ris\nstopped recording a push the reflog no longer showed: the time is\nwhen ris first saw the work there, not when it arrived; no ris\nrecords it now.",
+      "enum": [
+        "pushed",
+        "fetched",
+        "first_seen",
+        "by_hand"
+      ],
+      "type": "string"
+    },
+    "RaisedByReview": {
+      "description": "An item a review of the phase added for what it found.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "kinds": {
+          "description": "The kinds of review that named it.",
+          "items": {
+            "$ref": "#/$defs/ReviewKind"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its phase; null in the backlog."
+        },
+        "state": {
+          "description": "Where the item stands, as `ris report` words it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "kinds",
+        "state",
+        "phase"
+      ],
+      "type": "object"
+    },
     "Ready": {
       "description": "`ris ready`.",
       "properties": {
@@ -3744,9 +4724,33 @@
       ],
       "type": "object"
     },
+    "Rebase": {
+      "description": "A rebase left unfinished in a worktree: the branch being rebased,\nand what onto, as git records it.",
+      "properties": {
+        "branch": {
+          "description": "The branch the rebase is of.",
+          "type": "string"
+        },
+        "onto": {
+          "description": "What it is onto: a branch whose tip is that commit, or the\ncommit's short hash where no branch is there.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "branch",
+        "onto"
+      ],
+      "type": "object"
+    },
     "Refusal": {
       "description": "Why a command was not applied.",
       "oneOf": [
+        {
+          "enum": [
+            "spot_pick_changed"
+          ],
+          "type": "string"
+        },
         {
           "additionalProperties": false,
           "description": "A free-text field failed the confidentiality scan. The match is\nnever echoed: only the field and the category are named.",
@@ -4421,6 +5425,19 @@
         },
         {
           "additionalProperties": false,
+          "description": "A new item names as the work it corrects an item that has not\nmerged: a fault in work not yet merged is a finding for its\nauthor.",
+          "properties": {
+            "reworks_unmerged": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "reworks_unmerged"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Only a taken substantive decision has a follow-up; this one is\nopen, or mechanical.",
           "properties": {
             "no_follow_up": {
@@ -4495,6 +5512,45 @@
             "follow_up_needs_reason"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No phase has this id.",
+          "properties": {
+            "unknown_phase": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "unknown_phase"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A push is recorded for a closed phase; this one is open.",
+          "properties": {
+            "phase_not_closed": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "phase_not_closed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The phase's push is already recorded, which is once.",
+          "properties": {
+            "push_recorded": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "push_recorded"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -4531,6 +5587,81 @@
       },
       "required": [
         "items"
+      ],
+      "type": "object"
+    },
+    "ReviewKind": {
+      "description": "A kind of review an auditor does once in a phase, over the phase's\nwhole change set: for defects, for code that could be simpler, and\nfor what the change exposes.",
+      "enum": [
+        "code",
+        "simplify",
+        "security",
+        "spot_check"
+      ],
+      "type": "string"
+    },
+    "ReviewRecorded": {
+      "description": "`ris audit --review`: the review of a kind recorded for the phase.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ReviewKind"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "raised": {
+          "description": "The items the review added for what it found.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "seat": {
+          "description": "The auditor seat that recorded it.",
+          "type": "string"
+        },
+        "tip": {
+          "description": "The commit at the head of the phase's work; null when the project\nis not in git.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "phase",
+        "kind",
+        "seat",
+        "tip",
+        "raised"
+      ],
+      "type": "object"
+    },
+    "Rework": {
+      "properties": {
+        "after_phase": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "unscoped": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "within_phase": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "within_phase",
+        "after_phase",
+        "unscoped"
       ],
       "type": "object"
     },
@@ -4621,6 +5752,21 @@
       "anyOf": [
         {
           "properties": {
+            "created": {
+              "type": "boolean"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "created"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "rules": {
               "type": "string"
             }
@@ -4676,6 +5822,155 @@
         }
       ],
       "description": "`ris rules`: the rules, or with `--render` what was rendered."
+    },
+    "RunSizes": {
+      "properties": {
+        "largest": {
+          "$ref": "#/$defs/Measure"
+        },
+        "median": {
+          "$ref": "#/$defs/Measure2"
+        }
+      },
+      "required": [
+        "largest",
+        "median"
+      ],
+      "type": "object"
+    },
+    "RunUsage": {
+      "additionalProperties": false,
+      "description": "What one run of a seat's agent used and how large it was, as its\nagent tool reported it in the run's output. Recorded once, when the\nrun stops, in a `run_used` event; a run whose output reports no use\nat all has none. A number the output does not give is `None`, never\nzero.",
+      "properties": {
+        "largest_prompt": {
+          "description": "The largest prompt of the run: for one message, its input, cache\nread and cache write tokens together. `None` for a tool that does\nnot report a message's use.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "description": "The model's messages in the output, each counted once.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "models": {
+          "description": "The tokens by model, one entry a model, in the order the adapter\nreads them. The event's text part carries each model's name as\n`model.{n}`, where the output names it.",
+          "items": {
+            "$ref": "#/$defs/ModelTokens"
+          },
+          "type": "array"
+        },
+        "partial": {
+          "description": "The run ended without the tool's closing report of its use, so\nthese numbers are summed from its messages, and its output tokens\nand spend are not known.",
+          "type": "boolean"
+        },
+        "shares": {
+          "description": "The run's tokens given to the items it worked, exactly where its\noutput allows: each share has an entry for each of `models`, in\ntheir order. The shares are summed from the output's messages and\nthe totals taken from its closing report, so the shares of a kind\nneed not add up to the run's: use no message shows is in no\nshare. Empty where the run's output allowed no split. Left out of\nthe stored form when empty, so that an event written before it\nexisted keeps its hash.",
+          "items": {
+            "$ref": "#/$defs/Share"
+          },
+          "type": "array"
+        },
+        "tool_calls": {
+          "description": "The tool calls in the output.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns": {
+          "description": "The turns the tool reports for the run; `None` for a tool that\nreports none, or a run with no closing report.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "partial",
+        "models",
+        "turns",
+        "messages",
+        "tool_calls",
+        "largest_prompt"
+      ],
+      "type": "object"
+    },
+    "RunUse": {
+      "description": "What one run of a seat used, as the log records it when the run\nstops (the `run_used` event), with how long it ran.",
+      "properties": {
+        "largest_prompt": {
+          "description": "The largest prompt of one message: its input, cache read and\ncache write tokens together; null where the tool does not report\na message's use.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "length_ms": {
+          "description": "Milliseconds from the run's start to the record of its use, from\nthe two events' times; null where either time is unknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "messages": {
+          "description": "The model's messages, each counted once.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "models": {
+          "description": "The tokens by model.",
+          "items": {
+            "$ref": "#/$defs/ModelUse"
+          },
+          "type": "array"
+        },
+        "partial": {
+          "description": "The run ended without its tool's closing report of its use: its\nnumbers are summed from its messages, with no output tokens or\nspend.",
+          "type": "boolean"
+        },
+        "run": {
+          "description": "The run, by the sequence number of the event that recorded its\nstart, which its output file under `.osiris/runs` carries.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool_calls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns": {
+          "description": "The turns the tool reports; null where it reports none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "run",
+        "length_ms",
+        "partial",
+        "models",
+        "turns",
+        "messages",
+        "tool_calls",
+        "largest_prompt"
+      ],
+      "type": "object"
     },
     "RunnersNamed": {
       "description": "`ris seat name-runners`.",
@@ -4850,6 +6145,29 @@
       ],
       "type": "object"
     },
+    "SeatMergeLock": {
+      "description": "Where a merge running apart from its command stands with the merge\nlock, as the merge that holds it records.",
+      "properties": {
+        "holder": {
+          "description": "What the merge holding the lock merges: an item's id, or a\nphase's for its closing merge.",
+          "type": "string"
+        },
+        "holder_seat": {
+          "description": "The seat that merge is for.",
+          "type": "string"
+        },
+        "holds": {
+          "description": "Whether this merge holds the lock; false while it waits for the\none that does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "holds",
+        "holder",
+        "holder_seat"
+      ],
+      "type": "object"
+    },
     "SeatRef": {
       "description": "A command that names one seat.",
       "properties": {
@@ -4897,6 +6215,14 @@
           ]
         },
         "claim": {
+          "description": "The item it has in hand: one it claimed, or one it finished\n(done) that has not merged; null when it is idle.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claim_state": {
+          "description": "That item's state, `claimed` or `done`; null when it is idle.",
           "type": [
             "string",
             "null"
@@ -4915,6 +6241,17 @@
           },
           "type": "array"
         },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunUse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the seat's latest run that has stopped used and how long it\nran, as the log records it when a run stops. Null before a run\nhas stopped, and for a run whose output reported no use."
+        },
         "model": {
           "description": "The model the seat's binding asks for, in the agent tool's own\nnaming; null where the binding names none and the seat runs on\nthe tool's default.",
           "type": [
@@ -4932,6 +6269,17 @@
         "reasoning": {
           "description": "The reasoning level the seat's next run is given, in the agent\ntool's own naming: its binding's, or `medium` where the binding\nnames none.",
           "type": "string"
+        },
+        "rebase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rebase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A rebase left unfinished in the seat's worktree: the branch it\nis of and what it is onto; null when none is. While one is,\n`branch` is null, since git leaves the head detached for it."
         },
         "role": {
           "$ref": "#/$defs/Role"
@@ -4965,6 +6313,13 @@
             "null"
           ]
         },
+        "work": {
+          "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them; empty where none runs.",
+          "items": {
+            "$ref": "#/$defs/SeatWork"
+          },
+          "type": "array"
+        },
         "worktree": {
           "type": [
             "string",
@@ -4977,7 +6332,9 @@
         "role",
         "worktree",
         "branch",
+        "rebase",
         "claim",
+        "claim_state",
         "ahead",
         "behind",
         "uncommitted",
@@ -4986,11 +6343,13 @@
         "activity",
         "faults",
         "stopped",
+        "last_run",
         "runner",
         "model",
         "reasoning",
         "person_setup",
-        "held_by"
+        "held_by",
+        "work"
       ],
       "type": "object"
     },
@@ -5016,6 +6375,40 @@
         "seat",
         "status",
         "log"
+      ],
+      "type": "object"
+    },
+    "SeatWork": {
+      "description": "A piece of work running apart from the command that started it.",
+      "properties": {
+        "command": {
+          "description": "The command whose work it is: `done` or `merge`.",
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "merge_lock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatMergeLock"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done`, and where no merge records holding the lock."
+        },
+        "waited": {
+          "description": "Whether a command waits for it. False once every command that\nwaited was cut off: the work runs on to its end all the same,\nand the command run again joins it.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "command",
+        "waited",
+        "merge_lock"
       ],
       "type": "object"
     },
@@ -5062,6 +6455,85 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "Share": {
+      "additionalProperties": false,
+      "description": "Part of a run's tokens and who it is given to.",
+      "properties": {
+        "models": {
+          "description": "The tokens by model, in the order of the run's `models`.",
+          "items": {
+            "$ref": "#/$defs/ModelTokens"
+          },
+          "type": "array"
+        },
+        "to": {
+          "$ref": "#/$defs/ShareTo"
+        }
+      },
+      "required": [
+        "to",
+        "models"
+      ],
+      "type": "object"
+    },
+    "ShareTo": {
+      "description": "Who a share of a run's tokens is given to.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Exactly this item's.",
+          "properties": {
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Used across these items' work, or across one item's and work\nthat was no item's, and not divided: given to none of them.",
+          "properties": {
+            "shared": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "shared"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "overhead",
+          "description": "Used outside any item's work: reading the inbox and the queue,\nfinding something to claim.",
+          "type": "string"
+        }
+      ]
+    },
+    "SharedTokens": {
+      "description": "Tokens used across the work on several items, or on one item and\nwork that was no item's, and given to none of them.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        },
+        "tokens": {
+          "$ref": "#/$defs/ModelTokens"
+        }
+      },
+      "required": [
+        "items",
+        "tokens"
       ],
       "type": "object"
     },
@@ -5124,6 +6596,303 @@
       ],
       "type": "object"
     },
+    "SkillEntry": {
+      "description": "A skill osiris ships, as `ris skill` lists it.",
+      "properties": {
+        "description": {
+          "description": "What it is for, from its front matter.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "type": "object"
+    },
+    "SkillTool": {
+      "description": "One agent tool's user skills folder, as `ris skill --install` and\n`ris up` find it.",
+      "properties": {
+        "blocked": {
+          "description": "The shipped skills whose name there is held by something that is\nnot a folder, which an install leaves alone; empty for a tool not\nfound.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "differs": {
+          "description": "The shipped skills whose folder there was not as shipped.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "folder": {
+          "description": "The tool's user skills folder, relative to the home directory.",
+          "type": "string"
+        },
+        "found": {
+          "type": "boolean"
+        },
+        "missing": {
+          "description": "The shipped skills with no folder there, before anything was\nwritten; empty for a tool not found.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "program": {
+          "description": "The program looked for on PATH.",
+          "type": "string"
+        },
+        "tool": {
+          "description": "The adapter's name, as a seat's `runner` names it.",
+          "type": "string"
+        },
+        "wrote": {
+          "description": "The skills written: with `--install`, those missing and those\nthat differed; always empty with `--check` and from `ris up`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tool",
+        "program",
+        "found",
+        "folder",
+        "missing",
+        "differs",
+        "blocked",
+        "wrote"
+      ],
+      "type": "object"
+    },
+    "Skills": {
+      "anyOf": [
+        {
+          "properties": {
+            "skills": {
+              "items": {
+                "$ref": "#/$defs/SkillEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "skills"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "text": {
+              "description": "The skill's `SKILL.md` as shipped, front matter and all.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`--install`, or with `--check` what it would write.",
+          "properties": {
+            "check": {
+              "description": "Whether this was `--check`, which writes nothing.",
+              "type": "boolean"
+            },
+            "tools": {
+              "items": {
+                "$ref": "#/$defs/SkillTool"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "check",
+            "tools"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "`ris skill`: the skills osiris ships, or with a name that skill's\ntext."
+    },
+    "SpotFinding": {
+      "properties": {
+        "about": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "place": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "goal",
+        "pick",
+        "place",
+        "item",
+        "about",
+        "phase"
+      ],
+      "type": "object"
+    },
+    "SpotPick": {
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "off": {
+          "type": "boolean"
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "pick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "places": {
+          "items": {
+            "$ref": "#/$defs/Place"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "phase",
+        "pick",
+        "commit",
+        "places",
+        "off"
+      ],
+      "type": "object"
+    },
+    "SpotTotals": {
+      "properties": {
+        "items": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "places": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "places",
+        "items"
+      ],
+      "type": "object"
+    },
+    "Standing": {
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "const": "missing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "state": {
+              "const": "off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "places": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seat": {
+              "type": "string"
+            },
+            "state": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "seat",
+            "places",
+            "items"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Status": {
       "description": "`ris status`.",
       "properties": {
@@ -5133,16 +6902,35 @@
           "minimum": 0,
           "type": "integer"
         },
+        "reviews": {
+          "description": "Where each of the three reviews an auditor does over the open\nphase stands; empty with no phase open.",
+          "items": {
+            "$ref": "#/$defs/KindReview"
+          },
+          "type": "array"
+        },
         "seats": {
           "items": {
             "$ref": "#/$defs/SeatStatus"
           },
           "type": "array"
+        },
+        "spot_check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Standing"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "seats",
-        "follow_ups"
+        "follow_ups",
+        "spot_check",
+        "reviews"
       ],
       "type": "object"
     },
@@ -5192,7 +6980,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left` or `ended`.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the process that ran it waits to start it again\nonce there is more for its role.",
           "type": "string"
         },
         "resets": {
@@ -5280,6 +7068,34 @@
         },
         {
           "additionalProperties": false,
+          "description": "The closing commit of `phase`, a closed phase, reached the main\nline's remote-tracking branch at `pushed_at`, in milliseconds\nsince the Unix epoch, learned as `source` says. Written once for\na phase, at most.",
+          "properties": {
+            "event": {
+              "const": "phase_pushed",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "pushed_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "$ref": "#/$defs/PushSource"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "pushed_at",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The person reviewed the open phase: read its state, walked the\nopen decisions and read its change set, at `tip`, the commit at\nthe head of the phase's work, or null when the project is not in\ngit. A merge of one of the phase's items after it means the\nreview no longer covers the phase.",
           "properties": {
             "event": {
@@ -5309,7 +7125,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.",
+          "description": "`phase` is the phase open when the item was added, or null when\nnone was: the item then has no phase, which is the backlog.\n`reworks` is the merged item whose work this one corrects, where\nit names one; it holds nothing back, as `depends_on` does. Left\nout of the stored form when absent, so that an event written\nbefore it existed keeps its hash.",
           "properties": {
             "checks": {
               "items": {
@@ -5339,6 +7155,16 @@
                   "type": "null"
                 }
               ]
+            },
+            "reworks": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -5352,8 +7178,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "An item's phase tag changed: to the open phase, to a later phase\nby number (one not opened yet, which has the item when it\nopens), or to none, which is the backlog. Written when an item\nis tagged, when a phase opens with its tagged items moved on by\none, and when a phase closes, for each of its items left\nunsettled. An item's current phase is the last of its\n`ItemAdded` and its `ItemScoped` events; the phase it was added\nin does not change.",
+          "description": "An item's phase tag changed: to the open phase, to a later phase\nby number (one not opened yet, which has the item when it\nopens), or to none, which is the backlog. Written when an item\nis tagged, when a phase opens with its tagged items moved on by\none, and when a phase closes, for each of its items left\nunsettled. An item's current phase is the last of its\n`ItemAdded` and its `ItemScoped` events; the phase it was added\nin does not change. `by` is who tagged it, for a tag or a\nbring-in someone asked for; absent for one the harness wrote\n(an item added with a tag, a phase opening or closing), and on\nevents written before it existed, which keep their hash.",
           "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "event": {
               "const": "item_scoped",
               "type": "string"
@@ -5427,8 +7263,18 @@
         },
         {
           "additionalProperties": false,
-          "description": "An item's blockers all cleared.",
+          "description": "An item's blockers all cleared, or its holder or the person\nreleased it. `by` is who released it; absent where its blockers\ncleared, and on events written before it existed, which keep\ntheir hash.",
           "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "event": {
               "const": "item_ready",
               "type": "string"
@@ -5464,6 +7310,49 @@
             "event",
             "item",
             "evidence"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "const": "merge_refused",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "reason": {
+              "$ref": "#/$defs/MergeReason"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A merge vetted `commit` (its trailers and the exit scan) and\npassed every project check on it, and is about to put it on the\nbranch merges land on. Written before the branch moves, so a\nmerge that moved the branch and could not record itself is told\nfrom a commit no merge passed.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "merge_checked",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "commit"
           ],
           "type": "object"
         },
@@ -5612,11 +7501,27 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.",
           "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Actor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "event": {
               "const": "run_started",
               "type": "string"
+            },
+            "holding": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
             },
             "seat": {
               "$ref": "#/$defs/AgentName"
@@ -5656,6 +7561,42 @@
         },
         {
           "additionalProperties": false,
+          "description": "What a seat's run used, as its agent tool reported it, written\nwith the `RunStopped` of a run whose output reports any use.\n`run` is the `RunStarted` event of the run, whose sequence number\nits run file carries. The text part carries `model.{n}` for each\nof `usage.models` whose model the output names. `left_out` lists,\nin order, the positions in `usage.models` of each model the\noutput named whose name the text checks refused (the\nconfidentiality scan, a length limit), so it is not in the text\npart; it is left out when empty, as an event written before it\nexisted has none.",
+          "properties": {
+            "event": {
+              "const": "run_used",
+              "type": "string"
+            },
+            "left_out": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "run": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "usage": {
+              "$ref": "#/$defs/RunUsage"
+            }
+          },
+          "required": [
+            "event",
+            "seat",
+            "run",
+            "usage"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A seat reported a fault in its setup: something its sandbox or\npermissions do not let it do, for the person to fix in the\nconfiguration. The text part carries `what`. The seat's next run\nstart clears it.",
           "properties": {
             "event": {
@@ -5669,6 +7610,24 @@
           "required": [
             "event",
             "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person changed the harness's configuration with one of its\ncommands: a seat's binding or an allow list. It names the\ncommand and nothing it wrote: no value from the configuration.",
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/ConfigCommand"
+            },
+            "event": {
+              "const": "config_changed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "command"
           ],
           "type": "object"
         },
@@ -5752,6 +7711,148 @@
             "phase",
             "seat",
             "level"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Function locations are in the scanned text field `places`.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "event": {
+              "const": "spot_picked",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "tip": {
+              "$ref": "#/$defs/CommitHash"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "by",
+            "tip",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "event": {
+              "const": "spot_finding",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "pick": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "place": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "pick",
+            "place",
+            "item",
+            "about"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An auditor did a review of one kind over the phase's whole\nchange set as it stood at `tip`, the commit at the head of the\nphase's work, or null when the project is not in git. What it\nfound travels as items and messages; this records only that the\nreview was done. An item merged after it does not undo it, and a\nkind recorded again stands beside the earlier record. `raised`\nis the items the review added for what it found, as the seat\nnamed them.",
+          "properties": {
+            "event": {
+              "const": "kind_reviewed",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReviewKind"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "raised": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "tip": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitHash"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "kind",
+            "seat",
+            "tip",
+            "raised"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person closed the phase without a review of this kind.\nWritten with the close, before it.",
+          "properties": {
+            "event": {
+              "const": "review_skipped",
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/ReviewKind"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "kind"
           ],
           "type": "object"
         },
@@ -6150,7 +8251,14 @@
           "type": "boolean"
         },
         "claim": {
-          "description": "The item it holds; null when it is idle.",
+          "description": "The item it has in hand: one it claimed, or one it finished\n(done) that has not merged; null when it is idle.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claim_state": {
+          "description": "That item's state, `claimed` or `done`; null when it is idle.",
           "type": [
             "string",
             "null"
@@ -6190,6 +8298,7 @@
         "role",
         "running",
         "claim",
+        "claim_state",
         "activity",
         "stopped",
         "attended",
@@ -6306,6 +8415,100 @@
       ],
       "type": "string"
     },
+    "TokenTotals": {
+      "properties": {
+        "cache_read": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "cache_write": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output": {
+          "$ref": "#/$defs/Measure"
+        },
+        "reasoning_output": {
+          "$ref": "#/$defs/Measure"
+        },
+        "spend_nano_usd": {
+          "$ref": "#/$defs/Measure"
+        }
+      },
+      "required": [
+        "input",
+        "output",
+        "cache_read",
+        "cache_write",
+        "reasoning_output",
+        "spend_nano_usd"
+      ],
+      "type": "object"
+    },
+    "Totals": {
+      "properties": {
+        "failed_checks": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "findings": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/Measure"
+        },
+        "refused_merges": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rework_after_phase": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rework_within_phase": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to_done_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_merge_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_phase_close_ms": {
+          "$ref": "#/$defs/Measure"
+        },
+        "to_push_ms": {
+          "$ref": "#/$defs/Measure"
+        }
+      },
+      "required": [
+        "output_tokens",
+        "to_done_ms",
+        "to_merge_ms",
+        "to_phase_close_ms",
+        "to_push_ms",
+        "failed_checks",
+        "refused_merges",
+        "findings",
+        "rework_within_phase",
+        "rework_after_phase"
+      ],
+      "type": "object"
+    },
     "TreeLine": {
       "description": "A line of a tree as `ris summary` draws it.",
       "properties": {
@@ -6349,12 +8552,20 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "skills_behind": {
+          "description": "The agent tools found on PATH whose user skills folder lacks a\nskill osiris ships or holds one not as shipped; nothing is\nwritten, and `ris skill --install` puts them right.",
+          "items": {
+            "$ref": "#/$defs/SkillTool"
+          },
+          "type": "array"
         }
       },
       "required": [
         "changed",
         "not_in_file",
-        "attended"
+        "attended",
+        "skills_behind"
       ],
       "type": "object"
     },
@@ -6471,6 +8682,9 @@
     "data.item_bring-in": {
       "$ref": "#/$defs/BroughtIn"
     },
+    "data.item_changed": {
+      "$ref": "#/$defs/LineChanged"
+    },
     "data.item_phase": {
       "$ref": "#/$defs/ItemTagged"
     },
@@ -6492,11 +8706,17 @@
     "data.merge": {
       "$ref": "#/$defs/Merged"
     },
+    "data.metrics": {
+      "$ref": "#/$defs/Metrics"
+    },
     "data.phase_close": {
       "$ref": "#/$defs/PhaseClosed"
     },
     "data.phase_open": {
       "$ref": "#/$defs/PhaseOpened"
+    },
+    "data.phase_pushed": {
+      "$ref": "#/$defs/PushRecorded"
     },
     "data.phase_review": {
       "$ref": "#/$defs/PhaseReviewed"
@@ -6555,6 +8775,9 @@
     },
     "data.show": {
       "$ref": "#/$defs/Show"
+    },
+    "data.skill": {
+      "$ref": "#/$defs/Skills"
     },
     "data.status": {
       "$ref": "#/$defs/Status"
@@ -6618,6 +8841,9 @@
               "$ref": "#/$defs/data.rules"
             },
             {
+              "$ref": "#/$defs/data.skill"
+            },
+            {
               "$ref": "#/$defs/data.seat_add"
             },
             {
@@ -6657,6 +8883,9 @@
               "$ref": "#/$defs/data.phase_close"
             },
             {
+              "$ref": "#/$defs/data.phase_pushed"
+            },
+            {
               "$ref": "#/$defs/data.item_add"
             },
             {
@@ -6670,6 +8899,9 @@
             },
             {
               "$ref": "#/$defs/data.item_bring-in"
+            },
+            {
+              "$ref": "#/$defs/data.item_changed"
             },
             {
               "$ref": "#/$defs/data.ready"
@@ -6735,6 +8967,9 @@
               "$ref": "#/$defs/data.show"
             },
             {
+              "$ref": "#/$defs/data.metrics"
+            },
+            {
               "$ref": "#/$defs/data.summary"
             },
             {
@@ -6794,6 +9029,9 @@
     },
     "page.map": {
       "$ref": "#/$defs/MapLive"
+    },
+    "page.metrics": {
+      "$ref": "#/$defs/MetricsView"
     },
     "page.progress": {
       "$ref": "#/$defs/Progress"

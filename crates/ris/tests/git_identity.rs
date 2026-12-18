@@ -5,6 +5,7 @@
 //! does not move.
 
 mod common;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -26,38 +26,24 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
-
 /// `ris` as the person with git's identity off: no global or system
 /// config, nothing in the environment, and `user.useConfigOnly` so git
 /// does not guess one from the machine.
 fn ris_without_identity(dir: &Path, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ris"));
-    cmd.args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
+    common::GIT_IDENTITY
+        .iter()
+        .fold(
+            &mut common::ris_command(dir, Some("person")),
+            |cmd, (key, _)| cmd.env_remove(key),
+        )
+        .args(args)
+        .env_remove("EMAIL")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "user.useConfigOnly")
-        .env("GIT_CONFIG_VALUE_0", "true");
-    for (key, _) in common::GIT_IDENTITY {
-        cmd.env_remove(key);
-    }
-    cmd.env_remove("EMAIL");
-    cmd.output().unwrap()
+        .env("GIT_CONFIG_VALUE_0", "true")
+        .run()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -117,7 +103,7 @@ fn a_close_with_no_git_identity_is_refused_as_that() {
     ok(&dir, "person", &["merge", "I-1"]);
     let main_before = git(&dir, &["rev-parse", "main"]);
 
-    let out = ris_without_identity(&dir, &["phase", "close", "--unreviewed"]);
+    let out = ris_without_identity(&dir, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -133,7 +119,10 @@ fn a_close_with_no_git_identity_is_refused_as_that() {
     assert!(!err.contains("conflict"), "{err}");
 
     // The same in the --json envelope: the message and the next step.
-    let out = ris_without_identity(&dir, &["--json", "phase", "close", "--unreviewed"]);
+    let out = ris_without_identity(
+        &dir,
+        &["--json", "phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["ok"], false, "{v}");
     let message = v["error"]["message"].as_str().unwrap();
@@ -151,6 +140,10 @@ fn a_close_with_no_git_identity_is_refused_as_that() {
     assert!(report.contains("P-1 open"), "{report}");
 
     // With an identity, the same close goes through.
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert_ne!(git(&dir, &["rev-parse", "main"]), main_before);
 }

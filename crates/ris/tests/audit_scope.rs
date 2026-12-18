@@ -5,20 +5,12 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::Value;
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
+mod common;
+use common::{Run, ris};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -41,6 +33,189 @@ fn queue(dir: &Path, agent: &str, args: &[&str]) -> Vec<String> {
         .iter()
         .map(|i| i["id"].as_str().unwrap().to_owned())
         .collect()
+}
+
+#[test]
+fn audit_help_says_what_the_pick_and_the_place_of_a_finding_are() {
+    // Help needs no project and no seat.
+    let out = common::ris_command(Path::new(env!("CARGO_MANIFEST_DIR")), None)
+        .args(["audit", "--help"])
+        .run();
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    let line = |flag: &str| {
+        help.lines()
+            .find(|l| l.trim_start().starts_with(flag))
+            .unwrap_or_else(|| panic!("no {flag} in:\n{help}"))
+            .to_owned()
+    };
+    assert!(
+        line("--pick").contains("The spot check's pick number"),
+        "{help}"
+    );
+    assert!(
+        line("--place").contains("The one-based number of the place"),
+        "{help}"
+    );
+}
+
+#[test]
+fn spot_picks_record_the_commit_and_route_findings() {
+    let dir = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ris-spot-pick-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&dir).run();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.name", "test"]);
+    git(&["config", "user.email", "seat"]);
+    fs::write(dir.join("tracked.rs"), "fn one() {}\nfn two() {}\n").unwrap();
+    git(&["add", "tracked.rs"]);
+    git(&["commit", "-m", "source"]);
+    fs::write(dir.join("untracked.rs"), "fn ignored() {}").unwrap();
+    ok(&dir, "person", &["init"]);
+    let config = dir.join(".osiris/config.toml");
+    let settings = fs::read_to_string(&config)
+        .unwrap()
+        .replace(
+            "denylist = []",
+            "denylist = [\"example client\"]\ndocs_item = false",
+        )
+        .replace("phase_branches = true", "phase_branches = false");
+    fs::write(&config, &settings).unwrap();
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    ok(&dir, "person", &["phase", "open", "sample"]);
+    // I-1 is merged before the pick, so that a finding can be about
+    // merged work. Its commit adds no function.
+    ok(&dir, "person", &["item", "add", "delivered", "--no-checks"]);
+    fs::write(dir.join("note.txt"), "done\n").unwrap();
+    ok(&dir, "heron", &["claim", "I-1"]);
+    ok(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
+    git(&["add", "note.txt"]);
+    git(&[
+        "commit",
+        "-m",
+        "feat: delivered",
+        "-m",
+        "Item: I-1\nAgent: heron",
+    ]);
+    ok(&dir, "person", &["merge", "I-1"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    let data = |agent: &str, args: &[&str]| {
+        let all = [&["--json"], args].concat();
+        let json: Value = serde_json::from_str(&ok(&dir, agent, &all)).unwrap();
+        json["data"].clone()
+    };
+    let first = data("wren", &["audit", "--spot-check"]);
+    assert_eq!(first["commit"], commit);
+    let places = first["places"].as_array().unwrap();
+    assert_eq!(places.len(), 2);
+    assert!(places.iter().all(|p| p["path"] == "tracked.rs"));
+    let second = data("wren", &["audit", "--spot-check"]);
+    assert!(second["places"].as_array().unwrap().is_empty());
+    let number = first["pick"].to_string();
+    let finding = [
+        "audit",
+        "--pick",
+        &number,
+        "--place",
+        "1",
+        "--finding",
+        "clarify the function",
+    ];
+    // A finding about no item goes to the backlog: the item read back
+    // has no phase and reworks nothing.
+    assert!(ok(&dir, "wren", &finding).contains("added I-2 to backlog"));
+    let unrelated = data("person", &["show", "I-2"]);
+    assert_eq!(unrelated["phase"], Value::Null);
+    assert_eq!(unrelated["reworks"], Value::Null);
+    // One about an item of the phase goes into the phase, and reworks
+    // the item only where it is merged.
+    ok(&dir, "person", &["item", "add", "phase delivery"]);
+    let about = |item: &'static str| [&finding[..], &["--about", item]].concat();
+    assert!(ok(&dir, "wren", &about("I-3")).contains("added I-4 to P-1, about I-3"));
+    let unmerged = data("person", &["show", "I-4"]);
+    assert_eq!(unmerged["phase"], "P-1");
+    assert_eq!(unmerged["reworks"], Value::Null);
+    assert!(ok(&dir, "wren", &about("I-1")).contains("added I-5 to P-1, about I-1"));
+    let merged = data("person", &["show", "I-5"]);
+    assert_eq!(merged["phase"], "P-1");
+    assert_eq!(merged["reworks"], "I-1");
+    let report = ok(&dir, "person", &["report"]);
+    assert!(report.contains("2 place(s), 3 finding item(s)"));
+    let completion = data("wren", &["audit", "--review", "spot-check"]);
+    assert_eq!(
+        completion["raised"],
+        serde_json::json!(["I-2", "I-4", "I-5"])
+    );
+    // The review reads each pick back from the log, with the commit
+    // and the places recorded, and each finding with where it went.
+    let review = data("person", &["phase", "review"]);
+    assert_eq!(
+        review["spot_check"],
+        serde_json::json!({
+            "state": "done", "places": 2, "items": 3, "seat": "wren"
+        })
+    );
+    assert_eq!(review["spot_checks"][0]["pick"], first["pick"]);
+    assert_eq!(review["spot_checks"][0]["commit"], commit);
+    assert_eq!(review["spot_checks"][0]["places"], first["places"]);
+    assert_eq!(review["spot_checks"][1]["pick"], second["pick"]);
+    assert_eq!(review["spot_checks"][1]["commit"], commit);
+    assert_eq!(review["spot_checks"][1]["places"], serde_json::json!([]));
+    let went: Vec<_> = review["spot_findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| serde_json::json!([f["item"], f["about"], f["phase"], f["pick"], f["place"]]))
+        .collect();
+    assert_eq!(
+        Value::Array(went),
+        serde_json::json!([
+            ["I-2", null, null, first["pick"], 1],
+            ["I-4", "I-3", "P-1", first["pick"], 1],
+            ["I-5", "I-1", "P-1", first["pick"], 1],
+        ])
+    );
+    let said = ok(&dir, "person", &["phase", "review"]);
+    let place = |n: usize| {
+        let p = &places[n];
+        format!(
+            "\n  {}. tracked.rs:{}-{} {}",
+            n + 1,
+            p["start"],
+            p["end"],
+            p["function"].as_str().unwrap()
+        )
+    };
+    let lines = format!(
+        "\nspot check {number} at {commit}: 2 place(s){}{}\
+         \nspot check {} at {commit}: 0 place(s)\
+         \n  pick {number} place 1: I-2 in backlog: clarify the function\
+         \n  pick {number} place 1: I-4 in P-1: clarify the function\
+         \n  pick {number} place 1: I-5 in P-1: clarify the function",
+        place(0),
+        place(1),
+        second["pick"]
+    );
+    assert!(said.contains(&lines), "{said}");
+    fs::write(config, format!("{settings}\n[spot_check]\nscope = 'off'\n")).unwrap();
+    assert!(ok(&dir, "wren", &["audit", "--spot-check"]).contains("off in configuration"));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -70,7 +245,11 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     ok(&dir, "person", &["item", "add", "old work", "--no-checks"]);
     ok(&dir, "heron", &["claim", "I-1"]);
     ok(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
 
     // P-2 finishes one of its own.
     ok(&dir, "person", &["phase", "open", "second"]);
@@ -99,5 +278,5 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     ok(&dir, "wren", &["audit", "I-1"]);
     ok(&dir, "wren", &["audit", "I-2"]);
     assert!(queue(&dir, "wren", &["--all"]).is_empty());
-    assert!(ok(&dir, "wren", &["audit"]).contains("nothing to review"));
+    assert!(ok(&dir, "wren", &["audit"]).contains("spot check due for P-2"));
 }

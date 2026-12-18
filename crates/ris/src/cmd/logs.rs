@@ -14,7 +14,7 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
     let Some(cfg) = p.config.agents.get(seat) else {
         return Err(CliError::UnknownAgent(seat.to_owned()));
     };
-    let dir = p.root.join(ris::project::DIR).join("runs");
+    let dir = p.runs_dir();
     let l = p.load()?;
     let reads = ris::status::reads_latest(&l, &dir, seat, cfg);
     let Some(path) = ris::runner::latest_run(&dir, seat) else {
@@ -30,6 +30,20 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
     let mut named = false;
     let mut at = 0;
     let mut all = Vec::new();
+    let used = ris::runner::run_number(&path, seat)
+        .and_then(|run| ris::status::run_use(&l, seat, run))
+        .map(|u| ris::runner::usage_lines(&u))
+        .unwrap_or_default();
+    for shown in used {
+        if follow {
+            emit_line(seat, &shown, json);
+        }
+        all.push(shown);
+    }
+    // Subscribed before the first read, so output written between a read
+    // and the wait still wakes it.
+    let change = follow
+        .then(|| ris::wake::Change::watch(&[ris::wake::paths(p), vec![path.clone()]].concat()));
     loop {
         // Whether the run is still going is read before the file, so
         // the last read after it stops sees everything it wrote, and
@@ -45,26 +59,16 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         let asked = asked.as_ref().map(Option::as_deref);
         for shown in ris::runner::shown_lines(reads, &lines, asked, &mut named) {
             if follow {
-                // Followed output goes out as it comes: with --json, one
-                // envelope per line, as `ris watch` streams events.
-                if json {
-                    emit(
-                        &render::envelope(&schema::Logs::Line(schema::SeatLine {
-                            seat: seat.to_owned(),
-                            line: shown.clone(),
-                        }))
-                        .to_string(),
-                    );
-                } else {
-                    emit(&shown);
-                }
+                emit_line(seat, &shown, json);
             }
             all.push(shown);
         }
         if !running {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        if let Some(change) = &change {
+            change.wait(None);
+        }
     }
     if follow {
         // Everything has been printed; nothing follows it.
@@ -79,6 +83,22 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
     ))
 }
 
+/// One line of a followed run, printed as it comes: with `json`, one
+/// envelope per line, as `ris watch` streams events.
+fn emit_line(seat: &str, shown: &str, json: bool) {
+    if json {
+        emit(
+            &render::envelope(&schema::Logs::Line(schema::SeatLine {
+                seat: seat.to_owned(),
+                line: shown.to_owned(),
+            }))
+            .to_string(),
+        );
+    } else {
+        emit(shown);
+    }
+}
+
 /// `ris logs` with no seat: every configured seat's latest run, each
 /// line prefixed with its seat as `docker compose logs` does, the
 /// prefix in the seat's own colour when styling is on. Followed,
@@ -86,7 +106,7 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
 /// picked up when it starts, and it ends once no seat is running and
 /// what they wrote has been read.
 pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, CliError> {
-    let dir = p.root.join(ris::project::DIR).join("runs");
+    let dir = p.runs_dir();
     let seats: Vec<String> = p.config.agents.keys().cloned().collect();
     let width = seats.iter().map(|s| s.len()).max().unwrap_or(0);
     // Per seat, the run file being read, how far, and whether the model
@@ -95,6 +115,7 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
         std::collections::BTreeMap::new();
     let mut all = Vec::new();
     let mut text = Vec::new();
+    let change = follow.then(|| ris::wake::Change::of(p));
     loop {
         // As for one seat: who is running is read before the files.
         // The log also says which tool wrote each seat's run.
@@ -103,6 +124,11 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
             let Some(path) = ris::runner::latest_run(&dir, seat) else {
                 continue;
             };
+            // Followed before it is read, at every read, so output
+            // written after the read wakes the wait.
+            if let Some(change) = &change {
+                change.follow(&path);
+            }
             let (from, mut named) = match at.get(seat) {
                 Some((read, n, named)) if *read == path => (*n, *named),
                 _ => (0, false),
@@ -146,7 +172,9 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
         {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        if let Some(change) = &change {
+            change.wait(None);
+        }
     }
     if follow {
         return Ok(Output::stream::<schema::Logs>(String::new(), &[]));

@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use ris_core::ids::{Actor, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::MessageKind;
 use serde_json::json;
@@ -42,8 +42,51 @@ struct Cli {
     /// find it.
     #[arg(short = 'V', long, action = clap::ArgAction::Version, hide = true)]
     version: (),
+    /// Run as the worker of `ris done` or `ris merge` whose directory
+    /// this is (`ris::work`). Given by the command that starts it, never
+    /// by hand; a flag rather than an environment variable, so that the
+    /// processes the worker's checks start do not inherit it.
+    #[arg(long = "work-in", hide = true, value_name = "DIR")]
+    work_in: Option<PathBuf>,
+    /// The command was handed over by an older ris that met an event of
+    /// a kind it did not know (`ris::newer`), so it is not handed on
+    /// again. Given by that ris, never by hand.
+    #[arg(long = "handed-over", hide = true, global = true)]
+    handed_over: bool,
     #[command(subcommand)]
     command: Cmd,
+}
+
+/// The top-level commands `ris --help` lists, by area. Each visible
+/// command is in exactly one area, which a test holds to.
+const COMMAND_AREAS: &[(&str, &[&str])] = &[
+    (
+        "set up",
+        &["init", "up", "down", "seat", "status", "logs", "watch"],
+    ),
+    (
+        "plan",
+        &["phase", "item", "decision", "decide", "eli5", "action"],
+    ),
+    (
+        "work",
+        &["ready", "claim", "release", "check", "done", "merge"],
+    ),
+    ("talk", &["inbox", "send"]),
+    ("read", &["show", "summary", "report", "metrics"]),
+    ("review", &["audit", "map", "ui"]),
+    ("safety", &["scan", "verify"]),
+];
+
+/// The command line as clap reads it, with the root help listing the
+/// commands by area, several to a line, in place of one line each, so
+/// that it fits one screen however many commands there are.
+fn command() -> clap::Command {
+    let areas = render::help::command_areas(COMMAND_AREAS);
+    Cli::command().help_template(format!(
+        "{{about}}\n{{usage-heading}} {{usage}}\n\nCommands:\n{areas}\n\
+         Options:\n{{options}}\n{{after-help}}"
+    ))
 }
 
 #[derive(Subcommand)]
@@ -88,6 +131,10 @@ enum Cmd {
     /// rules file instead: these rules, then the project's own part.
     #[command(hide = true)]
     Rules {
+        /// Install the editable starter at a missing source path, by its
+        /// path from the project's root (the person's).
+        #[arg(long, conflicts_with_all = ["render", "check"])]
+        starter: Option<PathBuf>,
         /// The project's own part of the rules, a file in the
         /// repository, by its relative path. The person's only: a seat
         /// never writes its own rules.
@@ -100,6 +147,24 @@ enum Cmd {
         /// and the project's part render, and exit 3 when it is not.
         /// Anyone may run it.
         #[arg(long, requires = "render")]
+        check: bool,
+    },
+    /// List the skills osiris ships, or with a name print that skill.
+    /// Reads no state, so it runs anywhere and for every role. Not
+    /// listed in help: the rules name it.
+    #[command(hide = true)]
+    Skill {
+        /// The skill to print; every skill is listed when none is named.
+        #[arg(conflicts_with = "install")]
+        name: Option<String>,
+        /// Write the skills into the user skills folder of each agent
+        /// tool found on PATH, replacing the folders of their names and
+        /// leaving every other alone. The person's.
+        #[arg(long)]
+        install: bool,
+        /// With `--install`: write nothing, and say for each tool found
+        /// which skills are missing or differ. Anyone may run it.
+        #[arg(long, requires = "install")]
         check: bool,
     },
     /// Add an agent seat to .osiris/config.toml (the person's), or
@@ -128,6 +193,22 @@ enum Cmd {
     /// that you reviewed it; with --file, record how closely that
     /// file's change should be read, for the map.
     Audit {
+        /// Draw and record the phase's random sample of functions.
+        #[arg(long, conflicts_with_all = ["item","all","file","finding"])]
+        spot_check: bool,
+        /// File a finding for a numbered place in a recorded pick.
+        #[arg(long, requires_all = ["pick","place"], conflicts_with_all = ["item","all","file"])]
+        finding: Option<String>,
+        /// The spot check's pick number, as `ris audit --spot-check`
+        /// printed it.
+        #[arg(long, requires = "finding")]
+        pick: Option<u64>,
+        /// The one-based number of the place in that pick.
+        #[arg(long, requires = "finding")]
+        place: Option<usize>,
+        /// Phase item whose work the finding bears on.
+        #[arg(long, requires = "finding")]
+        about: Option<ItemId>,
         item: Option<ItemId>,
         /// Every phase's items, not only the open phase's.
         #[arg(long, conflicts_with = "item")]
@@ -143,6 +224,14 @@ enum Cmd {
         /// One line of why.
         #[arg(long, requires = "file")]
         why: Option<String>,
+        /// Record an auditor's review of the open phase. For spot-check,
+        /// read the places from the phase's pick and record findings first.
+        #[arg(long, value_enum, value_name = "KIND", conflicts_with_all = ["item", "all", "file", "spot_check", "finding"])]
+        review: Option<ReviewOf>,
+        /// With `--review`: an item you added for what the review
+        /// found. Give it once for each.
+        #[arg(long, value_name = "ITEM", requires = "review")]
+        raised: Vec<ItemId>,
     },
     /// Something only the person can do: raise one, or record it done.
     Action {
@@ -214,25 +303,28 @@ enum Cmd {
     },
     /// One record in full: an item, decision, phase or message by id.
     Show { id: String },
+    /// Work, cost and outcomes for an item or phase (default: the latest phase).
+    Metrics { id: Option<String> },
     /// One picture of the open phase: its items, what they wait on and the open decisions on them.
     Summary {
         /// Every phase's work, not only the open phase's.
         #[arg(long)]
         all: bool,
     },
-    /// One window on the work, left open until you close it, with four
+    /// One window on the work, left open until you close it, with five
     /// views kept current: Progress (the phase and its items, the
     /// seats, the decisions waiting for you, failed checks and the
     /// latest events), Map (the open phase's change set, as `ris map`
     /// draws it), Backlog (the items outside the open phase, and the
-    /// command that brings one in) and Decisions (every decision taken,
-    /// to read through with its case). It stays across `ris up` and
+    /// command that brings one in), Decisions (every decision taken,
+    /// to read through with its case) and Metrics (what each phase's
+    /// work cost and how it went, as `ris metrics` gives it). It stays across `ris up` and
     /// `ris down` and from one phase to the next, and a project has one.
     /// The person's, in a ris built with the `window` feature. It has no
     /// `--json` data.
     Ui {
         /// The view the window opens on.
-        #[arg(long, value_parser = ["progress", "map", "backlog", "decisions"], default_value = "progress")]
+        #[arg(long, value_parser = ["progress", "map", "backlog", "decisions", "metrics"], default_value = "progress")]
         view: String,
         /// Be the process that holds the window: what `ris ui` starts
         /// and leaves running, so it is not listed in help. Its first
@@ -330,7 +422,8 @@ enum Cmd {
         /// Exit after the first batch of events.
         #[arg(long)]
         once: bool,
-        /// How often to look at the log's head, in milliseconds.
+        /// The longest it goes without looking at the log's head, in
+        /// milliseconds; a change to the log wakes it sooner.
         #[arg(long, default_value_t = 200)]
         interval_ms: u64,
     },
@@ -359,7 +452,9 @@ enum PhaseCmd {
     Review,
     /// Close the open phase. Its items that have not merged lose their
     /// tag: they are in the backlog until tagged again. Refused unless
-    /// the phase was reviewed at the tip of its work. Where the closing
+    /// the phase was reviewed at the tip of its work, and unless an
+    /// auditor did each of the three reviews (code, simplify, security)
+    /// over the phase or the close skips it. Where the closing
     /// merge is left to the git server (merge_on_close = false), also
     /// refused until the phase's work is on the local main line: push
     /// the branch, have it merged, pull, then close.
@@ -372,6 +467,32 @@ enum PhaseCmd {
         /// recognise (one resolved by hand there).
         #[arg(long, value_name = "COMMIT")]
         merged_at: Option<String>,
+        /// Close without an auditor's code review of the phase.
+        #[arg(long)]
+        skip_code_review: bool,
+        /// Close without an auditor's simplify pass over the phase.
+        #[arg(long)]
+        skip_simplify: bool,
+        /// Close without an auditor's security review of the phase.
+        #[arg(long)]
+        skip_security_review: bool,
+        /// Close without the auditor's spot check.
+        #[arg(long)]
+        skip_spot_check: bool,
+        /// Close without the three reviews and the spot check. The checks still run, and
+        /// your own review is still asked for.
+        #[arg(long)]
+        skip_reviews: bool,
+    },
+    /// Record when a closed phase's work was pushed, for a project whose
+    /// pushes git does not show ([push] in the configuration reads
+    /// them). Once for a phase; the person's or the advisor's.
+    Pushed {
+        phase: PhaseId,
+        /// When, as 2026-12-17T10:00:00Z or with an offset; now if not
+        /// given.
+        #[arg(long, value_name = "TIME")]
+        at: Option<String>,
     },
 }
 
@@ -439,6 +560,15 @@ enum ItemCmd {
     /// phase, so a seat may claim it (the person's only).
     BringIn {
         item: ItemId,
+    },
+    /// The item that last changed a line of a file, as this checkout's
+    /// history has it: the item whose merged commit last changed the
+    /// line, or the item a commit's `Item:` trailer names. For naming
+    /// the work an item corrects (`ris item add --reworks`).
+    Changed {
+        /// The file and the line, as `<path>:<line>`, the path relative
+        /// to the current directory.
+        at: String,
     },
     /// Tag an item nobody has started for a phase: the open one, a
     /// later one by its number (it has the item when it opens), or
@@ -563,6 +693,27 @@ enum SeatCmd {
         /// Copy the agent's output to its log only, not to the screen.
         #[arg(long)]
         quiet: bool,
+        /// When the run ends holding nothing, wait while the phase is
+        /// open and start the seat again once there is something for
+        /// it; `ris up` passes this where [runner] wait_for_work is on.
+        #[arg(long)]
+        wait: bool,
+        /// Carry on from a run an older ris was watching when it met an
+        /// event of a kind it did not know and handed its process over
+        /// (`ris::newer`): record the run's stop where that ris could
+        /// not, then wait as it would have. Given by that ris, never by
+        /// hand.
+        #[arg(long, hide = true)]
+        after_run: bool,
+        /// With `--after-run`: the exit status the older ris saw the
+        /// run end with; none where a signal ended it.
+        #[arg(
+            long,
+            hide = true,
+            requires = "after_run",
+            allow_negative_numbers = true
+        )]
+        status: Option<i32>,
     },
     /// Record that a seat's agent stopped when its process is gone
     /// without ris seeing it end.
@@ -656,6 +807,12 @@ struct ItemAdd {
     /// decision's follow-up first (`ris decision follow D-n`).
     #[arg(long = "carries")]
     carries: Vec<DecisionId>,
+    /// The merged item whose work this one corrects: for an item raised
+    /// to fix merged work, from a finding or found in old code (`ris
+    /// item changed` names the item that last changed a line). It holds
+    /// nothing back.
+    #[arg(long)]
+    reworks: Option<ItemId>,
     /// The phase to tag it for: the open one, a later one by its
     /// number (the person's and the advisor's to name), or `none` for
     /// the backlog. Without this, the open phase; none when no phase
@@ -756,6 +913,26 @@ impl From<Level> for ris_core::primitives::RiskLevel {
     }
 }
 
+/// A kind of review an auditor does over a phase.
+#[derive(Clone, Copy, ValueEnum)]
+enum ReviewOf {
+    Code,
+    Simplify,
+    Security,
+    SpotCheck,
+}
+
+impl From<ReviewOf> for ris_core::primitives::ReviewKind {
+    fn from(k: ReviewOf) -> Self {
+        match k {
+            ReviewOf::Code => Self::Code,
+            ReviewOf::Simplify => Self::Simplify,
+            ReviewOf::Security => Self::Security,
+            ReviewOf::SpotCheck => Self::SpotCheck,
+        }
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Kind {
     Handoff,
@@ -814,7 +991,9 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
             CliError::NoActor(_) => ErrorKind::NoActor,
             CliError::Contended => ErrorKind::Contended,
-            CliError::Store(_) => ErrorKind::Store,
+            CliError::Store(_) | CliError::HandOver { .. } | CliError::Interrupted { .. } => {
+                ErrorKind::Store
+            }
             CliError::Io(_) => ErrorKind::Io,
             CliError::Other(_) => ErrorKind::Other,
         },
@@ -874,9 +1053,89 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut command = command();
+    let matches = command.get_matches_mut();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut command).exit());
     ris::style::init(cli.json);
-    match run(&cli) {
+    if let Some(dir) = &cli.work_in
+        && let Err(e) = ris::work::begun(dir)
+    {
+        eprintln!("ris: recording the work's process group: {e}");
+    }
+    let code = finish(&cli, run(&cli).map_err(|e| hand_over(&cli, e)));
+    if let Some(dir) = &cli.work_in {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        if let Err(e) = ris::work::ended(dir, code) {
+            eprintln!("ris: recording the work's exit code: {e}");
+        }
+    }
+    ExitCode::from(code)
+}
+
+/// A command that failed because the log holds an event of a kind this
+/// build does not know is handed over to the installed program, which
+/// runs it in this process's place (D-236, `ris::newer`); where it
+/// cannot be, or is not because this process has appended (D-268), the
+/// failure says why in plain words. Any other failure is returned as it
+/// is.
+fn hand_over(cli: &Cli, e: CliError) -> CliError {
+    use std::os::unix::process::CommandExt;
+    let Some(met) = e.newer_log() else {
+        return e;
+    };
+    let (kind, seq) = (met.kind, met.seq);
+    let args: Vec<std::ffi::OsString> = match met.own {
+        Some(args) => args.iter().map(Into::into).collect(),
+        None => std::env::args_os().skip(1).collect(),
+    };
+    let program = installed_program();
+    let next = ris::newer::after_unknown_kind(
+        kind,
+        seq,
+        met.recorded,
+        cli.handed_over,
+        program.as_deref(),
+        &args,
+    );
+    match next {
+        ris::newer::Next::HandOver {
+            program,
+            args: with,
+        } => {
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            let _ = std::io::stderr().flush();
+            // `exec` returns only when the program could not be run.
+            let failed = std::process::Command::new(&program).args(&with).exec();
+            CliError::Other(ris::newer::hand_over_failed(
+                kind,
+                seq,
+                &program,
+                &failed.to_string(),
+                &args,
+            ))
+        }
+        ris::newer::Next::Say(text) => CliError::Other(text),
+    }
+}
+
+/// The program a command is handed over to: the one `[install]` puts in
+/// place where the project has it, otherwise the program at this one's
+/// own path, which an install of a newer build replaces.
+fn installed_program() -> Option<PathBuf> {
+    let installed = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| ris::project::Project::find(&cwd).ok())
+        .and_then(|p| p.config.install.as_ref().map(|c| c.paths(&p.root).to));
+    installed.or_else(|| std::env::current_exe().ok())
+}
+
+/// Print what a command gave, its output or its failure, and the exit
+/// code it ends with.
+fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
+    match ran {
         Ok(out) => {
             match (cli.json, out.stream) {
                 (true, true) => {
@@ -890,7 +1149,7 @@ fn main() -> ExitCode {
                 (false, _) if out.text.is_empty() => {}
                 (false, _) => emit(&out.text),
             }
-            ExitCode::SUCCESS
+            0
         }
         Err(e) => {
             if cli.json {
@@ -907,14 +1166,14 @@ fn main() -> ExitCode {
                     _ => eprintln!("{text}"),
                 }
             }
-            ExitCode::from(match e {
+            match e {
                 CliError::Refused(_)
                 | CliError::Leak { .. }
                 | CliError::RoleForbids { .. }
                 | CliError::NoActor(_) => 2,
                 CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
                 _ => 1,
-            })
+            }
         }
     }
 }
@@ -953,15 +1212,22 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
 
     match &cli.command {
         Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),
+        Cmd::Skill { check, .. } => cmd::skill::install(p, actor, *check),
 
-        Cmd::Rules { render, to, check } => {
+        Cmd::Rules {
+            starter: Some(source),
+            ..
+        } => cmd::rules::starter(&p.root, actor, source),
+        Cmd::Rules {
+            render, to, check, ..
+        } => {
             let (Some(source), Some(to)) = (render, to) else {
                 unreachable!("without --render the rules are printed above")
             };
             if *check {
-                cmd::rules::check(&cwd, source, to)
+                cmd::rules::check(&p.root, source, to)
             } else {
-                cmd::rules::render(&cwd, actor, source, to)
+                cmd::rules::render(&p.root, actor, source, to)
             }
         }
         Cmd::Worktree { seat } => cmd::setup::worktree(p, seat),
@@ -998,9 +1264,32 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             }
             None => cmd::decision::queue(p, actor, json),
         },
+        // The work of done and merge runs apart from the command; the
+        // worker started for it does it here (`ris::work`).
+        Cmd::Done { item, .. } if cli.work_in.is_none() => {
+            cmd::work::apart(p, actor, *item, ris::work::Kind::Done)
+        }
+        Cmd::Merge { item, .. } if cli.work_in.is_none() => {
+            cmd::work::apart(p, actor, *item, ris::work::Kind::Merge)
+        }
         Cmd::Done { item, evidence } => cmd::check::done(p, actor, *item, evidence),
         Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref()),
         Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::Audit {
+            spot_check: true, ..
+        } => cmd::audit::pick(p, actor),
+        Cmd::Audit {
+            finding: Some(goal),
+            pick: Some(pick),
+            place: Some(place),
+            about,
+            ..
+        } => cmd::audit::finding(p, actor, *pick, *place, *about, goal),
+        Cmd::Audit {
+            review: Some(kind),
+            raised,
+            ..
+        } => cmd::audit::review(p, actor, (*kind).into(), raised),
         Cmd::Audit {
             item: None,
             all,
@@ -1024,6 +1313,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             body,
         } => cmd::message::send(p, actor, to, (*kind).into(), *about, body),
         Cmd::Show { id } => cmd::view::show(p, actor, id),
+        Cmd::Metrics { id } => cmd::view::metrics(p, id.as_deref()),
         Cmd::Action { action } => person_action(p, actor, action),
         Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
         Cmd::Ui { view, .. } => cmd::ui::ui(p, actor, window_view(view)),
@@ -1062,13 +1352,17 @@ fn window_view(name: &str) -> ris::ui::View {
 }
 
 /// The commands that need no project, each run where it is asked for:
-/// `ris init`, the rules printed, the schema, an agent tool's hook
+/// `ris init`, the rules printed, the schema, the skills, an agent tool's hook
 /// answered, and the map of a git range in a directory that is not a
 /// project. `None` for every other.
 fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
     match command {
         Cmd::Init { local } => Some(cmd::setup::init(cwd, *local)),
-        Cmd::Rules { render: None, .. } => Some(Ok(cmd::rules::text())),
+        Cmd::Rules {
+            render: None,
+            starter: None,
+            ..
+        } => Some(Ok(cmd::rules::text())),
         Cmd::Map {
             phase: Some(MapTarget::Range(spec)),
             html,
@@ -1078,6 +1372,14 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
             cmd::map::range_anywhere(cwd, spec, html.as_deref(), *list, *steps),
         ),
         Cmd::Schema => Some(Ok(cmd::setup::schema())),
+        Cmd::Skill {
+            name: None,
+            install: false,
+            ..
+        } => Some(Ok(cmd::skill::list())),
+        Cmd::Skill {
+            name: Some(name), ..
+        } => Some(cmd::skill::show(name)),
         Cmd::Seat {
             action: SeatCmd::Hook { limits },
         } => Some(Ok(cmd::hook::hook(limits))),
@@ -1134,7 +1436,20 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
             cmd::seat::allow(p, actor, &read, &write)
         }
         SeatCmd::NameRunners => cmd::seat::name_runners(p, actor),
-        SeatCmd::Start { seat, quiet } => cmd::seat::start(p, actor, seat, *quiet || json),
+        SeatCmd::Start {
+            seat,
+            quiet,
+            wait,
+            after_run,
+            status,
+        } => cmd::seat::start(
+            p,
+            actor,
+            seat,
+            *quiet || json,
+            *wait,
+            after_run.then_some(*status),
+        ),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),
@@ -1160,7 +1475,25 @@ fn phase(
         PhaseCmd::Close {
             unreviewed,
             merged_at,
-        } => cmd::phase::close(p, *unreviewed, merged_at.as_deref()),
+            skip_code_review,
+            skip_simplify,
+            skip_security_review,
+            skip_spot_check,
+            skip_reviews,
+        } => {
+            let skip = ris::reviews::skipped(
+                *skip_reviews,
+                [*skip_code_review, *skip_simplify, *skip_security_review],
+            );
+            cmd::phase::close(
+                p,
+                *unreviewed,
+                &skip,
+                *skip_reviews || *skip_spot_check,
+                merged_at.as_deref(),
+            )
+        }
+        PhaseCmd::Pushed { phase, at } => cmd::phase::pushed(p, *phase, at.as_deref()),
     }
 }
 
@@ -1172,6 +1505,7 @@ fn item(p: &mut Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliE
         ItemCmd::Supersede { item, by } => cmd::item::supersede(p, actor, *item, *by),
         ItemCmd::Retire { items, reason } => cmd::item::retire(p, actor, items, reason),
         ItemCmd::BringIn { item } => cmd::item::bring_in(p, actor, *item),
+        ItemCmd::Changed { at } => cmd::item::changed(p, at),
     }
 }
 

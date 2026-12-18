@@ -51,6 +51,58 @@ with the `Item:` and `Agent:` trailers. Types in use: `feat`, `fix`,
 
 ## The shape of the code
 
+Code is simple, not easy. Easy is what is near to hand: the pattern
+already in the file, one more flag or configuration key, one more loop
+on a timer. Simple is un-interwoven: each part does one job, its job is
+stated, and it can be understood, changed and tested without the parts
+around it; no part reaches into another's. That a design is easy is
+not a reason for it. A change is done when it is correct and simple:
+that it works is a low bar, and not the one a change is held to. Where
+a change does not take the simple design, it says why.
+
+Each piece of knowledge is stated once. Every piece of knowledge the
+system holds (a rule it keeps, a format, a constant, a way of doing a
+thing, such as running a child process or waiting for the log to move)
+is stated in one place, and every other place uses that one.
+Duplication is a fault and not a matter of style: copies drift apart,
+and a change has to find every one. Code is abstraction: when a thing
+is about to be done a second time, the first is given a name and both
+use it. What the rule counts is knowledge and not text: two pieces of
+code that read alike but state different facts, and would change for
+different reasons, are not copies, and joining them weaves two jobs
+into one part, which the rule on simple code refuses. Where one fact
+has to be written in two places (a contract and the code that fills
+it, a skill and the commands it names), a check holds the two in
+agreement, as `crates/ris/tests/skills.rs` holds each skill to the
+commands that exist.
+
+Values are immutable, always: a value is made once, by an expression,
+and is not changed afterwards. Mutation is the exception, and it is
+justified where it stands, every time. The justification is speed, and
+the speed is measured: the mutable form is measurably quicker than the
+immutable one, a benchmark kept in the repository shows it, and a
+comment at the place names the benchmark and what it measured. A
+justification with no measurement is none. Scope is no justification:
+that a mutable value stays inside one function, or inside one closure,
+means nothing, since as much damage is done inside a closure as outside
+one. The rule covers mutation by any route: a binding or a parameter
+declared mutable, a mutable reference in a signature the code writes,
+and a value changed through a cell, a lock or an atomic. Mutation used
+casually leads to bugs, and in a language whose values are immutable
+unless marked otherwise, each mark is a sign that something was reached
+for and not chosen. What the standard library offers only as a change
+in place (sorting a list, grouping into a map, keeping each once) the
+code does with the `itertools` crate, from an iterator to a value:
+`sorted`, `sorted_by_key`, `into_group_map`, `unique`, `dedup`.
+
+Where an interface the code does not own demands a mutable reference in
+what the code must write (the standard library's formatting trait hands
+its implementer a mutable formatter; a handle on a child process must
+be mutable to be waited on or stopped), the place is in the shell, the
+code at the edge that talks to the outside. It carries a comment naming
+the interface that demands it, and does no other mutation on the
+strength of it. The core has none.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 

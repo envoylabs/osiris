@@ -1,11 +1,12 @@
 //! The page `ris ui` opens: the progress of the work, the map of the
-//! open phase, the items outside it and the decisions taken, as four
-//! views of one page, each drawn from its own document.
+//! open phase, the items outside it, the decisions taken and what the
+//! work cost and how it went, as five views of one page, each drawn from
+//! its own document.
 //!
 //! The drawing is not written twice. The page is put together from the
 //! parts of the pages that each draw one document (the progress page's,
-//! the map page's, the backlog page's and the decisions page's: style,
-//! markup and script)
+//! the map page's, the backlog page's, the decisions page's and the
+//! metrics page's: style, markup and script)
 //! inside a shell that holds a bar to move between the views. So the
 //! view of the map here and the page `ris map` writes are drawn by the
 //! same script, and a change to one is a change to both.
@@ -82,43 +83,62 @@ const BACKLOG_PAGE: &str = include_str!("../../assets/backlog.html");
 /// Decisions view.
 const DECISIONS_PAGE: &str = include_str!("../../assets/decisions.html");
 
-/// The page, self-contained, with `progress`, `map`, `backlog` and
-/// `decisions` as the first document of each view, opening on `view`
-/// where its address names none. In the window each view then asks for
-/// its own later documents (`crate::follow`), at `crate::progress::ASKS`,
-/// `crate::map_live::ASKS`, `crate::backlog::ASKS` and
-/// `crate::decisions::ASKS`.
-pub fn work_page(
-    progress: &schema::Progress,
-    map: &schema::MapLive,
-    backlog: &schema::Backlog,
-    decisions: &schema::Decisions,
-    view: View,
-) -> String {
+/// The metrics page's template, whose parts are the page's Metrics
+/// view.
+const METRICS_PAGE: &str = include_str!("../../assets/metrics.html");
+
+/// The first document of each view of the page.
+pub struct Firsts<'a> {
+    pub progress: &'a schema::Progress,
+    pub map: &'a schema::MapLive,
+    pub backlog: &'a schema::Backlog,
+    pub decisions: &'a schema::Decisions,
+    pub metrics: &'a schema::MetricsView,
+}
+
+/// The page, self-contained, with `firsts` as the first document of
+/// each view, opening on `view` where its address names none. In the
+/// window each view then asks for its own later documents
+/// (`crate::follow`), at `crate::progress::ASKS`,
+/// `crate::map_live::ASKS`, `crate::backlog::ASKS`,
+/// `crate::decisions::ASKS` and `crate::metrics_view::ASKS`.
+pub fn work_page(firsts: &Firsts, view: View) -> String {
     compose(
-        &serde_json::to_value(progress).expect("the document serialises"),
-        &serde_json::to_value(map).expect("the document serialises"),
-        &serde_json::to_value(backlog).expect("the document serialises"),
-        &serde_json::to_value(decisions).expect("the document serialises"),
+        &Docs {
+            progress: value(firsts.progress),
+            map: value(firsts.map),
+            backlog: value(firsts.backlog),
+            decisions: value(firsts.decisions),
+            metrics: value(firsts.metrics),
+        },
         view,
     )
 }
 
-/// The page with the four documents written in: each as JSON in a
+/// A document as JSON.
+fn value(doc: &impl serde::Serialize) -> Value {
+    serde_json::to_value(doc).expect("the document serialises")
+}
+
+/// The first document of each view, as JSON.
+pub(super) struct Docs {
+    pub progress: Value,
+    pub map: Value,
+    pub backlog: Value,
+    pub decisions: Value,
+    pub metrics: Value,
+}
+
+/// The page with the five documents written in: each as JSON in a
 /// script element the page reads back, with `<` written as its escape
 /// so no text in a document can end the element.
-pub(super) fn compose(
-    progress: &Value,
-    map: &Value,
-    backlog: &Value,
-    decisions: &Value,
-    view: View,
-) -> String {
+pub(super) fn compose(docs: &Docs, view: View) -> String {
     let embedded = |doc: &Value| doc.to_string().replace('<', "\\u003c");
     let progress_page = parts(super::progress::PAGE);
     let map_page = parts(crate::map::PAGE);
     let backlog_page = parts(BACKLOG_PAGE);
     let decisions_page = parts(DECISIONS_PAGE);
+    let metrics_page = parts(METRICS_PAGE);
     fill(
         SHELL,
         &[
@@ -126,21 +146,25 @@ pub(super) fn compose(
             ("/*MAP_STYLE*/", map_page.style),
             ("/*BACKLOG_STYLE*/", backlog_page.style),
             ("/*DECISIONS_STYLE*/", decisions_page.style),
+            ("/*METRICS_STYLE*/", metrics_page.style),
             ("/*VIEW*/", view.as_str()),
             ("<!--PROGRESS_BODY-->", progress_page.body),
             ("<!--MAP_BODY-->", map_page.body),
             ("<!--BACKLOG_BODY-->", backlog_page.body),
             ("<!--DECISIONS_BODY-->", decisions_page.body),
-            ("/*PROGRESS_DATA*/", &embedded(progress)),
-            ("/*MAP_DATA*/", &embedded(map)),
-            ("/*BACKLOG_DATA*/", &embedded(backlog)),
-            ("/*DECISIONS_DATA*/", &embedded(decisions)),
+            ("<!--METRICS_BODY-->", metrics_page.body),
+            ("/*PROGRESS_DATA*/", &embedded(&docs.progress)),
+            ("/*MAP_DATA*/", &embedded(&docs.map)),
+            ("/*BACKLOG_DATA*/", &embedded(&docs.backlog)),
+            ("/*DECISIONS_DATA*/", &embedded(&docs.decisions)),
+            ("/*METRICS_DATA*/", &embedded(&docs.metrics)),
             ("/*D3*/", crate::map::D3),
             ("/*FOLLOW*/", crate::follow::SCRIPT),
             ("/*PROGRESS_SCRIPT*/", progress_page.script),
             ("/*MAP_SCRIPT*/", map_page.script),
             ("/*BACKLOG_SCRIPT*/", backlog_page.script),
             ("/*DECISIONS_SCRIPT*/", decisions_page.script),
+            ("/*METRICS_SCRIPT*/", metrics_page.script),
         ],
     )
 }

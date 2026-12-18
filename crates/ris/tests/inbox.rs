@@ -7,20 +7,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 use serde_json::Value;
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
+mod common;
+use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -105,7 +96,11 @@ fn many_old_and_one_new(name: &str) -> PathBuf {
         "person",
         &["item", "retire", "I-1", "--reason", "not needed"],
     );
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     ok(&dir, "person", &["phase", "open", "second"]);
     ok(&dir, "person", &["item", "add", "this phase's work"]);
     send(
@@ -175,7 +170,11 @@ fn a_seat_with_nothing_current_is_told_so_and_where_the_rest_are() {
     let dir = project("nothing-current");
     ok(&dir, "person", &["phase", "open", "first"]);
     send(&dir, "wren", "heron", None, "a note about nothing");
-    ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
 
     // No phase is open, so only what is about open work is current.
     let text = ok(&dir, "heron", &["inbox"]);

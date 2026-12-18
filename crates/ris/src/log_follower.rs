@@ -1,6 +1,7 @@
 //! A document built from the log alone, kept current for a window's
-//! view as the log moves: the Backlog view's (`crate::backlog`) and the
-//! Decisions view's (`crate::decisions`).
+//! view as the log moves: the Backlog view's (`crate::backlog`), the
+//! Decisions view's (`crate::decisions`) and the Metrics view's
+//! (`crate::metrics_view`).
 //!
 //! A [`Follower`], on a thread of its own, keeps the latest document as
 //! the progress follower keeps its own ([`crate::progress::Latest`]),
@@ -9,7 +10,7 @@
 //! head has moved, and otherwise once every [`STALE`], so that its age
 //! on the page says the window is still following.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ris_core::ids::Hash;
@@ -95,14 +96,15 @@ impl<D: Followed> Follower<D> {
     }
 }
 
-/// Look at the log every `every` until `stop` is set. A look that fails
-/// is passed over: the document stays as it was, naming why, until a
-/// look succeeds.
-pub fn follow<D: Followed>(mut follower: Follower<D>, every: Duration, stop: &AtomicBool) {
-    while !stop.load(Ordering::Relaxed) {
+/// Look at the log when it changes, and at least every `every`, until
+/// `stop` is set. A look that fails is passed over: the document stays
+/// as it was, naming why, until a look succeeds.
+pub fn follow<D: Followed>(follower: Follower<D>, every: Duration, stop: &AtomicBool) {
+    let paths = crate::wake::paths(&follower.p);
+    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
         let _ = follower.look(Moment::now());
-        std::thread::sleep(every);
-    }
+        follower
+    });
 }
 
 #[cfg(test)]

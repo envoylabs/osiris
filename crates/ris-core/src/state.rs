@@ -45,15 +45,39 @@ pub struct State {
     /// is in the event's text, which the fold does not read.
     #[serde(default)]
     pub risks: BTreeMap<crate::ids::PhaseId, Vec<u64>>,
+    #[serde(default)]
+    pub spot_picks: BTreeMap<PhaseId, Vec<u64>>,
     /// Each phase's latest review that still stands: the person's
     /// review, and the tip it was taken at. A merge of one of the
     /// phase's items after it moves the tip, and removes it.
     #[serde(default)]
     pub reviews: BTreeMap<crate::ids::PhaseId, Review>,
+    /// The reviews of a kind auditors recorded in each phase, oldest
+    /// first. A merge after one does not remove it: each kind is asked
+    /// for once in a phase.
+    #[serde(default)]
+    pub kind_reviews: BTreeMap<crate::ids::PhaseId, Vec<KindReview>>,
+    /// The kinds of review each phase was closed without, as the person
+    /// skipped them at its close.
+    #[serde(default)]
+    pub skipped_reviews: BTreeMap<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
     /// Where each phase's work is on the main line, for a phase whose
     /// closing merge was made elsewhere and found there at its close.
     #[serde(default)]
     pub on_main: BTreeMap<crate::ids::PhaseId, OnMain>,
+    /// When each closed phase's work reached the remote, where it is
+    /// recorded.
+    #[serde(default)]
+    pub pushed: BTreeMap<crate::ids::PhaseId, Pushed>,
+}
+
+/// When a phase's closing commit reached the main line's
+/// remote-tracking branch, in milliseconds since the Unix epoch, and
+/// how that was learned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pushed {
+    pub at: u64,
+    pub source: crate::primitives::PushSource,
 }
 
 /// A phase's work on the main line: the commits there where it starts
@@ -70,6 +94,21 @@ pub struct OnMain {
 pub struct Review {
     pub at: u64,
     pub tip: Option<crate::ids::CommitHash>,
+}
+
+/// An auditor's review of one kind over a phase's change set: the
+/// event that recorded it, the seat, and the commit at the tip of the
+/// phase's work then, when it is in git.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindReview {
+    pub at: u64,
+    pub kind: crate::primitives::ReviewKind,
+    pub seat: crate::ids::AgentName,
+    pub tip: Option<crate::ids::CommitHash>,
+    /// The items the review added for what it found.
+    pub raised: Vec<ItemId>,
+    /// How many of the phase's items have merged since it was recorded.
+    pub merged_since: u32,
 }
 
 /// The reverse index: links that events record in one direction, read
@@ -89,6 +128,10 @@ pub struct Index {
     /// For each decision, the items that carry it out, in id order.
     #[serde(default)]
     pub carried_by: BTreeMap<DecisionId, Vec<ItemId>>,
+    /// For each item, the items added to correct its merged work, in
+    /// the order added.
+    #[serde(default)]
+    pub reworked_by: BTreeMap<ItemId, Vec<ItemId>>,
 }
 
 /// The index disagrees with a scan of the items and decisions: a bug in
@@ -156,6 +199,30 @@ impl State {
         Ok(state)
     }
 
+    /// The latest review of `kind` recorded for `phase`, if one was.
+    pub fn kind_review(
+        &self,
+        phase: crate::ids::PhaseId,
+        kind: crate::primitives::ReviewKind,
+    ) -> Option<&KindReview> {
+        self.kind_reviews
+            .get(&phase)?
+            .iter()
+            .rev()
+            .find(|r| r.kind == kind)
+    }
+
+    /// The kinds of review `phase` has none recorded for, in order.
+    pub fn reviews_missing(
+        &self,
+        phase: crate::ids::PhaseId,
+    ) -> Vec<crate::primitives::ReviewKind> {
+        crate::primitives::ReviewKind::ALL
+            .into_iter()
+            .filter(|k| self.kind_review(phase, *k).is_none())
+            .collect()
+    }
+
     /// The phase that is open, if one is.
     pub fn open_phase(&self) -> Option<&Phase> {
         self.phases
@@ -186,6 +253,33 @@ impl State {
     pub fn ready(&self) -> impl Iterator<Item = &Item> {
         self.items.values().filter(|i| {
             matches!(i.state, ItemState::Ready) && self.unlanded_dependencies(i).is_empty()
+        })
+    }
+
+    /// The ids of the items `seat` has in hand (`in_hand`), in id
+    /// order. These are the items a run's token split counts as being
+    /// worked between a claim and a merge or release.
+    pub fn held_by(&self, seat: &crate::ids::AgentName) -> Vec<ItemId> {
+        self.in_hand(seat).map(|i| i.id).collect()
+    }
+
+    /// The items `seat` has in hand, in id order: those it has claimed,
+    /// and those of the open phase it finished (done) that have not
+    /// merged. Either is the seat's to carry to its merge before it
+    /// claims another. A done item of a phase that has closed is not:
+    /// no merge is left to carry it to, since a merge lands on the open
+    /// phase's branch.
+    pub fn in_hand<'a>(
+        &'a self,
+        seat: &'a crate::ids::AgentName,
+    ) -> impl Iterator<Item = &'a Item> {
+        let open = self.open_phase().map(|p| p.id);
+        self.items.values().filter(move |i| match &i.state {
+            ItemState::Claimed { agent } => agent == seat,
+            ItemState::Done { .. } => {
+                i.author.as_ref() == Some(seat) && open.is_some() && i.phase == open
+            }
+            _ => false,
         })
     }
 
@@ -256,6 +350,9 @@ impl State {
             for d in &i.carries {
                 ix.carried_by.entry(*d).or_default().push(i.id);
             }
+            if let Some(r) = i.reworks {
+                ix.reworked_by.entry(r).or_default().push(i.id);
+            }
         }
         for d in self.decisions.values() {
             if let Some(a) = d.about {
@@ -315,6 +412,11 @@ impl State {
         self.decisions
             .values()
             .filter(|d| matches!(d.state, DecisionState::Open))
+    }
+
+    /// Items added to correct `item`'s merged work, in the order added.
+    pub fn reworked_by(&self, item: ItemId) -> &[ItemId] {
+        self.index.reworked_by.get(&item).map_or(&[], Vec::as_slice)
     }
 
     /// Items that carry out `decision`, in id order.
@@ -396,8 +498,9 @@ impl State {
                 phase,
                 checks,
                 depends_on,
-            } => self.item_added(seq, *item, *phase, checks, depends_on),
-            Structure::ItemScoped { item, phase } => {
+                reworks,
+            } => self.item_added(seq, *item, *phase, checks, depends_on, *reworks),
+            Structure::ItemScoped { item, phase, .. } => {
                 // The phase may be one not opened yet: a tag is a plan.
                 self.item_mut(seq, *item)?.phase = *phase;
             }
@@ -414,7 +517,7 @@ impl State {
             Structure::ItemBlocked { item, on } => {
                 self.item_mut(seq, *item)?.state = ItemState::Blocked { on: on.clone() };
             }
-            Structure::ItemReady { item } => {
+            Structure::ItemReady { item, .. } => {
                 self.item_mut(seq, *item)?.state = ItemState::Ready;
             }
             Structure::ItemDone { item, evidence } => {
@@ -435,7 +538,7 @@ impl State {
             Structure::ActionDone { action, evidence } => {
                 self.action_done(seq, *action, evidence)?;
             }
-            Structure::RunStarted { seat } => {
+            Structure::RunStarted { seat, .. } => {
                 self.running.insert(seat.clone(), seq);
                 // A new run is the person's retry after fixing the
                 // setup: what the last run reported is cleared.
@@ -446,6 +549,32 @@ impl State {
             }
             Structure::RiskJudged { phase, .. } => {
                 self.risks.entry(*phase).or_default().push(seq);
+            }
+            Structure::SpotPicked { phase, .. } => {
+                self.spot_picks.entry(*phase).or_default().push(seq);
+            }
+            Structure::SpotFinding { .. } => {}
+            Structure::KindReviewed {
+                phase,
+                kind,
+                seat,
+                tip,
+                raised,
+            } => {
+                self.kind_reviews
+                    .entry(*phase)
+                    .or_default()
+                    .push(KindReview {
+                        at: seq,
+                        kind: *kind,
+                        seat: seat.clone(),
+                        tip: tip.clone(),
+                        raised: raised.clone(),
+                        merged_since: 0,
+                    });
+            }
+            Structure::ReviewSkipped { phase, kind } => {
+                self.skipped_reviews.entry(*phase).or_default().push(*kind);
             }
             Structure::PhaseReviewed { phase, tip } => {
                 self.reviews.insert(
@@ -468,9 +597,33 @@ impl State {
                     },
                 );
             }
+            Structure::PhasePushed {
+                phase,
+                pushed_at,
+                source,
+            } => {
+                if !self.phases.contains_key(phase) {
+                    return Err(FoldError::UnknownPhase { seq, phase: *phase });
+                }
+                self.pushed.insert(
+                    *phase,
+                    Pushed {
+                        at: *pushed_at,
+                        source: *source,
+                    },
+                );
+            }
             Structure::RunStopped { seat, .. } => {
                 self.running.remove(seat);
             }
+            // A record of what a run used, read from the log by the run it
+            // names; nothing in the state depends on it.
+            Structure::RunUsed { .. }
+            | Structure::MergeRefused { .. }
+            | Structure::MergeChecked { .. } => {}
+            // A record for counting the person's steps; the configuration
+            // it names is not in the state.
+            Structure::ConfigChanged { .. } => {}
             Structure::SeatPaused { seat } => {
                 self.paused.insert(seat.clone());
             }
@@ -604,6 +757,7 @@ impl State {
         phase: Option<PhaseId>,
         checks: &[crate::ids::CheckId],
         depends_on: &[ItemId],
+        reworks: Option<ItemId>,
     ) {
         self.items.insert(
             item,
@@ -619,10 +773,14 @@ impl State {
                 audited_by: Vec::new(),
                 state: ItemState::Ready,
                 carries: Vec::new(),
+                reworks,
             },
         );
         for d in depends_on {
             self.index.dependents.entry(*d).or_default().push(item);
+        }
+        if let Some(r) = reworks {
+            self.index.reworked_by.entry(r).or_default().push(item);
         }
     }
 
@@ -634,8 +792,12 @@ impl State {
     ) -> Result<(), FoldError> {
         // The phase's work moved on: a review before this no longer
         // covers it.
+        // A review of a kind stays, and counts what merged after it.
         if let Some(phase) = self.item_mut(seq, item)?.phase {
             self.reviews.remove(&phase);
+            for review in self.kind_reviews.entry(phase).or_default() {
+                review.merged_since += 1;
+            }
         }
         let i = self.item_mut(seq, item)?;
         let evidence = match &i.state {

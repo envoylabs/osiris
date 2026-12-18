@@ -118,7 +118,7 @@ fn commit(dir: &Path, name: &str) -> Result<String, String> {
     )
 }
 
-fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
+pub(crate) fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
     git(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
 

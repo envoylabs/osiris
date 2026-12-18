@@ -6,10 +6,11 @@
 //! is refused with nothing created.
 
 mod common;
+use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -18,8 +19,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -27,18 +27,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -166,7 +154,11 @@ fn a_phase_runs_from_open_to_close_on_the_branch_it_was_given() {
     assert_eq!(map["totals"]["changed"], 1, "{map}");
 
     // The closing merge is of that branch, says so, and deletes it.
-    let closed = ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         closed.contains("closing merge: release/first into main at "),
         "{closed}"
@@ -226,7 +218,7 @@ fn a_closed_phase_whose_named_branch_is_still_there_is_mapped() {
 
     // Until its work is on the main line the phase stays open, and the
     // refusal names the branch to push by the name it was given.
-    let err = refused(&dir, &["phase", "close", "--unreviewed"]);
+    let err = refused(&dir, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     assert!(
         err.contains("next: push feature/kept, have it merged into main on the server"),
         "{err}"
@@ -236,7 +228,11 @@ fn a_closed_phase_whose_named_branch_is_still_there_is_mapped() {
     // The main line is moved forward to the branch, as a pull of a
     // merge made elsewhere moves it, with the branch still checked out.
     git(&dir, &["fetch", "-q", ".", "feature/kept:main"]);
-    let closed = ok(&dir, "person", &["phase", "close", "--unreviewed"]);
+    let closed = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
     assert!(
         closed.contains("closing merge: made elsewhere; P-1's work is on main fast-forwarded"),
         "{closed}"

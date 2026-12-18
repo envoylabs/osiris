@@ -31,6 +31,7 @@ fn sample_log() -> Vec<Event> {
                 phase: Some(PhaseId(1)),
                 checks: vec![CheckId("cargo-test".into())],
                 depends_on: vec![],
+                reworks: None,
             },
             text(&[("goal", "the event envelope")]),
         ),
@@ -70,6 +71,20 @@ fn sample_log() -> Vec<Event> {
         log.push(e);
     }
     log
+}
+
+#[test]
+fn every_kind_this_build_writes_is_known_and_no_other() {
+    for e in sample_log() {
+        let json = serde_json::to_value(&e.structure).unwrap();
+        let kind = json["event"].as_str().unwrap();
+        assert!(known_kind(kind), "{kind}");
+    }
+    assert!(known_kind("run_stopped"));
+    assert!(!known_kind("a_kind_no_build_has"));
+    // The tag as stored, not the variant's name in the code.
+    assert!(!known_kind("RunStopped"));
+    assert!(!known_kind(""));
 }
 
 #[test]
@@ -224,6 +239,31 @@ fn the_hash_is_stable_across_builds() {
     assert_eq!(
         e.hash.to_hex(),
         "f88155e61ba2108a74b72c2da1d879c4d941ddb2e71dfd4e92a4c4aad8493f5b"
+    );
+}
+
+#[test]
+fn a_run_start_written_before_it_named_its_held_items_reads_as_holding_none() {
+    let old = r#"{"event":"run_started","seat":"rook","by":{"kind":"person"}}"#;
+    let read: Structure = serde_json::from_str(old).unwrap();
+    assert_eq!(
+        read,
+        Structure::RunStarted {
+            seat: AgentName("rook".into()),
+            by: Some(Actor::Person),
+            holding: vec![],
+        }
+    );
+    // Written back the same, so its hash is unchanged.
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+    let holding = Structure::RunStarted {
+        seat: AgentName("rook".into()),
+        by: Some(Actor::Person),
+        holding: vec![ItemId(7), ItemId(9)],
+    };
+    assert_eq!(
+        serde_json::to_string(&holding).unwrap(),
+        r#"{"event":"run_started","seat":"rook","by":{"kind":"person"},"holding":["I-7","I-9"]}"#
     );
 }
 

@@ -5,9 +5,12 @@
 //! seat, also what it last did and how long ago, from its run's output
 //! file, and whether it has been quiet long enough to be stuck.
 //!
-//! A writing seat's worktree is the one `ris worktree` made: on a branch
-//! named after the seat. An auditor reads the main checkout, and a lead
-//! with no worktree of its own works there at width one.
+//! A writing seat's worktree is the one git has registered at the path
+//! the configuration gives for the seat (`seat_worktree`), where `ris
+//! worktree` makes it, on a branch named after the seat. What it has
+//! checked out is reported and decides nothing about whose it is. An
+//! auditor reads the main checkout, and a lead with no worktree of its
+//! own works there at width one.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,6 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 
+use ris_core::event::Structure;
 use ris_core::ids::AgentName;
 use ris_core::primitives::ItemState;
 
@@ -41,9 +45,17 @@ pub struct Seat {
     pub role: Role,
     /// The worktree it works in; `None` when it has none yet.
     pub worktree: Option<PathBuf>,
+    /// The branch its worktree has checked out; `None` when its head is
+    /// detached, as it is while a rebase is unfinished there.
     pub branch: Option<String>,
-    /// The item it holds, if any.
+    /// A rebase left unfinished in its worktree, which is the seat's to
+    /// finish.
+    pub rebase: Option<Rebase>,
+    /// The item it has in hand, if any: one it claimed, or one it
+    /// finished that has not merged.
     pub claim: Option<String>,
+    /// That item's state: `claimed` or `done`.
+    pub claim_state: Option<&'static str>,
     /// Commits on its branch not on the phase branch, and the reverse.
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
@@ -62,6 +74,8 @@ pub struct Seat {
     pub faults: Vec<String>,
     /// For a seat not running that has run: why it stopped.
     pub stopped: Option<Stopped>,
+    /// What its latest stopped run used, as the log records it.
+    pub last_run: Option<RunUse>,
     /// The command that starts a seat that is not running, as `ris
     /// summary` gives it; `None` while it runs and for an attended seat,
     /// which `ris up` does not start.
@@ -84,6 +98,9 @@ pub struct Seat {
     /// What holds it on that agent tool, a line each, where that is
     /// not the per-role list of commands (`Adapter::held_by`).
     pub held_by: Vec<String>,
+    /// The work of `ris done` or `ris merge` its commands left running
+    /// apart from them (`crate::work`), which it waits on.
+    pub work: Vec<crate::schema::SeatWork>,
 }
 
 /// What a running seat last did, read from its run's output file.
@@ -98,12 +115,104 @@ pub struct Activity {
     pub stuck: bool,
 }
 
+/// What one run of a seat used, as the log records it when the run
+/// stops (the `run_used` event), with how long it ran.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct RunUse {
+    /// The run, by the sequence number of the event that recorded its
+    /// start, which its output file under `.osiris/runs` carries.
+    pub run: u64,
+    /// Milliseconds from the run's start to the record of its use, from
+    /// the two events' times; null where either time is unknown.
+    pub length_ms: Option<u64>,
+    /// The run ended without its tool's closing report of its use: its
+    /// numbers are summed from its messages, with no output tokens or
+    /// spend.
+    pub partial: bool,
+    /// The tokens by model.
+    pub models: Vec<ModelUse>,
+    /// The turns the tool reports; null where it reports none.
+    pub turns: Option<u64>,
+    /// The model's messages, each counted once.
+    pub messages: u64,
+    pub tool_calls: u64,
+    /// The largest prompt of one message: its input, cache read and
+    /// cache write tokens together; null where the tool does not report
+    /// a message's use.
+    pub largest_prompt: Option<u64>,
+}
+
+/// The tokens one model used in a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct ModelUse {
+    /// The model, in the agent tool's own naming; null where the run's
+    /// output names none, or where `left_out` is true.
+    pub model: Option<String>,
+    /// The run's output named the model, and the name was left out of
+    /// the log because the text checks (the confidentiality scan, a
+    /// length limit) refused it.
+    pub left_out: bool,
+    pub tokens: ris_core::primitives::ModelTokens,
+}
+
+/// What the latest run of `seat` that has stopped used, as its
+/// `run_used` event records it; `None` where the seat has stopped no
+/// run, or its latest stopped run recorded no use.
+pub fn last_run_use(l: &Loaded, seat: &str) -> Option<RunUse> {
+    let name = AgentName(seat.to_owned());
+    let running = l.state.running.get(&name).copied();
+    let started = l.log.iter().rev().find(|e| {
+        Some(e.seq) != running
+            && matches!(&e.structure, Structure::RunStarted { seat: s, .. } if *s == name)
+    })?;
+    run_use(l, seat, started.seq)
+}
+
+/// What the run of `seat` whose start the event at `run` recorded used,
+/// as its `run_used` event records it; `None` where none does.
+pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
+    let (event, usage, left_out) = l.log.iter().rev().find_map(|e| match &e.structure {
+        Structure::RunUsed {
+            seat: s,
+            run: r,
+            usage,
+            left_out,
+        } if s.0 == seat && *r == run => Some((e, usage, left_out)),
+        _ => None,
+    })?;
+    let started = l.event(run).map_or(0, |e| e.at);
+    Some(RunUse {
+        run,
+        length_ms: (started != 0 && event.at != 0).then(|| event.at.saturating_sub(started)),
+        partial: usage.partial,
+        models: usage
+            .models
+            .iter()
+            .enumerate()
+            .map(|(n, tokens)| ModelUse {
+                model: l
+                    .log_text(event.seq, &format!("model.{n}"))
+                    .map(str::to_owned),
+                left_out: u32::try_from(n).is_ok_and(|n| left_out.contains(&n)),
+                tokens: tokens.clone(),
+            })
+            .collect(),
+        turns: usage.turns,
+        messages: usage.messages,
+        tool_calls: usage.tool_calls,
+        largest_prompt: usage.largest_prompt,
+    })
+}
+
 /// Why a seat that is not running stopped, read from how its latest
 /// run ended and from the log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Stopped {
     /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
-    /// `nothing_left` or `ended`.
+    /// `nothing_left`, `holding` (it finished with an item in hand: one
+    /// it claimed, or one it finished that has not merged), `ended`, or
+    /// `waiting` while the process that ran it waits to start it again
+    /// once there is more for its role.
     pub reason: &'static str,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
@@ -119,8 +228,10 @@ pub struct Stopped {
 /// holding no item while the open phase has items it could claim
 /// (`claimable`), which is `work_ready`, since a seat is to stop for
 /// want of work only when there is none; the same with none, which is
-/// how a seat stops once nothing is left for it; and otherwise `ended`
-/// (killed, an error, or a stop while still holding an item).
+/// how a seat stops once nothing is left for it; a run that finished
+/// normally with an item in hand (`State::in_hand`), which is `holding`,
+/// since that item is the seat's to carry to its merge; and otherwise
+/// `ended` (killed, or an error).
 pub fn stopped(
     end: crate::runner::RunEnd,
     faulted: bool,
@@ -133,8 +244,9 @@ pub fn stopped(
         RunEnd::UsageLimit { resets } => ("usage_limit", resets),
         _ if faulted => ("setup_fault", None),
         _ if paused => ("paused", None),
-        RunEnd::Finished if !holds && !claimable.is_empty() => ("work_ready", None),
-        RunEnd::Finished if !holds => ("nothing_left", None),
+        RunEnd::Finished if holds => ("holding", None),
+        RunEnd::Finished if !claimable.is_empty() => ("work_ready", None),
+        RunEnd::Finished => ("nothing_left", None),
         _ => ("ended", None),
     };
     let ready = if reason == "work_ready" {
@@ -175,6 +287,8 @@ pub fn stopped_words(s: &Stopped) -> String {
         ("paused", _) => "paused by the person".into(),
         ("work_ready", _) => format!("work ready for it: {}", s.ready.join(", ")),
         ("nothing_left", _) => "nothing left to claim".into(),
+        ("holding", _) => "finished with an item in hand".into(),
+        ("waiting", _) => "waiting for more".into(),
         _ => "ended".into(),
     }
 }
@@ -263,23 +377,98 @@ pub fn ago(seconds: u64) -> String {
     }
 }
 
-/// `(path, branch)` for every worktree of the repository at `root`.
-pub fn worktrees(root: &Path) -> Vec<(PathBuf, String)> {
-    let Some(list) = git(root, &["worktree", "list", "--porcelain"]) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut path = None;
-    for line in list.lines() {
-        if let Some(p) = line.strip_prefix("worktree ") {
-            path = Some(PathBuf::from(p));
-        } else if let Some(b) = line.strip_prefix("branch refs/heads/")
-            && let Some(p) = path.take()
-        {
-            out.push((p, b.to_owned()));
-        }
-    }
-    out
+/// A worktree git has registered for the repository: where it is, and
+/// the branch it has checked out, `None` when its head is detached (as
+/// it is while a rebase is unfinished there).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+}
+
+/// Every worktree of the repository at `root`, as `git worktree list
+/// --porcelain` gives them.
+pub fn worktrees(root: &Path) -> Vec<Worktree> {
+    git(root, &["worktree", "list", "--porcelain"])
+        .map(|list| worktrees_listed(&list))
+        .unwrap_or_default()
+}
+
+/// The worktrees in `list`, the output of `git worktree list
+/// --porcelain`: a stanza per worktree, its first line `worktree
+/// <path>`, with a `branch refs/heads/<name>` line when it is on a
+/// branch.
+pub fn worktrees_listed(list: &str) -> Vec<Worktree> {
+    list.split("\n\n")
+        .filter_map(|stanza| {
+            let path = stanza.lines().find_map(|l| l.strip_prefix("worktree "))?;
+            let branch = stanza
+                .lines()
+                .find_map(|l| l.strip_prefix("branch refs/heads/"));
+            Some(Worktree {
+                path: PathBuf::from(path),
+                branch: branch.map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// `seat`'s worktree, among `trees`: the one git has registered at the
+/// path the configuration gives for the seat (`Config::worktree_path`),
+/// whatever it has checked out. This is the one statement of where a
+/// seat's worktree is; `None` when git has no worktree there.
+pub fn seat_worktree<'a>(p: &Project, trees: &'a [Worktree], seat: &str) -> Option<&'a Worktree> {
+    let place = real(&p.config.worktree_path(&p.root, seat));
+    trees.iter().find(|t| real(&t.path) == place)
+}
+
+/// `path` with its links resolved, where it exists; as given otherwise.
+/// Git and the configuration may name one directory by two paths (a
+/// temporary directory behind a link, say).
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// A rebase left unfinished in a worktree: the branch being rebased,
+/// and what onto, as git records it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Rebase {
+    /// The branch the rebase is of.
+    pub branch: String,
+    /// What it is onto: a branch whose tip is that commit, or the
+    /// commit's short hash where no branch is there.
+    pub onto: String,
+}
+
+/// The rebase unfinished in the worktree at `dir`, if any, read from the
+/// state git keeps for it in the worktree's own git directory.
+pub fn rebase_in(dir: &Path) -> Option<Rebase> {
+    ["rebase-merge", "rebase-apply"].iter().find_map(|kind| {
+        let state = PathBuf::from(git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", kind],
+        )?);
+        let head = std::fs::read_to_string(state.join("head-name")).ok()?;
+        let onto = std::fs::read_to_string(state.join("onto")).ok()?;
+        let onto = onto.trim();
+        let named = git(
+            dir,
+            &[
+                "for-each-ref",
+                "--points-at",
+                onto,
+                "--format=%(refname:short)",
+                "refs/heads",
+            ],
+        )
+        .and_then(|b| b.lines().next().map(str::to_owned));
+        Some(Rebase {
+            branch: head.trim().trim_start_matches("refs/heads/").to_owned(),
+            onto: named
+                .or_else(|| git(dir, &["rev-parse", "--short", onto]))
+                .unwrap_or_else(|| onto.to_owned()),
+        })
+    })
 }
 
 /// The open phase's branch, when phase branches are on and it exists.
@@ -308,34 +497,43 @@ pub fn phase_branch(p: &Project, l: &Loaded) -> Option<String> {
 pub fn checked_out(root: &Path, branch: &str) -> Option<PathBuf> {
     worktrees(root)
         .into_iter()
-        .find(|(_, b)| b == branch)
-        .map(|(p, _)| p)
+        .find(|t| t.branch.as_deref() == Some(branch))
+        .map(|t| t.path)
 }
 
 pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let trees = worktrees(&p.root);
     let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]);
     let phase_branch = phase_branch(p, l).or_else(|| here.clone());
-    let runs = p.root.join(crate::project::DIR).join("runs");
+    let runs = p.runs_dir();
+    let work = crate::work::running(&p.root);
+    let holder = crate::merge_lock::holder(&p.root);
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
         .agents
         .iter()
         .map(|(name, cfg)| {
-            let claim = claim_of(l, name);
+            let (claim, claim_state) = in_hand_of(l, name).unzip();
             let reads = reads_latest(l, &runs, name, cfg);
             let adapter = crate::adapter::named(cfg.runner.as_deref());
-            // Its own worktree if it writes and has one. Otherwise an
-            // auditor, an advisor, and a lead working at width one, use
-            // the main checkout; a builder without one has nowhere to
-            // work yet.
-            let (worktree, branch) = match trees.iter().find(|(_, b)| b == name) {
-                Some((path, b)) if cfg.role.writes() => (Some(path.clone()), Some(b.clone())),
-                _ if cfg.role != Role::Builder => (Some(p.root.clone()), here.clone()),
-                _ => (None, None),
+            // Its own worktree if it writes and has one, whatever that
+            // has checked out. Otherwise an auditor, an advisor, and a
+            // lead working at width one, use the main checkout; a
+            // builder without one has nowhere to work yet.
+            let (worktree, branch, rebase) = match seat_worktree(p, &trees, name) {
+                Some(t) if cfg.role.writes() => {
+                    (Some(t.path.clone()), t.branch.clone(), rebase_in(&t.path))
+                }
+                _ if cfg.role != Role::Builder => (Some(p.root.clone()), here.clone(), None),
+                _ => (None, None, None),
             };
-            let (ahead, behind) = match (&branch, &phase_branch) {
+            // While a rebase is unfinished, its branch is the seat's
+            // work, measured against the phase branch as any other.
+            let measured = branch
+                .clone()
+                .or_else(|| rebase.as_ref().map(|r| r.branch.clone()));
+            let (ahead, behind) = match (&measured, &phase_branch) {
                 (Some(b), Some(ph)) if b != ph => git(
                     &p.root,
                     &[
@@ -369,7 +567,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let stopped = if running {
                 None
             } else {
-                stop_of(
+                let st = stop_of(
                     &runs,
                     name,
                     reads,
@@ -377,14 +575,17 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     paused,
                     claim.is_some(),
                     claimable(l, cfg.role),
-                )
+                );
+                shown_stop(p, name, st)
             };
             Seat {
                 seat: name.clone(),
                 role: cfg.role,
                 worktree,
                 branch,
+                rebase,
                 claim,
+                claim_state,
                 ahead,
                 behind,
                 uncommitted,
@@ -395,6 +596,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flatten(),
                 faults,
                 stopped,
+                last_run: last_run_use(l, name),
                 next: next_of(name, running, cfg),
                 runner: adapter
                     .map(|a| a.name().to_owned())
@@ -409,17 +611,77 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
+                work: work_of(&work, holder.as_ref(), name),
             }
+        })
+        .collect()
+}
+
+/// Of the work running apart from its command, `seat`'s, with where each
+/// merge stands with the merge lock that `holder` holds.
+pub fn work_of(
+    work: &[crate::work::Running],
+    holder: Option<&crate::merge_lock::Holder>,
+    seat: &str,
+) -> Vec<crate::schema::SeatWork> {
+    work.iter()
+        .filter(|w| w.seat == seat)
+        .map(|w| crate::schema::SeatWork {
+            item: w.item,
+            command: w.kind.word().to_owned(),
+            waited: w.waited,
+            merge_lock: holder
+                .filter(|_| w.kind == crate::work::Kind::Merge)
+                .map(|h| crate::schema::SeatMergeLock {
+                    holds: h.of == w.item.to_string(),
+                    holder: h.of.clone(),
+                    holder_seat: h.seat.clone(),
+                }),
         })
         .collect()
 }
 
 /// The lock a seat's live run holds, which also names its process.
 pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
-    p.root
-        .join(crate::project::DIR)
-        .join("runs")
-        .join(format!("{seat}.lock"))
+    p.runs_dir().join(format!("{seat}.lock"))
+}
+
+/// The lock a seat's process holds while it waits for more work
+/// (`crate::wait`), which also names the process.
+pub fn wait_lock_file(p: &Project, seat: &str) -> PathBuf {
+    p.runs_dir().join(crate::wait::lock_name(seat))
+}
+
+/// Whether a process is waiting to start `seat` again: whether its wait
+/// lock is owned. No lock file, or one that is free, is no wait.
+pub fn waiting(p: &Project, seat: &str) -> bool {
+    crate::lock::owned(&wait_lock_file(p, seat)) == Some(true)
+}
+
+/// A stopped seat's stop as shown: `waiting` while a process waits to
+/// start it again, and otherwise as its run ended.
+fn shown_stop(p: &Project, seat: &str, stopped: Option<Stopped>) -> Option<Stopped> {
+    stopped.map(|st| {
+        if waiting(p, seat) {
+            Stopped {
+                reason: "waiting",
+                resets: None,
+                ready: Vec::new(),
+            }
+        } else {
+            st
+        }
+    })
+}
+
+/// A stopped seat's state in words, for a seat in `role`: what it waits
+/// for, or why it stopped.
+pub fn stop_said(st: &Stopped, role: Role) -> String {
+    if st.reason == "waiting" {
+        format!("waiting for {}", crate::wait::waits_for(role))
+    } else {
+        format!("stopped: {}", stopped_words(st))
+    }
 }
 
 /// Whether the process holding a seat's run is alive: whether its run
@@ -427,13 +689,7 @@ pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
 /// before run locks were kept, or a lock that cannot be tried), alive:
 /// a live run must never be cleared.
 pub fn run_alive(p: &Project, seat: &str) -> bool {
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .open(run_lock_file(p, seat))
-    else {
-        return true;
-    };
-    !matches!(file.try_lock(), Ok(()))
+    crate::lock::owned(&run_lock_file(p, seat)) != Some(false)
 }
 
 /// Whether a seat that follows decisions up is running now: any seat
@@ -482,13 +738,17 @@ pub fn reads(p: &Project, l: &Loaded) -> Reads {
     }
 }
 
-/// The item `seat` holds, if any.
-fn claim_of(l: &Loaded, seat: &str) -> Option<String> {
-    l.state
-        .items
-        .values()
-        .find(|i| matches!(&i.state, ItemState::Claimed { agent } if agent.0 == seat))
-        .map(|i| i.id.to_string())
+/// The first item `seat` has in hand (`State::in_hand`), if any, with
+/// its state: `claimed`, or `done` for one finished and not merged.
+pub fn in_hand_of(l: &Loaded, seat: &str) -> Option<(String, &'static str)> {
+    let seat = AgentName(seat.to_owned());
+    l.state.in_hand(&seat).next().map(|i| {
+        let state = match i.state {
+            ItemState::Done { .. } => "done",
+            _ => "claimed",
+        };
+        (i.id.to_string(), state)
+    })
 }
 
 /// Every seat as `ris summary` shows it: whether its agent is running,
@@ -505,7 +765,7 @@ pub fn summary_seats(
     l: &Loaded,
     alive: &dyn Fn(&str) -> bool,
 ) -> Vec<crate::schema::SummarySeat> {
-    let runs = p.root.join(crate::project::DIR).join("runs");
+    let runs = p.runs_dir();
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
     p.config
@@ -513,14 +773,14 @@ pub fn summary_seats(
         .iter()
         .map(|(name, cfg)| {
             let seat = AgentName(name.clone());
-            let claim = claim_of(l, name);
+            let (claim, claim_state) = in_hand_of(l, name).unzip();
             let reads = reads_latest(l, &runs, name, cfg);
             let running = l.state.running.contains_key(&seat) && alive(name);
             let faulted = l.state.faults.get(&seat).is_some_and(|f| !f.is_empty());
             let stopped = if running {
                 None
             } else {
-                stop_of(
+                let st = stop_of(
                     &runs,
                     name,
                     reads,
@@ -528,7 +788,8 @@ pub fn summary_seats(
                     l.state.paused.contains(&seat),
                     claim.is_some(),
                     claimable(l, cfg.role),
-                )
+                );
+                shown_stop(p, name, st)
             };
             crate::schema::SummarySeat {
                 seat: name.clone(),
@@ -541,9 +802,19 @@ pub fn summary_seats(
                 attended: !cfg.start,
                 next: next_of(name, running, cfg),
                 claim,
+                claim_state,
             }
         })
         .collect()
+}
+
+/// An item a seat has in hand, as its line names it: the id, and for
+/// one finished and not merged, that it waits for its merge.
+fn in_hand_words(item: &str, state: Option<&str>) -> String {
+    match state {
+        Some("done") => format!("{item} (done, not merged)"),
+        _ => item.to_owned(),
+    }
 }
 
 /// The command that starts the seat `name` when it is not running;
@@ -566,7 +837,7 @@ fn work_ready_next(seat: &str, next: &str) -> String {
 /// command when something does.
 pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
     let doing = match &s.claim {
-        Some(item) => format!("on {item}"),
+        Some(item) => format!("on {}", in_hand_words(item, s.claim_state)),
         None => "idle".to_owned(),
     };
     let mut line = format!("{:<10} ", s.seat);
@@ -582,7 +853,7 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         return line;
     }
     line.push_str(&match &s.stopped {
-        Some(st) => format!("stopped: {}, {doing}", stopped_words(st)),
+        Some(st) => format!("{}, {doing}", stop_said(st, s.role)),
         None if s.attended => format!("attended, {doing}"),
         None => format!("not started, {doing}"),
     });
@@ -594,6 +865,8 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
             }
             Some("work_ready") => format!("; {}", work_ready_next(&s.seat, next)),
             Some("nothing_left") => format!("; `{next}` once there is more for it"),
+            Some("holding") => format!("; `{next}` starts it again to finish what it holds"),
+            Some("waiting") => format!("; it starts again by itself, or `{next}` starts it now"),
             Some("ended") => format!(
                 "; `ris logs {}` shows how it ended, `{next}` starts it again",
                 s.seat
@@ -640,6 +913,19 @@ fn runs_on(s: &Seat) -> String {
     }
 }
 
+/// What a seat's worktree has checked out, as its status line says it:
+/// the branch; or the rebase unfinished there, of which branch onto
+/// what; or, for a worktree on neither, that its head is detached.
+/// Nothing for a seat with no worktree.
+fn checkout_said(s: &Seat) -> String {
+    match (&s.branch, &s.rebase, &s.worktree) {
+        (Some(b), _, _) => format!("  [{b}]"),
+        (None, Some(r), _) => format!("  [rebase of {} onto {} unfinished]", r.branch, r.onto),
+        (None, None, Some(_)) => "  [detached head]".to_owned(),
+        (None, None, None) => String::new(),
+    }
+}
+
 /// A seat as text, `place` being its worktree as shown: everything
 /// about the seat on its first line; for a running seat its last
 /// activity beneath it; for one that stopped with work ready for it,
@@ -647,9 +933,7 @@ fn runs_on(s: &Seat) -> String {
 /// the model, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
     let mut line = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
-    if let Some(b) = &s.branch {
-        line.push_str(&format!("  [{b}]"));
-    }
+    line.push_str(&checkout_said(s));
     if let (Some(a), Some(b)) = (s.ahead, s.behind)
         && (a, b) != (0, 0)
     {
@@ -659,7 +943,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         line.push_str(&format!("  {n} uncommitted"));
     }
     line.push_str(&match &s.claim {
-        Some(c) => format!("  holds {c}"),
+        Some(c) => format!("  holds {}", in_hand_words(c, s.claim_state)),
         None => "  idle".into(),
     });
     if s.running {
@@ -669,7 +953,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         line.push_str("  paused");
     }
     if let Some(st) = &s.stopped {
-        line.push_str(&format!("  stopped: {}", stopped_words(st)));
+        line.push_str(&format!("  {}", stop_said(st, s.role)));
     }
     if let Some(a) = &s.activity {
         if a.stuck {
@@ -687,6 +971,27 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             "\n{:<10} next: {}",
             "",
             work_ready_next(&s.seat, next)
+        ));
+    }
+    for w in &s.work {
+        line.push_str(&format!(
+            "\n{:<10} waiting on `ris {} {}`, running apart from its command{}{}",
+            "",
+            w.command,
+            w.item,
+            if w.waited {
+                ""
+            } else {
+                "; its command was cut off, and run again it joins the work"
+            },
+            match &w.merge_lock {
+                None => String::new(),
+                Some(m) if m.holds => "; it holds the merge lock".to_owned(),
+                Some(m) => format!(
+                    "; it waits for the merge lock, which {} ({}) holds",
+                    m.holder, m.holder_seat
+                ),
+            }
         ));
     }
     for f in &s.faults {
@@ -724,6 +1029,22 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         follow_ups,
         seats.iter().any(|s| s.running && s.role != Role::Auditor),
     ));
+    let reviews = l
+        .state
+        .open_phase()
+        .map_or(Vec::new(), |phase| crate::reviews::standing(l, phase.id));
+    let spot_check = l
+        .state
+        .open_phase()
+        .map(|phase| crate::spot::standing(l, phase.id));
+    if let Some(spot) = &spot_check {
+        text.push_str(&spot.line());
+        text.push('\n');
+    }
+    if !reviews.is_empty() {
+        text.push_str(&crate::reviews::line(&reviews));
+        text.push('\n');
+    }
     text.push_str("--\n+n -n: commits ahead of and behind the phase branch");
     let rows = seats
         .iter()
@@ -732,7 +1053,9 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             role: s.role,
             worktree: s.worktree.as_deref().map(|w| shown(p, w)),
             branch: s.branch.clone(),
+            rebase: s.rebase.clone(),
             claim: s.claim.clone(),
+            claim_state: s.claim_state,
             ahead: s.ahead,
             behind: s.behind,
             uncommitted: s.uncommitted,
@@ -741,11 +1064,13 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             activity: s.activity.clone(),
             faults: s.faults.clone(),
             stopped: s.stopped.clone(),
+            last_run: s.last_run.clone(),
             runner: s.runner.clone(),
             model: s.model.clone(),
             reasoning: s.reasoning.clone(),
             person_setup: s.person_setup,
             held_by: s.held_by.clone(),
+            work: s.work.clone(),
         })
         .collect();
     Output::of(
@@ -753,6 +1078,8 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         &crate::schema::Status {
             seats: rows,
             follow_ups,
+            spot_check,
+            reviews,
         },
     )
 }

@@ -63,6 +63,7 @@ fn scripted(store: &mut SqliteStore) {
             checks: vec![CheckId("test".into())],
             depends_on: vec![],
             carries: vec![],
+            reworks: None,
         },
         &mut s,
     )
@@ -140,6 +141,7 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                 checks: vec![],
                 depends_on: vec![],
                 carries: vec![],
+                reworks: None,
             },
             &mut s,
         )
@@ -306,6 +308,46 @@ fn a_schema_1_file_is_upgraded_in_place() {
 }
 
 #[test]
+fn an_event_of_a_kind_this_build_does_not_know_is_named_as_such() {
+    let mut store = SqliteStore::in_memory().unwrap();
+    scripted(&mut store);
+    // A newer build's event, as it would be stored: a kind this build
+    // has no variant for.
+    store
+        .conn
+        .execute(
+            "UPDATE events SET structure = ?1 WHERE seq = 3",
+            [r#"{"event":"a_kind_no_build_has","seat":"heron"}"#],
+        )
+        .unwrap();
+    assert_eq!(
+        store.read_all(),
+        Err(StoreError::UnknownKind {
+            seq: 3,
+            kind: "a_kind_no_build_has".into()
+        })
+    );
+    assert_eq!(store.read_from(1).unwrap_err(), store.load().unwrap_err());
+}
+
+#[test]
+fn a_structure_that_does_not_decode_for_another_cause_is_the_engines_error() {
+    let known_kind_cut_short = r#"{"event":"run_stopped"}"#;
+    assert!(matches!(
+        decode_structure(7, known_kind_cut_short),
+        Err(StoreError::Backend(_))
+    ));
+    assert!(matches!(
+        decode_structure(7, "not json"),
+        Err(StoreError::Backend(_))
+    ));
+    assert!(matches!(
+        decode_structure(7, r#"{"event":"run_stopped","seat":"heron","status":0}"#),
+        Ok(Structure::RunStopped { .. })
+    ));
+}
+
+#[test]
 fn redacted_text_round_trips_as_null() {
     let mut store = SqliteStore::in_memory().unwrap();
     let state = State::default();
@@ -331,16 +373,149 @@ fn redacted_text_round_trips_as_null() {
     );
 }
 
+/// A second taker waits for as long as the lock is held, through many
+/// turns of its wait, and takes it once it is let go.
 #[test]
-fn the_merge_lock_excludes_and_is_released_on_drop() {
+fn the_merge_lock_is_waited_for_while_it_is_held() {
+    use std::time::Duration;
     let path = temp_db("lock");
-    let held = MergeLock::acquire(&path, std::time::Duration::from_millis(0)).unwrap();
+    let held = MergeLock::acquire(&path, Duration::from_millis(0)).unwrap();
+    let (taken, told) = std::sync::mpsc::channel();
+    let waiter = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let lock = MergeLock::acquire(&path, Duration::from_millis(10));
+            taken.send(lock.is_ok()).unwrap();
+            lock
+        })
+    };
+    // A fixed wait, whose length is what is checked: thirty turns of
+    // the waiter's wait pass and it has neither taken the lock nor given
+    // up.
+    std::thread::sleep(Duration::from_millis(300));
     assert!(
-        MergeLock::acquire(&path, std::time::Duration::from_millis(50)).is_err(),
-        "a second holder waits, then gives up"
+        told.try_recv().is_err(),
+        "the waiter is still waiting past its turn"
     );
     drop(held);
-    MergeLock::acquire(&path, std::time::Duration::from_millis(0)).unwrap();
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(30)),
+        Ok(true),
+        "the waiter takes the lock once it is let go"
+    );
+    // Dropped, the waiter's lock is let go in turn.
+    drop(waiter.join().unwrap().unwrap());
+    MergeLock::acquire(&path, Duration::from_millis(0)).unwrap();
+}
+
+/// The variable that names, to [`hold_the_merge_lock_until_killed`], the
+/// lock to take.
+const HOLD_LOCK_AT: &str = "RIS_TEST_HOLD_MERGE_LOCK_AT";
+
+/// Not a test of its own: the child process of
+/// [`the_merge_lock_is_let_go_when_its_holder_dies`]. It takes the lock
+/// named by [`HOLD_LOCK_AT`], writes a file beside it to say so, and
+/// blocks on its standard input, which is never closed, until killed.
+/// Run with no such variable, as in a run of every test with the ignored
+/// ones included, it is not that child, and returns at once.
+#[test]
+#[ignore = "run only as the child of the_merge_lock_is_let_go_when_its_holder_dies"]
+fn hold_the_merge_lock_until_killed() {
+    let Some(path) = std::env::var_os(HOLD_LOCK_AT).map(PathBuf::from) else {
+        return;
+    };
+    let _held = MergeLock::acquire(&path, std::time::Duration::from_millis(10)).unwrap();
+    std::fs::write(path.with_extension("held"), "").unwrap();
+    let _ = std::io::stdin().lines().count();
+}
+
+/// The operating system lets the lock go when the process that holds it
+/// dies, without its letting go: a held lock has a live holder, which is
+/// why a merge may wait for it for as long as it is held.
+#[test]
+fn the_merge_lock_is_let_go_when_its_holder_dies() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let path = temp_db("lock-holder-dies");
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "tests::hold_the_merge_lock_until_killed",
+        ])
+        .env(HOLD_LOCK_AT, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // `kill` and `wait` take `&mut self`: std offers no other way.
+    let mut child = child;
+    let bound = Instant::now() + Duration::from_secs(60);
+    let held = path.with_extension("held");
+    while !held.exists() {
+        assert!(Instant::now() < bound, "the child took the lock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (taken, told) = std::sync::mpsc::channel();
+    let waiter = {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let lock = MergeLock::acquire(&path, Duration::from_millis(10));
+            taken.send(lock.is_ok()).unwrap();
+            lock
+        })
+    };
+    // A fixed wait, whose length is what is checked: for thirty turns of
+    // the waiter's wait, the lock stays with the child.
+    assert!(
+        told.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the lock is not taken while the child holds it"
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(30)),
+        Ok(true),
+        "the waiter takes the lock once its holder is killed"
+    );
+    drop(waiter.join().unwrap().unwrap());
+}
+
+/// A try at the lock takes it when it is free, and gives none at once
+/// while another holds it.
+#[test]
+fn a_try_at_the_merge_lock_does_not_wait() {
+    let path = temp_db("lock-try");
+    let held = MergeLock::try_acquire(&path)
+        .unwrap()
+        .expect("a free lock is taken");
+    assert!(
+        MergeLock::try_acquire(&path).unwrap().is_none(),
+        "a held lock is not taken"
+    );
+    drop(held);
+    assert!(
+        MergeLock::try_acquire(&path).unwrap().is_some(),
+        "a lock let go is taken"
+    );
+}
+
+/// A lock that cannot be taken for a cause other than another holder is
+/// refused at once, in words that say so.
+#[test]
+fn the_merge_lock_says_why_it_was_not_taken() {
+    let path = temp_db("lock-nowhere")
+        .join("no such directory")
+        .join("merge.lock");
+    let err = MergeLock::acquire(&path, std::time::Duration::from_millis(10))
+        .err()
+        .expect("a lock in a directory that does not exist is not taken")
+        .to_string();
+    assert!(
+        err.contains("could not be taken, for a cause other than another merge holding it"),
+        "{err}"
+    );
 }
 
 /// The append-path bench: at least a hundred times five agents'
@@ -368,6 +543,7 @@ fn append_path_has_headroom() {
                 checks: vec![CheckId("test".into())],
                 depends_on: vec![],
                 carries: vec![],
+                reworks: None,
             }
         };
         let events = seal(&state, apply(&state, &c).unwrap(), NOW, &mut salt);

@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use ris::config::{AgentConfig, ChecksConfig, Role, RunnerConfig};
 use ris::runner::GitDirs;
 
-use super::{Places, agent_args};
+use ris::project::CliError;
+
+use super::{Outcome, Places, agent_args, handed_on, start_of, started_line};
 
 /// The value that follows `flag` in `args`.
 fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
@@ -45,6 +47,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
         git: Some(&git),
+        rebase: None,
     };
     let checks = ChecksConfig::default();
     let claude = ris::adapter::named(None).unwrap();
@@ -163,6 +166,7 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
         git: None,
+        rebase: None,
     };
     let checks = ChecksConfig::default();
     // What shows each adapter's run leaves the person's setup out.
@@ -219,6 +223,7 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
         rules: Path::new("repo/OSIRIS.md"),
         dir: Path::new("repo-rook"),
         git: None,
+        rebase: None,
     };
     let checks = ChecksConfig::default();
     let mut runner = RunnerConfig::default();
@@ -274,4 +279,92 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
             assert!(allowed(args).contains("Bash(cat *)"), "{adapter}: {args:?}");
         }
     }
+}
+
+/// A start still running when `ris up` stops watching is started; one
+/// that exited is said with the first line it printed: failed when it
+/// exited with failure, already stopped when with success.
+#[test]
+fn a_start_is_said_by_whether_and_how_it_exited_and_what_it_printed() {
+    let printed = "could not run `no-such-tool` for wren: not found\n  next: install it\n";
+    let running = start_of("wren", None, printed);
+    assert_eq!(running.outcome, Outcome::Running);
+    assert_eq!(running.line, started_line("wren"));
+    let failed = start_of("wren", Some(false), printed);
+    assert_eq!(failed.outcome, Outcome::Failed);
+    assert_eq!(
+        failed.line,
+        "wren: failed to start: could not run `no-such-tool` for wren: not found"
+    );
+    let stopped = start_of("wren", Some(true), "nothing to claim\n");
+    assert_eq!(stopped.outcome, Outcome::Stopped);
+    assert_eq!(
+        stopped.line,
+        "wren: started and already stopped: nothing to claim"
+    );
+    assert_eq!(stopped.seat, "wren");
+}
+
+/// The arguments `e` is handed over with, where it is a hand-over.
+fn carried(e: &CliError) -> Option<Vec<&str>> {
+    match e {
+        CliError::HandOver { args, .. } => Some(args.iter().map(String::as_str).collect()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
+    // What a read fails with once the process has appended its run's
+    // start: no other command is handed over then.
+    let interrupted = CliError::Interrupted {
+        kind: "spot_picked".into(),
+        seq: 42,
+        recorded: vec!["run_started (event 40)".into()],
+    };
+    let handed = handed_on(interrupted, "wren", true, true, Some(0));
+    assert_eq!(
+        carried(&handed),
+        Some(vec![
+            "seat",
+            "start",
+            "wren",
+            "--after-run",
+            "--status=0",
+            "--quiet",
+            "--wait"
+        ])
+    );
+    let met = handed.newer_log().unwrap();
+    assert_eq!((met.kind, met.seq), ("spot_picked", 42));
+    assert!(met.recorded.is_empty());
+}
+
+#[test]
+fn a_hand_over_already_made_keeps_its_own_arguments() {
+    let handed = handed_on(CliError::Other("x".into()), "wren", false, false, Some(1));
+    assert!(matches!(handed, CliError::Other(_)));
+    let first = handed_on(
+        CliError::Interrupted {
+            kind: "spot_picked".into(),
+            seq: 42,
+            recorded: vec!["run_started (event 40)".into()],
+        },
+        "wren",
+        false,
+        true,
+        Some(3),
+    );
+    let again = handed_on(first, "wren", false, true, Some(0));
+    assert_eq!(
+        carried(&again),
+        Some(vec![
+            "seat",
+            "start",
+            "wren",
+            "--after-run",
+            "--status=3",
+            "--wait"
+        ])
+    );
 }

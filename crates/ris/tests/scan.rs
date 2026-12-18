@@ -3,27 +3,18 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+
+mod common;
+use common::{Run, ris};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
-}
-
-fn ris(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
 }
 
 fn repo(name: &str) -> PathBuf {
@@ -35,7 +26,7 @@ fn repo(name: &str) -> PathBuf {
     fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "base"]);
-    assert!(ris(&dir, &["init", "--local"]).status.success());
+    assert!(ris(&dir, "person", &["init", "--local"]).status.success());
     dir
 }
 
@@ -51,14 +42,14 @@ fn untracked_and_explicitly_named_ignored_files_are_scanned() {
     fs::write(dir.join("new.md"), canary()).unwrap();
     fs::write(dir.join("ignored.txt"), canary()).unwrap();
 
-    let named = ris(&dir, &["scan", "new.md"]);
+    let named = ris(&dir, "person", &["scan", "new.md"]);
     assert_eq!(
         named.status.code(),
         Some(2),
         "a new, untracked file is read"
     );
 
-    let whole = ris(&dir, &["scan"]);
+    let whole = ris(&dir, "person", &["scan"]);
     assert_eq!(
         whole.status.code(),
         Some(2),
@@ -67,10 +58,10 @@ fn untracked_and_explicitly_named_ignored_files_are_scanned() {
 
     fs::remove_file(dir.join("new.md")).unwrap();
     assert!(
-        ris(&dir, &["scan"]).status.success(),
+        ris(&dir, "person", &["scan"]).status.success(),
         "an ignored file is not read unless named"
     );
-    let ignored = ris(&dir, &["scan", "ignored.txt"]);
+    let ignored = ris(&dir, "person", &["scan", "ignored.txt"]);
     assert_eq!(
         ignored.status.code(),
         Some(2),
@@ -84,15 +75,15 @@ fn untracked_and_explicitly_named_ignored_files_are_scanned() {
 fn scanning_nothing_is_not_clean() {
     let dir = repo("nothing");
     fs::create_dir_all(dir.join("empty")).unwrap();
-    let empty = ris(&dir, &["scan", "empty"]);
+    let empty = ris(&dir, "person", &["scan", "empty"]);
     assert!(!empty.status.success(), "an empty directory is not clean");
     assert!(!String::from_utf8_lossy(&empty.stdout).contains("clean"));
 
-    let missing = ris(&dir, &["scan", "no-such-file.md"]);
+    let missing = ris(&dir, "person", &["scan", "no-such-file.md"]);
     assert!(!missing.status.success(), "a typo is not clean");
 
     fs::write(dir.join("fine.md"), "nothing to see\n").unwrap();
-    let fine = ris(&dir, &["scan", "fine.md"]);
+    let fine = ris(&dir, "person", &["scan", "fine.md"]);
     assert!(fine.status.success());
     assert!(String::from_utf8_lossy(&fine.stdout).contains("clean: 1 file(s)"));
 }

@@ -5,6 +5,7 @@
 //! closed.
 
 mod common;
+use common::Run as _;
 
 use std::fs;
 use std::path::PathBuf;
@@ -36,8 +37,7 @@ impl Scratch {
             .args(["init", "-q", "-b", "main"])
             .current_dir(&s.repo)
             .envs(common::GIT_IDENTITY)
-            .output()
-            .unwrap();
+            .run();
         assert!(git.status.success(), "git init");
         s.ok(None, &["init", "--local"]);
         fs::write(
@@ -51,16 +51,7 @@ impl Scratch {
 
     /// `ris <args>` as `agent`, or the person with none.
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ris"))
-            .args(args)
-            .current_dir(&self.repo)
-            .envs(common::GIT_IDENTITY)
-            .env_remove("RIS_ROOT")
-            .env_remove("RIS_SEAT")
-            .env("RIS_AGENT", agent.unwrap_or("person"))
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap()
+        common::ris(&self.repo, agent.unwrap_or("person"), args)
     }
 
     /// As `ris`, which must succeed.
@@ -315,17 +306,16 @@ fn each_decision_carries_the_phase_open_when_it_was_taken() {
         .args(["commit", "-q", "--allow-empty", "-m", "start"])
         .current_dir(&s.repo)
         .envs(common::GIT_IDENTITY)
-        .output()
-        .unwrap();
+        .run();
     assert!(git.status.success(), "git commit");
     s.mechanical("Before any phase?");
     s.ok(None, &["phase", "open", "the first work"]);
     s.mechanical("In the first?");
-    s.ok(None, &["phase", "close", "--unreviewed"]);
+    s.ok(None, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     s.mechanical("Between the two?");
     s.ok(None, &["phase", "open", "the second work"]);
     s.mechanical("In the second?");
-    s.ok(None, &["phase", "close", "--unreviewed"]);
+    s.ok(None, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     s.ok(None, &["phase", "open", "the third work"]);
 
     let doc = s.decisions();

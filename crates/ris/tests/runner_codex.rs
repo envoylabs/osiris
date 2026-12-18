@@ -10,19 +10,21 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
+
+mod common;
+use common::Run;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
         .args(args)
         .current_dir(dir)
-        .output()
-        .unwrap();
+        .run();
     assert!(out.status.success(), "git {}", args.join(" "));
 }
 
@@ -42,19 +44,14 @@ struct World {
 
 impl World {
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ris"))
+        common::ris_command(&self.repo, Some(agent.unwrap_or("person")))
             .args(args)
-            .current_dir(&self.repo)
-            .env("RIS_AGENT", agent.unwrap_or("person"))
-            .env_remove("RIS_ROOT")
-            .env("NO_COLOR", "1")
             .env("PATH", &self.bin)
             .env("HOME", &self.home)
             // The tool's own setup is the one under this home, never the
             // machine's.
             .env_remove("CODEX_HOME")
-            .output()
-            .unwrap()
+            .run()
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -75,14 +72,12 @@ impl World {
     fn hook_answer(&self, command: &str, asked: &str) -> String {
         let words: Vec<&str> = command.split(' ').collect();
         assert_eq!(words[0], "ris", "{command}");
-        let mut hook = Command::new(env!("CARGO_BIN_EXE_ris"))
+        let mut hook = common::ris_command(&self.home, None)
             .args(&words[1..])
-            .current_dir(&self.home)
-            .env_remove("RIS_AGENT")
-            .env_remove("RIS_ROOT")
             .env("PATH", &self.bin)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .process_group(0)
             .spawn()
             .unwrap();
         let call = serde_json::json!({
@@ -95,7 +90,7 @@ impl World {
             .unwrap()
             .write_all(call.to_string().as_bytes())
             .unwrap();
-        let out = hook.wait_with_output().unwrap();
+        let out = common::finish(hook, command);
         assert!(out.status.success(), "the hook answers: {asked}");
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
@@ -139,15 +134,12 @@ fn world(name: &str) -> World {
 /// reader of the first tool's output would hide, and every argument,
 /// using only what the shell has built in.
 fn install_stand_in(bin: &Path) {
-    let fake = bin.join("codex");
-    fs::write(
-        &fake,
-        "#!/bin/sh\nprintf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$PWD\"\n\
+    common::stand_in(
+        &bin.join("codex"),
+        "printf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$PWD\"\n\
          printf '%s\\n' '{\"type\":\"system\"}'\n\
          for a in \"$@\"; do printf 'ARG %s\\n' \"$a\"; done\n",
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
 /// The arguments the stand-in printed.
@@ -488,16 +480,13 @@ const LIMIT_RUN: &str = include_str!("fixtures/codex/limit.jsonl");
 fn install_playing(bin: &Path, run: &str) {
     let transcript = bin.with_file_name("run.jsonl");
     fs::write(&transcript, run).unwrap();
-    let fake = bin.join("codex");
-    fs::write(
-        &fake,
-        format!(
-            "#!/bin/sh\nwhile IFS= read -r l; do printf '%s\\n' \"$l\"; done < '{}'\n",
+    common::stand_in(
+        &bin.join("codex"),
+        &format!(
+            "while IFS= read -r l; do printf '%s\\n' \"$l\"; done < '{}'\n",
             transcript.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    );
 }
 
 #[test]

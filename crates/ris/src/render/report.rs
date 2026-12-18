@@ -60,6 +60,14 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
         .filter(|d| scope.decision(l, d))
         .partition(|d| d.class == DecisionClass::Substantive);
     let mut s = phase_line(l, phase);
+    let spot_check = crate::spot::totals(l, phase.id)
+        .map(|(places, items)| schema::SpotTotals { places, items });
+    if let Some(t) = &spot_check {
+        s.push_str(&format!(
+            "spot check: {} place(s), {} finding item(s)\n",
+            t.places, t.items
+        ));
+    }
     s.push_str(&branch_line(l, phase));
     s.push_str(&format!(
         "items: {}\n",
@@ -178,6 +186,7 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
     (
         s,
         schema::Report::Phase(Box::new(schema::PhaseReport {
+            spot_check,
             phase: phase_head(l, phase),
             items: items.iter().map(|i| item_json(l, i)).collect(),
             tally: t,
@@ -289,7 +298,9 @@ fn opened_with(l: &Loaded, phase: PhaseId) -> usize {
     let mut unmoved = tagged.clone();
     for e in l.log.iter().skip(at + 1) {
         match &e.structure {
-            Structure::ItemScoped { item, phase: to } if *to == next && unmoved.remove(item) => {}
+            Structure::ItemScoped {
+                item, phase: to, ..
+            } if *to == next && unmoved.remove(item) => {}
             _ => break,
         }
     }

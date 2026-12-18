@@ -4,20 +4,11 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 
 use serde_json::Value;
 
-fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", agent)
-        .env_remove("RIS_ROOT")
-        .env("NO_COLOR", "1")
-        .output()
-        .unwrap()
-}
+mod common;
+use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -127,7 +118,7 @@ fn an_advisor_adds_sends_and_raises_and_does_nothing_else() {
             "b",
         ],
         &["check"],
-        &["phase", "close", "--unreviewed"],
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
         &["item", "supersede", "I-1", "--by", "I-1"],
         &["action", "raise", "x", "--done-when", "y"],
         &["worktree", "kite"],

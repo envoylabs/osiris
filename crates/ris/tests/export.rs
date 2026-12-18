@@ -3,23 +3,15 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
 
 use ris_core::event::{Event, verify};
 use ris_core::state::State;
 
-fn ris(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ris"))
-        .args(args)
-        .current_dir(dir)
-        .env("RIS_AGENT", "person")
-        .env_remove("RIS_ROOT")
-        .output()
-        .unwrap()
-}
+mod common;
+use common::ris;
 
 fn ok(dir: &Path, args: &[&str]) {
-    let out = ris(dir, args);
+    let out = ris(dir, "person", args);
     assert!(
         out.status.success(),
         "ris {}: {}",
@@ -30,14 +22,17 @@ fn ok(dir: &Path, args: &[&str]) {
 
 #[test]
 fn closed_phases_export_verify_and_replay() {
-    let base = std::env::temp_dir().join(format!("ris-export-{}", std::process::id()));
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ris-export-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let repo = base.join("repo");
     fs::create_dir_all(&repo).unwrap();
     ok(&repo, &["init"]);
     let config = repo.join(".osiris/config.toml");
     // The denylist gate refuses the first phase until it is filled.
-    let r = ris(&repo, &["phase", "open", "first"]);
+    let r = ris(&repo, "person", &["phase", "open", "first"]);
     assert_eq!(r.status.code(), Some(1));
     let c = fs::read_to_string(&config).unwrap();
     fs::write(
@@ -50,10 +45,10 @@ fn closed_phases_export_verify_and_replay() {
     .unwrap();
     ok(&repo, &["phase", "open", "first"]);
     ok(&repo, &["item", "add", "one"]);
-    ok(&repo, &["phase", "close", "--unreviewed"]);
+    ok(&repo, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     ok(&repo, &["phase", "open", "second"]);
     ok(&repo, &["item", "add", "the acme thing"]);
-    ok(&repo, &["phase", "close", "--unreviewed"]);
+    ok(&repo, &["phase", "close", "--unreviewed", "--skip-reviews"]);
     ok(&repo, &["phase", "open", "third, still open"]);
 
     let out = base.join("out");
@@ -70,10 +65,11 @@ fn closed_phases_export_verify_and_replay() {
     );
     // Another machine can verify the chain and replay the state.
     let v = verify(&log).unwrap();
-    // Three events a phase (open, add, close), and between the two the
-    // event that cleared the tag of P-1's unmerged item. The one that
-    // cleared P-2's follows its close, in the phase still open.
-    assert_eq!(v.len, 7);
+    // Seven events a phase (open, add, three reviews and a spot check
+    // skipped, close), and between the two the event that
+    // cleared the tag of P-1's unmerged item. The one that cleared
+    // P-2's follows its close, in the phase still open.
+    assert_eq!(v.len, 15);
     let state = State::fold(&log).unwrap();
     assert_eq!(state.items.len(), 2);
     assert_eq!(state.phases.len(), 2);
@@ -81,7 +77,7 @@ fn closed_phases_export_verify_and_replay() {
     // Exporting again is a no-op; a file that changed is refused.
     ok(&repo, &["export", out.to_str().unwrap()]);
     fs::write(out.join("P-1.jsonl"), "tampered\n").unwrap();
-    let r = ris(&repo, &["export", out.to_str().unwrap()]);
+    let r = ris(&repo, "person", &["export", out.to_str().unwrap()]);
     assert_eq!(r.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&r.stderr).contains("P-1.jsonl exists and differs"));
 
@@ -93,7 +89,7 @@ fn closed_phases_export_verify_and_replay() {
     );
     fs::write(&config, c).unwrap();
     let fresh = base.join("fresh");
-    let r = ris(&repo, &["export", fresh.to_str().unwrap()]);
+    let r = ris(&repo, "person", &["export", fresh.to_str().unwrap()]);
     assert_eq!(r.status.code(), Some(1));
     let err = String::from_utf8_lossy(&r.stderr);
     assert!(
@@ -101,4 +97,5 @@ fn closed_phases_export_verify_and_replay() {
         "{err}"
     );
     assert!(!fresh.exists(), "nothing was written");
+    fs::remove_dir_all(&base).unwrap();
 }

@@ -1,6 +1,7 @@
-//! The page of four views, run: the page `compose` writes is taken
-//! apart and its five scripts (the progress view's, the map's, the
-//! backlog's, the decisions' and the shell's) run in a JavaScript engine
+//! The page of five views, run: the page `compose` writes is taken
+//! apart and its six scripts (the progress view's, the map's, the
+//! backlog's, the decisions', the metrics' and the shell's) run in a
+//! JavaScript engine
 //! against the stand-in for the browser (`crate::page_stand_in`), with
 //! the helpers
 //! of the pages it is made of and its own (`work_page.js`). d3 is a
@@ -24,6 +25,7 @@ const MAP_HELPERS: &str = include_str!("../../tests/map_page.js");
 const PROGRESS_HELPERS: &str = include_str!("progress_page.js");
 const BACKLOG_HELPERS: &str = include_str!("backlog_page.js");
 const DECISIONS_HELPERS: &str = include_str!("decisions_page.js");
+const METRICS_HELPERS: &str = include_str!("metrics_page.js");
 const HELPERS: &str = include_str!("work_page.js");
 
 /// The following script's stand-in: it keeps what each view hands it,
@@ -48,7 +50,8 @@ fn progress(goal: &str) -> Value {
             "phase": "P-2", "line": "0 of 1 items merged; 1 not started",
             "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
             "open_decisions": [], "follow_ups": 0, "faults": [], "running": [],
-            "ready_to_close": false, "reviewed": false
+            "ready_to_close": false, "reviewed": false, "reviews": [],
+            "spot_check": {"state": "missing"}
         },
         "next_phase": null,
         "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,
@@ -56,7 +59,8 @@ fn progress(goal: &str) -> Value {
         "graph": {"nodes": [{"id": "I-1", "kind": "item", "state": "ready", "phase": null}],
                   "edges": [], "unlinked": 1},
         "seats": [], "decisions": [], "failed_checks": [], "events": [],
-        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null,
+        "config_unreadable": false
     })
 }
 
@@ -142,6 +146,15 @@ fn decisions() -> Value {
         ],
         "built_at": AT, "stale_after_seconds": 60, "look_error": null
     })
+}
+
+/// The measurements of most tests, as the Metrics view's document has
+/// them for the log of two phases the metrics tests write
+/// (`super::super::metrics::tests::two_phases`): P-2 open, with I-3,
+/// and P-1 closed, with I-1 merged and I-2 not.
+fn metrics() -> Value {
+    let l = super::super::metrics::tests::two_phases();
+    serde_json::to_value(super::super::metrics::view(&l, AT)).unwrap()
 }
 
 /// A changed file with one marked line, so its row can be expanded.
@@ -242,47 +255,34 @@ fn first_map() -> Value {
 }
 
 /// The page's own scripts, in the order they run: the progress view's,
-/// the map's, the backlog's, the decisions' and the shell's, which are
-/// its last five script elements.
+/// the map's, the backlog's, the decisions', the metrics' and the
+/// shell's, which are its last six script elements.
 fn scripts(html: &str) -> Vec<&str> {
     let mut last: Vec<&str> = html
         .rsplit("<script>")
-        .take(5)
+        .take(6)
         .map(|s| &s[..s.find("</script>").expect("a closed script")])
         .collect();
     last.reverse();
     last
 }
 
-/// The first document of each view.
-struct Docs {
-    progress: Value,
-    map: Value,
-    backlog: Value,
-    decisions: Value,
-}
-
 impl Docs {
-    /// `progress` and `map`, with the backlog and the decisions of most
-    /// tests.
+    /// `progress` and `map`, with the backlog, the decisions and the
+    /// metrics of most tests.
     fn of(progress: &Value, map: &Value) -> Self {
         Self {
             progress: progress.clone(),
             map: map.clone(),
             backlog: backlog("Later work."),
             decisions: decisions(),
+            metrics: metrics(),
         }
     }
 
     /// The page with these documents written in, as `compose` writes it.
     fn page(&self, view: View) -> String {
-        compose(
-            &self.progress,
-            &self.map,
-            &self.backlog,
-            &self.decisions,
-            view,
-        )
+        compose(self, view)
     }
 }
 
@@ -309,6 +309,7 @@ fn open_all(docs: &Docs, address: &str, view: View) -> Page {
     page.act("var __progressState = __state;");
     page.act(BACKLOG_HELPERS);
     page.act(DECISIONS_HELPERS);
+    page.act(METRICS_HELPERS);
     page.act(HELPERS);
     page.act(FOLLOW);
     // The stand-in fills one element with its document; the others are
@@ -317,6 +318,7 @@ fn open_all(docs: &Docs, address: &str, view: View) -> Page {
         ("progress-data", &docs.progress),
         ("backlog-data", &docs.backlog),
         ("decisions-data", &docs.decisions),
+        ("metrics-data", &docs.metrics),
     ] {
         page.act(&format!(
             "document.getElementById('{id}').textContent = {};",
@@ -330,13 +332,22 @@ fn open_all(docs: &Docs, address: &str, view: View) -> Page {
     page.act(&format!("__clock({AT});"));
     // The map's drawings are counted from before the shell runs, which
     // is what first has the map drawn.
-    let [progress_view, map_view, backlog_view, decisions_view, shell] = scripts(&html)[..] else {
-        panic!("the page has its five scripts");
+    let [
+        progress_view,
+        map_view,
+        backlog_view,
+        decisions_view,
+        metrics_view,
+        shell,
+    ] = scripts(&html)[..]
+    else {
+        panic!("the page has its six scripts");
     };
     page.act(progress_view);
     page.act(map_view);
     page.act(backlog_view);
     page.act(decisions_view);
+    page.act(metrics_view);
     page.act("__counted();");
     page.act(shell);
     page
@@ -398,9 +409,12 @@ fn only_the_template_s_own_places_are_filled() {
     // A document that holds a place's marker is still one document.
     let mut decided = decisions();
     decided["line"] = json!("/*DECISIONS_DATA*/ <!--DECISIONS_BODY-->");
+    let mut measured = metrics();
+    measured["line"] = json!("/*METRICS_DATA*/ <!--METRICS_BODY-->");
     let html = Docs {
         backlog: backlog("/*BACKLOG_DATA*/ <!--BACKLOG_BODY-->"),
         decisions: decided,
+        metrics: measured,
         ..Docs::of(&progress("/*MAP_DATA*/ <!--MAP_BODY-->"), &first_map())
     }
     .page(View::Progress);
@@ -408,6 +422,7 @@ fn only_the_template_s_own_places_are_filled() {
     assert_eq!(html.matches("id=\"map-head\"").count(), 1);
     assert_eq!(html.matches("id=\"backlog-head\"").count(), 1);
     assert_eq!(html.matches("id=\"decisions-head\"").count(), 1);
+    assert_eq!(html.matches("id=\"metrics-head\"").count(), 1);
     for marker in [
         "/*PROGRESS_STYLE*/",
         "/*MAP_STYLE*/",
@@ -415,6 +430,8 @@ fn only_the_template_s_own_places_are_filled() {
         "/*BACKLOG_SCRIPT*/",
         "/*DECISIONS_STYLE*/",
         "/*DECISIONS_SCRIPT*/",
+        "/*METRICS_STYLE*/",
+        "/*METRICS_SCRIPT*/",
         "/*D3*/",
         "/*FOLLOW*/",
     ] {
@@ -422,11 +439,11 @@ fn only_the_template_s_own_places_are_filled() {
     }
 }
 
-/// The page holds each of the four pages' parts once, the script that
+/// The page holds each of the five pages' parts once, the script that
 /// asks the window for documents, and no element of the map page that
 /// would have the map drawn before its view is shown.
 #[test]
-fn the_page_is_made_of_the_four_pages_parts() {
+fn the_page_is_made_of_the_five_pages_parts() {
     let html = Docs::of(&progress("show the work"), &first_map()).page(View::Progress);
     for id in [
         "progress-head",
@@ -439,6 +456,9 @@ fn the_page_is_made_of_the_four_pages_parts() {
         "decisions-head",
         "decisions-list",
         "decisions-detail",
+        "metrics-head",
+        "metrics-phases",
+        "metrics-detail",
     ] {
         assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
     }
@@ -447,6 +467,7 @@ fn the_page_is_made_of_the_four_pages_parts() {
     assert!(html.contains("window.showProgress = function (doc) {"));
     assert!(html.contains("window.showBacklog = function (doc) {"));
     assert!(html.contains("window.showDecisions = function (doc) {"));
+    assert!(html.contains("window.showMetrics = function (doc) {"));
     assert!(!html.contains("id=\"map-data\""));
     // An id is one element's, across the pages' markup and the shell's.
     let (markup, _, _) = crate::page_stand_in::parts(&html, "work-map-data");
@@ -480,6 +501,7 @@ fn the_test_documents_fit_the_schema() {
     fits("map", &value(&no_map(AT)));
     fits("backlog", &backlog("Later work."));
     fits("decisions", &decisions());
+    fits("metrics", &metrics());
 }
 
 #[test]
@@ -492,6 +514,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
     assert_eq!(w["hidden"]["map"], true);
     assert_eq!(w["hidden"]["backlog"], true);
     assert_eq!(w["hidden"]["decisions"], true);
+    assert_eq!(w["hidden"]["metrics"], true);
     assert_eq!(w["address"], at("progress"));
     assert_eq!(
         read(&mut page, "__progressState()")["title"],
@@ -508,6 +531,7 @@ fn each_view_draws_its_own_document_and_asks_for_it_at_its_own_path() {
             crate::backlog::ASKS,
             crate::decisions::ASKS,
             crate::map_live::ASKS,
+            crate::metrics_view::ASKS,
             crate::progress::ASKS
         ])
     );
@@ -627,6 +651,7 @@ fn focus_in(view: &str, place: &str) -> String {
         ("on a row", "map") => "__rows()[0].focus();".to_owned(),
         ("on a row", "backlog") => "__backlogRow('I-6').focus();".to_owned(),
         ("on a row", "decisions") => "__decisionsRow('D-2').focus();".to_owned(),
+        ("on a row", "metrics") => "__metricsRow('P-1').focus();".to_owned(),
         other => panic!("no such place: {other:?}"),
     }
 }
@@ -644,14 +669,20 @@ fn switched(page: &mut Page) -> (Value, Value, Value) {
 #[test]
 fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     let mut page = open(&progress("show the work"), &first_map(), "");
-    // Each arrow moves through the four views in order and round again,
+    // Each arrow moves through the five views in order and round again,
     // either way, wherever the focus is in the view it leaves; the focus
     // goes along to the control of the view shown.
     let shown = |v: &str| (json!(v), json!(v), json!(at(v)));
     for place in PLACES {
         for (key, order) in [
-            ("ArrowRight", ["map", "backlog", "decisions", "progress"]),
-            ("ArrowLeft", ["decisions", "backlog", "map", "progress"]),
+            (
+                "ArrowRight",
+                ["map", "backlog", "decisions", "metrics", "progress"],
+            ),
+            (
+                "ArrowLeft",
+                ["metrics", "decisions", "backlog", "map", "progress"],
+            ),
         ] {
             let mut from = "progress";
             for to in order {
@@ -687,7 +718,7 @@ fn the_views_are_switched_from_the_keyboard_wherever_the_focus_is() {
     assert_eq!(
         page.eval("__VIEWS.map(function (v) { return __tab(v).tabIndex; }).join()")
             .unwrap(),
-        "-1,0,-1,-1"
+        "-1,0,-1,-1,-1"
     );
 }
 
@@ -1551,4 +1582,250 @@ fn a_changed_address_draws_the_decision_and_filters_it_names() {
     assert_eq!(s["filters"], json!({"kind": "", "phase": "", "by": ""}));
     assert_eq!(listed_ids(&s), ["D-3", "D-2", "D-1"]);
     assert_eq!(s["picked"], "D-2");
+}
+
+fn metrics_state(page: &mut Page) -> Value {
+    read(page, "__metricsState()")
+}
+
+/// The rows of the item table as the view draws them, the heads first,
+/// each a row of its cells' text.
+fn item_rows(state: &Value) -> Vec<Vec<String>> {
+    serde_json::from_value(state["items"].clone()).unwrap()
+}
+
+/// The text of the sums' line that starts with `label`.
+fn sum_line(state: &Value, label: &str) -> String {
+    let lines: Vec<String> = serde_json::from_value(state["sums"].clone()).unwrap();
+    lines
+        .into_iter()
+        .find(|l| l.starts_with(&format!("{label}: ")))
+        .unwrap_or_else(|| panic!("no line {label}"))
+}
+
+/// The Metrics view opens on the phase the document opens on, the open
+/// one, and draws its sums and a row for each of its items, each number
+/// with its unit and what is not known shown so, with why.
+#[test]
+fn the_metrics_view_draws_the_phase_it_opens_on() {
+    let mut page = open(&progress("show the work"), &first_map(), &at("metrics"));
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["metrics"]));
+    assert_eq!(w["hidden"]["metrics"], false);
+    assert_eq!(w["hidden"]["metrics_hint"], false);
+    assert_eq!(w["hidden"]["decisions_hint"], true);
+    let s = metrics_state(&mut page);
+    assert_eq!(
+        s["line"],
+        "what the work cost and how it went, by phase and by item: 2 phase(s), the newest first"
+    );
+    assert_eq!(listed_ids(&s), ["P-2", "P-1"]);
+    assert_eq!(s["picked"], "P-2");
+    assert!(
+        s["heading"].as_str().unwrap().starts_with("P-2  open"),
+        "{s}"
+    );
+    // The sums, as `ris metrics P-2 --json` gives them.
+    assert_eq!(sum_line(&s, "runs"), "runs: 0");
+    assert_eq!(sum_line(&s, "failed checks"), "failed checks: 0");
+    assert_eq!(
+        sum_line(&s, "to merge"),
+        "to merge: not known (item has not merged)"
+    );
+    assert_eq!(
+        sum_line(&s, "turns, largest"),
+        "turns, largest: not known (phase has no runs)"
+    );
+    // A row for its one item, under the table's heads.
+    let rows = item_rows(&s);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0][0], "item");
+    assert_eq!(rows[1][0], "I-3");
+    assert_eq!(rows[1][5], "not known (item has not merged)");
+    // What is not known is marked as such.
+    let unknown: Vec<String> = serde_json::from_value(s["unknown"].clone()).unwrap();
+    assert!(
+        unknown.contains(&"not known (item has not merged)".to_owned()),
+        "{unknown:?}"
+    );
+}
+
+/// Every phase is listed, and choosing one shows it and keeps it in the
+/// page's address, apart from the Decisions view's phase filter; a time
+/// is written with its unit, and the cell keeps the number as the
+/// document has it.
+#[test]
+fn choosing_a_phase_shows_its_sums_and_its_items() {
+    let mut page = open(&progress("show the work"), &first_map(), &at("metrics"));
+    page.act("__fire(__metricsRow('P-1'), 'click');");
+    let s = metrics_state(&mut page);
+    assert_eq!(s["picked"], "P-1");
+    assert_eq!(
+        work(&mut page)["address"],
+        format!("{}&metrics_phase=P-1", at("metrics"))
+    );
+    assert!(s["heading"].as_str().unwrap().starts_with("P-1  closed"));
+    let rows = item_rows(&s);
+    let ids: Vec<&str> = rows[1..].iter().map(|r| r[0].as_str()).collect();
+    assert_eq!(ids, ["I-1", "I-2"]);
+    // I-1 was done 300 ms after it was added, and merged 500 ms after.
+    assert_eq!(rows[1][4], "300 ms");
+    assert_eq!(rows[1][5], "500 ms");
+    assert_eq!(rows[1][1], "finch");
+    assert_eq!(rows[1][7], "not known (no push recorded for item's phase)");
+    assert_eq!(rows[1][9], "commit form 1");
+    assert_eq!(rows[1][12], "I-3");
+    let titles: Vec<(String, String)> = serde_json::from_value(s["titles"].clone()).unwrap();
+    assert!(
+        titles.contains(&("500 ms".to_owned(), "500".to_owned())),
+        "{titles:?}"
+    );
+    assert_eq!(sum_line(&s, "failed checks"), "failed checks: 2");
+    assert_eq!(sum_line(&s, "refused merges"), "refused merges: 2");
+    assert_eq!(sum_line(&s, "within the phase"), "within the phase: 1");
+    assert_eq!(sum_line(&s, "after it"), "after it: 1");
+
+    // Opened at an address that names a phase, the view shows it; the
+    // Decisions view's filter of the same address is left to it.
+    let address = format!("{}&phase=P-2&metrics_phase=P-1", at("metrics"));
+    let mut page = open(&progress("show the work"), &first_map(), &address);
+    assert_eq!(metrics_state(&mut page)["picked"], "P-1");
+    assert_eq!(decisions_state(&mut page)["filters"]["phase"], "P-2");
+}
+
+/// `n` and `p` move between the phases, as they move between the
+/// decisions in the Decisions view, and only while the view is shown.
+#[test]
+fn n_and_p_move_between_the_phases() {
+    let mut page = open(&progress("show the work"), &first_map(), &at("metrics"));
+    page.act("__key('n');");
+    assert_eq!(metrics_state(&mut page)["picked"], "P-1");
+    // The last phase listed has none after it.
+    page.act("__key('n');");
+    assert_eq!(metrics_state(&mut page)["picked"], "P-1");
+    page.act("__key('p');");
+    assert_eq!(metrics_state(&mut page)["picked"], "P-2");
+    // The focus on a row goes along with the phase shown.
+    page.act("__metricsRow('P-2').focus(); __key('n');");
+    let s = metrics_state(&mut page);
+    assert_eq!(s["picked"], "P-1");
+    assert_eq!(s["focused"], "P-1");
+
+    // Another view shown: the keys are not the Metrics view's.
+    page.act("__tabClick('progress'); __key('p');");
+    assert_eq!(metrics_state(&mut page)["picked"], "P-1");
+}
+
+/// A later document is drawn with the phase shown kept; one that no
+/// longer has that phase shows the phase it opens on. A look that failed
+/// is said, and a document with no phase says so and shows none.
+#[test]
+fn a_later_metrics_document_keeps_the_phase_shown() {
+    let mut page = open(&progress("show the work"), &first_map(), &at("metrics"));
+    page.act("__key('n');");
+    let mut later = metrics();
+    later["look_error"] = json!("the log could not be read");
+    hand(&mut page, crate::metrics_view::ASKS, &later);
+    let s = metrics_state(&mut page);
+    assert_eq!(s["picked"], "P-1");
+    assert_eq!(s["failed"], true);
+    assert!(
+        s["built"]
+            .as_str()
+            .unwrap()
+            .contains("the latest look at the work failed: the log could not be read")
+    );
+
+    let mut fewer = metrics();
+    fewer["phases"].as_array_mut().unwrap().remove(1);
+    hand(&mut page, crate::metrics_view::ASKS, &fewer);
+    assert_eq!(metrics_state(&mut page)["picked"], "P-2");
+
+    let none = json!({
+        "line": "no phase has opened, so there is nothing to measure yet",
+        "opens_on": null, "phases": [],
+        "built_at": AT, "stale_after_seconds": 60, "look_error": null
+    });
+    hand(&mut page, crate::metrics_view::ASKS, &none);
+    let s = metrics_state(&mut page);
+    assert_eq!(s["line"], none["line"]);
+    assert_eq!(s["rows"], json!([]));
+    assert_eq!(s["picked"], Value::Null);
+    assert_eq!(s["heading"], Value::Null);
+}
+
+/// Each unit is written as D-255 has it: a time of a second or more in
+/// hours, minutes and seconds, a spend to the cent or, under a cent, to
+/// two significant digits in digits however small, the document's
+/// number kept in the title; a
+/// seat whose tokens are not known spans its row; and a count is the
+/// document's, not one the page makes.
+#[test]
+fn the_metrics_view_writes_each_unit_and_counts_nothing() {
+    let mut doc = metrics();
+    let p1 = &mut doc["phases"][1];
+    p1["items"][0]["to_done_ms"] = json!(3_723_000);
+    p1["items"][0]["run_count"] = json!(7);
+    let tokens = |spend: u64| {
+        json!({"input": 10, "output": 2, "cache_read": 0, "cache_write": 0,
+               "reasoning_output": {"unknown": "one or more runs did not report reasoning output"},
+               "spend_nano_usd": spend})
+    };
+    p1["metrics"]["by_model"] = json!([
+        {"model": "one", "tokens": tokens(1_234_567_890)},
+        {"model": "two", "tokens": tokens(1_200_000)},
+        {"model": "three", "tokens": tokens(120)},
+        {"model": "four", "tokens": tokens(1)}
+    ]);
+    p1["metrics"]["by_seat"] = json!({"finch": {"unknown": "run has no usage report"}});
+    let docs = Docs {
+        metrics: doc,
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let address = format!("{}&metrics_phase=P-1", at("metrics"));
+    let mut page = open_all(&docs, &address, View::Progress);
+    let s = metrics_state(&mut page);
+    let rows = item_rows(&s);
+    assert_eq!(rows[1][0], "I-1");
+    assert_eq!(rows[1][4], "1h 2m 3s");
+    // The runs cell is the document's count, though I-1 lists no run.
+    assert_eq!(rows[1][2], "7");
+    let titles: Vec<(String, String)> = serde_json::from_value(s["titles"].clone()).unwrap();
+    for (text, title) in [
+        ("1h 2m 3s", "3723000"),
+        ("$1.23", "1234567890"),
+        ("$0.0012", "1200000"),
+        // Below a millionth of a dollar, still in digits.
+        ("$0.00000012", "120"),
+        ("$0.000000001", "1"),
+    ] {
+        assert!(
+            titles.contains(&(text.to_owned(), title.to_owned())),
+            "{text}: {titles:?}"
+        );
+    }
+    assert_eq!(
+        s["spans"],
+        json!([["not known (run has no usage report)", "6"]])
+    );
+    // The phase's items are listed by id, not counted.
+    assert_eq!(
+        sum_line(&s, "tagged for the phase"),
+        "tagged for the phase: I-1 I-2"
+    );
+}
+
+/// The page written to open on the Metrics view, as `ris ui --view
+/// metrics` writes it, opens on it where its address names no view.
+#[test]
+fn the_page_written_for_the_metrics_view_opens_on_it() {
+    let mut page = open_on(
+        &progress("show the work"),
+        &first_map(),
+        "",
+        View::parse("metrics").unwrap(),
+    );
+    let w = work(&mut page);
+    assert_eq!(w["selected"], json!(["metrics"]));
+    assert_eq!(w["address"], at("metrics"));
 }

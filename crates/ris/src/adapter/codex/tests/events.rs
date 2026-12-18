@@ -337,3 +337,163 @@ fn a_running_seats_last_activity_is_the_command_it_is_running() {
         None
     );
 }
+
+/// What a run whose seat held nothing as it started used.
+fn holding_nothing(text: &str) -> Option<crate::adapter::Used> {
+    run_usage(text, &BTreeSet::new())
+}
+
+#[test]
+fn a_run_gives_its_turns_tokens_as_reported_and_no_spend() {
+    let used = holding_nothing(FINISHED).expect("a completed turn reports its use");
+    let reported = ModelTokens {
+        input: 24763,
+        output: Some(122),
+        cache_read: 24448,
+        cache_write: 0,
+        reasoning_output: Some(0),
+        spend_nano_usd: None,
+    };
+    assert_eq!(
+        used.models().collect::<Vec<_>>(),
+        [(None, &reported)],
+        "the tool names no model, beside the run's one model's tokens"
+    );
+    let u = used.usage();
+    assert!(!u.partial);
+    assert_eq!(u.models, [reported]);
+    assert_eq!(u.turns, None, "the tool reports no count of turns");
+    assert_eq!(u.messages, 1);
+    // One command, started and completed under one id.
+    assert_eq!(u.tool_calls, 1);
+    assert_eq!(u.largest_prompt, None);
+}
+
+#[test]
+fn turns_are_summed_and_a_count_not_reported_is_not_given() {
+    let turn = |input: u64| {
+        serde_json::json!({
+            "type": "turn.completed",
+            "usage": {"input_tokens": input, "cached_input_tokens": 1,
+                      "cache_write_input_tokens": 2, "output_tokens": 3}
+        })
+        .to_string()
+    };
+    let run = [turn(10), turn(20)].join("\n");
+    let t = &holding_nothing(&run).unwrap().usage.models[0];
+    assert_eq!(
+        (t.input, t.cache_read, t.cache_write, t.output),
+        (30, 2, 4, Some(6))
+    );
+    assert_eq!(t.reasoning_output, None);
+}
+
+/// A run that runs `commands`, each with its exit code, and completes
+/// its turn.
+fn run_of(commands: &[(&str, i64)]) -> String {
+    let mut lines: Vec<String> = commands
+        .iter()
+        .enumerate()
+        .map(|(n, (command, exit))| {
+            serde_json::json!({"type": "item.completed", "item": {
+                "id": format!("item_{n}"), "type": "command_execution",
+                "command": command, "exit_code": exit, "status": "completed"}})
+            .to_string()
+        })
+        .collect();
+    lines.push(
+        r#"{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":2}}"#
+            .to_owned(),
+    );
+    lines.join("\n")
+}
+
+#[test]
+fn a_run_that_claimed_one_item_gives_it_the_runs_tokens() {
+    let used = holding_nothing(&run_of(&[("ris inbox", 0), ("ris claim I-4", 0)])).unwrap();
+    let u = used.usage;
+    assert_eq!(u.shares.len(), 1);
+    assert_eq!(u.shares[0].to, ShareTo::Item(ItemId(4)));
+    assert_eq!(u.shares[0].models, u.models);
+}
+
+#[test]
+fn a_run_that_claimed_two_items_gives_its_tokens_to_neither() {
+    let run = run_of(&[
+        ("ris claim I-4", 0),
+        ("ris merge I-4", 0),
+        ("ris claim I-5", 0),
+    ]);
+    let shares = holding_nothing(&run).unwrap().usage.shares;
+    assert_eq!(shares[0].to, ShareTo::Shared(vec![ItemId(4), ItemId(5)]));
+}
+
+/// A claim piped into another command exits as that command does: what
+/// ris printed says the claim was refused.
+#[test]
+fn a_refused_claim_piped_into_another_command_is_no_claim() {
+    let run = [
+        serde_json::json!({"type": "item.completed", "item": {
+            "id": "item_0", "type": "command_execution",
+            "command": "bash -lc 'ris claim I-4 2>&1 | head -5'",
+            "aggregated_output": "refused: I-4 is done, which does not accept Claim\n",
+            "exit_code": 0, "status": "completed"}})
+        .to_string(),
+        r#"{"type":"turn.completed","usage":{"input_tokens":9,"output_tokens":2}}"#.to_owned(),
+    ]
+    .join("\n");
+    assert_eq!(
+        holding_nothing(&run).unwrap().usage.shares[0].to,
+        ShareTo::Overhead
+    );
+}
+
+#[test]
+fn a_refused_claim_is_no_claim_and_a_run_with_none_is_overhead() {
+    let run = run_of(&[("ris claim I-4", 2)]);
+    assert_eq!(
+        holding_nothing(&run).unwrap().usage.shares[0].to,
+        ShareTo::Overhead
+    );
+    assert_eq!(
+        holding_nothing(FINISHED).unwrap().usage.shares[0].to,
+        ShareTo::Overhead
+    );
+}
+
+#[test]
+fn a_run_started_holding_an_item_gives_it_the_runs_tokens_with_no_claim() {
+    let held = BTreeSet::from([ItemId(4)]);
+    let used = run_usage(&run_of(&[("ris inbox", 0)]), &held).unwrap();
+    assert_eq!(used.usage.shares.len(), 1);
+    assert_eq!(used.usage.shares[0].to, ShareTo::Item(ItemId(4)));
+    // Held and claimed: the run worked both, and its tokens are shared.
+    let run = run_of(&[("ris merge I-4", 0), ("ris claim I-5", 0)]);
+    assert_eq!(
+        run_usage(&run, &held).unwrap().usage.shares[0].to,
+        ShareTo::Shared(vec![ItemId(4), ItemId(5)])
+    );
+}
+
+#[test]
+fn a_run_with_no_completed_turn_records_no_use() {
+    let run = [
+        r#"{"type":"thread.started","thread_id":"t"}"#,
+        r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hi"}}"#,
+        r#"{"type":"turn.failed","error":{"message":"stopped"}}"#,
+    ]
+    .join("\n");
+    assert_eq!(holding_nothing(&run), None);
+}
+
+#[test]
+fn a_run_whose_completed_turns_carry_no_usage_records_no_use() {
+    let run = [
+        r#"{"type":"thread.started","thread_id":"t"}"#,
+        r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hi"}}"#,
+        r#"{"type":"turn.completed"}"#,
+        r#"{"type":"turn.completed","usage":null}"#,
+    ]
+    .join("\n");
+    assert_eq!(holding_nothing(&run), None);
+}
