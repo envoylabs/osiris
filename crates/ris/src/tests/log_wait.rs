@@ -77,3 +77,17 @@ fn a_write_by_another_handle_ends_a_wait_with_no_deadline() {
     writer.join().unwrap();
     assert_eq!(moved, Moved::To(seen + 1));
 }
+
+#[test]
+fn until_past_returns_the_head_a_write_by_another_handle_moved_to() {
+    let root = project("until");
+    let seen = head(&root);
+    let writer = {
+        let root = root.clone();
+        std::thread::spawn(move || add_item(&root))
+    };
+    let p = Project::open(&root).unwrap();
+    let moved = until_past(&p, seen).unwrap();
+    writer.join().unwrap();
+    assert_eq!(moved, seen + 1);
+}

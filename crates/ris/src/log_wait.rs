@@ -28,21 +28,21 @@ pub enum Moved {
 /// `deadline` passes; with no deadline, until the log moves. A head
 /// already past `seen` returns at once, without waiting.
 pub fn past(p: &Project, seen: u64, deadline: Option<Instant>) -> Result<Moved, CliError> {
-    let moved = crate::wake::until(&crate::wake::paths(p), deadline, || {
-        let (head, _) = p.head()?;
-        Ok((head > seen).then_some(head))
-    })?;
+    let moved = crate::wake::until(&crate::wake::paths(p), deadline, || head_past(p, seen))?;
     Ok(moved.map_or(Moved::Deadline, Moved::To))
 }
 
 /// Block until the log of `p` holds more than `seen` events, however
 /// long that takes, and return its head: [`past`] with no deadline.
 pub fn until_past(p: &Project, seen: u64) -> Result<u64, CliError> {
-    loop {
-        if let Moved::To(head) = past(p, seen, None)? {
-            return Ok(head);
-        }
-    }
+    let moved = crate::wake::until(&crate::wake::paths(p), None, || head_past(p, seen))?;
+    Ok(moved.expect("a wait with no deadline ends only when the log has moved"))
+}
+
+/// The log's head when it is past `seen`; nothing while it is not.
+fn head_past(p: &Project, seen: u64) -> Result<Option<u64>, CliError> {
+    let (head, _) = p.head()?;
+    Ok((head > seen).then_some(head))
 }
 
 #[cfg(test)]
