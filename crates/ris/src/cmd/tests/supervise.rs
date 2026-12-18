@@ -8,7 +8,7 @@ use ris::project::{CliError, Project};
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 
-use super::{Round, after_looks, last_look, record};
+use super::{Round, after_looks, ended_said, last_look, owned_said, record};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with the builder rook and no wait for work, so that nothing is
@@ -70,6 +70,33 @@ fn a_seat_brought_up_while_the_lock_was_held_has_the_supervisor_carry_on() {
     assert_eq!(
         after_looks(held, &root, &looks_with_the_lock_free(&lock)).unwrap(),
         Round::Again
+    );
+}
+
+/// The supervisor says it started once: the round after a carry-on owns
+/// the lock again and says nothing of it.
+#[test]
+fn only_the_first_round_says_the_supervisor_started() {
+    assert_eq!(owned_said(true), Some("supervisor: started"));
+    assert_eq!(owned_said(false), None);
+}
+
+/// What the supervisor says as it ends, each way, as agents read it.
+#[test]
+fn the_supervisor_says_how_it_ended_in_words_kept_stable() {
+    assert_eq!(
+        ended_said(&Round::Another),
+        (
+            "supervisor: another is alive; this one ends".to_owned(),
+            "another supervisor is alive"
+        )
+    );
+    assert_eq!(
+        ended_said(&Round::Ended),
+        (
+            "supervisor: ended: nothing is left that it could do until `ris up`".to_owned(),
+            "nothing is left that it could do until `ris up`"
+        )
     );
 }
 

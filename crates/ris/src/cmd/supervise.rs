@@ -49,23 +49,41 @@ pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> 
     // Each round owns the lock and looks while there is something to do;
     // the rounds end once a last look finds nothing, or another
     // supervisor holds the lock.
-    let ended = std::iter::repeat(())
-        .map(|()| round(actor, &lock, &p.root))
+    let ended = (0..)
+        .map(|n| round(actor, &lock, &p.root, n == 0))
         .find_map(|round| match round {
             Ok(Round::Again) => None,
             other => Some(other),
         })
         .expect("the rounds end only by finding an end")?;
-    let why = match ended {
-        Round::Another => "another supervisor is alive",
-        _ => "nothing is left that it could do until `ris up`",
-    };
+    let (text, why) = ended_said(&ended);
     Ok(Output::of(
-        format!("supervisor: ended: {why}"),
+        text,
         &schema::Supervised {
             ended: why.to_owned(),
         },
     ))
+}
+
+/// What the supervisor says as it ends, after a round that `ended`: the
+/// line, and in JSON why.
+fn ended_said(ended: &Round) -> (String, &'static str) {
+    match ended {
+        Round::Another => (
+            "supervisor: another is alive; this one ends".to_owned(),
+            "another supervisor is alive",
+        ),
+        _ => {
+            let why = "nothing is left that it could do until `ris up`";
+            (format!("supervisor: ended: {why}"), why)
+        }
+    }
+}
+
+/// What a round says once it owns the lock: that the supervisor started,
+/// in the `first` round only; a round after a carry-on says nothing more.
+fn owned_said(first: bool) -> Option<&'static str> {
+    first.then_some("supervisor: started")
 }
 
 /// How a round of the supervisor's ended.
@@ -79,14 +97,16 @@ enum Round {
     Another,
 }
 
-/// One round: own the `lock`, look at the project in `root` and act
-/// while there is something to do, then the step after the looks
-/// ([`after_looks`]).
-fn round(actor: &Actor, lock: &Path, root: &Path) -> Result<Round, CliError> {
+/// One round, the `first` or one after a carry-on: own the `lock`, look
+/// at the project in `root` and act while there is something to do, then
+/// the step after the looks ([`after_looks`]).
+fn round(actor: &Actor, lock: &Path, root: &Path, first: bool) -> Result<Round, CliError> {
     let Some(held) = ris::lock::own(lock)? else {
         return Ok(Round::Another);
     };
-    say("supervisor: started");
+    if let Some(line) = owned_said(first) {
+        say(line);
+    }
     look_while_due(actor, root)?;
     after_looks(held, root, &last_look)
 }
