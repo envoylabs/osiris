@@ -115,6 +115,22 @@ fn open(here: &Path, n: u32) -> Value {
 /// One item of open phase `n` worked and merged on its branch, and the
 /// phase closed by its closing merge into `main`.
 fn work_and_close(here: &Path, n: u32) {
+    work(here, n);
+    close(here);
+}
+
+/// Close the open phase, on `main`.
+fn close(here: &Path) {
+    ok(
+        here,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
+}
+
+/// One item of open phase `n` worked and merged on its branch, with
+/// `main` checked out again after.
+fn work(here: &Path, n: u32) {
     let branch = format!("phase/P-{n}");
     let id = format!("I-{n}");
     git(here, &["switch", "-q", &branch]);
@@ -140,11 +156,6 @@ fn work_and_close(here: &Path, n: u32) {
     );
     ok(here, "heron", &["merge", &id]);
     git(here, &["switch", "-q", "main"]);
-    ok(
-        here,
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
 }
 
 /// The time, in milliseconds, of the newest entry of the remote-tracking
@@ -243,6 +254,39 @@ fn a_closing_commit_brought_by_a_fetch_is_recorded_as_seen() {
     assert_eq!(opened["pushes"][0]["source"], "fetched");
     assert_eq!(opened["pushes"][0]["pushed_at_ms"], json!(seen_at));
     assert_eq!(opened["pushes"][0]["branch"], "refs/remotes/origin/main");
+}
+
+#[test]
+fn work_merged_on_the_remote_and_fetched_before_the_close_is_pushed_before_it() {
+    let r = setup("before-close", &format!("merge_on_close = false\n{ON}"));
+    open(&r.here, 1);
+    work(&r.here, 1);
+    // The phase's branch goes to the remote, is merged there by another
+    // clone, and the person pulls the main line, all before the close.
+    git(&r.here, &["push", "-q", "origin", "phase/P-1"]);
+    git(&r.base, &["clone", "-q", "server.git", "there"]);
+    let there = r.base.join("there");
+    git(&there, &["merge", "-q", "--ff-only", "origin/phase/P-1"]);
+    git(&there, &["push", "-q", "origin", "main"]);
+    git(&r.here, &["pull", "-q", "--ff-only", "origin", "main"]);
+    let seen_at = newest_move(&r.here);
+    close(&r.here);
+    let opened = open(&r.here, 2);
+    let push = &opened["pushes"][0];
+    assert_eq!(push["phase"], "P-1", "{opened}");
+    assert_eq!(push["source"], "fetched");
+    assert_eq!(push["pushed_at_ms"], json!(seen_at));
+    assert_eq!(push["after_close_ms"], Value::Null);
+    let m = data(&r.here, "person", &["metrics", "P-1"]);
+    assert_eq!(
+        m["close_to_push_ms"]["unknown"], "pushed before the phase's close was recorded",
+        "{m}"
+    );
+    let text = ok(&r.here, "person", &["metrics", "P-1"]);
+    assert!(
+        text.contains("not known (pushed before the phase's close was recorded)"),
+        "{text}"
+    );
 }
 
 #[test]

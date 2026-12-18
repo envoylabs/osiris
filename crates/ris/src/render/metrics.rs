@@ -84,6 +84,19 @@ fn elapsed(start: Option<u64>, end: Option<u64>, missing: &str) -> Measure<u64> 
         .unwrap_or_else(|| Measure::unknown("event time unavailable or clock moved backwards"))
 }
 
+/// A phase's time from its close to its push. Work that reached the
+/// remote before ris recorded the close (merged there and fetched before
+/// `ris phase close`, or a push recorded by hand at an earlier time) has
+/// no such time, and says so rather than reading as a clock fault.
+fn close_to_push(closed: Option<u64>, pushed: Option<u64>) -> Measure<u64> {
+    match (closed, pushed) {
+        (Some(closed), Some(pushed)) if closed > 0 && pushed > 0 && pushed < closed => {
+            Measure::unknown("pushed before the phase's close was recorded")
+        }
+        _ => elapsed(closed, pushed, "no push recorded for phase"),
+    }
+}
+
 pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> ItemMetrics {
     let mut done = None;
     let mut merged = None;
@@ -406,10 +419,9 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
         reviews: crate::reviews::standing(l, phase),
         review_items: crate::reviews::raised(l, phase),
         totals,
-        close_to_push_ms: elapsed(
+        close_to_push_ms: close_to_push(
             crate::push::closed_at(l, phase),
             l.state.pushed.get(&phase).map(|p| p.at),
-            "no push recorded for phase",
         ),
         push_source: l.state.pushed.get(&phase).map(|p| p.source),
         items: items.iter().map(|i| i.item).collect(),

@@ -157,6 +157,37 @@ fn the_time_to_the_push_runs_from_the_close_and_from_each_item_s_adding() {
 }
 
 #[test]
+fn a_push_before_the_close_was_recorded_is_named_and_not_a_clock_fault() {
+    let p = PhaseId(1);
+    // Added at 200 ms, closed at 300; the push arrived at 250, before the
+    // close was recorded.
+    let l = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        added(1, 1, None),
+        Structure::PhaseClosed {
+            phase: p,
+            report: Hash::ZERO,
+        },
+        Structure::PhasePushed {
+            phase: p,
+            pushed_at: 250,
+            source: ris_core::primitives::PushSource::Fetched,
+        },
+    ]);
+    let m = phase(&l, p);
+    assert_eq!(
+        m.json["close_to_push_ms"]["unknown"],
+        "pushed before the phase's close was recorded"
+    );
+    assert!(
+        m.text
+            .contains("not known (pushed before the phase's close was recorded)"),
+        "{}",
+        m.text
+    );
+}
+
+#[test]
 fn partial_run_names_its_missing_output_in_both_formats() {
     let i = ItemId(1);
     let seat = AgentName("finch".into());

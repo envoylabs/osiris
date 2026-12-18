@@ -584,7 +584,10 @@ and the person's steps. The `reviews` rows show which kinds were done
 or skipped. The `review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
-`close_to_push_ms` runs from the phase's close to its push, and
+`close_to_push_ms` runs from the phase's close to its push; where the
+work reached the remote before the close was recorded (merged there and
+fetched before `ris phase close`, or recorded by hand at an earlier
+time) it is unknown, as `pushed before the phase's close was recorded`.
 `push_source` says how the push was learned, as `ris phase pushed`'s
 `source` does, or is null where none is recorded; a `first_seen` time
 is when ris first saw the work on the remote, not when it arrived.
