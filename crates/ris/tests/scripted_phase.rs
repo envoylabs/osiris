@@ -633,73 +633,25 @@ fn a_differing_transcript_names_only_the_lines_that_differ() {
     assert!(differing_lines("a\n", "a").contains("final newline"));
 }
 
-/// The help `ris <path> --help` prints. Help needs no project and no seat.
-fn help_of(path: &[String]) -> String {
+/// The program prints the root help that lists the commands by area,
+/// several to a line. Every help's length, and that every command has an
+/// area, are checked over clap's own command tree in the unit tests of
+/// main.rs; this checks the program itself prints it.
+#[test]
+fn the_root_help_lists_the_commands_by_area_in_one_screen() {
+    // Help needs no project and no seat.
     let out = common::ris_command(Path::new(env!("CARGO_MANIFEST_DIR")), None)
-        .args(path)
         .arg("--help")
         .run();
-    assert!(out.status.success(), "`ris {} --help`", path.join(" "));
-    String::from_utf8(out.stdout).unwrap()
-}
-
-/// The names a help text lists under its `Commands:` heading. clap writes
-/// each command as two spaces, its name and its description; a line
-/// indented further continues the one before, and the section ends at the
-/// first line that is blank or not indented.
-fn listed_commands(help: &str) -> Vec<String> {
-    help.lines()
-        .skip_while(|line| *line != "Commands:")
-        .skip(1)
-        .take_while(|line| line.starts_with(' '))
-        .filter(|line| !line.starts_with("   "))
-        .filter_map(|line| line.split_whitespace().next())
-        .map(str::to_string)
-        .collect()
-}
-
-#[test]
-fn listed_commands_are_the_commands_section_and_nothing_else() {
-    let help = "osiris: about\n\
-                Usage: ris <COMMAND>\n\
-                Commands:\n  \
-                  init     Start a project\n  \
-                  phase    Phases: open one,\n           \
-                           close one\n  \
-                  show     One record\n\
-                \n\
-                Options:\n  \
-                  --json  Print JSON\n";
-    assert_eq!(listed_commands(help), ["init", "phase", "show"]);
-    assert!(listed_commands("Usage: ris init\n\nOptions:\n  --json  JSON\n").is_empty());
-}
-
-#[test]
-fn every_help_fits_one_screen() {
-    let mut todo: Vec<Vec<String>> = vec![vec![]];
-    let mut checked = Vec::new();
-    while let Some(path) = todo.pop() {
-        let help = help_of(&path);
-        let lines = help.lines().count();
-        assert!(
-            lines <= 40,
-            "`ris {} --help` is {lines} lines",
-            path.join(" ")
-        );
-        todo.extend(
-            listed_commands(&help)
-                .into_iter()
-                .map(|name| path.iter().cloned().chain([name]).collect()),
-        );
-        checked.push(path.join(" "));
-    }
-    // A change of clap's layout that the reading above no longer follows
-    // would check the root alone; these show the walk reached the commands.
-    for want in ["metrics", "item", "item add", "decision raise", "seat"] {
-        assert!(
-            checked.iter().any(|c| c == want),
-            "`ris {want} --help` was not checked; checked: {checked:?}"
-        );
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.lines().count() <= 40, "{help}");
+    let work = help
+        .lines()
+        .find(|line| line.trim_start().starts_with("work:"))
+        .unwrap_or_else(|| panic!("no work area:\n{help}"));
+    for command in ["claim", "done", "merge"] {
+        assert!(work.split_whitespace().any(|w| w == command), "{work}");
     }
 }
 

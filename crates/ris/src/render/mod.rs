@@ -16,6 +16,7 @@
 mod backlog;
 pub mod brief;
 mod decisions;
+pub mod help;
 pub mod metrics;
 mod progress;
 mod report;

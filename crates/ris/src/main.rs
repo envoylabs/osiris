@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use ris_core::ids::{Actor, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::MessageKind;
 use serde_json::json;
@@ -29,7 +29,6 @@ mod cmd;
     version,
     disable_version_flag = true,
     disable_help_subcommand = true,
-    help_template = "{about}\n{usage-heading} {usage}\n{all-args}\n{after-help}",
     about = "osiris: decide at the boundaries, build in between",
     after_help = "Ids: I-n item (a unit of work, one commit), D-n decision, A-n person action, \
                   P-n phase, M-n message, E-<hash> evidence. `ris show <id>` prints any of them."
@@ -56,6 +55,38 @@ struct Cli {
     handed_over: bool,
     #[command(subcommand)]
     command: Cmd,
+}
+
+/// The top-level commands `ris --help` lists, by area. Each visible
+/// command is in exactly one area, which a test holds to.
+const COMMAND_AREAS: &[(&str, &[&str])] = &[
+    (
+        "set up",
+        &["init", "up", "down", "seat", "status", "logs", "watch"],
+    ),
+    (
+        "plan",
+        &["phase", "item", "decision", "decide", "eli5", "action"],
+    ),
+    (
+        "work",
+        &["ready", "claim", "release", "check", "done", "merge"],
+    ),
+    ("talk", &["inbox", "send"]),
+    ("read", &["show", "summary", "report", "metrics"]),
+    ("review", &["audit", "map", "ui"]),
+    ("safety", &["scan", "verify"]),
+];
+
+/// The command line as clap reads it, with the root help listing the
+/// commands by area, several to a line, in place of one line each, so
+/// that it fits one screen however many commands there are.
+fn command() -> clap::Command {
+    let areas = render::help::command_areas(COMMAND_AREAS);
+    Cli::command().help_template(format!(
+        "{{about}}\n{{usage-heading}} {{usage}}\n\nCommands:\n{areas}\n\
+         Options:\n{{options}}\n{{after-help}}"
+    ))
 }
 
 #[derive(Subcommand)]
@@ -1010,7 +1041,9 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut command = command();
+    let matches = command.get_matches_mut();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut command).exit());
     ris::style::init(cli.json);
     if let Some(dir) = &cli.work_in
         && let Err(e) = ris::work::begun(dir)
