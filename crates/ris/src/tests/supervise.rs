@@ -384,6 +384,21 @@ fn the_supervisor_ends_when_nothing_is_left_it_could_do_without_the_person() {
     assert!(ends_now(&p, true));
 }
 
+/// A supervisor that planned its end lets go of its lock and looks once
+/// more: a seat brought up after the plan, by a `ris up` that saw the
+/// lock still held, has it carry on; with nothing new, it ends.
+#[test]
+fn a_supervisor_that_planned_its_end_carries_on_for_a_seat_brought_up_since() {
+    let p = project("last-look");
+    let ends_now = |p: &Project| ends(&p.load().unwrap(), &rook(), false);
+    let planned = plan_of(&p, Happened::Log, false, true, None);
+    assert!(planned.end);
+    // Nothing new: the last look ends it too.
+    assert!(ends_now(&p));
+    person(&p, up, "rook");
+    assert!(!ends_now(&p));
+}
+
 #[test]
 fn a_seat_is_due_while_it_runs_is_brought_up_or_waits() {
     let p = project("due");

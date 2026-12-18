@@ -45,7 +45,7 @@ pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> 
         ));
     }
     std::fs::create_dir_all(p.runs_dir())?;
-    let Some(_held) = ris::lock::own(&ris::status::supervisor_lock_file(p))? else {
+    let Some(held) = ris::lock::own(&ris::status::supervisor_lock_file(p))? else {
         return Ok(Output::of(
             "supervisor: another is alive; this one ends".to_owned(),
             &schema::Supervised {
@@ -54,9 +54,30 @@ pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> 
         ));
     };
     say("supervisor: started");
-    let first = Look::of(&p.root, Happened::Log).map_err(handed_on)?;
-    // Each look gives the next, until one finds nothing left to do or
-    // fails.
+    let looked = look_while_due(actor, &p.root);
+    // The lock is let go before the last look: a `ris up` that brought a
+    // seat up while it was held started no supervisor, and wrote its
+    // event before it looked for one, so this look sees it.
+    drop(held);
+    looked?;
+    let last = Look::of(&p.root, Happened::Log).map_err(handed_on)?;
+    if !ends(&last) {
+        say("supervisor: there is more to do since it planned its end; it carries on");
+        return supervise(p, actor);
+    }
+    let why = "nothing is left that it could do until `ris up`";
+    Ok(Output::of(
+        format!("supervisor: ended: {why}"),
+        &schema::Supervised {
+            ended: why.to_owned(),
+        },
+    ))
+}
+
+/// Look at the project in `root` and act, each look giving the next,
+/// until one finds nothing left that the supervisor could do, or fails.
+fn look_while_due(actor: &Actor, root: &Path) -> Result<(), CliError> {
+    let first = Look::of(root, Happened::Log).map_err(handed_on)?;
     let ended = std::iter::repeat(()).try_fold(first, |look, ()| match next_look(actor, look) {
         Ok(Some(next)) => ControlFlow::Continue(next),
         Ok(None) => ControlFlow::Break(Ok(())),
@@ -64,17 +85,18 @@ pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> 
     });
     match ended {
         ControlFlow::Continue(_) => unreachable!("the looks end only by a break"),
-        ControlFlow::Break(Err(e)) => Err(e),
-        ControlFlow::Break(Ok(())) => {
-            let why = "nothing is left that it could do until `ris up`";
-            Ok(Output::of(
-                format!("supervisor: ended: {why}"),
-                &schema::Supervised {
-                    ended: why.to_owned(),
-                },
-            ))
-        }
+        ControlFlow::Break(result) => result,
     }
+}
+
+/// Whether, at `look`, nothing is left that the supervisor could do
+/// (`ris::supervise::ends`).
+fn ends(look: &Look) -> bool {
+    ris::supervise::ends(
+        &look.l,
+        &ris::status::supervised(&look.p),
+        look.p.config.runner.wait_for_work,
+    )
 }
 
 /// One look at the project: the project, its configuration as it was
