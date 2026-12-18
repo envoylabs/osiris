@@ -12,7 +12,7 @@ use crate::ids::{
 use crate::primitives::ActionState;
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    ModelTokens, ReviewKind, RiskLevel, RunUsage,
+    ModelTokens, PhaseState, PushSource, ReviewKind, RiskLevel, RunUsage,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -170,6 +170,13 @@ pub enum Command {
     MergeRefused {
         item: ItemId,
         reason: crate::primitives::MergeReason,
+    },
+    /// Record when a closed phase's closing commit reached the main
+    /// line's remote-tracking branch. Once for a phase.
+    PhasePushed {
+        phase: PhaseId,
+        pushed_at: u64,
+        source: PushSource,
     },
     /// Record a check's run against an item. Any state but Merged.
     CheckRan {
@@ -404,6 +411,7 @@ impl Command {
             Self::Explain { .. } => CommandKind::Explain,
             Self::CheckRan { .. } => CommandKind::CheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
+            Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
             Self::MessageSend { .. } => CommandKind::MessageSend,
@@ -703,6 +711,12 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 reason: *reason,
             })])
         }
+
+        Command::PhasePushed {
+            phase,
+            pushed_at,
+            source,
+        } => phase_pushed(state, *phase, *pushed_at, *source),
 
         Command::Done { item, by, evidence } => {
             item_move(state, *item, kind)?;
@@ -1027,6 +1041,30 @@ fn phase_close(
         }));
     }
     Ok(effects)
+}
+
+/// A closed phase's push, recorded once.
+fn phase_pushed(
+    state: &State,
+    phase: PhaseId,
+    pushed_at: u64,
+    source: PushSource,
+) -> Result<Vec<Effect>, Refusal> {
+    let known = state
+        .phases
+        .get(&phase)
+        .ok_or(Refusal::UnknownPhase(phase))?;
+    if matches!(known.state, PhaseState::Open) {
+        return Err(Refusal::PhaseNotClosed(phase));
+    }
+    if state.pushed.contains_key(&phase) {
+        return Err(Refusal::PushRecorded(phase));
+    }
+    Ok(vec![Effect::new(Structure::PhasePushed {
+        phase,
+        pushed_at,
+        source,
+    })])
 }
 
 /// What a new item is linked to: its checks, the items it waits on,

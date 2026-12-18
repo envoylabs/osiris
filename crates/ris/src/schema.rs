@@ -1111,6 +1111,28 @@ pub struct PhaseOpened {
     /// The items that were tagged for the phase and whose tags were
     /// moved on to the phase after it instead.
     pub moved_on: Vec<ItemId>,
+    /// The pushes of closed phases recorded as the phase opened, with
+    /// `[push] record = "reflog"`; empty with it off.
+    pub pushes: Vec<PushRecorded>,
+    /// Why the remote-tracking branch could not be read for pushes;
+    /// null where it was read, or `[push]` is off.
+    pub push_not_read: Option<String>,
+}
+
+/// A closed phase's push, recorded: by `ris phase open` from the
+/// remote-tracking branch's reflog, or by `ris phase pushed`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct PushRecorded {
+    pub phase: PhaseId,
+    /// The remote-tracking branch it reached, as a full ref; null for a
+    /// push recorded by hand.
+    pub branch: Option<String>,
+    /// When, in milliseconds since the Unix epoch.
+    pub pushed_at_ms: u64,
+    pub source: ris_core::primitives::PushSource,
+    /// From the phase's close to the push, in milliseconds; null where
+    /// the push is recorded as earlier than the close.
+    pub after_close_ms: Option<u64>,
 }
 
 /// `ris phase review`: the review recorded, and what it covered.
@@ -1741,6 +1763,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("phase open", g.subschema_for::<PhaseOpened>()),
         ("phase review", g.subschema_for::<PhaseReviewed>()),
         ("phase close", g.subschema_for::<PhaseClosed>()),
+        ("phase pushed", g.subschema_for::<PushRecorded>()),
         ("item add", g.subschema_for::<ItemAdded>()),
         ("item phase", g.subschema_for::<ItemTagged>()),
         ("item supersede", g.subschema_for::<Superseded>()),

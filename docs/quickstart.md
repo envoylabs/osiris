@@ -288,6 +288,21 @@ is refused for a commit that is not on the main line. `ris map P-n`
 for a phase closed this way reads the recorded commits, so it does not
 depend on the branch or on what the server called its merge.
 
+To have `ris metrics` run to the push, set `record = "reflog"` under
+`[push]` (it is `off` as `ris init` writes it). ris still reaches no
+network: it reads git's own record of the main line's remote-tracking
+branch, its upstream unless `remote` and `branch` under `[push]` name
+another. When you next open a phase, it records once, for each closed
+phase whose closing commit is on that branch, when the branch's reflog
+shows the commit arrived, by a push from this checkout or a fetch, and
+says so in a line. Where the reflog no longer shows it, the time is
+when ris first saw it there, and is marked as that. A project whose
+pushes git does not show records one by hand:
+
+```sh
+ris phase pushed P-1 --at 2026-12-17T10:00:00Z   # or now, without --at
+```
+
 After a squash or a rebase on the server, a seat's branch still holds
 the closed phase's own commits, which are in the main line's history
 nowhere. `ris up` for the next phase moves such a seat to the new

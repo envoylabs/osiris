@@ -489,6 +489,10 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     // Review and close, then what reads the closed phase and the log.
     r.ok(None, &["phase", "review"]);
     r.ok(None, &["phase", "close", "--skip-reviews"]);
+    r.ok(
+        None,
+        &["phase", "pushed", "P-1", "--at", "2030-01-01T00:00:00Z"],
+    );
     r.ok(None, &["report"]);
     r.ok(None, &["export", r.base.join("export").to_str().unwrap()]);
     r.ok(None, &["log"]);

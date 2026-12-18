@@ -30,6 +30,26 @@ fn a_denylist_filled_in_the_template_takes_effect() {
 }
 
 #[test]
+fn recording_a_push_is_off_unless_set_and_names_its_branch_whole() {
+    assert_eq!(Config::parse("").unwrap().push, PushConfig::default());
+    let template = Config::parse(Config::TEMPLATE).unwrap();
+    assert_eq!(template.push.record, PushRecord::Off, "written as off");
+    let on = Config::TEMPLATE
+        .replace("record = \"off\"", "record = \"reflog\"")
+        .replace(
+            "# remote = \"origin\"\n# branch = \"main\"",
+            "remote = \"origin\"\nbranch = \"main\"",
+        );
+    let on = Config::parse(&on).unwrap();
+    assert_eq!(on.push.record, PushRecord::Reflog);
+    assert_eq!(on.push.remote.as_deref(), Some("origin"));
+    assert_eq!(on.push.branch.as_deref(), Some("main"));
+    let half = Config::parse("[push]\nrecord = \"reflog\"\nremote = \"origin\"\n");
+    assert!(half.unwrap_err().contains("both"));
+    assert!(Config::parse("[push]\nrecord = \"on\"\n").is_err());
+}
+
+#[test]
 fn a_key_in_the_wrong_table_is_an_error() {
     let misplaced = "[agents.wren]\nrole = \"auditor\"\ndenylist = [\"acme\"]\n";
     assert!(Config::parse(misplaced).is_err());

@@ -1066,6 +1066,11 @@
           "type": "string"
         },
         {
+          "const": "PhasePushed",
+          "description": "Recording when a closed phase's work reached the remote.",
+          "type": "string"
+        },
+        {
           "const": "Release",
           "description": "Returning a claimed item to ready: by its holder, or the person.",
           "type": "string"
@@ -2547,6 +2552,10 @@
         "to_phase_close_ms": {
           "$ref": "#/$defs/Measure"
         },
+        "to_push_ms": {
+          "$ref": "#/$defs/Measure",
+          "description": "From the item's adding to its phase's push, where one is\nrecorded."
+        },
         "tokens": {
           "items": {
             "$ref": "#/$defs/ItemTokens"
@@ -2562,6 +2571,7 @@
         "to_done_ms",
         "to_merge_ms",
         "to_phase_close_ms",
+        "to_push_ms",
         "failed_checks",
         "refused_merges",
         "findings",
@@ -3872,6 +3882,10 @@
           },
           "type": "object"
         },
+        "close_to_push_ms": {
+          "$ref": "#/$defs/Measure",
+          "description": "From the phase's close to its push, where one is recorded."
+        },
         "decisions_raised": {
           "format": "uint",
           "minimum": 0,
@@ -3902,6 +3916,17 @@
         },
         "phase": {
           "$ref": "#/$defs/PhaseId"
+        },
+        "push_source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PushSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the push was learned; null where none is recorded. A\n`first_seen` push's time is when ris first saw it, not when it\narrived."
         },
         "review_items": {
           "items": {
@@ -3955,6 +3980,8 @@
         "review_items",
         "items",
         "totals",
+        "close_to_push_ms",
+        "push_source",
         "runs",
         "run_count",
         "turns",
@@ -4014,6 +4041,20 @@
             "$ref": "#/$defs/Missing"
           },
           "type": "array"
+        },
+        "push_not_read": {
+          "description": "Why the remote-tracking branch could not be read for pushes;\nnull where it was read, or `[push]` is off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pushes": {
+          "description": "The pushes of closed phases recorded as the phase opened, with\n`[push] record = \"reflog\"`; empty with it off.",
+          "items": {
+            "$ref": "#/$defs/PushRecorded"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -4022,7 +4063,9 @@
         "docs_item",
         "preflight",
         "brought_in",
-        "moved_on"
+        "moved_on",
+        "pushes",
+        "push_not_read"
       ],
       "type": "object"
     },
@@ -4559,6 +4602,57 @@
         "audited_by"
       ],
       "type": "object"
+    },
+    "PushRecorded": {
+      "description": "A closed phase's push, recorded: by `ris phase open` from the\nremote-tracking branch's reflog, or by `ris phase pushed`.",
+      "properties": {
+        "after_close_ms": {
+          "description": "From the phase's close to the push, in milliseconds; null where\nthe push is recorded as earlier than the close.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "branch": {
+          "description": "The remote-tracking branch it reached, as a full ref; null for a\npush recorded by hand.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "phase": {
+          "$ref": "#/$defs/PhaseId"
+        },
+        "pushed_at_ms": {
+          "description": "When, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/PushSource"
+        }
+      },
+      "required": [
+        "phase",
+        "branch",
+        "pushed_at_ms",
+        "source",
+        "after_close_ms"
+      ],
+      "type": "object"
+    },
+    "PushSource": {
+      "description": "How a phase's push was learned. From the reflog of the main line's\nremote-tracking branch: `pushed`, where a push from this checkout\nmoved it; `fetched`, where a fetch moved it, and the time is when\nthis checkout first saw the work there; `first_seen`, where the\nreflog no longer holds the entry that brought it, and the time is\nwhen ris first saw it there. `by_hand`: the person or the advisor\nrecorded it.",
+      "enum": [
+        "pushed",
+        "fetched",
+        "first_seen",
+        "by_hand"
+      ],
+      "type": "string"
     },
     "RaisedByReview": {
       "description": "An item a review of the phase added for what it found.",
@@ -5398,6 +5492,45 @@
           },
           "required": [
             "follow_up_needs_reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "No phase has this id.",
+          "properties": {
+            "unknown_phase": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "unknown_phase"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A push is recorded for a closed phase; this one is open.",
+          "properties": {
+            "phase_not_closed": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "phase_not_closed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The phase's push is already recorded, which is once.",
+          "properties": {
+            "push_recorded": {
+              "$ref": "#/$defs/PhaseId"
+            }
+          },
+          "required": [
+            "push_recorded"
           ],
           "type": "object"
         }
@@ -6917,6 +7050,34 @@
         },
         {
           "additionalProperties": false,
+          "description": "The closing commit of `phase`, a closed phase, reached the main\nline's remote-tracking branch at `pushed_at`, in milliseconds\nsince the Unix epoch, learned as `source` says. Written once for\na phase, at most.",
+          "properties": {
+            "event": {
+              "const": "phase_pushed",
+              "type": "string"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "pushed_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "source": {
+              "$ref": "#/$defs/PushSource"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "pushed_at",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The person reviewed the open phase: read its state, walked the\nopen decisions and read its change set, at `tip`, the commit at\nthe head of the phase's work, or null when the project is not in\ngit. A merge of one of the phase's items after it means the\nreview no longer covers the phase.",
           "properties": {
             "event": {
@@ -8289,6 +8450,9 @@
         },
         "to_phase_close_ms": {
           "$ref": "#/$defs/Measure"
+        },
+        "to_push_ms": {
+          "$ref": "#/$defs/Measure"
         }
       },
       "required": [
@@ -8296,6 +8460,7 @@
         "to_done_ms",
         "to_merge_ms",
         "to_phase_close_ms",
+        "to_push_ms",
         "failed_checks",
         "refused_merges",
         "findings",
@@ -8510,6 +8675,9 @@
     "data.phase_open": {
       "$ref": "#/$defs/PhaseOpened"
     },
+    "data.phase_pushed": {
+      "$ref": "#/$defs/PushRecorded"
+    },
     "data.phase_review": {
       "$ref": "#/$defs/PhaseReviewed"
     },
@@ -8673,6 +8841,9 @@
             },
             {
               "$ref": "#/$defs/data.phase_close"
+            },
+            {
+              "$ref": "#/$defs/data.phase_pushed"
             },
             {
               "$ref": "#/$defs/data.item_add"

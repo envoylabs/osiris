@@ -217,6 +217,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::SetupFault
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
+        | CommandKind::PhasePushed
         | CommandKind::JudgeRisk
         | CommandKind::SpotPick
         | CommandKind::SpotFinding
@@ -2350,5 +2351,41 @@ fn a_decision_taken_before_follow_ups_were_recorded_is_not_queued() {
     );
     // What followed from it may still be recorded.
     h.must(record(1, Actor::Person, &[1], None));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+fn pushed(phase: u32, at: u64, source: PushSource) -> Command {
+    Command::PhasePushed {
+        phase: PhaseId(phase),
+        pushed_at: at,
+        source,
+    }
+}
+
+#[test]
+fn a_closed_phase_s_push_is_recorded_once() {
+    let mut h = with_phase_and_item();
+    assert_eq!(
+        h.run(pushed(2, 5, PushSource::Pushed)),
+        Err(Refusal::UnknownPhase(PhaseId(2)))
+    );
+    assert_eq!(
+        h.run(pushed(1, 5, PushSource::Pushed)),
+        Err(Refusal::PhaseNotClosed(PhaseId(1)))
+    );
+    h.must(Command::PhaseClose);
+    h.must(pushed(1, 5, PushSource::Fetched));
+    assert_eq!(
+        h.state.pushed[&PhaseId(1)],
+        crate::state::Pushed {
+            at: 5,
+            source: PushSource::Fetched
+        }
+    );
+    assert_eq!(
+        h.run(pushed(1, 9, PushSource::ByHand)),
+        Err(Refusal::PushRecorded(PhaseId(1)))
+    );
+    assert_eq!(h.state.pushed[&PhaseId(1)].at, 5, "the first record stands");
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }

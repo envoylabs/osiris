@@ -65,6 +65,19 @@ pub struct State {
     /// closing merge was made elsewhere and found there at its close.
     #[serde(default)]
     pub on_main: BTreeMap<crate::ids::PhaseId, OnMain>,
+    /// When each closed phase's work reached the remote, where it is
+    /// recorded.
+    #[serde(default)]
+    pub pushed: BTreeMap<crate::ids::PhaseId, Pushed>,
+}
+
+/// When a phase's closing commit reached the main line's
+/// remote-tracking branch, in milliseconds since the Unix epoch, and
+/// how that was learned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pushed {
+    pub at: u64,
+    pub source: crate::primitives::PushSource,
 }
 
 /// A phase's work on the main line: the commits there where it starts
@@ -581,6 +594,22 @@ impl State {
                     OnMain {
                         first: first.clone(),
                         last: last.clone(),
+                    },
+                );
+            }
+            Structure::PhasePushed {
+                phase,
+                pushed_at,
+                source,
+            } => {
+                if !self.phases.contains_key(phase) {
+                    return Err(FoldError::UnknownPhase { seq, phase: *phase });
+                }
+                self.pushed.insert(
+                    *phase,
+                    Pushed {
+                        at: *pushed_at,
+                        source: *source,
                     },
                 );
             }

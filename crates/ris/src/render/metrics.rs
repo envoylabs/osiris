@@ -200,6 +200,13 @@ pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> Ite
         to_done_ms: elapsed(start, done, "item has not finished"),
         to_merge_ms: elapsed(start, merged, "item has not merged"),
         to_phase_close_ms: elapsed(start, closed, "no phase close recorded for item"),
+        to_push_ms: elapsed(
+            start,
+            i.phase
+                .and_then(|phase| l.state.pushed.get(&phase))
+                .map(|p| p.at),
+            "no push recorded for item's phase",
+        ),
         failed_checks: i.check_runs.iter().filter(|r| !r.passed).count(),
         refused_merges: refusals,
         findings,
@@ -313,6 +320,7 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
         to_done_ms: sum(items.iter().map(|i| &i.to_done_ms)),
         to_merge_ms: sum(items.iter().map(|i| &i.to_merge_ms)),
         to_phase_close_ms: sum(items.iter().map(|i| &i.to_phase_close_ms)),
+        to_push_ms: sum(items.iter().map(|i| &i.to_push_ms)),
         failed_checks: items.iter().map(|i| i.failed_checks).sum(),
         refused_merges: items.iter().flat_map(|i| i.refused_merges.values()).sum(),
         findings: items.iter().map(|i| i.findings).sum(),
@@ -398,6 +406,12 @@ fn phase_of_items(l: &Loaded, phase: PhaseId, items: &[ItemMetrics]) -> PhaseMet
         reviews: crate::reviews::standing(l, phase),
         review_items: crate::reviews::raised(l, phase),
         totals,
+        close_to_push_ms: elapsed(
+            crate::push::closed_at(l, phase),
+            l.state.pushed.get(&phase).map(|p| p.at),
+            "no push recorded for phase",
+        ),
+        push_source: l.state.pushed.get(&phase).map(|p| p.source),
         items: items.iter().map(|i| i.item).collect(),
         run_count: runs.len(),
         runs: runs.into_keys().collect(),

@@ -484,6 +484,16 @@ enum PhaseCmd {
         #[arg(long)]
         skip_reviews: bool,
     },
+    /// Record when a closed phase's work was pushed, for a project whose
+    /// pushes git does not show ([push] in the configuration reads
+    /// them). Once for a phase; the person's or the advisor's.
+    Pushed {
+        phase: PhaseId,
+        /// When, as 2026-12-17T10:00:00Z or with an offset; now if not
+        /// given.
+        #[arg(long, value_name = "TIME")]
+        at: Option<String>,
+    },
 }
 
 /// What `ris map` reads: a phase, or a git range.
@@ -1471,6 +1481,7 @@ fn phase(
                 merged_at.as_deref(),
             )
         }
+        PhaseCmd::Pushed { phase, at } => cmd::phase::pushed(p, *phase, at.as_deref()),
     }
 }
 

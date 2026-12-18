@@ -270,6 +270,13 @@
     sum(box, "to done", m.totals.to_done_ms, "ms");
     sum(box, "to merge", m.totals.to_merge_ms, "ms");
     sum(box, "to the phase's close", m.totals.to_phase_close_ms, "ms");
+    sum(box, "to the push", m.totals.to_push_ms, "ms");
+    add(box, el("h3", "", "the push"));
+    sum(box, "from the close to the push", m.close_to_push_ms, "ms");
+    if (m.push_source !== null) {
+      add(box, el("div", "sum" + (m.push_source === "first_seen" ? " unknown" : ""),
+        "learned: " + m.push_source.replace(/_/g, " ")));
+    }
     add(box, el("h3", "", "checks, merges and findings"));
     sum(box, "failed checks", m.totals.failed_checks, "count");
     sum(box, "refused merges", m.totals.refused_merges, "count");
@@ -302,7 +309,7 @@
       add(box, el("div", "quiet", "no item is tagged for this phase"));
       return;
     }
-    table(box, ["item", "seats", "runs", "output", "to done", "to merge", "to close",
+    table(box, ["item", "seats", "runs", "output", "to done", "to merge", "to close", "to push",
       "failed checks", "refused merges", "findings", "rework within", "rework after"],
     items, function (i) {
       var refused = Object.keys(i.refused_merges).map(function (k) {
@@ -310,7 +317,7 @@
       }).join(", ");
       return [[i.item], [ids(i.seats)], [i.run_count, "count"], [i.output_tokens, "tokens"],
         [i.to_done_ms, "ms"], [i.to_merge_ms, "ms"], [i.to_phase_close_ms, "ms"],
-        [i.failed_checks, "count"], [refused || "none"], [i.findings, "count"],
+        [i.to_push_ms, "ms"], [i.failed_checks, "count"], [refused || "none"], [i.findings, "count"],
         [ids(i.rework.within_phase)], [ids(i.rework.after_phase)]];
     }).setAttribute("data-part", "items");
   };

@@ -400,6 +400,23 @@ pub enum MergeReason {
     Setup,
 }
 
+/// How a phase's push was learned. From the reflog of the main line's
+/// remote-tracking branch: `pushed`, where a push from this checkout
+/// moved it; `fetched`, where a fetch moved it, and the time is when
+/// this checkout first saw the work there; `first_seen`, where the
+/// reflog no longer holds the entry that brought it, and the time is
+/// when ris first saw it there. `by_hand`: the person or the advisor
+/// recorded it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushSource {
+    Pushed,
+    Fetched,
+    FirstSeen,
+    ByHand,
+}
+
 /// What one run of a seat's agent used and how large it was, as its
 /// agent tool reported it in the run's output. Recorded once, when the
 /// run stops, in a `run_used` event; a run whose output reports no use

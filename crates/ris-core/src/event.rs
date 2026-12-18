@@ -99,6 +99,15 @@ pub enum Structure {
         first: CommitHash,
         last: CommitHash,
     },
+    /// The closing commit of `phase`, a closed phase, reached the main
+    /// line's remote-tracking branch at `pushed_at`, in milliseconds
+    /// since the Unix epoch, learned as `source` says. Written once for
+    /// a phase, at most.
+    PhasePushed {
+        phase: PhaseId,
+        pushed_at: u64,
+        source: crate::primitives::PushSource,
+    },
     /// The person reviewed the open phase: read its state, walked the
     /// open decisions and read its change set, at `tip`, the commit at
     /// the head of the phase's work, or null when the project is not in

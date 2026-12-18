@@ -27,6 +27,8 @@ pub enum CommandKind {
     /// Recording a check's run against an item.
     CheckRan,
     MergeRefused,
+    /// Recording when a closed phase's work reached the remote.
+    PhasePushed,
     Done,
     Merge,
     MessageSend,
@@ -97,6 +99,7 @@ impl CommandKind {
         Self::Decide,
         Self::CheckRan,
         Self::MergeRefused,
+        Self::PhasePushed,
         Self::Done,
         Self::Merge,
         Self::MessageSend,

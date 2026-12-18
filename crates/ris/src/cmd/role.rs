@@ -3,7 +3,7 @@
 use ris::project::{CliError, Project};
 use ris_core::ids::Actor;
 
-use crate::{Cmd, DecisionCmd, ItemCmd, SeatCmd};
+use crate::{Cmd, DecisionCmd, ItemCmd, PhaseCmd, SeatCmd};
 
 /// What a seat's role rules out, checked before anything runs. An
 /// auditor reviews and never writes to the tree, so it cannot take,
@@ -90,6 +90,22 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
     {
         return refuse(&name.0, role, ris::project::PLANS_PHASES);
     }
+    // When a phase's work was pushed is the person's to say, and the
+    // advisor's beside them: no seat pushes.
+    if let (
+        Cmd::Phase {
+            action: PhaseCmd::Pushed { .. },
+        },
+        Some(role),
+    ) = (command, role_of(&name.0))
+        && role != Role::Advisor
+    {
+        return refuse(
+            &name.0,
+            role,
+            "record a phase's push: the person or the advisor does",
+        );
+    }
     match role_of(&name.0) {
         Some(Role::Auditor) => match command {
             Cmd::Claim { .. } => refuse(&name.0, Role::Auditor, "claim items"),
@@ -107,8 +123,8 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 
 /// What an advisor may not do with `command`, or `None` when it may:
 /// read, add an item, send a message, raise a substantive decision and
-/// explain it, and follow a taken decision up, as anyone who may add
-/// an item may. A mechanical decision is taken as it is raised, which is
+/// explain it, follow a taken decision up, as anyone who may add an item
+/// may, and record a phase's push. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
     match command {
@@ -141,6 +157,9 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             ..
         }
         | Cmd::Send { .. }
+        | Cmd::Phase {
+            action: PhaseCmd::Pushed { .. },
+        }
         | Cmd::Seat {
             action: SeatCmd::Fault { .. },
         }

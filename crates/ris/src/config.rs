@@ -81,6 +81,35 @@ pub struct Config {
     pub map: MapConfig,
     #[serde(default)]
     pub spot_check: SpotCheckConfig,
+    /// Whether ris records when each closed phase's work reached the
+    /// remote. Off unless set.
+    #[serde(default)]
+    pub push: PushConfig,
+}
+
+/// What ris reads to learn that a phase's work was pushed: nothing
+/// (`off`), or the reflog of the main line's remote-tracking branch
+/// (`reflog`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PushRecord {
+    #[default]
+    Off,
+    Reflog,
+}
+
+/// `[push]`: recording when a closed phase's closing commit reached the
+/// main line's remote-tracking branch. The branch read is the main
+/// line's upstream, as git's own configuration gives it, unless
+/// `remote` and `branch` name another, as `refs/remotes/<remote>/<branch>`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PushConfig {
+    pub record: PushRecord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -352,6 +381,7 @@ impl Default for Config {
             install: None,
             map: MapConfig::default(),
             spot_check: SpotCheckConfig::default(),
+            push: PushConfig::default(),
         }
     }
 }
@@ -484,6 +514,13 @@ impl Config {
         if !c.worktrees.contains("{seat}") {
             return Err(
                 "config.toml: `worktrees` must contain {seat}, so no two seats share a path".into(),
+            );
+        }
+        if c.push.remote.is_some() != c.push.branch.is_some() {
+            return Err(
+                "config.toml: [push] names the remote-tracking branch with both \
+                 remote and branch, or with neither for the main line's upstream"
+                    .into(),
             );
         }
         for (language, kinds) in &c.map.effects {
@@ -769,6 +806,21 @@ wait_for_work = true
 # [runner.allow]
 # read = [\"Bash(cat *)\", \"Bash(ls *)\", \"Bash(head *)\", \"Bash(tail *)\", \"Bash(wc *)\", \"Bash(nl *)\", \"Bash(sed -n *)\", \"Bash(rg *)\", \"Bash(grep *)\"]
 # write = []
+
+# Whether ris records when each closed phase's work reached the remote,
+# so that metrics can run to the push. off records nothing. reflog reads
+# git's own record, reaching no network: when the person next runs a
+# command that reads git (ris phase open at the latest), ris looks for
+# each closed phase's closing commit on the main line's remote-tracking
+# branch and records once when the branch's reflog shows it arrived, by
+# a push from this checkout or a fetch. The branch is main_line's
+# upstream unless remote and branch name another (both, or neither).
+# Where git does not show it, the person or the advisor records a push
+# with `ris phase pushed P-n`.
+[push]
+record = \"off\"
+# remote = \"origin\"
+# branch = \"main\"
 
 # The person's ris, rebuilt from the last merged commit (which passed
 # every check) and installed on your PATH, by `ris install` and on your

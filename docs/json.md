@@ -385,6 +385,24 @@ is `plugins and MCP servers: not named in this tool's output`.
   "path"}` or `{"kind": "network", "tool", "host"}`; empty when nothing
   is missing or `[runner] preflight` is off. `ris up` refuses with the
   same findings, as a `config` error, before it starts any seat.
+  `pushes` lists the pushes of closed phases the open recorded, with
+  `[push] record = "reflog"` (empty with it off), each as `ris phase
+  pushed` gives one; `push_not_read` says why the remote-tracking branch
+  could not be read (the main line has no upstream and `[push]` names
+  no branch), or is null.
+- `ris phase pushed P-n [--at <time>]`, the person's or the advisor's:
+  `phase`; `branch`, the remote-tracking branch the push reached as a
+  full ref (`refs/remotes/origin/main`), null for one recorded by hand;
+  `pushed_at_ms`, in milliseconds since the Unix epoch; `source`; and
+  `after_close_ms`, from the phase's close to the push, null where the
+  push is recorded as earlier. `source` is `pushed` (the reflog shows a
+  push from this checkout), `fetched` (a fetch brought it; the time is
+  when this checkout first saw it), `first_seen` (the reflog no longer
+  shows when it arrived; the time is when ris first saw it there) or
+  `by_hand`. Each records a `phase_pushed` event carrying `phase`,
+  `pushed_at` and `source`, once for a phase: a second is refused
+  (`push_recorded`), as is one for a phase not closed
+  (`phase_not_closed`) or not known (`unknown_phase`).
   `branch` is the phase's branch: `phase/P-n`, or the name `--branch
   <name>` gave it, which the `phase_opened` event then carries as its
   `branch` text beside `goal`; `null` when phase branches are off.
@@ -546,7 +564,8 @@ keys of the most-read commands' `data`.
 `ris metrics I-n --json` includes the token rows that `ris show I-n --json`
 gives under `tokens`. The remaining fields appear under `metrics` in
 the item detail. Elapsed times are milliseconds from the item
-being added to its finish, merge and phase close. The record counts failed
+being added to its finish, merge, phase close and, as `to_push_ms`, its
+phase's push, where one is recorded. The record counts failed
 checks, merge refusals by reason and findings. Rework lists the items
 from the same phase, later phases and those without a comparable phase.
 Run IDs are log sequence numbers, and `run_count` counts them. Token rows identify models and retain
@@ -565,6 +584,10 @@ and the person's steps. The `reviews` rows show which kinds were done
 or skipped. The `review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
+`close_to_push_ms` runs from the phase's close to its push, and
+`push_source` says how the push was learned, as `ris phase pushed`'s
+`source` does, or is null where none is recorded; a `first_seen` time
+is when ris first saw the work on the remote, not when it arrived.
 
 ## The schema
 

@@ -1672,8 +1672,9 @@ fn choosing_a_phase_shows_its_sums_and_its_items() {
     assert_eq!(rows[1][4], "300 ms");
     assert_eq!(rows[1][5], "500 ms");
     assert_eq!(rows[1][1], "finch");
-    assert_eq!(rows[1][8], "commit form 1");
-    assert_eq!(rows[1][11], "I-3");
+    assert_eq!(rows[1][7], "not known (no push recorded for item's phase)");
+    assert_eq!(rows[1][9], "commit form 1");
+    assert_eq!(rows[1][12], "I-3");
     let titles: Vec<(String, String)> = serde_json::from_value(s["titles"].clone()).unwrap();
     assert!(
         titles.contains(&("500 ms".to_owned(), "500".to_owned())),

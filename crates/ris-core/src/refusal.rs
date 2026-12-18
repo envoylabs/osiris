@@ -179,6 +179,12 @@ pub enum Refusal {
     /// A follow-up names the items that carry the decision out, or
     /// says why none is needed; this did neither.
     FollowUpNeedsReason(DecisionId),
+    /// No phase has this id.
+    UnknownPhase(PhaseId),
+    /// A push is recorded for a closed phase; this one is open.
+    PhaseNotClosed(PhaseId),
+    /// The phase's push is already recorded, which is once.
+    PushRecorded(PhaseId),
 }
 
 impl Refusal {
@@ -329,6 +335,11 @@ impl Refusal {
             Self::FollowUpNeedsReason(_) => {
                 "name the items with --item, or say why none is needed with --none \"<why>\"".into()
             }
+            Self::UnknownPhase(_) => "`ris report` names the phases".into(),
+            Self::PhaseNotClosed(phase) => {
+                format!("record {phase}'s push once it is closed and pushed")
+            }
+            Self::PushRecorded(phase) => format!("nothing to do; `ris metrics {phase}` shows it"),
         }
     }
 }
@@ -507,6 +518,11 @@ impl fmt::Display for Refusal {
                 f,
                 "refused: {d}'s follow-up names no item and gives no reason"
             ),
+            Self::UnknownPhase(phase) => write!(f, "refused: no phase {phase}"),
+            Self::PhaseNotClosed(phase) => {
+                write!(f, "refused: {phase} is not closed, so it has no push")
+            }
+            Self::PushRecorded(phase) => write!(f, "refused: {phase}'s push is already recorded"),
         }
     }
 }

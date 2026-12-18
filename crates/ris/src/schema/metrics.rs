@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use ris_core::ids::{AgentName, ItemId, PhaseId};
-use ris_core::primitives::ModelTokens;
+use ris_core::primitives::{ModelTokens, PushSource};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -30,6 +30,9 @@ pub struct ItemMetrics {
     pub to_done_ms: Measure<u64>,
     pub to_merge_ms: Measure<u64>,
     pub to_phase_close_ms: Measure<u64>,
+    /// From the item's adding to its phase's push, where one is
+    /// recorded.
+    pub to_push_ms: Measure<u64>,
     pub failed_checks: usize,
     pub refused_merges: BTreeMap<String, usize>,
     pub findings: usize,
@@ -63,6 +66,7 @@ pub struct Totals {
     pub to_done_ms: Measure<u64>,
     pub to_merge_ms: Measure<u64>,
     pub to_phase_close_ms: Measure<u64>,
+    pub to_push_ms: Measure<u64>,
     pub failed_checks: usize,
     pub refused_merges: usize,
     pub findings: usize,
@@ -77,6 +81,12 @@ pub struct PhaseMetrics {
     pub review_items: Vec<RaisedByReview>,
     pub items: Vec<ItemId>,
     pub totals: Totals,
+    /// From the phase's close to its push, where one is recorded.
+    pub close_to_push_ms: Measure<u64>,
+    /// How the push was learned; null where none is recorded. A
+    /// `first_seen` push's time is when ris first saw it, not when it
+    /// arrived.
+    pub push_source: Option<PushSource>,
     pub runs: Vec<u64>,
     pub run_count: usize,
     pub turns: RunSizes,

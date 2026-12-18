@@ -58,6 +58,8 @@ pub(crate) fn open(
         .tagged(l.state.next_phase_id())
         .map(|i| i.id)
         .collect();
+    // Before the open, so each push is recorded in the phase it ends.
+    let look = ris::push::look(p)?;
     let (l, _) = p.run(&command)?;
     let phase = l.state.open_phase().expect("just opened").id;
     let mut text = match &branch {
@@ -65,6 +67,14 @@ pub(crate) fn open(
         None => format!("opened {phase}"),
     };
     text.push_str(&said_of_tagged(&l, phase, &tagged, move_on));
+    for line in look
+        .recorded
+        .iter()
+        .map(render::push::recorded)
+        .chain(look.not_read.as_deref().map(render::push::not_read))
+    {
+        text.push_str(&format!("\n  {line}"));
+    }
     let (brought_in, moved_on) = if move_on {
         (Vec::new(), tagged)
     } else {
@@ -92,8 +102,28 @@ pub(crate) fn open(
             preflight: missing,
             brought_in,
             moved_on,
+            pushes: look.recorded,
+            push_not_read: look.not_read,
         },
     ))
+}
+
+/// `ris phase pushed`: record by hand when a closed phase's work was
+/// pushed, at `at` (RFC 3339) or now.
+pub(crate) fn pushed(
+    p: &mut Project,
+    phase: PhaseId,
+    at: Option<&str>,
+) -> Result<Output, CliError> {
+    let pushed_at = ris::push::hand_time(at).map_err(CliError::Other)?;
+    let source = ris_core::primitives::PushSource::ByHand;
+    let (l, _) = p.run(&Command::PhasePushed {
+        phase,
+        pushed_at,
+        source,
+    })?;
+    let record = ris::push::recorded(&l, phase, None, pushed_at, source);
+    Ok(Output::of(render::push::recorded(&record), &record))
 }
 
 /// What the open says of the items that were tagged for `phase`: that

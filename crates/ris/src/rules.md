@@ -384,8 +384,10 @@ later one stands. Only an auditor records one.
 An advisor works beside the person and never writes to the tree. It
 reads, adds items (`ris item add`), sends messages (`ris send`), puts
 judgements to the person (`ris decision raise --substantive`, then
-`ris decision explain`), and follows taken decisions up as the other
-seats do (What follows from a decision). `ris` refuses it everything
+`ris decision explain`), follows taken decisions up as the other
+seats do (What follows from a decision), and records when a closed
+phase's work was pushed where git does not show it (`ris phase
+pushed`). `ris` refuses it everything
 else: claiming, finishing, merging, releasing, deciding, a mechanical
 decision (which is taken as it is raised), recording a review, running
 checks, and any command that changes the harness.

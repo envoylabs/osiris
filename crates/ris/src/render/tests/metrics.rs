@@ -112,6 +112,51 @@ fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
 }
 
 #[test]
+fn the_time_to_the_push_runs_from_the_close_and_from_each_item_s_adding() {
+    let p = PhaseId(1);
+    let unpushed = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        added(1, 1, None),
+        Structure::PhaseClosed {
+            phase: p,
+            report: Hash::ZERO,
+        },
+    ]);
+    let none = phase(&unpushed, p).json;
+    assert_eq!(
+        none["close_to_push_ms"]["unknown"],
+        "no push recorded for phase"
+    );
+    assert_eq!(none["push_source"], serde_json::Value::Null);
+    let row = item(&unpushed, &unpushed.state.items[&ItemId(1)]).json;
+    assert_eq!(
+        row["to_push_ms"]["unknown"],
+        "no push recorded for item's phase"
+    );
+    // Added at 200 ms, closed at 400, pushed at 1000.
+    let pushed = loaded(vec![
+        Structure::PhaseOpened { phase: p },
+        added(1, 1, None),
+        added(2, 1, None),
+        Structure::PhaseClosed {
+            phase: p,
+            report: Hash::ZERO,
+        },
+        Structure::PhasePushed {
+            phase: p,
+            pushed_at: 1000,
+            source: ris_core::primitives::PushSource::Fetched,
+        },
+    ]);
+    let m = phase(&pushed, p).json;
+    assert_eq!(m["close_to_push_ms"], 600);
+    assert_eq!(m["push_source"], "fetched");
+    assert_eq!(m["totals"]["to_push_ms"], 800 + 700);
+    let row = item(&pushed, &pushed.state.items[&ItemId(1)]).json;
+    assert_eq!(row["to_push_ms"], 800);
+}
+
+#[test]
 fn partial_run_names_its_missing_output_in_both_formats() {
     let i = ItemId(1);
     let seat = AgentName("finch".into());
