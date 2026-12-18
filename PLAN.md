@@ -907,7 +907,10 @@ client's history free of them.
 ### Evidence
 
 Large blobs (test logs, benchmark output, diffs) live on disk,
-addressed by content hash; the store holds only the hashes.
+addressed by content hash; the store holds only the hashes. A check's
+evidence opens with the check's name, its command, its exit status and
+how long it ran (`took: 184.3s`), and then holds what it printed, so a
+slow check is read from one line.
 
 ## Coordination and context
 

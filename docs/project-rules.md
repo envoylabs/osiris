@@ -164,3 +164,14 @@ those lines, or what they call in `crates/ris-window`, also run:
 CI runs both. No test opens a window, and no seat does: run
 `ris window` and `ris ui` only through a test that expects the
 refusal.
+
+The integration tests of `ris` are one test program,
+`crates/ris/tests/integration.rs`, and each file beside it is a module
+of it: a program file just linked starts slowly the first time it runs,
+and a program a file paid that once for each file on every rebuilt
+tree (`crates/ris/Cargo.toml` gives the measurement). A new test file is
+declared there with a `mod` line, and takes the shared helpers with
+`use crate::common;`; `test_layout.rs` fails on a file that is not
+declared. One file's tests run with
+`cargo test -p ris --test integration <file>::`. No crate has doc tests,
+since a doc test is a test in a source file.
