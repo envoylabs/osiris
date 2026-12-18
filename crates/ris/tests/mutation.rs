@@ -7,23 +7,22 @@
 //! A cell, a lock or an atomic is known by its name, and a type of the
 //! code's own with one of those names is taken for one. What a macro is
 //! given is tokens and no tree, where a type cannot be told from an
-//! expression: `&mut` there is judged from the tokens after it, up to
-//! the next comma or semicolon. Where a name or a dereference comes
-//! first and no path, no macro and no group in round or curly brackets
-//! follows, it is passed over as a borrow of a binding, and a reference
-//! type written so (`&mut Vec<u8>`, `&mut dyn Write`, where `dyn` is
-//! read as a name) with it. Anything else is reported as a mutable
-//! reference to a value made in place, and a reference type written
-//! otherwise (`&mut [u8]`, `&mut std::fmt::Formatter`, and `&mut u8`,
-//! since a primitive type is read as no name) with it, which it is
-//! not. A test runs each of these examples. A borrow of a name that is a constant or a unit struct
-//! (`&mut NAME`) borrows a value made in place, and is passed over as a
-//! name. A method that takes a mutable `self`, called on a value made
-//! in place (`Command::new(..).arg(..)`), writes no `mut` and is not
-//! seen. A passing test covers neither of those two: the borrow of a
-//! constant or a unit struct, and the method called on a value made in
-//! place. And whether an interface named in a justification demands
-//! what the comment says of it is for a reader to judge.
+//! expression: `&mut` there is judged from the tokens after it
+//! (`is_a_place_in_tokens` states how), so a reference type written
+//! there is passed over where its tokens read as a borrow of a binding
+//! (`&mut Vec<u8>`, `&mut dyn Write`), and is otherwise reported as a
+//! mutable reference to a value made in place (`&mut [u8]`, `&mut u8`,
+//! `&mut std::fmt::Formatter`), which it is not. The test
+//! `a_borrow_given_to_a_macro_is_read_from_its_tokens` runs each of
+//! these examples. A borrow of a name that is a constant or a unit
+//! struct (`&mut NAME`) borrows a value made in place, and is passed
+//! over as a name. A method that takes a mutable `self`, called on a
+//! value made in place (`Command::new(..).arg(..)`), writes no `mut`
+//! and is not seen. A passing test covers neither of those two: the
+//! borrow of a constant or a unit struct, and the method called on a
+//! value made in place. And whether an interface named in a
+//! justification demands what the comment says of it is for a reader to
+//! judge.
 
 use crate::common;
 
@@ -296,7 +295,10 @@ fn is_a_place(node: tree_sitter::Node) -> bool {
 /// Whether the tokens after the `mut` at `node`, in what a macro is
 /// given, are a place that begins at a binding ([`is_a_place`]), as far
 /// as tokens show it: up to the next comma or semicolon they begin with
-/// a name or a dereference and hold no call, no path and no macro.
+/// a name or a dereference, and hold no path, no macro and no group in
+/// round or curly brackets. A name is what the grammar reads as one in
+/// a macro's tokens: `dyn` is, and a primitive type such as `u8` is
+/// not.
 fn is_a_place_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
     let tokens: Vec<tree_sitter::Node> =
         std::iter::successors(node.next_sibling(), |n| n.next_sibling())
