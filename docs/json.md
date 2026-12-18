@@ -288,7 +288,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
   An auditor's queue includes `spot_check_due` with the open phase ID
-  when its sample is due. `ris audit --spot-check` returns `phase`,
+  while its spot check is owed: from when it is due until `ris audit
+  --review spot-check` records it, whether or not its pick is drawn.
+  Beside it, `spot_check_drawn` says whether the pick is drawn: `false`
+  when the next step is `ris audit --spot-check`, `true` when it is to
+  read the pick and record the review. `ris audit --spot-check` returns `phase`,
   `pick` (the event number), `commit`, `places` and `off`. Each place
   gives its path, function, inclusive line range (`start`, `end`) and
   whether the phase changed the file. When the configuration turns the

@@ -1147,7 +1147,8 @@ pub fn audit_queue(
     };
     // A spot check due stands alone where nothing else is listed, and
     // after what is listed otherwise.
-    let spot = due.map(|phase| if l.state.spot_picks.contains_key(&phase) {
+    let drawn = due.map(|phase| l.state.spot_picks.contains_key(&phase));
+    let spot = due.zip(drawn).map(|(phase, drawn)| if drawn {
         format!("spot check due for {phase}: after reading the pick, run ris audit --review spot-check")
     } else {
         format!("spot check due for {phase}: ris audit --spot-check")
@@ -1160,7 +1161,8 @@ pub fn audit_queue(
     Output::of(
         text,
         &schema::Audit::Queue(schema::AuditQueue {
-            spot_check_due: due.filter(|phase| !l.state.spot_picks.contains_key(phase)),
+            spot_check_due: due,
+            spot_check_drawn: drawn,
             queue: queue.iter().map(|i| item_json(l, i)).collect(),
             reviews_due: reviews,
         }),

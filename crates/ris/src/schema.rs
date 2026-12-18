@@ -565,8 +565,18 @@ pub struct EvidenceContent {
 /// `ris audit` with no item.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct AuditQueue {
+    /// The open phase, while its spot check is owed: from the time it
+    /// is due until `ris audit --review spot-check` records it, whether
+    /// or not its pick is drawn. Absent when none is owed, and for the
+    /// person.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spot_check_due: Option<PhaseId>,
+    /// Whether the owed spot check's pick is drawn: when `false`, the
+    /// next step is `ris audit --spot-check`; when `true`, reading the
+    /// pick and recording the review. Present only beside
+    /// `spot_check_due`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_check_drawn: Option<bool>,
     pub queue: Vec<Item>,
     /// The kinds of review over the open phase's whole change set that
     /// are due: those with none recorded, once every item of the phase

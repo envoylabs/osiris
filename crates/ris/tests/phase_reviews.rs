@@ -230,6 +230,34 @@ fn skip_reviews_closes_with_none_recorded_and_the_checks_still_run() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The spot check stays owed in the auditor's JSON from when it is due
+/// until its review is recorded, with whether the pick is drawn, as the
+/// text says and as the close requires.
+#[test]
+fn the_spot_check_is_owed_in_the_audit_json_until_its_review_is_recorded() {
+    let dir = setup("spot-owed", "true");
+    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
+    work(&dir, "I-1");
+
+    let queue = data(&dir, "wren", &["audit"]);
+    assert_eq!(queue["spot_check_due"], "P-1");
+    assert_eq!(queue["spot_check_drawn"], false);
+
+    data(&dir, "wren", &["audit", "--spot-check"]);
+    let queue = data(&dir, "wren", &["audit"]);
+    assert_eq!(queue["spot_check_due"], "P-1", "drawn, but still owed");
+    assert_eq!(queue["spot_check_drawn"], true);
+
+    ok(&dir, "wren", &["audit", "--review", "spot-check"]);
+    let queue = data(&dir, "wren", &["audit"]);
+    assert_eq!(
+        queue.get("spot_check_due"),
+        None,
+        "recorded, so owed no more"
+    );
+    assert_eq!(queue.get("spot_check_drawn"), None);
+}
+
 #[test]
 fn with_all_three_recorded_it_closes_and_a_review_before_the_last_merge_still_counts() {
     let dir = setup("recorded", "true");

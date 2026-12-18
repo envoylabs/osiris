@@ -258,6 +258,13 @@
           },
           "type": "array"
         },
+        "spot_check_drawn": {
+          "description": "Whether the owed spot check's pick is drawn: when `false`, the\nnext step is `ris audit --spot-check`; when `true`, reading the\npick and recording the review. Present only beside\n`spot_check_due`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "spot_check_due": {
           "anyOf": [
             {
@@ -266,7 +273,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "The open phase, while its spot check is owed: from the time it\nis due until `ris audit --review spot-check` records it, whether\nor not its pick is drawn. Absent when none is owed, and for the\nperson."
         }
       },
       "required": [
