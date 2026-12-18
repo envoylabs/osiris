@@ -4,17 +4,22 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
+
 /// The directory of the tests.
 pub fn tests_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
 }
 
-/// Every `.rs` file under the tests, sorted, leaving out the fixtures,
-/// which are sources of other projects the tests read and never run.
+/// Every `.rs` file under the tests, as [`rust_sources`] gives them.
 pub fn test_sources() -> Vec<PathBuf> {
-    let mut found = sources(&tests_dir());
-    found.sort();
-    found
+    rust_sources(&tests_dir())
+}
+
+/// Every `.rs` file under `dir`, sorted, leaving out the fixtures,
+/// which are sources of other projects the tests read and never run.
+pub fn rust_sources(dir: &Path) -> Vec<PathBuf> {
+    sources(dir).into_iter().sorted().collect()
 }
 
 fn sources(dir: &Path) -> Vec<PathBuf> {
@@ -71,7 +76,7 @@ pub fn calls(source: &str) -> Vec<Call> {
 }
 
 /// `node` and every node under it, in the order they start.
-fn nodes(node: tree_sitter::Node) -> Vec<tree_sitter::Node> {
+pub fn nodes(node: tree_sitter::Node) -> Vec<tree_sitter::Node> {
     std::iter::once(node)
         .chain(
             (0..node.child_count())
@@ -104,8 +109,8 @@ fn call(node: tree_sitter::Node, source: &str) -> Option<Call> {
 
 /// `source` parsed as Rust.
 pub fn parse_rust(source: &str) -> tree_sitter::Tree {
-    // The parser is set up and run through `&mut self`: tree-sitter
-    // offers no other way.
+    // Mutable by interface: `tree_sitter::Parser` is set up and run
+    // through `&mut self`, and offers no other way.
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&tree_sitter_rust::LANGUAGE.into())

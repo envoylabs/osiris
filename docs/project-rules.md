@@ -103,6 +103,23 @@ code at the edge that talks to the outside. It carries a comment naming
 the interface that demands it, and does no other mutation on the
 strength of it. The core has none.
 
+A justification is a comment in one of two forms, on the line of the
+place it justifies, in the comment lines directly above it, or in those
+directly above the declaration the place is part of:
+
+```
+// Mutable for speed: `<the benchmark's path, under a benches directory>` <what it measured>
+// Mutable by interface: `<the interface>` <why it demands it>
+```
+
+`crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
+included, and fails on a place with neither, and on a benchmark named
+that is no file under a `benches` directory. It keeps one list of the
+files written before the rule and not yet brought in line, which it
+does not hold to the rule. A file comes off the list when it is brought
+in line, and the test fails while the list names a file that would
+pass; new files are never added to it.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 
