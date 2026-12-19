@@ -1246,3 +1246,66 @@ fn an_auditor_is_started_for_a_failure_after_merges_once() {
     run_stop(&p, "wren");
     assert!(after_plan(&p, &wren, AfterMerge::NONE).acts.is_empty());
 }
+
+/// A start of `seat` that failed before its run, as the supervisor
+/// records it (`cmd::supervise::start`).
+fn start_failed(p: &Project, seat: &str) {
+    let what = p.text("what", "its start failed before its run").unwrap();
+    run(
+        p,
+        &Command::SetupFault {
+            seat: name(seat),
+            what,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_start_that_failed_after_a_wait_for_work_ends_the_wait_until_ris_up() {
+    let p = project("fault-new-work");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "work new to it");
+    assert_eq!(acts(&p), start(Rule::NewWork));
+    start_failed(&p, "rook");
+    let after = plan_of(&p, Happened::Log, true, true, Some("nothing_left"));
+    assert!(after.acts.is_empty(), "{after:?}");
+    assert!(after.end, "it no longer waits: {after:?}");
+    add_item(&p, "more work new to it");
+    assert!(acts(&p).is_empty());
+    // The person brings it up again.
+    person(&p, up, "rook");
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
+}
+
+#[test]
+fn a_start_that_failed_after_a_hand_over_ends_the_wait_for_what_comes_of_it() {
+    let p = handed_over("fault-hand", 0);
+    start_failed(&p, "rook");
+    check_failed(&p);
+    assert!(plan_working(&p, false).acts.is_empty());
+}
+
+#[test]
+fn a_start_that_failed_after_an_auditor_s_run_ends_its_start_for_a_failure() {
+    let p = project("fault-auditor");
+    let wren = vec![Seat {
+        name: name("wren"),
+        role: Role::Auditor,
+    }];
+    run_start(&p, "wren");
+    run_stop(&p, "wren");
+    start_failed(&p, "wren");
+    e2e_ran(&p, &CommitHash("c1".to_owned()), false);
+    assert!(after_plan(&p, &wren, AfterMerge::NONE).acts.is_empty());
+    // A fault its own run reported, before it stopped, does not.
+    run_start(&p, "wren");
+    start_failed(&p, "wren");
+    run_stop(&p, "wren");
+    e2e_ran(&p, &CommitHash("c2".to_owned()), false);
+    assert_eq!(
+        after_plan(&p, &wren, AfterMerge::NONE).acts,
+        vec![Act::Start(name("wren"), Rule::CheckFailed)]
+    );
+}

@@ -2,7 +2,7 @@
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
 2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
-2026-12-02, 2026-12-15 and 2026-12-18.
+2026-12-02, 2026-12-15, 2026-12-18 and 2026-12-19.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -691,7 +691,10 @@ Functional core, imperative shell; hexagonal between components.
   item in hand its run did not start with, once (`crate::hand`). No rule starts
   a paused or running seat, and a pause ends a seat's wait and takes
   back its bringing up, so that once resumed it is started again by
-  `ris up` and not by the resume. `ris status` says such a seat is waiting
+  `ris up` and not by the resume. A start that fails before its run is
+  recorded as a setup fault, which likewise takes back the seat's
+  bringing up and ends its wait, and keeps an auditor from being started
+  for a failed check, until `ris up`. `ris status` says such a seat is waiting
   and for what. A start is a `ris seat start`, one run in a process of
   its own that holds the run's lock, records the run's start and stop
   and outlives the supervisor. The supervisor keeps nothing the log does

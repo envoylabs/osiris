@@ -28,7 +28,9 @@
 //!   something it did not hold at that stop (`crate::wait::next`), where
 //!   `[runner] wait_for_work` is on. Not while it is paused or running,
 //!   nor once the phase it stopped in has closed, so nothing is started
-//!   this way with no phase open.
+//!   this way with no phase open. A pause, or a start that failed before
+//!   its run (a setup fault), recorded after that stop ends the wait,
+//!   for this rule and [`Rule::Hand`], until `ris up`.
 //! - [`Rule::Hand`]: a seat that waits as for [`Rule::NewWork`], whose
 //!   items at that stop (in hand, or set aside) wait for something that
 //!   has come since: its merge refused, the decision or the item it was
@@ -44,7 +46,8 @@
 //!   that runs after merges failed on the open phase's work after its
 //!   latest run started, and the check's latest run is that failure
 //!   (`crate::after_merge::failed_after`): it reads the failure and
-//!   takes it to the merge at fault. Not while it runs or is paused.
+//!   takes it to the merge at fault. Not while it runs or is paused, nor
+//!   where a start of it failed since its latest run stopped.
 //!
 //! A seat is started only by one of these, and only where the
 //! configuration says `ris up` starts it (`start`, true unless the seat
@@ -369,12 +372,17 @@ fn after_merge_due(l: &Loaded, after: &AfterMerge) -> bool {
 }
 
 /// [`Rule::CheckFailed`]: the seat is an auditor, neither running nor
-/// paused, and a check that runs after merges failed on the open
-/// phase's work after its latest run started.
+/// paused, no start of it has failed since its latest run stopped (a
+/// setup fault, which leaves it to `ris up`), and a check that runs
+/// after merges failed on the open phase's work after its latest run
+/// started.
 fn check_failed(l: &Loaded, seat: &Seat) -> Option<Act> {
     let phase = l.state.open_phase()?.id;
     (seat.role == Role::Auditor
         && idle(l, &seat.name)
+        && !recorded_after(&l.log, latest_stop(&l.log, &seat.name), |s| {
+            faulted(s, &seat.name)
+        })
         && !crate::after_merge::failed_after(
             l,
             phase,
@@ -464,8 +472,8 @@ pub struct Waiting {
 /// (`crate::wait::since`), where its latest run stopped for want of work
 /// as the log stood then (`stopped`, asked only once the rest holds).
 /// `None` where it does not wait: it has not run, it runs or is paused,
-/// or it was paused after that stop, which ends the wait until `ris up`
-/// starts it again. Reading the stop as it stood then means that work
+/// or after that stop it was paused or a start of it failed (a setup
+/// fault), either of which ends the wait until `ris up` starts it again. Reading the stop as it stood then means that work
 /// that came while the stop was recorded, or while no supervisor lived,
 /// still starts it, and that a resume does not undo a pause's end of it.
 pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> Option<Waiting> {
@@ -473,7 +481,9 @@ pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> 
         return None;
     }
     let stop = latest_stop(&l.log, &seat.name)?;
-    if paused_after(&l.log, &seat.name, stop) {
+    if recorded_after(&l.log, Some(stop), |s| {
+        paused(s, &seat.name) || faulted(s, &seat.name)
+    }) {
         return None;
     }
     let at = l.as_at(stop, scope).ok()?;
@@ -499,11 +509,23 @@ pub fn waits(
         .flatten()
 }
 
-/// Whether `log` records a pause of `seat` after event `stop`.
-fn paused_after(log: &[Event], seat: &AgentName, stop: u64) -> bool {
-    log.iter().any(|e| {
-        e.seq > stop && matches!(&e.structure, Structure::SeatPaused { seat: s, .. } if s == seat)
-    })
+/// Whether `log` records an event that `is` holds of after event
+/// `since`, or anywhere in it where `since` is `None`.
+fn recorded_after(log: &[Event], since: Option<u64>, is: impl Fn(&Structure) -> bool) -> bool {
+    log.iter()
+        .any(|e| since.is_none_or(|since| e.seq > since) && is(&e.structure))
+}
+
+/// Whether `structure` is a pause of `seat`.
+fn paused(structure: &Structure, seat: &AgentName) -> bool {
+    matches!(structure, Structure::SeatPaused { seat: s, .. } if s == seat)
+}
+
+/// Whether `structure` is a setup fault of `seat`. One recorded while
+/// the seat does not run is a start that failed before its run
+/// (`cmd::supervise::start`), which leaves the seat to the person.
+fn faulted(structure: &Structure, seat: &AgentName) -> bool {
+    matches!(structure, Structure::SetupFault { seat: s } if s == seat)
 }
 
 /// The number of `seat`'s latest `RunStarted` in `log`.

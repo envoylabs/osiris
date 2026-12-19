@@ -598,7 +598,9 @@ that stops with an item in hand its run did not start with is started
 again at once for it, once: the run started for it holds the item from
 its start, so stopping with it again does not start the seat again
 until one of those comes. The wait ends when the phase closes,
-when the seat is paused, or with `ris down`; a run that ends on a usage
+when the seat is paused, when a start of it fails before its run (a
+setup fault, which `ris status` shows), or with `ris down`, and only
+`ris up` starts the seat again; a run that ends on a usage
 limit, a setup fault or a pause is not followed by a wait. Set
 `[runner] wait_for_work = false` for one run per `ris up`. `ris seat
 start` is one run, in the foreground.
