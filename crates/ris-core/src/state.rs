@@ -705,6 +705,9 @@ impl State {
             // The line of merges is read from the log by what makes the
             // merges; nothing in the state depends on it.
             Structure::MergeAsked { .. } | Structure::MergeLeft { .. } => {}
+            // A worker's process is read from the log by what stops it;
+            // nothing in the state depends on it.
+            Structure::WorkBegun { .. } => {}
             // A record for counting the person's steps; the configuration
             // it names is not in the state.
             Structure::ConfigChanged { .. } => {}

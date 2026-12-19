@@ -1221,6 +1221,11 @@
           "type": "string"
         },
         {
+          "const": "WorkBegin",
+          "description": "Recording that a worker began an item's checks or its merge.",
+          "type": "string"
+        },
+        {
           "const": "PhasePushed",
           "description": "Recording when a closed phase's work reached the remote.",
           "type": "string"
@@ -4592,6 +4597,26 @@
       ],
       "type": "object"
     },
+    "Process": {
+      "description": "A process as it named itself when it began: its process id and the\nprocess group it was in. The log holds one for each process `ris`\nmay later stop (a seat's run, a worker), and `ris` stops no process\nit reads of anywhere else.",
+      "properties": {
+        "group": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "group"
+      ],
+      "type": "object"
+    },
     "Progress": {
       "description": "The progress of the work, for the progress page to draw: built from\nthe log and from what the seats' runs say, with the same types `ris\nsummary --json` uses for the parts it also carries.",
       "properties": {
@@ -7782,6 +7807,36 @@
         },
         {
           "additionalProperties": false,
+          "description": "A worker began: the process that does the work of `by`'s `ris\ndone` or `ris merge` of `item` apart from the command, as it\nnamed itself. It is what `ris down --now` stops of that work, and\nthe latest for an item and a kind is the one that stands.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "event": {
+              "const": "work_begun",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "kind": {
+              "$ref": "#/$defs/WorkKind"
+            },
+            "process": {
+              "$ref": "#/$defs/Process"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "kind",
+            "by",
+            "process"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The person replaced a ready or blocked item with another.",
           "properties": {
             "by": {
@@ -7904,7 +7959,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, which is what `ris down --now` stops; absent\non events written before it existed, which keep their hash, and\nwhose run `ris` stops nothing of.",
           "properties": {
             "by": {
               "anyOf": [
@@ -7925,6 +7980,16 @@
                 "$ref": "#/$defs/ItemId"
               },
               "type": "array"
+            },
+            "process": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Process"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "seat": {
               "$ref": "#/$defs/AgentName"
@@ -9111,6 +9176,14 @@
         "missing_text"
       ],
       "type": "object"
+    },
+    "WorkKind": {
+      "description": "The command whose work runs apart from it, in a worker: `ris done`\nruns an item's checks and then its merge, `ris merge` its merge.",
+      "enum": [
+        "done",
+        "merge"
+      ],
+      "type": "string"
     },
     "WorkStage": {
       "description": "Where a piece of work running apart from its command stands\n([`SeatWork`]).",

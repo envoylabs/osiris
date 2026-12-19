@@ -12,7 +12,8 @@ use crate::ids::{
 use crate::primitives::ActionState;
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    ModelTokens, PhaseState, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
+    ModelTokens, PhaseState, Process, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
+    WorkKind,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -192,6 +193,16 @@ pub enum Command {
     MergeLeft {
         item: ItemId,
     },
+    /// Record that a worker began the work of `by`'s `ris done` or `ris
+    /// merge` of `item`, as the process it named itself. An item the
+    /// log holds, in any state: the command the worker runs refuses
+    /// what it refuses.
+    WorkBegin {
+        item: ItemId,
+        kind: WorkKind,
+        by: Actor,
+        process: Process,
+    },
     /// Record when a closed phase's closing commit reached the main
     /// line's remote-tracking branch. Once for a phase.
     PhasePushed {
@@ -283,12 +294,15 @@ pub enum Command {
     /// paused seat, or one already running, is refused. The event's
     /// text records the runner, and the model and the reasoning level
     /// the run was given where it was given them.
+    /// `process` is the process that runs the agent, as it named
+    /// itself.
     RunStart {
         seat: AgentName,
         actor: Actor,
         runner: Text,
         model: Option<Text>,
         reasoning: Option<Text>,
+        process: Option<Process>,
     },
     /// The seat's agent stopped. `usage` is what the run used, where its
     /// output reports any.
@@ -462,6 +476,7 @@ impl Command {
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
             Self::MergeAsked { .. } => CommandKind::MergeAsked,
             Self::MergeLeft { .. } => CommandKind::MergeLeft,
+            Self::WorkBegin { .. } => CommandKind::WorkBegin,
             Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
@@ -809,6 +824,23 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             Ok(vec![Effect::new(Structure::MergeLeft { item: *item })])
         }
 
+        Command::WorkBegin {
+            item,
+            kind: work,
+            by,
+            process,
+        } => {
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![Effect::new(Structure::WorkBegun {
+                item: *item,
+                kind: *work,
+                by: by.clone(),
+                process: *process,
+            })])
+        }
+
         Command::PhasePushed {
             phase,
             pushed_at,
@@ -856,10 +888,12 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             runner,
             model,
             reasoning,
+            process,
         } => run_start(
             state,
             seat,
             actor,
+            *process,
             runner,
             [("model", model), ("reasoning", reasoning)],
         ),
@@ -1668,13 +1702,14 @@ fn audit(
     })])
 }
 
-/// A run's start, naming the items its seat holds as it starts, its
-/// text the runner and each of `given` (the model and the reasoning
-/// level) that the run was given.
+/// A run's start, naming the items its seat holds as it starts and the
+/// `process` that runs it, its text the runner and each of `given` (the
+/// model and the reasoning level) that the run was given.
 fn run_start(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
+    process: Option<Process>,
     runner: &Text,
     given: [(&'static str, &Option<Text>); 2],
 ) -> Result<Vec<Effect>, Refusal> {
@@ -1694,6 +1729,7 @@ fn run_start(
         seat: seat.clone(),
         by: Some(actor.clone()),
         holding: state.held_by(seat),
+        process,
     })
     .with("runner", runner);
     for (field, text) in given {

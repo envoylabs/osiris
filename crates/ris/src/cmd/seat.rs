@@ -613,7 +613,8 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
     // machine restarted) from a live one: the operating system releases
     // the lock however the process ends. It is taken before the run's
     // start is recorded, so that no run is in the log without it. The
-    // file names the process.
+    // start names this process, which is what `ris down --now` stops
+    // (`ris::process`).
     let lock_path = ris::status::run_lock_file(p, seat);
     if let Some(runs) = lock_path.parent() {
         std::fs::create_dir_all(runs)?;
@@ -634,6 +635,7 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
             .map(|m| p.text("model", m))
             .transpose()?,
         reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
+        process: Some(ris::process::own()),
     })?;
     let at = l.state.running[&name];
     let log = ris::runner::run_file(&p.runs_dir(), seat, at);

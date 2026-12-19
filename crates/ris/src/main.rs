@@ -1097,11 +1097,6 @@ fn main() -> ExitCode {
     let matches = command.get_matches_mut();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut command).exit());
     ris::style::init(cli.json);
-    if let Some(dir) = &cli.work_in
-        && let Err(e) = ris::work::begun(dir)
-    {
-        eprintln!("ris: recording the work's process group: {e}");
-    }
     let code = finish(&cli, run(&cli).map_err(|e| hand_over(&cli, e)));
     if let Some(dir) = &cli.work_in {
         use std::io::Write;
@@ -1315,8 +1310,14 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Merge { item, .. } if cli.work_in.is_none() => {
             cmd::work::request_merge(p, actor, *item)
         }
-        Cmd::Done { item, evidence } => cmd::check::carry(p, actor, *item, evidence),
-        Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref(), None),
+        Cmd::Done { item, evidence } => {
+            cmd::work::begun(p, actor, *item, ris::work::Kind::Done)?;
+            cmd::check::carry(p, actor, *item, evidence)
+        }
+        Cmd::Merge { item, commit } => {
+            cmd::work::begun(p, actor, *item, ris::work::Kind::Merge)?;
+            cmd::merge::merge(p, *item, commit.as_deref(), None)
+        }
         Cmd::Check { names } => cmd::check::check(p, names),
         Cmd::AfterMerge { unrun_only } => cmd::check::after_merge(
             p,

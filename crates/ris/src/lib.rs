@@ -33,6 +33,7 @@ pub mod metrics_view;
 pub mod newer;
 pub mod onmain;
 pub mod preflight;
+pub mod process;
 pub mod progress;
 pub mod project;
 pub mod push;

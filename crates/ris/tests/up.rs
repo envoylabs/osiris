@@ -1571,6 +1571,77 @@ fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
     assert!(!line.contains("running"), "{line}");
 }
 
+/// `ris down --now` stops only a process the log names. A seat's sandbox
+/// may write the files under `.osiris/`, so the test writes there what a
+/// seat could: the id of a process in a group of its own, which is no
+/// part of the seat's run, in the run's held lock file, and in a work
+/// directory made by hand that names the seat and whose lock is held.
+/// That process runs on, the supervisor says why the work made by hand
+/// was not stopped, and the seat's own run is ended all the same.
+#[test]
+fn down_now_stops_no_process_that_only_a_file_names() {
+    let rig = rook_running_with_an_item("down-now-planted");
+    // A process that runs until its input closes, as it does when the
+    // test lets go of it or ends.
+    // Mutable by interface: `std::process::Child` is asked whether it
+    // has ended, and gives up its input, through `&mut self`.
+    let mut bystander = Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let named = format!("{}\n", bystander.id());
+
+    // In the lock file of rook's run, which the run goes on holding.
+    let lock = rig.repo.join(".osiris/runs/rook.lock");
+    rig.pid("rook.lock");
+    fs::write(&lock, &named).unwrap();
+    assert!(lock_owned(&lock), "the run still holds its lock");
+
+    // In a work directory no command made, said to be rook's.
+    let work = rig.repo.join(".osiris/work/I-1.done");
+    fs::create_dir_all(&work).unwrap();
+    for (file, text) in [("seat", "rook"), ("pid", &named), ("group", &named)] {
+        fs::write(work.join(file), text).unwrap();
+    }
+    let out = fs::File::create(work.join("out")).unwrap();
+    out.lock().unwrap();
+
+    rig.ok(None, &["down", "--now", "rook"]);
+    rig.until_seats(&["rook"], "rook's run to be ended", |_| !lock_owned(&lock));
+    assert!(
+        !rig.repo.join(".osiris/gone-rook").exists(),
+        "the agent was ended, not let run to its end"
+    );
+    let said =
+        || fs::read_to_string(rig.repo.join(".osiris/runs/supervisor.out")).unwrap_or_default();
+    rig.until("the supervisor says why the work was not stopped", |_| {
+        said().contains(
+            "`ris done I-1` may still run: done of I-1 has no worker recorded in the log; \
+             nothing was signalled",
+        )
+    });
+    assert_eq!(
+        bystander.try_wait().unwrap(),
+        None,
+        "the process the files named runs on"
+    );
+
+    // The supervisor goes on trying to end the work made by hand for as
+    // long as its lock is held, and records the run's stop after that.
+    out.unlock().unwrap();
+    rig.until_seats(&["rook"], "the stop of rook's run to be recorded", |r| {
+        r.events("run_stopped").len() == 1
+    });
+    rig.until("the supervisor to end", |r| {
+        !lock_owned(&r.repo.join(".osiris/runs/supervisor.lock"))
+    });
+    drop(bystander.stdin.take());
+    let ended = common::finish(bystander, "the bystander, its input closed");
+    assert!(ended.status.success(), "it ended by itself: {ended:?}");
+}
+
 /// `ris down --at-commit` lets a seat finish its item, commit it and hand
 /// it over: `ris done` says the merge waits for `ris up`, and the work it
 /// starts records the item done and makes no merge, with words that say

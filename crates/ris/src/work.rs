@@ -23,14 +23,8 @@
 //!   has given to another process is never mistaken for the worker.
 //! - `exit`: the worker's exit code, put in place as its last act. A
 //!   worker whose lock is free and which left no exit code died.
-//! - `seat`: the seat whose command started it, which `ris down` and
-//!   `ris status` look for.
-//! - `group`: the worker's process group, which holds the checks it
-//!   runs and which `ris down` stops.
-//! - `pid`: the worker's process id, put in place before `group`.
-//!   `ris down` kills the recorded group only while that process runs
-//!   and is in it, and never group 1, so a file another process wrote
-//!   cannot aim its kill at a group ris did not start ([`stop`]).
+//! - `seat`: the seat whose command started it, written before the
+//!   worker runs, which `ris down` and `ris status` look for.
 //! - `start.lock`: held while a command looks for a worker and starts
 //!   one, so two commands at once start one worker between them.
 //! - `waiting`: held shared by each command that waits for the worker,
@@ -41,15 +35,22 @@
 //! and exits: the worker is no child of the command and in a process
 //! group of its own, so neither a stop of the command's process group
 //! nor of the processes the command started reaches it.
+//!
+//! The worker names its process and its process group, which holds the
+//! checks it runs, in the log as it begins (`WorkBegun`), and `ris down
+//! --now` stops that group ([`stop`]). No file of the directory says
+//! which process to stop: a seat's sandbox may write them all
+//! (`crate::process`).
 
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use ris_core::ids::ItemId;
-use rustix::process::Pid;
+use ris_core::event::{Event, Structure};
+use ris_core::ids::{Actor, ItemId};
+use ris_core::primitives::Process;
 
-use crate::project::{CliError, DIR};
+use crate::project::{CliError, DIR, PERSON};
 
 /// The argument, given before the command's own, that makes a `ris`
 /// process the worker whose directory follows it.
@@ -59,33 +60,18 @@ const OUT: &str = "out";
 const ERR: &str = "err";
 const EXIT: &str = "exit";
 const SEAT: &str = "seat";
-const GROUP: &str = "group";
-const PID: &str = "pid";
 const START: &str = "start.lock";
 const WAITING: &str = "waiting";
 
 /// The command whose work runs apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Done,
-    Merge,
-}
+pub use ris_core::primitives::WorkKind as Kind;
 
-impl Kind {
-    /// The command's name, as `ris` is given it.
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Done => "done",
-            Self::Merge => "merge",
-        }
-    }
-
-    fn from_word(word: &str) -> Option<Self> {
-        match word {
-            "done" => Some(Self::Done),
-            "merge" => Some(Self::Merge),
-            _ => None,
-        }
+/// The name a work directory's `seat` file gives `actor`, whose command
+/// started the work.
+pub fn seat_name(actor: &Actor) -> &str {
+    match actor {
+        Actor::Agent(name) => &name.0,
+        Actor::Person => PERSON,
     }
 }
 
@@ -159,11 +145,9 @@ pub fn start(dir: &Path, cwd: &Path, seat: &str, args: &[OsString]) -> Result<bo
     if stands(dir) == Stands::Running {
         return Ok(false);
     }
-    for stale in [EXIT, GROUP] {
-        match fs::remove_file(dir.join(stale)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
+    match fs::remove_file(dir.join(EXIT)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
     }
     fs::write(dir.join(SEAT), seat)?;
     let out = File::create(dir.join(OUT))?;
@@ -228,15 +212,6 @@ pub fn failed(dir: &Path) -> Option<(std::time::SystemTime, String)> {
     }
 }
 
-/// For the worker, as it begins: record its process id, then its
-/// process group, which `ris down` stops.
-pub fn begun(dir: &Path) -> std::io::Result<()> {
-    let pid = rustix::process::getpid();
-    put(dir, PID, &pid.as_raw_nonzero().to_string())?;
-    let group = rustix::process::getpgrp();
-    put(dir, GROUP, &group.as_raw_nonzero().to_string())
-}
-
 /// For the worker, as its last act: put its exit code in place.
 pub fn ended(dir: &Path, code: u8) -> std::io::Result<()> {
     put(dir, EXIT, &code.to_string())
@@ -284,92 +259,45 @@ pub fn running(root: &Path) -> Vec<Running> {
     all
 }
 
-/// Stop `work`: kill its worker's process group, with the checks it
-/// runs. `None` when it is stopped; otherwise why it may still run.
-pub fn stop(work: &Running) -> Option<String> {
-    stop_with(work, crate::checks::kill_group)
-}
-
-/// [`stop`], killing a group by `kill`, which a test replaces to see
-/// whether anything was signalled. The group is killed only when
-/// [`killable`] finds it is the recorded worker's own.
-fn stop_with(work: &Running, kill: impl Fn(Pid) -> Option<String>) -> Option<String> {
-    let group = recorded(&work.dir, GROUP);
-    let worker = recorded(&work.dir, PID);
-    let worker_group = worker.map(|w| rustix::process::getpgid(Some(w)));
-    match killable(group, worker, worker_group) {
-        Ok(g) => kill(g),
-        Err(why) => Some(format!("{} of {} {why}", work.kind.word(), work.item)),
+/// Stop `work`, which runs for its seat: kill the process group of the
+/// worker `log` names for it, with the checks it runs. `None` when it
+/// is stopped; otherwise why it may still run. `work` is found running
+/// by its lock, which its worker holds for as long as it lives.
+pub fn stop(work: &Running, log: &[Event]) -> Option<String> {
+    match worker(log.iter().rev().map(|e| &e.structure), work) {
+        Ok(process) => crate::process::stop(process),
+        Err(why) => Some(why),
     }
+    .map(|why| format!("{} of {} {why}", work.kind.word(), work.item))
 }
 
-/// Stop the process group led by the process that holds the lock on
-/// `file` and named itself in it (`crate::lock::own`): a seat's run, its
-/// `ris seat start` being started in a group of its own
-/// (`cmd::supervise::spawn`), with the agent it runs. `None` when
-/// nothing of it runs any more; otherwise why it may still. The group is
-/// killed only while the lock is held, so that a process id left in the
-/// file by a run that has ended, and since given to another process, is
-/// never signalled, and only when [`killable`] finds the process leads it.
-pub fn stop_lock_holder(file: &Path) -> Option<String> {
-    if crate::lock::owned(file) == Some(false) {
-        return None;
-    }
-    let leader = pid_in(file);
-    let group = leader.map(|l| rustix::process::getpgid(Some(l)));
-    match killable(leader, leader, group) {
-        Ok(g) => crate::checks::kill_group(g),
-        Err(why) => Some(format!("the run {why}")),
-    }
-}
-
-/// The process id in `dir/name`: a positive number, or nothing.
-fn recorded(dir: &Path, name: &str) -> Option<Pid> {
-    pid_in(&dir.join(name))
-}
-
-/// The process id in the file at `path`: a positive number, or nothing.
-fn pid_in(path: &Path) -> Option<Pid> {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|n| n.trim().parse::<i32>().ok())
-        .filter(|n| *n > 0)
-        .and_then(Pid::from_raw)
-}
-
-/// Whether the recorded `group` may be killed: it is greater than 1,
-/// and the recorded `worker` runs in it, as `worker_group`, the
-/// system's answer for the worker's group, says. The group to kill,
-/// or why not, worded to follow the work's name.
-fn killable(
-    group: Option<Pid>,
-    worker: Option<Pid>,
-    worker_group: Option<rustix::io::Result<Pid>>,
-) -> Result<Pid, String> {
-    let Some(group) = group else {
-        return Err("has recorded no process group to stop".to_string());
-    };
-    if group.as_raw_nonzero().get() <= 1 {
-        return Err(format!(
-            "has recorded process group {group}, which ris never starts; nothing was signalled"
-        ));
-    }
-    let (Some(worker), Some(found)) = (worker, worker_group) else {
-        return Err(format!(
-            "has recorded no worker process, so its group {group} cannot be checked; nothing was signalled"
-        ));
-    };
-    match found {
-        Ok(found) if found == group => Ok(group),
-        Ok(found) => Err(format!(
-            "has recorded process group {group}, but its worker {worker} runs in group {found}; nothing was signalled"
+/// The worker to stop for `work`: the first of `records`, the log's
+/// from its latest back, to say one began for its item and command,
+/// where it began for the seat the work is said to run for. Otherwise
+/// why none is stopped, worded to follow the work's name. A work
+/// directory made or changed by a seat names no process this way, and
+/// names for another seat only that seat's own worker.
+fn worker<'a>(
+    records: impl IntoIterator<Item = &'a Structure>,
+    work: &Running,
+) -> Result<Process, String> {
+    let begun = records.into_iter().find_map(|record| match record {
+        Structure::WorkBegun {
+            item,
+            kind,
+            by,
+            process,
+        } if *item == work.item && *kind == work.kind => Some((by, *process)),
+        _ => None,
+    });
+    match begun {
+        None => Err("has no worker recorded in the log; nothing was signalled".to_owned()),
+        Some((by, _)) if seat_name(by) != work.seat => Err(format!(
+            "is recorded in the log as begun for {}, not for {}; nothing was signalled",
+            seat_name(by),
+            work.seat
         )),
-        Err(rustix::io::Errno::SRCH) => Err(format!(
-            "has recorded worker {worker}, which no longer runs; group {group} was not signalled"
-        )),
-        Err(e) => Err(format!(
-            "could not read the group of its worker {worker} ({e}); group {group} was not signalled"
-        )),
+        Some((_, process)) => Ok(process),
     }
 }
 

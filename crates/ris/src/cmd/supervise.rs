@@ -293,31 +293,39 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<(), CliEr
 /// it held stays held, and what it had not committed stays in its
 /// worktree.
 fn end(p: &Project, l: &Loaded, seat: &str) -> String {
-    let run = l
-        .state
-        .running
-        .contains_key(&AgentName(seat.to_owned()))
-        .then(
-            || match ris::work::stop_lock_holder(&ris::status::run_lock_file(p, seat)) {
-                None => "its agent ended".to_owned(),
-                Some(fault) => format!("its agent may still run: {fault}"),
-            },
-        );
+    let run = l.state.running.get(&AgentName(seat.to_owned())).map(|at| {
+        let lock = ris::status::run_lock_file(p, seat);
+        match ris::process::stop_run(&lock, run_process(l, *at)) {
+            None => "its agent ended".to_owned(),
+            Some(fault) => format!("its agent may still run: {fault}"),
+        }
+    });
     run.into_iter()
-        .chain(stop_work(p, seat))
+        .chain(stop_work(p, l, seat))
         .collect::<Vec<_>>()
         .join("; ")
 }
 
-/// Stop the work `seat` left running apart from its commands: words for
-/// each piece, saying it stopped or why it may not have.
-fn stop_work(p: &Project, seat: &str) -> Vec<String> {
+/// The process the run whose `RunStarted` is the event at `at` named as
+/// its own: none where it names none, as one written before the field
+/// existed does not.
+fn run_process(l: &Loaded, at: u64) -> Option<ris_core::primitives::Process> {
+    match l.event(at).map(|e| &e.structure) {
+        Some(Structure::RunStarted { process, .. }) => *process,
+        _ => None,
+    }
+}
+
+/// Stop the work `seat` left running apart from its commands, each by
+/// the worker the log as `l` holds it names: words for each piece,
+/// saying it stopped or why it may not have.
+fn stop_work(p: &Project, l: &Loaded, seat: &str) -> Vec<String> {
     ris::work::running(&p.root)
         .iter()
         .filter(|w| w.seat == seat)
         .map(|w| {
             let what = format!("`ris {} {}`", w.kind.word(), w.item);
-            match ris::work::stop(w) {
+            match ris::work::stop(w, &l.log) {
                 None => format!("{what} stopped; run it again to start it afresh"),
                 Some(fault) => format!("{what} may still run: {fault}"),
             }

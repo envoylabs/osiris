@@ -252,6 +252,7 @@ fn a_run_start_written_before_it_named_its_held_items_reads_as_holding_none() {
             seat: AgentName("rook".into()),
             by: Some(Actor::Person),
             holding: vec![],
+            process: None,
         }
     );
     // Written back the same, so its hash is unchanged.
@@ -260,11 +261,44 @@ fn a_run_start_written_before_it_named_its_held_items_reads_as_holding_none() {
         seat: AgentName("rook".into()),
         by: Some(Actor::Person),
         holding: vec![ItemId(7), ItemId(9)],
+        process: None,
     };
     assert_eq!(
         serde_json::to_string(&holding).unwrap(),
         r#"{"event":"run_started","seat":"rook","by":{"kind":"person"},"holding":["I-7","I-9"]}"#
     );
+}
+
+#[test]
+fn a_run_start_written_before_it_named_its_process_reads_as_naming_none() {
+    let old = r#"{"event":"run_started","seat":"rook","by":{"kind":"person"},"holding":["I-7"]}"#;
+    let read: Structure = serde_json::from_str(old).unwrap();
+    assert!(matches!(read, Structure::RunStarted { process: None, .. }));
+    // Written back the same, so its hash is unchanged.
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+    let named = Structure::RunStarted {
+        seat: AgentName("rook".into()),
+        by: Some(Actor::Person),
+        holding: vec![],
+        process: Some(Process { id: 41, group: 41 }),
+    };
+    assert_eq!(
+        serde_json::to_string(&named).unwrap(),
+        r#"{"event":"run_started","seat":"rook","by":{"kind":"person"},"process":{"id":41,"group":41}}"#
+    );
+}
+
+#[test]
+fn a_worker_that_began_is_stored_with_its_command_and_its_process() {
+    let begun = Structure::WorkBegun {
+        item: ItemId(7),
+        kind: WorkKind::Merge,
+        by: Actor::Agent(AgentName("heron".into())),
+        process: Process { id: 41, group: 40 },
+    };
+    let stored = r#"{"event":"work_begun","item":"I-7","kind":"merge","by":{"kind":"agent","seat":"heron"},"process":{"id":41,"group":40}}"#;
+    assert_eq!(serde_json::to_string(&begun).unwrap(), stored);
+    assert_eq!(serde_json::from_str::<Structure>(stored).unwrap(), begun);
 }
 
 #[test]

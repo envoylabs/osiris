@@ -104,21 +104,17 @@ pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<
         }
         refuse_merge(&l, actor, item)?;
     }
-    let seat = match actor {
-        Actor::Agent(seat) => {
-            record(
-                &p.root,
-                &Command::HandOver {
-                    item,
-                    by: seat.clone(),
-                    commit: CommitHash(checks::git_head(&p.work)?),
-                },
-            )?;
-            seat.0.clone()
-        }
-        Actor::Person => ris::project::PERSON.to_owned(),
-    };
-    let started = start(p, &seat, item, Kind::Merge)?;
+    if let Actor::Agent(seat) = actor {
+        record(
+            &p.root,
+            &Command::HandOver {
+                item,
+                by: seat.clone(),
+                commit: CommitHash(checks::git_head(&p.work)?),
+            },
+        )?;
+    }
+    let started = start(p, work::seat_name(actor), item, Kind::Merge)?;
     Ok(merge_said(item, started, actor))
 }
 
@@ -169,6 +165,21 @@ fn start(p: &Project, seat: &str, item: ItemId, kind: Kind) -> Result<bool, CliE
         &std::env::current_dir()?,
         seat,
         &args,
+    )
+}
+
+/// For the worker, before it does the work of `kind` on `item` for
+/// `actor`: name its own process in the log, which is the process `ris
+/// down --now` stops of that work (`ris::process`).
+pub(crate) fn begun(p: &Project, actor: &Actor, item: ItemId, kind: Kind) -> Result<(), CliError> {
+    record(
+        &p.root,
+        &Command::WorkBegin {
+            item,
+            kind,
+            by: actor.clone(),
+            process: ris::process::own(),
+        },
     )
 }
 

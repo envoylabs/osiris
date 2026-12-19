@@ -212,7 +212,6 @@ const NOT_YET: &[&str] = &[
     "crates/ris/src/tests/wait.rs",
     "crates/ris/src/tests/wake.rs",
     "crates/ris/src/tests/whole.rs",
-    "crates/ris/src/tests/work.rs",
     "crates/ris/src/wake.rs",
     "crates/ris/src/work.rs",
     "crates/ris/tests/action.rs",

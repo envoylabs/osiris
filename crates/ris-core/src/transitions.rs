@@ -38,6 +38,8 @@ pub enum CommandKind {
     /// Recording that a merge asked for left the line, neither made nor
     /// refused for a recorded reason.
     MergeLeft,
+    /// Recording that a worker began an item's checks or its merge.
+    WorkBegin,
     /// Recording when a closed phase's work reached the remote.
     PhasePushed,
     Done,
@@ -119,6 +121,7 @@ impl CommandKind {
         Self::MergeChecked,
         Self::MergeAsked,
         Self::MergeLeft,
+        Self::WorkBegin,
         Self::PhasePushed,
         Self::Done,
         Self::Merge,

@@ -37,7 +37,8 @@ use crate::ids::{
     MessageId, PhaseId,
 };
 use crate::primitives::{
-    Blocker, ConfigCommand, DecisionClass, MessageKind, ReviewKind, RiskLevel, RunUsage, StopAt,
+    Blocker, ConfigCommand, DecisionClass, MessageKind, Process, ReviewKind, RiskLevel, RunUsage,
+    StopAt, WorkKind,
 };
 use crate::text::Text;
 
@@ -211,6 +212,16 @@ pub enum Structure {
         by: AgentName,
         commit: CommitHash,
     },
+    /// A worker began: the process that does the work of `by`'s `ris
+    /// done` or `ris merge` of `item` apart from the command, as it
+    /// named itself. It is what `ris down --now` stops of that work, and
+    /// the latest for an item and a kind is the one that stands.
+    WorkBegun {
+        item: ItemId,
+        kind: WorkKind,
+        by: Actor,
+        process: Process,
+    },
     /// The person replaced a ready or blocked item with another.
     ItemSuperseded {
         item: ItemId,
@@ -249,12 +260,18 @@ pub enum Structure {
     /// (`State::held_by`), which the run's token split counts as worked
     /// from its first message; left out where it held none, and read as
     /// none on events written before it existed, which keep their hash.
+    /// `process` is the process that runs the agent and waits for it,
+    /// as it named itself, which is what `ris down --now` stops; absent
+    /// on events written before it existed, which keep their hash, and
+    /// whose run `ris` stops nothing of.
     RunStarted {
         seat: AgentName,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Actor>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         holding: Vec<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        process: Option<Process>,
     },
     /// The seat's agent stopped, with its exit status when it had one.
     RunStopped {

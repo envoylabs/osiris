@@ -81,6 +81,7 @@ fn run_start(p: &Project, seat: &str) {
             runner,
             model: None,
             reasoning: None,
+            process: None,
         },
     )
     .unwrap();

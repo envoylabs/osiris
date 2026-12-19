@@ -628,7 +628,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   events written before it existed, and `holding`, the items the seat
   held as the run started (claimed, or done and not merged, by it), in
   id order; `holding` is left out where the seat held none, and an
-  event written before it existed, which has none, held none. `item_scoped` carries `by`, the actor who tagged the
+  event written before it existed, which has none, held none. It
+  carries `process`, with `id` and `group`: the process id and the
+  process group of the process that runs the seat's agent, as that
+  process named itself; `process` is absent on events written before it
+  existed. `item_scoped` carries `by`, the actor who tagged the
   item or brought it in, and `item_ready` carries `by`, the actor who
   released it; each is absent where the harness wrote the event (an
   item added with a tag, a phase opening or closing, blockers that
@@ -676,6 +680,19 @@ first asked for. `merge_left` is recorded where a merge that was asked
 for ended with neither: by the merge itself where it could not be set
 up, and where its process is gone, by the supervisor or by a merge
 waiting behind it, whichever sees it first.
+
+The checks and then the merge of an item handed over by `ris done`, and
+the merge of `ris merge`, run in a process apart from the command, a
+worker. A worker records a
+`work_begun` event before anything else it does, naming the `item`, the
+`kind` (`done` or `merge`), `by`, the actor whose command started it,
+and `process`, with `id` and `group`: its own process id and process
+group. The latest for an item and a kind is the worker that stands for
+them. `ris down --now` stops a process only where the log names it, in
+a `run_started` or a `work_begun`, and never one that a file under
+`.osiris/` names: a run whose `run_started` has no `process`, and work
+with no `work_begun` or with one whose `by` is not the seat brought
+down, is left running, and the supervisor says why.
 
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by

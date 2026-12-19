@@ -232,6 +232,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
         | CommandKind::MergeLeft
+        | CommandKind::WorkBegin
         | CommandKind::PhasePushed
         | CommandKind::PhaseCheckRan
         | CommandKind::JudgeRisk
@@ -1077,6 +1078,7 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     });
     // What it holds it finishes; nothing new does it take.
     h.must(Command::Done {
@@ -1244,6 +1246,38 @@ fn a_decision_and_an_action_together_must_both_clear() {
 }
 
 #[test]
+fn a_worker_that_began_is_recorded_for_an_item_the_log_holds_in_any_state() {
+    let mut h = with_phase_and_item();
+    let begin = |item, kind| Command::WorkBegin {
+        item: ItemId(item),
+        kind,
+        by: Actor::Agent(agent("heron")),
+        process: Process { id: 41, group: 40 },
+    };
+    // I-1 is ready: the command the worker goes on to run refuses what
+    // it refuses, and the worker is in the log whichever it is.
+    let before = h.state.clone();
+    h.must(begin(1, WorkKind::Done));
+    assert_eq!(
+        h.log.last().unwrap().structure,
+        Structure::WorkBegun {
+            item: ItemId(1),
+            kind: WorkKind::Done,
+            by: Actor::Agent(agent("heron")),
+            process: Process { id: 41, group: 40 },
+        }
+    );
+    h.must(begin(1, WorkKind::Merge));
+    assert_eq!(
+        h.run(begin(99, WorkKind::Done)),
+        Err(Refusal::UnknownItem(ItemId(99)))
+    );
+    // Nothing in the state depends on it but the length of the log.
+    assert_eq!(h.state.items, before.items);
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
 fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
     let mut h = with_phase_and_item();
     let start = |actor| Command::RunStart {
@@ -1252,6 +1286,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         runner: t("claude"),
         model: None,
         reasoning: Some(t("medium")),
+        process: Some(Process { id: 41, group: 41 }),
     };
     assert_eq!(
         h.run(start(Actor::Agent(agent("heron")))),
@@ -1264,6 +1299,14 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
     assert_eq!(said("runner").as_deref(), Some("claude"));
     assert_eq!(said("reasoning").as_deref(), Some("medium"));
     assert_eq!(said("model"), None);
+    // And the process that runs it, as it was given.
+    assert!(matches!(
+        started.structure,
+        Structure::RunStarted {
+            process: Some(Process { id: 41, group: 41 }),
+            ..
+        }
+    ));
     assert!(matches!(
         h.run(start(Actor::Person)),
         Err(Refusal::AlreadyRunning { .. })
@@ -1321,6 +1364,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     };
     let holding = |h: &Harness| match &h.log.last().unwrap().structure {
         Structure::RunStarted { holding, .. } => holding.clone(),
@@ -1342,6 +1386,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     });
     let run = h.log.last().unwrap().seq;
     let usage = crate::primitives::RunUsage {
@@ -1406,6 +1451,7 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     });
     let tokens = |input| crate::primitives::ModelTokens {
         input,

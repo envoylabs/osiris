@@ -80,6 +80,7 @@ fn start(name: &str) -> Command {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     }
 }
 
@@ -380,6 +381,7 @@ fn a_run_started_counts_only_where_it_names_the_person() {
         seat: seat("rook"),
         by: Some(actor),
         holding: vec![],
+        process: None,
     };
     assert_eq!(step(&by(Actor::Person), false), Some(StepKind::Process));
     assert_eq!(step(&by(Actor::Person), true), Some(StepKind::Unsticking));

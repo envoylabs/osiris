@@ -202,6 +202,7 @@ fn partial_run_names_its_missing_output_in_both_formats() {
             seat: seat.clone(),
             by: None,
             holding: vec![],
+            process: None,
         },
         Structure::ItemClaimed {
             item: i,
@@ -264,6 +265,7 @@ fn phase_counts_whole_runs_once_when_their_output_is_shared() {
             seat: seat.clone(),
             by: None,
             holding: vec![],
+            process: None,
         });
         events.push(Structure::RunUsed {
             seat: seat.clone(),

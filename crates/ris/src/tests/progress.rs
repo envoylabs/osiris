@@ -269,6 +269,7 @@ fn a_running_seat_s_output_growing_builds_the_document_again() {
         runner,
         model: None,
         reasoning: None,
+        process: None,
     })
     .unwrap();
     let runs = root.join(crate::project::DIR).join("runs");
