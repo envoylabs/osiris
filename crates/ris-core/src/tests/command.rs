@@ -52,6 +52,18 @@ impl Harness {
     }
 }
 
+/// The state a harness holds once `c` is applied to it, as a value: the
+/// harness's log with the command's events after it, folded. The
+/// harness is left as it was, so a test asks the core's `apply` about
+/// the state with no mutable binding.
+fn after(h: &Harness, c: &Command) -> State {
+    let effects = apply(&h.state, c).unwrap_or_else(|r| panic!("{:?} refused: {r}", c.kind()));
+    let events = seal(&h.state, effects, 1_700_000_000_000, || {
+        Salt([h.n.wrapping_add(1); 16])
+    });
+    State::fold(&[h.log.clone(), events].concat()).unwrap()
+}
+
 fn with_phase_and_item() -> Harness {
     let mut h = Harness::new();
     h.must(Command::PhaseOpen {
@@ -667,34 +679,40 @@ fn only_the_person_supersedes_and_only_with_a_live_item() {
 /// again, and nothing is replaced by it.
 #[test]
 fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
-    let mut h = item_in(ItemStateKind::Superseded);
-    h.must(Command::ItemAdd {
-        tag: crate::command::Tag::Open,
-        goal: t("a third"),
-        checks: vec![],
-        depends_on: vec![],
-        carries: vec![],
-        reworks: None,
-    });
-    let claimed = h.run(Command::Claim {
-        item: ItemId(1),
-        agent: agent("heron"),
-    });
+    let state = after(
+        &item_in(ItemStateKind::Superseded),
+        &Command::ItemAdd {
+            tag: crate::command::Tag::Open,
+            goal: t("a third"),
+            checks: vec![],
+            depends_on: vec![],
+            carries: vec![],
+            reworks: None,
+        },
+    );
+    let claimed = apply(
+        &state,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: agent("heron"),
+        },
+    )
+    .err();
     assert!(
         matches!(
             claimed,
-            Err(Refusal::IllegalItemTransition {
+            Some(Refusal::IllegalItemTransition {
                 state: "superseded",
                 ..
             })
         ),
         "{claimed:?}"
     );
-    let again = h.run(supersede(ItemId(1), ItemId(3), Actor::Person));
+    let again = apply(&state, &supersede(ItemId(1), ItemId(3), Actor::Person)).err();
     assert!(
         matches!(
             again,
-            Err(Refusal::IllegalItemTransition {
+            Some(Refusal::IllegalItemTransition {
                 state: "superseded",
                 ..
             })
@@ -702,8 +720,8 @@ fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
         "{again:?}"
     );
     assert_eq!(
-        h.run(supersede(ItemId(3), ItemId(1), Actor::Person)),
-        Err(Refusal::NotAReplacement {
+        apply(&state, &supersede(ItemId(3), ItemId(1), Actor::Person)).err(),
+        Some(Refusal::NotAReplacement {
             item: ItemId(3),
             by: ItemId(1)
         })
