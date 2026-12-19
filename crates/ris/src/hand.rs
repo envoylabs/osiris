@@ -26,9 +26,10 @@
 //! An item handed over waits for what comes of its work, from its
 //! hand-over on, even where that came before the run that handed it
 //! over had stopped: [`Wake::Failed`], a check of it failed;
-//! [`Wake::Refused`], its merge refused; [`Wake::Merged`], its merge
-//! landed, which the supervisor acts on only where the seat has more to
-//! take. What came before the start of the run that stopped, that run
+//! [`Wake::Refused`], its merge refused; [`Wake::Left`], its merge taken
+//! out of the line of merges, its process gone; [`Wake::Merged`], its
+//! merge landed, which the supervisor acts on only where the seat has
+//! more to take. What came before the start of the run that stopped, that run
 //! was started for, and is not counted again.
 
 use ris_core::event::{Event, Structure};
@@ -136,6 +137,7 @@ impl Hand {
 pub enum Wake {
     Refused,
     Failed,
+    Left,
     Merged,
     Decided,
     Landed,
@@ -149,6 +151,7 @@ impl Wake {
         match self {
             Self::Refused => "the merge of an item it finished was refused",
             Self::Failed => "a check of an item it handed over failed",
+            Self::Left => "the merge of an item it handed over left the line of merges",
             Self::Merged => "an item it handed over merged, and it has more to take",
             Self::Decided => "a decision an item it set aside waits on was taken",
             Self::Landed => "an item that an item it set aside waits on merged",
@@ -196,6 +199,7 @@ fn woken_by(hand: &Hand, seat: &AgentName, e: &Event, stop: u64) -> Option<Wake>
             ..
         } if handed(item) => Some(Wake::Failed),
         Structure::MergeRefused { item, .. } if handed(item) => Some(Wake::Refused),
+        Structure::MergeLeft { item } if handed(item) => Some(Wake::Left),
         Structure::ItemMerged { item, .. } if handed(item) => Some(Wake::Merged),
         _ if e.seq <= stop => None,
         Structure::MergeRefused { item, .. } if hand.done.contains(item) => Some(Wake::Refused),
@@ -210,6 +214,36 @@ fn woken_by(hand: &Hand, seat: &AgentName, e: &Event, stop: u64) -> Option<Wake>
             Some(Wake::Told)
         }
         _ => None,
+    }
+}
+
+/// What the inbox of `seat` shows of why `item`, which it handed over,
+/// did not land: what its work printed of why (`work_said`, read from
+/// the work's error output, empty where a worker died saying nothing),
+/// and, where its merge left the line of merges after its latest
+/// hand-over in `log`, that it did and what asks for it again. `None`
+/// where its work did not fail and its merge did not leave the line; a
+/// work that failed saying nothing is a failure all the same.
+pub fn not_landed(
+    log: &[Event],
+    state: &State,
+    item: ItemId,
+    seat: &AgentName,
+    work_said: Option<String>,
+) -> Option<String> {
+    let handed_at = state.handed_over.get(&item).copied().unwrap_or(0);
+    let left = log
+        .iter()
+        .any(|e| {
+            e.seq > handed_at
+                && matches!(e.structure, Structure::MergeLeft { item: i } if i == item)
+        })
+        .then(|| crate::render::merge_line::gone(item, seat));
+    match (work_said, left) {
+        (said, None) => said,
+        (None, Some(left)) => Some(left),
+        (Some(said), Some(left)) if said.is_empty() => Some(left),
+        (Some(said), Some(left)) => Some(format!("{said}\n{left}")),
     }
 }
 

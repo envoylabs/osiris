@@ -768,6 +768,29 @@ fn a_seat_that_handed_its_item_over_is_not_started_until_what_comes_of_it() {
     assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Failed));
 }
 
+/// A hand-over whose merge was asked for and then left the line of
+/// merges, its process gone, starts the seat: nothing else would come of
+/// its work.
+#[test]
+fn a_hand_over_whose_merge_left_the_line_starts_the_seat() {
+    let p = handed_over("left-line", 0);
+    finish(&p);
+    run(
+        &p,
+        &Command::MergeAsked {
+            item: ItemId(1),
+            seat: name("rook"),
+        },
+    )
+    .unwrap();
+    assert!(
+        plan_working(&p, true).acts.is_empty(),
+        "not while its merge goes"
+    );
+    run(&p, &Command::MergeLeft { item: ItemId(1) }).unwrap();
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Left));
+}
+
 #[test]
 fn a_check_that_failed_before_the_session_ended_starts_the_seat() {
     let p = project("failed-early");

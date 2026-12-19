@@ -260,7 +260,7 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<(), CliEr
             &asked.seat,
             rule,
             record(&p.root, &Command::MergeLeft { item: asked.item })
-                .map(|()| super::merge::gone_said(asked)),
+                .map(|()| ris::render::merge_line::gone(asked.item, &asked.seat)),
         ),
         Act::RunAfterMerge => {
             say(&match start_after_merge(p) {

@@ -118,7 +118,7 @@ fn line_step(
         }
         Step::Clear(gone) => {
             gone.iter().try_for_each(|asked| {
-                eprintln!("{}", gone_said(asked));
+                eprintln!("{}", ris::render::merge_line::gone(asked.item, &asked.seat));
                 p.run(&Command::MergeLeft { item: asked.item }).map(|_| ())
             })?;
             Ok(Some(said))
@@ -134,16 +134,6 @@ fn line_step(
             Ok(Some(Some(merging)))
         }
     }
-}
-
-/// What is said when a merge that was asked for is taken out of the
-/// line because its process is gone.
-pub(crate) fn gone_said(asked: &ris::merge_line::Asked) -> String {
-    format!(
-        "{}'s merge ({}) left the line of merges: its process is gone, and `ris done {}` \
-         asks for it again",
-        asked.item, asked.seat, asked.item
-    )
 }
 
 /// The checks that passed on a tree, which a merge landing that same

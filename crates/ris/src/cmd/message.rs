@@ -37,7 +37,10 @@ fn held(p: &Project, l: &Loaded, seat: &AgentName) -> render::Held {
     let failed = in_hand
         .iter()
         .filter(|i| !working.contains(i) && l.state.handed_over.contains_key(i))
-        .filter_map(|i| hand_over_failure(p, *i).map(|why| (*i, why)))
+        .filter_map(|i| {
+            ris::hand::not_landed(&l.log, &l.state, *i, seat, hand_over_failure(p, *i))
+                .map(|why| (*i, why))
+        })
         .collect();
     render::Held {
         commits: commits_in_hand(p, l, seat),

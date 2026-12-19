@@ -75,6 +75,57 @@ fn an_item_handed_over_is_woken_by_what_comes_of_its_work_from_its_hand_over() {
     assert_eq!(at(9, passed), None);
 }
 
+fn left(item: u32) -> Structure {
+    Structure::MergeLeft { item: ItemId(item) }
+}
+
+/// A merge of an item handed over that leaves the line of merges, its
+/// process gone, wakes the seat, from the hand-over on; one of another
+/// item, or before the hand-over, does not.
+#[test]
+fn an_item_handed_over_is_woken_by_its_merge_leaving_the_line() {
+    let at = |seq, structure| wakes(&handed(), &rook(), &[event_at(seq, structure)], 8, &[]);
+    assert_eq!(at(6, left(1)), Some(Wake::Left));
+    assert_eq!(at(9, left(1)), Some(Wake::Left));
+    assert_eq!(at(4, left(1)), None);
+    assert_eq!(at(9, left(2)), None);
+}
+
+/// The inbox says why an item handed over did not land: what its work
+/// printed, and, where its merge left the line after its latest
+/// hand-over, that it did and that `ris done` asks for it again. A
+/// worker that failed saying nothing is a failure all the same, and one
+/// that did not fail, its merge not having left, is none.
+#[test]
+fn the_inbox_says_a_merge_left_the_line_after_the_hand_over() {
+    let handed_at = |seq| {
+        let state = ris_core::state::State::default();
+        ris_core::state::State {
+            handed_over: [(ItemId(1), seq)].into_iter().collect(),
+            ..state
+        }
+    };
+    let log = [event_at(7, left(1))];
+    let gone = "I-1's merge (rook) left the line of merges: its process is gone, and `ris done \
+                I-1` asks for it again";
+    let said = |state: &ris_core::state::State, work: Option<&str>| {
+        not_landed(&log, state, ItemId(1), &rook(), work.map(str::to_owned))
+    };
+    assert_eq!(said(&handed_at(5), Some("")), Some(gone.to_owned()));
+    assert_eq!(said(&handed_at(5), None), Some(gone.to_owned()));
+    assert_eq!(
+        said(&handed_at(5), Some("check test FAILED")),
+        Some(format!("check test FAILED\n{gone}"))
+    );
+    // Handed over again since it left: only what the latest work said.
+    assert_eq!(said(&handed_at(9), Some("")), Some(String::new()));
+    assert_eq!(said(&handed_at(9), None), None);
+    assert_eq!(
+        said(&handed_at(9), Some("check test FAILED")),
+        Some("check test FAILED".to_owned())
+    );
+}
+
 /// An item handed over is not one its seat is started for at once: ris
 /// carries its checks and its merge.
 #[test]

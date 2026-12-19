@@ -1,8 +1,10 @@
 //! What is said of a merge that waits its turn in the line of merges
 //! (`crate::merge_line`), stated once: `ris merge` prints it while it
-//! waits, and `ris status` and `ris summary` say it of a seat.
+//! waits, and `ris status` and `ris summary` say it of a seat. And what
+//! is said of a merge that left the line, which the merge or supervisor
+//! that takes it out prints, and the seat's inbox shows.
 
-use ris_core::ids::ItemId;
+use ris_core::ids::{AgentName, ItemId};
 
 use crate::schema::SeatMergeLine;
 use crate::status::ago;
@@ -36,6 +38,15 @@ pub fn merge_waits(item: ItemId, line: &SeatMergeLine) -> String {
          that takes. Until its turn its commit may still be changed, and the merge takes the \
          commit it finds then",
         waits(line)
+    )
+}
+
+/// What is said when the merge of `item`, which `seat` holds, is taken
+/// out of the line because its process is gone.
+pub fn gone(item: ItemId, seat: &AgentName) -> String {
+    format!(
+        "{item}'s merge ({seat}) left the line of merges: its process is gone, and `ris done \
+         {item}` asks for it again"
     )
 }
 
