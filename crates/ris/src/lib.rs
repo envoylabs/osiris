@@ -15,6 +15,7 @@ pub mod exits;
 pub mod export;
 pub mod follow;
 pub mod graph;
+pub mod hand;
 pub mod hook;
 pub mod import;
 pub mod install;

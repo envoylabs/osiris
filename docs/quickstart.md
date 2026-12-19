@@ -537,10 +537,19 @@ the lead and the builders, a decision to follow up for an advisor, an
 item to review for an auditor. Once there is such work that was not
 there when the run ended, the supervisor starts the seat again in a
 fresh session; work the seat stopped beside, which it could not take,
-does not start it, and nor does an item it stopped holding, so it is
-never started in a loop. A seat started again for new work while it
-holds an item reads in `ris inbox` that it finishes that one first;
-`ris up <seat>` starts it at once. The wait ends when the phase closes,
+does not start it, so it is never started in a loop. A seat started
+again for new work while it holds an item reads in `ris inbox` that it
+finishes that one first; `ris up <seat>` starts it at once.
+
+A seat that stopped with an item is also started again when what that
+item waits for comes: for an item it finished, its merge refused; for
+an item set aside on a decision, the decision taken; for one set aside
+on another item, that item merged; and for any of them, a message about
+it or to the seat. `ris status` names these beside the seat. A seat
+that stops with an item in hand its run did not start with is started
+again at once for it, once: the run started for it holds the item from
+its start, so stopping with it again does not start the seat again
+until one of those comes. The wait ends when the phase closes,
 when the seat is paused, or with `ris down`; a run that ends on a usage
 limit, a setup fault or a pause is not followed by a wait. Set
 `[runner] wait_for_work = false` for one run per `ris up`. `ris seat

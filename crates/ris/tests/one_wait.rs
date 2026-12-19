@@ -190,12 +190,14 @@ fn workspace() -> PathBuf {
 
 /// Every Rust file of a test tree in the workspace: each crate's `tests`
 /// directory, and the unit tests' files under a `tests` directory in its
-/// source.
+/// source. A crate is a directory under `crates` with a `Cargo.toml`;
+/// any other directory there, such as one a tool left in a checkout,
+/// is none.
 fn test_files(root: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(root.join("crates"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|krate| krate.is_dir())
+        .filter(|krate| krate.join("Cargo.toml").is_file())
         .flat_map(|krate| {
             let tests = krate.join("tests");
             let unit = common::rust_sources(&krate.join("src"))

@@ -666,7 +666,12 @@ Functional core, imperative shell; hexagonal between components.
   begins with the items it has in hand, holds something that was not
   in it when the run ended (work the seat stopped beside and could not
   take, an item in hand among it, is no reason), while the phase it
-  stopped in is open and `[runner] wait_for_work` is on. No rule starts
+  stopped in is open and `[runner] wait_for_work` is on; and, under the
+  same conditions, *hand* starts again a seat whose items at its stop
+  wait for something that has come since (a finished item's merge
+  refused, the decision or the item one set aside waits on taken or
+  merged, a message about one or to the seat), or that stopped with an
+  item in hand its run did not start with, once (`crate::hand`). No rule starts
   a paused or running seat, and a pause ends a seat's wait and takes
   back its bringing up, so that once resumed it is started again by
   `ris up` and not by the resume. `ris status` says such a seat is waiting

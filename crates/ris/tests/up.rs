@@ -1105,15 +1105,15 @@ fn status_says_why_each_stopped_seat_stopped() {
     };
     assert_eq!(
         stopped("rook"),
-        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)", "ready": []})
+        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)", "ready": [], "waits_on": []})
     );
     assert_eq!(
         stopped("heron"),
-        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": []})
+        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []})
     );
     assert_eq!(
         stopped("wren"),
-        serde_json::json!({"reason": "ended", "resets": null, "ready": []})
+        serde_json::json!({"reason": "ended", "resets": null, "ready": [], "waits_on": []})
     );
     let text = rig.ok(None, &["status"]);
     let line = |name: &str| {
@@ -1178,8 +1178,9 @@ fn a_seat_that_stops_with_work_ready_for_it_is_not_said_to_have_nothing_left() {
             .unwrap()["stopped"]
             .clone()
     };
-    let ready = serde_json::json!({"reason": "work_ready", "resets": null, "ready": ["I-1"]});
-    let none = serde_json::json!({"reason": "nothing_left", "resets": null, "ready": []});
+    let ready = serde_json::json!({"reason": "work_ready", "resets": null, "ready": ["I-1"], "waits_on": []});
+    let none =
+        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []});
     for command in ["status", "summary"] {
         assert_eq!(stopped(command, "heron"), ready, "{command}");
         assert_eq!(stopped(command, "rook"), ready, "{command}");

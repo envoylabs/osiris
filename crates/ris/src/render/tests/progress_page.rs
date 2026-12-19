@@ -96,7 +96,7 @@ fn first() -> Value {
              "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
              "stopped": null, "attended": false, "next": null},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
-             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": []},
+             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []},
              "attended": false, "next": "ris up wren"}
         ],
         "decisions": [
@@ -176,7 +176,7 @@ fn work_ready() -> Value {
     doc["seats"].as_array_mut().unwrap().push(json!({
         "seat": "rook", "role": "builder", "running": false, "claim": null,
         "claim_state": null, "activity": null,
-        "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"]},
+        "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"], "waits_on": []},
         "attended": false, "next": "ris up rook"
     }));
     doc

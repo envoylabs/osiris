@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use ris_core::command::{Command, Tag};
-use ris_core::ids::{Actor, AgentName};
+use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 
 use super::*;
 use crate::project::Project;
@@ -499,4 +499,196 @@ fn a_seat_is_due_while_it_runs_is_brought_up_or_waits() {
     assert!(due_now(&p, false));
     run_stop(&p, "rook");
     assert!(!due_now(&p, false));
+}
+
+/// I-1, claimed by rook.
+fn claim(p: &Project) {
+    run(
+        p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("rook"),
+        },
+    )
+    .unwrap();
+}
+
+/// I-1, finished by rook, with evidence put in the project's store.
+fn finish(p: &Project) {
+    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
+    run(
+        p,
+        &Command::Done {
+            item: ItemId(1),
+            by: name("rook"),
+            evidence: vec![evidence],
+        },
+    )
+    .unwrap();
+}
+
+/// A message from the person to `to`, about `about`.
+fn send(p: &Project, to: &str, about: Option<u32>) {
+    let body = p.text("body", "a word").unwrap();
+    run(
+        p,
+        &Command::MessageSend {
+            from: Actor::Person,
+            to: name(to),
+            kind: ris_core::primitives::MessageKind::Handoff,
+            about: about.map(ItemId),
+            body,
+        },
+    )
+    .unwrap();
+}
+
+/// A project where rook ran, claimed I-1 and stopped holding it, and ran
+/// once more holding it, so that its item in hand has had its run
+/// (`Wake::Once` is spent) and only what it waits for starts it.
+fn holding(name: &str, finished: bool) -> Project {
+    let p = project(name);
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    if finished {
+        finish(&p);
+    }
+    run_stop(&p, "rook");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    assert!(acts(&p).is_empty(), "nothing has come yet");
+    p
+}
+
+fn hand_start(wake: Wake) -> Vec<Act> {
+    start(Rule::Hand(wake))
+}
+
+#[test]
+fn a_seat_whose_finished_item_s_merge_is_refused_is_started() {
+    let p = holding("hand-refused", true);
+    // A message to another seat about nothing of its is not it.
+    send(&p, "wren", None);
+    assert!(acts(&p).is_empty());
+    run(
+        &p,
+        &Command::MergeRefused {
+            item: ItemId(1),
+            reason: ris_core::primitives::MergeReason::Check,
+        },
+    )
+    .unwrap();
+    assert_eq!(acts(&p), hand_start(Wake::Refused));
+}
+
+#[test]
+fn a_seat_whose_set_aside_item_s_decision_is_taken_is_started() {
+    let p = project("hand-decided");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    let question = p.text("question", "which way?").unwrap();
+    let options = vec![
+        p.text("option", "this way").unwrap(),
+        p.text("option", "that way").unwrap(),
+    ];
+    let rationale = p.text("rationale", "").unwrap();
+    run(
+        &p,
+        &Command::DecisionRaise {
+            by: Actor::Agent(name("rook")),
+            about: Some(ItemId(1)),
+            class: ris_core::primitives::DecisionClass::Substantive,
+            question,
+            options,
+            recommended: 0,
+            rationale,
+        },
+    )
+    .unwrap();
+    run_stop(&p, "rook");
+    // Set aside, the item is not in hand: nothing starts the seat for it.
+    assert!(acts(&p).is_empty());
+    let rationale = p.text("rationale", "this way").unwrap();
+    run(
+        &p,
+        &Command::Decide {
+            decision: DecisionId(1),
+            by: Actor::Person,
+            chosen: ris_core::command::Choice::Option(0),
+            rationale,
+        },
+    )
+    .unwrap();
+    assert_eq!(acts(&p), hand_start(Wake::Decided));
+}
+
+#[test]
+fn a_seat_with_an_item_in_hand_is_started_by_a_message_about_it_or_to_it() {
+    let p = holding("hand-told", false);
+    send(&p, "wren", None);
+    assert!(acts(&p).is_empty());
+    send(&p, "rook", None);
+    assert_eq!(acts(&p), hand_start(Wake::Told));
+    let p = holding("hand-told-about", false);
+    send(&p, "wren", Some(1));
+    assert_eq!(acts(&p), hand_start(Wake::Told));
+}
+
+#[test]
+fn a_seat_that_stops_with_an_item_in_hand_is_started_once_and_not_again() {
+    let p = project("hand-once");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    run_stop(&p, "rook");
+    assert_eq!(acts(&p), hand_start(Wake::Once));
+    // Started for it, the run holds it from its start, and stops again
+    // with it: an unrelated event does not start it again.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    send(&p, "wren", None);
+    assert!(acts(&p).is_empty());
+    // Nor does a usage limit's stop, after which nothing waits.
+    let p = project("hand-once-limit");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    run_stop(&p, "rook");
+    assert!(
+        plan_of(&p, Happened::Log, true, true, Some("usage_limit"))
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
+    let p = configured("hand-status");
+    add_item(&p, "the work");
+    ran(&p, "rook", || {
+        claim(&p);
+        finish(&p);
+    });
+    let l = p.load().unwrap();
+    let rook = &rook()[0];
+    let w = waits(
+        &l,
+        rook,
+        true,
+        SpotScope::Off,
+        &crate::status::stop_reason_in(&p),
+    )
+    .expect("it waits");
+    let shown = crate::status::waiting_stop(&w, &rook.name);
+    assert_eq!(
+        shown.waits_on,
+        ["a refusal of I-1's merge", "a message about I-1 or to rook"]
+    );
+    assert_eq!(
+        crate::status::stop_said(&shown, Role::Builder),
+        "waiting for an item to claim or a decision to follow up, or a refusal of I-1's merge, \
+         or a message about I-1 or to rook"
+    );
 }

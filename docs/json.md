@@ -331,10 +331,15 @@ is `plugins and MCP servers: not named in this tool's output`.
   error) and `waiting` (its run finished as for `work_ready`,
   `nothing_left` or `holding`, and the supervisor, which is alive,
   starts it again once there is more for its role while the phase it
-  stopped in is open, where `[runner] wait_for_work` is on); `resets`, for `usage_limit`, when the limit resets in the
-  tool's own words, or null; and `ready`, for `work_ready`, the ids of
+  stopped in is open, where `[runner] wait_for_work` is on, or once
+  what an item it had stopped with waits for comes); `resets`, for `usage_limit`, when the limit resets in the
+  tool's own words, or null; `ready`, for `work_ready`, the ids of
   the items it could claim, in id order, and empty for any other
-  reason; `runner`, the name of the runner adapter the seat's next run
+  reason; and `waits_on`, for `waiting`, what the items it had when its
+  run stopped, in hand or set aside, wait for, each in a few words
+  (`a refusal of I-7's merge`, `D-4 to be taken, for I-7`, `I-5 to
+  merge, for I-7`, `a message about I-7 or to rook`), and empty where
+  it had none and for any other reason; `runner`, the name of the runner adapter the seat's next run
   uses (`claude` or `codex`); `model`, the
   model the seat's binding asks for, in the tool's own naming, or null
   where the binding names none and the seat runs on the tool's

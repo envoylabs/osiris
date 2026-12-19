@@ -24,6 +24,12 @@
 //!   `[runner] wait_for_work` is on. Not while it is paused or running,
 //!   nor once the phase it stopped in has closed, so nothing is started
 //!   this way with no phase open.
+//! - [`Rule::Hand`]: a seat that waits as for [`Rule::NewWork`], whose
+//!   items at that stop (in hand, or set aside) wait for something that
+//!   has come since: its merge refused, the decision or the item it was
+//!   set aside on taken or merged, a message about it or to the seat; or
+//!   that stopped with an item in hand its run did not start with, once
+//!   (`crate::hand`).
 //!
 //! A seat is started only by one of these, and only where the
 //! configuration says `ris up` starts it (`start`, true unless the seat
@@ -32,9 +38,10 @@
 use std::time::Duration;
 
 use ris_core::event::{Event, Structure};
-use ris_core::ids::AgentName;
+use ris_core::ids::{AgentName, ItemId};
 
 use crate::config::{Role, SpotScope};
+use crate::hand::{Hand, Wake};
 use crate::project::Loaded;
 use crate::wait::{Next, Since};
 
@@ -60,6 +67,8 @@ pub enum Rule {
     GoneRun,
     BroughtUp,
     NewWork,
+    /// One of the rules of an item in hand, each named by what came.
+    Hand(Wake),
 }
 
 impl Rule {
@@ -69,6 +78,7 @@ impl Rule {
             Self::GoneRun => "its run's process is gone",
             Self::BroughtUp => "brought up by the person",
             Self::NewWork => "there is new work for it",
+            Self::Hand(wake) => wake.said(),
         }
     }
 }
@@ -86,7 +96,7 @@ pub enum Act {
 /// configuration's seats; when to look again if the log has not moved
 /// by then; and whether it ends, there being nothing left that it could
 /// do without the person, who brings it back with `ris up`: no seat is
-/// [`due`], where a seat waits for work only as [`wait_next`] says. A
+/// [`due`], where a seat waits for work only as [`waits`] says. A
 /// run in the log keeps it, to record the run's stop if its process
 /// goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +132,8 @@ pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<&'static str> + 'a;
 /// What the supervisor does, with the log as `l` holds it, for `seats`
 /// after `happened`: for each seat the first of its rules that gives an
 /// act ([`Rule::GoneRun`], then [`Rule::BroughtUp`], then
-/// [`Rule::NewWork`], this last only where `wait_for_work`). `scope` is
+/// [`Rule::Hand`] and [`Rule::NewWork`], these two only where
+/// `wait_for_work`, from one reading of the seat's wait). `scope` is
 /// the project's spot-check scope, which the log as at a stop is read
 /// with.
 pub fn plan(
@@ -139,9 +150,8 @@ pub fn plan(
             gone_run(l, &seat.name, looks).or_else(|| match happened {
                 Happened::Time => None,
                 Happened::Log => brought_up(l, &seat.name).or_else(|| {
-                    wait_for_work
-                        .then(|| new_work(l, seat, scope, looks))
-                        .flatten()
+                    waits(l, seat, wait_for_work, scope, looks.stopped)
+                        .and_then(|w| hand(l, seat, &w).or_else(|| new_work(seat, &w)))
                 }),
             })
         })
@@ -150,7 +160,7 @@ pub fn plan(
         .iter()
         .any(|s| l.state.running.contains_key(&s.name))
         .then_some(RUN_LOOK);
-    let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped);
+    let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped).is_some();
     Plan {
         end: !due(l, seats, &waiting),
         acts,
@@ -172,11 +182,48 @@ fn brought_up(l: &Loaded, seat: &AgentName) -> Option<Act> {
         .then(|| Act::Start(seat.clone(), Rule::BroughtUp))
 }
 
-/// [`Rule::NewWork`]: the seat waits for more work ([`wait_next`]) and
-/// its queue holds something new.
-fn new_work(l: &Loaded, seat: &Seat, scope: SpotScope, looks: &Looks) -> Option<Act> {
-    (wait_next(l, seat, scope, looks.stopped) == Some(Next::Start))
-        .then(|| Act::Start(seat.name.clone(), Rule::NewWork))
+/// [`Rule::NewWork`]: the seat waits for more work (`w`) and its queue
+/// holds something new.
+fn new_work(seat: &Seat, w: &Waiting) -> Option<Act> {
+    (w.next == Next::Start).then(|| Act::Start(seat.name.clone(), Rule::NewWork))
+}
+
+/// [`Rule::Hand`]: the seat waits (`w`), and what its items at that
+/// stop wait for has come since, or it holds an item that the run which
+/// stopped did not start with (`crate::hand::wakes`).
+fn hand(l: &Loaded, seat: &Seat, w: &Waiting) -> Option<Act> {
+    let after = l
+        .log
+        .iter()
+        .position(|e| e.seq > w.stop)
+        .map_or(&[][..], |i| &l.log[i..]);
+    crate::hand::wakes(
+        &hand_at_stop(w, &seat.name),
+        &seat.name,
+        after,
+        &started_holding(&l.log, &seat.name, w.stop),
+    )
+    .map(|wake| Act::Start(seat.name.clone(), Rule::Hand(wake)))
+}
+
+/// `seat`'s hand as the log stood at the stop it waits from (`w`).
+pub fn hand_at_stop(w: &Waiting, seat: &AgentName) -> Hand {
+    Hand::at(&w.at.state, seat)
+}
+
+/// The items `seat`'s run that ended at event `stop` started holding, as
+/// its `RunStarted` records them.
+fn started_holding(log: &[Event], seat: &AgentName, stop: u64) -> Vec<ItemId> {
+    log.iter()
+        .rev()
+        .filter(|e| e.seq < stop)
+        .find_map(|e| match &e.structure {
+            Structure::RunStarted {
+                seat: s, holding, ..
+            } if s == seat => Some(holding.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// Whether the seat is neither running nor paused.
@@ -184,7 +231,15 @@ fn idle(l: &Loaded, seat: &AgentName) -> bool {
     !l.state.running.contains_key(seat) && !l.state.paused.contains(seat)
 }
 
-/// Where `seat` waits for more work, with the log as `l` holds it: what
+/// A seat's wait since its latest run stopped: the stop, the log as it
+/// stood then, and what `crate::wait::next` says of it now.
+pub struct Waiting {
+    pub stop: u64,
+    pub at: Loaded,
+    pub next: Next,
+}
+
+/// Where `seat` waits, with the log as `l` holds it: what
 /// `crate::wait::next` says from where its wait started, the phase open
 /// and its queue as the log stood at its latest stop
 /// (`crate::wait::since`), where its latest run stopped for want of work
@@ -194,7 +249,7 @@ fn idle(l: &Loaded, seat: &AgentName) -> bool {
 /// starts it again. Reading the stop as it stood then means that work
 /// that came while the stop was recorded, or while no supervisor lived,
 /// still starts it, and that a resume does not undo a pause's end of it.
-pub fn wait_next(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> Option<Next> {
+pub fn waiting(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -> Option<Waiting> {
     if !idle(l, &seat.name) {
         return None;
     }
@@ -207,20 +262,22 @@ pub fn wait_next(l: &Loaded, seat: &Seat, scope: SpotScope, stopped: &Stopped) -
     let next = crate::wait::next(l, &seat.name, seat.role, &since);
     let waits = !matches!(next, Next::End(_))
         && stopped(&at, &seat.name).is_some_and(|reason| crate::wait::waits_after(reason, true));
-    waits.then_some(next)
+    waits.then_some(Waiting { stop, at, next })
 }
 
-/// Whether `seat` waits for the supervisor to start it again once there
-/// is more for it, with the log as `l` holds it: where `wait_for_work`
-/// is on and [`wait_next`] has it wait.
+/// `seat`'s wait for the supervisor to start it again, with the log as
+/// `l` holds it: where `wait_for_work` is on and it waits
+/// ([`waiting`]); `None` otherwise.
 pub fn waits(
     l: &Loaded,
     seat: &Seat,
     wait_for_work: bool,
     scope: SpotScope,
     stopped: &Stopped,
-) -> bool {
-    wait_for_work && wait_next(l, seat, scope, stopped).is_some()
+) -> Option<Waiting> {
+    wait_for_work
+        .then(|| waiting(l, seat, scope, stopped))
+        .flatten()
 }
 
 /// Whether `log` records a pause of `seat` after event `stop`.

@@ -220,6 +220,11 @@ pub struct Stopped {
     /// For `work_ready`: the open phase's items the seat could claim
     /// now, in id order; empty for any other reason.
     pub ready: Vec<String>,
+    /// For `waiting`: what the items the seat had when its run stopped,
+    /// in hand or set aside, wait for, each in a few words, any of which
+    /// has the supervisor start it again; empty where it had none, and
+    /// for any other reason.
+    pub waits_on: Vec<String>,
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
@@ -258,6 +263,7 @@ pub fn stopped(
         reason,
         resets,
         ready,
+        waits_on: Vec::new(),
     }
 }
 
@@ -664,14 +670,18 @@ pub fn supervised(p: &Project) -> Vec<crate::supervise::Seat> {
         .collect()
 }
 
-/// Whether `seat` waits for the supervisor to start it again once there
-/// is more for it, with the log as `l` holds it: where the seat is one
-/// the supervisor starts, by the supervisor's rule
-/// (`crate::supervise::waits`) under the project's configuration.
+/// Whether `seat` waits for the supervisor to start it again, with the
+/// log as `l` holds it ([`wait_of`]).
 pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
-    let Some(cfg) = p.config.agents.get(seat).filter(|c| c.start) else {
-        return false;
-    };
+    wait_of(p, l, seat).is_some()
+}
+
+/// `seat`'s wait for the supervisor to start it again, with the log as
+/// `l` holds it: where the seat is one the supervisor starts, by the
+/// supervisor's rule (`crate::supervise::waits`) under the project's
+/// configuration.
+fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Waiting> {
+    let cfg = p.config.agents.get(seat).filter(|c| c.start)?;
     let seat = crate::supervise::Seat {
         name: AgentName(seat.to_owned()),
         role: cfg.role,
@@ -726,8 +736,8 @@ pub fn supervisor_line(s: &Supervisor) -> String {
 }
 
 /// A stopped seat's stop as shown: `waiting` while the supervisor is
-/// alive (`supervised`) and will start it again once there is more for
-/// it ([`waits`]), and otherwise as its run ended.
+/// alive (`supervised`) and will start it again ([`wait_of`]), and
+/// otherwise as its run ended.
 fn shown_stop(
     p: &Project,
     l: &Loaded,
@@ -736,16 +746,22 @@ fn shown_stop(
     stopped: Option<Stopped>,
 ) -> Option<Stopped> {
     stopped.map(|st| {
-        if supervised && waits(p, l, seat) {
-            Stopped {
-                reason: "waiting",
-                resets: None,
-                ready: Vec::new(),
-            }
-        } else {
-            st
-        }
+        supervised
+            .then(|| wait_of(p, l, seat))
+            .flatten()
+            .map_or(st, |w| waiting_stop(&w, &AgentName(seat.to_owned())))
     })
+}
+
+/// The stop shown for `seat` while it waits (`w`): `waiting`, with what
+/// the items it had at its stop wait for (`crate::hand::waits_on`).
+pub fn waiting_stop(w: &crate::supervise::Waiting, seat: &AgentName) -> Stopped {
+    Stopped {
+        reason: "waiting",
+        resets: None,
+        ready: Vec::new(),
+        waits_on: crate::hand::waits_on(&crate::supervise::hand_at_stop(w, seat), seat),
+    }
 }
 
 /// Why `seat`'s latest run stopped, as its run file and the log `l` say,
@@ -776,10 +792,14 @@ fn run_stop(
 }
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits
-/// for, or why it stopped.
+/// for, its role's work and then what its items wait for, or why it
+/// stopped.
 pub fn stop_said(st: &Stopped, role: Role) -> String {
     if st.reason == "waiting" {
-        format!("waiting for {}", crate::wait::waits_for(role))
+        let all: Vec<String> = std::iter::once(crate::wait::waits_for(role).to_owned())
+            .chain(st.waits_on.iter().cloned())
+            .collect();
+        format!("waiting for {}", all.join(", or "))
     } else {
         format!("stopped: {}", stopped_words(st))
     }

@@ -157,6 +157,7 @@ fn a_stopped_seat_says_why_beside_it() {
             reason: "usage_limit",
             resets: Some("3:20am (UTC)".into()),
             ready: Vec::new(),
+            waits_on: Vec::new(),
         }),
         last_run: None,
         next: Some("ris up rook".into()),
@@ -201,6 +202,7 @@ fn a_stopped_seat_says_why_beside_it() {
             reason,
             resets: None,
             ready: Vec::new(),
+            waits_on: Vec::new(),
         });
         let text = seat_lines(&s, "../rook");
         let first = text.lines().next().unwrap();
@@ -213,6 +215,7 @@ fn a_stopped_seat_says_why_beside_it() {
         reason: "work_ready",
         resets: None,
         ready: vec!["I-3".into(), "I-5".into()],
+        waits_on: Vec::new(),
     });
     let text = seat_lines(&s, "../rook");
     let lines: Vec<&str> = text.lines().collect();
@@ -451,6 +454,7 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
             } else {
                 Vec::new()
             },
+            waits_on: Vec::new(),
         }),
         attended: false,
         next: Some("ris up rook".into()),

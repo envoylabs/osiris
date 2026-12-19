@@ -6999,12 +6999,20 @@
             "string",
             "null"
           ]
+        },
+        "waits_on": {
+          "description": "For `waiting`: what the items the seat had when its run stopped,\nin hand or set aside, wait for, each in a few words, any of which\nhas the supervisor start it again; empty where it had none, and\nfor any other reason.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
         "reason",
         "resets",
-        "ready"
+        "ready",
+        "waits_on"
       ],
       "type": "object"
     },
