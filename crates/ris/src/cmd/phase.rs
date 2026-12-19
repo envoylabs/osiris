@@ -205,10 +205,14 @@ pub(crate) fn close(
     require_docs_merged(&l, phase_id)?;
     // Each check that runs after merges passed on the phase's last
     // commit, so that the main line receives only a tree on which every
-    // check passed.
-    if let Some(why) = ris::render::after_merge::refusal(phase_id, &ris::status::after_merge(p, &l))
-    {
-        return Err(CliError::Other(why));
+    // check passed. Where the head cannot be read, as in a project not in
+    // git, the closing merge's checks are all there is.
+    let standing = ris::status::after_merge(p, &l);
+    let open = ris::after_merge::unpassed(&standing);
+    if let Some(tip) = open.first().and_then(|s| s.tip.as_ref()) {
+        return Err(CliError::Other(ris::render::after_merge::refusal(
+            phase_id, tip, &open,
+        )));
     }
     // The person read the change set at this tip, or chose
     // to close without.

@@ -208,19 +208,19 @@ fn the_close_is_refused_until_the_check_passes_on_the_tip() {
     ran(&p, "e2e", "c2", false);
     let ph = phase(&p);
     let l = p.load().unwrap();
-    let why = refusal(ph, &standing(&l, ph, &e2e(), Some(&commit("c2")))).unwrap();
+    let on_c2 = standing(&l, ph, &e2e(), Some(&commit("c2")));
+    let open = unpassed(&on_c2);
+    assert_eq!(open.iter().map(|s| s.check.as_str()).collect_vec(), ["e2e"]);
+    let why = refusal(ph, &commit("c2"), &open);
     assert!(why.contains("has not passed e2e"), "{why}");
     assert!(why.contains("it last passed on c1"), "{why}");
     assert!(why.contains(COMMAND), "{why}");
     merged(&p, "c3");
     ran(&p, "e2e", "c3", true);
     let l = p.load().unwrap();
-    assert_eq!(
-        refusal(ph, &standing(&l, ph, &e2e(), Some(&commit("c3")))),
-        None
-    );
+    assert!(unpassed(&standing(&l, ph, &e2e(), Some(&commit("c3")))).is_empty());
     // With no head to read (not in git), the close does not wait on it.
-    assert_eq!(refusal(ph, &standing(&l, ph, &e2e(), None)), None);
+    assert!(unpassed(&standing(&l, ph, &e2e(), None)).is_empty());
 }
 
 #[test]

@@ -6,7 +6,7 @@
 use itertools::Itertools;
 use ris_core::ids::{CommitHash, EvidenceId, ItemId, PhaseId};
 
-use crate::after_merge::{COMMAND, unpassed};
+use crate::after_merge::COMMAND;
 use crate::schema;
 use crate::schema::OnTip;
 
@@ -90,13 +90,10 @@ pub fn failed_lines(failed: &[schema::AfterMergeRun]) -> String {
     )
 }
 
-/// Why `phase` may not close: a check that runs after merges has not
-/// passed on the head of its work. `None` where each has, or the head
-/// cannot be read, as in a project not in git, where the closing merge's
-/// checks are all there is.
-pub fn refusal(phase: PhaseId, standing: &[schema::AfterMergeCheck]) -> Option<String> {
-    let open = unpassed(standing);
-    let tip = open.first()?.tip.as_ref()?;
+/// Why `phase` may not close: the checks of `open`, which run after
+/// merges, have not passed on `tip`, the head of its work
+/// (`crate::after_merge::unpassed` says which they are).
+pub fn refusal(phase: PhaseId, tip: &CommitHash, open: &[&schema::AfterMergeCheck]) -> String {
     let each = open
         .iter()
         .map(|s| {
@@ -113,12 +110,12 @@ pub fn refusal(phase: PhaseId, standing: &[schema::AfterMergeCheck]) -> Option<S
             )
         })
         .join("\n");
-    Some(format!(
+    format!(
         "refused: {phase}'s last commit {} has not passed {}, which run after merges\n{each}\n  \
          next: the supervisor runs them after each merge (`ris up` starts it where none is \
          alive), or `{COMMAND}` runs them now, a failed one again on the same commit; \
          a failure of the code is fixed by an item that merges",
         short(tip),
         open.iter().map(|s| s.check.as_str()).join(", ")
-    ))
+    )
 }
