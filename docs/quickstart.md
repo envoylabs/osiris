@@ -1074,8 +1074,8 @@ under a pause as that. Worktrees and the log are kept in every form,
 and `ris up` brings the seats back.
 
 ```sh
-ris down              # each seat finishes, commits and merges its item, then stops at its next claim
-ris down --at-commit  # each seat finishes and commits its item; its merge waits for ris up
+ris down              # each seat finishes and hands over its item, which ris checks and merges, then stops at its next claim
+ris down --at-commit  # each seat finishes and hands over its item; ris checks it, and its merge waits for ris up
 ris down --now        # each seat's agent, and any checks or merge of its, are ended at once
 ```
 

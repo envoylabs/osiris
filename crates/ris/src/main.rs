@@ -118,21 +118,21 @@ enum Cmd {
     Up {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
-        /// Start each seat to finish and merge what it holds, and take
+        /// Start each seat to finish and hand over what it holds, and take
         /// nothing new; a seat holding nothing is not started. Once its
         /// run stops it is paused again.
         #[arg(long)]
         finish: bool,
     },
     /// Bring the harness down without losing work. Plain, each seat
-    /// finishes, commits and merges the item it holds, and its agent stops
-    /// at its next claim; a check or a merge already running goes on to
-    /// its end. Safe to run again.
+    /// finishes and hands over the item it holds, which ris checks and
+    /// merges, and its agent stops at its next claim; a check or a merge
+    /// already running goes on to its end. Safe to run again.
     Down {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
-        /// Each seat finishes its item, commits it and hands it over: the
-        /// commit is kept and its merge waits for `ris up`.
+        /// Each seat finishes its item and hands it over: ris runs its
+        /// checks, and its merge then waits for `ris up`.
         #[arg(long, conflicts_with = "now")]
         at_commit: bool,
         /// End each seat's agent, and any checks or merge of its, at

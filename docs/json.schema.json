@@ -7283,12 +7283,12 @@
       "oneOf": [
         {
           "const": "claim",
-          "description": "It finishes, commits and merges what it holds, and stops at its\nnext claim: the pause there was before the others.",
+          "description": "It finishes and hands over what it holds, which ris checks and\nmerges, and stops at its next claim: the pause there was before\nthe others.",
           "type": "string"
         },
         {
           "const": "commit",
-          "description": "It finishes and commits what it holds; its merge waits for `ris\nup`, and it stops there.",
+          "description": "It finishes and hands over what it holds; ris checks it, its\nmerge waits for `ris up`, and the seat stops there.",
           "type": "string"
         },
         {

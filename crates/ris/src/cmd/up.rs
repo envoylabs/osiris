@@ -907,10 +907,10 @@ fn hand_back_conflict(
 }
 
 /// `ris down`: pause each seat, going as far as `at` says. At its next
-/// claim, it finishes, commits and merges what it holds, and checks or a
-/// merge already running go on to their end (D-240). At its commit, it
-/// finishes and commits what it holds, and its `ris merge` is refused
-/// until `ris up`. Now, the supervisor ends its agent and any checks or
+/// claim, it finishes and hands over what it holds, which ris checks and
+/// merges, and checks or a merge already running go on to their end
+/// (D-240). At its commit, it finishes and hands over what it holds, ris
+/// runs its checks, and its merge then waits for `ris up`. Now, the supervisor ends its agent and any checks or
 /// merge of its, and its claims and what it has not committed stay. A
 /// seat already paused as far as `at` is left alone; one paused another
 /// way is paused again. Each seat's line says what it is doing now and

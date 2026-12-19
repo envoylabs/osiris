@@ -238,12 +238,13 @@ pub enum RiskLevel {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopAt {
-    /// It finishes, commits and merges what it holds, and stops at its
-    /// next claim: the pause there was before the others.
+    /// It finishes and hands over what it holds, which ris checks and
+    /// merges, and stops at its next claim: the pause there was before
+    /// the others.
     #[default]
     Claim,
-    /// It finishes and commits what it holds; its merge waits for `ris
-    /// up`, and it stops there.
+    /// It finishes and hands over what it holds; ris checks it, its
+    /// merge waits for `ris up`, and the seat stops there.
     Commit,
     /// Its agent, and any checks or merge of its, are ended at once.
     Now,
