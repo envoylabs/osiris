@@ -33,7 +33,7 @@ fn add(p: &Project, goal: &str) {
             depends_on: Vec::new(),
             tag: Tag::Open,
             carries: Vec::new(),
-            reworks: None,
+            reworks: ris_core::command::Rework::Unstated,
         },
     );
 }
@@ -73,6 +73,91 @@ fn a_claim_s_brief_names_the_rules_file_that_is_there_and_the_seat_s_role() {
     let out = claim(&mut p, &heron, ItemId(1)).unwrap();
     assert!(out.text.contains("rules:   `ris rules`"), "{}", out.text);
     assert!(!out.text.contains("OSIRIS.md"), "{}", out.text);
+}
+
+/// `ris item add <goal>` as the person, with `--reworks` and
+/// `--no-rework` as given.
+fn add_saying(goal: &str, reworks: Option<ItemId>, no_rework: bool) -> crate::ItemAdd {
+    crate::ItemAdd {
+        goal: goal.to_owned(),
+        checks: Vec::new(),
+        no_checks: true,
+        depends_on: Vec::new(),
+        carries: Vec::new(),
+        reworks,
+        no_rework,
+        phase: None,
+    }
+}
+
+/// With I-1 merged and M-1 a finding about it, an item naming M-1 is
+/// refused with neither flag, and each flag reaches the core as what it
+/// says: `--reworks I-1` links the item, `--no-rework` adds it with no
+/// link.
+#[test]
+fn an_item_naming_a_finding_about_merged_work_is_added_with_either_flag() {
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = own::project("item-rework");
+    open(&p, "rework");
+    add(&p, "the merged work");
+    let heron = AgentName("heron".to_owned());
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: heron.clone(),
+        },
+    );
+    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
+    run(
+        &p,
+        &Command::Done {
+            item: ItemId(1),
+            by: heron.clone(),
+            evidence: vec![evidence],
+        },
+    );
+    run(
+        &p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: ris_core::ids::CommitHash("abc".to_owned()),
+        },
+    );
+    let body = p.text("body", "what was seen").unwrap();
+    run(
+        &p,
+        &Command::MessageSend {
+            from: Actor::Agent(AgentName("wren".to_owned())),
+            to: heron,
+            kind: ris_core::primitives::MessageKind::Finding,
+            about: Some(ItemId(1)),
+            body,
+        },
+    );
+    let goal = "Fix what M-1 found.";
+    let refused = super::add(&mut p, &Actor::Person, &add_saying(goal, None, false)).err();
+    assert!(
+        matches!(
+            refused,
+            Some(ris::project::CliError::Refused(
+                ris_core::refusal::Refusal::FindingNotReworked { .. }
+            ))
+        ),
+        "{refused:?}"
+    );
+    super::add(
+        &mut p,
+        &Actor::Person,
+        &add_saying(goal, Some(ItemId(1)), false),
+    )
+    .unwrap();
+    super::add(&mut p, &Actor::Person, &add_saying(goal, None, true)).unwrap();
+    let items = p.load().unwrap().state.items;
+    assert_eq!(items[&ItemId(2)].reworks, Some(ItemId(1)));
+    assert_eq!(items[&ItemId(3)].reworks, None);
 }
 
 /// I-1 is left unmerged by P-1 and has no phase; brought in, it is in

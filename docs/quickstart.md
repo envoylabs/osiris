@@ -1151,3 +1151,18 @@ and `ris show I-7` lists the items that rework it. To find which item
 a line came from, `ris item changed <path>:<line>` names the item that
 last changed it: the item merged at the commit `git blame` gives for
 the line, or the merged item that commit's `Item:` trailer names.
+
+`ris item add` holds the link to what the log records. Where the goal
+names a message (`M-n`, written so) that was sent with `--kind
+finding` about an item that has merged, and the command gives neither
+`--reworks` nor `--no-rework`, the add is refused, naming the finding
+and the item it is about. Give `--reworks` with that item where the new
+item corrects its work, and `--no-rework` where the new item names the
+finding and does not (a test of what the finding saw, say), which adds
+it with no link. Only the ids the goal names are read, and what the log
+holds for each; the rest of the goal's words are not. So an item that
+corrects merged work and names no finding is not caught: its link is
+the seat's to give. A spot check's finding (`ris audit --pick N --place
+N --finding "..."`) is not refused for the findings its text names: it
+reworks the item `--about` names where that item has merged, and
+otherwise is added with no link.

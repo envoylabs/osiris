@@ -199,7 +199,7 @@ pub fn plan(
                 checks: checks.for_item(it.checks.as_deref()),
                 depends_on: depends,
                 carries: Vec::new(),
-                reworks: None,
+                reworks: ris_core::command::Rework::Unstated,
             });
         }
     }

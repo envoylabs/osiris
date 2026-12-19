@@ -109,7 +109,11 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   `ris item add --reworks I-7 "..."`. Where the fault is in older
   code, `ris item changed <path>:<line>` names the item that last
   changed the line. Work not yet merged is not reworked: its fault is
-  a finding for its author.
+  a finding for its author. `ris item add` refuses an item whose goal
+  names a finding (`M-n`, sent with `--kind finding`) about an item
+  that has merged and says nothing of the link: give `--reworks` with
+  that item, or `--no-rework` where the item names the finding and
+  does not correct that item's work.
 - An item that asks the code to decide, refuse or count something names
   the recorded fact it goes by (the kind a message was sent with, the
   state of an item, a link between them), never the wording of a text.

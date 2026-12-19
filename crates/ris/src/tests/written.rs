@@ -32,7 +32,7 @@ pub(crate) fn add(goal: &str, tag: Tag) -> Command {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
-        reworks: None,
+        reworks: ris_core::command::Rework::Unstated,
     }
 }
 

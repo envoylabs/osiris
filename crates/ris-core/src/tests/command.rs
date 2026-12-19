@@ -90,7 +90,7 @@ fn with_phase_and_item() -> Harness {
         checks: vec![CheckId("test".into())],
         depends_on: vec![],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     });
     h
 }
@@ -106,7 +106,7 @@ fn item_in(kind: ItemStateKind) -> Harness {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     });
     if kind == ItemStateKind::Ready {
         return h;
@@ -329,7 +329,7 @@ fn backlog_item() -> Harness {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     });
     h
 }
@@ -910,7 +910,7 @@ fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
             checks: vec![],
             depends_on: vec![],
             carries: vec![],
-            reworks: None,
+            reworks: Rework::Unstated,
         })
         .expect("a third item is added")
         .state;
@@ -961,7 +961,7 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -1058,7 +1058,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     });
     h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
@@ -1079,7 +1079,7 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
                 checks: vec![],
                 depends_on: vec![dep],
                 carries: vec![],
-                reworks: None,
+                reworks: Rework::Unstated,
             }),
             Err(Refusal::DependsOnRetired(dep))
         );
@@ -1131,7 +1131,7 @@ fn the_reverse_index_always_matches_a_scan() {
                         checks: vec![],
                         depends_on,
                         carries: vec![],
-                        reworks: None,
+                        reworks: Rework::Unstated,
                     });
                 }
                 2 if items > 0 => {
@@ -1253,7 +1253,7 @@ fn unlinked_item() -> Command {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     }
 }
 
@@ -1630,7 +1630,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
             checks: vec![CheckId("test".into())],
             depends_on: vec![],
             carries: vec![],
-            reworks: None,
+            reworks: Rework::Unstated,
         });
     }
     let claim = |n, by| Command::Claim {
@@ -1834,7 +1834,7 @@ fn rework_of(reworked: ItemId) -> Command {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
-        reworks: Some(reworked),
+        reworks: Rework::Of(reworked),
     }
 }
 
@@ -1873,6 +1873,123 @@ fn reworking_an_item_that_has_not_merged_is_refused() {
         h.run(rework_of(ItemId(9))),
         Err(Refusal::UnknownItem(ItemId(9)))
     );
+}
+
+/// I-1 merged and I-2 ready, with three messages from an auditor: M-1 a
+/// finding about I-1, M-2 a question about I-1, M-3 a finding about I-2.
+fn findings_sent() -> Harness {
+    let mut h = item_in(ItemStateKind::Merged);
+    for (kind, about) in [
+        (MessageKind::Finding, 1),
+        (MessageKind::Question, 1),
+        (MessageKind::Finding, 2),
+    ] {
+        h.must(Command::MessageSend {
+            from: Actor::Agent(agent("wren")),
+            to: agent("heron"),
+            kind,
+            about: Some(ItemId(about)),
+            body: t("what was seen"),
+        });
+    }
+    h
+}
+
+/// An item with `goal`, saying `reworks` of the work it corrects.
+fn add_saying(goal: &str, reworks: Rework) -> Command {
+    Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t(goal),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks,
+    }
+}
+
+#[test]
+fn an_item_naming_a_finding_about_merged_work_says_whether_it_reworks_it() {
+    let mut h = findings_sent();
+    assert_eq!(
+        h.run(add_saying("Fix what M-1 found.", Rework::Unstated)),
+        Err(Refusal::FindingNotReworked {
+            message: MessageId(1),
+            item: ItemId(1)
+        })
+    );
+    // The first id the goal names that is such a finding is the one named.
+    assert_eq!(
+        h.run(add_saying("M-2, M-3 and M-1", Rework::Unstated)),
+        Err(Refusal::FindingNotReworked {
+            message: MessageId(1),
+            item: ItemId(1)
+        })
+    );
+    h.must(add_saying("Fix what M-1 found.", Rework::Of(ItemId(1))));
+    let reworking = *h.state.items.keys().last().unwrap();
+    assert_eq!(h.state.items[&reworking].reworks, Some(ItemId(1)));
+    h.must(add_saying("Test what M-1 found.", Rework::Disclaimed));
+    let disclaiming = *h.state.items.keys().last().unwrap();
+    assert_ne!(disclaiming, reworking);
+    assert_eq!(h.state.items[&disclaiming].reworks, None);
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// A spot finding at place 1 of the pick `pick`, saying `goal`, about
+/// `about`.
+fn spot_finding(pick: u64, about: Option<ItemId>, goal: &str) -> Command {
+    Command::SpotFinding {
+        by: agent("wren"),
+        phase: PhaseId(1),
+        pick,
+        place: 1,
+        about,
+        goal: t(goal),
+        checks: vec![],
+    }
+}
+
+#[test]
+fn a_spot_finding_citing_a_finding_about_merged_work_reworks_only_what_it_is_about() {
+    // ris audit --pick has no --reworks or --no-rework, so the rule an
+    // item add keeps cannot refuse it: it reworks the item --about names
+    // where that has merged, and otherwise nothing.
+    let mut h = findings_sent();
+    h.must(Command::SpotPick {
+        by: agent("wren"),
+        phase: PhaseId(1),
+        previous: None,
+        tip: CommitHash("abc".into()),
+        places: t("1. a place"),
+        count: 1,
+    });
+    let pick = h.log.last().unwrap().seq;
+    for (about, reworks) in [
+        (None, None),
+        (Some(ItemId(2)), None),
+        (Some(ItemId(1)), Some(ItemId(1))),
+    ] {
+        h.must(spot_finding(pick, about, "Read again what M-1 found."));
+        let added = *h.state.items.keys().last().unwrap();
+        assert_eq!(h.state.items[&added].reworks, reworks, "{about:?}");
+    }
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn an_item_naming_no_finding_about_merged_work_is_added_as_before() {
+    let mut h = findings_sent();
+    for goal in [
+        "a question about merged work: M-2",
+        "a finding about work not merged: M-3",
+        "a message the log does not hold: M-9",
+        "the input form of a finding's id, m1",
+        "Fix: a finding, with no id",
+    ] {
+        h.must(add_saying(goal, Rework::Unstated));
+        let added = *h.state.items.keys().last().unwrap();
+        assert_eq!(h.state.items[&added].reworks, None, "{goal}");
+    }
 }
 
 #[test]
@@ -1952,7 +2069,7 @@ fn dependencies_must_merge_before_a_claim() {
         checks: vec![],
         depends_on: vec![ItemId(1)],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     });
     assert_eq!(h.state.ready().count(), 1);
     assert_eq!(
@@ -2087,7 +2204,7 @@ fn add(tag: Tag) -> Command {
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
-        reworks: None,
+        reworks: Rework::Unstated,
     }
 }
 
@@ -2557,7 +2674,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
         checks: vec![],
         depends_on: vec![],
         carries: vec![DecisionId(1), DecisionId(1)],
-        reworks: None,
+        reworks: Rework::Unstated,
     });
     assert_eq!(h.state.items[&ItemId(3)].carries, vec![DecisionId(1)]);
     assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(3)]);
@@ -2568,7 +2685,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
             checks: vec![],
             depends_on: vec![],
             carries: vec![DecisionId(9)],
-            reworks: None,
+            reworks: Rework::Unstated,
         }),
         Err(Refusal::UnknownDecision(DecisionId(9)))
     );

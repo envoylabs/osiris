@@ -4,7 +4,7 @@
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
-use ris_core::command::{Command, Tag};
+use ris_core::command::{Command, Rework, Tag};
 use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::ItemState;
 
@@ -41,7 +41,11 @@ pub(crate) fn add(p: &mut Project, actor: &Actor, a: &ItemAdd) -> Result<Output,
         }),
         depends_on: a.depends_on.clone(),
         carries: a.carries.clone(),
-        reworks: a.reworks,
+        reworks: match (a.reworks, a.no_rework) {
+            (Some(item), _) => Rework::Of(item),
+            (None, true) => Rework::Disclaimed,
+            (None, false) => Rework::Unstated,
+        },
     })?;
     let id = *l.state.items.keys().last().expect("just added");
     let phase = l.state.items[&id].phase;

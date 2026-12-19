@@ -30,7 +30,7 @@ fn add_item(root: &Path) {
         depends_on: Vec::new(),
         tag: Tag::None,
         carries: Vec::new(),
-        reworks: None,
+        reworks: ris_core::command::Rework::Unstated,
     })
     .unwrap();
 }

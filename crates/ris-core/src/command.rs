@@ -7,7 +7,8 @@
 
 use crate::event::{Event, Salt, Structure, TextPart};
 use crate::ids::{
-    ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId, PhaseId,
+    ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
+    MessageId, PhaseId, named_in,
 };
 use crate::primitives::ActionState;
 use crate::primitives::{
@@ -64,6 +65,28 @@ pub enum ModelName {
     LeftOut,
 }
 
+/// What a new item says of the merged work it corrects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rework {
+    /// Nothing: refused where its goal names a finding about an item
+    /// that has merged.
+    Unstated,
+    /// It corrects this item's merged work; the item must have merged.
+    Of(ItemId),
+    /// It names a finding about merged work and corrects none of it.
+    Disclaimed,
+}
+
+impl Rework {
+    /// The item whose merged work it corrects, where it names one.
+    pub fn item(self) -> Option<ItemId> {
+        match self {
+            Self::Of(item) => Some(item),
+            Self::Unstated | Self::Disclaimed => None,
+        }
+    }
+}
+
 /// What an actor asks for. Every free-text field is a [`Text`], so it
 /// has already passed the confidentiality scan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,9 +131,8 @@ pub enum Command {
         tag: Tag,
         /// The decisions the item carries out; each must exist.
         carries: Vec<DecisionId>,
-        /// The item whose merged work this one corrects; it must have
-        /// merged.
-        reworks: Option<ItemId>,
+        /// What the item says of the merged work it corrects.
+        reworks: Rework,
     },
     /// Take a queued decision's follow-up, so no one else queues work
     /// for it while it is held. A paused seat is refused.
@@ -1016,12 +1038,17 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             } else {
                 Tag::None
             };
+            // A spot finding reworks the item --about names where that item
+            // has merged, and nothing else: a finding its text cites is
+            // what it was read against, not work it corrects, and ris audit
+            // has no --reworks or --no-rework to say otherwise.
             let links = Links {
                 checks,
                 depends_on: &[],
                 carries: &[],
                 reworks: about
-                    .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. })),
+                    .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
+                    .map_or(Rework::Disclaimed, Rework::Of),
             };
             let finding = Effect::new(Structure::SpotFinding {
                 phase: *phase,
@@ -1250,7 +1277,7 @@ struct Links<'a> {
     checks: &'a [CheckId],
     depends_on: &'a [ItemId],
     carries: &'a [DecisionId],
-    reworks: Option<ItemId>,
+    reworks: Rework,
 }
 
 fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<Effect>, Refusal> {
@@ -1279,11 +1306,16 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
             return Err(Refusal::DependsOnRetired(*d));
         }
     }
-    if let Some(r) = reworks {
+    if let Some(r) = reworks.item() {
         let reworked = state.items.get(&r).ok_or(Refusal::UnknownItem(r))?;
         if !matches!(reworked.state, ItemState::Merged { .. }) {
             return Err(Refusal::ReworksUnmerged(r));
         }
+    }
+    if reworks == Rework::Unstated
+        && let Some((message, item)) = finding_about_merged(state, goal)
+    {
+        return Err(Refusal::FindingNotReworked { message, item });
     }
     let item = state.next_item_id();
     // Added where the log stands, in the open phase or in none, which is
@@ -1295,7 +1327,7 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
             phase: open,
             checks: checks.to_vec(),
             depends_on: depends_on.to_vec(),
-            reworks,
+            reworks: reworks.item(),
         })
         .with("goal", goal),
     ];
@@ -1313,6 +1345,19 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         effects.push(Effect::new(Structure::ItemCarries { item, decisions }));
     }
     Ok(effects)
+}
+
+/// The first message `goal` names that is a finding about an item that
+/// has merged, with that item. It goes by the ids the goal names and
+/// what the log holds for each, and by none of the goal's other words.
+fn finding_about_merged(state: &State, goal: &Text) -> Option<(MessageId, ItemId)> {
+    named_in::<MessageId>(goal.as_str()).find_map(|id| {
+        let message = state.messages.iter().find(|m| m.id == id)?;
+        let about = message
+            .about
+            .filter(|_| message.kind == MessageKind::Finding)?;
+        matches!(state.items.get(&about)?.state, ItemState::Merged { .. }).then_some((id, about))
+    })
 }
 
 /// `by` hands `item` over at `commit`: only the seat that holds it, as

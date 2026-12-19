@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, PhaseId};
+use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, MessageId, PhaseId};
 use crate::text::Category;
 use crate::transitions::CommandKind;
 
@@ -175,6 +175,13 @@ pub enum Refusal {
     /// merged: a fault in work not yet merged is a finding for its
     /// author.
     ReworksUnmerged(ItemId),
+    /// A new item's goal names `message`, a finding about `item`, which
+    /// has merged, and the item says neither that it corrects that work
+    /// nor that it does not.
+    FindingNotReworked {
+        message: MessageId,
+        item: ItemId,
+    },
     /// Only a taken substantive decision has a follow-up; this one is
     /// open, or mechanical.
     NoFollowUp(DecisionId),
@@ -350,6 +357,10 @@ impl Refusal {
             Self::ReworksUnmerged(item) => format!(
                 "send the fault to {item}'s author as a finding (`ris send <author> --kind \
                  finding --about {item} \"...\"`), or leave out --reworks"
+            ),
+            Self::FindingNotReworked { message, item } => format!(
+                "give `--reworks {item}` where the item corrects {item}'s work, or \
+                 `--no-rework` where it names {message} and does not"
             ),
             Self::DependsOnRetired(item) => {
                 format!(
@@ -554,6 +565,11 @@ impl fmt::Display for Refusal {
             Self::ReworksUnmerged(item) => write!(
                 f,
                 "refused: {item} has not merged, so there is no merged work of it to correct"
+            ),
+            Self::FindingNotReworked { message, item } => write!(
+                f,
+                "refused: the goal names {message}, a finding about {item}, which has merged, \
+                 and does not say whether the item corrects {item}'s work"
             ),
             Self::NoFollowUp(d) => {
                 write!(

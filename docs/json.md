@@ -76,7 +76,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   merged work, in the order added. `ris item add --reworks I-n` writes
   the link as `reworks` on its `item_added` event, left out of the
   event when absent, and is refused with `{"reworks_unmerged": "I-n"}`
-  for an item that has not merged.
+  for an item that has not merged. `ris item add` whose goal names a
+  message that is a finding about an item that has merged, with neither
+  `--reworks` nor `--no-rework`, is refused with
+  `{"finding_not_reworked": {"message": "M-n", "item": "I-n"}}`;
+  `--no-rework` writes no link.
 - `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
   commit `git blame` gives for the line in the current checkout (null
   where it is not committed yet), and `item`, the item the log records
@@ -239,8 +243,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   merged, superseded or retired, and not named in the same command,
   waits on it (directly, or through an item it replaced), and
   `{"depends_on_retired": "I-n"}` for `ris item add --depends` naming a
-  retired item, and `{"reworks_unmerged": "I-n"}` for `ris item add
-  --reworks` naming an item that has not merged.
+  retired item, `{"reworks_unmerged": "I-n"}` for `ris item add
+  --reworks` naming an item that has not merged, and
+  `{"finding_not_reworked": {"message", "item"}}` for `ris item add`
+  naming a finding about merged work with neither `--reworks` nor
+  `--no-rework`.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
 - `ris inbox` as a seat: `holding`, the items it has in hand: those it

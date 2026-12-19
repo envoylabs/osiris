@@ -38,7 +38,7 @@ fn add_item(p: &mut Project, goal: &str) {
         depends_on: Vec::new(),
         tag: Tag::Open,
         carries: Vec::new(),
-        reworks: None,
+        reworks: ris_core::command::Rework::Unstated,
     })
     .unwrap();
 }

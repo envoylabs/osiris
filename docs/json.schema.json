@@ -5813,6 +5813,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "A new item's goal names `message`, a finding about `item`, which\nhas merged, and the item says neither that it corrects that work\nnor that it does not.",
+          "properties": {
+            "finding_not_reworked": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "message": {
+                  "$ref": "#/$defs/MessageId"
+                }
+              },
+              "required": [
+                "message",
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "finding_not_reworked"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Only a taken substantive decision has a follow-up; this one is\nopen, or mechanical.",
           "properties": {
             "no_follow_up": {

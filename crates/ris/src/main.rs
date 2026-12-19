@@ -846,9 +846,14 @@ struct ItemAdd {
     /// The merged item whose work this one corrects: for an item raised
     /// to fix merged work, from a finding or found in old code (`ris
     /// item changed` names the item that last changed a line). It holds
-    /// nothing back.
+    /// nothing back. An item whose goal names a finding about an item
+    /// that has merged is refused without this or --no-rework.
     #[arg(long)]
     reworks: Option<ItemId>,
+    /// The goal names a finding about an item that has merged, and this
+    /// item does not correct that item's work.
+    #[arg(long, conflicts_with = "reworks")]
+    no_rework: bool,
     /// The phase to tag it for: the open one, a later one by its
     /// number (the person's and the advisor's to name), or `none` for
     /// the backlog. Without this, the open phase; none when no phase

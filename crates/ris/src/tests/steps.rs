@@ -48,7 +48,7 @@ fn add(goal: &str, tag: Tag) -> Command {
         depends_on: vec![],
         tag,
         carries: vec![],
-        reworks: None,
+        reworks: ris_core::command::Rework::Unstated,
     }
 }
 

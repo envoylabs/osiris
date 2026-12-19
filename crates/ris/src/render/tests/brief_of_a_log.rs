@@ -181,7 +181,7 @@ fn a_decision_about_a_superseded_item_is_in_its_replacements_brief() {
             checks: vec![],
             depends_on: vec![ItemId(2)],
             carries: vec![],
-            reworks: None,
+            reworks: ris_core::command::Rework::Unstated,
         },
         supersede(1, 3),
         supersede(2, 4),

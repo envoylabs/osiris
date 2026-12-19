@@ -22,7 +22,7 @@ fn superseded() -> Loaded {
             checks: vec![],
             depends_on: vec![ItemId(1)],
             carries: vec![],
-            reworks: None,
+            reworks: ris_core::command::Rework::Unstated,
         },
         Command::Supersede {
             item: ItemId(1),
