@@ -647,14 +647,16 @@ A merge from a seat's worktree records a `merge_asked` event, naming
 the item and the `seat` that holds it, once the item is found done and
 the worktree found to hold only its commit, before the wait for its
 turn and before any check; a merge refused before that records none.
-Merges are
-made one at a time in the order of these events, and an item's stands
-until its merge is recorded as made (`item_merged`) or refused
-(`merge_refused`), or a `merge_left` event names the item. `merge_left`
-is recorded where a merge that was asked for ended with neither: by the
-merge itself where it could not be set up, and where its process is
-gone, by the supervisor or by a merge waiting behind it, whichever sees
-it first.
+Merges are made one at a time in the order of these events, and an
+item's stands until its merge is recorded as made (`item_merged`) or
+refused (`merge_refused`), or a `merge_left` event names the item. A
+merge records one only where none stands for its item: `ris merge` run
+again while an earlier one stands, as after its process was stopped and
+before its leaving was recorded, records none and takes the place the
+first asked for. `merge_left` is recorded where a merge that was asked
+for ended with neither: by the merge itself where it could not be set
+up, and where its process is gone, by the supervisor or by a merge
+waiting behind it, whichever sees it first.
 
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by
