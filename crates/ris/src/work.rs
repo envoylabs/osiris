@@ -232,6 +232,14 @@ fn relay_err(dir: &Path, shown: usize, relay: &impl Fn(&[u8])) -> usize {
     }
 }
 
+/// Whether the merge of `item` in the project at `root` is being worked
+/// on: whether the worker of its `ris merge` runs. A merge that was
+/// asked for and whose worker does not run is gone from the line of
+/// merges ([`crate::merge_line`]).
+pub fn merging(root: &Path, item: ItemId) -> bool {
+    stands(&dir(root, item, Kind::Merge)) == Stands::Running
+}
+
 /// Whether any command waits for the work in `dir`: whether its
 /// waiting lock, which each holds shared, is held.
 pub fn waited(dir: &Path) -> bool {

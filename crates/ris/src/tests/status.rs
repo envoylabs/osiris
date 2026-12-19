@@ -248,6 +248,7 @@ fn a_stopped_seat_says_why_beside_it() {
         command: "merge".into(),
         waited: true,
         merge_lock: None,
+        merge_line: None,
     }];
     let text = seat_lines(&s, "../rook");
     let lines: Vec<&str> = text.lines().collect();
@@ -292,6 +293,79 @@ fn a_stopped_seat_says_why_beside_it() {
             .ends_with("running apart from its command; it holds the merge lock"),
         "{text}"
     );
+    // A merge that waits its turn says what is being merged, for how
+    // long, and how many merges are ahead, in place of the lock, which
+    // is then the one ahead's.
+    s.work[0].merge_lock = Some(crate::schema::SeatMergeLock {
+        holds: false,
+        holder: "I-4".into(),
+        holder_seat: "heron".into(),
+    });
+    s.work[0].merge_line = Some(crate::schema::SeatMergeLine {
+        ahead: 2,
+        merging: ris_core::ids::ItemId(4),
+        merging_seat: "heron".into(),
+        merging_seconds: 12 * 60,
+    });
+    let text = seat_lines(&s, "../rook");
+    assert_eq!(
+        text.lines().nth(1).unwrap().trim_start(),
+        "waiting on `ris merge I-9`, running apart from its command; it waits its turn to \
+         merge: I-4 (heron) is being merged, for 12m, and 2 merges are ahead of it",
+        "{text}"
+    );
+}
+
+/// A merge is told what it waits for in the line of merges: the item
+/// being merged, its seat, for how long, and how many are ahead. The
+/// merge whose turn it is, one not in the line and the work of `ris
+/// done` are told nothing of it.
+#[test]
+fn a_merge_is_told_what_it_waits_for_in_the_line() {
+    use ris_core::event::Structure;
+    use ris_core::ids::{AgentName, ItemId};
+    let at = |item: u32, kind: crate::work::Kind, seat: &str| crate::work::Running {
+        item: ItemId(item),
+        kind,
+        seat: seat.into(),
+        waited: true,
+        dir: std::path::PathBuf::new(),
+    };
+    let work = [
+        at(1, crate::work::Kind::Done, "rook"),
+        at(2, crate::work::Kind::Merge, "heron"),
+        at(3, crate::work::Kind::Merge, "rook"),
+        at(5, crate::work::Kind::Merge, "wren"),
+    ];
+    let asked = |item: u32, seat: &str| Structure::MergeAsked {
+        item: ItemId(item),
+        seat: AgentName(seat.to_owned()),
+    };
+    let records = [(1000, asked(2, "heron")), (2000, asked(3, "rook"))];
+    let line = crate::merge_line::line_of(records.iter().map(|(at, s)| (*at, s)));
+    let waits = |seat: &str| {
+        work_of(&work, None, &line, 61_000, seat)
+            .into_iter()
+            .map(|w| (w.item.0, w.merge_line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(waits("heron"), [(2, None)]);
+    assert_eq!(
+        waits("rook"),
+        [
+            (1, None),
+            (
+                3,
+                Some(crate::schema::SeatMergeLine {
+                    ahead: 1,
+                    merging: ItemId(2),
+                    merging_seat: "heron".into(),
+                    merging_seconds: 60,
+                })
+            )
+        ]
+    );
+    assert_eq!(waits("wren"), [(5, None)]);
 }
 
 /// Of the work running apart from its command, a seat is given its own.
@@ -309,12 +383,13 @@ fn a_seat_is_given_its_own_work_only() {
         at(2, crate::work::Kind::Merge, "heron"),
         at(3, crate::work::Kind::Merge, "rook"),
     ];
-    let commands: Vec<(u32, String)> = work_of(&work, None, "rook")
+    let line = crate::merge_line::Line::default();
+    let commands: Vec<(u32, String)> = work_of(&work, None, &line, 0, "rook")
         .into_iter()
         .map(|w| (w.item.0, w.command))
         .collect();
     assert_eq!(commands, [(1, "done".into()), (3, "merge".into())]);
-    assert!(work_of(&work, None, "kestrel").is_empty());
+    assert!(work_of(&work, None, &line, 0, "kestrel").is_empty());
 }
 
 /// Each merge is told whether it holds the merge lock, or which merge
@@ -339,7 +414,7 @@ fn a_merge_is_told_where_it_stands_with_the_merge_lock() {
         seat: "heron".into(),
     };
     let stands = |seat: &str, h: Option<&crate::merge_lock::Holder>| {
-        work_of(&work, h, seat)
+        work_of(&work, h, &crate::merge_line::Line::default(), 0, seat)
             .into_iter()
             .map(|w| {
                 (
@@ -465,6 +540,7 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         }),
         attended: false,
         next: Some("ris up rook".into()),
+        merge_line: None,
     };
     for (reason, line) in [
         (
@@ -506,6 +582,23 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     s.next = None;
     s.claim = Some("I-7".into());
     assert_eq!(summary_line(&s), "rook       running, on I-7");
+    // Its merge waits its turn: what it waits for, in the words of
+    // `ris status`.
+    let waiting = crate::schema::SummarySeat {
+        claim_state: Some("done"),
+        merge_line: Some(crate::schema::SeatMergeLine {
+            ahead: 2,
+            merging: ris_core::ids::ItemId(4),
+            merging_seat: "kite".into(),
+            merging_seconds: 240,
+        }),
+        ..s.clone()
+    };
+    assert_eq!(
+        summary_line(&waiting),
+        "rook       running, on I-7 (done, not merged); it waits its turn to merge: \
+         I-4 (kite) is being merged, for 4m, and 2 merges are ahead of it"
+    );
     s.activity = Some(Activity {
         last: None,
         quiet_seconds: 900,
@@ -561,6 +654,7 @@ fn the_follow_up_line_says_who_takes_them_up() {
         stopped: None,
         attended: false,
         next: None,
+        merge_line: None,
     };
     let running = crate::render::follower_running;
     assert!(running(&[seat(Role::Builder, true)]));

@@ -29,6 +29,12 @@ pub enum CommandKind {
     MergeRefused,
     /// Recording that a merge vetted and checked an item's commit.
     MergeChecked,
+    /// Recording that a done item's merge was asked for: its place in
+    /// the line of merges.
+    MergeAsked,
+    /// Recording that a merge asked for left the line, neither made nor
+    /// refused for a recorded reason.
+    MergeLeft,
     /// Recording when a closed phase's work reached the remote.
     PhasePushed,
     Done,
@@ -104,6 +110,8 @@ impl CommandKind {
         Self::CheckRan,
         Self::MergeRefused,
         Self::MergeChecked,
+        Self::MergeAsked,
+        Self::MergeLeft,
         Self::PhasePushed,
         Self::Done,
         Self::Merge,
@@ -216,6 +224,9 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // puts it on the branch; the item is merged by the record of
         // the merge, after.
         (S::Done, C::MergeChecked, Move::Stay),
+        // A merge is asked for before it is made, and waits its turn in
+        // the line; asking changes nothing of the item.
+        (S::Done, C::MergeAsked, Move::Stay),
         (S::Done, C::Merge, Move::To(S::Merged)),
         // Audit never holds anything up: it is recorded against a done
         // or merged item, and findings are fixed forward.

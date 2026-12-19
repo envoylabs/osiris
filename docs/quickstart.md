@@ -1054,7 +1054,22 @@ command, run `ris up <seat> --finish`. The seat is started, its claims
 are refused, and it is paused again once its run stops. A seat that
 holds nothing is not started, and the command says so.
 
-Merges move the shared branch one at a time, under one lock. The merge
+Merges from the seats' worktrees are made in the order they were asked
+for. A `ris merge` asked for while another is being made waits its
+turn, however long the ones ahead of it take, and prints a line such
+as `waiting its turn to merge: I-379 (heron) is being merged, for 4m;
+2 merges are ahead of this one`; `ris status` says the same of each
+seat whose merge waits. A seat may still change its commit while its
+merge waits, and the merge takes the commit it finds when its turn
+comes; from then until it ends the merge is of that commit, and it is
+refused where the branch has moved or the worktree holds anything else
+when the checks end. A merge that is refused, or whose process is gone
+(`ris down --now` ends it), leaves the line, and the next is made. Every
+refusal of a merge ends with a line that says what to do next.
+
+Merges move the shared branch one at a time, under one lock, which
+stays as the guard against two at once and holds a phase's close apart
+from the seats' merges. The merge
 that holds it records which item, or which phase's close, it is for;
 a merge or a close that finds it held prints a line naming that one,
 such as `waiting for the merge lock: I-379 (heron) is merging; this

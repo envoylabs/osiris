@@ -520,6 +520,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let runs = p.runs_dir();
     let work = crate::work::running(&p.root);
     let holder = crate::merge_lock::holder(&p.root);
+    let line = crate::merge_line::line(&l.log);
+    let now_millis = crate::project::now_millis();
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
     let supervised = supervisor_alive(p);
@@ -617,17 +619,20 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
-                work: work_of(&work, holder.as_ref(), name),
+                work: work_of(&work, holder.as_ref(), &line, now_millis, name),
             }
         })
         .collect()
 }
 
 /// Of the work running apart from its command, `seat`'s, with where each
-/// merge stands with the merge lock that `holder` holds.
+/// merge stands with the merge lock that `holder` holds, and in the
+/// `line` of merges at `now` (milliseconds since the Unix epoch).
 pub fn work_of(
     work: &[crate::work::Running],
     holder: Option<&crate::merge_lock::Holder>,
+    line: &crate::merge_line::Line,
+    now: u64,
     seat: &str,
 ) -> Vec<crate::schema::SeatWork> {
     work.iter()
@@ -643,8 +648,60 @@ pub fn work_of(
                     holder: h.of.clone(),
                     holder_seat: h.seat.clone(),
                 }),
+            merge_line: (w.kind == crate::work::Kind::Merge)
+                .then(|| waits_in(line, w.item, now))
+                .flatten(),
         })
         .collect()
+}
+
+/// What the merge of `item` waits for in `line` at `now`: nothing where
+/// it is first, or not in the line.
+fn waits_in(
+    line: &crate::merge_line::Line,
+    item: ris_core::ids::ItemId,
+    now: u64,
+) -> Option<crate::schema::SeatMergeLine> {
+    let ahead = crate::merge_line::place(line, item).filter(|ahead| *ahead > 0)?;
+    let merging = line.asked.first()?;
+    Some(crate::schema::SeatMergeLine {
+        ahead,
+        merging: merging.item,
+        merging_seat: merging.seat.to_string(),
+        merging_seconds: now.saturating_sub(line.turn_since) / 1000,
+    })
+}
+
+/// What the merge `seat` asked for waits for in `line` at `now`, where
+/// its process runs in the project at `root`: nothing where the seat has
+/// no merge in the line, where its merge is first, and where its process
+/// is gone, since that merge leaves the line.
+fn merge_waits(
+    root: &Path,
+    line: &crate::merge_line::Line,
+    seat: &str,
+    now: u64,
+) -> Option<crate::schema::SeatMergeLine> {
+    line.asked
+        .iter()
+        .find(|asked| asked.seat.0 == seat)
+        .filter(|asked| crate::work::merging(root, asked.item))
+        .and_then(|asked| waits_in(line, asked.item, now))
+}
+
+/// What is said of a merge that waits its turn in the line of merges,
+/// in a seat's line of `ris status` and of `ris summary`.
+fn waits_said(line: &crate::schema::SeatMergeLine) -> String {
+    format!(
+        "it waits its turn to merge: {} ({}) is being merged, for {}, and {} ahead of it",
+        line.merging,
+        line.merging_seat,
+        ago(line.merging_seconds),
+        match line.ahead {
+            1 => "1 merge is".to_owned(),
+            n => format!("{n} merges are"),
+        }
+    )
 }
 
 /// The lock a seat's live run holds, which also names its process.
@@ -912,6 +969,8 @@ pub fn summary_seats(
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
     let supervised = supervisor_alive(p);
+    let line = crate::merge_line::line(&l.log);
+    let now_millis = crate::project::now_millis();
     p.config
         .agents
         .iter()
@@ -935,6 +994,7 @@ pub fn summary_seats(
                 stopped,
                 attended: !cfg.start,
                 next: next_of(name, running, cfg),
+                merge_line: merge_waits(&p.root, &line, name, now_millis),
                 claim,
                 claim_state,
             }
@@ -970,9 +1030,13 @@ fn work_ready_next(seat: &str, next: &str) -> String {
 /// and the command that brings it back, with what comes before that
 /// command when something does.
 pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
-    let doing = match &s.claim {
+    let holds = match &s.claim {
         Some(item) => format!("on {}", in_hand_words(item, s.claim_state)),
         None => "idle".to_owned(),
+    };
+    let doing = match &s.merge_line {
+        Some(waits) => format!("{holds}; {}", waits_said(waits)),
+        None => holds,
     };
     let mut line = format!("{:<10} ", s.seat);
     if s.running {
@@ -1131,10 +1195,13 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             } else {
                 "; its command was cut off, and run again it joins the work"
             },
-            match &w.merge_lock {
-                None => String::new(),
-                Some(m) if m.holds => "; it holds the merge lock".to_owned(),
-                Some(m) => format!(
+            match (&w.merge_line, &w.merge_lock) {
+                // A merge that waits its turn says what it waits for in
+                // the line; the lock is then the one ahead's.
+                (Some(line), _) => format!("; {}", waits_said(line)),
+                (None, None) => String::new(),
+                (None, Some(m)) if m.holds => "; it holds the merge lock".to_owned(),
+                (None, Some(m)) => format!(
                     "; it waits for the merge lock, which {} ({}) holds",
                     m.holder, m.holder_seat
                 ),

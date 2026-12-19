@@ -738,7 +738,7 @@ fn git_path(dir: &Path, args: &[&str]) -> Option<PathBuf> {
 }
 
 /// The shell's clock: milliseconds since the Unix epoch.
-pub(crate) fn now_millis() -> u64 {
+pub fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)

@@ -4,7 +4,7 @@ use ris_core::ids::{CommitHash, ItemId};
 
 use super::{
     RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, one_commit_beyond,
-    refuse_rebase,
+    refuse_rebase, still_at, with_next,
 };
 
 fn checked(item: ItemId, commit: &str) -> Structure {
@@ -161,4 +161,36 @@ fn an_item_merges_as_exactly_one_commit_beyond_the_phase_branch() {
         "{why}"
     );
     assert!(why.contains("`git reset --soft phase/P-3`"), "{why}");
+}
+
+#[test]
+fn a_merge_is_of_the_commit_its_checks_ran_on() {
+    let item = ItemId(7);
+    assert_eq!(refusal(still_at(item, "abc123", "abc123")), None);
+    let moved = refusal(still_at(item, "abc123", "def456")).expect("a refusal");
+    assert!(
+        moved.starts_with(
+            "refused: your branch moved while I-7's checks ran, from abc123 to def456"
+        ),
+        "{moved}"
+    );
+    assert!(
+        moved.contains("\n  next: run `ris merge I-7` again"),
+        "{moved}"
+    );
+}
+
+#[test]
+fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
+    let item = ItemId(7);
+    let said = |error| with_next(item, error).to_string();
+    // What only says what went wrong is given the step that is left.
+    assert_eq!(
+        said(CliError::Other("fatal: not a git repository".into())),
+        "fatal: not a git repository\n  next: deal with what is said above, and run \
+         `ris merge I-7` again"
+    );
+    // A refusal that names its next step keeps it, and gets no second.
+    let named = "refused: it conflicts\n  next: rebase, and run `ris merge I-7` again";
+    assert_eq!(said(CliError::Other(named.into())), named);
 }

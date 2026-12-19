@@ -433,6 +433,10 @@ pub struct SummarySeat {
     /// The command that brings a seat that is not running back; null
     /// while it runs, and for an attended seat.
     pub next: Option<String>,
+    /// Where the seat's merge waits its turn in the line of merges: what
+    /// it waits for, as `ris status` gives it for the seat's work. Null
+    /// where it has no merge waiting.
+    pub merge_line: Option<SeatMergeLine>,
 }
 
 /// Where the open phase stands. Its items that are not superseded are
@@ -1281,6 +1285,25 @@ pub struct SeatWork {
     /// For a merge, where it stands with the merge lock: null for the
     /// work of `ris done`, and where no merge records holding the lock.
     pub merge_lock: Option<SeatMergeLock>,
+    /// For a merge that waits its turn in the line of merges, which are
+    /// made in the order they were asked for: what it waits for. Null
+    /// for the work of `ris done`, for a merge whose turn it is, and for
+    /// one that has not asked yet.
+    pub merge_line: Option<SeatMergeLine>,
+}
+
+/// What a merge that waits its turn in the line of merges waits for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SeatMergeLine {
+    /// How many merges are ahead of this one, the one being merged
+    /// among them.
+    pub ahead: usize,
+    /// The item being merged now.
+    pub merging: ItemId,
+    /// The seat that item's merge is for.
+    pub merging_seat: String,
+    /// For how many seconds that merge has had its turn.
+    pub merging_seconds: u64,
 }
 
 /// Where a merge running apart from its command stands with the merge

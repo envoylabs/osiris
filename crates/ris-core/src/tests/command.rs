@@ -165,6 +165,10 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             item,
             commit: CommitHash("def".into()),
         },
+        CommandKind::MergeAsked => Command::MergeAsked {
+            item,
+            seat: agent("heron"),
+        },
         CommandKind::Done => Command::Done {
             item,
             by: agent("heron"),
@@ -222,6 +226,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::SetupFault
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
+        | CommandKind::MergeLeft
         | CommandKind::PhasePushed
         | CommandKind::JudgeRisk
         | CommandKind::SpotPick

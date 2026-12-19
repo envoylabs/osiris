@@ -516,7 +516,8 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
     assert!(!out.status.success(), "{text}");
     assert_eq!(rig.handed(), None, "{text}");
     assert!(
-        text.contains("this command had recorded check_ran of ran (event ")
+        text.contains("this command had recorded merge_asked (event ")
+            && text.contains("check_ran of ran (event ")
             && text.contains("merge_checked (event ")
             && text.contains("it is not handed to the installed ris"),
         "{text}"

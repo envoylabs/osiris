@@ -141,6 +141,7 @@ fn plan_of(
             alive: &|_| alive,
             working: &|_| false,
             stopped: &|_, _| stopped,
+            merging: &|_| true,
         },
     )
 }
@@ -285,6 +286,7 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
             alive: &|_| true,
             working: &|_| false,
             stopped: &at_stop,
+            merging: &|_| true,
         },
     );
     assert_eq!(plan.acts, start(Rule::NewWork));
@@ -454,6 +456,7 @@ fn status_plan(p: &Project) -> Plan {
             alive: &|_| true,
             working: &|_| false,
             stopped: &crate::status::stop_reason_in(p),
+            merging: &|_| true,
         },
     )
 }
@@ -541,6 +544,7 @@ fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
             alive: &|_| alive,
             working: &|_| working,
             stopped: &|_, _| None,
+            merging: &|_| true,
         },
     )
     .acts
@@ -581,6 +585,7 @@ fn a_seat_brought_down_at_once_is_ended_while_its_run_or_its_checks_go() {
                 alive: &|_| false,
                 working: &|_| working,
                 stopped: &|_, _| None,
+                merging: &|_| true,
             },
         )
     };
@@ -808,4 +813,66 @@ fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
         "waiting for an item to claim or a decision to follow up, or a refusal of I-1's merge, \
          or a message about I-1 or to rook"
     );
+}
+
+/// The plan with every run's process alive and the process of every
+/// merge in the line `merging` or not.
+fn plan_merging(p: &Project, happened: Happened, merging: bool) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| false,
+            stopped: &|_, _| None,
+            merging: &|_| merging,
+        },
+    )
+}
+
+/// A merge in the line whose process is gone has its leaving recorded,
+/// at any look, since its process's end writes nothing; while a merge is
+/// in the line the supervisor looks again and does not end. One whose
+/// process is alive is left to end by itself.
+#[test]
+fn a_merge_in_the_line_whose_process_is_gone_has_its_leaving_recorded() {
+    let p = project("gone-merge");
+    assert!(plan_merging(&p, Happened::Log, false).end);
+    add_item(&p, "an item to merge");
+    let item = ItemId(1);
+    claim(&p);
+    finish(&p);
+    assert!(plan_merging(&p, Happened::Log, false).end);
+    run(
+        &p,
+        &Command::MergeAsked {
+            item,
+            seat: name("rook"),
+        },
+    )
+    .unwrap();
+    for happened in [Happened::Log, Happened::Time] {
+        let plan = plan_merging(&p, happened, false);
+        assert!(
+            matches!(
+                plan.acts.as_slice(),
+                [Act::LeaveLine(asked, Rule::GoneMerge)]
+                    if asked.item == item && asked.seat == name("rook")
+            ),
+            "{happened:?}: {plan:?}"
+        );
+        assert_eq!(plan.look_again, Some(RUN_LOOK));
+        assert!(!plan.end);
+    }
+    let alive = plan_merging(&p, Happened::Log, true);
+    assert!(alive.acts.is_empty(), "{alive:?}");
+    assert_eq!(alive.look_again, Some(RUN_LOOK));
+    assert!(!alive.end);
+    // Its leaving recorded, nothing is left of it.
+    run(&p, &Command::MergeLeft { item }).unwrap();
+    let after = plan_merging(&p, Happened::Log, false);
+    assert!(after.acts.is_empty() && after.end, "{after:?}");
 }

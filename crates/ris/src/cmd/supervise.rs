@@ -212,6 +212,7 @@ fn plan_of(look: &Look) -> Plan {
     let alive = |s: &AgentName| ris::status::run_alive(p, &s.0);
     let working = |s: &AgentName| ris::status::working(p, &s.0);
     let stopped = ris::status::stop_reason_in(p);
+    let merging = |item: ris_core::ids::ItemId| ris::work::merging(&p.root, item);
     ris::supervise::plan(
         &look.l,
         &ris::status::supervised(p),
@@ -222,6 +223,7 @@ fn plan_of(look: &Look) -> Plan {
             alive: &alive,
             working: &working,
             stopped: &stopped,
+            merging: &merging,
         },
     )
 }
@@ -240,6 +242,12 @@ pub(crate) fn record(root: &Path, command: &Command) -> Result<(), CliError> {
 /// a log it cannot read is the error.
 fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<(), CliError> {
     let (seat, rule, done) = match act {
+        Act::LeaveLine(asked, rule) => (
+            &asked.seat,
+            rule,
+            record(&p.root, &Command::MergeLeft { item: asked.item })
+                .map(|()| super::merge::gone_said(asked)),
+        ),
         Act::RecordStop(seat, rule) => (
             seat,
             rule,

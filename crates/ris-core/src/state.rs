@@ -660,6 +660,9 @@ impl State {
             Structure::RunUsed { .. }
             | Structure::MergeRefused { .. }
             | Structure::MergeChecked { .. } => {}
+            // The line of merges is read from the log by what makes the
+            // merges; nothing in the state depends on it.
+            Structure::MergeAsked { .. } | Structure::MergeLeft { .. } => {}
             // A record for counting the person's steps; the configuration
             // it names is not in the state.
             Structure::ConfigChanged { .. } => {}

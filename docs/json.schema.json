@@ -1079,6 +1079,16 @@
           "type": "string"
         },
         {
+          "const": "MergeAsked",
+          "description": "Recording that a done item's merge was asked for: its place in\nthe line of merges.",
+          "type": "string"
+        },
+        {
+          "const": "MergeLeft",
+          "description": "Recording that a merge asked for left the line, neither made nor\nrefused for a recorded reason.",
+          "type": "string"
+        },
+        {
           "const": "PhasePushed",
           "description": "Recording when a closed phase's work reached the remote.",
           "type": "string"
@@ -6175,6 +6185,38 @@
       ],
       "type": "object"
     },
+    "SeatMergeLine": {
+      "description": "What a merge that waits its turn in the line of merges waits for.",
+      "properties": {
+        "ahead": {
+          "description": "How many merges are ahead of this one, the one being merged\namong them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merging": {
+          "$ref": "#/$defs/ItemId",
+          "description": "The item being merged now."
+        },
+        "merging_seat": {
+          "description": "The seat that item's merge is for.",
+          "type": "string"
+        },
+        "merging_seconds": {
+          "description": "For how many seconds that merge has had its turn.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ahead",
+        "merging",
+        "merging_seat",
+        "merging_seconds"
+      ],
+      "type": "object"
+    },
     "SeatMergeLock": {
       "description": "Where a merge running apart from its command stands with the merge\nlock, as the merge that holds it records.",
       "properties": {
@@ -6435,6 +6477,17 @@
         "item": {
           "$ref": "#/$defs/ItemId"
         },
+        "merge_line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatMergeLine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a merge that waits its turn in the line of merges, which are\nmade in the order they were asked for: what it waits for. Null\nfor the work of `ris done`, for a merge whose turn it is, and for\none that has not asked yet."
+        },
         "merge_lock": {
           "anyOf": [
             {
@@ -6455,7 +6508,8 @@
         "item",
         "command",
         "waited",
-        "merge_lock"
+        "merge_lock",
+        "merge_line"
       ],
       "type": "object"
     },
@@ -7459,6 +7513,46 @@
         },
         {
           "additionalProperties": false,
+          "description": "The merge of a done item was asked for by `seat`, which holds\nit. Merges are made one at a time in the order of these records;\nan item's stands until its merge is made (`ItemMerged`), refused\n(`MergeRefused`) or leaves the line (`MergeLeft`).",
+          "properties": {
+            "event": {
+              "const": "merge_asked",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A merge that was asked for left the line of merges with the\nmerge neither made nor refused for a recorded reason: its process\nis gone, or it could not be set up.",
+          "properties": {
+            "event": {
+              "const": "merge_left",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The person replaced a ready or blocked item with another.",
           "properties": {
             "by": {
@@ -8373,6 +8467,17 @@
             "null"
           ]
         },
+        "merge_line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatMergeLine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the seat's merge waits its turn in the line of merges: what\nit waits for, as `ris status` gives it for the seat's work. Null\nwhere it has no merge waiting."
+        },
         "next": {
           "description": "The command that brings a seat that is not running back; null\nwhile it runs, and for an attended seat.",
           "type": [
@@ -8411,7 +8516,8 @@
         "activity",
         "stopped",
         "attended",
-        "next"
+        "next",
+        "merge_line"
       ],
       "type": "object"
     },

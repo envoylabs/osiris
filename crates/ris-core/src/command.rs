@@ -178,6 +178,20 @@ pub enum Command {
         item: ItemId,
         commit: CommitHash,
     },
+    /// Record that the merge of a done item was asked for by `seat`,
+    /// which holds it: the item's place in the line of merges, which
+    /// are made one at a time in the order they were asked for. A done
+    /// item only.
+    MergeAsked {
+        item: ItemId,
+        seat: AgentName,
+    },
+    /// Record that a merge that was asked for left the line of merges
+    /// with the merge neither made nor refused for a reason that is
+    /// recorded: its process is gone, or it could not be set up.
+    MergeLeft {
+        item: ItemId,
+    },
     /// Record when a closed phase's closing commit reached the main
     /// line's remote-tracking branch. Once for a phase.
     PhasePushed {
@@ -427,6 +441,8 @@ impl Command {
             Self::CheckRan { .. } => CommandKind::CheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
+            Self::MergeAsked { .. } => CommandKind::MergeAsked,
+            Self::MergeLeft { .. } => CommandKind::MergeLeft,
             Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
@@ -735,6 +751,21 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 item: *item,
                 commit: commit.clone(),
             })])
+        }
+
+        Command::MergeAsked { item, seat } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::MergeAsked {
+                item: *item,
+                seat: seat.clone(),
+            })])
+        }
+
+        Command::MergeLeft { item } => {
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![Effect::new(Structure::MergeLeft { item: *item })])
         }
 
         Command::PhasePushed {

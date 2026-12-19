@@ -116,16 +116,24 @@ own branch; the store is shared. The phase branch is checked out
 nowhere, and the main checkout is the person's. Commit your item on
 your branch and run `ris merge` from your worktree: it rebases your one
 commit onto the phase branch, runs every check on the result, and moves
-the phase branch forward by a ref update, one merge at a time. If your
-change conflicts with work merged before it, or the combined tree fails
-a check, the merge is refused and nothing moves: rebase onto the phase
-branch yourself, fix, and run `ris merge` again. That is how a later
-item is kept from undoing an earlier one. The checks run in your
-worktree, so it holds the commit and nothing else, uncommitted or
-untracked, from `ris merge` until the merge ends. `ris merge` looks at
-the worktree before it starts and again when the checks end, and
-refuses a merge where it holds more at either look; a change made and
-undone in between is not seen, so make none.
+the phase branch forward by a ref update, one merge at a time. Merges
+are made in the order they were asked for: a merge asked for behind
+others waits its turn for as long as they take, and says which item is
+being merged and how many merges are ahead of it, as `ris status`
+does. If your change conflicts with work merged before it, or the
+combined tree fails a check, the merge is refused and nothing moves:
+rebase onto the phase branch yourself, fix, and run `ris merge` again.
+That is how a later item is kept from undoing an earlier one. Every
+refusal of a merge ends with a line that says what to do next. While
+your merge waits its turn you may still change its commit, and the
+merge takes the commit it finds when its turn comes. The checks run in
+your worktree, so from then until the merge ends the worktree holds
+that commit and nothing else, uncommitted or untracked, and your branch
+stays where it is. `ris merge` looks at the worktree before it starts,
+when its turn comes and again when the checks end, and refuses a merge
+where the worktree holds more at any of those looks or the branch has
+moved while the checks ran; a change made and undone in between is not
+seen, so make none.
 
 ## Decisions
 
@@ -1039,6 +1047,7 @@ $ ris merge I-2
 
 $ ris merge I-1
 [stderr] git rev-parse HEAD failed; pass --commit <hash>
+  next: deal with what is said above, and run `ris merge I-1` again
 [exit 1]
 
 $ ris merge I-1

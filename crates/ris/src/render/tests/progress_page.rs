@@ -94,10 +94,12 @@ fn first() -> Value {
             {"seat": "heron", "role": "lead", "running": true, "claim": "I-3",
              "claim_state": "claimed",
              "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
-             "stopped": null, "attended": false, "next": null},
+             "stopped": null, "attended": false, "next": null,
+             "merge_line": {"ahead": 1, "merging": "I-9", "merging_seat": "kite",
+                            "merging_seconds": 240}},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
              "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []},
-             "attended": false, "next": "ris up wren"}
+             "attended": false, "next": "ris up wren", "merge_line": null}
         ],
         "decisions": [
             {"id": "D-1", "class": "substantive", "by": seat("rook"), "about": "I-2",
@@ -177,7 +179,7 @@ fn work_ready() -> Value {
         "seat": "rook", "role": "builder", "running": false, "claim": null,
         "claim_state": null, "activity": null,
         "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"], "waits_on": []},
-        "attended": false, "next": "ris up rook"
+        "attended": false, "next": "ris up rook", "merge_line": null
     }));
     doc
 }
@@ -254,7 +256,8 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     assert_eq!(
         s["seats"],
         json!([
-            "heron lead running, on I-3last 2m ago: Bash: cargo test",
+            "heron lead running, on I-3; it waits its turn to merge: I-9 (kite) is being \
+             merged, for 4m, and 1 merge is ahead of itlast 2m ago: Bash: cargo test",
             "wren auditor stopped: nothing left to claim, idle; ris up wren"
         ])
     );

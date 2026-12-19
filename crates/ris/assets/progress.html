@@ -355,6 +355,12 @@
       add(line, el("span", "quiet", " " + seat.role + " "));
       var held = seat.claim_state === "done" ? seat.claim + " (done, not merged)" : seat.claim;
       var doing = seat.claim ? "on " + held : "idle";
+      var w = seat.merge_line;
+      if (w) {
+        doing += "; it waits its turn to merge: " + w.merging + " (" + w.merging_seat +
+          ") is being merged, for " + ago(w.merging_seconds) + ", and " +
+          (w.ahead === 1 ? "1 merge is" : w.ahead + " merges are") + " ahead of it";
+      }
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
         var a = seat.activity;

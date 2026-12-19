@@ -188,6 +188,20 @@ pub enum Structure {
         item: ItemId,
         commit: CommitHash,
     },
+    /// The merge of a done item was asked for by `seat`, which holds
+    /// it. Merges are made one at a time in the order of these records;
+    /// an item's stands until its merge is made (`ItemMerged`), refused
+    /// (`MergeRefused`) or leaves the line (`MergeLeft`).
+    MergeAsked {
+        item: ItemId,
+        seat: AgentName,
+    },
+    /// A merge that was asked for left the line of merges with the
+    /// merge neither made nor refused for a recorded reason: its process
+    /// is gone, or it could not be set up.
+    MergeLeft {
+        item: ItemId,
+    },
     /// The person replaced a ready or blocked item with another.
     ItemSuperseded {
         item: ItemId,

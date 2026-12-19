@@ -35,6 +35,11 @@
 //!   set aside on taken or merged, a message about it or to the seat; or
 //!   that stopped with an item in hand its run did not start with, once
 //!   (`crate::hand`).
+//! - [`Rule::GoneMerge`]: a merge in the line of merges
+//!   (`crate::merge_line`) whose process is gone has its leaving
+//!   recorded, so that the merges behind it are made. Its process's end
+//!   writes nothing to the log, so while a merge is in the line the
+//!   supervisor looks again after [`RUN_LOOK`], and does not end.
 //!
 //! A seat is started only by one of these, and only where the
 //! configuration says `ris up` starts it (`start`, true unless the seat
@@ -63,7 +68,8 @@ pub enum Happened {
     /// applied.
     Log,
     /// The time to look again ([`Plan::look_again`]) came with the log
-    /// as it was: only [`Rule::GoneRun`] can give anything new.
+    /// as it was: only [`Rule::GoneRun`] and [`Rule::GoneMerge`] can
+    /// give anything new.
     Time,
 }
 
@@ -76,6 +82,7 @@ pub enum Rule {
     NewWork,
     /// One of the rules of an item in hand, each named by what came.
     Hand(Wake),
+    GoneMerge,
 }
 
 impl Rule {
@@ -87,6 +94,7 @@ impl Rule {
             Self::BroughtUp => "brought up by the person",
             Self::NewWork => "there is new work for it",
             Self::Hand(wake) => wake.said(),
+            Self::GoneMerge => "its merge's process is gone",
         }
     }
 }
@@ -100,15 +108,19 @@ pub enum Act {
     End(AgentName, Rule),
     /// Start the seat.
     Start(AgentName, Rule),
+    /// Record that this merge, whose process is gone, left the line of
+    /// merges.
+    LeaveLine(crate::merge_line::Asked, Rule),
 }
 
-/// What the supervisor does at one look: the acts, in the order of the
-/// configuration's seats; when to look again if the log has not moved
-/// by then; and whether it ends, there being nothing left that it could
-/// do without the person, who brings it back with `ris up`: no seat is
-/// [`due`], where a seat waits for work only as [`waits`] says. A
+/// What the supervisor does at one look: the acts, the seats' in the
+/// order of the configuration's seats and then the line of merges'; when
+/// to look again if the log has not moved by then; and whether it ends,
+/// there being nothing left that it could do without the person, who
+/// brings it back with `ris up`: no seat is [`due`], where a seat waits
+/// for work only as [`waits`] says, and no merge is in the line. A
 /// run in the log keeps it, to record the run's stop if its process
-/// goes.
+/// goes, and a merge in the line likewise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub acts: Vec<Act>,
@@ -130,11 +142,13 @@ pub struct Seat {
 /// command (`crate::work`); and why its latest run stopped with the log
 /// as the [`Loaded`] given held it (a reason of `crate::status::Stopped`;
 /// `None` when it has none). Each is asked only of a seat a rule needs
-/// it for.
+/// it for. And of an item whose merge is in the line: whether the
+/// process of its merge is alive (`merging`).
 pub struct Looks<'a> {
     pub alive: &'a dyn Fn(&AgentName) -> bool,
     pub working: &'a dyn Fn(&AgentName) -> bool,
     pub stopped: &'a Stopped<'a>,
+    pub merging: &'a dyn Fn(ris_core::ids::ItemId) -> bool,
 }
 
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
@@ -157,6 +171,7 @@ pub fn plan(
     happened: Happened,
     looks: &Looks,
 ) -> Plan {
+    let line = crate::merge_line::line(&l.log);
     let acts = seats
         .iter()
         .filter_map(|seat| {
@@ -170,17 +185,20 @@ pub fn plan(
                     }),
                 })
         })
+        .chain(gone_merges(&line, looks))
         .collect();
-    // An end writes nothing to the log, nor does a process that goes, so
-    // either is looked for again in time.
+    // An end writes nothing to the log, nor does a process that goes, a
+    // run's or a merge's, so each is looked for again in time.
     let ending = |s: &Seat| down_now(l, &s.name, looks).is_some();
-    let look_again = seats
-        .iter()
-        .any(|s| l.state.running.contains_key(&s.name) || ending(s))
-        .then_some(RUN_LOOK);
+    let in_line = !line.asked.is_empty();
+    let look_again = (in_line
+        || seats
+            .iter()
+            .any(|s| l.state.running.contains_key(&s.name) || ending(s)))
+    .then_some(RUN_LOOK);
     let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped).is_some();
     Plan {
-        end: !due(l, seats, &waiting, &ending),
+        end: !in_line && !due(l, seats, &waiting, &ending),
         acts,
         look_again,
     }
@@ -202,6 +220,15 @@ pub fn to_end(
 ) -> bool {
     l.state.stop_at(seat) == Some(StopAt::Now)
         && ((l.state.running.contains_key(seat) && alive(seat)) || working(seat))
+}
+
+/// [`Rule::GoneMerge`]: each merge in `line` whose process is gone
+/// (`crate::merge_line::gone`).
+fn gone_merges(line: &crate::merge_line::Line, looks: &Looks) -> Vec<Act> {
+    crate::merge_line::gone(line, looks.merging)
+        .into_iter()
+        .map(|asked| Act::LeaveLine(asked, Rule::GoneMerge))
+        .collect()
 }
 
 /// [`Rule::GoneRun`]: the seat's run is in the log and its process is

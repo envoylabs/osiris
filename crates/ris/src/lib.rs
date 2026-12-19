@@ -24,6 +24,7 @@ pub mod log_follower;
 pub mod log_wait;
 pub mod map;
 pub mod map_live;
+pub mod merge_line;
 pub mod merge_lock;
 pub mod metrics_view;
 pub mod newer;

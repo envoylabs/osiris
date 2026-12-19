@@ -36,6 +36,7 @@ mod lock;
 mod map;
 mod map_languages;
 mod map_live;
+mod merge_line;
 mod merge_lock_wait;
 mod mutation;
 mod newer_log;
