@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::until::{until, until_some};
 
 /// The path of a lock file in a directory of the test's own, named in
 /// its canonical form.
@@ -39,7 +40,11 @@ fn a_probe_of_a_lock_is_not_taken_for_its_owner() {
     assert_eq!(try_hold(&owner).unwrap(), Hold::Probed);
     assert_eq!(owned(&path), Some(false), "a probe owns nothing");
     drop(probe);
-    assert!(hold(&owner).unwrap());
+    // The probe let go, the lock is free once nothing else holds a copy
+    // of it (`crate::until`).
+    until("the owner takes the lock the probe let go", &|| {
+        hold(&owner).unwrap()
+    });
     assert_eq!(owned(&path), Some(true));
 }
 
@@ -55,8 +60,12 @@ fn a_lock_held_by_its_owner_refuses_another_and_is_seen_by_a_probe() {
     assert!(!hold(&other).unwrap());
     assert_eq!(owned(&path), Some(true));
     drop(owner);
-    assert_eq!(owned(&path), Some(false));
-    assert!(hold(&other).unwrap());
+    until("the lock its owner let go is free", &|| {
+        owned(&path) == Some(false)
+    });
+    until("another takes the lock its owner let go", &|| {
+        hold(&other).unwrap()
+    });
 }
 
 /// Owning a lock makes its file and names this process in it; a second
@@ -77,7 +86,9 @@ fn owning_a_lock_names_the_process_and_refuses_a_second_owner() {
         "the first owner's\n"
     );
     drop(first);
-    assert!(own(&path).unwrap().is_some());
+    let _second = until_some("a second owner takes the lock the first let go", &|| {
+        own(&path).unwrap()
+    });
     assert_eq!(std::fs::read_to_string(&path).unwrap(), named);
 }
 
@@ -96,5 +107,5 @@ fn a_lock_held_shared_is_held_and_not_owned() {
     drop(first);
     assert!(held(&path));
     drop(second);
-    assert!(!held(&path));
+    until("the lock both holders let go is free", &|| !held(&path));
 }
