@@ -57,7 +57,7 @@ fn a_file_filled_and_locked_before_it_is_in_place_arrives_locked() {
     .unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"heron");
     assert_eq!(crate::lock::owned(&path), Some(true));
-    drop(file);
+    crate::lock::let_go(file).unwrap();
     assert_eq!(crate::lock::owned(&path), Some(false));
 }
 

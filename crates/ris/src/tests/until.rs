@@ -6,14 +6,16 @@
 //! are stated here alone.
 //!
 //! A condition a test looks at once can be false for a moment where it
-//! has nothing to do with what the test checks. A lock a test lets go is
+//! has nothing to do with what the test checks. A lock a test releases
+//! by closing its file, to stand for its holder's process ending, is
 //! one such: another thread of the test binary that starts a process
 //! hands the child a copy of every descriptor, the lock's among them,
 //! which the child holds until it runs its program. Measured on macOS
 //! with four threads starting `git` as the tests do, a lock let go was
 //! found still held in about one round in 270, for up to about 1.3 ms,
-//! and longer on a loaded machine. A test that checks that a lock let go
-//! is free waits for it here.
+//! and longer on a loaded machine. A test that checks that such a lock
+//! is free waits for it here. A lock let go of by `crate::lock::let_go`,
+//! which unlocks, is free at once, and a test of it does not wait.
 
 use std::time::{Duration, Instant};
 

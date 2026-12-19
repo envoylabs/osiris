@@ -414,9 +414,11 @@ fn a_second_window_is_refused_while_the_first_one_s_process_lives() {
     wait_until_free(&lock);
 }
 
-/// Wait until no process holds the lock on `file`, which another
-/// thread's child can keep held for a moment after the test lets it go
-/// (the tests' one wait, `common::until`, says why).
+/// Wait until no process holds the lock on `file`. The test closes the
+/// holder's file to stand for the window's process ending, which cannot
+/// unlock as `ris::lock::let_go` does, so another thread's child can
+/// keep the lock held for a moment after it (the tests' one wait,
+/// `common::until`, says why).
 fn wait_until_free(file: &std::path::Path) {
     common::until("the first gone, the window's lock is free", || {
         !ris::ui::held(file)

@@ -32,6 +32,7 @@ mod inbox;
 mod install;
 mod itertools;
 mod json_contract;
+mod lock;
 mod map;
 mod map_languages;
 mod map_live;
