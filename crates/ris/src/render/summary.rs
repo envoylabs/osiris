@@ -313,7 +313,7 @@ pub fn summary(
                 crate::reviews::line(&state.reviews),
                 state.spot_check.line()
             ));
-            for line in crate::after_merge::lines(&state.after_merge) {
+            for line in super::after_merge::lines(&state.after_merge) {
                 s.push_str(&format!("{line}\n"));
             }
         }

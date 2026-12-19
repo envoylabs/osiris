@@ -13,6 +13,7 @@
 //! them share, and the shorter outputs (ready, the inbox, a decision's
 //! case, the review queue), are here.
 
+pub mod after_merge;
 mod backlog;
 pub mod brief;
 mod decisions;
@@ -1193,7 +1194,7 @@ pub fn audit_queue(
     let text = if failed.is_empty() {
         listed
     } else {
-        format!("{}\n{listed}", crate::after_merge::failed_lines(&failed))
+        format!("{}\n{listed}", after_merge::failed_lines(&failed))
     };
     Output::of(
         text,

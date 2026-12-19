@@ -1327,7 +1327,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         text.push('\n');
     }
     let after_merge = after_merge(p, l);
-    for line in crate::after_merge::lines(&after_merge) {
+    for line in crate::render::after_merge::lines(&after_merge) {
         text.push_str(&line);
         text.push('\n');
     }

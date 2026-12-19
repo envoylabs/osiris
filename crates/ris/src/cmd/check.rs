@@ -124,7 +124,7 @@ fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<O
     let l = p.load()?;
     let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
     Ok(Output::of(
-        ris::after_merge::lines(&standing).join("\n"),
+        ris::render::after_merge::lines(&standing).join("\n"),
         &schema::AfterMergeRan {
             commit: Some(tip),
             runs,

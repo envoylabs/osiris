@@ -9,8 +9,10 @@
 //! What is worked out here has no effect: which checks a run on a
 //! commit is for, the merges a run's failure is about, where each check
 //! stands for `ris status`, `ris summary` and `ris phase review`, the
-//! failures an auditor is started for, and why `ris phase close` is
-//! refused while one has not passed on the phase's last commit.
+//! failures an auditor is started for, and which checks `ris phase
+//! close` waits for while one has not passed on the phase's last commit.
+//! What those commands print of them is built in
+//! `crate::render::after_merge`.
 
 use itertools::Itertools;
 use ris_core::event::Structure;
@@ -47,6 +49,11 @@ fn latest_on<'a>(
     tip: &CommitHash,
 ) -> Option<&'a PhaseCheck> {
     runs(l, phase, check).rev().find(|r| &r.commit == tip)
+}
+
+/// The latest run of `check` in `phase` that passed, if one did.
+fn latest_passed<'a>(l: &'a Loaded, phase: PhaseId, check: &'a str) -> Option<&'a PhaseCheck> {
+    runs(l, phase, check).rev().find(|r| r.passed)
 }
 
 /// A run as the JSON gives it.
@@ -102,10 +109,7 @@ pub fn to_run(
 /// in the phase that passed (from the phase's start where none did), up
 /// to the one that made `commit`; every one since, where none made it.
 pub fn since(l: &Loaded, phase: PhaseId, check: &str, commit: &CommitHash) -> Vec<ItemId> {
-    let from = runs(l, phase, check)
-        .rev()
-        .find(|r| r.passed)
-        .map_or(0, |r| r.at);
+    let from = latest_passed(l, phase, check).map_or(0, |r| r.at);
     let merges: Vec<(ItemId, &CommitHash)> = l
         .log
         .iter()
@@ -150,10 +154,7 @@ pub fn standing(
                 },
                 tip: tip.cloned(),
                 last_run: runs(l, phase, check).last().map(run_json),
-                last_passed: runs(l, phase, check)
-                    .rev()
-                    .find(|r| r.passed)
-                    .map(|r| r.commit.clone()),
+                last_passed: latest_passed(l, phase, check).map(|r| r.commit.clone()),
             }
         })
         .collect()
@@ -175,87 +176,6 @@ pub fn failed_after(l: &Loaded, phase: PhaseId, after: u64) -> Vec<&PhaseCheck> 
         .collect()
 }
 
-/// A commit as the lines show it (`crate::install::short`).
-fn short(c: &CommitHash) -> &str {
-    crate::install::short(&c.0)
-}
-
-/// The items of `since`, as a line names them.
-fn items_said(since: &[ItemId]) -> String {
-    if since.is_empty() {
-        "no merge since its last pass".to_owned()
-    } else {
-        since.iter().join(", ")
-    }
-}
-
-/// Where the check last passed, in words.
-fn last_passed_said(s: &schema::AfterMergeCheck) -> String {
-    s.last_passed.as_ref().map_or_else(
-        || "it has not passed in this phase".to_owned(),
-        |c| format!("it last passed on {}", short(c)),
-    )
-}
-
-/// The line `ris status`, `ris summary` and `ris phase review` give one
-/// check that runs after merges.
-pub fn line(s: &schema::AfterMergeCheck) -> String {
-    let Some(tip) = &s.tip else {
-        return format!(
-            "after merges: {}: the head of the phase's work cannot be read",
-            s.check
-        );
-    };
-    match (s.on_tip, &s.last_run) {
-        (OnTip::Passed, _) => format!(
-            "after merges: {} passed on {}, the phase's last commit",
-            s.check,
-            short(tip)
-        ),
-        (OnTip::Failed, Some(run)) => format!(
-            "after merges: {} FAILED on {} ({}), with {}; the auditor is started for it",
-            s.check,
-            short(tip),
-            run.evidence,
-            items_said(&run.since)
-        ),
-        _ => format!(
-            "after merges: {} has not run on {} yet, and {}; the supervisor runs it after each merge",
-            s.check,
-            short(tip),
-            last_passed_said(s)
-        ),
-    }
-}
-
-/// The lines for each of `standing`, one each.
-pub fn lines(standing: &[schema::AfterMergeCheck]) -> Vec<String> {
-    standing.iter().map(line).collect()
-}
-
-/// What `ris audit` tells an auditor of the failed runs `failed`: each,
-/// with the merges one of which is at fault, and then what to do.
-pub fn failed_lines(failed: &[schema::AfterMergeRun]) -> String {
-    let each = failed
-        .iter()
-        .map(|r| {
-            format!(
-                "after merges: {} FAILED on {} ({}), with {}",
-                r.check,
-                short(&r.commit),
-                r.evidence,
-                items_said(&r.since)
-            )
-        })
-        .join("\n");
-    format!(
-        "{each}\n  next: read the failure (`ris show E-n`) and find the merge at fault among those named; \
-         record a higher risk for its files (`ris audit --file <path> --risk high --why \"...\"`) and send \
-         its author the finding (`ris send <author> --kind finding --about I-n \"...\"`); where no one merge \
-         is the cause, add an item for it (`ris item add \"...\"`)"
-    )
-}
-
 /// The checks of `standing` that `ris phase close` waits for: those that
 /// have not passed on the head of the phase's work, where it can be read.
 pub fn unpassed(standing: &[schema::AfterMergeCheck]) -> Vec<&schema::AfterMergeCheck> {
@@ -263,39 +183,6 @@ pub fn unpassed(standing: &[schema::AfterMergeCheck]) -> Vec<&schema::AfterMerge
         .iter()
         .filter(|s| s.tip.is_some() && s.on_tip != OnTip::Passed)
         .collect()
-}
-
-/// Why `phase` may not close: a check that runs after merges has not
-/// passed on the head of its work. `None` where each has, or the head
-/// cannot be read, as in a project not in git, where the closing merge's
-/// checks are all there is.
-pub fn refusal(phase: PhaseId, standing: &[schema::AfterMergeCheck]) -> Option<String> {
-    let open = unpassed(standing);
-    let tip = open.first()?.tip.as_ref()?;
-    let each = open
-        .iter()
-        .map(|s| {
-            format!(
-                "  {}: {} on {}; {}",
-                s.check,
-                if s.on_tip == OnTip::Failed {
-                    "failed"
-                } else {
-                    "not run yet"
-                },
-                short(tip),
-                last_passed_said(s)
-            )
-        })
-        .join("\n");
-    Some(format!(
-        "refused: {phase}'s last commit {} has not passed {}, which run after merges\n{each}\n  \
-         next: the supervisor runs them after each merge (`ris up` starts it where none is \
-         alive), or `{COMMAND}` runs them now, a failed one again on the same commit; \
-         a failure of the code is fixed by an item that merges",
-        short(tip),
-        open.iter().map(|s| s.check.as_str()).join(", ")
-    ))
 }
 
 #[cfg(test)]

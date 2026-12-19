@@ -118,7 +118,7 @@ pub fn run(
         "{list}\n\n{}\n{}\n{}\nreviewed {phase}{at}",
         crate::reviews::block(&reviews, &raised),
         spot_check.line(),
-        crate::after_merge::lines(&after_merge)
+        crate::render::after_merge::lines(&after_merge)
             .iter()
             .map(|line| format!("{line}\n"))
             .collect::<String>()

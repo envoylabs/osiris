@@ -10,6 +10,7 @@ use ris_core::ids::{AgentName, CheckId, EvidenceId, Hash, ItemId};
 
 use super::*;
 use crate::project::Project;
+use crate::render::after_merge::{line, refusal};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open.
