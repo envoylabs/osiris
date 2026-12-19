@@ -1230,6 +1230,12 @@ pub struct SeatStatus {
     pub behind: Option<u32>,
     pub uncommitted: Option<u32>,
     pub paused: bool,
+    /// How far a paused seat goes before it stops, as `ris down` was
+    /// given it: `claim`, `commit` or `now`; null where it is not paused.
+    pub stop_at: Option<ris_core::primitives::StopAt>,
+    /// Brought up by `ris up --finish` to finish what it holds and take
+    /// nothing new, its run not yet stopped.
+    pub finishing: bool,
     pub running: bool,
     pub activity: Option<crate::status::Activity>,
     pub faults: Vec<String>,

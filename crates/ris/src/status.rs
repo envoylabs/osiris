@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use ris_core::event::Structure;
 use ris_core::ids::AgentName;
-use ris_core::primitives::ItemState;
+use ris_core::primitives::{ItemState, StopAt};
 
 use crate::adapter::Adapter;
 use crate::config::Role;
@@ -63,6 +63,12 @@ pub struct Seat {
     pub uncommitted: Option<u32>,
     /// Paused by the person: takes nothing new until resumed.
     pub paused: bool,
+    /// How far a paused seat goes before it stops (`ris down`); `None`
+    /// where it is not paused.
+    pub stop_at: Option<StopAt>,
+    /// Brought up to finish what it holds and take nothing new (`ris up
+    /// --finish`), its run not yet stopped.
+    pub finishing: bool,
     /// Started by the runner and not yet seen to stop.
     pub running: bool,
     /// For a running seat: what its latest run last did, and how long
@@ -588,6 +594,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 behind,
                 uncommitted,
                 paused,
+                stop_at: l.state.stop_at(&AgentName(name.clone())),
+                finishing: l.state.finishing.contains(&AgentName(name.clone())),
                 running,
                 activity: running
                     .then(|| activity(&runs, name, reads, quiet_after, now))
@@ -709,16 +717,20 @@ pub struct Supervisor {
     pub alive: bool,
     /// A seat is due to run or waits to be started again, which no one
     /// does while the supervisor is not alive: one is running, brought
-    /// up and not started yet, or waits for more work.
+    /// up and not started yet, waits for more work, or is to be ended
+    /// (`ris down --now`).
     pub due: bool,
 }
 
 /// Where the project's supervisor stands, with the log as `l` holds it.
 pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
     let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
+    let alive = |s: &AgentName| run_alive(p, &s.0);
+    let works = |s: &AgentName| working(p, &s.0);
+    let ending = |s: &crate::supervise::Seat| crate::supervise::to_end(l, &s.name, &alive, &works);
     Supervisor {
         alive: supervisor_alive(p),
-        due: crate::supervise::due(l, &supervised(p), &waiting),
+        due: crate::supervise::due(l, &supervised(p), &waiting, &ending),
     }
 }
 
@@ -811,6 +823,12 @@ pub fn stop_said(st: &Stopped, role: Role) -> String {
 /// a live run must never be cleared.
 pub fn run_alive(p: &Project, seat: &str) -> bool {
     crate::lock::owned(&run_lock_file(p, seat)) != Some(false)
+}
+
+/// Whether checks or a merge that `seat`'s commands started apart from
+/// themselves (`crate::work`) are running now.
+pub fn working(p: &Project, seat: &str) -> bool {
+    crate::work::running(&p.root).iter().any(|w| w.seat == seat)
 }
 
 /// Whether a seat that follows decisions up is running now: any seat
@@ -1042,6 +1060,21 @@ fn checkout_said(s: &Seat) -> String {
     }
 }
 
+/// What a seat's line says of the person's pause, where its pause is
+/// `stop_at` and it was brought up to `finishing`: a running seat under
+/// a pause is finishing, and says how far it goes.
+fn pause_said(stop_at: Option<StopAt>, finishing: bool, running: bool) -> &'static str {
+    match (stop_at, finishing, running) {
+        (Some(StopAt::Claim), _, true) => "  paused: finishing, stops at its next claim",
+        (Some(StopAt::Commit), _, true) => "  paused: finishing, stops at its commit",
+        (Some(StopAt::Now), _, true) => "  paused: being ended now",
+        (Some(StopAt::Commit), _, false) => "  paused at its commit: its merge waits for ris up",
+        (Some(_), _, false) => "  paused",
+        (None, true, _) => "  finishing: takes nothing new, then is paused",
+        (None, false, _) => "",
+    }
+}
+
 /// A seat as text, `place` being its worktree as shown: everything
 /// about the seat on its first line; for a running seat its last
 /// activity beneath it; for one that stopped with work ready for it,
@@ -1065,9 +1098,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     if s.running {
         line.push_str("  running");
     }
-    if s.paused {
-        line.push_str("  paused");
-    }
+    line.push_str(pause_said(s.stop_at, s.finishing, s.running));
     if let Some(st) = &s.stopped {
         line.push_str(&format!("  {}", stop_said(st, s.role)));
     }
@@ -1179,6 +1210,8 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             behind: s.behind,
             uncommitted: s.uncommitted,
             paused: s.paused,
+            stop_at: s.stop_at,
+            finishing: s.finishing,
             running: s.running,
             activity: s.activity.clone(),
             faults: s.faults.clone(),

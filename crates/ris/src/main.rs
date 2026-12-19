@@ -110,12 +110,28 @@ enum Cmd {
     Up {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
+        /// Start each seat to finish and merge what it holds, and take
+        /// nothing new; a seat holding nothing is not started. Once its
+        /// run stops it is paused again.
+        #[arg(long)]
+        finish: bool,
     },
-    /// Bring the harness down without losing work: each seat finishes
-    /// the item it holds, then its agent stops. Safe to run again.
+    /// Bring the harness down without losing work. Plain, each seat
+    /// finishes, commits and merges the item it holds, and its agent stops
+    /// at its next claim; a check or a merge already running goes on to
+    /// its end. Safe to run again.
     Down {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
+        /// Each seat finishes its item and commits it: the commit is
+        /// kept and its `ris merge` is refused until `ris up`.
+        #[arg(long, conflicts_with = "now")]
+        at_commit: bool,
+        /// End each seat's agent, and any checks or merge of its, at
+        /// once: its claims stay, and what is not committed stays in its
+        /// worktree.
+        #[arg(long)]
+        now: bool,
     },
     /// Be the project's supervisor, which starts the seats by fixed rules
     /// over the log: `ris up` starts it in the background where none is
@@ -1231,9 +1247,13 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             }
         }
         Cmd::Worktree { seat } => cmd::setup::worktree(p, seat),
-        Cmd::Up { seats } => cmd::up::up(p, actor, seats),
+        Cmd::Up { seats, finish } => cmd::up::up(p, actor, seats, *finish),
         Cmd::Install => cmd::install::install(p, actor),
-        Cmd::Down { seats } => cmd::up::down(p, actor, seats),
+        Cmd::Down {
+            seats,
+            at_commit,
+            now,
+        } => cmd::up::down(p, actor, seats, cmd::up::stop_at(*at_commit, *now)),
         Cmd::Supervise => cmd::supervise::supervise(p, actor),
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),

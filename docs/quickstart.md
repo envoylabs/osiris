@@ -1019,16 +1019,40 @@ else: the close still runs the checks on the merged result, and still
 asks for your own review unless it is given `--unreviewed`. Each kind
 a close went without is recorded with it, and the close says so.
 
-`ris down` kills no agent: each agent stops at its next claim, and
-worktrees and the log are kept. `ris up` after the next `ris phase
-open` brings everything back. What it does stop is the work of a
-seat's `ris done` or `ris merge` still running: those run in a process
-of ris's own, apart from the command, so that an agent tool's limit on
-a command does not cut them off, and `ris status` shows a seat waiting
-on one. `ris down` stops that process and the checks it runs, and says
-so; an item whose merge it stopped is still done and not merged, and
-`ris merge` run again starts the merge afresh. Let a merge you want in
-the phase land, as `ris status` shows, before you run `ris down`.
+`ris down` has three forms, which differ in how far each seat goes
+before it stops. Each prints, for every seat, what it is doing now and
+how far it will go, and `ris status` shows a seat still finishing
+under a pause as that. Worktrees and the log are kept in every form,
+and `ris up` brings the seats back.
+
+```sh
+ris down              # each seat finishes, commits and merges its item, then stops at its next claim
+ris down --at-commit  # each seat finishes and commits its item; its merge waits for ris up
+ris down --now        # each seat's agent, and any checks or merge of its, are ended at once
+```
+
+- Plain `ris down` kills nothing. Each agent stops at its next claim,
+  and a check or a merge already running goes on to its end, so a merge
+  that has started lands.
+- `ris down --at-commit` lets each seat finish `ris done` and commit,
+  then refuses its `ris merge`, saying the commit is kept and the merge
+  waits for `ris up`, so the seat ends its session. After `ris up`, its
+  inbox names that merge as its next step. Merges are made one at a
+  time and each runs every check, so this form stops the seats without
+  waiting on a queue of merges.
+- `ris down --now` has the supervisor end each seat's agent at once,
+  with the checks of a `ris done` or `ris merge` of its that are
+  running. These run in a process of ris's own, apart from the command,
+  so that an agent tool's limit on a command does not cut them off.
+  What the seat holds stays held, what it had not committed stays in
+  its worktree, and `ris status` shows where each seat was left. An
+  item whose merge was ended is still done and not merged, and `ris
+  merge` run again starts the merge afresh.
+
+To have a paused seat finish what it holds and take nothing new, in one
+command, run `ris up <seat> --finish`. The seat is started, its claims
+are refused, and it is paused again once its run stops. A seat that
+holds nothing is not started, and the command says so.
 
 Merges move the shared branch one at a time, under one lock. The merge
 that holds it records which item, or which phase's close, it is for;

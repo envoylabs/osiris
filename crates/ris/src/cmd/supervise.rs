@@ -210,6 +210,7 @@ fn next_look(actor: &Actor, look: Look) -> Result<Option<Look>, CliError> {
 fn plan_of(look: &Look) -> Plan {
     let p = &look.p;
     let alive = |s: &AgentName| ris::status::run_alive(p, &s.0);
+    let working = |s: &AgentName| ris::status::working(p, &s.0);
     let stopped = ris::status::stop_reason_in(p);
     ris::supervise::plan(
         &look.l,
@@ -219,6 +220,7 @@ fn plan_of(look: &Look) -> Plan {
         look.happened,
         &Looks {
             alive: &alive,
+            working: &working,
             stopped: &stopped,
         },
     )
@@ -245,6 +247,7 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<(), CliEr
                 .map(|()| "its run's stop recorded".to_owned()),
         ),
         Act::Start(seat, rule) => (seat, rule, start(p, seat, l.state.len)),
+        Act::End(seat, rule) => (seat, rule, Ok(end(p, l, &seat.0))),
     };
     match done {
         Ok(what) => say(&format!("{seat}: {what} ({})", rule.said())),
@@ -252,6 +255,45 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<(), CliEr
         Err(e) => say(&format!("{seat}: {e} ({})", rule.said())),
     }
     Ok(())
+}
+
+/// End `seat`'s run, where the log as `l` holds it has one, with the
+/// agent it runs, and every piece of work its commands left running
+/// apart from them (`ris::work`): the words said of it. Its stop is
+/// recorded at a later look, as for any run whose process is gone; what
+/// it held stays held, and what it had not committed stays in its
+/// worktree.
+fn end(p: &Project, l: &Loaded, seat: &str) -> String {
+    let run = l
+        .state
+        .running
+        .contains_key(&AgentName(seat.to_owned()))
+        .then(
+            || match ris::work::stop_lock_holder(&ris::status::run_lock_file(p, seat)) {
+                None => "its agent ended".to_owned(),
+                Some(fault) => format!("its agent may still run: {fault}"),
+            },
+        );
+    run.into_iter()
+        .chain(stop_work(p, seat))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Stop the work `seat` left running apart from its commands: words for
+/// each piece, saying it stopped or why it may not have.
+fn stop_work(p: &Project, seat: &str) -> Vec<String> {
+    ris::work::running(&p.root)
+        .iter()
+        .filter(|w| w.seat == seat)
+        .map(|w| {
+            let what = format!("`ris {} {}`", w.kind.word(), w.item);
+            match ris::work::stop(w) {
+                None => format!("{what} stopped; run it again to start it afresh"),
+                Some(fault) => format!("{what} may still run: {fault}"),
+            }
+        })
+        .collect()
 }
 
 /// What a start of a seat came to.

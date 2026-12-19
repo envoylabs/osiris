@@ -2,7 +2,8 @@
 //! in a process of ris's own, apart from the command (D-229): a command
 //! cut off while they run leaves them running to their end, with their
 //! outcome in the log; the same command run again joins the work rather
-//! than starting it again, and ends as it ends; `ris down` stops it; and
+//! than starting it again, and ends as it ends; plain `ris down` lets it
+//! run to its end, and `ris down --now` has the supervisor stop it; and
 //! `ris status` shows the seat waiting on it.
 //!
 //! The checks are a stand-in that records each run and then goes on
@@ -308,29 +309,117 @@ fn a_merge_cut_off_lands_and_run_again_says_where() {
     assert_eq!(p.runs().len(), 1, "the merge landed once and ran no more");
 }
 
+/// I-1 done by heron and committed with its trailers.
+fn done_and_committed(p: &Project) {
+    ok(&p.dir, "heron", &["done", "I-1"]);
+    fs::write(p.dir.join("a.txt"), "a\n").unwrap();
+    git(&p.dir, &["add", "-A"]);
+    git(
+        &p.dir,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: a",
+            "-m",
+            "Item: I-1\nAgent: heron",
+        ],
+    );
+}
+
+/// Whether the process `pid` still runs.
+fn alive(pid: &str) -> bool {
+    Command::new("sh")
+        .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
+        .run()
+        .status
+        .success()
+}
+
+/// Plain `ris down` lets a merge that is running land (D-240): the seat
+/// is paused, and its merge's checks go on to their end.
 #[test]
-fn down_stops_a_seats_work_with_its_checks() {
+fn a_plain_down_leaves_a_running_merge_to_land() {
+    let p = Project::new("down-plain", "ok");
+    done_and_committed(&p);
+    let merge = spawn(&p.dir, "heron", &["merge", "I-1"]);
+    p.until_runs(1);
+    let check = p.runs()[0].clone();
+    let said = ok(&p.dir, "person", &["down", "heron"]);
+    assert!(
+        said.contains(
+            "heron: paused; its merge of I-1 is running and lands, then it stops at its next claim"
+        ),
+        "{said}"
+    );
+    assert!(alive(&check), "the merge's check runs on");
+    assert!(locked_exclusively(&p.work("I-1.merge").join("out")));
+    p.go(true);
+    let out = common::finish(merge, "ris merge I-1");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(p.state(), "merged");
+}
+
+/// `ris down --now` has the supervisor end a merge that is running, with
+/// its checks: the item stays done and not merged.
+#[test]
+fn down_now_ends_a_running_merge_and_the_item_stays_done() {
+    let p = Project::new("down-now", "ok");
+    done_and_committed(&p);
+    let merge = spawn(&p.dir, "heron", &["merge", "I-1"]);
+    p.until_runs(1);
+    let check = p.runs()[0].clone();
+    let work = p.work("I-1.merge");
+    let said = ok(&p.dir, "person", &["down", "--now", "heron"]);
+    assert!(
+        said.contains(
+            "heron: paused now; the supervisor ends `ris merge I-1`; I-1 stays done and not merged"
+        ),
+        "{said}"
+    );
+    common::until("the merge to end", || {
+        !locked_exclusively(&work.join("out"))
+    });
+    common::until("the merge's check to end", || !alive(&check));
+    let out = common::finish(merge, "ris merge I-1");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("ended without an outcome"), "{err}");
+    assert_eq!(p.state(), "done");
+    common::until("the supervisor to end", || {
+        !locked_exclusively(&p.dir.join(".osiris/runs/supervisor.lock"))
+    });
+}
+
+/// `ris down --now` ends the checks of a `ris done` that is running; the
+/// item stays claimed.
+#[test]
+fn down_now_stops_a_seats_work_with_its_checks() {
     let p = Project::new("down", "slow");
     let done = spawn(&p.dir, "heron", &["done", "I-1"]);
     p.until_runs(1);
     let check = p.runs()[0].clone();
     let work = p.work("I-1.done");
-    let said = ok(&p.dir, "person", &["down", "heron"]);
-    assert!(said.contains("heron: `ris done I-1` stopped"), "{said}");
+    let said = ok(&p.dir, "person", &["down", "--now", "heron"]);
+    assert!(
+        said.contains("heron: paused now; the supervisor ends `ris done I-1`; I-1 stays claimed"),
+        "{said}"
+    );
     common::until("the work to end", || !locked_exclusively(&work.join("out")));
     // The check's own process is stopped with it.
-    common::until("the stand-in check to end", || {
-        !Command::new("sh")
-            .args(["-c", &format!("kill -0 {check} 2>/dev/null")])
-            .run()
-            .status
-            .success()
-    });
+    common::until("the stand-in check to end", || !alive(&check));
     let out = common::finish(done, "ris done I-1");
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("ended without an outcome"), "{err}");
     assert_eq!(p.state(), "claimed");
+    common::until("the supervisor to end", || {
+        !locked_exclusively(&p.dir.join(".osiris/runs/supervisor.lock"))
+    });
 }
 
 #[test]

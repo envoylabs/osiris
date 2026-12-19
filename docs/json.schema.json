@@ -5091,6 +5091,31 @@
           "type": "object"
         },
         {
+          "additionalProperties": false,
+          "description": "The seat was brought down at its commit (`ris down --at-commit`):\nits merge of the item waits for `ris up`.",
+          "properties": {
+            "merge_waits_for_up": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "seat": {
+                  "$ref": "#/$defs/AgentName"
+                }
+              },
+              "required": [
+                "seat",
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "merge_waits_for_up"
+          ],
+          "type": "object"
+        },
+        {
           "const": "seat_control_is_for_the_person",
           "description": "Pausing and resuming seats is the person's to do.",
           "type": "string"
@@ -6239,6 +6264,10 @@
           },
           "type": "array"
         },
+        "finishing": {
+          "description": "Brought up by `ris up --finish` to finish what it holds and take\nnothing new, its run not yet stopped.",
+          "type": "boolean"
+        },
         "held_by": {
           "description": "What holds the seat on that agent tool, a line each, where that\nis not the per-role list of commands; empty where it is.",
           "items": {
@@ -6299,6 +6328,17 @@
         "seat": {
           "type": "string"
         },
+        "stop_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StopAt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How far a paused seat goes before it stops, as `ris down` was\ngiven it: `claim`, `commit` or `now`; null where it is not paused."
+        },
         "stopped": {
           "anyOf": [
             {
@@ -6344,6 +6384,8 @@
         "behind",
         "uncommitted",
         "paused",
+        "stop_at",
+        "finishing",
         "running",
         "activity",
         "faults",
@@ -6978,6 +7020,26 @@
         "wide"
       ],
       "type": "object"
+    },
+    "StopAt": {
+      "description": "How far a seat the person pauses goes before it stops (`ris down`).",
+      "oneOf": [
+        {
+          "const": "claim",
+          "description": "It finishes, commits and merges what it holds, and stops at its\nnext claim: the pause there was before the others.",
+          "type": "string"
+        },
+        {
+          "const": "commit",
+          "description": "It finishes and commits what it holds; its merge waits for `ris\nup`, and it stops there.",
+          "type": "string"
+        },
+        {
+          "const": "now",
+          "description": "Its agent, and any checks or merge of its, are ended at once.",
+          "type": "string"
+        }
+      ]
     },
     "Stopped": {
       "description": "Why a seat that is not running stopped, read from how its latest\nrun ended and from the log.",
@@ -7651,8 +7713,11 @@
         },
         {
           "additionalProperties": false,
-          "description": "The person paused a seat: its next claim or audit is refused\nuntil it is resumed. What it holds now it finishes.",
+          "description": "The person paused a seat: its next claim or audit is refused\nuntil it is resumed. How far it goes before it stops is `at`, left\nout for a pause at its next claim, where what it holds now it\nfinishes and merges.",
           "properties": {
+            "at": {
+              "$ref": "#/$defs/StopAt"
+            },
             "event": {
               "const": "seat_paused",
               "type": "string"
@@ -7686,11 +7751,14 @@
         },
         {
           "additionalProperties": false,
-          "description": "The person brought a seat up (`ris up`): the supervisor starts it\nuntil its next run starts, or a setup fault is recorded for it,\nwhichever comes first.",
+          "description": "The person brought a seat up (`ris up`): the supervisor starts it\nuntil its next run starts, or a setup fault is recorded for it,\nwhichever comes first. With `finish` (left out when false), the\nseat is brought up to finish what it holds and take nothing new:\nit is not paused while its run goes, its claims are refused, and\nthe run's stop pauses it.",
           "properties": {
             "event": {
               "const": "seat_up",
               "type": "string"
+            },
+            "finish": {
+              "type": "boolean"
             },
             "seat": {
               "$ref": "#/$defs/AgentName"
@@ -8383,7 +8451,7 @@
           "type": "boolean"
         },
         "due": {
-          "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, or waits for more work.",
+          "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, waits for more work, or is to be ended\n(`ris down --now`).",
           "type": "boolean"
         }
       },

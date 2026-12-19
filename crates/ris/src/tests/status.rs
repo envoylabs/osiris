@@ -16,6 +16,8 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         behind: Some(0),
         uncommitted: Some(0),
         paused: true,
+        stop_at: Some(StopAt::Claim),
+        finishing: false,
         running: true,
         activity: Some(Activity {
             last: Some("→ Bash ris done I-3".into()),
@@ -46,7 +48,8 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         "setup fault: cannot write the build cache"
     );
     assert!(
-        lines[0].starts_with("heron") && lines[0].ends_with("running  paused"),
+        lines[0].starts_with("heron")
+            && lines[0].ends_with("running  paused: finishing, stops at its next claim"),
         "{text}"
     );
     assert!(
@@ -150,6 +153,8 @@ fn a_stopped_seat_says_why_beside_it() {
         behind: Some(0),
         uncommitted: Some(0),
         paused: false,
+        stop_at: None,
+        finishing: false,
         running: false,
         activity: None,
         faults: Vec::new(),
@@ -390,6 +395,8 @@ fn every_seat_says_its_runner_and_its_model() {
             behind: Some(0),
             uncommitted: Some(0),
             paused: false,
+            stop_at: None,
+            finishing: false,
             running: false,
             activity: None,
             faults: Vec::new(),

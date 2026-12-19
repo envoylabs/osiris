@@ -319,9 +319,34 @@ fn stop_with(work: &Running, kill: impl Fn(Pid) -> Option<String>) -> Option<Str
     }
 }
 
+/// Stop the process group led by the process that holds the lock on
+/// `file` and named itself in it (`crate::lock::own`): a seat's run, its
+/// `ris seat start` being started in a group of its own
+/// (`cmd::supervise::spawn`), with the agent it runs. `None` when
+/// nothing of it runs any more; otherwise why it may still. The group is
+/// killed only while the lock is held, so that a process id left in the
+/// file by a run that has ended, and since given to another process, is
+/// never signalled, and only when [`killable`] finds the process leads it.
+pub fn stop_lock_holder(file: &Path) -> Option<String> {
+    if crate::lock::owned(file) == Some(false) {
+        return None;
+    }
+    let leader = pid_in(file);
+    let group = leader.map(|l| rustix::process::getpgid(Some(l)));
+    match killable(leader, leader, group) {
+        Ok(g) => crate::checks::kill_group(g),
+        Err(why) => Some(format!("the run {why}")),
+    }
+}
+
 /// The process id in `dir/name`: a positive number, or nothing.
 fn recorded(dir: &Path, name: &str) -> Option<Pid> {
-    fs::read_to_string(dir.join(name))
+    pid_in(&dir.join(name))
+}
+
+/// The process id in the file at `path`: a positive number, or nothing.
+fn pid_in(path: &Path) -> Option<Pid> {
+    fs::read_to_string(path)
         .ok()
         .and_then(|n| n.trim().parse::<i32>().ok())
         .filter(|n| *n > 0)

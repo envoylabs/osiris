@@ -37,7 +37,7 @@ use crate::ids::{
     MessageId, PhaseId,
 };
 use crate::primitives::{
-    Blocker, ConfigCommand, DecisionClass, MessageKind, ReviewKind, RiskLevel, RunUsage,
+    Blocker, ConfigCommand, DecisionClass, MessageKind, ReviewKind, RiskLevel, RunUsage, StopAt,
 };
 use crate::text::Text;
 
@@ -269,18 +269,27 @@ pub enum Structure {
         command: ConfigCommand,
     },
     /// The person paused a seat: its next claim or audit is refused
-    /// until it is resumed. What it holds now it finishes.
+    /// until it is resumed. How far it goes before it stops is `at`, left
+    /// out for a pause at its next claim, where what it holds now it
+    /// finishes and merges.
     SeatPaused {
         seat: AgentName,
+        #[serde(default, skip_serializing_if = "StopAt::is_claim")]
+        at: StopAt,
     },
     SeatResumed {
         seat: AgentName,
     },
     /// The person brought a seat up (`ris up`): the supervisor starts it
     /// until its next run starts, or a setup fault is recorded for it,
-    /// whichever comes first.
+    /// whichever comes first. With `finish` (left out when false), the
+    /// seat is brought up to finish what it holds and take nothing new:
+    /// it is not paused while its run goes, its claims are refused, and
+    /// the run's stop pauses it.
     SeatUp {
         seat: AgentName,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        finish: bool,
     },
     /// An auditor reviewed a done or merged item. Findings travel as
     /// messages; this records only that the review happened.

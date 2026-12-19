@@ -63,6 +63,7 @@ fn a_seat_brought_up_while_the_lock_was_held_has_the_supervisor_carry_on() {
         &root,
         &Command::Up {
             seats: vec![AgentName("rook".to_owned())],
+            finish: false,
             actor: Actor::Person,
         },
     )

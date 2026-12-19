@@ -313,7 +313,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   gives it; and `seats`, each with its role, place, branch,
   `claim`, the item it has in hand (one it claimed, or one it finished
   that has not merged), and `claim_state`, that item's state, `claimed`
-  or `done` (both null when it holds none), `paused`, `running` and `activity`: for a running seat with a run
+  or `done` (both null when it holds none), `paused`, `stop_at` (how far
+  a paused seat goes before it stops, as `ris down` was given it:
+  `claim`, `commit` or `now`; null where it is not paused), `finishing`
+  (brought up by `ris up --finish` and its run not yet stopped),
+  `running` and `activity`: for a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
@@ -501,6 +505,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   taken before follow-ups were recorded, `{"follow_up_needs_reason":
   "D-n"}` for a record with no item and no reason, and `seat_paused`
   for a paused seat taking one.
+- `ris merge`: refused with `{"merge_waits_for_up": {"seat", "item"}}`
+  for a seat that `ris down --at-commit` paused at its commit, which
+  starts no merge until `ris up`; a merge already running is joined and
+  lands.
 - `ris watch`: every event as it is appended, including `run_started`
   (its text `runner`, and `model` and `reasoning` where the run was
   given them) and `run_stopped` when the runner starts and stops a
@@ -552,7 +560,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
   setup; `seat_up` (with `seat`) for each seat `ris up` brings up, which
   the supervisor starts until its next run starts or a setup fault is
-  recorded for it; `risk_judged` (with `phase`, `seat` and `level`) when an
+  recorded for it, with `finish: true` (left out when false) for `ris up
+  --finish`, where the seat takes nothing new and its run's stop pauses
+  it; `seat_paused` (with `seat`) for each seat `ris down` or `ris seat
+  pause` pauses, with `at` (`commit` for `ris down --at-commit`, `now`
+  for `ris down --now`; left out for a pause at the seat's next claim);
+  `risk_judged` (with `phase`, `seat` and `level`) when an
   auditor records a risk judgement; `kind_reviewed` (with `phase`,
   `kind`, `seat`, `tip` and `raised`) when an auditor records a review
   of one kind over the phase's whole change set; `review_skipped`

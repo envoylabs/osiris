@@ -16,6 +16,11 @@
 //!   that the seat is not counted as running for good. Its process's end
 //!   writes nothing to the log, so while a run is in the log the
 //!   supervisor looks again after [`RUN_LOOK`].
+//! - [`Rule::DownNow`]: a seat the person brought down at once (`ris down
+//!   --now`) has its run, and any checks or merge of its, ended, while
+//!   either is still going. The stop of the run is then recorded by
+//!   [`Rule::GoneRun`]. An end writes nothing to the log, so while a seat
+//!   is to be ended the supervisor looks again after [`RUN_LOOK`].
 //! - [`Rule::BroughtUp`]: a seat the person brought up (`ris up`) is
 //!   started, unless it is running or paused.
 //! - [`Rule::NewWork`]: a seat whose last run stopped for want of work
@@ -39,6 +44,7 @@ use std::time::Duration;
 
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, ItemId};
+use ris_core::primitives::StopAt;
 
 use crate::config::{Role, SpotScope};
 use crate::hand::{Hand, Wake};
@@ -65,6 +71,7 @@ pub enum Happened {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     GoneRun,
+    DownNow,
     BroughtUp,
     NewWork,
     /// One of the rules of an item in hand, each named by what came.
@@ -76,6 +83,7 @@ impl Rule {
     pub fn said(self) -> &'static str {
         match self {
             Self::GoneRun => "its run's process is gone",
+            Self::DownNow => "brought down at once by the person",
             Self::BroughtUp => "brought up by the person",
             Self::NewWork => "there is new work for it",
             Self::Hand(wake) => wake.said(),
@@ -88,6 +96,8 @@ impl Rule {
 pub enum Act {
     /// Record the stop of the seat's run, whose process is gone.
     RecordStop(AgentName, Rule),
+    /// End the seat's run, and any checks or merge of its.
+    End(AgentName, Rule),
     /// Start the seat.
     Start(AgentName, Rule),
 }
@@ -116,12 +126,14 @@ pub struct Seat {
 
 /// What the supervisor asks the outside about a seat, given to [`plan`]
 /// so that the rules have no effect: whether the process holding its
-/// run is alive, and why its latest run stopped with the log as the
-/// [`Loaded`] given held it (a reason of `crate::status::Stopped`;
+/// run is alive; whether checks or a merge of its run apart from their
+/// command (`crate::work`); and why its latest run stopped with the log
+/// as the [`Loaded`] given held it (a reason of `crate::status::Stopped`;
 /// `None` when it has none). Each is asked only of a seat a rule needs
 /// it for.
 pub struct Looks<'a> {
     pub alive: &'a dyn Fn(&AgentName) -> bool,
+    pub working: &'a dyn Fn(&AgentName) -> bool,
     pub stopped: &'a Stopped<'a>,
 }
 
@@ -131,7 +143,8 @@ pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<&'static str> + 'a;
 
 /// What the supervisor does, with the log as `l` holds it, for `seats`
 /// after `happened`: for each seat the first of its rules that gives an
-/// act ([`Rule::GoneRun`], then [`Rule::BroughtUp`], then
+/// act ([`Rule::DownNow`], then [`Rule::GoneRun`], then
+/// [`Rule::BroughtUp`], then
 /// [`Rule::Hand`] and [`Rule::NewWork`], these two only where
 /// `wait_for_work`, from one reading of the seat's wait). `scope` is
 /// the project's spot-check scope, which the log as at a stop is read
@@ -147,25 +160,48 @@ pub fn plan(
     let acts = seats
         .iter()
         .filter_map(|seat| {
-            gone_run(l, &seat.name, looks).or_else(|| match happened {
-                Happened::Time => None,
-                Happened::Log => brought_up(l, &seat.name).or_else(|| {
-                    waits(l, seat, wait_for_work, scope, looks.stopped)
-                        .and_then(|w| hand(l, seat, &w).or_else(|| new_work(seat, &w)))
-                }),
-            })
+            down_now(l, &seat.name, looks)
+                .or_else(|| gone_run(l, &seat.name, looks))
+                .or_else(|| match happened {
+                    Happened::Time => None,
+                    Happened::Log => brought_up(l, &seat.name).or_else(|| {
+                        waits(l, seat, wait_for_work, scope, looks.stopped)
+                            .and_then(|w| hand(l, seat, &w).or_else(|| new_work(seat, &w)))
+                    }),
+                })
         })
         .collect();
+    // An end writes nothing to the log, nor does a process that goes, so
+    // either is looked for again in time.
+    let ending = |s: &Seat| down_now(l, &s.name, looks).is_some();
     let look_again = seats
         .iter()
-        .any(|s| l.state.running.contains_key(&s.name))
+        .any(|s| l.state.running.contains_key(&s.name) || ending(s))
         .then_some(RUN_LOOK);
     let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped).is_some();
     Plan {
-        end: !due(l, seats, &waiting),
+        end: !due(l, seats, &waiting, &ending),
         acts,
         look_again,
     }
+}
+
+/// [`Rule::DownNow`]: the seat is to be ended ([`to_end`]).
+fn down_now(l: &Loaded, seat: &AgentName, looks: &Looks) -> Option<Act> {
+    to_end(l, seat, looks.alive, looks.working).then(|| Act::End(seat.clone(), Rule::DownNow))
+}
+
+/// Whether `seat` is to be ended, with the log as `l` holds it: the
+/// person brought it down at once, and its run's process is `alive`, or
+/// it is `working` (checks or a merge of its run).
+pub fn to_end(
+    l: &Loaded,
+    seat: &AgentName,
+    alive: &dyn Fn(&AgentName) -> bool,
+    working: &dyn Fn(&AgentName) -> bool,
+) -> bool {
+    l.state.stop_at(seat) == Some(StopAt::Now)
+        && ((l.state.running.contains_key(seat) && alive(seat)) || working(seat))
 }
 
 /// [`Rule::GoneRun`]: the seat's run is in the log and its process is
@@ -283,7 +319,7 @@ pub fn waits(
 /// Whether `log` records a pause of `seat` after event `stop`.
 fn paused_after(log: &[Event], seat: &AgentName, stop: u64) -> bool {
     log.iter().any(|e| {
-        e.seq > stop && matches!(&e.structure, Structure::SeatPaused { seat: s } if s == seat)
+        e.seq > stop && matches!(&e.structure, Structure::SeatPaused { seat: s, .. } if s == seat)
     })
 }
 
@@ -295,15 +331,22 @@ pub fn latest_stop(log: &[Event], seat: &AgentName) -> Option<u64> {
         .map(|e| e.seq)
 }
 
-/// Whether any of `seats` is due to be started or to have its stop
-/// recorded, or waits for more work, with the log as `l` holds it: what
-/// a supervisor would act on, so that its absence is worth saying.
-/// `waiting` says whether a seat waits for more work.
-pub fn due(l: &Loaded, seats: &[Seat], waiting: &dyn Fn(&Seat) -> bool) -> bool {
+/// Whether any of `seats` is due to be started, ended or to have its
+/// stop recorded, or waits for more work, with the log as `l` holds it:
+/// what a supervisor would act on, so that its absence is worth saying.
+/// `waiting` says whether a seat waits for more work, and `ending`
+/// whether it is to be ended ([`Rule::DownNow`]).
+pub fn due(
+    l: &Loaded,
+    seats: &[Seat],
+    waiting: &dyn Fn(&Seat) -> bool,
+    ending: &dyn Fn(&Seat) -> bool,
+) -> bool {
     seats.iter().any(|s| {
         l.state.running.contains_key(&s.name)
             || (l.state.brought_up.contains(&s.name) && idle(l, &s.name))
             || waiting(s)
+            || ending(s)
     })
 }
 

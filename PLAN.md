@@ -225,9 +225,11 @@ again for the item joins the work in progress instead of starting it
 again, and once a merge has landed it gives the merge the log records.
 Each piece of work is found by its item under `.osiris/work/`, where a
 lock its process holds for its life tells work that runs from work
-whose process died. `ris down` stops a seat's work with the seat, and
-`ris status` shows the seat waiting on it. Item checks have no deadline
-of ris's own (D-232); a check that hangs is stopped by `ris down`.
+whose process died. Plain `ris down` lets a seat's work run to its end
+(D-240); `ris down --now` has the supervisor stop it with the seat's
+agent, and `ris status` shows the seat waiting on it. Item checks have
+no deadline of ris's own (D-232); a check that hangs is stopped by
+`ris down --now`.
 
 ### Commits
 
@@ -650,7 +652,13 @@ Functional core, imperative shell; hexagonal between components.
 - **The supervisor:** one process for a project, `ris supervise`, is
   the only thing that starts a seat's run (D-238). `ris up` writes to
   the log which seats the person brought up (`seat_up`) and starts the
-  supervisor where none is alive; `ris down` pauses seats, as before.
+  supervisor where none is alive. `ris down` pauses seats, and its
+  `seat_paused` events say how far each goes: at its next claim, at its
+  commit (`--at-commit`, its `ris merge` refused until `ris up`), or at
+  once (`--now`), in which case the supervisor ends the seat's run and
+  any checks or merge of its (`Rule::DownNow`). `ris up --finish` writes
+  `seat_up` with `finish`: the seat is started to finish what it holds,
+  takes nothing new, and is paused again once its run stops.
   The supervisor is not an agent and nothing is sent to it: it reads
   the events every command already writes, woken by a write as any
   process that waits for the log is, and applies fixed rules

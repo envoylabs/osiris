@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
+use ris_core::primitives::StopAt;
 
 use super::*;
 use crate::project::Project;
@@ -102,11 +103,19 @@ fn person(p: &Project, command: fn(Vec<AgentName>, Actor) -> Command, seat: &str
 }
 
 fn up(seats: Vec<AgentName>, actor: Actor) -> Command {
-    Command::Up { seats, actor }
+    Command::Up {
+        seats,
+        finish: false,
+        actor,
+    }
 }
 
 fn pause(seats: Vec<AgentName>, actor: Actor) -> Command {
-    Command::Pause { seats, actor }
+    Command::Pause {
+        seats,
+        at: StopAt::Claim,
+        actor,
+    }
 }
 
 fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
@@ -130,6 +139,7 @@ fn plan_of(
         happened,
         &Looks {
             alive: &|_| alive,
+            working: &|_| false,
             stopped: &|_, _| stopped,
         },
     )
@@ -273,6 +283,7 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
         Happened::Log,
         &Looks {
             alive: &|_| true,
+            working: &|_| false,
             stopped: &at_stop,
         },
     );
@@ -441,6 +452,7 @@ fn status_plan(p: &Project) -> Plan {
         Happened::Log,
         &Looks {
             alive: &|_| true,
+            working: &|_| false,
             stopped: &crate::status::stop_reason_in(p),
         },
     )
@@ -490,7 +502,8 @@ fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() 
 #[test]
 fn a_seat_is_due_while_it_runs_is_brought_up_or_waits() {
     let p = project("due");
-    let due_now = |p: &Project, waiting: bool| due(&p.load().unwrap(), &rook(), &|_| waiting);
+    let due_now =
+        |p: &Project, waiting: bool| due(&p.load().unwrap(), &rook(), &|_| waiting, &|_| false);
     assert!(!due_now(&p, false));
     assert!(due_now(&p, true));
     person(&p, up, "rook");
@@ -499,6 +512,110 @@ fn a_seat_is_due_while_it_runs_is_brought_up_or_waits() {
     assert!(due_now(&p, false));
     run_stop(&p, "rook");
     assert!(!due_now(&p, false));
+    assert!(due(&p.load().unwrap(), &rook(), &|_| false, &|_| true));
+}
+
+/// rook paused, going as far as `at`.
+fn pause_at(p: &Project, at: StopAt) {
+    run(
+        p,
+        &Command::Pause {
+            seats: vec![name("rook")],
+            at,
+            actor: Actor::Person,
+        },
+    )
+    .unwrap();
+}
+
+/// The acts of the plan for a time to look again, with rook's run
+/// `alive` or not and checks or a merge of its `working` or not.
+fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Time,
+        &Looks {
+            alive: &|_| alive,
+            working: &|_| working,
+            stopped: &|_, _| None,
+        },
+    )
+    .acts
+}
+
+#[test]
+fn a_seat_brought_down_at_once_is_ended_while_its_run_or_its_checks_go() {
+    let p = project("down-now");
+    run_start(&p, "rook");
+    // Brought down at its next claim or its commit, nothing is ended.
+    pause_at(&p, StopAt::Claim);
+    assert_eq!(acts_ending(&p, true, true), vec![]);
+    pause_at(&p, StopAt::Commit);
+    assert_eq!(acts_ending(&p, true, true), vec![]);
+    pause_at(&p, StopAt::Now);
+    let end = vec![Act::End(name("rook"), Rule::DownNow)];
+    assert_eq!(acts_ending(&p, true, false), end);
+    assert_eq!(acts_ending(&p, false, true), end);
+    // Its run gone and nothing of its running: the stop is recorded.
+    assert_eq!(
+        acts_ending(&p, false, false),
+        vec![Act::RecordStop(name("rook"), Rule::GoneRun)]
+    );
+    // Its run stopped: checks of its still running are ended, and keep
+    // the supervisor alive; with none, nothing is left to do.
+    run_stop(&p, "rook");
+    assert_eq!(acts_ending(&p, false, true), end);
+    // Ending writes nothing to the log, so the supervisor looks again in
+    // time, with no run in the log to make it.
+    let looks = |working: bool| {
+        plan(
+            &p.load().unwrap(),
+            &rook(),
+            true,
+            SpotScope::Off,
+            Happened::Log,
+            &Looks {
+                alive: &|_| false,
+                working: &|_| working,
+                stopped: &|_, _| None,
+            },
+        )
+    };
+    assert_eq!(looks(true).look_again, Some(RUN_LOOK));
+    assert!(!looks(true).end);
+    assert_eq!(looks(false).look_again, None);
+    let l = p.load().unwrap();
+    assert!(crate::supervise::to_end(
+        &l,
+        &name("rook"),
+        &|_| false,
+        &|_| true
+    ));
+    assert!(!crate::supervise::to_end(
+        &l,
+        &name("rook"),
+        &|_| false,
+        &|_| false
+    ));
+}
+
+#[test]
+fn a_seat_brought_up_to_finish_is_started_though_it_was_paused() {
+    let p = project("finish");
+    pause_at(&p, StopAt::Commit);
+    run(
+        &p,
+        &Command::Up {
+            seats: vec![name("rook")],
+            finish: true,
+            actor: Actor::Person,
+        },
+    )
+    .unwrap();
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
 }
 
 /// I-1, claimed by rook.

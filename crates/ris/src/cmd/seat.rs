@@ -328,6 +328,7 @@ pub(crate) fn set_paused(
     let (l, _) = p.run(&if pause {
         Command::Pause {
             seats: seats.clone(),
+            at: ris_core::primitives::StopAt::Claim,
             actor: actor.clone(),
         }
     } else {

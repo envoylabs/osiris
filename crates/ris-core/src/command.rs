@@ -12,7 +12,7 @@ use crate::ids::{
 use crate::primitives::ActionState;
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    ModelTokens, PhaseState, PushSource, ReviewKind, RiskLevel, RunUsage,
+    ModelTokens, PhaseState, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -342,20 +342,22 @@ pub enum Command {
     SkipReviews {
         kinds: Vec<ReviewKind>,
     },
-    /// Pause seats: each finishes what it holds, and its next claim or
+    /// Pause seats: each goes as far as `at` says, and its next claim or
     /// audit is refused until it is resumed. The person's only.
     Pause {
         seats: Vec<AgentName>,
+        at: StopAt,
         actor: Actor,
     },
     Resume {
         seats: Vec<AgentName>,
         actor: Actor,
     },
-    /// Bring seats up, for the supervisor to start each. The person's
-    /// only.
+    /// Bring seats up, for the supervisor to start each; with `finish`,
+    /// to finish what each holds and take nothing new. The person's only.
     Up {
         seats: Vec<AgentName>,
+        finish: bool,
         actor: Actor,
     },
     /// Replace an item that has not been started with another, which
@@ -947,19 +949,20 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             note,
         } => action_done(state, kind, *action, by, evidence, note.as_ref()),
 
-        Command::Pause { seats, actor }
-        | Command::Resume { seats, actor }
-        | Command::Up { seats, actor } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::SeatControlIsForThePerson);
-            }
-            let of = |seat: &AgentName| match command {
-                Command::Pause { .. } => Structure::SeatPaused { seat: seat.clone() },
-                Command::Resume { .. } => Structure::SeatResumed { seat: seat.clone() },
-                _ => Structure::SeatUp { seat: seat.clone() },
-            };
-            Ok(seats.iter().map(|seat| Effect::new(of(seat))).collect())
+        Command::Pause { seats, at, actor } => {
+            seat_control(actor, seats, |seat| Structure::SeatPaused { seat, at: *at })
         }
+        Command::Resume { seats, actor } => {
+            seat_control(actor, seats, |seat| Structure::SeatResumed { seat })
+        }
+        Command::Up {
+            seats,
+            finish,
+            actor,
+        } => seat_control(actor, seats, |seat| Structure::SeatUp {
+            seat,
+            finish: *finish,
+        }),
 
         Command::Supersede { item, by, actor } => supersede(state, kind, *item, *by, actor),
 
@@ -1158,13 +1161,43 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
     Ok(effects)
 }
 
+/// Whether `seat` may start a merge of `item` now: not while the person
+/// has it paused at its commit (`ris down --at-commit`), when the merge
+/// waits for `ris up`. A merge already running is not asked this, and
+/// goes on to its end.
+pub fn merge_may_start(state: &State, seat: &AgentName, item: ItemId) -> Result<(), Refusal> {
+    match state.stop_at(seat) {
+        Some(StopAt::Commit) => Err(Refusal::MergeWaitsForUp {
+            seat: seat.clone(),
+            item,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The person's pause, resume or bringing up of `seats`: the event `of`
+/// gives for each seat. Refused to anyone but the person.
+fn seat_control(
+    actor: &Actor,
+    seats: &[AgentName],
+    of: impl Fn(AgentName) -> Structure,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::SeatControlIsForThePerson);
+    }
+    Ok(seats
+        .iter()
+        .map(|seat| Effect::new(of(seat.clone())))
+        .collect())
+}
+
 fn claim(
     state: &State,
     kind: CommandKind,
     item: ItemId,
     agent: &AgentName,
 ) -> Result<Vec<Effect>, Refusal> {
-    if state.paused.contains(agent) {
+    if state.takes_nothing_new(agent) {
         return Err(Refusal::SeatPaused(agent.clone()));
     }
     item_move(state, item, kind)?;
@@ -1437,7 +1470,7 @@ fn follow_up_take(
     by: &Actor,
 ) -> Result<Vec<Effect>, Refusal> {
     if let Actor::Agent(seat) = by
-        && state.paused.contains(seat)
+        && state.takes_nothing_new(seat)
     {
         return Err(Refusal::SeatPaused(seat.clone()));
     }

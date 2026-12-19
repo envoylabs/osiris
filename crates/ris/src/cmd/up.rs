@@ -10,7 +10,7 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
-use ris_core::primitives::MessageKind;
+use ris_core::primitives::{ItemState, MessageKind, StopAt};
 
 use super::action::close_checked;
 use super::git::{git, git_identity_missing, rules_changed};
@@ -23,8 +23,17 @@ use super::setup::{make_worktree, preflight, shown_beside};
 /// needs, brought up to the phase branch when idle and behind it, is
 /// resumed if paused, and is started in the background if its
 /// agent is not running. Seats in the log but not in the file are
-/// reported and left alone.
-pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Output, CliError> {
+/// reported and left alone. With `finish`, each seat is brought up to
+/// finish what it holds and take nothing new, and is not resumed: its
+/// bringing up lifts its pause for that run alone (`SeatUp` with
+/// `finish`); a seat that holds nothing, or whose agent is running, is
+/// not started, and the line says why.
+pub(crate) fn up(
+    p: &mut Project,
+    actor: &Actor,
+    named: &[String],
+    finish: bool,
+) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(
             ris_core::Refusal::SeatControlIsForThePerson,
@@ -72,13 +81,21 @@ pub(crate) fn up(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Out
         .filter(|s| !unread.iter().any(|(u, _)| u == s))
         .collect();
     changed.extend(unread.into_iter().map(|(_, said)| said));
-    changed.extend(resume_paused(p, actor, &l, &seats)?);
+    let (seats, finish_lines) = if finish {
+        to_finish(p, &l, seats)
+    } else {
+        (seats, Vec::new())
+    };
+    changed.extend(finish_lines);
+    if !finish {
+        changed.extend(resume_paused(p, actor, &l, &seats)?);
+    }
     changed.extend(gone_lines(p, &l, &seats));
     changed.extend(bring_up_to_phase(p, &l, &seats));
     // The supervisor starts each seat brought up; this command watches
     // the log for what came of it.
     let asked = not_running(p, &l, &seats);
-    let from = bring_up(p, actor, &asked)?;
+    let from = bring_up(p, actor, &asked, finish)?;
     changed.extend(start_supervisor(p)?);
     let starts = watch_starts(p, from, &asked)?;
     let running = starts
@@ -414,17 +431,61 @@ fn not_running(p: &Project, l: &Loaded, seats: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Bring `seats` up, for the supervisor to start each: the log's length
-/// before, after which what came of each start is looked for.
-fn bring_up(p: &mut Project, actor: &Actor, seats: &[String]) -> Result<u64, CliError> {
+/// Bring `seats` up, for the supervisor to start each, to `finish` what
+/// each holds or not: the log's length before, after which what came of
+/// each start is looked for.
+fn bring_up(
+    p: &mut Project,
+    actor: &Actor,
+    seats: &[String],
+    finish: bool,
+) -> Result<u64, CliError> {
     let before = p.load()?.state.len;
     if !seats.is_empty() {
         p.run(&Command::Up {
             seats: seats.iter().map(|s| AgentName(s.clone())).collect(),
+            finish,
             actor: actor.clone(),
         })?;
     }
     Ok(before)
+}
+
+/// Those of `seats` that `ris up --finish` starts, with the log as `l`
+/// holds it, and a line for each seat: what it is started to finish, or
+/// why it is not started ([`finish_said`]).
+fn to_finish(p: &Project, l: &Loaded, seats: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let (started, lines): (Vec<Option<String>>, Vec<String>) = seats
+        .into_iter()
+        .map(|s| {
+            let hand = l.state.held_by(&AgentName(s.clone()));
+            match finish_said(&s, &hand, running_alive(p, l, &s)) {
+                Ok(line) => (Some(s), line),
+                Err(line) => (None, line),
+            }
+        })
+        .unzip();
+    (started.into_iter().flatten().collect(), lines)
+}
+
+/// What `ris up --finish` says of `seat`, which holds `hand` and whose
+/// agent is `running` or not: what it is started to finish, or, as the
+/// error, why it is not started.
+fn finish_said(seat: &str, hand: &[ItemId], running: bool) -> Result<String, String> {
+    if running {
+        return Err(format!(
+            "{seat}: not started: its agent is running\n  \
+             next: `ris down {seat}` stops it once it has merged what it holds"
+        ));
+    }
+    if hand.is_empty() {
+        return Err(format!("{seat}: not started: it holds nothing to finish"));
+    }
+    let items: Vec<String> = hand.iter().map(ItemId::to_string).collect();
+    Ok(format!(
+        "{seat}: brought up to finish {}; it takes nothing new, and is paused once its run stops",
+        items.join(", ")
+    ))
 }
 
 /// Start the supervisor where none is alive: the line that says so.
@@ -845,12 +906,21 @@ fn hand_back_conflict(
     }
 }
 
-/// `ris down`: pause each seat, so it finishes what it holds and its
-/// agent stops at its next claim, and stop the work of `ris done` or
-/// `ris merge` its commands left running apart from them (`ris::work`):
-/// the one thing that is killed. What it was doing is in the log, and
-/// the command run again starts it afresh.
-pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<Output, CliError> {
+/// `ris down`: pause each seat, going as far as `at` says. At its next
+/// claim, it finishes, commits and merges what it holds, and checks or a
+/// merge already running go on to their end (D-240). At its commit, it
+/// finishes and commits what it holds, and its `ris merge` is refused
+/// until `ris up`. Now, the supervisor ends its agent and any checks or
+/// merge of its, and its claims and what it has not committed stay. A
+/// seat already paused as far as `at` is left alone; one paused another
+/// way is paused again. Each seat's line says what it is doing now and
+/// how far it goes.
+pub(crate) fn down(
+    p: &mut Project,
+    actor: &Actor,
+    named: &[String],
+    at: StopAt,
+) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(
             ris_core::Refusal::SeatControlIsForThePerson,
@@ -871,13 +941,27 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
             attended.join(", ")
         )
     };
-    let stopped = stop_work(p, &seats);
     let l = p.load()?;
     let to_pause: Vec<AgentName> = seats
         .into_iter()
-        .filter(|s| !l.state.paused.contains(s))
+        .filter(|s| l.state.stop_at(s) != Some(at))
         .collect();
-    if to_pause.is_empty() && stopped.is_empty() {
+    let l = if to_pause.is_empty() {
+        l
+    } else {
+        p.run(&Command::Pause {
+            seats: to_pause.clone(),
+            at,
+            actor: actor.clone(),
+        })?
+        .0
+    };
+    // The supervisor ends a seat brought down at once; its line is not
+    // said, since each seat's says it.
+    if at == StopAt::Now {
+        start_supervisor(p)?;
+    }
+    if to_pause.is_empty() {
         return Ok(Output::of(
             format!("nothing to do: every seat named is already down{note}"),
             &schema::Down {
@@ -886,29 +970,10 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
             },
         ));
     }
-    if to_pause.is_empty() {
-        return Ok(Output::of(
-            format!("{}{note}", stopped.join("\n")),
-            &schema::Down {
-                changed: stopped,
-                attended,
-            },
-        ));
-    }
-    let (l, _) = p.run(&Command::Pause {
-        seats: to_pause.clone(),
-        actor: actor.clone(),
-    })?;
+    let work = ris::work::running(&p.root);
     let changed: Vec<String> = to_pause
         .iter()
-        .map(
-            |s| match (l.state.in_hand(s).next(), l.state.running.contains_key(s)) {
-                (Some(i), _) => format!("{s}: paused; finishes {} first", i.id),
-                (None, true) => format!("{s}: paused; its agent stops at its next claim"),
-                (None, false) => format!("{s}: paused"),
-            },
-        )
-        .chain(stopped)
+        .map(|s| down_said(&s.0, at, &doing(p, &l, &work, s)))
         .collect();
     Ok(Output::of(
         format!("{}{note}", changed.join("\n")),
@@ -916,20 +981,118 @@ pub(crate) fn down(p: &mut Project, actor: &Actor, named: &[String]) -> Result<O
     ))
 }
 
-/// Stop the work each of `seats` left running apart from its command:
-/// a line for each piece, saying it stopped or why it may not have.
-fn stop_work(p: &Project, seats: &[AgentName]) -> Vec<String> {
-    ris::work::running(&p.root)
+/// How far `ris down` brings the seats down: `--now` or `--at-commit`,
+/// or else at each seat's next claim.
+pub(crate) fn stop_at(at_commit: bool, now: bool) -> StopAt {
+    match (at_commit, now) {
+        (_, true) => StopAt::Now,
+        (true, false) => StopAt::Commit,
+        (false, false) => StopAt::Claim,
+    }
+}
+
+/// What a seat is doing as `ris down` brings it down.
+#[derive(Debug)]
+struct Doing {
+    /// Its agent is running.
+    running: bool,
+    /// The item it has in hand, if any, and whether it is done.
+    hand: Option<(ItemId, bool)>,
+    /// The checks or merge its commands left running apart from them
+    /// (`ris::work`), by command and item.
+    work: Vec<(ris::work::Kind, ItemId)>,
+}
+
+/// What `seat` is doing, with the log as `l` holds it and `work` the
+/// work running in the project.
+fn doing(p: &Project, l: &Loaded, work: &[ris::work::Running], seat: &AgentName) -> Doing {
+    Doing {
+        running: running_alive(p, l, &seat.0),
+        hand: l
+            .state
+            .in_hand(seat)
+            .next()
+            .map(|i| (i.id, matches!(i.state, ItemState::Done { .. }))),
+        work: work
+            .iter()
+            .filter(|w| w.seat == seat.0)
+            .map(|w| (w.kind, w.item))
+            .collect(),
+    }
+}
+
+/// What `ris down` says of `seat`, brought down `at` while it is
+/// `doing` that: what it is doing now and how far it will go.
+fn down_said(seat: &str, at: StopAt, doing: &Doing) -> String {
+    let merging = doing
+        .work
         .iter()
-        .filter(|w| seats.iter().any(|s| s.0 == w.seat))
-        .map(|w| {
-            let what = format!("{}: `ris {} {}`", w.seat, w.kind.word(), w.item);
-            match ris::work::stop(w) {
-                None => format!("{what} stopped; run it again to start it afresh"),
-                Some(fault) => format!("{what} may still run: {fault}"),
-            }
-        })
-        .collect()
+        .find(|(kind, _)| *kind == ris::work::Kind::Merge)
+        .map(|(_, item)| *item);
+    let up = format!("`ris up {seat}`");
+    match (at, merging, doing.hand) {
+        (StopAt::Now, _, _) => now_said(seat, doing),
+        (StopAt::Claim, Some(i), _) => format!(
+            "{seat}: paused; its merge of {i} is running and lands, then it stops at its next claim"
+        ),
+        (StopAt::Commit, Some(i), _) => format!(
+            "{seat}: paused at its commit; its merge of {i} is running and lands, then it stops \
+             at its next claim"
+        ),
+        (StopAt::Claim, None, Some((i, false))) => format!(
+            "{seat}: paused; it finishes, commits and merges {i}, then stops at its next claim"
+        ),
+        (StopAt::Claim, None, Some((i, true))) => {
+            format!("{seat}: paused; it merges {i}, which is done, then stops at its next claim")
+        }
+        (StopAt::Commit, None, Some((i, false))) => format!(
+            "{seat}: paused at its commit; it finishes and commits {i}, whose merge then waits \
+             for {up}"
+        ),
+        (StopAt::Commit, None, Some((i, true))) => {
+            format!("{seat}: paused at its commit; {i} is done, and its merge waits for {up}")
+        }
+        (StopAt::Claim, None, None) if doing.running => {
+            format!("{seat}: paused; its agent stops at its next claim")
+        }
+        (StopAt::Commit, None, None) if doing.running => {
+            format!("{seat}: paused at its commit; its agent stops at its next claim")
+        }
+        (StopAt::Claim, None, None) => format!("{seat}: paused; its agent is not running"),
+        (StopAt::Commit, None, None) => {
+            format!("{seat}: paused at its commit; its agent is not running")
+        }
+    }
+}
+
+/// What `ris down --now` says of `seat` while it is `doing` that: what
+/// the supervisor ends, and what stays.
+fn now_said(seat: &str, doing: &Doing) -> String {
+    let ended: Vec<String> = doing
+        .running
+        .then(|| "its agent".to_owned())
+        .into_iter()
+        .chain(
+            doing
+                .work
+                .iter()
+                .map(|(kind, item)| format!("`ris {} {item}`", kind.word())),
+        )
+        .collect();
+    let kept = match doing.hand {
+        Some((i, false)) => format!("; {i} stays claimed"),
+        Some((i, true)) => format!("; {i} stays done and not merged"),
+        None => String::new(),
+    };
+    if ended.is_empty() {
+        format!("{seat}: paused now; nothing of it is running{kept}")
+    } else {
+        format!(
+            "{seat}: paused now; the supervisor ends {}{kept}, and what is not committed stays \
+             in its worktree",
+            ended.join(" and ")
+        )
+    }
 }
 
 #[cfg(test)]

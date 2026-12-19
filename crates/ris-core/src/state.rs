@@ -32,6 +32,16 @@ pub struct State {
     pub index: Index,
     /// Seats the person has paused.
     pub paused: std::collections::BTreeSet<crate::ids::AgentName>,
+    /// How far each paused seat goes before it stops, for a pause not at
+    /// its next claim (`StopAt::is_claim`); a seat paused at its next
+    /// claim is not in it.
+    #[serde(default)]
+    pub stops_at: BTreeMap<crate::ids::AgentName, crate::primitives::StopAt>,
+    /// Seats the person brought up to finish what they hold (`SeatUp`
+    /// with `finish`), whose run has not stopped since: each takes
+    /// nothing new, and its run's stop pauses it.
+    #[serde(default)]
+    pub finishing: std::collections::BTreeSet<crate::ids::AgentName>,
     pub actions: BTreeMap<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
@@ -266,6 +276,20 @@ impl State {
     /// worked between a claim and a merge or release.
     pub fn held_by(&self, seat: &crate::ids::AgentName) -> Vec<ItemId> {
         self.in_hand(seat).map(|i| i.id).collect()
+    }
+
+    /// Whether `seat` may take no new work (a claim, a follow-up): it is
+    /// paused, or brought up only to finish what it holds.
+    pub fn takes_nothing_new(&self, seat: &crate::ids::AgentName) -> bool {
+        self.paused.contains(seat) || self.finishing.contains(seat)
+    }
+
+    /// How far `seat` goes before it stops, where the person has paused
+    /// it; `None` where it is not paused.
+    pub fn stop_at(&self, seat: &crate::ids::AgentName) -> Option<crate::primitives::StopAt> {
+        self.paused
+            .contains(seat)
+            .then(|| self.stops_at.get(seat).copied().unwrap_or_default())
     }
 
     /// The items `seat` has in hand, in id order: those it has claimed,
@@ -625,6 +649,11 @@ impl State {
             }
             Structure::RunStopped { seat, .. } => {
                 self.running.remove(seat);
+                // A seat brought up to finish what it held is down once
+                // its run has stopped.
+                if self.finishing.remove(seat) {
+                    self.paused.insert(seat.clone());
+                }
             }
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
@@ -634,17 +663,33 @@ impl State {
             // A record for counting the person's steps; the configuration
             // it names is not in the state.
             Structure::ConfigChanged { .. } => {}
-            Structure::SeatPaused { seat } => {
+            Structure::SeatPaused { seat, at } => {
                 self.paused.insert(seat.clone());
+                if at.is_claim() {
+                    self.stops_at.remove(seat);
+                } else {
+                    self.stops_at.insert(seat.clone(), *at);
+                }
                 // A pause takes back the person's bringing it up: it is
                 // started again only by `ris up`.
                 self.brought_up.remove(seat);
+                self.finishing.remove(seat);
             }
             Structure::SeatResumed { seat } => {
                 self.paused.remove(seat);
+                self.stops_at.remove(seat);
             }
-            Structure::SeatUp { seat } => {
+            Structure::SeatUp { seat, finish } => {
                 self.brought_up.insert(seat.clone());
+                if *finish {
+                    // Not paused, so that its run may start; it takes
+                    // nothing new (`takes_nothing_new`) instead.
+                    self.paused.remove(seat);
+                    self.stops_at.remove(seat);
+                    self.finishing.insert(seat.clone());
+                } else {
+                    self.finishing.remove(seat);
+                }
             }
             Structure::ItemSuperseded { item, by } => {
                 self.item_mut(seq, *item)?.state = ItemState::Superseded { by: *by };

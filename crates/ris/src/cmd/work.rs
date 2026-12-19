@@ -22,11 +22,16 @@ pub(crate) fn apart(
     kind: Kind,
 ) -> Result<Output, CliError> {
     let dir = work::dir(&p.root, item, kind);
-    if kind == Kind::Merge
-        && work::stands(&dir) != Stands::Running
-        && let Some(out) = landed(&p.load()?, item)
-    {
-        return Ok(out);
+    if kind == Kind::Merge && work::stands(&dir) != Stands::Running {
+        let l = p.load()?;
+        if let Some(out) = landed(&l, item) {
+            return Ok(out);
+        }
+        // A merge is not started by a seat paused at its commit; one
+        // already running is joined, and lands.
+        if let Actor::Agent(seat) = actor {
+            ris_core::command::merge_may_start(&l.state, seat, item).map_err(CliError::Refused)?;
+        }
     }
     let seat = match actor {
         Actor::Agent(name) => name.0.clone(),

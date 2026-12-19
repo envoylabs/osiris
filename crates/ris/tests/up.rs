@@ -1505,3 +1505,197 @@ fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
     );
     assert!(!said.contains("git worktree remove"), "{said}");
 }
+
+/// rook brought up alone, its agent running, holding I-1, an item the
+/// person added.
+fn rook_running_with_an_item(name: &str) -> Rig {
+    let rig = Rig::new(name, WAITING_AGENT);
+    rig.ok(None, &["item", "add", "the work"]);
+    rig.ok(None, &["up", "rook"]);
+    rig.until_seats(&["rook"], "rook's run to start", |r| {
+        r.events("run_started").len() == 1
+    });
+    rig.ok(Some("rook"), &["claim", "I-1"]);
+    rig
+}
+
+/// rook's line in `ris status`.
+fn status_line(rig: &Rig, seat: &str) -> String {
+    let text = rig.ok(None, &["status"]);
+    text.lines()
+        .find(|l| l.starts_with(seat))
+        .unwrap_or_else(|| panic!("{seat} in:\n{text}"))
+        .to_owned()
+}
+
+/// `ris down --now` has the supervisor end a running seat's agent at
+/// once: the agent does not run to its end, its run's stop is recorded,
+/// its claim stays, and what it had not committed stays in its worktree.
+#[test]
+fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
+    let rig = rook_running_with_an_item("down-now");
+    let tree = rig.repo.with_file_name("repo-rook");
+    fs::write(tree.join("wip.txt"), "not committed\n").unwrap();
+    assert!(
+        status_line(&rig, "rook").contains("running"),
+        "{}",
+        status_line(&rig, "rook")
+    );
+
+    let said = rig.ok(None, &["down", "--now", "rook"]);
+    assert!(
+        said.contains(
+            "rook: paused now; the supervisor ends its agent; I-1 stays claimed, and what is not \
+             committed stays in its worktree"
+        ),
+        "{said}"
+    );
+    rig.until_seats(
+        &["rook"],
+        "rook's run to be ended and its stop recorded",
+        |r| r.events("run_stopped").len() == 1,
+    );
+    assert!(
+        !rig.repo.join(".osiris/gone-rook").exists(),
+        "the agent was ended, not let run to its end"
+    );
+    assert!(
+        tree.join("wip.txt").exists(),
+        "what was not committed stays"
+    );
+    let line = status_line(&rig, "rook");
+    assert!(
+        line.contains("holds I-1") && line.contains("uncommitted") && line.contains("paused"),
+        "{line}"
+    );
+    assert!(!line.contains("running"), "{line}");
+}
+
+/// `ris down --at-commit` lets a seat finish its item and commit it, and
+/// refuses its merge with words that say the commit is kept, that the
+/// merge waits for `ris up`, and to end the session; after `ris up`,
+/// the seat's inbox names the merge as next.
+#[test]
+fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
+    let rig = rook_running_with_an_item("down-at-commit");
+    let said = rig.ok(None, &["down", "--at-commit", "rook"]);
+    assert!(
+        said.contains(
+            "rook: paused at its commit; it finishes and commits I-1, whose merge then waits for \
+             `ris up rook`"
+        ),
+        "{said}"
+    );
+    assert!(
+        status_line(&rig, "rook").contains("paused: finishing, stops at its commit"),
+        "{}",
+        status_line(&rig, "rook")
+    );
+
+    rig.ok(Some("rook"), &["done", "I-1"]);
+    let tree = rig.repo.with_file_name("repo-rook");
+    fs::write(tree.join("work.txt"), "the work\n").unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+            .args(args)
+            .current_dir(&tree)
+            .run();
+        assert!(out.status.success(), "git {}", args.join(" "));
+    };
+    git(&["add", "-A"]);
+    git(&[
+        "commit",
+        "-q",
+        "-m",
+        "feat: the work",
+        "-m",
+        "Item: I-1\nAgent: rook",
+    ]);
+
+    let merge = rig.ris(Some("rook"), &["merge", "I-1"]);
+    let err = String::from_utf8_lossy(&merge.stderr);
+    assert!(!merge.status.success(), "{err}");
+    assert!(
+        err.contains(
+            "refused: rook is paused by the person at its commit: the commit of I-1 is kept, and \
+             its merge waits for `ris up rook`"
+        ),
+        "{err}"
+    );
+    assert!(err.contains("end the session"), "{err}");
+    let shown = rig.ok(None, &["show", "I-1"]);
+    assert!(shown.contains("done"), "the item stays done: {shown}");
+
+    // The agent ends its session; `ris up` starts it again, and its inbox
+    // names the merge as next.
+    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    rig.until_seats(&["rook"], "rook's run to stop", |r| {
+        r.events("run_stopped").len() == 1
+    });
+    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+    let up = rig.ok(None, &["up", "rook"]);
+    assert!(up.contains("rook: resumed"), "{up}");
+    let inbox = rig.ok(Some("rook"), &["inbox"]);
+    assert!(inbox.contains("ris merge I-1"), "{inbox}");
+}
+
+/// `ris up --finish` starts a paused seat that holds an item to finish
+/// it, taking nothing new, and pauses it once its run stops; a seat that
+/// holds nothing is not started, and the command says so.
+#[test]
+fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
+    let rig = rook_running_with_an_item("up-finish");
+    rig.ok(None, &["item", "add", "more work"]);
+    rig.ok(None, &["down", "rook"]);
+    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    rig.until_seats(&["rook"], "rook's run to stop", |r| {
+        r.events("run_stopped").len() == 1
+    });
+    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+
+    let out = rig.ok(None, &["up", "--finish", "rook", "heron"]);
+    assert!(
+        out.contains(
+            "rook: brought up to finish I-1; it takes nothing new, and is paused once its run \
+             stops"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("heron: not started: it holds nothing to finish"),
+        "{out}"
+    );
+    assert!(!out.contains("rook: resumed"), "{out}");
+    rig.until_seats(&["rook"], "rook's second run to start", |r| {
+        r.events("run_started").len() == 2
+    });
+    assert!(
+        status_line(&rig, "rook").contains("finishing: takes nothing new"),
+        "{}",
+        status_line(&rig, "rook")
+    );
+    let claim = rig.ris(Some("rook"), &["claim", "I-2"]);
+    assert!(
+        String::from_utf8_lossy(&claim.stderr).contains("paused by the person"),
+        "{}",
+        String::from_utf8_lossy(&claim.stderr)
+    );
+    assert!(
+        rig.events("run_started")
+            .iter()
+            .all(|e| e["structure"]["seat"] != "heron"),
+        "heron is not started"
+    );
+
+    // Its run stops: it is down again.
+    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    rig.until_seats(&["rook"], "rook's second run to stop", |r| {
+        r.events("run_stopped").len() == 2
+    });
+    let line = status_line(&rig, "rook");
+    assert!(
+        line.contains("paused") && !line.contains("finishing"),
+        "{line}"
+    );
+}

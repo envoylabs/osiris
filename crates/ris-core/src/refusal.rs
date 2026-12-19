@@ -88,6 +88,12 @@ pub enum Refusal {
     SupersedeIsForThePerson(ItemId),
     /// The seat is paused: it takes nothing new until resumed.
     SeatPaused(AgentName),
+    /// The seat was brought down at its commit (`ris down --at-commit`):
+    /// its merge of the item waits for `ris up`.
+    MergeWaitsForUp {
+        seat: AgentName,
+        item: ItemId,
+    },
     /// Pausing and resuming seats is the person's to do.
     SeatControlIsForThePerson,
     /// No action has this id.
@@ -255,6 +261,9 @@ impl Refusal {
             Self::SeatPaused(seat) => {
                 format!("stop here: the person resumes the seat with `ris seat resume {seat}`")
             }
+            Self::MergeWaitsForUp { item, .. } => format!(
+                "end the session: after `ris up`, your inbox names `ris merge {item}` as next"
+            ),
             Self::SeatControlIsForThePerson => "ask the person; seats are theirs to pause".into(),
             Self::UnknownAction(_) => "list actions with `ris inbox`".into(),
             Self::IllegalActionTransition { .. } => {
@@ -422,6 +431,11 @@ impl fmt::Display for Refusal {
                 "refused: {d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
             ),
             Self::SeatPaused(seat) => write!(f, "refused: {seat} is paused by the person"),
+            Self::MergeWaitsForUp { seat, item } => write!(
+                f,
+                "refused: {seat} is paused by the person at its commit: the commit of {item} is \
+                 kept, and its merge waits for `ris up {seat}`"
+            ),
             Self::SeatControlIsForThePerson => {
                 f.write_str("refused: only the person pauses and resumes seats")
             }

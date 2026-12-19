@@ -57,6 +57,8 @@ ris merge I-7                   # runs every project check and merges
 ris inbox                       # messages to you, newest first; read between items
 ris decision follow-ups         # taken decisions waiting for their work; read between items
 # A claim refused with "paused by the person" means stop and wait.
+# A merge refused with "paused by the person at its commit" means the
+# same: your commit is kept, and the merge waits for ris up.
 ```
 
 - Your brief lists the messages others sent about the item, newest
@@ -77,6 +79,13 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   it needs next: for a done item, its one commit if your branch has
   none, and then `ris merge`. A session that starts holding one
   carries it on from there.
+- The person brings seats down with `ris down`, in one of three forms.
+  Plain, you finish, commit and merge what you hold, and your next
+  claim is refused. With `--at-commit`, you finish and commit it, and
+  your `ris merge` is refused until `ris up`. With `--now`, your session
+  is ended at once: your claims stay, and what you had not committed
+  stays in your worktree for your next session. A seat started with
+  `ris up --finish` finishes what it holds, and its claims are refused.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person

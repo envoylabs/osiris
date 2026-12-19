@@ -233,6 +233,30 @@ pub enum RiskLevel {
     High,
 }
 
+/// How far a seat the person pauses goes before it stops (`ris down`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopAt {
+    /// It finishes, commits and merges what it holds, and stops at its
+    /// next claim: the pause there was before the others.
+    #[default]
+    Claim,
+    /// It finishes and commits what it holds; its merge waits for `ris
+    /// up`, and it stops there.
+    Commit,
+    /// Its agent, and any checks or merge of its, are ended at once.
+    Now,
+}
+
+impl StopAt {
+    /// Whether this is the pause there was before the others, which a
+    /// `seat_paused` event leaves unsaid.
+    pub fn is_claim(&self) -> bool {
+        *self == Self::Claim
+    }
+}
+
 /// A kind of review an auditor does once in a phase, over the phase's
 /// whole change set: for defects, for code that could be simpler, and
 /// for what the change exposes.
