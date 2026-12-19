@@ -1007,6 +1007,9 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
         }
     }
     use ris::schema::ErrorKind;
+    // The text holds a next step that was added to the error; its kind
+    // and its details are those of the error it was added to.
+    let e = e.cause();
     let mut error = schema::Error {
         kind: match e {
             CliError::Refused(_) => ErrorKind::Refused,
@@ -1024,7 +1027,8 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
                 ErrorKind::Store
             }
             CliError::Io(_) => ErrorKind::Io,
-            CliError::Other(_) => ErrorKind::Other,
+            // `cause` gives no error of this kind.
+            CliError::Other(_) | CliError::Next { .. } => ErrorKind::Other,
         },
         message: message.join("\n"),
         next: (!next.is_empty()).then(|| next.join("; ")),
@@ -1195,7 +1199,7 @@ fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
                     _ => eprintln!("{text}"),
                 }
             }
-            match e {
+            match e.cause() {
                 CliError::Refused(_)
                 | CliError::Leak { .. }
                 | CliError::RoleForbids { .. }

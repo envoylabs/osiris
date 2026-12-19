@@ -107,14 +107,9 @@ pub enum Step {
     /// It is first: its turn has come.
     Go,
     /// It waits until the log moves, or looks again after a while in
-    /// case a process ahead of it has gone: `merging` has its turn,
-    /// since `since`, and `ahead` merges are before this one, `merging`
-    /// among them.
-    Wait {
-        merging: Asked,
-        since: u64,
-        ahead: usize,
-    },
+    /// case a process ahead of it has gone: the merge of `merging` has
+    /// its turn.
+    Wait { merging: ItemId },
 }
 
 /// What the merge of `item` does next with the line as `line` has it,
@@ -133,9 +128,7 @@ pub fn step(line: &Line, item: ItemId, alive: &dyn Fn(ItemId) -> bool) -> Step {
         None => Step::Go,
         Some(_) if !gone.is_empty() => Step::Clear(gone),
         Some(first) => Step::Wait {
-            merging: first.clone(),
-            since: line.turn_since,
-            ahead,
+            merging: first.item,
         },
     }
 }
@@ -144,24 +137,6 @@ pub fn step(line: &Line, item: ItemId, alive: &dyn Fn(ItemId) -> bool) -> Step {
 /// where it is not in it.
 pub fn place(line: &Line, item: ItemId) -> Option<usize> {
     line.asked.iter().position(|a| a.item == item)
-}
-
-/// What a waiting merge says of the line at `now` (milliseconds since
-/// the Unix epoch): which item is being merged, by which seat and for
-/// how long, and how many merges are ahead of it; and that its commit
-/// may be changed until its turn comes.
-pub fn waiting_said(merging: &Asked, since: u64, ahead: usize, now: u64) -> String {
-    let lasted = crate::status::ago(now.saturating_sub(since) / 1000);
-    let others = match ahead {
-        1 => "1 merge is ahead of this one".to_owned(),
-        n => format!("{n} merges are ahead of this one"),
-    };
-    format!(
-        "waiting its turn to merge: {} ({}) is being merged, for {lasted}; {others}, and this \
-         one is made when they have ended, however long that takes. Until its turn the commit \
-         may still be changed, and the merge takes the commit it finds then",
-        merging.item, merging.seat
-    )
 }
 
 #[cfg(test)]

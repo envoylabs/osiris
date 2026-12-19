@@ -156,9 +156,25 @@ pub enum CliError {
         seq: u64,
         recorded: Vec<String>,
     },
+    /// An error that says only what went wrong (`error`), with the step
+    /// that is left (`next`) said after it. It is of the kind `error` is
+    /// ([`CliError::cause`]), and exits as it does.
+    Next {
+        error: Box<CliError>,
+        next: String,
+    },
 }
 
 impl CliError {
+    /// The error itself: what a next step was added to
+    /// ([`CliError::Next`]), and any other error as it is.
+    pub fn cause(&self) -> &CliError {
+        match self {
+            Self::Next { error, .. } => error.cause(),
+            other => other,
+        }
+    }
+
     /// For a failure because the log holds an event of a kind this build
     /// does not know: the event as the command met it.
     pub fn newer_log(&self) -> Option<crate::newer::Met<'_>> {
@@ -168,7 +184,7 @@ impl CliError {
             own,
             recorded,
         };
-        match self {
+        match self.cause() {
             Self::Store(StoreError::UnknownKind { seq, kind }) => Some(met(kind, *seq, None, &[])),
             Self::HandOver { kind, seq, args } => Some(met(kind, *seq, Some(args), &[])),
             Self::Interrupted {
@@ -278,6 +294,7 @@ impl std::fmt::Display for CliError {
             }
             Self::Io(e) => write!(f, "{e}"),
             Self::Other(e) => write!(f, "{e}"),
+            Self::Next { error, next } => write!(f, "{error}\n  next: {next}"),
             Self::HandOver { kind, seq, .. } | Self::Interrupted { kind, seq, .. } => write!(
                 f,
                 "{}",

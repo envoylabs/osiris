@@ -45,15 +45,18 @@ const NEXT: &str = "\n  next: ";
 
 /// `error`, the refusal of `item`'s merge, ending with a line that says
 /// what to do next. A refusal that names its own next step keeps it;
-/// one that only says what went wrong (what git said, a file that could
-/// not be read) is given the step that is left: deal with it and ask
-/// again.
+/// one of any kind that only says what went wrong (what git said, a
+/// file that could not be read, a failure of the store) is given the
+/// step that is left: deal with it and ask again. A log with an event
+/// this build does not know is left as it is, since the command is
+/// handed over or says itself what finishes it (`ris::newer`).
 fn with_next(item: ItemId, error: CliError) -> CliError {
-    match error {
-        CliError::Other(text) if !text.contains(NEXT) => CliError::Other(format!(
-            "{text}{NEXT}deal with what is said above, and run `ris merge {item}` again"
-        )),
-        other => other,
+    if error.newer_log().is_some() || error.to_string().contains(NEXT) {
+        return error;
+    }
+    CliError::Next {
+        error: Box::new(error),
+        next: format!("deal with what is said above, and run `ris merge {item}` again"),
     }
 }
 
@@ -99,7 +102,8 @@ fn line_step(
     let l = p.load()?;
     let root = p.root.clone();
     let alive = |other: ItemId| ris::work::merging(&root, other);
-    match ris::merge_line::step(&ris::merge_line::line(&l.log), item, &alive) {
+    let line = ris::merge_line::line(&l.log);
+    match ris::merge_line::step(&line, item, &alive) {
         Step::Go => Ok(None),
         Step::Ask => {
             p.run(&Command::MergeAsked {
@@ -115,21 +119,15 @@ fn line_step(
             })?;
             Ok(Some(said))
         }
-        Step::Wait {
-            merging,
-            since,
-            ahead,
-        } => {
-            if said != Some(merging.item) {
-                let now = ris::project::now_millis();
-                eprintln!(
-                    "{}",
-                    ris::merge_line::waiting_said(&merging, since, ahead, now)
-                );
+        Step::Wait { merging } => {
+            let waits = ris::status::waits_in(&line, item, ris::project::now_millis())
+                .filter(|_| said != Some(merging));
+            if let Some(waits) = waits {
+                eprintln!("{}", ris::render::merge_line::merge_waits(item, &waits));
             }
             let deadline = std::time::Instant::now() + LINE_LOOK;
             ris::log_wait::past(p, l.state.len, Some(deadline))?;
-            Ok(Some(Some(merging.item)))
+            Ok(Some(Some(merging)))
         }
     }
 }

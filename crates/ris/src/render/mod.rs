@@ -17,6 +17,7 @@ mod backlog;
 pub mod brief;
 mod decisions;
 pub mod help;
+pub mod merge_line;
 pub mod metrics;
 mod progress;
 pub mod push;

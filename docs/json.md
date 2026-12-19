@@ -377,7 +377,14 @@ is `plugins and MCP servers: not named in this tool's output`.
   holding the lock: `holds`, whether this merge holds it, false while
   it waits for the one that does; `holder`, what the merge holding it
   merges, an item's id, or a phase's for its closing merge; and
-  `holder_seat`, the seat that merge is for.
+  `holder_seat`, the seat that merge is for; and `merge_line`, for a
+  merge that waits its turn in the line of merges, which are made in
+  the order they were asked for, or null for the work of `ris done`,
+  for a merge whose turn it is and for one that has not asked yet:
+  `ahead`, how many merges are ahead of it, the one being merged among
+  them; `merging`, the item being merged now; `merging_seat`, the seat
+  that merge is for; and `merging_seconds`, for how long that merge has
+  had its turn.
 - The checks that run after merges (a check with `when =
   "after-merge"` in `.osiris/checks.toml`). `ris after-merge` runs each
   of them that has not run on the head of the open phase's work and
@@ -634,6 +641,16 @@ scan and every check, and before the phase branch moves to it. A later
 `ris merge` that finds that commit at the tip of the phase branch with
 no merge recorded at it records the merge and runs no check again; a
 commit with no such event is never recorded as merged that way.
+
+A merge from a seat's worktree records a `merge_asked` event, naming
+the item and the `seat` that holds it, before anything else: merges are
+made one at a time in the order of these events, and an item's stands
+until its merge is recorded as made (`item_merged`) or refused
+(`merge_refused`), or a `merge_left` event names the item. `merge_left`
+is recorded where a merge that was asked for ended with neither: by the
+merge itself where it could not be set up, and where its process is
+gone, by the supervisor or by a merge waiting behind it, whichever sees
+it first.
 
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by
@@ -985,7 +1002,9 @@ disagree.
 - `graph` is what waits on what in the open phase, the tree `ris
   summary` draws, with the open decisions and person actions attached.
 - `seats` is every seat as `ris summary` gives it: running or stopped
-  and why, its last activity and what it holds.
+  and why, its last activity and what it holds, and `merge_line`, what
+  its merge waits for in the line of merges, as a seat's `work` has it
+  in `ris status`, or null where it has no merge waiting.
 - `decisions` are the open substantive decisions of every phase, which
   wait on the person.
 - `failed_checks` are the failed runs of checks on the open phase's

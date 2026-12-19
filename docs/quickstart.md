@@ -1086,8 +1086,8 @@ holds nothing is not started, and the command says so.
 Merges from the seats' worktrees are made in the order they were asked
 for. A `ris merge` asked for while another is being made waits its
 turn, however long the ones ahead of it take, and prints a line such
-as `waiting its turn to merge: I-379 (heron) is being merged, for 4m;
-2 merges are ahead of this one`; `ris status` says the same of each
+as `I-381 waits its turn to merge: I-379 (heron) is being merged, for
+4m, and 2 merges are ahead of it`; `ris status` says the same of each
 seat whose merge waits. A seat may still change its commit while its
 merge waits, and the merge takes the commit it finds when its turn
 comes; from then until it ends the merge is of that commit, and it is

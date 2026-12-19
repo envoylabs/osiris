@@ -326,11 +326,11 @@ fn merges_are_made_in_the_order_asked_for_and_each_says_where_it_stands() {
     assert_eq!(p.landed(), ["feat: rook", "feat: kite", "feat: finch"]);
     let (kite, finch) = (err(&kite), err(&finch));
     assert!(
-        kite.contains("waiting its turn to merge: I-1 (rook) is being merged, for "),
+        kite.contains("I-2 waits its turn to merge: I-1 (rook) is being merged, for "),
         "{kite}"
     );
-    assert!(kite.contains("1 merge is ahead of this one"), "{kite}");
-    assert!(finch.contains("2 merges are ahead of this one"), "{finch}");
+    assert!(kite.contains("and 1 merge is ahead of it; "), "{kite}");
+    assert!(finch.contains("and 2 merges are ahead of it; "), "{finch}");
     assert!(
         kite.contains("the merge takes the commit it finds then"),
         "{kite}"

@@ -657,7 +657,7 @@ pub fn work_of(
 
 /// What the merge of `item` waits for in `line` at `now`: nothing where
 /// it is first, or not in the line.
-fn waits_in(
+pub fn waits_in(
     line: &crate::merge_line::Line,
     item: ris_core::ids::ItemId,
     now: u64,
@@ -687,21 +687,6 @@ fn merge_waits(
         .find(|asked| asked.seat.0 == seat)
         .filter(|asked| crate::work::merging(root, asked.item))
         .and_then(|asked| waits_in(line, asked.item, now))
-}
-
-/// What is said of a merge that waits its turn in the line of merges,
-/// in a seat's line of `ris status` and of `ris summary`.
-fn waits_said(line: &crate::schema::SeatMergeLine) -> String {
-    format!(
-        "it waits its turn to merge: {} ({}) is being merged, for {}, and {} ahead of it",
-        line.merging,
-        line.merging_seat,
-        ago(line.merging_seconds),
-        match line.ahead {
-            1 => "1 merge is".to_owned(),
-            n => format!("{n} merges are"),
-        }
-    )
 }
 
 /// The lock a seat's live run holds, which also names its process.
@@ -1071,7 +1056,7 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         None => "idle".to_owned(),
     };
     let doing = match &s.merge_line {
-        Some(waits) => format!("{holds}; {}", waits_said(waits)),
+        Some(waits) => format!("{holds}; {}", crate::render::merge_line::seat_waits(waits)),
         None => holds,
     };
     let mut line = format!("{:<10} ", s.seat);
@@ -1234,7 +1219,9 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             match (&w.merge_line, &w.merge_lock) {
                 // A merge that waits its turn says what it waits for in
                 // the line; the lock is then the one ahead's.
-                (Some(line), _) => format!("; {}", waits_said(line)),
+                (Some(line), _) => {
+                    format!("; {}", crate::render::merge_line::seat_waits(line))
+                }
                 (None, None) => String::new(),
                 (None, Some(m)) if m.holds => "; it holds the merge lock".to_owned(),
                 (None, Some(m)) => format!(

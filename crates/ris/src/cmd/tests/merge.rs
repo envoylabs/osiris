@@ -1,6 +1,7 @@
 use ris::project::CliError;
 use ris_core::event::Structure;
 use ris_core::ids::{CommitHash, ItemId};
+use ris_core::store::StoreError;
 
 use super::{
     RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, one_commit_beyond,
@@ -190,7 +191,38 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
         "fatal: not a git repository\n  next: deal with what is said above, and run \
          `ris merge I-7` again"
     );
-    // A refusal that names its next step keeps it, and gets no second.
+    // Whatever kind the error is: a failure of the store or of a file is
+    // given the same step, and stays the kind of error it was.
+    let left = "\n  next: deal with what is said above, and run `ris merge I-7` again";
+    let store = || CliError::Store(StoreError::Backend("database is locked".into()));
+    assert_eq!(said(store()), format!("{}{left}", store()));
+    assert!(matches!(
+        with_next(item, store()).cause(),
+        CliError::Store(StoreError::Backend(_))
+    ));
+    let file = || CliError::Io(std::io::Error::other("no such file"));
+    assert_eq!(said(file()), format!("{}{left}", file()));
+    // A refusal that names its next step keeps it, and gets no second:
+    // one in words, one by the core, a failed check.
     let named = "refused: it conflicts\n  next: rebase, and run `ris merge I-7` again";
     assert_eq!(said(CliError::Other(named.into())), named);
+    let core = || CliError::Refused(ris_core::Refusal::UnknownItem(item));
+    assert_eq!(said(core()), core().to_string());
+    let check = || CliError::ChecksFailed {
+        item,
+        stage: "merged",
+        failed: Vec::new(),
+        lines: Vec::new(),
+    };
+    assert_eq!(said(check()), check().to_string());
+    // A log with an event this build does not know is handed over or
+    // says itself what finishes it, and is left as it is.
+    let newer = with_next(
+        item,
+        CliError::Store(StoreError::UnknownKind {
+            seq: 9,
+            kind: "a_kind_no_build_has".into(),
+        }),
+    );
+    assert!(matches!(newer, CliError::Store(_)), "{newer}");
 }
