@@ -985,9 +985,27 @@ pub struct Held {
     /// The items whose hand-over's work runs now (`crate::work`).
     pub working: std::collections::BTreeSet<ItemId>,
     /// For each item whose latest hand-over's work ended without its
-    /// merge landing, what that work printed of why: the failure the seat
+    /// merge landing, what that work printed of why, as
+    /// `crate::hand::not_landed` lets it be shown: the failure the seat
     /// is started for, which its inbox shows first.
     pub failed: BTreeMap<ItemId, String>,
+}
+
+/// What the inbox shows in place of what a hand-over's work printed,
+/// where the log records no failure of the item since its hand-over.
+pub fn work_unrecorded() -> &'static str {
+    "(not shown: its work ended without success, and ris recorded no failure of it since the \
+     hand-over)"
+}
+
+/// What the inbox shows in place of what a hand-over's work printed,
+/// where the text checks refuse it for holding `category`, which is
+/// named, and never the match.
+pub fn work_left_out(category: ris_core::text::Category) -> String {
+    format!(
+        "(left out: what it printed holds {}, which the text checks refuse)",
+        category.description()
+    )
 }
 
 /// What an item a seat has in hand needs next, as a command line: none

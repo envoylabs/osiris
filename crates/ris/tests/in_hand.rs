@@ -137,7 +137,9 @@ fn a_done_item_not_merged_is_held_until_its_merge() {
 
     done_not_merged(&main, &rook);
 
-    // Done and not merged: held, with what held its merge back first.
+    // Done and not merged: held, with its hand-over first. The log
+    // records no failure of it, so what its work printed of the pause is
+    // not shown.
     let inbox = ok(&rook, "rook", &["inbox"]);
     let lines: Vec<&str> = inbox.lines().collect();
     assert!(
@@ -145,7 +147,7 @@ fn a_done_item_not_merged_is_held_until_its_merge() {
         "{inbox}"
     );
     assert!(
-        inbox.contains("paused by the person at its commit"),
+        inbox.contains("ris recorded no failure of it since the hand-over"),
         "{inbox}"
     );
     let at = lines

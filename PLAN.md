@@ -224,7 +224,11 @@ the tree that lands is the same. A seat runs no `ris merge`; `ris merge`
 stays for the person and puts the merge in the line, returning at once
 (D-242). A failed check and a refused merge are recorded in the log, and
 the supervisor starts the seat for them, with what the work printed
-first in its inbox (`hand::Wake::Failed`, `Wake::Refused`); a merge that
+first in its inbox (`hand::Wake::Failed`, `Wake::Refused`). Since any
+seat may write `.osiris/work/`, the inbox shows what a work printed
+only where the log records a failure of the item since its hand-over,
+and only where it passes the text checks; else it says the text was
+left out (`hand::not_landed`). A merge that
 lands starts it where it has more to take (`Wake::Merged`). No seat is
 started while its work runs. `ris done` run again for an item whose work
 runs starts no second copy, and once a merge has landed `ris merge`

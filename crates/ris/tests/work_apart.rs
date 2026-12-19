@@ -415,10 +415,12 @@ fn down_now_stops_a_seats_work_with_its_checks() {
     });
 }
 
-/// A worker that dies on its own leaves what it printed, which the
-/// seat's inbox shows first, naming no cause it does not know.
+/// A worker that dies on its own leaves a failure that the seat's inbox
+/// shows first, naming no cause it does not know. Since the log records
+/// no failure of the item, what the worker printed, which stands in a
+/// file any seat may write, is not shown.
 #[test]
-fn a_worker_that_dies_on_its_own_shows_what_it_printed_and_names_no_cause() {
+fn a_worker_that_dies_on_its_own_shows_its_failure_and_names_no_cause() {
     let p = Project::new("dies", "dies");
     commit(&p, "a.txt");
     ok(&p.dir, "heron", &["done", "I-1"]);
@@ -430,8 +432,12 @@ fn a_worker_that_dies_on_its_own_shows_what_it_printed_and_names_no_cause() {
         "{inbox}"
     );
     assert!(
-        inbox.contains("worker fault: the stand-in ended its worker"),
-        "what the worker printed is shown: {inbox}"
+        inbox.contains("ris recorded no failure of it since the hand-over"),
+        "{inbox}"
+    );
+    assert!(
+        !inbox.contains("worker fault: the stand-in ended its worker"),
+        "what the worker printed, unrecorded, is not shown: {inbox}"
     );
     assert!(
         !inbox.contains("ris down"),

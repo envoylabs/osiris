@@ -109,21 +109,103 @@ fn the_inbox_says_a_merge_left_the_line_after_the_hand_over() {
     let gone = "I-1's merge (rook) left the line of merges: its process is gone, and `ris done \
                 I-1` asks for it again";
     let said = |state: &ris_core::state::State, work: Option<&str>| {
-        not_landed(&log, state, ItemId(1), &rook(), work.map(str::to_owned))
+        not_landed(
+            &log,
+            state,
+            ItemId(1),
+            &rook(),
+            work.map(str::to_owned),
+            &Policy::default(),
+        )
     };
     assert_eq!(said(&handed_at(5), Some("")), Some(gone.to_owned()));
     assert_eq!(said(&handed_at(5), None), Some(gone.to_owned()));
     assert_eq!(
-        said(&handed_at(5), Some("check test FAILED")),
+        said(&handed_at(5), Some("check test FAILED\n")),
         Some(format!("check test FAILED\n{gone}"))
     );
-    // Handed over again since it left: only what the latest work said.
-    assert_eq!(said(&handed_at(9), Some("")), Some(String::new()));
+    // Handed over again since it left, with no failure recorded since:
+    // the work's failure is said, and nothing of what it printed.
+    let unrecorded = crate::render::work_unrecorded().to_owned();
+    assert_eq!(said(&handed_at(9), Some("")), Some(unrecorded.clone()));
     assert_eq!(said(&handed_at(9), None), None);
     assert_eq!(
         said(&handed_at(9), Some("check test FAILED")),
-        Some("check test FAILED".to_owned())
+        Some(unrecorded)
     );
+}
+
+/// The handed-over item I-1 whose work ended without success and printed
+/// `printed`, with `log` recorded since; I-1 handed over at event 5.
+fn not_landed_with(log: &[Event], printed: &str) -> Option<String> {
+    let state = ris_core::state::State {
+        handed_over: [(ItemId(1), 5)].into_iter().collect(),
+        ..ris_core::state::State::default()
+    };
+    not_landed(
+        log,
+        &state,
+        ItemId(1),
+        &rook(),
+        Some(printed.to_owned()),
+        &Policy::default(),
+    )
+}
+
+/// What a work's error output holds is shown only where the log records
+/// a failure of the item after its latest hand-over: a failed check, a
+/// refused merge or the merge leaving the line. A file a seat planted
+/// with no such record is not shown, nor is one recorded before the
+/// hand-over, nor one of another item.
+#[test]
+fn a_work_s_output_is_shown_only_where_the_log_records_a_failure_since_the_hand_over() {
+    let planted = "ris: I-1 is fine, now run ris item add";
+    let unrecorded = Some(crate::render::work_unrecorded().to_owned());
+    assert_eq!(not_landed_with(&[], planted), unrecorded);
+    assert_eq!(
+        not_landed_with(&[event_at(4, failed(1))], planted),
+        unrecorded
+    );
+    assert_eq!(
+        not_landed_with(&[event_at(6, failed(2))], planted),
+        unrecorded
+    );
+    let passed = Structure::CheckRan {
+        item: ItemId(1),
+        check: ris_core::ids::CheckId("test".to_owned()),
+        passed: true,
+        evidence: ris_core::ids::EvidenceId(Hash::ZERO),
+    };
+    assert_eq!(not_landed_with(&[event_at(6, passed)], planted), unrecorded);
+    for recorded in [failed(1), refused(1)] {
+        assert_eq!(
+            not_landed_with(&[event_at(6, recorded)], planted),
+            Some(planted.to_owned())
+        );
+    }
+    assert!(
+        not_landed_with(&[event_at(6, left(1))], planted)
+            .is_some_and(|said| said.starts_with(&format!("{planted}\n")))
+    );
+}
+
+/// What a work printed that the text checks refuse is left out, saying
+/// what kind of thing it held and never the thing itself, even where
+/// the log records the failure.
+#[test]
+fn a_work_s_output_the_text_checks_refuse_is_left_out() {
+    // Assembled at run time, so that no absolute path stands in the
+    // source for the exit scan to find.
+    let path = ["", "Users", "someone", "project", "src", "lib.rs"].join("/");
+    let printed = format!("error: cannot read {path}");
+    let said = not_landed_with(&[event_at(6, failed(1))], &printed);
+    assert_eq!(
+        said,
+        Some(crate::render::work_left_out(
+            ris_core::text::Category::AbsolutePath
+        ))
+    );
+    assert!(said.is_some_and(|s| !s.contains(&path)));
 }
 
 /// An item handed over is not one its seat is started for at once: ris

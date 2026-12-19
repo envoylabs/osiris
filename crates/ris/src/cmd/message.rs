@@ -38,7 +38,8 @@ fn held(p: &Project, l: &Loaded, seat: &AgentName) -> render::Held {
         .iter()
         .filter(|i| !working.contains(i) && l.state.handed_over.contains_key(i))
         .filter_map(|i| {
-            ris::hand::not_landed(&l.log, &l.state, *i, seat, hand_over_failure(p, *i))
+            let printed = hand_over_failure(p, *i);
+            ris::hand::not_landed(&l.log, &l.state, *i, seat, printed, &p.policy)
                 .map(|why| (*i, why))
         })
         .collect();
@@ -49,15 +50,16 @@ fn held(p: &Project, l: &Loaded, seat: &AgentName) -> render::Held {
     }
 }
 
-/// What the latest work of a hand-over of `item` printed of why it did
-/// not land, where it ended so: that of `ris done` or of `ris merge`,
-/// whichever wrote last.
+/// What the latest work of a hand-over of `item` printed, as it stands
+/// in its directory, where it ended without success: that of `ris done`
+/// or of `ris merge`, whichever wrote last. Unchecked: what of it the
+/// inbox shows is [`ris::hand::not_landed`]'s to say.
 fn hand_over_failure(p: &Project, item: ItemId) -> Option<String> {
     [ris::work::Kind::Done, ris::work::Kind::Merge]
         .into_iter()
         .filter_map(|kind| ris::work::failed(&ris::work::dir(&p.root, item, kind)))
         .max_by_key(|(at, _)| *at)
-        .map(|(_, why)| why.trim_end().to_owned())
+        .map(|(_, printed)| printed)
 }
 
 /// For each done item `seat` has in hand, whether its branch carries

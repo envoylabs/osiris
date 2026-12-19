@@ -36,6 +36,7 @@ use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, DecisionId, ItemId};
 use ris_core::primitives::{Blocker, ItemState};
 use ris_core::state::State;
+use ris_core::text::Policy;
 
 /// The items a seat had when its run stopped, by what each waits for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -218,8 +219,9 @@ fn woken_by(hand: &Hand, seat: &AgentName, e: &Event, stop: u64) -> Option<Wake>
 }
 
 /// What the inbox of `seat` shows of why `item`, which it handed over,
-/// did not land: what its work printed of why (`work_said`, read from
-/// the work's error output, empty where a worker died saying nothing),
+/// did not land: what its work printed of why (`printed`, read from the
+/// work's error output where the work ended without success, empty where
+/// a worker died saying nothing), as [`work_said`] lets it be shown,
 /// and, where its merge left the line of merges after its latest
 /// hand-over in `log`, that it did and what asks for it again. `None`
 /// where its work did not fail and its merge did not leave the line; a
@@ -229,21 +231,62 @@ pub fn not_landed(
     state: &State,
     item: ItemId,
     seat: &AgentName,
-    work_said: Option<String>,
+    printed: Option<String>,
+    policy: &Policy,
 ) -> Option<String> {
-    let handed_at = state.handed_over.get(&item).copied().unwrap_or(0);
-    let left = log
-        .iter()
-        .any(|e| {
-            e.seq > handed_at
-                && matches!(e.structure, Structure::MergeLeft { item: i } if i == item)
-        })
+    let work_said = printed.map(|raw| work_said(&raw, failure_recorded(log, state, item), policy));
+    let left = since_hand_over(log, state, item)
+        .any(|s| matches!(s, Structure::MergeLeft { item: i } if *i == item))
         .then(|| crate::render::merge_line::gone(item, seat));
     match (work_said, left) {
         (said, None) => said,
         (None, Some(left)) => Some(left),
         (Some(said), Some(left)) if said.is_empty() => Some(left),
         (Some(said), Some(left)) => Some(format!("{said}\n{left}")),
+    }
+}
+
+/// What the log records of `item` after its latest hand-over in `state`.
+fn since_hand_over<'a>(
+    log: &'a [Event],
+    state: &State,
+    item: ItemId,
+) -> impl Iterator<Item = &'a Structure> {
+    let handed_at = state.handed_over.get(&item).copied().unwrap_or(0);
+    log.iter()
+        .filter(move |e| e.seq > handed_at)
+        .map(|e| &e.structure)
+}
+
+/// Whether `log` records a failure of `item` after its latest hand-over
+/// in `state`: a check of it that failed, its merge refused, or its
+/// merge taken out of the line of merges.
+fn failure_recorded(log: &[Event], state: &State, item: ItemId) -> bool {
+    since_hand_over(log, state, item).any(|s| match s {
+        Structure::CheckRan {
+            item: i,
+            passed: false,
+            ..
+        }
+        | Structure::MergeRefused { item: i, .. }
+        | Structure::MergeLeft { item: i } => *i == item,
+        _ => false,
+    })
+}
+
+/// What the inbox shows of `raw`, what a hand-over's work printed to its
+/// error output. The work's directory under `.osiris/work/` is written
+/// by no command and may be written by any seat, so what it holds is
+/// shown only where the log, which only ris writes, records a failure
+/// of the item since the hand-over (`recorded`), and only where it
+/// passes the scan every recorded text passes (`ris_core::text`). Else
+/// it is left out, saying why.
+fn work_said(raw: &str, recorded: bool, policy: &Policy) -> String {
+    let raw = raw.trim_end();
+    match (recorded, ris_core::text::scan(raw, policy)) {
+        (false, _) => crate::render::work_unrecorded().to_owned(),
+        (true, Some(category)) => crate::render::work_left_out(category),
+        (true, None) => raw.to_owned(),
     }
 }
 
