@@ -5,43 +5,33 @@
 //! ignores (a build cache) is kept for the next time.
 
 use std::path::Path;
-use std::process::Command;
 
 /// Check `commit` out, detached, in the worktree at `dir` of the
 /// repository at `root`, making the worktree where there is none; then
 /// remove the untracked files it holds, keeping the ignored ones. The
-/// error says which git command failed, and how.
+/// error says which git command failed, and what git said.
 pub fn detached(root: &Path, dir: &Path, commit: &str) -> Result<(), String> {
     if dir.join(".git").exists() {
-        git(dir, &["checkout", "-q", "--detach", "--force", commit])?;
+        step(dir, &["checkout", "-q", "--detach", "--force", commit])?;
     } else {
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         // A checkout removed by hand leaves its registration behind.
-        git(root, &["worktree", "prune"])?;
+        step(root, &["worktree", "prune"])?;
         let to = dir.to_string_lossy();
-        git(
+        step(
             root,
             &["worktree", "add", "-q", "--detach", "--force", &to, commit],
         )?;
     }
-    git(dir, &["clean", "-q", "-ffd"]).map(|_| ())
+    step(dir, &["clean", "-q", "-ffd"])
 }
 
-/// Run git with `args` in `dir`: what it printed, or what it said on
-/// failing.
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
-    let said = [out.stdout.as_slice(), out.stderr.as_slice()].concat();
-    let text = String::from_utf8_lossy(&said).trim().to_owned();
-    if out.status.success() {
-        Ok(text)
-    } else {
-        Err(format!("git {} failed:\n{text}", args.join(" ")))
-    }
+/// One step of [`detached`]: git with `args` in `dir`, run as the library
+/// runs it (`crate::git::git`), its failure naming the command.
+fn step(dir: &Path, args: &[&str]) -> Result<(), String> {
+    crate::git::git(dir, args)
+        .map(|_| ())
+        .map_err(|said| format!("git {} failed:\n{said}", args.join(" ")))
 }

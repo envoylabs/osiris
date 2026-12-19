@@ -16,6 +16,7 @@ pub mod evidence;
 pub mod exits;
 pub mod export;
 pub mod follow;
+pub mod git;
 pub mod graph;
 pub mod hand;
 pub mod hook;

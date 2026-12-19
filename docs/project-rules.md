@@ -162,6 +162,21 @@ runs on the phase branch once a merge lands:
   crate's `tests` directory, which run `ris` as a process and take
   minutes
 
+`.osiris/` is not in git, so `.osiris/checks.toml` is the person's, and
+this split takes effect once that file carries it, with a `ris` that
+reads the `when` line installed; a checks file without it, whose
+`test` is `cargo test --workspace`, runs every test at `ris done` and
+`ris merge`. The lines that make the split:
+
+```toml
+[checks.test]
+command = "cargo test --workspace --lib --bins"
+
+[checks.e2e]
+command = "cargo test --workspace --test '*'"
+when = "after-merge"
+```
+
 They build `ris` with its `window` feature off, so the few lines of
 `ris` behind that feature are compiled by none of them. After changing
 those lines, or what they call in `crates/ris-window`, also run, the

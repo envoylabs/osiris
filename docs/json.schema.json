@@ -220,8 +220,7 @@
           "description": "Its latest run in the phase; null when it has not run."
         },
         "on_tip": {
-          "description": "`passed` or `failed`: how its run on the head came out; or\n`waiting`: it has not run on the head yet.",
-          "type": "string"
+          "$ref": "#/$defs/OnTip"
         },
         "tip": {
           "anyOf": [
@@ -3905,6 +3904,15 @@
         "marks"
       ],
       "type": "object"
+    },
+    "OnTip": {
+      "description": "How a check that runs after merges stands on the head of the phase's\nwork: `passed` or `failed`, as its latest run there came out, or\n`waiting`, where it has not run there yet.",
+      "enum": [
+        "passed",
+        "failed",
+        "waiting"
+      ],
+      "type": "string"
     },
     "Phase": {
       "properties": {

@@ -821,9 +821,7 @@ pub struct AfterMergeRun {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct AfterMergeCheck {
     pub check: String,
-    /// `passed` or `failed`: how its run on the head came out; or
-    /// `waiting`: it has not run on the head yet.
-    pub on_tip: String,
+    pub on_tip: OnTip,
     /// The head of the phase's work; null when it cannot be read, as in
     /// a project that is not in git.
     pub tip: Option<CommitHash>,
@@ -832,6 +830,17 @@ pub struct AfterMergeCheck {
     /// The commit its latest passing run in the phase was on; null when
     /// none passed.
     pub last_passed: Option<CommitHash>,
+}
+
+/// How a check that runs after merges stands on the head of the phase's
+/// work: `passed` or `failed`, as its latest run there came out, or
+/// `waiting`, where it has not run there yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OnTip {
+    Passed,
+    Failed,
+    Waiting,
 }
 
 /// `ris decision raise` and `ris decision explain`.

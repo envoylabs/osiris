@@ -77,9 +77,8 @@ pub fn phase_state(
         .map(|r| crate::reviews::said(r.kind))
         .chain((spot_check == crate::spot::Standing::Missing).then_some("spot check"))
         .collect();
-    let unpassed: Vec<&str> = after_merge
-        .iter()
-        .filter(|s| s.tip.is_some() && s.on_tip != "passed")
+    let unpassed: Vec<&str> = crate::after_merge::unpassed(after_merge)
+        .into_iter()
         .map(|s| s.check.as_str())
         .collect();
 

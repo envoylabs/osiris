@@ -144,7 +144,7 @@ fn a_failed_check_is_run_again_on_its_commit_only_when_asked() {
     assert!(to_run(&l, ph, &checks, &commit("c1"), Again::Failed).is_empty());
     assert_eq!(
         standing(&l, ph, &e2e(), Some(&commit("c1")))[0].on_tip,
-        "passed"
+        OnTip::Passed
     );
 }
 
@@ -179,7 +179,7 @@ fn standing_reads_the_run_on_the_tip_and_the_last_pass() {
     let l = p.load().unwrap();
     let ph = phase(&p);
     let on_c2 = standing(&l, ph, &e2e(), Some(&commit("c2")));
-    assert_eq!(on_c2[0].on_tip, "failed");
+    assert_eq!(on_c2[0].on_tip, OnTip::Failed);
     assert_eq!(on_c2[0].last_passed, Some(commit("c1")));
     assert_eq!(on_c2[0].last_run.as_ref().unwrap().since, vec![item]);
     assert!(
@@ -188,9 +188,14 @@ fn standing_reads_the_run_on_the_tip_and_the_last_pass() {
         line(&on_c2[0])
     );
     let on_c3 = standing(&l, ph, &e2e(), Some(&commit("c3")));
-    assert_eq!(on_c3[0].on_tip, "waiting");
+    assert_eq!(on_c3[0].on_tip, OnTip::Waiting);
     let on_c1 = standing(&l, ph, &e2e(), Some(&commit("c1")));
-    assert_eq!(on_c1[0].on_tip, "passed");
+    assert_eq!(on_c1[0].on_tip, OnTip::Passed);
+    // The JSON gives each as the word it is named by.
+    assert_eq!(
+        [OnTip::Passed, OnTip::Failed, OnTip::Waiting].map(|s| serde_json::to_value(s).unwrap()),
+        ["passed", "failed", "waiting"]
+    );
 }
 
 #[test]

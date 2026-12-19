@@ -19,6 +19,7 @@ use ris_core::state::PhaseCheck;
 
 use crate::project::Loaded;
 use crate::schema;
+use crate::schema::OnTip;
 
 /// The command that runs the checks after merges, as the person types it.
 pub const COMMAND: &str = "ris after-merge";
@@ -134,11 +135,10 @@ pub fn standing(
             schema::AfterMergeCheck {
                 check: check.clone(),
                 on_tip: match on_tip {
-                    Some(r) if r.passed => "passed",
-                    Some(_) => "failed",
-                    None => "waiting",
-                }
-                .to_owned(),
+                    Some(r) if r.passed => OnTip::Passed,
+                    Some(_) => OnTip::Failed,
+                    None => OnTip::Waiting,
+                },
                 tip: tip.cloned(),
                 last_run: runs(l, phase, check).last().map(run_json),
                 last_passed: runs(l, phase, check)
@@ -166,9 +166,9 @@ pub fn failed_after(l: &Loaded, phase: PhaseId, after: u64) -> Vec<&PhaseCheck> 
         .collect()
 }
 
-/// A commit as the lines show it.
+/// A commit as the lines show it (`crate::install::short`).
 fn short(c: &CommitHash) -> &str {
-    &c.0[..c.0.len().min(12)]
+    crate::install::short(&c.0)
 }
 
 /// The items of `since`, as a line names them.
@@ -197,13 +197,13 @@ pub fn line(s: &schema::AfterMergeCheck) -> String {
             s.check
         );
     };
-    match (s.on_tip.as_str(), &s.last_run) {
-        ("passed", _) => format!(
+    match (s.on_tip, &s.last_run) {
+        (OnTip::Passed, _) => format!(
             "after merges: {} passed on {}, the phase's last commit",
             s.check,
             short(tip)
         ),
-        ("failed", Some(run)) => format!(
+        (OnTip::Failed, Some(run)) => format!(
             "after merges: {} FAILED on {} ({}), with {}; the auditor is started for it",
             s.check,
             short(tip),
@@ -247,15 +247,21 @@ pub fn failed_lines(failed: &[schema::AfterMergeRun]) -> String {
     )
 }
 
+/// The checks of `standing` that `ris phase close` waits for: those that
+/// have not passed on the head of the phase's work, where it can be read.
+pub fn unpassed(standing: &[schema::AfterMergeCheck]) -> Vec<&schema::AfterMergeCheck> {
+    standing
+        .iter()
+        .filter(|s| s.tip.is_some() && s.on_tip != OnTip::Passed)
+        .collect()
+}
+
 /// Why `phase` may not close: a check that runs after merges has not
 /// passed on the head of its work. `None` where each has, or the head
 /// cannot be read, as in a project not in git, where the closing merge's
 /// checks are all there is.
 pub fn refusal(phase: PhaseId, standing: &[schema::AfterMergeCheck]) -> Option<String> {
-    let open: Vec<&schema::AfterMergeCheck> = standing
-        .iter()
-        .filter(|s| s.tip.is_some() && s.on_tip != "passed")
-        .collect();
+    let open = unpassed(standing);
     let tip = open.first()?.tip.as_ref()?;
     let each = open
         .iter()
@@ -263,7 +269,7 @@ pub fn refusal(phase: PhaseId, standing: &[schema::AfterMergeCheck]) -> Option<S
             format!(
                 "  {}: {} on {}; {}",
                 s.check,
-                if s.on_tip == "failed" {
+                if s.on_tip == OnTip::Failed {
                     "failed"
                 } else {
                     "not run yet"
