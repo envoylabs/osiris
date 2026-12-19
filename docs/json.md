@@ -643,7 +643,10 @@ no merge recorded at it records the merge and runs no check again; a
 commit with no such event is never recorded as merged that way.
 
 A merge from a seat's worktree records a `merge_asked` event, naming
-the item and the `seat` that holds it, before anything else: merges are
+the item and the `seat` that holds it, once the item is found done and
+the worktree found to hold only its commit, before the wait for its
+turn and before any check; a merge refused before that records none.
+Merges are
 made one at a time in the order of these events, and an item's stands
 until its merge is recorded as made (`item_merged`) or refused
 (`merge_refused`), or a `merge_left` event names the item. `merge_left`
