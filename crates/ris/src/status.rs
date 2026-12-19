@@ -715,6 +715,38 @@ pub fn supervisor_lock_file(p: &Project) -> PathBuf {
     p.runs_dir().join("supervisor.lock")
 }
 
+/// The lock a run of the checks that run after merges holds for as long
+/// as it goes (`ris after-merge`), so that one goes at a time.
+pub fn after_merge_lock_file(p: &Project) -> PathBuf {
+    p.runs_dir().join("after-merge.lock")
+}
+
+/// The worktree the checks that run after merges run in, kept from one
+/// run to the next so that what git ignores there (a build cache) is
+/// kept.
+pub fn after_merge_dir(p: &Project) -> PathBuf {
+    p.root.join(crate::project::DIR).join("after-merge")
+}
+
+/// Whether a run of the checks that run after merges is going: whether
+/// its lock is owned.
+pub fn after_merge_running(p: &Project) -> bool {
+    crate::lock::owned(&after_merge_lock_file(p)) == Some(true)
+}
+
+/// Where each check that runs after merges stands on the head of the
+/// open phase's work, as `ris phase close` reads it; none with no phase
+/// open.
+pub fn after_merge(p: &Project, l: &Loaded) -> Vec<crate::schema::AfterMergeCheck> {
+    let checks = p.checks.after_merge();
+    match l.state.open_phase() {
+        Some(phase) if !checks.is_empty() => {
+            crate::after_merge::standing(l, phase.id, &checks, crate::review::tip(p, l).as_ref())
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Whether the project's supervisor is alive: whether its lock is
 /// owned. No lock file, or one that is free, is no supervisor.
 pub fn supervisor_alive(p: &Project) -> bool {
@@ -913,6 +945,9 @@ pub struct Reads {
     pub reviewed: bool,
     /// Where the supervisor stands.
     pub supervisor: Supervisor,
+    /// Where each check that runs after merges stands on the head of the
+    /// open phase's work ([`after_merge`]).
+    pub after_merge: Vec<crate::schema::AfterMergeCheck>,
 }
 
 /// Read the seats' runs, the review and the supervisor, for the work as
@@ -935,6 +970,7 @@ pub fn reads(p: &Project, l: &Loaded) -> Reads {
         seats,
         reviewed,
         supervisor: supervisor(p, l),
+        after_merge: after_merge(p, l),
     }
 }
 
@@ -1259,6 +1295,11 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         text.push_str(&crate::reviews::line(&reviews));
         text.push('\n');
     }
+    let after_merge = after_merge(p, l);
+    for line in crate::after_merge::lines(&after_merge) {
+        text.push_str(&line);
+        text.push('\n');
+    }
     let supervisor = supervisor(p, l);
     text.push_str(&supervisor_line(&supervisor));
     text.push('\n');
@@ -1300,6 +1341,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             spot_check,
             reviews,
             supervisor,
+            after_merge,
         },
     )
 }

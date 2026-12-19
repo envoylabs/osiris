@@ -70,7 +70,15 @@ const COMMAND_AREAS: &[(&str, &[&str])] = &[
     ),
     (
         "work",
-        &["ready", "claim", "release", "check", "done", "merge"],
+        &[
+            "ready",
+            "claim",
+            "release",
+            "check",
+            "done",
+            "merge",
+            "after-merge",
+        ],
     ),
     ("talk", &["inbox", "send"]),
     ("read", &["show", "summary", "report", "metrics"]),
@@ -290,6 +298,11 @@ enum Cmd {
         /// Only these checks; all of them when none are named.
         names: Vec<String>,
     },
+    /// Run the checks that run after merges (`when = "after-merge"`) on
+    /// the head of the open phase's work, in a worktree of their own, and
+    /// record each run. The supervisor runs it after each merge; the
+    /// person's.
+    AfterMerge,
     /// Mark a held item done, attaching evidence.
     Done {
         item: ItemId,
@@ -1296,6 +1309,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Done { item, evidence } => cmd::check::done(p, actor, *item, evidence),
         Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref()),
         Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::AfterMerge => cmd::check::after_merge(p, actor),
         Cmd::Audit {
             spot_check: true, ..
         } => cmd::audit::pick(p, actor),

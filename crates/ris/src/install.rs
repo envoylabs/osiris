@@ -139,27 +139,8 @@ pub fn install(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<String,
     )
     .map_err(CliError::Other)?;
     let attempt = || -> Result<(), String> {
-        if paths.src.join(".git").exists() {
-            run(
-                &paths.src,
-                "git",
-                &["checkout", "-q", "--detach", "--force", &full],
-            )?;
-        } else {
-            if let Some(parent) = paths.src.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            // A checkout removed by hand leaves its registration behind.
-            run(root, "git", &["worktree", "prune"])?;
-            let src = paths.src.to_string_lossy();
-            run(
-                root,
-                "git",
-                &["worktree", "add", "-q", "--detach", "--force", &src, &full],
-            )?;
-        }
         // Untracked files go; ignored ones (the build cache) stay.
-        run(&paths.src, "git", &["clean", "-q", "-ffd"])?;
+        crate::checkout::detached(root, &paths.src, &full)?;
         run(&paths.src, "sh", &["-c", &cfg.build])?;
         let artifact = paths.src.join(&cfg.artifact);
         let to = &paths.to;

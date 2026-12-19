@@ -26,6 +26,9 @@ pub enum CommandKind {
     Decide,
     /// Recording a check's run against an item.
     CheckRan,
+    /// Recording a run of a check that runs after merges, on the head of
+    /// the open phase's work.
+    PhaseCheckRan,
     MergeRefused,
     /// Recording that a merge vetted and checked an item's commit.
     MergeChecked,
@@ -108,6 +111,7 @@ impl CommandKind {
         Self::RaiseSubstantive,
         Self::Decide,
         Self::CheckRan,
+        Self::PhaseCheckRan,
         Self::MergeRefused,
         Self::MergeChecked,
         Self::MergeAsked,

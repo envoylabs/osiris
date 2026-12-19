@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::When;
 
 // No group has this id: it is above the largest pid Linux or macOS
 // gives out, so a kill that did act on it would reach nothing.
@@ -117,6 +118,7 @@ fn a_check_records_its_output_as_evidence() {
         "ok",
         &CheckConfig {
             command: "echo fine".into(),
+            when: When::WithTheItem,
         },
         &store,
     )
@@ -138,6 +140,7 @@ fn a_check_records_its_output_as_evidence() {
         "bad",
         &CheckConfig {
             command: "echo boom >&2; exit 3".into(),
+            when: When::WithTheItem,
         },
         &store,
     )

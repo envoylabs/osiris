@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use ris_core::command::{Command, Tag};
-use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
+use ris_core::ids::{Actor, AgentName, CommitHash, DecisionId, ItemId};
 use ris_core::primitives::StopAt;
 
 use super::*;
@@ -142,6 +142,7 @@ fn plan_of(
             working: &|_| false,
             stopped: &|_, _| stopped,
             merging: &|_| true,
+            after_merge: AfterMerge::NONE,
         },
     )
 }
@@ -287,6 +288,7 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
             working: &|_| false,
             stopped: &at_stop,
             merging: &|_| true,
+            after_merge: AfterMerge::NONE,
         },
     );
     assert_eq!(plan.acts, start(Rule::NewWork));
@@ -457,6 +459,7 @@ fn status_plan(p: &Project) -> Plan {
             working: &|_| false,
             stopped: &crate::status::stop_reason_in(p),
             merging: &|_| true,
+            after_merge: AfterMerge::NONE,
         },
     )
 }
@@ -545,6 +548,7 @@ fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
             working: &|_| working,
             stopped: &|_, _| None,
             merging: &|_| true,
+            after_merge: AfterMerge::NONE,
         },
     )
     .acts
@@ -586,6 +590,7 @@ fn a_seat_brought_down_at_once_is_ended_while_its_run_or_its_checks_go() {
                 working: &|_| working,
                 stopped: &|_, _| None,
                 merging: &|_| true,
+                after_merge: AfterMerge::NONE,
             },
         )
     };
@@ -829,6 +834,7 @@ fn plan_merging(p: &Project, happened: Happened, merging: bool) -> Plan {
             working: &|_| false,
             stopped: &|_, _| None,
             merging: &|_| merging,
+            after_merge: AfterMerge::NONE,
         },
     )
 }
@@ -875,4 +881,89 @@ fn a_merge_in_the_line_whose_process_is_gone_has_its_leaving_recorded() {
     run(&p, &Command::MergeLeft { item }).unwrap();
     let after = plan_merging(&p, Happened::Log, false);
     assert!(after.acts.is_empty() && after.end, "{after:?}");
+}
+
+/// The plan for a log that moved, for `seats`, with every run alive and
+/// no latest run stopped, and the checks that run after merges as given.
+fn after_plan(p: &Project, seats: &[Seat], after_merge: AfterMerge) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        seats,
+        false,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| false,
+            stopped: &|_, _| None,
+            merging: &|_| true,
+            after_merge,
+        },
+    )
+}
+
+/// A run of e2e, which runs after merges, recorded on `on`.
+fn e2e_ran(p: &Project, on: &CommitHash, passed: bool) {
+    run(
+        p,
+        &Command::PhaseCheckRan {
+            check: ris_core::ids::CheckId("e2e".to_owned()),
+            commit: on.clone(),
+            passed,
+            evidence: ris_core::ids::EvidenceId(ris_core::ids::Hash([1; 32])),
+            since: Vec::new(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_run_of_the_checks_after_merges_is_started_until_one_has_run_on_the_head() {
+    let p = project("after-merge-due");
+    let checks = vec!["e2e".to_owned()];
+    let tip = CommitHash("c1".to_owned());
+    let looks = |running| AfterMerge {
+        checks: &checks,
+        tip: Some(&tip),
+        running,
+    };
+    let due = after_plan(&p, &[], looks(false));
+    assert_eq!(due.acts, vec![Act::RunAfterMerge]);
+    assert!(!due.end);
+    // While a run goes, none is started, and the supervisor stays to
+    // start the next, looking again in case the run's process is killed.
+    let going = after_plan(&p, &[], looks(true));
+    assert!(going.acts.is_empty());
+    assert!(!going.end);
+    assert_eq!(going.look_again, Some(RUN_LOOK));
+    // Once it has run on the head, nothing is left.
+    e2e_ran(&p, &tip, false);
+    let ran = after_plan(&p, &[], looks(false));
+    assert!(ran.acts.is_empty());
+    assert!(ran.end);
+    // With no check that runs after merges, nothing is started.
+    assert!(after_plan(&p, &[], AfterMerge::NONE).end);
+}
+
+#[test]
+fn an_auditor_is_started_for_a_failure_after_merges_once() {
+    let p = project("after-merge-auditor");
+    let wren = vec![Seat {
+        name: name("wren"),
+        role: Role::Auditor,
+    }];
+    let tip = CommitHash("c1".to_owned());
+    e2e_ran(&p, &tip, true);
+    assert!(after_plan(&p, &wren, AfterMerge::NONE).acts.is_empty());
+    e2e_ran(&p, &tip, false);
+    assert_eq!(
+        after_plan(&p, &wren, AfterMerge::NONE).acts,
+        vec![Act::Start(name("wren"), Rule::CheckFailed)]
+    );
+    // A builder is not started for it.
+    assert!(after_plan(&p, &rook(), AfterMerge::NONE).acts.is_empty());
+    // Its run started after the failure: it has seen it.
+    run_start(&p, "wren");
+    run_stop(&p, "wren");
+    assert!(after_plan(&p, &wren, AfterMerge::NONE).acts.is_empty());
 }

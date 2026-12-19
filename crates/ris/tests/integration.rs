@@ -11,6 +11,7 @@ mod common;
 mod action;
 mod actor;
 mod advisor;
+mod after_merge;
 mod audit_scope;
 mod backlog;
 mod bounded_waits;

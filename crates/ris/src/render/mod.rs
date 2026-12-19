@@ -1155,10 +1155,24 @@ pub fn audit_queue(
     } else {
         format!("spot check due for {phase}: ris audit --spot-check")
     });
-    let text = match spot {
+    let listed = match spot {
         Some(next) if nothing => next,
         Some(next) => format!("{listed}\n{next}"),
         None => listed,
+    };
+    // A check that fails after merges comes first: the phase's work
+    // fails it until a fix lands.
+    let failed: Vec<schema::AfterMergeRun> = match (actor, l.state.open_phase()) {
+        (Actor::Agent(_), Some(phase)) => crate::after_merge::failed_after(l, phase.id, 0)
+            .into_iter()
+            .map(crate::after_merge::run_json)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let text = if failed.is_empty() {
+        listed
+    } else {
+        format!("{}\n{listed}", crate::after_merge::failed_lines(&failed))
     };
     Output::of(
         text,
@@ -1167,6 +1181,7 @@ pub fn audit_queue(
             spot_check_drawn: drawn,
             queue: queue.iter().map(|i| item_json(l, i)).collect(),
             reviews_due: reviews,
+            after_merge_failed: failed,
         }),
     )
 }

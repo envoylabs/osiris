@@ -40,15 +40,26 @@
 //!   recorded, so that the merges behind it are made. Its process's end
 //!   writes nothing to the log, so while a merge is in the line the
 //!   supervisor looks again after [`RUN_LOOK`], and does not end.
+//! - [`Rule::CheckFailed`]: an auditor seat is started where a check
+//!   that runs after merges failed on the open phase's work after its
+//!   latest run started, and the check's latest run is that failure
+//!   (`crate::after_merge::failed_after`): it reads the failure and
+//!   takes it to the merge at fault. Not while it runs or is paused.
 //!
 //! A seat is started only by one of these, and only where the
 //! configuration says `ris up` starts it (`start`, true unless the seat
 //! is attended).
+//!
+//! Beside the seats, the supervisor starts a run of the checks that run
+//! after merges (`ris after-merge`, [`Act::RunAfterMerge`]) where one of
+//! them has not run on the head of the open phase's work and no run is
+//! going. Since a run takes the head as it starts, the merges that land
+//! during one share the next.
 
 use std::time::Duration;
 
 use ris_core::event::{Event, Structure};
-use ris_core::ids::{AgentName, ItemId};
+use ris_core::ids::{AgentName, CommitHash, ItemId};
 use ris_core::primitives::StopAt;
 
 use crate::config::{Role, SpotScope};
@@ -83,6 +94,7 @@ pub enum Rule {
     /// One of the rules of an item in hand, each named by what came.
     Hand(Wake),
     GoneMerge,
+    CheckFailed,
 }
 
 impl Rule {
@@ -93,6 +105,7 @@ impl Rule {
             Self::DownNow => "brought down at once by the person",
             Self::BroughtUp => "brought up by the person",
             Self::NewWork => "there is new work for it",
+            Self::CheckFailed => "a check that runs after merges failed",
             Self::Hand(wake) => wake.said(),
             Self::GoneMerge => "its merge's process is gone",
         }
@@ -111,16 +124,40 @@ pub enum Act {
     /// Record that this merge, whose process is gone, left the line of
     /// merges.
     LeaveLine(crate::merge_line::Asked, Rule),
+    /// Start a run of the checks that run after merges, on the head of
+    /// the open phase's work.
+    RunAfterMerge,
 }
 
-/// What the supervisor does at one look: the acts, the seats' in the
-/// order of the configuration's seats and then the line of merges'; when
-/// to look again if the log has not moved by then; and whether it ends,
-/// there being nothing left that it could do without the person, who
-/// brings it back with `ris up`: no seat is [`due`], where a seat waits
-/// for work only as [`waits`] says, and no merge is in the line. A
-/// run in the log keeps it, to record the run's stop if its process
-/// goes, and a merge in the line likewise.
+/// What the supervisor asks the outside about the checks that run after
+/// merges: their names, the head of the open phase's work (`None` where
+/// it cannot be read, or there is no such check, so it was not read),
+/// and whether a run of them is going.
+pub struct AfterMerge<'a> {
+    pub checks: &'a [String],
+    pub tip: Option<&'a CommitHash>,
+    pub running: bool,
+}
+
+impl AfterMerge<'_> {
+    /// No check runs after merges.
+    pub const NONE: AfterMerge<'static> = AfterMerge {
+        checks: &[],
+        tip: None,
+        running: false,
+    };
+}
+
+/// What the supervisor does at one look: the acts, a run of the checks
+/// after merges first, then the seats' in the order of the
+/// configuration's seats and then the line of merges'; when to look
+/// again if the log has not moved by then; and whether it ends, there
+/// being nothing left that it could do without the person, who brings it
+/// back with `ris up`: no act, no seat [`due`], where a seat waits for
+/// work only as [`waits`] says, no merge in the line, and no run of the
+/// checks after merges going. A run in the log keeps it, to record the
+/// run's stop if its process goes, and a merge in the line likewise; a
+/// run of the checks after merges, to start the next once it ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub acts: Vec<Act>,
@@ -149,6 +186,7 @@ pub struct Looks<'a> {
     pub working: &'a dyn Fn(&AgentName) -> bool,
     pub stopped: &'a Stopped<'a>,
     pub merging: &'a dyn Fn(ris_core::ids::ItemId) -> bool,
+    pub after_merge: AfterMerge<'a>,
 }
 
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
@@ -172,33 +210,41 @@ pub fn plan(
     looks: &Looks,
 ) -> Plan {
     let line = crate::merge_line::line(&l.log);
-    let acts = seats
-        .iter()
-        .filter_map(|seat| {
-            down_now(l, &seat.name, looks)
-                .or_else(|| gone_run(l, &seat.name, looks))
-                .or_else(|| match happened {
-                    Happened::Time => None,
-                    Happened::Log => brought_up(l, &seat.name).or_else(|| {
+    let after = &looks.after_merge;
+    let run_after = after_merge_due(l, after);
+    let seat_acts = seats.iter().filter_map(|seat| {
+        down_now(l, &seat.name, looks)
+            .or_else(|| gone_run(l, &seat.name, looks))
+            .or_else(|| match happened {
+                Happened::Time => None,
+                Happened::Log => brought_up(l, &seat.name)
+                    .or_else(|| check_failed(l, seat))
+                    .or_else(|| {
                         waits(l, seat, wait_for_work, scope, looks.stopped)
                             .and_then(|w| hand(l, seat, &w).or_else(|| new_work(seat, &w)))
                     }),
-                })
-        })
+            })
+    });
+    let acts: Vec<Act> = run_after
+        .then_some(Act::RunAfterMerge)
+        .into_iter()
+        .chain(seat_acts)
         .chain(gone_merges(&line, looks))
         .collect();
     // An end writes nothing to the log, nor does a process that goes, a
-    // run's or a merge's, so each is looked for again in time.
+    // run's, a merge's or a run's of the checks after merges, so each is
+    // looked for again in time.
     let ending = |s: &Seat| down_now(l, &s.name, looks).is_some();
     let in_line = !line.asked.is_empty();
     let look_again = (in_line
+        || after.running
         || seats
             .iter()
             .any(|s| l.state.running.contains_key(&s.name) || ending(s)))
     .then_some(RUN_LOOK);
     let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped).is_some();
     Plan {
-        end: !in_line && !due(l, seats, &waiting, &ending),
+        end: acts.is_empty() && !in_line && !after.running && !due(l, seats, &waiting, &ending),
         acts,
         look_again,
     }
@@ -229,6 +275,39 @@ fn gone_merges(line: &crate::merge_line::Line, looks: &Looks) -> Vec<Act> {
         .into_iter()
         .map(|asked| Act::LeaveLine(asked, Rule::GoneMerge))
         .collect()
+}
+
+/// Whether a run of the checks that run after merges is to be started:
+/// a phase is open, no run goes, and one of them has not run on the
+/// head of its work.
+fn after_merge_due(l: &Loaded, after: &AfterMerge) -> bool {
+    !after.running
+        && l.state
+            .open_phase()
+            .zip(after.tip)
+            .is_some_and(|(phase, tip)| {
+                !crate::after_merge::due(l, phase.id, after.checks, tip).is_empty()
+            })
+}
+
+/// [`Rule::CheckFailed`]: the seat is an auditor, neither running nor
+/// paused, and a check that runs after merges failed on the open
+/// phase's work after its latest run started.
+fn check_failed(l: &Loaded, seat: &Seat) -> Option<Act> {
+    let phase = l.state.open_phase()?.id;
+    (seat.role == Role::Auditor
+        && idle(l, &seat.name)
+        && !crate::after_merge::failed_after(l, phase, latest_start(&l.log, &seat.name)).is_empty())
+    .then(|| Act::Start(seat.name.clone(), Rule::CheckFailed))
+}
+
+/// The number of `seat`'s latest `RunStarted` in `log`; 0 where it has
+/// not run.
+fn latest_start(log: &[Event], seat: &AgentName) -> u64 {
+    log.iter()
+        .rev()
+        .find(|e| matches!(&e.structure, Structure::RunStarted { seat: s, .. } if s == seat))
+        .map_or(0, |e| e.seq)
 }
 
 /// [`Rule::GoneRun`]: the seat's run is in the log and its process is

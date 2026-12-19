@@ -26,7 +26,7 @@ use ris::log_wait::Moved;
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
-use ris::supervise::{Act, Happened, Looks, Plan};
+use ris::supervise::{Act, AfterMerge, Happened, Looks, Plan};
 use ris_core::command::Command;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName};
@@ -213,6 +213,11 @@ fn plan_of(look: &Look) -> Plan {
     let working = |s: &AgentName| ris::status::working(p, &s.0);
     let stopped = ris::status::stop_reason_in(p);
     let merging = |item: ris_core::ids::ItemId| ris::work::merging(&p.root, item);
+    let checks = p.checks.after_merge();
+    // The head is read only where a check runs after merges.
+    let tip = (!checks.is_empty() && look.l.state.open_phase().is_some())
+        .then(|| ris::review::tip(p, &look.l))
+        .flatten();
     ris::supervise::plan(
         &look.l,
         &ris::status::supervised(p),
@@ -224,6 +229,11 @@ fn plan_of(look: &Look) -> Plan {
             working: &working,
             stopped: &stopped,
             merging: &merging,
+            after_merge: AfterMerge {
+                checks: &checks,
+                tip: tip.as_ref(),
+                running: ris::status::after_merge_running(p),
+            },
         },
     )
 }
@@ -248,6 +258,13 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<(), CliEr
             record(&p.root, &Command::MergeLeft { item: asked.item })
                 .map(|()| super::merge::gone_said(asked)),
         ),
+        Act::RunAfterMerge => {
+            say(&match start_after_merge(p) {
+                Ok(()) => "after merges: a run of the checks started".to_owned(),
+                Err(e) => format!("after merges: the run could not be started: {e}"),
+            });
+            return Ok(());
+        }
         Act::RecordStop(seat, rule) => (
             seat,
             rule,
@@ -302,6 +319,23 @@ fn stop_work(p: &Project, seat: &str) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Start `ris after-merge` in the background, which runs the checks
+/// that run after merges on the head of the open phase's work and
+/// records each run; what it prints goes to its file in the runs
+/// directory. Its process is reaped by a thread of its own when it
+/// ends. The supervisor does not wait for it: a run that ends writes
+/// the log, and while it goes its lock is held, which the next look
+/// reads (`ris::status::after_merge_running`). One started again before
+/// the first holds the lock finds the head's checks run, or the lock
+/// held, and runs nothing.
+fn start_after_merge(p: &Project) -> Result<(), CliError> {
+    // Mutable by interface: `std::process::Child` is waited on, by
+    // `wait`, through `&mut self`.
+    let mut child = spawn(p, &["after-merge"], &p.runs_dir().join("after-merge.out"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// What a start of a seat came to.

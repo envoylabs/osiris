@@ -23,6 +23,29 @@ fn the_templates_parse() {
 }
 
 #[test]
+fn a_check_runs_after_merges_only_where_its_when_line_says_so() {
+    let k = ChecksConfig::parse(
+        "[checks.unit]\ncommand = \"true\"\n\n[checks.e2e]\ncommand = \"true\"\nwhen = \"after-merge\"\n",
+    )
+    .unwrap();
+    assert_eq!(k.checks["unit"].when, When::WithTheItem);
+    assert_eq!(k.after_merge(), ["e2e"]);
+    let named = ["e2e".to_owned(), "unit".to_owned(), "undeclared".to_owned()];
+    assert_eq!(
+        k.split(&named),
+        (
+            vec!["unit".to_owned(), "undeclared".to_owned()],
+            vec!["e2e".to_owned()]
+        )
+    );
+    // A file with no `when` line leaves every check with the item.
+    let today = ChecksConfig::parse(ChecksConfig::TEMPLATE).unwrap();
+    assert!(today.after_merge().is_empty());
+    // And a `when` it does not know is an error, not a check left out.
+    assert!(ChecksConfig::parse("[checks.x]\ncommand = \"true\"\nwhen = \"later\"\n").is_err());
+}
+
+#[test]
 fn a_denylist_filled_in_the_template_takes_effect() {
     let c =
         Config::parse(&Config::TEMPLATE.replace("denylist = []", "denylist = [\"acme\"]")).unwrap();

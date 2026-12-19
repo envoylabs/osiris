@@ -18,7 +18,9 @@ use crate::style;
 /// running now, and `follower` whether one of them follows decisions up
 /// ([`super::follower_running`]); `reviewed`, whether the person's
 /// review stands at the tip of the phase's work now
-/// ([`crate::review::stands`]). `None` with no phase open.
+/// ([`crate::review::stands`]); `after_merge`, where each check that
+/// runs after merges stands on that tip (`crate::status::after_merge`).
+/// `None` with no phase open.
 ///
 /// Every item of the phase that is neither superseded nor retired is in
 /// exactly one of
@@ -30,6 +32,7 @@ pub fn phase_state(
     running: &[AgentName],
     follower: bool,
     reviewed: bool,
+    after_merge: &[schema::AfterMergeCheck],
 ) -> Option<schema::PhaseState> {
     let phase = l.state.open_phase()?.id;
     let scope = Scope::Open(Some(phase));
@@ -74,6 +77,11 @@ pub fn phase_state(
         .map(|r| crate::reviews::said(r.kind))
         .chain((spot_check == crate::spot::Standing::Missing).then_some("spot check"))
         .collect();
+    let unpassed: Vec<&str> = after_merge
+        .iter()
+        .filter(|s| s.tip.is_some() && s.on_tip != "passed")
+        .map(|s| s.check.as_str())
+        .collect();
 
     let mut parts = Vec::new();
     if items == 0 {
@@ -83,6 +91,12 @@ pub fn phase_state(
             "all {items} items merged: the auditor's {} of the phase not done yet, \
              and `ris phase close` asks for each or its skip flag",
             undone.join(", ")
+        ));
+    } else if ready_to_close && !unpassed.is_empty() {
+        parts.push(format!(
+            "all {items} items merged: {} not passed on the phase's last commit yet, \
+             and `ris phase close` waits for it",
+            unpassed.join(", ")
         ));
     } else if ready_to_close && reviewed {
         parts.push(format!(
@@ -158,6 +172,7 @@ pub fn phase_state(
         reviewed,
         spot_check,
         reviews,
+        after_merge: after_merge.to_vec(),
     })
 }
 
@@ -188,9 +203,16 @@ pub fn summary(
         seats,
         reviewed,
         supervisor,
+        after_merge,
     } = reads;
     let scope = Scope::of(l, all);
-    let state = phase_state(l, &running, super::follower_running(&seats), reviewed);
+    let state = phase_state(
+        l,
+        &running,
+        super::follower_running(&seats),
+        reviewed,
+        &after_merge,
+    );
     // The summary reads no git: a seat's done item is shown with its
     // commit as not known, which `ris inbox` reads.
     let (queue_text, queue) = inbox_in(l, actor, scope, all, &Default::default());
@@ -292,6 +314,9 @@ pub fn summary(
                 crate::reviews::line(&state.reviews),
                 state.spot_check.line()
             ));
+            for line in crate::after_merge::lines(&state.after_merge) {
+                s.push_str(&format!("{line}\n"));
+            }
         }
         s.push_str(&format!("\n{}\n", graph.draw(l)));
         let open = l

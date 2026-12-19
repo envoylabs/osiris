@@ -84,6 +84,24 @@ pub struct State {
     /// recorded.
     #[serde(default)]
     pub pushed: BTreeMap<crate::ids::PhaseId, Pushed>,
+    /// The runs of the checks that run after merges, in each phase,
+    /// oldest first.
+    #[serde(default)]
+    pub phase_checks: BTreeMap<crate::ids::PhaseId, Vec<PhaseCheck>>,
+}
+
+/// A run of a check that runs after merges, on a commit at the head of
+/// a phase's work: the event that recorded it, the check, the commit,
+/// whether it passed, its output as evidence, and the phase's merges
+/// since the check's last run that passed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseCheck {
+    pub at: u64,
+    pub check: crate::ids::CheckId,
+    pub commit: crate::ids::CommitHash,
+    pub passed: bool,
+    pub evidence: crate::ids::EvidenceId,
+    pub since: Vec<ItemId>,
 }
 
 /// When a phase's closing commit reached the main line's
@@ -605,6 +623,26 @@ impl State {
                         tip: tip.clone(),
                         raised: raised.clone(),
                         merged_since: 0,
+                    });
+            }
+            Structure::PhaseCheckRan {
+                phase,
+                check,
+                commit,
+                passed,
+                evidence,
+                since,
+            } => {
+                self.phase_checks
+                    .entry(*phase)
+                    .or_default()
+                    .push(PhaseCheck {
+                        at: seq,
+                        check: check.clone(),
+                        commit: commit.clone(),
+                        passed: *passed,
+                        evidence: *evidence,
+                        since: since.clone(),
                     });
             }
             Structure::ReviewSkipped { phase, kind } => {

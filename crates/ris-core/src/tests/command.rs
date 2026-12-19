@@ -228,6 +228,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::MergeRefused
         | CommandKind::MergeLeft
         | CommandKind::PhasePushed
+        | CommandKind::PhaseCheckRan
         | CommandKind::JudgeRisk
         | CommandKind::SpotPick
         | CommandKind::SpotFinding

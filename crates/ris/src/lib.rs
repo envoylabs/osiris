@@ -2,7 +2,9 @@
 //! owns the filesystem, the store and the clock, and renders output.
 
 pub mod adapter;
+pub mod after_merge;
 pub mod backlog;
+pub mod checkout;
 pub mod checks;
 pub mod colour;
 pub mod config;

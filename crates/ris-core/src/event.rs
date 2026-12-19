@@ -420,6 +420,19 @@ pub enum Structure {
         passed: bool,
         evidence: EvidenceId,
     },
+    /// A check that runs after merges (`when = "after-merge"`) ran on
+    /// `commit`, the head of the phase's work, with no agent. `since` is
+    /// the phase's merges that landed after the check's last run that
+    /// passed, up to the one that made `commit`: on a failure, the
+    /// merges one of which is at fault.
+    PhaseCheckRan {
+        phase: PhaseId,
+        check: CheckId,
+        commit: CommitHash,
+        passed: bool,
+        evidence: EvidenceId,
+        since: Vec<ItemId>,
+    },
     MessageSent {
         message: MessageId,
         from: Actor,

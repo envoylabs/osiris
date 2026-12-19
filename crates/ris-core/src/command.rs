@@ -206,6 +206,16 @@ pub enum Command {
         passed: bool,
         evidence: EvidenceId,
     },
+    /// Record the run of a check that runs after merges, on `commit`, the
+    /// head of the open phase's work, with the merges `since` its last
+    /// run that passed. Who may record it is the shell's to check.
+    PhaseCheckRan {
+        check: CheckId,
+        commit: CommitHash,
+        passed: bool,
+        evidence: EvidenceId,
+        since: Vec<ItemId>,
+    },
     Done {
         item: ItemId,
         by: AgentName,
@@ -439,6 +449,7 @@ impl Command {
             Self::Decide { .. } => CommandKind::Decide,
             Self::Explain { .. } => CommandKind::Explain,
             Self::CheckRan { .. } => CommandKind::CheckRan,
+            Self::PhaseCheckRan { .. } => CommandKind::PhaseCheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
             Self::MergeAsked { .. } => CommandKind::MergeAsked,
@@ -732,6 +743,27 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 check: check.clone(),
                 passed: *passed,
                 evidence: *evidence,
+            })])
+        }
+
+        Command::PhaseCheckRan {
+            check,
+            commit,
+            passed,
+            evidence,
+            since,
+        } => {
+            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            if let Some(unknown) = since.iter().find(|i| !state.items.contains_key(i)) {
+                return Err(Refusal::UnknownItem(*unknown));
+            }
+            Ok(vec![Effect::new(Structure::PhaseCheckRan {
+                phase,
+                check: check.clone(),
+                commit: commit.clone(),
+                passed: *passed,
+                evidence: *evidence,
+                since: since.clone(),
             })])
         }
 

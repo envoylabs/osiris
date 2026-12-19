@@ -378,6 +378,25 @@ is `plugins and MCP servers: not named in this tool's output`.
   it waits for the one that does; `holder`, what the merge holding it
   merges, an item's id, or a phase's for its closing merge; and
   `holder_seat`, the seat that merge is for.
+- The checks that run after merges (a check with `when =
+  "after-merge"` in `.osiris/checks.toml`). `ris after-merge` runs each
+  of them that has not run on the head of the open phase's work and
+  records each run: `commit`, the commit they ran on, `runs`, each with
+  `check`, `commit`, `passed`, `evidence` and `since`, the phase's
+  merges after the check's last run that passed, up to the one that
+  made `commit`; and `none_because`, why none ran, in words, null when
+  they ran (`commit` is null where no head was read). `ris status`,
+  `phase_state` in `ris summary` and `ris phase review` carry
+  `after_merge`, one entry for each such check, empty with none or no
+  phase open: `check`; `on_tip`, `passed` or `failed` for its run on
+  the head of the phase's work, or `waiting` where it has not run
+  there; `tip`, that head, null where it cannot be read (the project is
+  not in git); `last_run`, its latest run in the phase as `runs` gives
+  one, or null; and `last_passed`, the commit its latest passing run was
+  on, or null. `ris phase close` is refused while one of them is not
+  `passed`. An auditor's `ris audit` carries `after_merge_failed`, the
+  latest run of each such check where that run failed, as `runs` gives
+  one; empty with none and for the person.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -568,7 +587,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   `risk_judged` (with `phase`, `seat` and `level`) when an
   auditor records a risk judgement; `kind_reviewed` (with `phase`,
   `kind`, `seat`, `tip` and `raised`) when an auditor records a review
-  of one kind over the phase's whole change set; `review_skipped`
+  of one kind over the phase's whole change set; `phase_check_ran`
+  (with `phase`, `check`, `commit`, `passed`, `evidence` and `since`)
+  for each run `ris after-merge` records of a check that runs after
+  merges; `review_skipped`
   (with `phase` and `kind`) for each kind a close goes without, written
   just before the close; and `config_changed` (with
   `command`: `seat_add`, `seat_set`, `seat_allow` or

@@ -108,7 +108,7 @@ impl Scratch {
         let l = p.load().unwrap();
         let seats = ris::status::summary_seats(&p, &l, &|_| false);
         let reviewed = ris::review::stands(&l, ris::review::tip(&p, &l).as_ref());
-        let doc = ris::render::progress(&l, &[], seats, reviewed, 0);
+        let doc = ris::render::progress(&l, &[], seats, reviewed, &[], 0);
         serde_json::to_value(doc).unwrap()
     }
 }

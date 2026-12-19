@@ -191,6 +191,126 @@
         }
       ]
     },
+    "AfterMergeCheck": {
+      "description": "Where a check that runs after merges stands on the head of the open\nphase's work, as `ris phase close` reads it.",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "last_passed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit its latest passing run in the phase was on; null when\nnone passed."
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AfterMergeRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its latest run in the phase; null when it has not run."
+        },
+        "on_tip": {
+          "description": "`passed` or `failed`: how its run on the head came out; or\n`waiting`: it has not run on the head yet.",
+          "type": "string"
+        },
+        "tip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The head of the phase's work; null when it cannot be read, as in\na project that is not in git."
+        }
+      },
+      "required": [
+        "check",
+        "on_tip",
+        "tip",
+        "last_run",
+        "last_passed"
+      ],
+      "type": "object"
+    },
+    "AfterMergeRan": {
+      "description": "`ris after-merge`: the runs it recorded, of each check that\nruns after merges, on `commit`, the head of the open phase's work.",
+      "properties": {
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit they ran on; null when none ran, there being no phase\nopen, no check that runs after merges, or another run going."
+        },
+        "none_because": {
+          "description": "Why none ran, in words; null when they ran.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/AfterMergeRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commit",
+        "runs",
+        "none_because"
+      ],
+      "type": "object"
+    },
+    "AfterMergeRun": {
+      "description": "One run of a check that runs after merges, as the log records it.",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitHash"
+        },
+        "evidence": {
+          "$ref": "#/$defs/EvidenceId"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "since": {
+          "description": "The phase's merges since the check's last run that passed, up to\nthe one that made `commit`.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "check",
+        "commit",
+        "passed",
+        "evidence",
+        "since"
+      ],
+      "type": "object"
+    },
     "AgentName": {
       "description": "An agent's configured name: a durable pseudonym for a seat, never a\nreal person's name. The configuration that declares it is scanned\nlike any other free text.",
       "type": "string"
@@ -245,6 +365,13 @@
     "AuditQueue": {
       "description": "`ris audit` with no item.",
       "properties": {
+        "after_merge_failed": {
+          "description": "The checks that run after merges whose latest run on the open\nphase's work failed, each that run: for an auditor to take to the\nmerge at fault. Empty with none, and for the person.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeRun"
+          },
+          "type": "array"
+        },
         "queue": {
           "items": {
             "$ref": "#/$defs/Item"
@@ -279,7 +406,8 @@
       },
       "required": [
         "queue",
-        "reviews_due"
+        "reviews_due",
+        "after_merge_failed"
       ],
       "type": "object"
     },
@@ -1071,6 +1199,11 @@
         {
           "const": "CheckRan",
           "description": "Recording a check's run against an item.",
+          "type": "string"
+        },
+        {
+          "const": "PhaseCheckRan",
+          "description": "Recording a run of a check that runs after merges, on the head of\nthe open phase's work.",
           "type": "string"
         },
         {
@@ -4190,6 +4323,13 @@
     "PhaseReviewed": {
       "description": "`ris phase review`: the review recorded, and what it covered.",
       "properties": {
+        "after_merge": {
+          "description": "Where each check that runs after merges stands on the head of the\nphase's work; empty with no such check.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeCheck"
+          },
+          "type": "array"
+        },
         "map": {
           "anyOf": [
             {
@@ -4263,13 +4403,21 @@
         "map",
         "spot_check",
         "reviews",
-        "raised"
+        "raised",
+        "after_merge"
       ],
       "type": "object"
     },
     "PhaseState": {
       "description": "Where the open phase stands. Its items that are not superseded are\neach in one of `merged`, `in_progress`, `set_aside` and\n`not_started`, which add up to `items`.",
       "properties": {
+        "after_merge": {
+          "description": "Where each check that runs after merges stands on the head of the\nphase's work; empty with no such check.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeCheck"
+          },
+          "type": "array"
+        },
         "faults": {
           "description": "Seats with a setup fault reported in their latest run.",
           "items": {
@@ -4367,7 +4515,8 @@
         "ready_to_close",
         "reviewed",
         "spot_check",
-        "reviews"
+        "reviews",
+        "after_merge"
       ],
       "type": "object"
     },
@@ -6997,6 +7146,13 @@
     "Status": {
       "description": "`ris status`.",
       "properties": {
+        "after_merge": {
+          "description": "Where each check that runs after merges stands on the head of the\nopen phase's work; empty with no phase open or no such check.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeCheck"
+          },
+          "type": "array"
+        },
         "follow_ups": {
           "description": "How many taken decisions wait for a follow-up: what `ris\ndecision follow-ups` lists, held by a seat or not.",
           "format": "uint",
@@ -7036,7 +7192,8 @@
         "follow_ups",
         "spot_check",
         "reviews",
-        "supervisor"
+        "supervisor",
+        "after_merge"
       ],
       "type": "object"
     },
@@ -8317,6 +8474,47 @@
         },
         {
           "additionalProperties": false,
+          "description": "A check that runs after merges (`when = \"after-merge\"`) ran on\n`commit`, the head of the phase's work, with no agent. `since` is\nthe phase's merges that landed after the check's last run that\npassed, up to the one that made `commit`: on a failure, the\nmerges one of which is at fault.",
+          "properties": {
+            "check": {
+              "$ref": "#/$defs/CheckId"
+            },
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "phase_check_ran",
+              "type": "string"
+            },
+            "evidence": {
+              "$ref": "#/$defs/EvidenceId"
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "since": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "check",
+            "commit",
+            "passed",
+            "evidence",
+            "since"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "about": {
               "anyOf": [
@@ -8867,6 +9065,9 @@
     "data.action_raise": {
       "$ref": "#/$defs/ActionRaised"
     },
+    "data.after-merge": {
+      "$ref": "#/$defs/AfterMergeRan"
+    },
     "data.audit": {
       "$ref": "#/$defs/Audit"
     },
@@ -9084,6 +9285,9 @@
             },
             {
               "$ref": "#/$defs/data.supervise"
+            },
+            {
+              "$ref": "#/$defs/data.after-merge"
             },
             {
               "$ref": "#/$defs/data.logs"

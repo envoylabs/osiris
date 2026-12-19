@@ -474,6 +474,9 @@ pub struct PhaseState {
     /// Where each of the three reviews an auditor does over the phase
     /// stands, in the order code, simplify, security.
     pub reviews: Vec<KindReview>,
+    /// Where each check that runs after merges stands on the head of the
+    /// phase's work; empty with no such check.
+    pub after_merge: Vec<AfterMergeCheck>,
 }
 
 /// One kind of review over a phase's change set, and where it stands.
@@ -590,6 +593,10 @@ pub struct AuditQueue {
     /// are due: those with none recorded, once every item of the phase
     /// has merged. Empty before then, and for the person.
     pub reviews_due: Vec<ris_core::primitives::ReviewKind>,
+    /// The checks that run after merges whose latest run on the open
+    /// phase's work failed, each that run: for an auditor to take to the
+    /// merge at fault. Empty with none, and for the person.
+    pub after_merge_failed: Vec<AfterMergeRun>,
 }
 
 /// `ris audit I-n`.
@@ -783,6 +790,48 @@ pub struct Checks {
 pub struct CheckResult {
     pub check: String,
     pub passed: bool,
+}
+
+/// `ris after-merge`: the runs it recorded, of each check that
+/// runs after merges, on `commit`, the head of the open phase's work.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AfterMergeRan {
+    /// The commit they ran on; null when none ran, there being no phase
+    /// open, no check that runs after merges, or another run going.
+    pub commit: Option<CommitHash>,
+    pub runs: Vec<AfterMergeRun>,
+    /// Why none ran, in words; null when they ran.
+    pub none_because: Option<String>,
+}
+
+/// One run of a check that runs after merges, as the log records it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AfterMergeRun {
+    pub check: String,
+    pub commit: CommitHash,
+    pub passed: bool,
+    pub evidence: EvidenceId,
+    /// The phase's merges since the check's last run that passed, up to
+    /// the one that made `commit`.
+    pub since: Vec<ItemId>,
+}
+
+/// Where a check that runs after merges stands on the head of the open
+/// phase's work, as `ris phase close` reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AfterMergeCheck {
+    pub check: String,
+    /// `passed` or `failed`: how its run on the head came out; or
+    /// `waiting`: it has not run on the head yet.
+    pub on_tip: String,
+    /// The head of the phase's work; null when it cannot be read, as in
+    /// a project that is not in git.
+    pub tip: Option<CommitHash>,
+    /// Its latest run in the phase; null when it has not run.
+    pub last_run: Option<AfterMergeRun>,
+    /// The commit its latest passing run in the phase was on; null when
+    /// none passed.
+    pub last_passed: Option<CommitHash>,
 }
 
 /// `ris decision raise` and `ris decision explain`.
@@ -1185,6 +1234,9 @@ pub struct PhaseReviewed {
     /// The items those reviews raised, in id order, and where each
     /// stands.
     pub raised: Vec<RaisedByReview>,
+    /// Where each check that runs after merges stands on the head of the
+    /// phase's work; empty with no such check.
+    pub after_merge: Vec<AfterMergeCheck>,
 }
 
 /// `ris phase close`.
@@ -1213,6 +1265,9 @@ pub struct Status {
     pub reviews: Vec<KindReview>,
     /// Whether the supervisor, which starts the seats, is alive.
     pub supervisor: crate::status::Supervisor,
+    /// Where each check that runs after merges stands on the head of the
+    /// open phase's work; empty with no phase open or no such check.
+    pub after_merge: Vec<AfterMergeCheck>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1800,6 +1855,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("up", g.subschema_for::<Up>()),
         ("down", g.subschema_for::<Down>()),
         ("supervise", g.subschema_for::<Supervised>()),
+        ("after-merge", g.subschema_for::<AfterMergeRan>()),
         ("logs", g.subschema_for::<Logs>()),
         ("rules", g.subschema_for::<Rules>()),
         ("skill", g.subschema_for::<Skills>()),

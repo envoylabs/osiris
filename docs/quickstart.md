@@ -330,7 +330,35 @@ command = "cargo test --workspace"
 
 [checks.lint]
 command = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[checks.e2e]
+command = "cargo test --workspace --test '*'"
+when = "after-merge"
 ```
+
+`ris done` and `ris merge` run every check with no `when` line, as a
+checks file that sets none has them all run. A check with `when =
+"after-merge"` is left out of both, which say so in their output, and
+is run by ris after a merge lands: the supervisor runs `ris after-merge`
+on the head of the phase's branch, in a worktree of its own under
+`.osiris/after-merge`, with no agent. One run goes at a time, on the
+newest commit, so the merges that land while one runs share the next.
+Each run is recorded with the commit it ran on, and `ris status`, `ris
+summary` and `ris phase review` say where each such check stands. Put
+there the checks that are slow and that a merge seldom breaks, such as
+the tests that run the program as a process; keep with the item the
+ones a merge must pass.
+
+So the phase's branch may hold a commit that fails such a check, until
+the fix lands. A run that fails is recorded with the merges since the
+check last passed, one of which is at fault, and the auditor is
+started for it: it finds the merge, records a higher risk for its files
+and sends its author the finding, or adds an item where no one merge
+is the cause. `ris phase close` is refused while such a check has not
+passed on the phase's last commit, saying which check, on which commit
+it last passed, and that `ris after-merge` runs it now; and the closing
+merge runs every check, these with the rest, so the main line receives
+only a tree on which every check passed.
 
 ## The four steps
 
@@ -349,7 +377,8 @@ Once the harness is declared, the work runs in four steps, each yours:
    landed on its branch), and names the review; `ris phase close
    --unreviewed` closes without one. It also refuses while one of the
    auditor's three reviews of the phase has not been done (below),
-   unless the close skips it. Once closed, the phase's change set
+   unless the close skips it, and while a check that runs after merges
+   has not passed on the phase's last commit. Once closed, the phase's change set
    stays readable with `ris map P-n`.
 
 There is no check-in in between. A seat that needs a judgement only you

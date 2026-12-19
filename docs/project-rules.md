@@ -149,17 +149,28 @@ command line as well as the core (`PLAN.md`, Architecture):
 The standing checks, declared in `.osiris/checks.toml` and run by
 `ris done` and `ris merge`:
 
-- `cargo build --workspace`
-- `cargo test --workspace`
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo fmt --all --check`
+- `build`: `cargo build --workspace`
+- `test`: `cargo test --workspace --lib --bins`, the tests of the
+  functions inside each crate
+- `clippy`: `cargo clippy --workspace --all-targets -- -D warnings`
+- `fmt`: `cargo fmt --all --check`
+
+and one that runs after merges (`when = "after-merge"`), which ris
+runs on the phase branch once a merge lands:
+
+- `e2e`: `cargo test --workspace --test '*'`, the tests under each
+  crate's `tests` directory, which run `ris` as a process and take
+  minutes
 
 They build `ris` with its `window` feature off, so the few lines of
 `ris` behind that feature are compiled by none of them. After changing
-those lines, or what they call in `crates/ris-window`, also run:
+those lines, or what they call in `crates/ris-window`, also run, the
+first two before `ris done` and the third as well where the change is
+more than those lines:
 
 - `cargo clippy -p ris --features window --all-targets -- -D warnings`
-- `cargo test -p ris --features window`
+- `cargo test -p ris --features window --lib --bins`
+- `cargo test -p ris --features window --test '*'`
 
 CI runs both. No test opens a window, and no seat does: run
 `ris window` and `ris ui` only through a test that expects the

@@ -51,7 +51,7 @@ fn progress(goal: &str) -> Value {
             "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
             "open_decisions": [], "follow_ups": 0, "faults": [], "running": [],
             "ready_to_close": false, "reviewed": false, "reviews": [],
-            "spot_check": {"state": "missing"}
+            "spot_check": {"state": "missing"}, "after_merge": []
         },
         "next_phase": null,
         "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,

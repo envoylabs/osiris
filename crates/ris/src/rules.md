@@ -122,6 +122,16 @@ where the worktree holds more at any of those looks or the branch has
 moved while the checks ran; a change made and undone in between is not
 seen, so make none.
 
+A check the checks file marks `when = "after-merge"` is not among the
+checks `ris done` and `ris merge` run, and both say which they left
+out. Once a merge lands, ris runs those checks on the phase branch
+with no agent, one run at a time on its newest commit, and records
+each run. So the phase branch may hold a commit that fails one of them
+until the fix lands; `ris status` says where each stands. The main
+line receives only a tree on which every check passed: `ris phase
+close` waits for each to pass on the phase's last commit, and its
+closing merge runs every check.
+
 ## Decisions
 
 The test is the cost of reversing, not whether reversal is possible.
@@ -325,6 +335,16 @@ records the review. Merges never wait for it: findings are fixed
 forward. A fault the auditor raises as an item, rather than as a
 finding, names the merged work it corrects with `ris item add
 --reworks I-n`.
+
+A check that runs after merges and fails on the phase branch starts
+the auditor, and `ris audit` lists the failure first, with the merges
+since the check last passed, one of which is at fault. The auditor
+reads the failure (`ris show E-n`), finds the merge at fault, records
+a higher risk for the files it changed (`ris audit --file <path>
+--risk high --why "..."`), and sends its author the finding (`ris send
+<author> --kind finding --about I-n "..."`); where the cause is not one
+merge, it adds an item for it (`ris item add "..."`). A later run that
+passes takes the failure off the list.
 
 An auditor reads the open phase's queued decisions as it reads its
 items, each as the person will (`ris eli5 D-n`), against Writing a

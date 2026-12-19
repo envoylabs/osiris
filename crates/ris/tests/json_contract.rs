@@ -138,7 +138,14 @@ fn every_outcome_is_one_envelope_and_the_data_keys_are_pinned() {
         ),
         (
             &["status"],
-            &["follow_ups", "reviews", "seats", "spot_check", "supervisor"],
+            &[
+                "after_merge",
+                "follow_ups",
+                "reviews",
+                "seats",
+                "spot_check",
+                "supervisor",
+            ],
         ),
         (
             &["report"],
