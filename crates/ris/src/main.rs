@@ -300,9 +300,16 @@ enum Cmd {
     },
     /// Run the checks that run after merges (`when = "after-merge"`) on
     /// the head of the open phase's work, in a worktree of their own, and
-    /// record each run. The supervisor runs it after each merge; the
+    /// record each run: those not run there yet, and those whose run
+    /// there failed, again. The supervisor runs it after each merge; the
     /// person's.
-    AfterMerge,
+    AfterMerge {
+        /// Only the checks not run on the head yet, leaving a failed one
+        /// as it is: how the supervisor runs it, so that a failure is not
+        /// run again and again with nothing changed.
+        #[arg(long, hide = true)]
+        unrun_only: bool,
+    },
     /// Mark a held item done, attaching evidence.
     Done {
         item: ItemId,
@@ -1313,7 +1320,15 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Done { item, evidence } => cmd::check::done(p, actor, *item, evidence),
         Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref()),
         Cmd::Check { names } => cmd::check::check(p, names),
-        Cmd::AfterMerge => cmd::check::after_merge(p, actor),
+        Cmd::AfterMerge { unrun_only } => cmd::check::after_merge(
+            p,
+            actor,
+            if *unrun_only {
+                ris::after_merge::Again::No
+            } else {
+                ris::after_merge::Again::Failed
+            },
+        ),
         Cmd::Audit {
             spot_check: true, ..
         } => cmd::audit::pick(p, actor),

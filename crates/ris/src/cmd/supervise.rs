@@ -329,11 +329,16 @@ fn stop_work(p: &Project, seat: &str) -> Vec<String> {
 /// the log, and while it goes its lock is held, which the next look
 /// reads (`ris::status::after_merge_running`). One started again before
 /// the first holds the lock finds the head's checks run, or the lock
-/// held, and runs nothing.
+/// held, and runs nothing. It runs only the checks not run on the head
+/// yet: one that failed there is run again by the person alone.
 fn start_after_merge(p: &Project) -> Result<(), CliError> {
     // Mutable by interface: `std::process::Child` is waited on, by
     // `wait`, through `&mut self`.
-    let mut child = spawn(p, &["after-merge"], &p.runs_dir().join("after-merge.out"))?;
+    let mut child = spawn(
+        p,
+        &["after-merge", "--unrun-only"],
+        &p.runs_dir().join("after-merge.out"),
+    )?;
     std::thread::spawn(move || child.wait());
     Ok(())
 }

@@ -356,7 +356,11 @@ started for it: it finds the merge, records a higher risk for its files
 and sends its author the finding, or adds an item where no one merge
 is the cause. `ris phase close` is refused while such a check has not
 passed on the phase's last commit, saying which check, on which commit
-it last passed, and that `ris after-merge` runs it now; and the closing
+it last passed, and that `ris after-merge` runs it now. The supervisor
+does not run a check again on a commit where it failed, since nothing
+has changed there; your `ris after-merge` does, so a failure that was
+not the code's (a test that timed out under load, a checkout that
+failed) is cleared on the same commit. And the closing
 merge runs every check, these with the rest, so the main line receives
 only a tree on which every check passed.
 

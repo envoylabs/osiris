@@ -387,8 +387,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   had its turn.
 - The checks that run after merges (a check with `when =
   "after-merge"` in `.osiris/checks.toml`). `ris after-merge` runs each
-  of them that has not run on the head of the open phase's work and
-  records each run: `commit`, the commit they ran on, `runs`, each with
+  of them that has not run on the head of the open phase's work, and
+  each whose latest run there failed (the supervisor's run, with the
+  hidden `--unrun-only`, takes only the first), and records each run: `commit`, the commit they ran on, `runs`, each with
   `check`, `commit`, `passed`, `evidence` and `since`, the phase's
   merges after the check's last run that passed, up to the one that
   made `commit`; and `none_because`, why none ran, in words, null when

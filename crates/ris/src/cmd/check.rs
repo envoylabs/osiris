@@ -51,12 +51,17 @@ pub(crate) fn check(p: &Project, names: &[String]) -> Result<Output, CliError> {
 }
 
 /// `ris after-merge`: run each check that runs after merges and has not
-/// run on the head of the open phase's work, there, in a worktree of its
-/// own, and record each run with the commit. The supervisor starts it
-/// after each merge; the person may run it. One goes at a time: one
+/// run on the head of the open phase's work, and with `again` each whose
+/// latest run there failed, there, in a worktree of its own, and record
+/// each run with the commit. The supervisor starts it after each merge,
+/// without `again`; the person runs it with. One goes at a time: one
 /// started while another goes runs nothing, and the supervisor starts
 /// the next once that one ends, on the newest commit.
-pub(crate) fn after_merge(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+pub(crate) fn after_merge(
+    p: &mut Project,
+    actor: &Actor,
+    again: ris::after_merge::Again,
+) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Other(format!(
             "refused: the checks that run after merges are run by ris, with no agent\n  \
@@ -69,14 +74,15 @@ pub(crate) fn after_merge(p: &mut Project, actor: &Actor) -> Result<Output, CliE
     let Some(held) = ris::lock::own(&ris::status::after_merge_lock_file(p))? else {
         return Ok(none_ran(None, "another run of them is going"));
     };
-    let ran = after_merge_held(p);
+    let ran = after_merge_held(p, again);
     ris::lock::let_go(held)?;
     ran
 }
 
-/// What `ris after-merge` does while it holds the lock: the runs due on
-/// the head of the open phase's work, each recorded.
-fn after_merge_held(p: &mut Project) -> Result<Output, CliError> {
+/// What `ris after-merge` does while it holds the lock: the runs on the
+/// head of the open phase's work that `again` asks for
+/// (`ris::after_merge::to_run`), each recorded.
+fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<Output, CliError> {
     let checks = p.checks.after_merge();
     let l = p.load()?;
     let Some(phase) = l.state.open_phase().map(|phase| phase.id) else {
@@ -94,11 +100,18 @@ fn after_merge_held(p: &mut Project) -> Result<Output, CliError> {
             "the head of the phase's work cannot be read: the project is not in git",
         ));
     };
-    let due = ris::after_merge::due(&l, phase, &checks, &tip);
+    let due = ris::after_merge::to_run(&l, phase, &checks, &tip, again);
     if due.is_empty() {
         return Ok(none_ran(
             Some(tip),
-            "each has run on the head of the phase's work already",
+            match again {
+                ris::after_merge::Again::Failed => {
+                    "each has passed on the head of the phase's work already"
+                }
+                ris::after_merge::Again::No => {
+                    "each has run on the head of the phase's work already"
+                }
+            },
         ));
     }
     let dir = ris::status::after_merge_dir(p);

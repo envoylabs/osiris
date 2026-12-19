@@ -49,11 +49,41 @@ pub fn run_json(r: &PhaseCheck) -> schema::AfterMergeRun {
 }
 
 /// The checks of `checks` with no run on `tip` recorded in `phase`: what
-/// a run on `tip` is for, in the order given.
+/// the supervisor starts a run on `tip` for, in the order given. A check
+/// that failed there is not among them, so a failure is not run again
+/// and again with nothing changed.
 pub fn due(l: &Loaded, phase: PhaseId, checks: &[String], tip: &CommitHash) -> Vec<String> {
+    to_run(l, phase, checks, tip, Again::No)
+}
+
+/// Whether a run takes again the checks whose latest run on the commit
+/// failed: the person's `ris after-merge` does, so that a failure that
+/// was not the code's (a test that timed out under load, a checkout that
+/// failed) can be cleared on the same commit; the supervisor's does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    Failed,
+    No,
+}
+
+/// The checks of `checks` a run on `tip` in `phase` is for, in the order
+/// given: those with no run there, and with [`Again::Failed`] those
+/// whose latest run there failed.
+pub fn to_run(
+    l: &Loaded,
+    phase: PhaseId,
+    checks: &[String],
+    tip: &CommitHash,
+    again: Again,
+) -> Vec<String> {
     checks
         .iter()
-        .filter(|check| !runs(l, phase, check).any(|r| &r.commit == tip))
+        .filter(
+            |check| match runs(l, phase, check).rev().find(|r| &r.commit == tip) {
+                None => true,
+                Some(r) => !r.passed && again == Again::Failed,
+            },
+        )
         .cloned()
         .collect()
 }
@@ -246,7 +276,8 @@ pub fn refusal(phase: PhaseId, standing: &[schema::AfterMergeCheck]) -> Option<S
     Some(format!(
         "refused: {phase}'s last commit {} has not passed {}, which run after merges\n{each}\n  \
          next: the supervisor runs them after each merge (`ris up` starts it where none is \
-         alive), or `{COMMAND}` runs them now; a failure is fixed by an item that merges",
+         alive), or `{COMMAND}` runs them now, a failed one again on the same commit; \
+         a failure of the code is fixed by an item that merges",
         short(tip),
         open.iter().map(|s| s.check.as_str()).join(", ")
     ))

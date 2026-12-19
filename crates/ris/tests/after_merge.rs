@@ -299,6 +299,42 @@ fn a_failure_names_its_merges_starts_the_auditor_and_holds_the_close() {
 }
 
 #[test]
+fn a_failure_not_of_the_code_is_cleared_by_running_it_again_on_the_same_commit() {
+    // e2e fails the first time it runs, and passes after: a failure that
+    // is not the code's, as a test that timed out under load.
+    let rig = Rig::new("again", "");
+    let once = rig.file("failed-once");
+    fs::write(
+        rig.repo.join(".osiris/checks.toml"),
+        checks(&format!("test -e {once} || {{ : > {once}; exit 1; }}")),
+    )
+    .unwrap();
+    let (_, head) = rig.merge("one.rs", "pub fn one() {}\n");
+    let failed = rig.ok("person", &["after-merge"]);
+    assert!(failed.contains("e2e FAILED on"), "{failed}");
+    rig.git(&["switch", "-q", "main"]);
+    let why = rig.refused(&["phase", "close", "--unreviewed", "--skip-reviews"]);
+    assert!(
+        why.contains("a failed one again on the same commit"),
+        "{why}"
+    );
+
+    // The supervisor does not run the failure again with nothing changed.
+    let said = rig.supervise_until_it_ends();
+    assert_eq!(rig.ran_on("e2e"), std::slice::from_ref(&head), "{said}");
+
+    // The person's run takes it again on the same commit; it passes, and
+    // the phase closes.
+    let passed = rig.ok("person", &["after-merge"]);
+    assert!(passed.contains("e2e passed on"), "{passed}");
+    assert_eq!(rig.ran_on("e2e"), [head.clone(), head]);
+    rig.ok(
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+    );
+}
+
+#[test]
 fn a_checks_file_with_no_when_line_runs_every_check_at_the_merge() {
     let rig = Rig::new("unchanged", "");
     let log = rig.file("slow-runs");

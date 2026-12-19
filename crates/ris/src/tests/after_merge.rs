@@ -126,6 +126,29 @@ fn a_check_is_due_on_a_commit_until_it_has_run_there() {
 }
 
 #[test]
+fn a_failed_check_is_run_again_on_its_commit_only_when_asked() {
+    let p = project("again");
+    merged(&p, "c1");
+    let ph = phase(&p);
+    let checks = vec!["e2e".to_owned(), "other".to_owned()];
+    ran(&p, "e2e", "c1", false);
+    ran(&p, "other", "c1", true);
+    let l = p.load().unwrap();
+    // The supervisor's run leaves the failure as it is.
+    assert!(to_run(&l, ph, &checks, &commit("c1"), Again::No).is_empty());
+    // The person's runs it again, and not the one that passed.
+    assert_eq!(to_run(&l, ph, &checks, &commit("c1"), Again::Failed), e2e());
+    // Once it passes there, nothing is left to run again.
+    ran(&p, "e2e", "c1", true);
+    let l = p.load().unwrap();
+    assert!(to_run(&l, ph, &checks, &commit("c1"), Again::Failed).is_empty());
+    assert_eq!(
+        standing(&l, ph, &e2e(), Some(&commit("c1")))[0].on_tip,
+        "passed"
+    );
+}
+
+#[test]
 fn a_failure_names_the_merges_since_the_last_pass_up_to_its_commit() {
     let p = project("since");
     let first = merged(&p, "c1");
