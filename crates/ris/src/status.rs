@@ -619,38 +619,45 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
-                work: work_of(&work, holder.as_ref(), &line, now_millis, name),
+                work: work_of(&work, holder.as_ref(), &line, now_millis, &l.state, name),
             }
         })
         .collect()
 }
 
 /// Of the work running apart from its command, `seat`'s, with where each
-/// merge stands with the merge lock that `holder` holds, and in the
-/// `line` of merges at `now` (milliseconds since the Unix epoch).
+/// merge stands with the merge lock that `holder` holds and in the
+/// `line` of merges at `now` (milliseconds since the Unix epoch), and
+/// where each item stands, `state` being the log's.
 pub fn work_of(
     work: &[crate::work::Running],
     holder: Option<&crate::merge_lock::Holder>,
     line: &crate::merge_line::Line,
     now: u64,
+    state: &ris_core::state::State,
     seat: &str,
 ) -> Vec<crate::schema::SeatWork> {
     work.iter()
         .filter(|w| w.seat == seat)
-        .map(|w| crate::schema::SeatWork {
-            item: w.item,
-            command: w.kind.word().to_owned(),
-            waited: w.waited,
-            merge_lock: holder
-                .filter(|_| w.kind == crate::work::Kind::Merge)
-                .map(|h| crate::schema::SeatMergeLock {
-                    holds: h.of == w.item.to_string(),
-                    holder: h.of.clone(),
-                    holder_seat: h.seat.clone(),
-                }),
-            merge_line: (w.kind == crate::work::Kind::Merge)
-                .then(|| waits_in(line, w.item, now))
-                .flatten(),
+        .map(|w| {
+            let stage = stage_of(w, holder, state);
+            // The work of `ris done` is at its merge once its checks have
+            // passed, as the work of `ris merge` is from its start.
+            let merges = stage != crate::schema::WorkStage::Checks;
+            crate::schema::SeatWork {
+                item: w.item,
+                command: w.kind.word().to_owned(),
+                waited: w.waited,
+                merge_lock: holder
+                    .filter(|_| merges)
+                    .map(|h| crate::schema::SeatMergeLock {
+                        holds: h.of == w.item.to_string(),
+                        holder: h.of.clone(),
+                        holder_seat: h.seat.clone(),
+                    }),
+                stage,
+                merge_line: merges.then(|| waits_in(line, w.item, now)).flatten(),
+            }
         })
         .collect()
 }
@@ -687,6 +694,35 @@ fn merge_waits(
         .find(|asked| asked.seat.0 == seat)
         .filter(|asked| crate::work::merging(root, asked.item))
         .and_then(|asked| waits_in(line, asked.item, now))
+}
+
+/// Where work `w` stands, `holder` holding the merge lock and `state`
+/// being the log's ([`work_stage`]).
+fn stage_of(
+    w: &crate::work::Running,
+    holder: Option<&crate::merge_lock::Holder>,
+    state: &ris_core::state::State,
+) -> crate::schema::WorkStage {
+    work_stage(
+        w.kind,
+        matches!(
+            state.items.get(&w.item).map(|i| &i.state),
+            Some(ItemState::Done { .. })
+        ),
+        holder.is_some_and(|h| h.of == w.item.to_string()),
+    )
+}
+
+/// Where work of `kind` stands, on an item `done` or not, whose merge
+/// `holds` the merge lock or not: the work of `ris done` runs its
+/// checks until the item is done, and then its merge.
+pub fn work_stage(kind: crate::work::Kind, done: bool, holds: bool) -> crate::schema::WorkStage {
+    use crate::schema::WorkStage;
+    match (kind, done, holds) {
+        (crate::work::Kind::Done, false, _) => WorkStage::Checks,
+        (_, _, true) => WorkStage::Merging,
+        (_, _, false) => WorkStage::MergeLine,
+    }
 }
 
 /// The lock a seat's live run holds, which also names its process.
@@ -801,10 +837,12 @@ pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
     let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
     let alive = |s: &AgentName| run_alive(p, &s.0);
     let works = |s: &AgentName| working(p, &s.0);
-    let ending = |s: &crate::supervise::Seat| crate::supervise::to_end(l, &s.name, &alive, &works);
+    let busy = |s: &crate::supervise::Seat| {
+        crate::supervise::to_end(l, &s.name, &alive, &works) || works(&s.name)
+    };
     Supervisor {
         alive: supervisor_alive(p),
-        due: crate::supervise::due(l, &supervised(p), &waiting, &ending),
+        due: crate::supervise::due(l, &supervised(p), &waiting, &busy),
     }
 }
 
@@ -1145,6 +1183,28 @@ fn checkout_said(s: &Seat) -> String {
     }
 }
 
+/// Where the item that work `w` runs for stands, in words: its checks,
+/// or its merge in the line, with what it waits for where that is known
+/// (its turn in the line of merges, then the merge lock), or merging.
+fn stage_said(w: &crate::schema::SeatWork) -> String {
+    use crate::schema::WorkStage;
+    match (w.stage, &w.merge_line, &w.merge_lock) {
+        (WorkStage::Checks, _, _) => "its checks run".to_owned(),
+        (WorkStage::Merging, _, _) => "it is merging, and holds the merge lock".to_owned(),
+        // A merge that waits its turn says what it waits for in the
+        // line; the lock is then the one ahead's.
+        (WorkStage::MergeLine, Some(line), _) => format!(
+            "its merge is in the line; {}",
+            crate::render::merge_line::seat_waits(line)
+        ),
+        (WorkStage::MergeLine, None, Some(m)) => format!(
+            "its merge is in the line; it waits for the merge lock, which {} ({}) holds",
+            m.holder, m.holder_seat
+        ),
+        (WorkStage::MergeLine, None, None) => "its merge is in the line".to_owned(),
+    }
+}
+
 /// What a seat's line says of the person's pause, where its pause is
 /// `stop_at` and it was brought up to `finishing`: a running seat under
 /// a pause is finishing, and says how far it goes.
@@ -1207,28 +1267,10 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     }
     for w in &s.work {
         line.push_str(&format!(
-            "\n{:<10} waiting on `ris {} {}`, running apart from its command{}{}",
+            "\n{:<10} {} handed over: {}",
             "",
-            w.command,
             w.item,
-            if w.waited {
-                ""
-            } else {
-                "; its command was cut off, and run again it joins the work"
-            },
-            match (&w.merge_line, &w.merge_lock) {
-                // A merge that waits its turn says what it waits for in
-                // the line; the lock is then the one ahead's.
-                (Some(line), _) => {
-                    format!("; {}", crate::render::merge_line::seat_waits(line))
-                }
-                (None, None) => String::new(),
-                (None, Some(m)) if m.holds => "; it holds the merge lock".to_owned(),
-                (None, Some(m)) => format!(
-                    "; it waits for the merge lock, which {} ({}) holds",
-                    m.holder, m.holder_seat
-                ),
-            }
+            stage_said(w)
         ));
     }
     for f in &s.faults {

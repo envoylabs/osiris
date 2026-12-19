@@ -549,9 +549,23 @@ ended for any other ending, read from how its last run ended.
 A seat has in hand the items it claimed and the items it finished that
 have not merged. `ris status` shows a seat on a done item as holding
 it, `done, not merged`, and the seat's `ris inbox` names the item with
-what it needs next: its commit, where the seat's branch has none, and
-then `ris merge`. A seat finishes what it has in hand before it claims
+what it needs next. A seat finishes what it has in hand before it claims
 another.
+
+A seat's loop is: claim, work, commit once with the item's trailers,
+then `ris done`. `ris done` hands the item over and returns at once,
+and the seat ends its session; it runs no `ris merge`. ris then runs the
+item's checks on that commit and, when they pass, its merge when its
+turn comes, with no agent running; a check that passed on the commit is
+not run again where the tree that lands is the same. `ris status` shows
+a handed-over item with where it stands: its checks running, its merge
+in the line, or merging. If a check fails or the merge is refused, the
+supervisor starts the seat again with the failure first in its inbox;
+the seat fixes it, changes its one commit and runs `ris done` again. If
+the merge lands, the seat is started again when there is more for it
+to take. A seat is not started while its hand-over's work runs. `ris
+merge I-n` stays for you, and for an item done before this loop: it
+puts the merge in the line and returns at once.
 
 The seats are started by the supervisor, one process for the project
 that `ris up` starts in the background where none is running. It is
@@ -1067,10 +1081,11 @@ ris down --now        # each seat's agent, and any checks or merge of its, are e
 - Plain `ris down` kills nothing. Each agent stops at its next claim,
   and a check or a merge already running goes on to its end, so a merge
   that has started lands.
-- `ris down --at-commit` lets each seat finish `ris done` and commit,
-  then refuses its `ris merge`, saying the commit is kept and the merge
-  waits for `ris up`, so the seat ends its session. After `ris up`, its
-  inbox names that merge as its next step. Merges are made one at a
+- `ris down --at-commit` lets each seat commit and hand its item over
+  with `ris done`, which says the merge waits for `ris up`; the item's
+  checks run, and its merge does not. After `ris up`, the seat's inbox
+  names `ris done` again as its next step, which hands the item over
+  for its merge. Merges are made one at a
   time and each runs every check, so this form stops the seats without
   waiting on a queue of merges.
 - `ris down --now` has the supervisor end each seat's agent at once,

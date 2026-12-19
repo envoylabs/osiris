@@ -119,7 +119,6 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
     );
 
     // I-2 goes ahead and merges before the person has done A-1.
-    ok(&dir, heron, &["done", "I-2"]);
     fs::write(dir.join("go.txt"), "go\n").unwrap();
     git(&dir, &["add", "-A"]);
     git(
@@ -133,7 +132,7 @@ fn an_action_blocks_and_informs_and_only_the_person_does_it() {
             "Item: I-2\nAgent: heron",
         ],
     );
-    ok(&dir, "person", &["merge", "I-2"]);
+    common::lands(&dir, heron, &["done", "I-2"]);
     let report = ok(&dir, "person", &["report"]);
     assert!(
         report.contains("I-2 merged before A-1 was done"),

@@ -692,6 +692,121 @@ fn hand_start(wake: Wake) -> Vec<Act> {
     start(Rule::Hand(wake))
 }
 
+/// rook hands I-1 over (`ris done`).
+fn hand_over(p: &Project) {
+    run(
+        p,
+        &Command::HandOver {
+            item: ItemId(1),
+            by: name("rook"),
+            commit: ris_core::ids::CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+}
+
+/// A check of I-1 that ran and failed.
+fn check_failed(p: &Project) {
+    let evidence = p.evidence.put(b"check: test\nexit: 1\n").unwrap();
+    run(
+        p,
+        &Command::CheckRan {
+            item: ItemId(1),
+            check: ris_core::ids::CheckId("test".to_owned()),
+            passed: false,
+            evidence,
+        },
+    )
+    .unwrap();
+}
+
+/// The plan for a log that moved, with rook's work running or not.
+fn plan_working(p: &Project, working: bool) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| working,
+            stopped: &|_, _| Some("holding"),
+            // A hand-over's merge is made by its work.
+            merging: &|_| working,
+            after_merge: AfterMerge::NONE,
+        },
+    )
+}
+
+/// A project where rook claimed I-1 in a run, handed it over and its
+/// session ended, `more` items beside it in the queue.
+fn handed_over(name: &str, more: usize) -> Project {
+    let p = project(name);
+    add_item(&p, "the work");
+    (0..more).for_each(|_| add_item(&p, "more work"));
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    run_stop(&p, "rook");
+    p
+}
+
+#[test]
+fn a_seat_that_handed_its_item_over_is_not_started_until_what_comes_of_it() {
+    let p = handed_over("handed", 0);
+    // Nothing starts it at once, nor while its work runs: not the item
+    // it took up in that run, which ris carries.
+    assert!(plan_working(&p, false).acts.is_empty());
+    assert!(plan_working(&p, true).acts.is_empty());
+    check_failed(&p);
+    assert!(
+        plan_working(&p, true).acts.is_empty(),
+        "not while its work still runs"
+    );
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Failed));
+}
+
+#[test]
+fn a_check_that_failed_before_the_session_ended_starts_the_seat() {
+    let p = project("failed-early");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    check_failed(&p);
+    run_stop(&p, "rook");
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Failed));
+}
+
+#[test]
+fn a_merge_that_landed_starts_the_seat_only_where_it_has_more_to_take() {
+    let landed = |name: &str, more: usize| {
+        let p = handed_over(name, more);
+        finish(&p);
+        run(
+            &p,
+            &Command::Merge {
+                item: ItemId(1),
+                commit: ris_core::ids::CommitHash("abc".to_owned()),
+            },
+        )
+        .unwrap();
+        plan_working(&p, false).acts
+    };
+    assert!(landed("landed-alone", 0).is_empty());
+    assert_eq!(landed("landed-more", 1), hand_start(Wake::Merged));
+}
+
+#[test]
+fn the_look_after_work_that_ran_applies_every_rule() {
+    let p = handed_over("look-again", 0);
+    let working = plan_working(&p, true);
+    assert_eq!(working.look_again, Some(RUN_LOOK));
+    assert!(working.every_rule_again && !working.end);
+    assert!(!plan_working(&p, false).every_rule_again);
+}
+
 #[test]
 fn a_seat_whose_finished_item_s_merge_is_refused_is_started() {
     let p = holding("hand-refused", true);

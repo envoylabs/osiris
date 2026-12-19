@@ -249,8 +249,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   not in hand, here or wherever an item in hand is spoken of);
   `next`, for each of them in the same order, its `item` and `next`,
   what it needs next in words ending in the command that carries it
-  on (`ris done` for a claimed item; for a done one `ris merge`, after
-  its commit where the seat's branch carries none);
+  on, `ris done` (after its commit where the seat's branch carries
+  none, or its fix where its hand-over failed), or while it is handed
+  over the end of the session;
   `messages`, every message sent to it, oldest first; `current`, the
   ids of those that are current, newest first: about an item not yet
   merged, retired or superseded, or sent since the open phase opened;
@@ -371,16 +372,21 @@ is `plugins and MCP servers: not named in this tool's output`.
   runs: each with `item`; `command`, `done` or `merge`; `waited`,
   whether a command waits for it, false once every command that waited
   was cut off (the work runs on to its end all the same, and the
-  command run again joins it); and `merge_lock`, for a merge, where it
+  command run again joins it), and since no command of this ris waits
+  for its work, false but for a command of an earlier one; and
+  `merge_lock`, for a merge, where it
   stands with the lock that lets one merge move the shared branch at a
-  time, or null for the work of `ris done` and where no merge records
-  holding the lock: `holds`, whether this merge holds it, false while
-  it waits for the one that does; `holder`, what the merge holding it
-  merges, an item's id, or a phase's for its closing merge; and
-  `holder_seat`, the seat that merge is for; and `merge_line`, for a
-  merge that waits its turn in the line of merges, which are made in
-  the order they were asked for, or null for the work of `ris done`,
-  for a merge whose turn it is and for one that has not asked yet:
+  time, or null for the work of `ris done` while its checks run and
+  where no merge records holding the lock: `holds`, whether this merge
+  holds it, false while it waits for the one that does; `holder`, what
+  the merge holding it merges, an item's id, or a phase's for its
+  closing merge; and `holder_seat`, the seat that merge is for; `stage`,
+  where the item stands: `checks` (the work of `ris done`, its item not
+  yet done), `merge_line` (its merge waiting its turn or the lock) or
+  `merging` (holding the lock); and `merge_line`, for a merge that
+  waits its turn in the line of merges, which are made in the order they
+  were asked for, or null for the work of `ris done` while its checks
+  run, for a merge whose turn it is and for one that has not asked yet:
   `ahead`, how many merges are ahead of it, the one being merged among
   them; `merging`, the item being merged now; `merging_seat`, the seat
   that merge is for; and `merging_seconds`, for how long that merge has
@@ -406,6 +412,14 @@ is `plugins and MCP servers: not named in this tool's output`.
   `passed`. An auditor's `ris audit` carries `after_merge_failed`, the
   latest run of each such check where that run failed, as `runs` gives
   one; empty with none and for the person.
+- `ris done`, as a seat runs it: `item`; `commit`, the commit handed
+  over; and `started`, false where the item's work was running already.
+  It returns at once; what the work records is in the log
+  (`item_handed_over`, then `check_ran`, `item_done` and the merge's
+  events).
+- `ris merge`: `item` and `commit` (as `merged at` says) where the merge
+  has landed; else `item` and `started`, the merge put in the line, and
+  false where it was running already. It returns at once.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -590,6 +604,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   the supervisor starts until its next run starts or a setup fault is
   recorded for it, with `finish: true` (left out when false) for `ris up
   --finish`, where the seat takes nothing new and its run's stop pauses
+  it; `item_handed_over` (with `item`, `by` and `commit`) when a seat's
+  `ris done`, or its `ris merge`, hands an item over for its checks and
+  merge to run with no agent; `merge_refused` is now also recorded for
+  a refusal of reason `setup`, so that the supervisor starts the seat for
   it; `seat_paused` (with `seat`) for each seat `ris down` or `ris seat
   pause` pauses, with `at` (`commit` for `ris down --at-commit`, `now`
   for `ris down --now`; left out for a pause at the seat's next claim);

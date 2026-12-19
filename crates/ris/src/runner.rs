@@ -37,9 +37,12 @@ pub fn prompt(seat: &str, role: Role) -> String {
     let work = match role {
         Role::Lead | Role::Builder => {
             "Work the loop: read `ris inbox`, take the next item from `ris ready` \
-             with `ris claim` (its output is your brief), do it, run `ris done`, \
-             commit once with the Item and Agent trailers, then `ris merge`. \
-             Repeat. An item `ris inbox` says you hold, claimed or done and not \
+             with `ris claim` (its output is your brief), do it, commit once with \
+             the Item and Agent trailers, then run `ris done`, which hands the item \
+             over: ris runs its checks and its merge with no agent running, and \
+             your session ends there. ris starts you again if a check fails or \
+             the merge is refused, with the failure first in your inbox, and when \
+             there is more work. An item `ris inbox` says you hold, claimed or done and not \
              merged, is finished first, as its next line says, before you claim \
              another. When you start and between items, also read `ris decision \
              follow-ups`, and follow up each taken decision no seat is following \

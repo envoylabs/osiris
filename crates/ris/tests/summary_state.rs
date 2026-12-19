@@ -47,7 +47,6 @@ fn state(dir: &Path) -> (String, Value) {
 
 fn work(dir: &Path, item: &str) {
     ok(dir, "heron", &["claim", item]);
-    ok(dir, "heron", &["done", item]);
     merge(dir, item);
 }
 
@@ -65,7 +64,7 @@ fn merge(dir: &Path, item: &str) {
             &format!("Item: {item}\nAgent: heron"),
         ],
     );
-    ok(dir, "person", &["merge", item]);
+    common::lands(dir, "heron", &["done", item]);
 }
 
 fn setup() -> PathBuf {
@@ -178,9 +177,8 @@ fn summary_opens_with_the_phases_state_in_one_line() {
     assert_eq!(v["set_aside"], json!(["I-1"]));
     assert_eq!(v["open_decisions"], json!(["D-1"]));
 
-    // Done and not yet merged is still in progress, with its author.
+    // Claimed and not yet merged is in progress, with its author.
     ok(&dir, "heron", &["claim", "I-2"]);
-    ok(&dir, "heron", &["done", "I-2"]);
     let (line, _) = state(&dir);
     assert!(
         line.starts_with(

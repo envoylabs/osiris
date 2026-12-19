@@ -198,7 +198,11 @@ fn next_look(actor: &Actor, look: Look) -> Result<Option<Look>, CliError> {
         match ris::log_wait::past(&look.p, look.l.state.len, deadline)? {
             Moved::To(_) => Look::of(&look.p.root, Happened::Log)?,
             Moved::Deadline => Look {
-                happened: Happened::Time,
+                happened: if plan.every_rule_again {
+                    Happened::Log
+                } else {
+                    Happened::Time
+                },
                 ..look
             },
         },

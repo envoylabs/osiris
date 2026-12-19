@@ -1,59 +1,179 @@
-//! `ris done` and `ris merge` as a seat runs them: the command starts
-//! the work apart from itself, or joins the work already running for
-//! the item, waits for it, and prints what it printed with its exit code
-//! (`ris::work`, D-229).
+//! `ris done` and `ris merge` as a seat or the person runs them: the
+//! command hands the item over, starts its work apart from itself
+//! (`ris::work`, D-229) and returns at once, without waiting for it
+//! (D-247, D-242). The work runs with no agent running: for `ris done`
+//! the item's checks on the commit handed over and then the merge, for
+//! `ris merge` the merge. A failed check and a refused merge are
+//! recorded in the log, where the supervisor finds them and starts the
+//! seat again (`ris::hand`).
 
-use std::io::Write;
-
+use ris::checks;
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris::work::{self, Kind, Stands};
-use ris_core::ids::{Actor, ItemId};
-use ris_core::primitives::ItemState;
+use ris_core::command::Command;
+use ris_core::ids::{Actor, CommitHash, ItemId};
+use ris_core::primitives::{ItemState, StopAt};
 
-/// Run the work of `kind` on `item` apart from this command, or join it
-/// where it runs, and end as it ended. A merge asked for again once it
-/// has landed, with none running, gives the merge the log records.
-pub(crate) fn apart(
-    p: &Project,
-    actor: &Actor,
-    item: ItemId,
-    kind: Kind,
-) -> Result<Output, CliError> {
-    let dir = work::dir(&p.root, item, kind);
-    if kind == Kind::Merge && work::stands(&dir) != Stands::Running {
-        let l = p.load()?;
+use super::merge::{Seen, holds_only_the_commit, worktree_status};
+use super::supervise::record;
+
+/// `ris done`: hand `item` over at the commit at the head of the seat's
+/// worktree, start its work, and say where it stands. Refused where that
+/// commit does not carry the item's `Item:` trailer (with trailers on),
+/// or where the worktree holds more than the commit, since the checks
+/// would run on that too.
+pub(crate) fn hand_over(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
+    let seat = super::agent_only(actor)?;
+    let commit = handed_commit(p, item)?;
+    record(
+        &p.root,
+        &Command::HandOver {
+            item,
+            by: seat.clone(),
+            commit: CommitHash(commit.clone()),
+        },
+    )?;
+    let l = p.load()?;
+    let started = start(p, &seat.0, item, Kind::Done)?;
+    Ok(handed_said(
+        item,
+        &commit,
+        started,
+        l.state.stop_at(&seat) == Some(StopAt::Commit),
+    ))
+}
+
+/// The commit `item` is handed over at: the head of the worktree, which
+/// carries the item's `Item:` trailer where the project has trailers on
+/// (`checks::require_trailer`). In a seat's own worktree, nothing is to
+/// be beside it, as its merge requires; the main checkout at width one
+/// is the person's, and its merge is not held to that.
+fn handed_commit(p: &Project, item: ItemId) -> Result<String, CliError> {
+    let head = checks::git_head(&p.work)?;
+    if p.config.trailers {
+        checks::require_trailer(&checks::commit_message(&p.work, &head)?, item, &head)?;
+    }
+    if !super::git::same_dir(&p.work, &p.root) {
+        holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::BeforeChecks)?;
+    }
+    Ok(head)
+}
+
+/// What `ris done` says of `item`, handed over at `commit`: that its work
+/// `started`, or was running already; and where its seat is paused at
+/// its commit (`at_commit`), that the merge waits for `ris up`.
+fn handed_said(item: ItemId, commit: &str, started: bool, at_commit: bool) -> Output {
+    let short = &commit[..commit.len().min(12)];
+    let runs = if started {
+        "ris runs its checks on it, then its merge when its turn comes"
+    } else {
+        "its work is running already, and goes on"
+    };
+    let waits = if at_commit {
+        "; you are paused at your commit, so its merge waits for `ris up`"
+    } else {
+        ""
+    };
+    Output::of(
+        format!(
+            "{item} handed over at {short}: {runs}{waits}\n  next: end your session; ris starts \
+             you again if a check fails or the merge is refused"
+        ),
+        &schema::HandedOver {
+            item,
+            commit: commit.to_owned(),
+            started,
+        },
+    )
+}
+
+/// `ris merge`: start the merge of a done `item` apart from the command,
+/// or join it where it runs, and say where it stands; a merge that has
+/// landed gives the merge the log records. A seat's request is recorded
+/// as a hand-over, as `ris done`'s is, and is refused while the seat is
+/// paused at its commit.
+pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
+    let dir = work::dir(&p.root, item, Kind::Merge);
+    let running = work::stands(&dir) == Stands::Running;
+    let l = p.load()?;
+    if !running {
         if let Some(out) = landed(&l, item) {
             return Ok(out);
         }
-        // A merge is not started by a seat paused at its commit; one
-        // already running is joined, and lands.
-        if let Actor::Agent(seat) = actor {
-            ris_core::command::merge_may_start(&l.state, seat, item).map_err(CliError::Refused)?;
-        }
+        refuse_merge(p, &l, actor, item)?;
     }
     let seat = match actor {
-        Actor::Agent(name) => name.0.clone(),
+        Actor::Agent(seat) => {
+            record(
+                &p.root,
+                &Command::HandOver {
+                    item,
+                    by: seat.clone(),
+                    commit: CommitHash(checks::git_head(&p.work)?),
+                },
+            )?;
+            seat.0.clone()
+        }
         Actor::Person => ris::project::PERSON.to_owned(),
     };
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    work::start(&dir, &std::env::current_dir()?, &seat, &args)?;
-    match work::wait(&dir, err_as_it_comes)? {
-        Some(code) => relay(&dir, code),
-        None => {
-            replay(&dir);
-            Err(died(item, kind))
-        }
-    }
+    let started = start(p, &seat, item, Kind::Merge)?;
+    Ok(merge_said(item, started, actor))
 }
 
-/// Print a piece of the work's error output as the work prints it.
-fn err_as_it_comes(fresh: &[u8]) {
-    // A reader that has gone takes nothing more; the work goes on.
-    let _ = std::io::stderr()
-        .write_all(fresh)
-        .and_then(|()| std::io::stderr().flush());
+/// Refuse a merge of `item` that is not to start, with the log as `l`
+/// holds it: one of an item that is not done, which the core refuses,
+/// and one by a seat paused at its commit.
+fn refuse_merge(p: &Project, l: &Loaded, actor: &Actor, item: ItemId) -> Result<(), CliError> {
+    if !matches!(
+        l.state.items.get(&item).map(|i| &i.state),
+        Some(ItemState::Done { .. })
+    ) {
+        record(
+            &p.root,
+            &Command::Merge {
+                item,
+                commit: CommitHash(String::new()),
+            },
+        )?;
+        unreachable!("the core refuses a merge of an item that is not done");
+    }
+    if let Actor::Agent(seat) = actor {
+        ris_core::command::merge_may_start(&l.state, seat, item).map_err(CliError::Refused)?;
+    }
+    Ok(())
+}
+
+/// What `ris merge` says of `item`'s merge, `started` or joined, as
+/// `actor` asked for it.
+fn merge_said(item: ItemId, started: bool, actor: &Actor) -> Output {
+    let stands = if started {
+        "its merge is in the line: it waits for its turn, then runs every check"
+    } else {
+        "its merge is running already, and goes on"
+    };
+    let next = match actor {
+        Actor::Agent(_) => "end your session; ris starts you again if the merge is refused",
+        Actor::Person => "`ris status` shows where it stands",
+    };
+    Output::of(
+        format!("{item}: {stands}\n  next: {next}"),
+        &schema::MergeAsked::Requested(schema::MergeRequested { item, started }),
+    )
+}
+
+/// Start the work of `kind` on `item` for `seat`, with this command's
+/// own arguments, in the directory the command runs in: whether one was
+/// started, `false` where one runs already.
+fn start(p: &Project, seat: &str, item: ItemId, kind: Kind) -> Result<bool, CliError> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    work::start(
+        &work::dir(&p.root, item, kind),
+        &std::env::current_dir()?,
+        seat,
+        &args,
+    )
 }
 
 /// The merge of `item` the log records, as `ris merge` prints one, when
@@ -65,35 +185,6 @@ fn landed(l: &Loaded, item: ItemId) -> Option<Output> {
     let commit = commit.0.clone();
     Some(Output::of(
         format!("{item} merged at {commit}"),
-        &schema::Merged { item, commit },
+        &schema::MergeAsked::Landed(schema::Merged { item, commit }),
     ))
-}
-
-/// The work's end when its worker left no exit code. Its process ended
-/// before it recorded one, by `ris down`, a kill, a failure to start or
-/// a panic; which of these is not known here, so none is named, and what
-/// it printed, printed before this, is where its cause shows.
-fn died(item: ItemId, kind: Kind) -> CliError {
-    let command = kind.word();
-    CliError::Other(format!(
-        "the work of `ris {command} {item}` ended without an outcome: its process ended before \
-         it recorded one; what it printed, if anything, is above\n  next: run `ris {command} \
-         {item}` again once what stopped it is dealt with"
-    ))
-}
-
-/// Print what the work in `dir` printed to its standard output, and exit
-/// with its code; its error output was printed as it came.
-fn relay(dir: &std::path::Path, code: u8) -> ! {
-    replay(dir);
-    std::process::exit(i32::from(code))
-}
-
-/// Print what the work in `dir` printed to its standard output, as it
-/// printed it.
-fn replay(dir: &std::path::Path) {
-    // A reader that has gone takes nothing more; the outcome stands.
-    let _ = std::io::stdout()
-        .write_all(&work::printed(dir))
-        .and_then(|()| std::io::stdout().flush());
 }

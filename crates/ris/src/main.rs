@@ -131,8 +131,8 @@ enum Cmd {
     Down {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
-        /// Each seat finishes its item and commits it: the commit is
-        /// kept and its `ris merge` is refused until `ris up`.
+        /// Each seat finishes its item, commits it and hands it over: the
+        /// commit is kept and its merge waits for `ris up`.
         #[arg(long, conflicts_with = "now")]
         at_commit: bool,
         /// End each seat's agent, and any checks or merge of its, at
@@ -1309,16 +1309,14 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             }
             None => cmd::decision::queue(p, actor, json),
         },
-        // The work of done and merge runs apart from the command; the
-        // worker started for it does it here (`ris::work`).
-        Cmd::Done { item, .. } if cli.work_in.is_none() => {
-            cmd::work::apart(p, actor, *item, ris::work::Kind::Done)
-        }
+        // Done and merge hand the item over and return; the worker started
+        // for it does the work here (`ris::work`).
+        Cmd::Done { item, .. } if cli.work_in.is_none() => cmd::work::hand_over(p, actor, *item),
         Cmd::Merge { item, .. } if cli.work_in.is_none() => {
-            cmd::work::apart(p, actor, *item, ris::work::Kind::Merge)
+            cmd::work::request_merge(p, actor, *item)
         }
-        Cmd::Done { item, evidence } => cmd::check::done(p, actor, *item, evidence),
-        Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref()),
+        Cmd::Done { item, evidence } => cmd::check::carry(p, actor, *item, evidence),
+        Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref(), None),
         Cmd::Check { names } => cmd::check::check(p, names),
         Cmd::AfterMerge { unrun_only } => cmd::check::after_merge(
             p,

@@ -1,11 +1,13 @@
-//! Work apart from the command that asked for it (D-229): the checks of
-//! `ris done`, and the checks and the merge of `ris merge`, run in a
-//! process of ris's own, a worker, so that the end of the command, of
-//! the agent tool's command that ran it or of the seat's session does
-//! not end them. The command starts the worker, waits for it through
-//! the wait port ([`crate::wake`]), and prints what the worker printed
-//! with the worker's exit code; the same command run again for the item
-//! while the worker runs joins it rather than starting a second.
+//! Work apart from the command that asked for it (D-229): the checks
+//! and then the merge of an item handed over by `ris done`, and the
+//! checks and the merge of `ris merge`, run in a process of ris's own, a
+//! worker, so that the end of the command, of the agent tool's command
+//! that ran it or of the seat's session does not end them. The command
+//! starts the worker and returns at once (D-247, D-242); what the worker
+//! records in the log is its outcome, and what it prints stays in its
+//! directory, where a seat's inbox reads it after a failure. The same
+//! command run again for the item while the worker runs starts no
+//! second.
 //!
 //! A worker is the same `ris` binary run with the command's own
 //! arguments behind [`FLAG`], which names its directory under
@@ -189,67 +191,37 @@ pub fn start(dir: &Path, cwd: &Path, seat: &str, args: &[OsString]) -> Result<bo
     Ok(true)
 }
 
-/// Block until the work in `dir` ends, through the wait port: its exit
-/// code, or `None` when its worker died without one. Holds the waiting
-/// lock shared meanwhile. What the worker puts in its error output is
-/// given to `relay` as it comes, the whole of it by the time this
-/// returns, so a line the worker says while it waits, such as the merge
-/// it waits for, reaches the command's reader while it waits.
-pub fn wait(dir: &Path, relay: impl Fn(&[u8])) -> Result<Option<u8>, CliError> {
-    use std::ops::ControlFlow::{Break, Continue};
-    let waiting = File::create(dir.join(WAITING))?;
-    waiting.lock_shared()?;
-    let change = crate::wake::Change::watch(&[dir.to_path_buf(), dir.join(ERR)]);
-    let ended = std::iter::repeat(()).try_fold(0, |shown, ()| {
-        // Where the work stands is looked at before its error output is
-        // read, so the output read after an end is the whole of it.
-        let stands = stands(dir);
-        let shown = relay_err(dir, shown, &relay);
-        match stands {
-            Stands::Running => {
-                change.wait(None);
-                Continue(shown)
-            }
-            Stands::Ended(code) => Break(Some(code)),
-            Stands::Died | Stands::Never => Break(None),
-        }
-    });
-    crate::lock::let_go(waiting)?;
-    // The fold over an endless run of wakes ends only by a break.
-    Ok(ended.break_value().flatten())
-}
-
-/// Give `relay` what the work in `dir` has put in its error output past
-/// the first `shown` bytes, and return how many it has now been given.
-fn relay_err(dir: &Path, shown: usize, relay: &impl Fn(&[u8])) -> usize {
-    let err = fs::read(dir.join(ERR)).unwrap_or_default();
-    match err.get(shown..) {
-        Some(fresh) if !fresh.is_empty() => {
-            relay(fresh);
-            err.len()
-        }
-        _ => shown,
-    }
-}
-
 /// Whether the merge of `item` in the project at `root` is being worked
-/// on: whether the worker of its `ris merge` runs. A merge that was
-/// asked for and whose worker does not run is gone from the line of
+/// on: whether the worker of its `ris merge` runs, or that of its hand-over
+/// (`ris done`), which makes the merge once the checks pass. A merge that
+/// was asked for and whose worker does not run is gone from the line of
 /// merges ([`crate::merge_line`]).
 pub fn merging(root: &Path, item: ItemId) -> bool {
-    stands(&dir(root, item, Kind::Merge)) == Stands::Running
+    [Kind::Merge, Kind::Done]
+        .into_iter()
+        .any(|kind| stands(&dir(root, item, kind)) == Stands::Running)
 }
 
 /// Whether any command waits for the work in `dir`: whether its
-/// waiting lock, which each holds shared, is held.
+/// waiting lock, which each holds shared, is held. Since `ris done` and
+/// `ris merge` return at once (D-247, D-242), no command of this ris
+/// waits; a command of an earlier one may.
 pub fn waited(dir: &Path) -> bool {
     crate::lock::held(&dir.join(WAITING))
 }
 
-/// What the work in `dir` printed to its standard output. Its error
-/// output is given as it comes, by [`wait`].
-pub fn printed(dir: &Path) -> Vec<u8> {
-    fs::read(dir.join(OUT)).unwrap_or_default()
+/// What the work in `dir` printed to its error output, with when it last
+/// wrote there, where its worker ended without success: exited non-zero,
+/// or died. `None` while it runs, where it succeeded, or where none ran.
+pub fn failed(dir: &Path) -> Option<(std::time::SystemTime, String)> {
+    match stands(dir) {
+        Stands::Ended(0) | Stands::Running | Stands::Never => None,
+        Stands::Ended(_) | Stands::Died => {
+            let err = dir.join(ERR);
+            let at = fs::metadata(&err).and_then(|m| m.modified()).ok()?;
+            Some((at, fs::read_to_string(err).unwrap_or_default()))
+        }
+    }
 }
 
 /// For the worker, as it begins: record its process id, then its

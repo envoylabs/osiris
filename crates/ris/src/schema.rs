@@ -321,9 +321,10 @@ pub enum Inbox {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct HeldNext {
     pub item: ItemId,
-    /// In words, ending in the command that carries it on: `ris done`
-    /// for a claimed item, `ris merge` for a done one, after its commit
-    /// where the seat's branch has none.
+    /// In words, ending in the command that carries it on, `ris done`,
+    /// after its commit where the seat's branch has none, or its fix
+    /// where its hand-over failed; while it is handed over, the end of
+    /// the session.
     pub next: String,
 }
 
@@ -773,11 +774,38 @@ pub struct Done {
     pub evidence: Vec<EvidenceId>,
 }
 
-/// `ris merge`.
+/// `ris merge`, for an item whose merge has landed.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Merged {
     pub item: ItemId,
     pub commit: String,
+}
+
+/// `ris done` as a seat runs it: the item handed over at `commit`, its
+/// checks and then its merge to run with no agent running. `started` is
+/// false where its work was running already.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct HandedOver {
+    pub item: ItemId,
+    pub commit: String,
+    pub started: bool,
+}
+
+/// `ris merge`, for an item whose merge is now in the line. `started`
+/// is false where it was running already.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MergeRequested {
+    pub item: ItemId,
+    pub started: bool,
+}
+
+/// `ris merge`: the merge of an item that has landed, or the merge of
+/// one now in the line.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MergeAsked {
+    Landed(Merged),
+    Requested(MergeRequested),
 }
 
 /// `ris check`.
@@ -1347,12 +1375,18 @@ pub struct SeatWork {
     /// and the command run again joins it.
     pub waited: bool,
     /// For a merge, where it stands with the merge lock: null for the
-    /// work of `ris done`, and where no merge records holding the lock.
+    /// work of `ris done` while its checks run, and where no merge
+    /// records holding the lock.
     pub merge_lock: Option<SeatMergeLock>,
+    /// Where the item it works stands: `checks`, its checks running (the
+    /// work of `ris done` on an item not yet done); `merge_line`, its
+    /// merge waiting its turn or the merge lock; `merging`, its merge
+    /// holding the lock.
+    pub stage: WorkStage,
     /// For a merge that waits its turn in the line of merges, which are
     /// made in the order they were asked for: what it waits for. Null
-    /// for the work of `ris done`, for a merge whose turn it is, and for
-    /// one that has not asked yet.
+    /// for the work of `ris done` while its checks run, for a merge whose
+    /// turn it is, and for one that has not asked yet.
     pub merge_line: Option<SeatMergeLine>,
 }
 
@@ -1368,6 +1402,16 @@ pub struct SeatMergeLine {
     pub merging_seat: String,
     /// For how many seconds that merge has had its turn.
     pub merging_seconds: u64,
+}
+
+/// Where a piece of work running apart from its command stands
+/// ([`SeatWork`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkStage {
+    Checks,
+    MergeLine,
+    Merging,
 }
 
 /// Where a merge running apart from its command stands with the merge
@@ -1904,8 +1948,8 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("eli5", g.subschema_for::<Case>()),
         ("decide", g.subschema_for::<Decide>()),
         ("check", g.subschema_for::<Checks>()),
-        ("done", g.subschema_for::<Done>()),
-        ("merge", g.subschema_for::<Merged>()),
+        ("done", g.subschema_for::<HandedOver>()),
+        ("merge", g.subschema_for::<MergeAsked>()),
         ("inbox", g.subschema_for::<Inbox>()),
         ("send", g.subschema_for::<Sent>()),
         ("show", g.subschema_for::<Show>()),

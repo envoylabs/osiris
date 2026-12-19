@@ -18,11 +18,43 @@ use super::git::git;
 pub(crate) fn inbox(p: &mut Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
     let closed = close_checked(p, actor)?;
     let l = p.load()?;
-    let commits = match actor {
-        Actor::Agent(seat) => commits_in_hand(p, &l, seat),
-        Actor::Person => BTreeMap::new(),
+    let held = match actor {
+        Actor::Agent(seat) => held(p, &l, seat),
+        Actor::Person => render::Held::default(),
     };
-    Ok(render::inbox(&l, actor, all, closed, &commits))
+    Ok(render::inbox(&l, actor, all, closed, &held))
+}
+
+/// What the inbox of `seat` shows of the items it has in hand, read from
+/// git and from their work under `.osiris/work/` ([`render::Held`]).
+fn held(p: &Project, l: &Loaded, seat: &AgentName) -> render::Held {
+    let in_hand: Vec<ItemId> = l.state.held_by(seat);
+    let working: std::collections::BTreeSet<ItemId> = ris::work::running(&p.root)
+        .into_iter()
+        .filter(|w| w.seat == seat.0 && in_hand.contains(&w.item))
+        .map(|w| w.item)
+        .collect();
+    let failed = in_hand
+        .iter()
+        .filter(|i| !working.contains(i) && l.state.handed_over.contains_key(i))
+        .filter_map(|i| hand_over_failure(p, *i).map(|why| (*i, why)))
+        .collect();
+    render::Held {
+        commits: commits_in_hand(p, l, seat),
+        working,
+        failed,
+    }
+}
+
+/// What the latest work of a hand-over of `item` printed of why it did
+/// not land, where it ended so: that of `ris done` or of `ris merge`,
+/// whichever wrote last.
+fn hand_over_failure(p: &Project, item: ItemId) -> Option<String> {
+    [ris::work::Kind::Done, ris::work::Kind::Merge]
+        .into_iter()
+        .filter_map(|kind| ris::work::failed(&ris::work::dir(&p.root, item, kind)))
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, why)| why.trim_end().to_owned())
 }
 
 /// For each done item `seat` has in hand, whether its branch carries

@@ -4,11 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use ris::checks;
-use ris::project::{CliError, Project};
+use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, CheckId, CommitHash, EvidenceId, ItemId, PhaseId};
+use ris_core::primitives::ItemState;
 
 use super::agent_only;
 
@@ -268,16 +269,8 @@ pub(crate) fn done(
     if !text.is_empty() {
         text.push('\n');
     }
-    let commit_hint = if p.config.trailers {
-        format!(
-            "commit with `Item: {item}` and `Agent: {}` as trailers",
-            p.actor()?.to_string().trim_start_matches("agent ")
-        )
-    } else {
-        "commit it as one commit".to_owned()
-    };
     text.push_str(&format!(
-        "{item} done with {} piece(s) of evidence\n  next: {commit_hint}, then `ris merge {item}`",
+        "{item} done with {} piece(s) of evidence; its merge follows",
         ids.len()
     ));
     Ok(Output::of(
@@ -300,6 +293,53 @@ fn left_for_after(after: &[String]) -> Option<String> {
             if after.len() == 1 { "it" } else { "they" },
         )
     })
+}
+
+/// The work of a hand-over (`ris done`), in its worker: the item's checks
+/// on the commit handed over, where the item is not done already, and
+/// then its merge, in which the checks that passed are not run again on
+/// a tree that is the one they passed on. The merge waits while the seat
+/// is paused at its commit, until `ris up`.
+pub(crate) fn carry(
+    p: &mut Project,
+    actor: &Actor,
+    item: ItemId,
+    evidence: &[PathBuf],
+) -> Result<Output, CliError> {
+    let seat = agent_only(actor)?;
+    let l = p.load()?;
+    let tree = super::git::git(&p.work, &["rev-parse", "HEAD^{tree}"]).map_err(CliError::Other)?;
+    let done_already = matches!(
+        l.state.items.get(&item).map(|i| &i.state),
+        Some(ItemState::Done { .. })
+    );
+    let passed = if done_already {
+        Vec::new()
+    } else {
+        done(p, actor, item, evidence)?;
+        // Those `ris done` ran: the item's checks but those left for
+        // after the merge.
+        p.checks.split(&item_checks(&l, item)).0
+    };
+    ris_core::command::merge_may_start(&p.load()?.state, &seat, item).map_err(CliError::Refused)?;
+    super::merge::merge(
+        p,
+        item,
+        None,
+        Some(&super::merge::Passed {
+            tree,
+            checks: passed,
+        }),
+    )
+}
+
+/// The names of `item`'s checks, as the log holds it in `l`.
+fn item_checks(l: &Loaded, item: ItemId) -> Vec<String> {
+    l.state
+        .items
+        .get(&item)
+        .map(|i| i.checks.iter().map(ToString::to_string).collect())
+        .unwrap_or_default()
 }
 
 /// What running an item's checks produced.
@@ -355,13 +395,15 @@ fn run_checks(p: &mut Project, item: ItemId, names: &[String]) -> Result<CheckRu
 }
 
 /// Everything a commit must pass before it merges: its trailers, the
-/// exit scan, and every project check, run in the caller's worktree.
-/// Returns the per-check lines.
+/// exit scan, and every project check, run in the caller's worktree,
+/// but those in `passed`, which passed on this commit's tree and are not
+/// run again. Returns the per-check lines.
 pub(super) fn vet_and_check(
     p: &mut Project,
     item: ItemId,
     author: &str,
     commit: &str,
+    passed: &[String],
 ) -> Result<Vec<String>, super::merge::LandingError> {
     let message = checks::commit_message(&p.work, commit)?;
     if p.config.trailers {
@@ -378,7 +420,9 @@ pub(super) fn vet_and_check(
     }
     let every: Vec<String> = p.checks.checks.keys().cloned().collect();
     let (names, after) = p.checks.split(&every);
-    let CheckRuns { lines, failed, .. } = run_checks(p, item, &names)?;
+    let (again, not_again): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|name| !passed.contains(name));
+    let CheckRuns { lines, failed, .. } = run_checks(p, item, &again)?;
     if !failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,
@@ -388,5 +432,12 @@ pub(super) fn vet_and_check(
         }
         .into());
     }
-    Ok(lines.into_iter().chain(left_for_after(&after)).collect())
+    Ok(not_again
+        .iter()
+        .map(|name| {
+            format!("{item}: check {name} passed on this tree at its hand-over; not run again")
+        })
+        .chain(lines)
+        .chain(left_for_after(&after))
+        .collect())
 }

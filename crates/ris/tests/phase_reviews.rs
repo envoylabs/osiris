@@ -84,7 +84,6 @@ fn setup(name: &str, check: &str) -> PathBuf {
 /// Claim, finish and merge `item`, its commit adding a source file.
 fn work(dir: &Path, item: &str) {
     ok(dir, "heron", &["claim", item]);
-    ok(dir, "heron", &["done", item]);
     let file = format!("src/{}.rs", item.to_lowercase().replace('-', "_"));
     fs::write(dir.join(&file), "pub fn f() {}\n").unwrap();
     git(dir, &["add", "-A"]);
@@ -99,7 +98,7 @@ fn work(dir: &Path, item: &str) {
             &format!("Item: {item}\nAgent: heron"),
         ],
     );
-    ok(dir, "person", &["merge", item]);
+    common::lands(dir, "heron", &["done", item]);
 }
 
 /// The close as the person runs it from the main line, the person's own

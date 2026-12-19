@@ -268,7 +268,6 @@ fn a_merged_item_stays_on_the_picture_with_its_link() {
         &["item", "add", "second", "--depends", "I-1"],
     );
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     fs::write(dir.join("first.txt"), "first\n").unwrap();
     git(&dir, &["add", "-A"]);
     git(
@@ -282,7 +281,7 @@ fn a_merged_item_stays_on_the_picture_with_its_link() {
             "Item: I-1\nAgent: heron",
         ],
     );
-    ok(&dir, "person", &["merge", "I-1"]);
+    common::lands(&dir, "heron", &["done", "I-1"]);
     ok(&dir, "heron", &["claim", "I-2"]);
 
     let text = ok(&dir, "person", &["summary"]);

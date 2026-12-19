@@ -174,12 +174,6 @@ const KEPT: &[(&str, &str, &str, &str)] = &[
         "a time stamped on an event the test writes; nothing waits",
     ),
     (
-        "crates/ris/tests/merge_lock_wait.rs",
-        "a_merge_waiting_for_the_lock_names_the_holder_while_it_waits",
-        BOUNDED,
-        "a channel's receive, bounded by the shared DEADLINE",
-    ),
-    (
         "crates/ris/tests/up.rs",
         "a_wait_ends_as_soon_as_its_condition_holds",
         CLOCK,

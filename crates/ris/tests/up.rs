@@ -730,7 +730,7 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
         "{inbox}"
     );
     assert!(inbox.contains("about I-1"), "{inbox}");
-    assert!(inbox.contains("`ris merge I-1`"), "{inbox}");
+    assert!(inbox.contains("`ris done I-1`"), "{inbox}");
 
     // What it is told works: the cherry-pick stops on the conflict in
     // the seat's own file, not in a rules file.
@@ -1571,10 +1571,12 @@ fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
     assert!(!line.contains("running"), "{line}");
 }
 
-/// `ris down --at-commit` lets a seat finish its item and commit it, and
-/// refuses its merge with words that say the commit is kept, that the
-/// merge waits for `ris up`, and to end the session; after `ris up`,
-/// the seat's inbox names the merge as next.
+/// `ris down --at-commit` lets a seat finish its item, commit it and hand
+/// it over: `ris done` says the merge waits for `ris up`, and the work it
+/// starts records the item done and makes no merge, with words that say
+/// the commit is kept and the merge waits for `ris up`. After `ris up`,
+/// the seat's inbox names `ris done` for the item, which hands it over
+/// again, and it lands.
 #[test]
 fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
     let rig = rook_running_with_an_item("down-at-commit");
@@ -1592,7 +1594,6 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
         status_line(&rig, "rook")
     );
 
-    rig.ok(Some("rook"), &["done", "I-1"]);
     let tree = rig.repo.with_file_name("repo-rook");
     fs::write(tree.join("work.txt"), "the work\n").unwrap();
     let git = |args: &[&str]| {
@@ -1613,9 +1614,15 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
         "Item: I-1\nAgent: rook",
     ]);
 
-    let merge = rig.ris(Some("rook"), &["merge", "I-1"]);
-    let err = String::from_utf8_lossy(&merge.stderr);
-    assert!(!merge.status.success(), "{err}");
+    let handed = common::worked(&tree, "rook", &["done", "I-1"]);
+    let out = String::from_utf8_lossy(&handed.stdout);
+    assert!(
+        out.contains("I-1 handed over at")
+            && out.contains("you are paused at your commit, so its merge waits for `ris up`"),
+        "{out}"
+    );
+    let err = String::from_utf8_lossy(&handed.stderr);
+    assert!(!handed.status.success(), "{err}");
     assert!(
         err.contains(
             "refused: rook is paused by the person at its commit: the commit of I-1 is kept, and \
@@ -1623,12 +1630,14 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
         ),
         "{err}"
     );
-    assert!(err.contains("end the session"), "{err}");
     let shown = rig.ok(None, &["show", "I-1"]);
-    assert!(shown.contains("done"), "the item stays done: {shown}");
+    assert!(
+        shown.starts_with("I-1 done "),
+        "the item is done and not merged: {shown}"
+    );
 
     // The agent ends its session; `ris up` starts it again, and its inbox
-    // names the merge as next.
+    // names the hand-over as next.
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
     rig.until_seats(&["rook"], "rook's run to stop", |r| {
         r.events("run_stopped").len() == 1
@@ -1637,7 +1646,9 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
     let up = rig.ok(None, &["up", "rook"]);
     assert!(up.contains("rook: resumed"), "{up}");
     let inbox = rig.ok(Some("rook"), &["inbox"]);
-    assert!(inbox.contains("ris merge I-1"), "{inbox}");
+    assert!(inbox.contains("then ris done I-1"), "{inbox}");
+    let landed = common::lands(&tree, "rook", &["done", "I-1"]);
+    assert!(landed.contains("I-1 merged at"), "{landed}");
 }
 
 /// `ris up --finish` starts a paused seat that holds an item to finish

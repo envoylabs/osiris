@@ -20,7 +20,16 @@
 //! - [`Wake::Once`]: an item in hand that the run which stopped did not
 //!   start with, at once: the seat is started for it once, and not again
 //!   for that item until one of the others comes, since the run started
-//!   for it begins holding it.
+//!   for it begins holding it. Not an item handed over (`ris done`),
+//!   whose checks and merge ris carries on with no agent.
+//!
+//! An item handed over waits for what comes of its work, from its
+//! hand-over on, even where that came before the run that handed it
+//! over had stopped: [`Wake::Failed`], a check of it failed;
+//! [`Wake::Refused`], its merge refused; [`Wake::Merged`], its merge
+//! landed, which the supervisor acts on only where the seat has more to
+//! take. What came before the start of the run that stopped, that run
+//! was started for, and is not counted again.
 
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, ItemId};
@@ -38,6 +47,9 @@ pub struct Hand {
     /// decision or another item. An item set aside on several is here
     /// once for each.
     pub aside: Vec<(ItemId, Blocker)>,
+    /// Of the items in hand, those handed over, each with the event of
+    /// its latest hand-over.
+    pub handed: Vec<(ItemId, u64)>,
 }
 
 impl Hand {
@@ -52,6 +64,10 @@ impl Hand {
                 .collect()
         };
         Self {
+            handed: in_hand
+                .iter()
+                .filter_map(|i| state.handed_over.get(&i.id).map(|at| (i.id, *at)))
+                .collect(),
             done: of(true),
             claimed: of(false),
             aside: state
@@ -81,12 +97,19 @@ impl Hand {
             .collect();
         all.into_iter().collect()
     }
+
+    /// Whether `item` is one of the hand's handed over before event `seq`.
+    fn handed_before(&self, item: ItemId, seq: u64) -> bool {
+        self.handed.iter().any(|(i, at)| *i == item && *at < seq)
+    }
 }
 
 /// What, of what a hand waits for, came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wake {
     Refused,
+    Failed,
+    Merged,
     Decided,
     Landed,
     Told,
@@ -98,6 +121,8 @@ impl Wake {
     pub fn said(self) -> &'static str {
         match self {
             Self::Refused => "the merge of an item it finished was refused",
+            Self::Failed => "a check of an item it handed over failed",
+            Self::Merged => "an item it handed over merged, and it has more to take",
             Self::Decided => "a decision an item it set aside waits on was taken",
             Self::Landed => "an item that an item it set aside waits on merged",
             Self::Told => "a message about its item, or to it, was sent",
@@ -106,33 +131,46 @@ impl Wake {
     }
 }
 
-/// What `hand`, `seat`'s at its stop, is woken by: the first event of
-/// `after`, the log since that stop, that one of its items waits for;
-/// else, where an item in hand is one the run that stopped did not
-/// start holding (`started_holding`), [`Wake::Once`].
+/// What `hand`, `seat`'s at its stop (event `stop`), is woken by: the
+/// first event of `after`, the log since the start of the run that
+/// stopped, that one of its items waits for; else, where an item in
+/// hand and not handed over is one that run did not start holding
+/// (`started_holding`), [`Wake::Once`].
 pub fn wakes(
     hand: &Hand,
     seat: &AgentName,
     after: &[Event],
+    stop: u64,
     started_holding: &[ItemId],
 ) -> Option<Wake> {
     after
         .iter()
-        .find_map(|e| woken_by(hand, seat, &e.structure))
+        .find_map(|e| woken_by(hand, seat, e, stop))
         .or_else(|| {
             hand.done
                 .iter()
                 .chain(&hand.claimed)
+                .filter(|i| !hand.handed.iter().any(|(h, _)| h == *i))
                 .any(|i| !started_holding.contains(i))
                 .then_some(Wake::Once)
         })
 }
 
-/// What of `hand`, `seat`'s, the event `e` is what it waits for, if
-/// anything.
-fn woken_by(hand: &Hand, seat: &AgentName, e: &Structure) -> Option<Wake> {
+/// What of `hand`, `seat`'s at its stop (event `stop`), the event `e`
+/// is what it waits for, if anything: what came of an item handed over
+/// before `e`, wherever `e` falls; anything else only after the stop.
+fn woken_by(hand: &Hand, seat: &AgentName, e: &Event, stop: u64) -> Option<Wake> {
     let aside_on = |wanted: &Blocker| hand.aside.iter().any(|(_, b)| b == wanted);
-    match e {
+    let handed = |item: &ItemId| hand.handed_before(*item, e.seq);
+    match &e.structure {
+        Structure::CheckRan {
+            item,
+            passed: false,
+            ..
+        } if handed(item) => Some(Wake::Failed),
+        Structure::MergeRefused { item, .. } if handed(item) => Some(Wake::Refused),
+        Structure::ItemMerged { item, .. } if handed(item) => Some(Wake::Merged),
+        _ if e.seq <= stop => None,
         Structure::MergeRefused { item, .. } if hand.done.contains(item) => Some(Wake::Refused),
         Structure::DecisionTaken { decision, .. } if aside_on(&Blocker::Decision(*decision)) => {
             Some(Wake::Decided)
@@ -152,9 +190,16 @@ fn woken_by(hand: &Hand, seat: &AgentName, e: &Structure) -> Option<Wake> {
 /// of its items: empty where it holds nothing.
 pub fn waits_on(hand: &Hand, seat: &AgentName) -> Vec<String> {
     let items = hand.items();
+    let handed = |i: &ItemId| hand.handed.iter().any(|(h, _)| h == i);
     hand.done
         .iter()
+        .filter(|i| !handed(i))
         .map(|i| format!("a refusal of {i}'s merge"))
+        .chain(
+            hand.handed
+                .iter()
+                .map(|(i, _)| format!("what comes of {i}'s checks and merge, handed over")),
+        )
         .chain(hand.aside.iter().map(|(i, b)| match b {
             Blocker::Decision(d) => format!("{d} to be taken, for {i}"),
             Blocker::Item(x) => format!("{x} to merge, for {i}"),

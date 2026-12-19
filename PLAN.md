@@ -214,16 +214,21 @@ most projects it is "the tests are green". A phase pauses when its items
 are done or blocked and its substantive decisions are waiting; usually
 nothing needs running at that point, only the decision queue draining.
 
-The checks of `ris done`, and the checks and the merge of `ris merge`,
-run in a process of ris's own, apart from the command that asked for
-them (D-229). The command starts that process, waits for it, and prints
-what it printed with its exit code, so a seat sees what it always saw;
-but the work's life is no longer the life of an agent tool's command,
-which the tool ends at its own limit. A command cut off leaves the work
-running to its end, with its outcome in the log; the same command run
-again for the item joins the work in progress instead of starting it
-again, and once a merge has landed it gives the merge the log records.
-Each piece of work is found by its item under `.osiris/work/`, where a
+A seat commits its item and runs `ris done`, which hands it over
+(D-247): it records `item_handed_over`, starts the item's work in a
+process of ris's own, apart from the command (D-229), and returns at
+once, and the seat's session ends. The work runs the item's checks on
+the commit and, when they pass, its merge when its turn comes, with no
+agent running; a check that passed on the commit is not run again where
+the tree that lands is the same. A seat runs no `ris merge`; `ris merge`
+stays for the person and puts the merge in the line, returning at once
+(D-242). A failed check and a refused merge are recorded in the log, and
+the supervisor starts the seat for them, with what the work printed
+first in its inbox (`hand::Wake::Failed`, `Wake::Refused`); a merge that
+lands starts it where it has more to take (`Wake::Merged`). No seat is
+started while its work runs. `ris done` run again for an item whose work
+runs starts no second copy, and once a merge has landed `ris merge`
+gives the merge the log records. Each piece of work is found by its item under `.osiris/work/`, where a
 lock its process holds for its life tells work that runs from work
 whose process died. Plain `ris down` lets a seat's work run to its end
 (D-240); `ris down --now` has the supervisor stop it with the seat's
@@ -654,7 +659,7 @@ Functional core, imperative shell; hexagonal between components.
   the log which seats the person brought up (`seat_up`) and starts the
   supervisor where none is alive. `ris down` pauses seats, and its
   `seat_paused` events say how far each goes: at its next claim, at its
-  commit (`--at-commit`, its `ris merge` refused until `ris up`), or at
+  commit (`--at-commit`, its hand-over's merge waiting until `ris up`), or at
   once (`--now`), in which case the supervisor ends the seat's run and
   any checks or merge of its (`Rule::DownNow`). `ris up --finish` writes
   `seat_up` with `finish`: the seat is started to finish what it holds,

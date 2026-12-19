@@ -49,6 +49,10 @@ fn project(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let dir = dir.canonicalize().unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    fs::write(dir.join("README"), "base\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
     ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
@@ -62,8 +66,25 @@ fn project(name: &str) -> PathBuf {
             .replace("phase_branches = true", "phase_branches = false"),
     )
     .unwrap();
+    // A hand-over's work runs the item's checks: one that passes.
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
     fs::write(dir.join("note.txt"), "done\n").unwrap();
     dir
+}
+
+/// `git <args>` in `dir`, which is to succeed.
+fn git(dir: &Path, args: &[&str]) {
+    use common::Run;
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+        .args(args)
+        .current_dir(dir)
+        .run();
+    assert!(out.status.success(), "git {}", args.join(" "));
 }
 
 #[test]
@@ -211,7 +232,24 @@ fn a_retired_item_is_not_brought_in_tagged_or_carried_over_and_the_report_counts
         &["item", "add", "still wanted", "--no-checks"],
     );
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
+    // Done and never merged: handed over with heron paused at its
+    // commit, so its merge waits.
+    git(&dir, &["add", "note.txt"]);
+    git(
+        &dir,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: note",
+            "-m",
+            "Item: I-1\nAgent: heron",
+        ],
+    );
+    ok(&dir, "person", &["down", "--at-commit", "heron"]);
+    let held = common::worked(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
+    assert!(!held.status.success(), "the merge waits for ris up");
+    ok(&dir, "person", &["seat", "resume", "heron"]);
     ok(&dir, "heron", &["claim", "I-2"]);
     ok(
         &dir,

@@ -225,6 +225,14 @@ pub enum Command {
         item: ItemId,
         commit: CommitHash,
     },
+    /// The seat that holds an item hands it over at `commit` (`ris
+    /// done`), for ris to run its checks and then its merge with no
+    /// agent running.
+    HandOver {
+        item: ItemId,
+        by: AgentName,
+        commit: CommitHash,
+    },
     /// Record that an auditor has reviewed a done or merged item.
     Audit {
         item: ItemId,
@@ -457,6 +465,7 @@ impl Command {
             Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
+            Self::HandOver { .. } => CommandKind::HandOver,
             Self::MessageSend { .. } => CommandKind::MessageSend,
             Self::Release { .. } => CommandKind::Release,
             Self::Audit { .. } => CommandKind::Audit,
@@ -825,6 +834,8 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 commit: commit.clone(),
             })])
         }
+
+        Command::HandOver { item, by, commit } => hand_over(state, kind, *item, by, commit),
 
         Command::Audit { item, by } => audit(state, kind, *item, by),
 
@@ -1222,6 +1233,33 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         effects.push(Effect::new(Structure::ItemCarries { item, decisions }));
     }
     Ok(effects)
+}
+
+/// `by` hands `item` over at `commit`: only the seat that holds it, as
+/// claimed or as the author of a done item.
+fn hand_over(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    by: &AgentName,
+    commit: &CommitHash,
+) -> Result<Vec<Effect>, Refusal> {
+    item_move(state, item, kind)?;
+    require_claimant(state, item, &Actor::Agent(by.clone()))?;
+    let i = &state.items[&item];
+    if let (ItemState::Done { .. }, Some(author)) = (&i.state, &i.author)
+        && author != by
+    {
+        return Err(Refusal::NotTheClaimant {
+            item,
+            holder: author.clone(),
+        });
+    }
+    Ok(vec![Effect::new(Structure::ItemHandedOver {
+        item,
+        by: by.clone(),
+        commit: commit.clone(),
+    })])
 }
 
 /// Whether `seat` may start a merge of `item` now: not while the person

@@ -202,6 +202,15 @@ pub enum Structure {
     MergeLeft {
         item: ItemId,
     },
+    /// The seat that holds an item handed it over at `commit` (`ris
+    /// done`): ris runs its checks on that commit and then its merge,
+    /// with no agent running, and the seat's session ends. The item's
+    /// state does not change; its checks and its merge record their own.
+    ItemHandedOver {
+        item: ItemId,
+        by: AgentName,
+        commit: CommitHash,
+    },
     /// The person replaced a ready or blocked item with another.
     ItemSuperseded {
         item: ItemId,

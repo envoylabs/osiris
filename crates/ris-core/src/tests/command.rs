@@ -178,6 +178,11 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             item,
             commit: CommitHash("def".into()),
         },
+        CommandKind::HandOver => Command::HandOver {
+            item,
+            by: agent("heron"),
+            commit: CommitHash("abc".into()),
+        },
         CommandKind::Release => Command::Release {
             item,
             by: Actor::Agent(agent("heron")),

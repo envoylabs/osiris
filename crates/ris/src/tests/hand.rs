@@ -11,10 +11,10 @@ fn rook() -> AgentName {
     AgentName("rook".to_owned())
 }
 
-/// `structure` as an event of the log since the stop.
-fn event(structure: Structure) -> Event {
+/// `structure` as event `seq` of the log.
+fn event_at(seq: u64, structure: Structure) -> Event {
     Event::new(
-        1,
+        seq,
         Hash::ZERO,
         0,
         structure,
@@ -23,10 +23,63 @@ fn event(structure: Structure) -> Event {
     )
 }
 
+/// `structure` as an event of the log since the stop, at 0.
+fn event(structure: Structure) -> Event {
+    event_at(1, structure)
+}
+
 /// What `hand` is woken by after the one event `structure`, the run that
-/// stopped having started holding `started`.
+/// stopped at event 0 having started holding `started`.
 fn woken(hand: &Hand, structure: Structure, started: &[ItemId]) -> Option<Wake> {
-    wakes(hand, &rook(), &[event(structure)], started)
+    wakes(hand, &rook(), &[event(structure)], 0, started)
+}
+
+fn failed(item: u32) -> Structure {
+    Structure::CheckRan {
+        item: ItemId(item),
+        check: ris_core::ids::CheckId("test".to_owned()),
+        passed: false,
+        evidence: ris_core::ids::EvidenceId(Hash::ZERO),
+    }
+}
+
+/// I-1 claimed and handed over at event 5; its run stopped at event 8.
+fn handed() -> Hand {
+    Hand {
+        claimed: vec![ItemId(1)],
+        handed: vec![(ItemId(1), 5)],
+        ..Hand::default()
+    }
+}
+
+/// What a hand-over waits for comes from its hand-over on, before the
+/// run that handed it over had stopped as well as after: a failed check,
+/// a refused merge, or its merge.
+#[test]
+fn an_item_handed_over_is_woken_by_what_comes_of_its_work_from_its_hand_over() {
+    let at = |seq, structure| wakes(&handed(), &rook(), &[event_at(seq, structure)], 8, &[]);
+    assert_eq!(at(6, failed(1)), Some(Wake::Failed));
+    assert_eq!(at(9, failed(1)), Some(Wake::Failed));
+    assert_eq!(at(6, refused(1)), Some(Wake::Refused));
+    assert_eq!(at(9, merged(1)), Some(Wake::Merged));
+    // Before its hand-over, and of another item, nothing.
+    assert_eq!(at(4, failed(1)), None);
+    assert_eq!(at(9, failed(2)), None);
+    // A check that passed is no failure.
+    let passed = Structure::CheckRan {
+        item: ItemId(1),
+        check: ris_core::ids::CheckId("test".to_owned()),
+        passed: true,
+        evidence: ris_core::ids::EvidenceId(Hash::ZERO),
+    };
+    assert_eq!(at(9, passed), None);
+}
+
+/// An item handed over is not one its seat is started for at once: ris
+/// carries its checks and its merge.
+#[test]
+fn an_item_handed_over_does_not_wake_its_seat_once() {
+    assert_eq!(wakes(&handed(), &rook(), &[], 8, &[]), None);
 }
 
 fn refused(item: u32) -> Structure {
@@ -123,34 +176,36 @@ fn an_item_in_hand_its_run_did_not_start_with_wakes_it_once() {
         ..Hand::default()
     };
     // Nothing came since the stop: the item its run took up wakes it.
-    assert_eq!(wakes(&hand, &rook(), &[], &[]), Some(Wake::Once));
+    assert_eq!(wakes(&hand, &rook(), &[], 0, &[]), Some(Wake::Once));
     // A run that started holding it had its go: nothing wakes it alone.
-    assert_eq!(wakes(&hand, &rook(), &[], &[ItemId(1)]), None);
+    assert_eq!(wakes(&hand, &rook(), &[], 0, &[ItemId(1)]), None);
     // An item set aside is not in hand, and does not.
     let aside = Hand {
         aside: vec![(ItemId(2), Blocker::Decision(DecisionId(3)))],
         ..Hand::default()
     };
-    assert_eq!(wakes(&aside, &rook(), &[], &[]), None);
+    assert_eq!(wakes(&aside, &rook(), &[], 0, &[]), None);
 }
 
 #[test]
 fn what_a_hand_waits_for_is_said_item_by_item() {
     let hand = Hand {
-        done: vec![ItemId(1)],
+        done: vec![ItemId(1), ItemId(6)],
         claimed: Vec::new(),
         aside: vec![
             (ItemId(2), Blocker::Decision(DecisionId(3))),
             (ItemId(4), Blocker::Item(ItemId(5))),
         ],
+        handed: vec![(ItemId(6), 2)],
     };
     assert_eq!(
         waits_on(&hand, &rook()),
         [
             "a refusal of I-1's merge",
+            "what comes of I-6's checks and merge, handed over",
             "D-3 to be taken, for I-2",
             "I-5 to merge, for I-4",
-            "a message about I-1 or I-2 or I-4 or to rook",
+            "a message about I-1 or I-2 or I-4 or I-6 or to rook",
         ]
     );
     assert!(waits_on(&Hand::default(), &rook()).is_empty());

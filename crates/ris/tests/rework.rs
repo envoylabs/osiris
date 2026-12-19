@@ -73,7 +73,6 @@ fn an_item_reworks_merged_work_and_a_line_names_the_item_that_changed_it() {
     assert!(said.contains("--kind finding --about I-1"), "{said}");
 
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     fs::write(dir.join("notes.txt"), "base line\nfirst's line\n").unwrap();
     git(&dir, &["add", "notes.txt"]);
     git(
@@ -87,7 +86,7 @@ fn an_item_reworks_merged_work_and_a_line_names_the_item_that_changed_it() {
             "Item: I-1\nAgent: heron",
         ],
     );
-    ok(&dir, "person", &["merge", "I-1"]);
+    common::lands(&dir, "heron", &["done", "I-1"]);
     ok(
         &dir,
         "heron",
@@ -167,26 +166,38 @@ fn a_line_is_found_by_its_merge_recorded_at_the_full_hash() {
     ok(&dir, "person", &["phase", "open", "rework"]);
     ok(&dir, "person", &["item", "add", "first"]);
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     fs::write(dir.join("notes.txt"), "base line\nfirst's line\n").unwrap();
     git(&dir, &["commit", "-q", "-am", "feat: first"]);
     let full = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
     let short = &full[..7];
+    // heron hands I-1 over paused at its commit: done, its merge left to
+    // the person's `ris merge`.
+    ok(&dir, "person", &["down", "--at-commit", "heron"]);
+    let held = common::worked(&dir, "heron", &["done", "I-1"]);
+    assert!(!held.status.success(), "the merge waits for ris up");
 
-    // A name that is no commit is refused, and nothing is recorded.
-    let bad = ris(&dir, "person", &["merge", "I-1", "--commit", "no-such-ref"]);
+    // A name that is no commit is refused.
+    let bad = common::worked(&dir, "person", &["merge", "I-1", "--commit", "no-such-ref"]);
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("names no commit"));
 
-    let merged = json(&dir, &["merge", "I-1", "--commit", short]);
-    assert_eq!(merged["commit"], full.as_str(), "{merged}");
+    common::lands(&dir, "person", &["merge", "I-1", "--commit", short]);
+    let merged: Vec<Value> = String::from_utf8(ris(&dir, "person", &["log"]).stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["structure"]["event"] == "item_merged")
+        .collect();
+    assert_eq!(merged.len(), 1, "{merged:?}");
+    assert_eq!(merged[0]["structure"]["commit"], full.as_str());
     let line = json(&dir, &["item", "changed", "notes.txt:2"]);
     assert_eq!(line["item"], "I-1", "{line}");
 
     // A done item's commit, not merged, whose trailer names it.
     ok(&dir, "person", &["item", "add", "second"]);
+    ok(&dir, "person", &["seat", "resume", "heron"]);
     ok(&dir, "heron", &["claim", "I-2"]);
-    ok(&dir, "heron", &["done", "I-2"]);
+    ok(&dir, "person", &["down", "--at-commit", "heron"]);
     fs::write(
         dir.join("notes.txt"),
         "base line\nfirst's line\nsecond's line\n",
@@ -203,6 +214,8 @@ fn a_line_is_found_by_its_merge_recorded_at_the_full_hash() {
             "Item: I-2\nAgent: heron",
         ],
     );
+    let held = common::worked(&dir, "heron", &["done", "I-2"]);
+    assert!(!held.status.success(), "the merge waits for ris up");
     let line = json(&dir, &["item", "changed", "notes.txt:3"]);
     assert_eq!(line["item"], Value::Null, "{line}");
 }

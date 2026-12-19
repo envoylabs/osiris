@@ -2,9 +2,20 @@
 //! what they hold, without typing into an agent's prompt.
 
 use crate::common;
-use common::ris;
+use common::{Run, ris};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
+
+/// `git <args>` in `dir`, which is to succeed.
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+        .args(args)
+        .current_dir(dir)
+        .run();
+    assert!(out.status.success(), "git {}", args.join(" "));
+}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -22,7 +33,18 @@ fn a_paused_seat_finishes_its_item_and_takes_nothing_new() {
     let dir = std::env::temp_dir().join(format!("ris-pause-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    fs::write(dir.join("README"), "base\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
     ok(&dir, "person", &["init"]);
+    // The merge of the item handed over runs the project's checks: one
+    // that passes.
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
     let config = dir.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -58,7 +80,19 @@ fn a_paused_seat_finishes_its_item_and_takes_nothing_new() {
 
     // It finishes what it holds...
     fs::write(dir.join("note.txt"), "done\n").unwrap();
-    ok(&dir, heron, &["done", "I-1", "--evidence", "note.txt"]);
+    git(&dir, &["add", "note.txt"]);
+    git(
+        &dir,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: one",
+            "-m",
+            "Item: I-1\nAgent: heron",
+        ],
+    );
+    common::lands(&dir, heron, &["done", "I-1", "--evidence", "note.txt"]);
     // ...and takes nothing new.
     let r = ris(&dir, heron, &["claim", "I-2"]);
     assert_eq!(r.status.code(), Some(2));

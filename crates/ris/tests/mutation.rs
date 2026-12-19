@@ -236,7 +236,6 @@ const NOT_YET: &[&str] = &[
     "crates/ris/tests/json_contract.rs",
     "crates/ris/tests/map.rs",
     "crates/ris/tests/map_live.rs",
-    "crates/ris/tests/merge_lock_wait.rs",
     "crates/ris/tests/newer_log.rs",
     "crates/ris/tests/one_commit.rs",
     "crates/ris/tests/one_runner.rs",

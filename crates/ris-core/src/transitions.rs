@@ -42,6 +42,9 @@ pub enum CommandKind {
     PhasePushed,
     Done,
     Merge,
+    /// The holder handing a claimed or done item over, for ris to run
+    /// its checks and then its merge with no agent running.
+    HandOver,
     MessageSend,
     /// Returning a claimed item to ready: by its holder, or the person.
     Release,
@@ -119,6 +122,7 @@ impl CommandKind {
         Self::PhasePushed,
         Self::Done,
         Self::Merge,
+        Self::HandOver,
         Self::MessageSend,
         Self::Release,
         Self::Audit,
@@ -215,6 +219,10 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         (S::Claimed, C::RaiseSubstantive, Move::To(S::Blocked)),
         (S::Claimed, C::CheckRan, Move::Stay),
         (S::Claimed, C::Done, Move::To(S::Done)),
+        // An item is handed over claimed, for its checks to run; or done,
+        // again, after its merge was refused and its commit changed.
+        (S::Claimed, C::HandOver, Move::Stay),
+        (S::Done, C::HandOver, Move::Stay),
         // Until leases arrive with the daemon, a stuck claim is released
         // by hand.
         (S::Claimed, C::Release, Move::To(S::Ready)),

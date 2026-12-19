@@ -109,6 +109,42 @@ impl Run {
         v["error"].clone()
     }
 
+    /// `ris --json <args>` as `agent`, a `ris done` or `ris merge`, with
+    /// the work it hands over waited for ([`common::worked`]): every
+    /// envelope the command and its work printed, each validated, in
+    /// order. An error envelope's kind is counted as seen.
+    fn worked(&self, agent: &str, args: &[&str]) -> Vec<Value> {
+        let all = [&["--json"][..], args].concat();
+        let out = common::worked(&self.repo, agent, &all);
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        // The command's own envelope is its data; the work's, after it,
+        // is what its merge printed, or an error.
+        let merge = ["merge", args[1]];
+        let envelopes: Vec<Value> = serde_json::Deserializer::from_str(&stdout)
+            .into_iter::<Value>()
+            .enumerate()
+            .map(|(n, v)| {
+                let v = v.unwrap();
+                let of: &[&str] = if n == 0 || v["ok"] != true {
+                    args
+                } else {
+                    &merge
+                };
+                common::validate_output(of, &serde_json::to_string(&v).unwrap());
+                v
+            })
+            .collect();
+        self.commands
+            .borrow_mut()
+            .insert(common::command_of(args).expect("a command of the schema"));
+        for e in &envelopes {
+            if let Some(kind) = e["error"]["kind"].as_str() {
+                self.errors.borrow_mut().insert(kind.to_owned());
+            }
+        }
+        envelopes
+    }
+
     fn config(&self) -> PathBuf {
         self.repo.join(".osiris/config.toml")
     }
@@ -330,7 +366,26 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.ok(None, &["check", "ok"]);
     r.fails(&r.repo, person, &["check", "bad"], "check_failed");
     r.ok(heron, &["claim", "I-4"]);
-    r.fails(&r.repo, heron, &["done", "I-4"], "checks_failed");
+    // No commit carries I-4: there is nothing to hand over.
+    r.fails(&r.repo, heron, &["done", "I-4"], "other");
+    // Handed over, its failing check is the work's error. The commit is
+    // empty, and taken back after, so that I-1 merges as one commit.
+    r.git(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "feat: nothing",
+        "-m",
+        "Item: I-4\nAgent: heron",
+    ]);
+    let handed = r.worked("heron", &["done", "I-4"]);
+    assert_eq!(
+        handed.last().unwrap()["error"]["kind"],
+        "checks_failed",
+        "{handed:?}"
+    );
+    r.git(&["reset", "-q", "--soft", "HEAD~1"]);
     r.ok(heron, &["release", "I-4"]);
     // A merge runs every declared check, so the failing one goes.
     fs::write(
@@ -353,9 +408,19 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         "-m",
         "Item: I-1\nAgent: heron",
     ]);
-    let done = r.ok(heron, &["done", "I-1"]);
-    let evidence = done["evidence"][0].as_str().expect("evidence").to_owned();
-    r.ok(heron, &["merge", "I-1"]);
+    let handed = r.worked("heron", &["done", "I-1"]);
+    assert_eq!(handed[0]["data"]["item"], "I-1", "{handed:?}");
+    assert!(
+        handed.iter().all(|e| e["ok"] == true),
+        "the hand-over lands: {handed:?}"
+    );
+    let evidence = r.ok(None, &["show", "I-1"])["evidence"][0]
+        .as_str()
+        .expect("evidence")
+        .to_owned();
+    // Merged already, `ris merge` gives the merge the log records.
+    let merged = r.ok(heron, &["merge", "I-1"]);
+    assert_eq!(merged["item"], "I-1", "{merged}");
     let changed = r.ok(None, &["item", "changed", "src/lib.rs:3"]);
     assert_eq!(changed["item"], "I-1", "{changed}");
     let base = r.ok(None, &["item", "changed", "README:1"]);

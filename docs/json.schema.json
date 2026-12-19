@@ -1226,6 +1226,11 @@
           "type": "string"
         },
         {
+          "const": "HandOver",
+          "description": "The holder handing a claimed or done item over, for ris to run\nits checks and then its merge with no agent running.",
+          "type": "string"
+        },
+        {
           "const": "Release",
           "description": "Returning a claimed item to ready: by its holder, or the person.",
           "type": "string"
@@ -1650,25 +1655,6 @@
         "built_at",
         "stale_after_seconds",
         "look_error"
-      ],
-      "type": "object"
-    },
-    "Done": {
-      "description": "`ris done`.",
-      "properties": {
-        "evidence": {
-          "items": {
-            "$ref": "#/$defs/EvidenceId"
-          },
-          "type": "array"
-        },
-        "item": {
-          "$ref": "#/$defs/ItemId"
-        }
-      },
-      "required": [
-        "item",
-        "evidence"
       ],
       "type": "object"
     },
@@ -2189,6 +2175,26 @@
       ],
       "type": "object"
     },
+    "HandedOver": {
+      "description": "`ris done` as a seat runs it: the item handed over at `commit`, its\nchecks and then its merge to run with no agent running. `started` is\nfalse where its work was running already.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "commit",
+        "started"
+      ],
+      "type": "object"
+    },
     "Hash": {
       "description": "A SHA-256 hash: 64 lowercase hex characters.",
       "pattern": "^[0-9a-f]{64}$",
@@ -2201,7 +2207,7 @@
           "$ref": "#/$defs/ItemId"
         },
         "next": {
-          "description": "In words, ending in the command that carries it on: `ris done`\nfor a claimed item, `ris merge` for a done one, after its commit\nwhere the seat's branch has none.",
+          "description": "In words, ending in the command that carries it on, `ris done`,\nafter its commit where the seat's branch has none, or its fix\nwhere its hand-over failed; while it is handed over, the end of\nthe session.",
           "type": "string"
         }
       },
@@ -3440,6 +3446,17 @@
         }
       ]
     },
+    "MergeAsked": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Merged"
+        },
+        {
+          "$ref": "#/$defs/MergeRequested"
+        }
+      ],
+      "description": "`ris merge`: the merge of an item that has landed, or the merge of\none now in the line."
+    },
     "MergeReason": {
       "description": "The stage that kept a merge from landing. Contains no command output.",
       "enum": [
@@ -3452,8 +3469,24 @@
       ],
       "type": "string"
     },
+    "MergeRequested": {
+      "description": "`ris merge`, for an item whose merge is now in the line. `started`\nis false where it was running already.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "started"
+      ],
+      "type": "object"
+    },
     "Merged": {
-      "description": "`ris merge`.",
+      "description": "`ris merge`, for an item whose merge has landed.",
       "properties": {
         "commit": {
           "type": "string"
@@ -6643,7 +6676,7 @@
               "type": "null"
             }
           ],
-          "description": "For a merge that waits its turn in the line of merges, which are\nmade in the order they were asked for: what it waits for. Null\nfor the work of `ris done`, for a merge whose turn it is, and for\none that has not asked yet."
+          "description": "For a merge that waits its turn in the line of merges, which are\nmade in the order they were asked for: what it waits for. Null\nfor the work of `ris done` while its checks run, for a merge whose\nturn it is, and for one that has not asked yet."
         },
         "merge_lock": {
           "anyOf": [
@@ -6654,7 +6687,11 @@
               "type": "null"
             }
           ],
-          "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done`, and where no merge records holding the lock."
+          "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done` while its checks run, and where no merge\nrecords holding the lock."
+        },
+        "stage": {
+          "$ref": "#/$defs/WorkStage",
+          "description": "Where the item it works stands: `checks`, its checks running (the\nwork of `ris done` on an item not yet done); `merge_line`, its\nmerge waiting its turn or the merge lock; `merging`, its merge\nholding the lock."
         },
         "waited": {
           "description": "Whether a command waits for it. False once every command that\nwaited was cut off: the work runs on to its end all the same,\nand the command run again joins it.",
@@ -6666,6 +6703,7 @@
         "command",
         "waited",
         "merge_lock",
+        "stage",
         "merge_line"
       ],
       "type": "object"
@@ -7713,6 +7751,32 @@
           "required": [
             "event",
             "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The seat that holds an item handed it over at `commit` (`ris\ndone`): ris runs its checks on that commit and then its merge,\nwith no agent running, and the seat's session ends. The item's\nstate does not change; its checks and its merge record their own.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "item_handed_over",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "by",
+            "commit"
           ],
           "type": "object"
         },
@@ -9048,6 +9112,15 @@
       ],
       "type": "object"
     },
+    "WorkStage": {
+      "description": "Where a piece of work running apart from its command stands\n([`SeatWork`]).",
+      "enum": [
+        "checks",
+        "merge_line",
+        "merging"
+      ],
+      "type": "string"
+    },
     "Worktree": {
       "description": "`ris worktree`.",
       "properties": {
@@ -9107,7 +9180,7 @@
       "$ref": "#/$defs/FollowUpRef"
     },
     "data.done": {
-      "$ref": "#/$defs/Done"
+      "$ref": "#/$defs/HandedOver"
     },
     "data.down": {
       "$ref": "#/$defs/Down"
@@ -9158,7 +9231,7 @@
       "$ref": "#/$defs/Map"
     },
     "data.merge": {
-      "$ref": "#/$defs/Merged"
+      "$ref": "#/$defs/MergeAsked"
     },
     "data.metrics": {
       "$ref": "#/$defs/Metrics"

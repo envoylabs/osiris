@@ -85,10 +85,25 @@ impl Scratch {
         );
     }
 
-    /// A check that fails: exit status 3.
+    /// A hand-over whose check fails: its work exits with status 3.
     fn check_fails(&self, agent: Option<&str>, args: &[&str]) {
-        let out = self.ris(agent, args);
+        let out = common::worked(&self.repo, agent.unwrap_or("person"), args);
         assert_eq!(out.status.code(), Some(3), "ris {}", args.join(" "));
+    }
+
+    /// A commit of `file`, written afresh, for `item` by heron, with its
+    /// trailers.
+    fn commit(&self, file: &str, item: &str) {
+        fs::write(self.repo.join(file), format!("{item}\n")).unwrap();
+        self.git(&["add", "-A"]);
+        self.git(&[
+            "commit",
+            "-q",
+            "-m",
+            "feat: the work",
+            "-m",
+            &format!("Item: {item}\nAgent: heron"),
+        ]);
     }
 
     /// `ris --json <args>` as the person: its data.
@@ -162,8 +177,10 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
     // A failed run on each of I-1 and I-3; I-2 set aside on a decision;
     // a mechanical decision, taken as it is raised.
     s.ok(heron, &["claim", "I-1"]);
+    s.commit("one.txt", "I-1");
     s.check_fails(heron, &["done", "I-1"]);
     s.ok(heron, &["claim", "I-3"]);
+    s.commit("three.txt", "I-3");
     s.check_fails(heron, &["done", "I-3"]);
     s.ok(rook, &["claim", "I-2"]);
     let raise = |agent, about: &str, class: &[&str]| {
@@ -191,23 +208,13 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
 
     // I-1's check passes once fixed, and I-1 merges; a merge runs every
     // declared check, so the one that cannot pass goes first.
-    fs::write(s.repo.join("fixed"), "").unwrap();
-    s.git(&["add", "-A"]);
-    s.git(&[
-        "commit",
-        "-q",
-        "-m",
-        "feat: the work",
-        "-m",
-        "Item: I-1\nAgent: heron",
-    ]);
-    s.ok(heron, &["done", "I-1"]);
     fs::write(
         s.repo.join(".osiris/checks.toml"),
         "[checks.fixed]\ncommand = \"test -f fixed\"\n",
     )
     .unwrap();
-    s.ok(heron, &["merge", "I-1"]);
+    s.commit("fixed", "I-1");
+    common::lands(&s.repo, "heron", &["done", "I-1"]);
     s.ok(wren, &["audit", "I-1"]);
     s.ok(
         wren,

@@ -16,7 +16,7 @@ use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output};
 
 /// The builders, in the order of their items: `rook` holds `I-1`, `kite`
 /// `I-2` and `finch` `I-3`.
@@ -73,6 +73,32 @@ fn message(seat: &str, item: &str) -> [String; 2] {
         format!("feat: {seat}"),
         format!("Item: {item}\nAgent: {seat}"),
     ]
+}
+
+/// `seat`'s item `item` done and not merged, in its worktree `tree`, as
+/// one commit that adds a file named for the seat: handed over at two
+/// commits, its own check passes and its merge is refused for the second
+/// before any check of the merge runs; the two are then made one.
+fn done_not_merged(tree: &Path, seat: &str, item: &str) {
+    let [subject, trailers] = message(seat, item);
+    let commit = |file: &str| {
+        fs::write(tree.join(file), "its file\n").unwrap();
+        git(tree, &["add", "-A"]);
+        git(tree, &["commit", "-q", "-m", &subject, "-m", &trailers]);
+    };
+    commit(&format!("{seat}.txt"));
+    commit("second.txt");
+    let out = common::worked(tree, seat, &["done", item]);
+    assert!(err(&out).contains("2 commits"), "{}", err(&out));
+    git(tree, &["reset", "-q", "--hard", "HEAD~1"]);
+}
+
+/// A merge asked for with `ris merge`, which returns at once: the
+/// worktree it was asked from, its item and what the command printed.
+struct Merge {
+    tree: PathBuf,
+    item: String,
+    asked: Output,
 }
 
 /// A project with three builders, each in a worktree of its own with its
@@ -151,11 +177,7 @@ impl Project {
             ok(&p.main, "person", &["worktree", seat]);
             let tree = p.tree(seat);
             ok(&tree, seat, &["claim", &item]);
-            fs::write(tree.join(format!("{seat}.txt")), "its file\n").unwrap();
-            ok(&tree, seat, &["done", &item]);
-            git(&tree, &["add", "-A"]);
-            let [subject, trailers] = message(seat, &item);
-            git(&tree, &["commit", "-q", "-m", &subject, "-m", &trailers]);
+            done_not_merged(&tree, seat, &item);
         });
         p
     }
@@ -165,16 +187,16 @@ impl Project {
         self.base.join(format!("proj-{seat}"))
     }
 
-    /// Start `ris merge` of `seat`'s item `item` from its worktree,
-    /// without waiting for it.
-    fn merge(&self, seat: &str, item: &str) -> Child {
-        common::ris_command(&self.tree(seat), Some(seat))
-            .args(["merge", item])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
+    /// Ask for the merge of `seat`'s item `item` from its worktree with
+    /// `ris merge`, which returns at once, its merge running apart.
+    fn merge(&self, seat: &str, item: &str) -> Merge {
+        let tree = self.tree(seat);
+        let asked = ris(&tree, seat, &["merge", item]);
+        Merge {
+            tree,
+            item: item.to_owned(),
+            asked,
+        }
     }
 
     /// The seats whose merge's check has run so far, in the order the
@@ -277,9 +299,15 @@ impl Drop for Project {
     }
 }
 
+/// What `merge` and its work printed once the work has ended
+/// ([`common::work_after`]).
+fn ended(merge: Merge) -> Output {
+    common::work_after(&merge.tree, &["merge", &merge.item], merge.asked)
+}
+
 /// A merge's output once it has ended, which must be a merge made.
-fn made(merge: Child, item: &str) -> Output {
-    let out = common::finish(merge, &format!("ris merge {item}"));
+fn made(merge: Merge, item: &str) -> Output {
+    let out = ended(merge);
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{text}{}", err(&out));
     assert!(text.contains(&format!("{item} merged at ")), "{text}");
@@ -385,7 +413,7 @@ fn a_branch_or_a_file_changed_while_the_checks_run_refuses_the_merge() {
         ],
     );
     p.go("rook", true);
-    let rook = common::finish(rook, "ris merge I-1");
+    let rook = ended(rook);
     let said = err(&rook);
     assert!(!rook.status.success(), "{said}");
     assert!(
@@ -393,7 +421,7 @@ fn a_branch_or_a_file_changed_while_the_checks_run_refuses_the_merge() {
         "{said}"
     );
     assert!(
-        said.contains("\n  next: run `ris merge I-1` again"),
+        said.contains("\n  next: run `ris done I-1` again"),
         "{said}"
     );
     assert_eq!(p.state("I-1"), "done");
@@ -403,7 +431,7 @@ fn a_branch_or_a_file_changed_while_the_checks_run_refuses_the_merge() {
     p.until_checking("kite");
     fs::write(p.tree("kite").join("stray.txt"), "not in the commit\n").unwrap();
     p.go("kite", true);
-    let kite = common::finish(kite, "ris merge I-2");
+    let kite = ended(kite);
     let said = err(&kite);
     assert!(!kite.status.success(), "{said}");
     assert!(
@@ -429,7 +457,7 @@ fn a_waiting_merge_whose_seats_work_is_ended_leaves_the_line_and_the_next_is_mad
         said.contains("the supervisor ends `ris merge I-2`"),
         "{said}"
     );
-    let kite = common::finish(kite, "ris merge I-2");
+    let kite = ended(kite);
     assert!(!kite.status.success(), "{}", err(&kite));
 
     // The leaving of kite's merge is recorded by whichever sees first
@@ -448,7 +476,7 @@ fn a_waiting_merge_whose_seats_work_is_ended_leaves_the_line_and_the_next_is_mad
 fn a_merge_refused_says_what_to_do_next_whatever_refused_it() {
     let p = Project::new("refused");
     let refused = |seat: &str, item: &str| {
-        let out = common::finish(p.merge(seat, item), &format!("ris merge {item}"));
+        let out = ended(p.merge(seat, item));
         assert!(!out.status.success(), "{}", err(&out));
         err(&out)
     };

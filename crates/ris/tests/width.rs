@@ -101,10 +101,11 @@ fn a_worktree_finds_the_shared_store_and_checks_run_in_it() {
     // The marker exists only in the worktree, so the check passes only
     // if it runs there.
     fs::write(wt.join("only-here.txt"), "x\n").unwrap();
+    commit(wt, "I-1", "heron");
     assert!(!main.join("only-here.txt").exists());
-    ok(wt, "heron", &["done", "I-1"]);
+    common::lands(wt, "heron", &["done", "I-1"]);
     let report = ok(&main, "person", &["report"]);
-    assert!(report.contains("I-1   done"), "{report}");
+    assert!(report.contains("I-1   merged"), "{report}");
 }
 
 /// Commit everything in `dir` with the item and agent trailers.
@@ -150,10 +151,8 @@ fn a_merge_that_breaks_the_combined_tree_is_refused() {
     ok(w, "wren", &["claim", "I-2"]);
 
     fs::write(h.join("a.flag"), "a\n").unwrap();
-    ok(h, "heron", &["done", "I-1"]);
     commit(h, "I-1", "heron");
     fs::write(w.join("b.flag"), "b\n").unwrap();
-    ok(w, "wren", &["done", "I-2"]);
     commit(w, "I-2", "wren");
 
     // The main checkout's own directory is read-only during the merge,
@@ -161,7 +160,7 @@ fn a_merge_that_breaks_the_combined_tree_is_refused() {
     // there, while .git and .osiris inside it stay writable.
     let perms = |mode| fs::set_permissions(&main, fs::Permissions::from_mode(mode)).unwrap();
     perms(0o555);
-    let out = ris(h, "heron", &["merge", "I-1"]);
+    let out = common::worked(h, "heron", &["done", "I-1"]);
     perms(0o755);
     assert!(
         out.status.success(),
@@ -180,7 +179,7 @@ fn a_merge_that_breaks_the_combined_tree_is_refused() {
     assert!(!main.join("a.flag").exists());
     let after_first = rev(&main, "phase/P-1");
 
-    let out = ris(w, "wren", &["merge", "I-2"]);
+    let out = common::worked(w, "wren", &["done", "I-2"]);
     assert_eq!(
         out.status.code(),
         Some(3),
@@ -220,14 +219,13 @@ fn a_conflicting_merge_is_refused_and_a_clean_one_goes_through() {
     fs::write(w.join("README"), "wren's line\n").unwrap();
     fs::write(k.join("NEW"), "kite's file\n").unwrap();
     for (dir, item, agent) in [(h, "I-1", "heron"), (w, "I-2", "wren"), (k, "I-3", "kite")] {
-        ok(dir, agent, &["done", item]);
         commit(dir, item, agent);
     }
 
-    ok(h, "heron", &["merge", "I-1"]);
+    common::lands(h, "heron", &["done", "I-1"]);
     let after_first = rev(&main, "phase/P-1");
     let wren_before = head(w);
-    let out = ris(w, "wren", &["merge", "I-2"]);
+    let out = common::worked(w, "wren", &["done", "I-2"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("conflicts with work merged"));
     let report = ok(w, "wren", &["metrics", "I-2", "--json"]);
@@ -242,16 +240,17 @@ fn a_conflicting_merge_is_refused_and_a_clean_one_goes_through() {
 
     // A change that touches nothing merged before it goes through, on
     // top of heron's.
-    ok(k, "kite", &["merge", "I-3"]);
+    common::lands(k, "kite", &["done", "I-3"]);
     assert_eq!(show(&main, "phase/P-1:README"), "heron's line\n");
     assert_eq!(show(&main, "phase/P-1:NEW"), "kite's file\n");
 }
 
-/// A merge's checks run in the seat's worktree, so they say something
-/// of the commit only while the worktree holds nothing else. A commit
-/// that fails its check, under an uncommitted edit that makes the check
-/// pass, is refused before any check runs, and the phase branch does
-/// not move; with the edit cleared the checks run on the commit.
+/// A hand-over's checks run in the seat's worktree, so they say
+/// something of the commit only while the worktree holds nothing else.
+/// A commit that fails its check, under an uncommitted edit that makes
+/// the check pass, is refused by `ris done` before any check runs, and
+/// the phase branch does not move; with the edit cleared the checks run
+/// on the commit.
 #[test]
 fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
     let (main, trees) = setup(
@@ -266,8 +265,6 @@ fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
         &["item", "add", "a value", "--check", "good"],
     );
     ok(h, "heron", &["claim", "I-1"]);
-    fs::write(h.join("value.txt"), "good\n").unwrap();
-    ok(h, "heron", &["done", "I-1"]);
     // What is committed fails the check; the edit over it passes.
     fs::write(h.join("value.txt"), "bad\n").unwrap();
     commit(h, "I-1", "heron");
@@ -275,7 +272,7 @@ fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
     fs::write(h.join("stray.txt"), "untracked\n").unwrap();
     let before = rev(&main, "phase/P-1");
 
-    let out = ris(h, "heron", &["merge", "I-1"]);
+    let out = ris(h, "heron", &["done", "I-1"]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
@@ -289,7 +286,7 @@ fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
     // and fails.
     git(h, &["checkout", "-q", "--", "value.txt"]);
     fs::remove_file(h.join("stray.txt")).unwrap();
-    let out = ris(h, "heron", &["merge", "I-1"]);
+    let out = common::worked(h, "heron", &["done", "I-1"]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(3), "{err}");
     assert!(err.contains("check good FAILED"), "{err}");
@@ -297,27 +294,25 @@ fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
 }
 
 /// A worktree that changes while the checks run did not have them run
-/// on the commit alone: here the check itself writes to a tracked file.
-/// The merge is refused after the checks pass, and nothing moves.
+/// on the commit alone: here a project check the merge runs writes a
+/// file. The merge is refused after the checks pass, and nothing moves.
+/// The item's own check writes nothing, so its hand-over reaches the
+/// merge with the worktree holding the commit alone.
 #[test]
 fn a_merge_whose_worktree_changes_under_the_checks_is_refused() {
     let (main, trees) = setup(
         "changed-under-checks",
-        "[checks.writes]\ncommand = \"echo ran >> runs.txt\"\n",
+        "[checks.ok]\ncommand = \"true\"\n\n[checks.writes]\ncommand = \"echo ran >> runs.txt\"\n",
         &["heron"],
     );
     let h = &trees[0];
-    ok(
-        &main,
-        "person",
-        &["item", "add", "a file", "--check", "writes"],
-    );
+    ok(&main, "person", &["item", "add", "a file", "--check", "ok"]);
     ok(h, "heron", &["claim", "I-1"]);
-    ok(h, "heron", &["done", "I-1"]);
+    fs::write(h.join("a"), "a\n").unwrap();
     commit(h, "I-1", "heron");
     let before = rev(&main, "phase/P-1");
 
-    let out = ris(h, "heron", &["merge", "I-1"]);
+    let out = common::worked(h, "heron", &["done", "I-1"]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
@@ -357,16 +352,15 @@ fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched(
     let land = |dir: &Path, item: &str, agent: &str, file: &str, text: &str| {
         ok(dir, agent, &["claim", item]);
         fs::write(dir.join(file), text).unwrap();
-        ok(dir, agent, &["done", item]);
         commit(dir, item, agent);
     };
     // Both seats come to hold the rules file, then heron changes it.
     land(h, "I-1", "heron", "AGENTS.md", "rules, first\n");
-    ok(h, "heron", &["merge", "I-1"]);
+    common::lands(h, "heron", &["done", "I-1"]);
     land(w, "I-2", "wren", "ONE", "one\n");
-    ok(w, "wren", &["merge", "I-2"]);
+    common::lands(w, "wren", &["done", "I-2"]);
     land(h, "I-3", "heron", "AGENTS.md", "rules, second\n");
-    ok(h, "heron", &["merge", "I-3"]);
+    common::lands(h, "heron", &["done", "I-3"]);
     let phase = rev(&main, "phase/P-1");
 
     land(w, "I-4", "wren", "TWO", "two\n");
@@ -374,7 +368,7 @@ fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched(
     let rules = w.join("AGENTS.md");
     let perms = |mode| fs::set_permissions(&rules, fs::Permissions::from_mode(mode)).unwrap();
     perms(0o444);
-    let out = ris(w, "wren", &["merge", "I-4"]);
+    let out = common::worked(w, "wren", &["done", "I-4"]);
     perms(0o644);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{err}");
@@ -390,8 +384,8 @@ fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched(
     );
     assert_eq!(rev(&main, "phase/P-1"), phase, "the phase branch stayed");
 
-    // Where the file can be written, the same merge goes through.
-    ok(w, "wren", &["merge", "I-4"]);
+    // Where the file can be written, the same hand-over goes through.
+    common::lands(w, "wren", &["done", "I-4"]);
     assert_eq!(show(&main, "phase/P-1:AGENTS.md"), "rules, second\n");
     assert_eq!(show(&main, "phase/P-1:TWO"), "two\n");
 }
@@ -414,13 +408,11 @@ fn simultaneous_merges_are_serialised() {
     ok(&w, "wren", &["claim", "I-2"]);
     fs::write(h.join("one"), "1\n").unwrap();
     fs::write(w.join("two"), "2\n").unwrap();
-    ok(&h, "heron", &["done", "I-1"]);
     commit(&h, "I-1", "heron");
-    ok(&w, "wren", &["done", "I-2"]);
     commit(&w, "I-2", "wren");
 
-    let a = std::thread::spawn(move || ris(&h, "heron", &["merge", "I-1"]));
-    let b = std::thread::spawn(move || ris(&w, "wren", &["merge", "I-2"]));
+    let a = std::thread::spawn(move || common::worked(&h, "heron", &["done", "I-1"]));
+    let b = std::thread::spawn(move || common::worked(&w, "wren", &["done", "I-2"]));
     let (a, b) = (a.join().unwrap(), b.join().unwrap());
     assert!(a.status.success(), "{}", String::from_utf8_lossy(&a.stderr));
     assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
@@ -471,9 +463,8 @@ fn closing_a_phase_merges_its_branch_into_the_main_line() {
     ok(&main, "person", &["item", "add", "a file", "--check", "ok"]);
     ok(h, "heron", &["claim", "I-1"]);
     fs::write(h.join("a"), "a\n").unwrap();
-    ok(h, "heron", &["done", "I-1"]);
     commit(h, "I-1", "heron");
-    ok(h, "heron", &["merge", "I-1"]);
+    common::lands(h, "heron", &["done", "I-1"]);
     let phase_tip = rev(&main, "phase/P-1");
 
     let out = ok(
@@ -510,9 +501,8 @@ fn a_closing_merge_that_fails_the_checks_changes_nothing() {
     );
     ok(h, "heron", &["claim", "I-1"]);
     fs::write(h.join("a.flag"), "a\n").unwrap();
-    ok(h, "heron", &["done", "I-1"]);
     commit(h, "I-1", "heron");
-    ok(h, "heron", &["merge", "I-1"]);
+    common::lands(h, "heron", &["done", "I-1"]);
 
     // Someone commits to the main line during the phase.
     fs::write(main.join("b.flag"), "b\n").unwrap();
@@ -652,14 +642,13 @@ fn trailers_and_the_closing_merge_can_be_left_to_the_git_server() {
     ok(&main, "person", &["item", "add", "a file", "--check", "ok"]);
     ok(h, "heron", &["claim", "I-1"]);
     fs::write(h.join("a"), "a\n").unwrap();
-    let out = ok(h, "heron", &["done", "I-1"]);
-    assert!(!out.contains("trailer"), "{out}");
     git(h, &["add", "-A"]);
     git(
         h,
         &["commit", "-q", "-m", "Add a, in the project's own words"],
     );
-    ok(h, "heron", &["merge", "I-1"]);
+    let out = common::lands(h, "heron", &["done", "I-1"]);
+    assert!(!out.contains("trailer"), "{out}");
     let main_before = rev(&main, "main");
     let out = ris(
         &main,

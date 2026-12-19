@@ -869,8 +869,8 @@ fn hand_back_conflict(
         })
         .and_then(|i| i.trim().parse::<ItemId>().ok());
     let merge = match item {
-        Some(i) => format!("`ris merge {i}`"),
-        None => "`ris merge` the item".to_owned(),
+        Some(i) => format!("`ris done {i}`, which hands it over"),
+        None => "`ris done` the item, which hands it over".to_owned(),
     };
     let range = format!("{}..{kept}", short(&fork));
     let body = format!(

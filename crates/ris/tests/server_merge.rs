@@ -125,7 +125,6 @@ fn setup(name: &str) -> Repos {
 fn item(here: &Path, id: &str, file: &str, text: &str) {
     ok(here, "person", &["item", "add", file, "--check", "ok"]);
     ok(here, "heron", &["claim", id]);
-    ok(here, "heron", &["done", id]);
     fs::write(here.join(file), text).unwrap();
     git(here, &["add", "-A"]);
     git(
@@ -139,7 +138,7 @@ fn item(here: &Path, id: &str, file: &str, text: &str) {
             &format!("Item: {id}\nAgent: heron"),
         ],
     );
-    ok(here, "heron", &["merge", id]);
+    common::lands(here, "heron", &["done", id]);
 }
 
 /// A phase opened on `phase/P-1` and worked: a file added by one item

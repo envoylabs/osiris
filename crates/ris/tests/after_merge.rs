@@ -136,15 +136,20 @@ impl Rig {
             .collect()
     }
 
-    /// Add an item, take it through `ris done`, commit `file` as its
-    /// work (holding `body`) and merge it: what the merge printed, and
-    /// the commit at the head of the phase's work after it.
+    /// `ris` as `agent`, and then the work it started apart from itself
+    /// waited for to its end ([`common::work_after`]).
+    fn worked(&self, agent: &str, args: &[&str]) -> Output {
+        common::work_after(&self.repo, args, self.ris(agent, args))
+    }
+
+    /// Add an item, commit `file` as its work (holding `body`) and hand
+    /// it over with `ris done`, which lands it: what its checks and its
+    /// merge printed, and the commit at the head of the phase's work
+    /// after it.
     fn merge(&self, file: &str, body: &str) -> (String, String) {
         self.ok("person", &["item", "add", file, "--check", "ok"]);
         let item = format!("I-{}", self.events("item_added").len());
         self.ok("heron", &["claim", &item]);
-        let done = self.ok("heron", &["done", &item]);
-        assert!(!done.contains("left for after"), "{done}");
         if body.is_empty() {
             fs::remove_file(self.repo.join(file)).unwrap();
         } else {
@@ -159,7 +164,13 @@ impl Rig {
             "-m",
             &format!("Item: {item}\nAgent: heron"),
         ]);
-        let merged = self.ok("heron", &["merge", &item]);
+        let out = self.worked("heron", &["done", &item]);
+        let merged = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success(),
+            "ris done {item}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         (merged, self.git(&["rev-parse", "phase/P-1"]))
     }
 

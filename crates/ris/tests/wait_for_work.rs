@@ -201,22 +201,46 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
 /// A seat whose run finished holding an item it finished and has not
 /// merged waits, and is not started again for that item alone (the
 /// unit tests of the wait show that); `ris up` starts it at once, and
-/// it is shown on the item throughout.
+/// it is shown on the item throughout. The item is finished and left
+/// unmerged by a hand-over while the seat is paused at its commit, so
+/// that its merge waits.
 #[test]
 fn a_seat_waiting_with_a_done_item_is_started_at_once_by_up() {
     let rig = Rig::new("holding");
     rig.ok(&["item", "add", "the work", "--check", "ok"]);
     rig.ok(&["worktree", "rook"]);
     let tree = rig.repo.with_file_name("repo-rook");
-    for args in [["claim", "I-1"], ["done", "I-1"]] {
-        let out = rig.ris_in(&tree, "rook", &args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    let claimed = rig.ris_in(&tree, "rook", &["claim", "I-1"]);
+    assert!(
+        claimed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&claimed.stderr)
+    );
+    rig.ok(&["down", "--at-commit", "rook"]);
+    fs::write(tree.join("work.txt"), "work\n").unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+            .args(args)
+            .current_dir(&tree)
+            .run();
+        assert!(out.status.success(), "git {}", args.join(" "));
+    };
+    git(&["add", "-A"]);
+    git(&[
+        "commit",
+        "-q",
+        "-m",
+        "feat: work",
+        "-m",
+        "Item: I-1\nAgent: rook",
+    ]);
+    let handed = common::worked(&tree, "rook", &["done", "I-1"]);
+    assert!(
+        String::from_utf8_lossy(&handed.stderr).contains("its merge waits for `ris up rook`"),
+        "{}",
+        String::from_utf8_lossy(&handed.stderr)
+    );
     rig.ok(&["up"]);
     rig.until_waiting();
     assert_eq!(rig.runs(), 1);

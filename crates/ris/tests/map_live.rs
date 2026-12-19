@@ -80,12 +80,11 @@ fn merge_an_item(dir: &Path, item: &str, file: &str) {
     );
     git(dir, &["switch", "-q", "phase/P-1"]);
     ok(dir, "heron", &["claim", item]);
-    ok(dir, "heron", &["done", item]);
     fs::write(dir.join(file), "pub fn work() {}\n").unwrap();
     git(dir, &["add", "-A"]);
     let trailers = format!("Item: {item}\nAgent: heron");
     git(dir, &["commit", "-q", "-m", "feat: work", "-m", &trailers]);
-    ok(dir, "heron", &["merge", item]);
+    common::lands(dir, "heron", &["done", item]);
     git(dir, &["switch", "-q", "main"]);
 }
 

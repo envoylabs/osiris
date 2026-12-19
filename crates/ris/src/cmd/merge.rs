@@ -19,18 +19,22 @@ use super::setup::shown_beside;
 /// `ris merge`: from the main checkout (width one) the commit is
 /// already on the phase's branch; from a seat's worktree it is rebased
 /// onto it first. Either way it is vetted and every check run before
-/// the merge is recorded.
+/// the merge is recorded, but those `passed` names as passed on the tree
+/// that lands. A refusal is recorded, but one by the core of a merge
+/// that may not start: the supervisor reads a recorded one, and starts
+/// the seat for it.
 pub(crate) fn merge(
     p: &mut Project,
     item: ItemId,
     commit: Option<&str>,
+    passed: Option<&Passed>,
 ) -> Result<Output, CliError> {
-    match land(p, item, commit) {
+    match land(p, item, commit, passed) {
         Ok(output) => Ok(output),
         Err(LandingError(reason, error)) => {
             // Recording how the merge ended must preserve the original
             // refusal. Either record takes the merge out of the line.
-            if !matches!(reason, MergeReason::State | MergeReason::Setup) {
+            if reason != MergeReason::State {
                 let _ = p.run(&Command::MergeRefused { item, reason });
             } else if in_line(p, item) {
                 let _ = p.run(&Command::MergeLeft { item });
@@ -56,7 +60,7 @@ fn with_next(item: ItemId, error: CliError) -> CliError {
     }
     CliError::Next {
         error: Box::new(error),
-        next: format!("deal with what is said above, and run `ris merge {item}` again"),
+        next: format!("deal with what is said above, and run `ris done {item}` again"),
     }
 }
 
@@ -136,10 +140,30 @@ fn line_step(
 /// line because its process is gone.
 pub(crate) fn gone_said(asked: &ris::merge_line::Asked) -> String {
     format!(
-        "{}'s merge ({}) left the line of merges: its process is gone, and `ris merge {}` \
+        "{}'s merge ({}) left the line of merges: its process is gone, and `ris done {}` \
          asks for it again",
         asked.item, asked.seat, asked.item
     )
+}
+
+/// The checks that passed on a tree, which a merge landing that same
+/// tree does not run again: a hand-over's item checks (`ris done`).
+pub(crate) struct Passed {
+    /// The tree they passed on, as git names it.
+    pub tree: String,
+    /// The checks, by name.
+    pub checks: Vec<String>,
+}
+
+/// Those of `passed` that need not run again on the tree of `commit` in
+/// `dir`: all of them where it is the tree they passed on, else none.
+fn not_again(dir: &Path, commit: &str, passed: Option<&Passed>) -> Vec<String> {
+    passed
+        .filter(|ps| {
+            git(dir, &["rev-parse", &format!("{commit}^{{tree}}")]).ok() == Some(ps.tree.clone())
+        })
+        .map(|ps| ps.checks.clone())
+        .unwrap_or_default()
 }
 
 pub(super) struct LandingError(MergeReason, CliError);
@@ -160,7 +184,12 @@ pub(super) fn form(error: CliError) -> LandingError {
     LandingError(MergeReason::CommitForm, error)
 }
 
-fn land(p: &mut Project, item: ItemId, commit: Option<&str>) -> Result<Output, LandingError> {
+fn land(
+    p: &mut Project,
+    item: ItemId,
+    commit: Option<&str>,
+    passed: Option<&Passed>,
+) -> Result<Output, LandingError> {
     // The item must be done before anything runs or resolves;
     // the core produces the refusal.
     let l = p.load()?;
@@ -177,7 +206,7 @@ fn land(p: &mut Project, item: ItemId, commit: Option<&str>) -> Result<Output, L
     let author = last_claimant(&l, item)
         .ok_or_else(|| CliError::Other(format!("{item} has no claim in the log")))?;
     let (commit, lines) = if same_dir(&p.work, &p.root) {
-        merge_in_main_checkout(p, &l, item, &author, commit)?
+        merge_in_main_checkout(p, &l, item, &author, commit, passed)?
     } else {
         if commit.is_some() {
             return Err(CliError::Other(format!(
@@ -187,7 +216,7 @@ fn land(p: &mut Project, item: ItemId, commit: Option<&str>) -> Result<Output, L
             ))
             .into());
         }
-        merge_from_worktree(p, item, &author)?
+        merge_from_worktree(p, item, &author, passed)?
     };
     let (_, _) = p.run(&Command::Merge {
         item,
@@ -219,6 +248,7 @@ fn merge_in_main_checkout(
     item: ItemId,
     author: &str,
     commit: Option<&str>,
+    passed: Option<&Passed>,
 ) -> Result<(String, Vec<String>), LandingError> {
     if let Some(phase) = ris::status::phase_branch(p, l) {
         let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
@@ -234,7 +264,8 @@ fn merge_in_main_checkout(
         None => checks::git_head(&p.work)?,
     };
     require_one_commit(p, l, item, &commit).map_err(form)?;
-    let lines = vet_and_check(p, item, author, &commit)?;
+    let skip = not_again(&p.work, &commit, passed);
+    let lines = vet_and_check(p, item, author, &commit, &skip)?;
     Ok((commit, lines))
 }
 
@@ -396,6 +427,7 @@ fn merge_from_worktree(
     p: &mut Project,
     item: ItemId,
     author: &str,
+    passed: Option<&Passed>,
 ) -> Result<(String, Vec<String>), LandingError> {
     // Before the wait for the lock, so a merge that cannot go through
     // is refused at once.
@@ -443,7 +475,7 @@ fn merge_from_worktree(
             MergeReason::Conflict,
             CliError::Other(format!(
                 "refused: {item} conflicts with work merged to {phase} before it ({})\n  \
-             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris merge {item}` again",
+             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris done {item}` again",
                 e.lines().next().unwrap_or("rebase failed")
             )),
         ));
@@ -459,7 +491,8 @@ fn merge_from_worktree(
         return Ok((commit, vec![line]));
     }
     one_commit_beyond(&count, &phase).map_err(form)?;
-    let lines = vet_and_check(p, item, author, &commit)?;
+    let skip = not_again(&p.work, &commit, passed);
+    let lines = vet_and_check(p, item, author, &commit, &skip)?;
     // The checks ran in this worktree: a change still here when they
     // end means they did not run on the commit alone. This is a second
     // look and not a watch: a change made and undone while they ran is
@@ -500,13 +533,13 @@ fn merge_left_unrecorded(log: &[&Structure], item: ItemId, commit: &str) -> bool
 /// What git reports of the worktree of `dir` that its HEAD does not
 /// hold: `git status --porcelain`, a line for each tracked file changed,
 /// staged or not, and each untracked file git does not ignore.
-fn worktree_status(dir: &Path) -> Result<String, CliError> {
+pub(super) fn worktree_status(dir: &Path) -> Result<String, CliError> {
     git(dir, &["status", "--porcelain", "--untracked-files=all"]).map_err(CliError::Other)
 }
 
 /// When a worktree was looked at for files its commit does not hold.
 #[derive(Clone, Copy)]
-enum Seen {
+pub(super) enum Seen {
     /// Before the merge starts.
     BeforeChecks,
     /// After the checks passed, before the phase branch moves.
@@ -521,7 +554,11 @@ const NAMED: usize = 10;
 /// is `worktree_status` there: any line of it refuses the merge, naming
 /// the files, since a check that passes with an uncommitted edit in the
 /// tree says nothing of the commit that merges.
-fn holds_only_the_commit(item: ItemId, status: &str, seen: Seen) -> Result<(), CliError> {
+pub(super) fn holds_only_the_commit(
+    item: ItemId,
+    status: &str,
+    seen: Seen,
+) -> Result<(), CliError> {
     // A line is two status letters, a space and the path; the first
     // line's leading space, where it has one, is trimmed with the output.
     let files: Vec<&str> = status
@@ -547,12 +584,12 @@ fn holds_only_the_commit(item: ItemId, status: &str, seen: Seen) -> Result<(), C
             "refused: your worktree holds changes that are not in {item}'s commit ({named}{more}), \
              and the checks would run on them and not on the commit alone\n  \
              next: put what belongs to {item} into its one commit (`git commit --amend`), \
-             clear the rest, and run `ris merge {item}` again"
+             clear the rest, and run `ris done {item}` again"
         ),
         Seen::AfterChecks => format!(
             "refused: your worktree changed while {item}'s checks ran ({named}{more}), \
              so they did not run on the commit alone\n  \
-             next: clear the changes and run `ris merge {item}` again, leaving the worktree \
+             next: clear the changes and run `ris done {item}` again, leaving the worktree \
              as it is until the merge ends; a file a check writes is named in .gitignore"
         ),
     }))
@@ -570,7 +607,7 @@ fn still_at(item: ItemId, commit: &str, head: &str) -> Result<(), CliError> {
     Err(CliError::Other(format!(
         "refused: your branch moved while {item}'s checks ran, from {} to {}, so they were not \
          of the commit that is there now\n  \
-         next: run `ris merge {item}` again, and leave the branch as it is from when the checks \
+         next: run `ris done {item}` again, and leave the branch as it is from when the checks \
          start until the merge ends",
         short(commit),
         short(head)
@@ -630,7 +667,7 @@ fn refuse_rebase(
     match outlook {
         RebaseOutlook::Conflict(files) => Err(CliError::Other(format!(
             "refused: {item} conflicts with work merged to {phase} before it (in {})\n  \
-             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris merge {item}` again",
+             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris done {item}` again",
             files.join(", ")
         ))),
         RebaseOutlook::Clean { rules } => {
@@ -642,7 +679,7 @@ fn refuse_rebase(
                 "refused: {phase} changed {} since your branch left it, and this seat \
                  cannot write a rules file, so it cannot rebase onto {phase}\n  \
                  next: stop and say so; the person's `ris up {author}` brings your branch \
-                 up to {phase}, and then `ris merge {item}` goes through",
+                 up to {phase}, and then `ris done {item}` goes through",
                 locked.join(", ")
             )))
         }
@@ -703,7 +740,7 @@ fn move_phase_branch(
             )
             .map_err(|e| {
                 CliError::Other(format!(
-                    "could not move {phase} to {commit}: {e}\n  next: run `ris merge {item}` again"
+                    "could not move {phase} to {commit}: {e}\n  next: run `ris done {item}` again"
                 ))
             })?;
         }

@@ -60,7 +60,7 @@ fn a_worktree_that_holds_more_than_the_commit_is_refused_naming_the_files() {
         ),
         "{why}"
     );
-    assert!(why.contains("run `ris merge I-7` again"), "{why}");
+    assert!(why.contains("run `ris done I-7` again"), "{why}");
 
     // Past ten, the rest are counted.
     let many: String = (0..13).map(|n| format!("?? f{n}\n")).collect();
@@ -140,7 +140,7 @@ fn a_rebase_is_refused_on_a_conflict_or_a_rules_file_the_seat_cannot_write() {
         why.contains("the person's `ris up rook` brings your branch"),
         "{why}"
     );
-    assert!(why.contains("`ris merge I-7` goes through"), "{why}");
+    assert!(why.contains("`ris done I-7` goes through"), "{why}");
     let why = rebase(clean(), &none).unwrap();
     assert!(why.contains("changed AGENTS.md, CLAUDE.md since"), "{why}");
 
@@ -176,7 +176,7 @@ fn a_merge_is_of_the_commit_its_checks_ran_on() {
         "{moved}"
     );
     assert!(
-        moved.contains("\n  next: run `ris merge I-7` again"),
+        moved.contains("\n  next: run `ris done I-7` again"),
         "{moved}"
     );
 }
@@ -189,11 +189,11 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     assert_eq!(
         said(CliError::Other("fatal: not a git repository".into())),
         "fatal: not a git repository\n  next: deal with what is said above, and run \
-         `ris merge I-7` again"
+         `ris done I-7` again"
     );
     // Whatever kind the error is: a failure of the store or of a file is
     // given the same step, and stays the kind of error it was.
-    let left = "\n  next: deal with what is said above, and run `ris merge I-7` again";
+    let left = "\n  next: deal with what is said above, and run `ris done I-7` again";
     let store = || CliError::Store(StoreError::Backend("database is locked".into()));
     assert_eq!(said(store()), format!("{}{left}", store()));
     assert!(matches!(

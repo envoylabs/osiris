@@ -50,16 +50,21 @@ ris ready                       # what you may claim
 ris claim I-7                   # take one; the output is your brief
 ris show I-7                    # the item in full, whenever you need it
 ...work...
-ris done I-7                    # runs the item's checks; output becomes evidence
 git commit -m "feat(scope): summary" -m "Item: I-7
 Agent: <your seat>"
-ris merge I-7                   # runs every project check and merges
+ris done I-7                    # hands the item over; then end your session
 ris inbox                       # messages to you, newest first; read between items
 ris decision follow-ups         # taken decisions waiting for their work; read between items
 # A claim refused with "paused by the person" means stop and wait.
-# A merge refused with "paused by the person at its commit" means the
-# same: your commit is kept, and the merge waits for ris up.
 ```
+
+- `ris done` hands the item over and returns at once. ris then runs
+  the item's checks on your commit and, when they pass, its merge, with
+  no agent running, and you end your session: you run no `ris merge`.
+  If a check fails or the merge is refused, ris starts you again with
+  the failure first in your inbox: fix it, change your one commit, and
+  run `ris done` again, which hands it over again. If it lands, ris
+  starts you again when there is more for you to take.
 
 - Your brief lists the messages others sent about the item, newest
   first. Read each in full (`ris show M-n`) before you start: a
@@ -69,23 +74,24 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 
 - An item lands as one commit, carrying exactly one `Item:` trailer and
   exactly one `Agent:` trailer naming your seat, unless the project has
-  turned trailers off (`ris done` says which). `ris merge` refuses
-  anything else.
-- `ris done` and `ris merge` exit 3 when a check fails. The output is
-  evidence under `.osiris/evidence/`, named in the message. Fix and run
-  again.
+  turned trailers off (`ris done` says which). `ris done` refuses a
+  hand-over whose commit does not carry the item's trailer, and the
+  merge refuses anything else.
+- A check's output is evidence under `.osiris/evidence/`, named where
+  the failure is shown.
 - An item you hold is finished before you claim another. `ris inbox`
   names each item you hold, claimed or done and not merged, with what
-  it needs next: for a done item, its one commit if your branch has
-  none, and then `ris merge`. A session that starts holding one
-  carries it on from there.
+  it needs next: while it is handed over, the end of your session;
+  after a failure, its fix and `ris done` again. A session that starts
+  holding one carries it on from there.
 - The person brings seats down with `ris down`, in one of three forms.
-  Plain, you finish, commit and merge what you hold, and your next
-  claim is refused. With `--at-commit`, you finish and commit it, and
-  your `ris merge` is refused until `ris up`. With `--now`, your session
-  is ended at once: your claims stay, and what you had not committed
-  stays in your worktree for your next session. A seat started with
-  `ris up --finish` finishes what it holds, and its claims are refused.
+  Plain, you finish, commit and hand over what you hold, it merges, and
+  your next claim is refused. With `--at-commit`, you finish, commit and
+  hand it over, and its merge waits until `ris up`. With `--now`, your
+  session is ended at once: your claims stay, and what you had not
+  committed stays in your worktree for your next session. A seat started
+  with `ris up --finish` finishes what it holds, and its claims are
+  refused.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person
@@ -114,26 +120,27 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 Each writing seat, the lead included, has its own git worktree on its
 own branch; the store is shared. The phase branch is checked out
 nowhere, and the main checkout is the person's. Commit your item on
-your branch and run `ris merge` from your worktree: it rebases your one
-commit onto the phase branch, runs every check on the result, and moves
-the phase branch forward by a ref update, one merge at a time. Merges
-are made in the order they were asked for: a merge asked for behind
-others waits its turn for as long as they take, and says which item is
-being merged and how many merges are ahead of it, as `ris status`
-does. If your change conflicts with work merged before it, or the
-combined tree fails a check, the merge is refused and nothing moves:
-rebase onto the phase branch yourself, fix, and run `ris merge` again.
-That is how a later item is kept from undoing an earlier one. Every
-refusal of a merge ends with a line that says what to do next. While
-your merge waits its turn you may still change its commit, and the
-merge takes the commit it finds when its turn comes. The checks run in
-your worktree, so from then until the merge ends the worktree holds
-that commit and nothing else, uncommitted or untracked, and your branch
-stays where it is. `ris merge` looks at the worktree before it starts,
-when its turn comes and again when the checks end, and refuses a merge
-where the worktree holds more at any of those looks or the branch has
-moved while the checks ran; a change made and undone in between is not
-seen, so make none.
+your branch and run `ris done` from your worktree: its merge rebases
+your one commit onto the phase branch, runs every check on the result,
+and moves the phase branch forward by a ref update, one merge at a
+time; a check that passed on your commit is not run again where the
+tree that lands is the same. Merges are made in the order they were
+asked for: a merge asked for behind others waits its turn for as long
+as they take, and `ris status` says which item is being merged and how
+many merges are ahead of it. If your change conflicts with work merged
+before it, or the combined tree fails a check, the merge is refused and
+nothing moves: ris starts you again, and you rebase onto the phase
+branch yourself, fix, and run `ris done` again. That is how a later
+item is kept from undoing an earlier one. Every refusal of a merge ends
+with a line that says what to do next. The merge takes the commit it
+finds when its turn comes. The checks run in your worktree, so from
+`ris done` until the merge ends the worktree holds that commit and
+nothing else, uncommitted or untracked, and your branch stays where it
+is. The worktree is looked at when you hand over, when the merge's turn
+comes and again when its checks end, and the merge is refused where the
+worktree holds more at any of those looks or the branch has moved while
+the checks ran; a change made and undone in between is not seen, so
+make none.
 
 A check the checks file marks `when = "after-merge"` is not among the
 checks `ris done` and `ris merge` run, and both say which they left
@@ -292,7 +299,7 @@ Nothing secret, and nothing that identifies a person or a machine, goes
 into harness state or into a commit: no credentials, no names or
 addresses of real people, no hostnames or usernames, no absolute paths
 (paths are relative to the repository root). `ris` scans every text
-field, and `ris merge` scans every line a commit adds and its message,
+field, and the merge scans every line a commit adds and its message,
 and refuses on a hit without echoing it. There are no exceptions. `ris
 scan` runs the same scan over the tree before you commit. A test that
 needs a planted secret or path assembles it at runtime from pieces,
@@ -897,6 +904,8 @@ item:    I-4 a lint fix
 [exit 0]
 
 $ RIS_AGENT=wren ris done I-4
+I-4 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
 [stderr] I-4: check lint FAILED (E-<hash>)
 I-4 not done: 1 check(s) failed
   next: read the evidence (E-<hash>), fix, and run again
@@ -963,7 +972,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 16
+      "len": 17
     },
     "mechanical": [
       {
@@ -1049,50 +1058,52 @@ $ ris --json report
 }
 [exit 0]
 
+$ ris merge I-2
+[stderr] refused: I-2 is ready, which does not accept Merge
+  next: see its state in `ris report`
+[exit 2]
+
+$ RIS_AGENT=heron ris done I-1
+[stderr] commit <hash> names I-4, not I-1
+  next: merge I-4, or recommit with `Item: I-1`
+[exit 1]
+
+$ RIS_AGENT=heron ris done I-1
+[stderr] commit <hash> names I-3, not I-1
+  next: merge I-3, or recommit with `Item: I-1`
+[exit 1]
+
+$ RIS_AGENT=heron ris done I-1
+I-1 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
+[stderr] commit <hash> has no `Agent:` trailer
+  next: amend with `Agent: heron` beside the `Item:` trailer
+[exit 1]
+
+$ RIS_AGENT=heron ris done I-1
+I-1 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
+[stderr] commit <hash> names agent wren, but the item was done by heron
+  next: amend with `Agent: heron`
+[exit 1]
+
 $ RIS_AGENT=wren ris done I-1
 [stderr] refused: I-1 is held by heron
   next: the item is held by heron; message them or take another item
 [exit 2]
 
 $ RIS_AGENT=heron ris done I-1
-I-1: check test passed (E-<hash>)
-I-1 done with 1 piece(s) of evidence
-  next: commit with `Item: I-1` and `Agent: heron` as trailers, then `ris merge I-1`
-[exit 0]
-
-$ ris merge I-2
-[stderr] refused: I-2 is ready, which does not accept Merge
-  next: see its state in `ris report`
-[exit 2]
-
-$ ris merge I-1
-[stderr] git rev-parse HEAD failed; pass --commit <hash>
-  next: deal with what is said above, and run `ris merge I-1` again
-[exit 1]
-
-$ ris merge I-1
-[stderr] commit <hash> names I-3, not I-1
-  next: merge I-3, or recommit with `Item: I-1`
-[exit 1]
-
-$ ris merge I-1
-[stderr] commit <hash> has no `Agent:` trailer
-  next: amend with `Agent: heron` beside the `Item:` trailer
-[exit 1]
-
-$ ris merge I-1
-[stderr] commit <hash> names agent wren, but the item was done by heron
-  next: amend with `Agent: heron`
-[exit 1]
-
-$ ris merge I-1
+I-1 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
 [stderr] I-1: check lint FAILED (E-<hash>)
 I-1: check test passed (E-<hash>)
 I-1 not merged: 1 check(s) failed
   next: read the evidence (E-<hash>), fix, and run again
 [exit 3]
 
-$ ris merge I-1
+$ RIS_AGENT=heron ris done I-1
+I-1 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
 I-1: check lint passed (E-<hash>)
 I-1: check test passed (E-<hash>)
 I-1 merged at <hash>
@@ -1114,16 +1125,15 @@ item:    I-3 the cli
 [exit 0]
 
 $ RIS_AGENT=heron ris done I-3
+I-3 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
 [stderr] refused: I-3 has no evidence attached
   next: run the item's checks, or attach evidence with `--evidence <file>`
 [exit 2]
 
 $ RIS_AGENT=heron ris done I-3 --evidence bench.txt
-I-3 done with 1 piece(s) of evidence
-  next: commit with `Item: I-3` and `Agent: heron` as trailers, then `ris merge I-3`
-[exit 0]
-
-$ ris merge I-3
+I-3 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
 [stderr] refused: commit <hash> contains what the ground rule keeps out:
   notes.txt:2: an absolute path that identifies a user or machine
   next: remove it (a test fixture assembles its canary at runtime), rotate anything that was a real secret, and run again
@@ -1139,12 +1149,16 @@ $ ris scan
 clean: 4 file(s) scanned
 [exit 0]
 
-$ ris merge I-3
+$ RIS_AGENT=heron ris done I-3
+I-3 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
 [stderr] refused: 2 commits since the last merge (<hash>); I-3 merges as one commit
   next: squash them (`git reset --soft` to that commit, then commit once with the trailers)
 [exit 1]
 
-$ ris merge I-3
+$ RIS_AGENT=heron ris done I-3
+I-3 handed over at <hash>: ris runs its checks on it, then its merge when its turn comes
+  next: end your session; ris starts you again if a check fails or the merge is refused
 I-3: check lint passed (E-<hash>)
 I-3: check test passed (E-<hash>)
 I-3 merged at <hash>
@@ -1177,10 +1191,14 @@ M-1 Question from agent wren about I-2: is the fold's interface settled?
 [exit 0]
 
 $ RIS_AGENT=wren ris inbox
+I-4: its hand-over did not land; its work said:
+  I-4: check lint FAILED (E-<hash>)
+  I-4 not done: 1 check(s) failed
+    next: read the evidence (E-<hash>), fix, and run again
 holding I-2   claimed  the fold (wren)
-  next: finish it, then ris done I-2
+  next: finish it, commit it once with its trailers, then ris done I-2
 holding I-4   claimed  a lint fix (wren)
-  next: finish it, then ris done I-4
+  next: fix what failed, above; change its one commit; then ris done I-4
 finish what you hold before you claim another
 no messages
 [exit 0]
@@ -1262,7 +1280,6 @@ I-1 merged  (phase P-1)
     D-1   sha2 or blake3?  → sha2  (agent heron, I-1)
   check runs:
     test passed (E-<hash>)
-    test passed (E-<hash>)
     lint FAILED (E-<hash>)
     test passed (E-<hash>)
     lint passed (E-<hash>)
@@ -1275,7 +1292,7 @@ I-1 merged  (phase P-1)
     output tokens: not known (no item usage report for one or more runs)
     refused merges
       check: 1
-      commit form: 3
+      commit form: 2
     rework
       after phase: []
       unscoped: []
@@ -1376,7 +1393,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 43 events, head <hash>
+log: 50 events, head <hash>
 report: <hash> (if closed now)
 previous report: <hash>
 [exit 0]
@@ -1400,7 +1417,7 @@ the report, decisions taken and failed checks: `ris report`
 [exit 0]
 
 $ ris verify
-ok: 43 events, head <hash>
+ok: 50 events, head <hash>
 [exit 0]
 
 $ ris phase close --skip-reviews
@@ -1491,7 +1508,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 51 events, head <hash>
+log: 58 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
@@ -1572,7 +1589,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 51
+      "len": 58
     },
     "mechanical": [
       {

@@ -42,6 +42,10 @@ pub struct State {
     /// nothing new, and its run's stop pauses it.
     #[serde(default)]
     pub finishing: std::collections::BTreeSet<crate::ids::AgentName>,
+    /// Each item's latest hand-over (`ItemHandedOver`), as the event that
+    /// recorded it.
+    #[serde(default)]
+    pub handed_over: BTreeMap<ItemId, u64>,
     pub actions: BTreeMap<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
@@ -715,6 +719,9 @@ impl State {
                 // started again only by `ris up`.
                 self.brought_up.remove(seat);
                 self.finishing.remove(seat);
+            }
+            Structure::ItemHandedOver { item, .. } => {
+                self.handed_over.insert(*item, seq);
             }
             Structure::SeatResumed { seat } => {
                 self.paused.remove(seat);

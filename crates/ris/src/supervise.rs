@@ -163,6 +163,11 @@ pub struct Plan {
     pub acts: Vec<Act>,
     pub look_again: Option<Duration>,
     pub end: bool,
+    /// Whether the look again, when its time comes with the log as it
+    /// was, applies every rule ([`Happened::Log`]) and not only
+    /// [`Rule::GoneRun`]: a seat's work runs, whose end writes nothing to
+    /// the log and may leave the seat to be started.
+    pub every_rule_again: bool,
 }
 
 /// A seat the supervisor starts: one the configuration has `ris up`
@@ -212,11 +217,15 @@ pub fn plan(
     let line = crate::merge_line::line(&l.log);
     let after = &looks.after_merge;
     let run_after = after_merge_due(l, after);
+    let working = |s: &Seat| (looks.working)(&s.name);
     let seat_acts = seats.iter().filter_map(|seat| {
         down_now(l, &seat.name, looks)
             .or_else(|| gone_run(l, &seat.name, looks))
             .or_else(|| match happened {
+                // No seat is started while its work runs: its item is
+                // handed over, and what comes of it starts the seat.
                 Happened::Time => None,
+                Happened::Log if working(seat) => None,
                 Happened::Log => brought_up(l, &seat.name)
                     .or_else(|| check_failed(l, seat))
                     .or_else(|| {
@@ -232,21 +241,24 @@ pub fn plan(
         .chain(gone_merges(&line, looks))
         .collect();
     // An end writes nothing to the log, nor does a process that goes, a
-    // run's, a merge's or a run's of the checks after merges, so each is
-    // looked for again in time.
+    // run's, a merge's or a run's of the checks after merges, nor the end
+    // of a seat's work, so each is looked for again in time; after work
+    // that ran, with every rule.
     let ending = |s: &Seat| down_now(l, &s.name, looks).is_some();
+    let busy = |s: &Seat| ending(s) || working(s);
     let in_line = !line.asked.is_empty();
     let look_again = (in_line
         || after.running
         || seats
             .iter()
-            .any(|s| l.state.running.contains_key(&s.name) || ending(s)))
+            .any(|s| l.state.running.contains_key(&s.name) || busy(s)))
     .then_some(RUN_LOOK);
     let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped).is_some();
     Plan {
-        end: acts.is_empty() && !in_line && !after.running && !due(l, seats, &waiting, &ending),
+        end: acts.is_empty() && !in_line && !after.running && !due(l, seats, &waiting, &busy),
         acts,
         look_again,
+        every_rule_again: seats.iter().any(working),
     }
 }
 
@@ -334,17 +346,23 @@ fn new_work(seat: &Seat, w: &Waiting) -> Option<Act> {
 /// stop wait for has come since, or it holds an item that the run which
 /// stopped did not start with (`crate::hand::wakes`).
 fn hand(l: &Loaded, seat: &Seat, w: &Waiting) -> Option<Act> {
+    let (start, holding) = started_holding(&l.log, &seat.name, w.stop);
     let after = l
         .log
         .iter()
-        .position(|e| e.seq > w.stop)
+        .position(|e| e.seq > start)
         .map_or(&[][..], |i| &l.log[i..]);
     crate::hand::wakes(
         &hand_at_stop(w, &seat.name),
         &seat.name,
         after,
-        &started_holding(&l.log, &seat.name, w.stop),
+        w.stop,
+        &holding,
     )
+    // A merge that landed starts the seat only where it has more to take.
+    .filter(|wake| {
+        *wake != Wake::Merged || !crate::wait::queue(l, &seat.name, seat.role).is_empty()
+    })
     .map(|wake| Act::Start(seat.name.clone(), Rule::Hand(wake)))
 }
 
@@ -353,16 +371,17 @@ pub fn hand_at_stop(w: &Waiting, seat: &AgentName) -> Hand {
     Hand::at(&w.at.state, seat)
 }
 
-/// The items `seat`'s run that ended at event `stop` started holding, as
-/// its `RunStarted` records them.
-fn started_holding(log: &[Event], seat: &AgentName, stop: u64) -> Vec<ItemId> {
+/// The start of `seat`'s run that ended at event `stop`, and the items
+/// it started holding, as its `RunStarted` records them; the start of
+/// the log and nothing, where none is found.
+fn started_holding(log: &[Event], seat: &AgentName, stop: u64) -> (u64, Vec<ItemId>) {
     log.iter()
         .rev()
         .filter(|e| e.seq < stop)
         .find_map(|e| match &e.structure {
             Structure::RunStarted {
                 seat: s, holding, ..
-            } if s == seat => Some(holding.clone()),
+            } if s == seat => Some((e.seq, holding.clone())),
             _ => None,
         })
         .unwrap_or_default()
@@ -440,19 +459,19 @@ pub fn latest_stop(log: &[Event], seat: &AgentName) -> Option<u64> {
 /// Whether any of `seats` is due to be started, ended or to have its
 /// stop recorded, or waits for more work, with the log as `l` holds it:
 /// what a supervisor would act on, so that its absence is worth saying.
-/// `waiting` says whether a seat waits for more work, and `ending`
-/// whether it is to be ended ([`Rule::DownNow`]).
+/// `waiting` says whether a seat waits for more work, and `busy`
+/// whether it is to be ended ([`Rule::DownNow`]) or its work runs.
 pub fn due(
     l: &Loaded,
     seats: &[Seat],
     waiting: &dyn Fn(&Seat) -> bool,
-    ending: &dyn Fn(&Seat) -> bool,
+    busy: &dyn Fn(&Seat) -> bool,
 ) -> bool {
     seats.iter().any(|s| {
         l.state.running.contains_key(&s.name)
             || (l.state.brought_up.contains(&s.name) && idle(l, &s.name))
             || waiting(s)
-            || ending(s)
+            || busy(s)
     })
 }
 
