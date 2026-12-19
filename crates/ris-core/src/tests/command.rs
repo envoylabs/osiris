@@ -663,6 +663,53 @@ fn only_the_person_supersedes_and_only_with_a_live_item() {
     );
 }
 
+/// A superseded item is final: it is not claimed and not superseded
+/// again, and nothing is replaced by it.
+#[test]
+fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
+    let mut h = item_in(ItemStateKind::Superseded);
+    h.must(Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t("a third"),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: None,
+    });
+    let claimed = h.run(Command::Claim {
+        item: ItemId(1),
+        agent: agent("heron"),
+    });
+    assert!(
+        matches!(
+            claimed,
+            Err(Refusal::IllegalItemTransition {
+                state: "superseded",
+                ..
+            })
+        ),
+        "{claimed:?}"
+    );
+    let again = h.run(supersede(ItemId(1), ItemId(3), Actor::Person));
+    assert!(
+        matches!(
+            again,
+            Err(Refusal::IllegalItemTransition {
+                state: "superseded",
+                ..
+            })
+        ),
+        "{again:?}"
+    );
+    assert_eq!(
+        h.run(supersede(ItemId(3), ItemId(1), Actor::Person)),
+        Err(Refusal::NotAReplacement {
+            item: ItemId(3),
+            by: ItemId(1)
+        })
+    );
+}
+
 #[test]
 fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
     let mut h = item_in(ItemStateKind::Ready);

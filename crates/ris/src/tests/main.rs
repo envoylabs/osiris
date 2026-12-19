@@ -103,3 +103,45 @@ fn the_schema_has_the_data_of_every_command_and_of_no_other() {
         .collect();
     assert_eq!(described, commands);
 }
+
+/// A command `ris` refuses ends with 2, whether the core refused it,
+/// the seat's role did, nobody said who was acting, or the scan found
+/// something; a failed check ends it with 3 and any other failure with
+/// 1. A next step said after an error leaves its code as it was.
+#[test]
+fn a_refusal_exits_with_2_a_failed_check_with_3_and_any_other_failure_with_1() {
+    use ris::project::CliError;
+    let refused = || CliError::Refused(ris_core::Refusal::NoOpenPhase);
+    assert_eq!(super::exit_code(&refused()), 2);
+    assert_eq!(super::exit_code(&CliError::NoActor(Vec::new())), 2);
+    assert_eq!(
+        super::exit_code(&CliError::RoleForbids {
+            seat: "wren".to_owned(),
+            role: ris::config::Role::Auditor,
+            what: "claims an item",
+        }),
+        2
+    );
+    assert_eq!(
+        super::exit_code(&CliError::Leak {
+            what: "working tree".to_owned(),
+            hits: Vec::new(),
+        }),
+        2
+    );
+    assert_eq!(
+        super::exit_code(&CliError::CheckFailed { lines: Vec::new() }),
+        3
+    );
+    assert_eq!(
+        super::exit_code(&CliError::UnknownAgent("nobody".to_owned())),
+        1
+    );
+    assert_eq!(
+        super::exit_code(&CliError::Next {
+            error: Box::new(refused()),
+            next: String::new(),
+        }),
+        2
+    );
+}

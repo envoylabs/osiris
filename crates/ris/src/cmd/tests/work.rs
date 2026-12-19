@@ -2,8 +2,6 @@
 //! test's own, changed through the core's commands as the shell changes
 //! it. No process runs and nothing waits.
 
-use std::path::PathBuf;
-
 use ris::project::{CliError, Project};
 use ris_core::command::{Command, Tag};
 use ris_core::event::Structure;
@@ -11,16 +9,13 @@ use ris_core::ids::{Actor, AgentName, ItemId};
 use ris_core::primitives::ItemState;
 
 use super::refuse_merge;
+use crate::cmd::own::{self, run};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open and I-1 in it, claimed by rook. Not a git
 /// repository: nothing here asks git.
 fn project(name: &str) -> Project {
-    let dir: PathBuf = std::env::temp_dir().join(format!("ris-work-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
-    let p = Project::init(&dir, false).unwrap();
+    let p = own::project(&format!("work-{name}"));
     let goal = p.text("goal", "the phase").unwrap();
     run(
         &p,
@@ -54,13 +49,6 @@ fn project(name: &str) -> Project {
 
 fn rook() -> AgentName {
     AgentName("rook".to_owned())
-}
-
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone, as the shell writes (`cmd::supervise::record`): the
-/// project's way to append takes it mutably.
-fn run(p: &Project, command: &Command) {
-    Project::open(&p.root).unwrap().run(command).unwrap();
 }
 
 /// I-1, finished by rook, with evidence put in the project's store.

@@ -297,3 +297,7 @@ pub(crate) fn release(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Ou
         &schema::ItemRef { item },
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/item.rs"]
+mod tests;

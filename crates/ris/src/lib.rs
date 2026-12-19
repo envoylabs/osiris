@@ -64,3 +64,7 @@ pub(crate) mod page_stand_in;
 #[cfg(test)]
 #[path = "tests/until.rs"]
 pub(crate) mod until;
+
+#[cfg(test)]
+#[path = "tests/written.rs"]
+pub(crate) mod written;

@@ -1,0 +1,27 @@
+//! A project of a test's own, against a real store, for a test that
+//! calls a command's function. No process runs: the log is changed
+//! through the core's commands, as the shell changes it.
+
+use ris::project::Project;
+use ris_core::command::Command;
+
+/// A new project in a directory of the test's own, named in its
+/// canonical form. `name` is the test's, and no other test's in this
+/// program. Not a git repository: a test that asks git makes it one.
+pub(crate) fn project(name: &str) -> Project {
+    let dir = std::env::temp_dir().join(format!("ris-own-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the test's directory is made");
+    let dir = std::fs::canonicalize(&dir).expect("the directory has a canonical name");
+    Project::init(&dir, false).expect("the project is made")
+}
+
+/// Record `command` in `p`'s log, through the project opened for this
+/// write alone, as the shell writes (`cmd::supervise::record`): the
+/// project's way to append takes it mutably.
+pub(crate) fn run(p: &Project, command: &Command) {
+    Project::open(&p.root)
+        .expect("the project opens")
+        .run(command)
+        .expect("the command applies");
+}

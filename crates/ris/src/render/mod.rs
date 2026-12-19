@@ -1262,6 +1262,15 @@ fn awaiting_line(a: &schema::AwaitingCommit) -> String {
 #[cfg(test)]
 #[path = "tests/rule.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/ready.rs"]
+mod ready_tests;
+
+#[cfg(test)]
+#[path = "tests/superseded.rs"]
+mod superseded_tests;
+
 pub fn spot_pick(pick: &crate::schema::SpotPick) -> String {
     let mut lines = vec![format!(
         "spot check {} at {}: {} place(s)",

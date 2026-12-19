@@ -542,3 +542,7 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+#[cfg(test)]
+#[path = "tests/refusal.rs"]
+mod tests;

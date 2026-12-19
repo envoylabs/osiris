@@ -349,3 +349,7 @@ fn state_word(s: &ItemState) -> &'static str {
 #[cfg(test)]
 #[path = "tests/brief.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/brief_of_a_log.rs"]
+mod of_a_log_tests;

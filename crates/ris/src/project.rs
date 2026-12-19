@@ -686,7 +686,7 @@ impl Project {
 
 /// The log `before` with a command's own `events` after it, folded: the
 /// state just after the command, as this build reads it.
-fn with_own(
+pub(crate) fn with_own(
     before: Loaded,
     events: &[Event],
     scope: crate::config::SpotScope,

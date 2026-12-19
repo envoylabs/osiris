@@ -338,29 +338,6 @@ fn with_no_phase_open_the_document_says_so_and_what_is_tagged_for_the_next() {
     assert_eq!(doc["events"], json!([]));
 }
 
-#[test]
-fn the_document_carries_only_the_latest_events() {
-    let s = Scratch::new("latest");
-    s.ok(None, &["phase", "open", "many claims"]);
-    s.ok(
-        None,
-        &["item", "add", "claimed again and again", "--no-checks"],
-    );
-    let claims = ris::render::PROGRESS_EVENTS + 2;
-    for _ in 0..claims {
-        s.ok(Some("heron"), &["claim", "I-1"]);
-        s.ok(Some("heron"), &["release", "I-1"]);
-    }
-    let doc = s.progress();
-    let events = doc["events"].as_array().unwrap();
-    assert_eq!(events.len(), ris::render::PROGRESS_EVENTS);
-    // The newest is first: the log's last claim, with only its release
-    // after it.
-    let p = ris::project::Project::open(&s.repo).unwrap();
-    let last = p.load().unwrap().log.len() as u64;
-    assert_eq!(events[0]["seq"].as_u64(), Some(last - 1));
-}
-
 /// The first line of what a refused command said.
 fn refusal(out: &Output) -> String {
     assert!(!out.status.success(), "it was not refused");

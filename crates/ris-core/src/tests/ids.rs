@@ -34,6 +34,7 @@ fn the_hyphen_is_optional_on_input_and_always_shown() {
     assert_eq!("D5".parse::<DecisionId>().unwrap().to_string(), "D-5");
     assert_eq!("d5".parse::<DecisionId>(), Ok(DecisionId(5)));
     assert_eq!("i-7".parse::<ItemId>(), Ok(ItemId(7)));
+    assert_eq!("i1".parse::<ItemId>(), Ok(ItemId(1)));
     assert_eq!("d5".parse::<DecisionId>().unwrap().to_string(), "D-5");
 }
 

@@ -216,3 +216,28 @@ declared there with a `mod` line, and takes the shared helpers with
 declared. One file's tests run with
 `cargo test -p ris --test integration <file>::`. No crate has doc tests,
 since a doc test is a test in a source file.
+
+A test runs `ris` as a process only for what only a process can show: a
+process started, ended or killed; a lock held between processes; a file
+watched; and what a command prints as a whole, once, which
+`crates/ris/tests/scripted_phase.rs` holds for the commands of a phase.
+What a command decides, and what it prints of the state it leaves, is
+tested on the function that decides or prints it, in the test module
+beside its source, on a log the test writes:
+
+- whether the core applies a command or refuses it, and with which
+  refusal, in `crates/ris-core/src/tests/command.rs`; the words of a
+  refusal in `crates/ris-core/src/tests/refusal.rs`;
+- what a view prints (`ris ready`, `ris show`, `ris report`, the brief
+  of a claim, the progress document), by calling its function under
+  `crates/ris/src/render/` on a log made with
+  `crates/ris/src/tests/written.rs`, which writes a log through the
+  core and loads it with no store and no process;
+- what a command's own function gives back, by calling it on a project
+  made with `crates/ris/src/cmd/tests/own.rs`, against a real store in
+  a directory of the test's own;
+- the exit code of a failed command, on `exit_code` in
+  `crates/ris/src/main.rs`.
+
+A process test starts several processes for each command it runs, so an
+assertion that a function test can hold is not made by a process test.

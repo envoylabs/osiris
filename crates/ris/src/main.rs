@@ -1201,15 +1201,21 @@ fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
                     _ => eprintln!("{text}"),
                 }
             }
-            match e.cause() {
-                CliError::Refused(_)
-                | CliError::Leak { .. }
-                | CliError::RoleForbids { .. }
-                | CliError::NoActor(_) => 2,
-                CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
-                _ => 1,
-            }
+            exit_code(&e)
         }
+    }
+}
+
+/// The exit code of a command that failed with `e`: 2 where `ris`
+/// refused it, 3 where a check failed, and 1 for any other failure.
+fn exit_code(e: &CliError) -> u8 {
+    match e.cause() {
+        CliError::Refused(_)
+        | CliError::Leak { .. }
+        | CliError::RoleForbids { .. }
+        | CliError::NoActor(_) => 2,
+        CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
+        _ => 1,
     }
 }
 
