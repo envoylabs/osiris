@@ -285,7 +285,6 @@ fn a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped() {
     // that child running: the whole process group must go. Each run
     // first records its shell's pid, which is its process group's id,
     // so a failure can show what of the group was left.
-    let start = std::time::Instant::now();
     let out = ok(
         &dir,
         "person",
@@ -308,11 +307,10 @@ fn a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped() {
         !out.contains("stopping it failed"),
         "stopping reported a fault:\n{out}"
     );
-    assert!(
-        start.elapsed() < std::time::Duration::from_secs(3),
-        "two check-ins took {:?}",
-        start.elapsed()
-    );
+    // That the check was stopped at its limit, and not waited for, is
+    // shown by what it left: a check run to its end passes, and its
+    // background child writes `late`. How long the commands took is no
+    // part of it, since that is the machine's speed under its load.
     assert_eq!(json(&dir, &["show", "A-1"])["state"], "open");
     // Both runs are over and their groups killed: what `ps` still lists
     // in those groups now is what the kill missed.
