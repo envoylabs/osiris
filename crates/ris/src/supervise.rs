@@ -201,11 +201,12 @@ pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<&'static str> + 'a;
 /// What the supervisor does, with the log as `l` holds it, for `seats`
 /// after `happened`: for each seat the first of its rules that gives an
 /// act ([`Rule::DownNow`], then [`Rule::GoneRun`], then
-/// [`Rule::BroughtUp`], then
+/// [`Rule::BroughtUp`], then [`Rule::CheckFailed`], then
 /// [`Rule::Hand`] and [`Rule::NewWork`], these two only where
-/// `wait_for_work`, from one reading of the seat's wait). `scope` is
-/// the project's spot-check scope, which the log as at a stop is read
-/// with.
+/// `wait_for_work`). Each seat is read once ([`Reading`]), and the
+/// acts, the look again and the end all come of that one reading.
+/// `scope` is the project's spot-check scope, which the log as at a
+/// stop is read with.
 pub fn plan(
     l: &Loaded,
     seats: &[Seat],
@@ -217,54 +218,119 @@ pub fn plan(
     let line = crate::merge_line::line(&l.log);
     let after = &looks.after_merge;
     let run_after = after_merge_due(l, after);
-    let working = |s: &Seat| (looks.working)(&s.name);
-    let seat_acts = seats.iter().filter_map(|seat| {
-        down_now(l, &seat.name, looks)
-            .or_else(|| gone_run(l, &seat.name, looks))
-            .or_else(|| match happened {
-                // No seat is started while its work runs: its item is
-                // handed over, and what comes of it starts the seat.
-                Happened::Time => None,
-                Happened::Log if working(seat) => None,
-                Happened::Log => brought_up(l, &seat.name)
-                    .or_else(|| check_failed(l, seat))
-                    .or_else(|| {
-                        waits(l, seat, wait_for_work, scope, looks.stopped)
-                            .and_then(|w| hand(l, seat, &w).or_else(|| new_work(seat, &w)))
-                    }),
-            })
-    });
+    let in_line = !line.asked.is_empty();
+    let first: Vec<Reading> = seats
+        .iter()
+        .map(|seat| Reading::first(l, seat, happened, looks))
+        .collect();
+    // When only the time came, no wait gives an act, and a wait is read
+    // only to tell whether the supervisor ends: not where something else
+    // keeps it.
+    let read_waits = match happened {
+        Happened::Log => true,
+        Happened::Time => {
+            !(run_after
+                || in_line
+                || after.running
+                || due(l, seats, &|_| false, &|s| busy_in(&first, s)))
+        }
+    };
+    let readings: Vec<Reading> = first
+        .into_iter()
+        .map(|r| {
+            let wait = (read_waits && r.act.is_none() && !r.working)
+                .then(|| waits(l, r.seat, wait_for_work, scope, looks.stopped))
+                .flatten();
+            Reading { wait, ..r }
+        })
+        .collect();
     let acts: Vec<Act> = run_after
         .then_some(Act::RunAfterMerge)
         .into_iter()
-        .chain(seat_acts)
+        .chain(readings.iter().filter_map(|r| r.act(l, happened)))
         .chain(gone_merges(&line, looks))
         .collect();
     // An end writes nothing to the log, nor does a process that goes, a
     // run's, a merge's or a run's of the checks after merges, nor the end
     // of a seat's work, so each is looked for again in time; after work
     // that ran, with every rule.
-    let ending = |s: &Seat| down_now(l, &s.name, looks).is_some();
-    let busy = |s: &Seat| ending(s) || working(s);
-    let in_line = !line.asked.is_empty();
+    let busy = |s: &Seat| busy_in(&readings, s);
+    let waiting = |s: &Seat| of(&readings, s).is_some_and(|r| r.wait.is_some());
     let look_again = (in_line
         || after.running
         || seats
             .iter()
             .any(|s| l.state.running.contains_key(&s.name) || busy(s)))
     .then_some(RUN_LOOK);
-    let waiting = |s: &Seat| waits(l, s, wait_for_work, scope, looks.stopped).is_some();
     Plan {
         end: acts.is_empty() && !in_line && !after.running && !due(l, seats, &waiting, &busy),
         acts,
         look_again,
-        every_rule_again: seats.iter().any(working),
+        every_rule_again: readings.iter().any(|r| r.working),
     }
 }
 
-/// [`Rule::DownNow`]: the seat is to be ended ([`to_end`]).
-fn down_now(l: &Loaded, seat: &AgentName, looks: &Looks) -> Option<Act> {
-    to_end(l, seat, looks.alive, looks.working).then(|| Act::End(seat.clone(), Rule::DownNow))
+/// What one look reads of a seat, each thing once: whether it is to be
+/// ended ([`to_end`]), whether its work runs, the act the first of the
+/// rules that read no wait gives, and its wait ([`waits`]) where the
+/// look reads it.
+struct Reading<'a> {
+    seat: &'a Seat,
+    ending: bool,
+    working: bool,
+    act: Option<Act>,
+    wait: Option<Waiting>,
+}
+
+impl<'a> Reading<'a> {
+    /// The reading of `seat` before its wait is read: [`Rule::DownNow`],
+    /// then [`Rule::GoneRun`], then, where the log moved and no work of
+    /// the seat runs, [`Rule::BroughtUp`] and [`Rule::CheckFailed`].
+    fn first(l: &Loaded, seat: &'a Seat, happened: Happened, looks: &Looks) -> Self {
+        let working = (looks.working)(&seat.name);
+        let ending = to_end(l, &seat.name, looks.alive, &|_| working);
+        let act = ending
+            .then(|| Act::End(seat.name.clone(), Rule::DownNow))
+            .or_else(|| gone_run(l, &seat.name, looks))
+            .or_else(|| match happened {
+                // No seat is started while its work runs: its item is
+                // handed over, and what comes of it starts the seat.
+                Happened::Time => None,
+                Happened::Log if working => None,
+                Happened::Log => brought_up(l, &seat.name).or_else(|| check_failed(l, seat)),
+            });
+        Reading {
+            seat,
+            ending,
+            working,
+            act,
+            wait: None,
+        }
+    }
+
+    /// The seat's act after `happened`: the first rule's, or, where the
+    /// log moved, what its wait gives ([`Rule::Hand`], then
+    /// [`Rule::NewWork`]).
+    fn act(&self, l: &Loaded, happened: Happened) -> Option<Act> {
+        self.act.clone().or_else(|| match happened {
+            Happened::Time => None,
+            Happened::Log => self
+                .wait
+                .as_ref()
+                .and_then(|w| hand(l, self.seat, w).or_else(|| new_work(self.seat, w))),
+        })
+    }
+}
+
+/// The reading of `seat` among `readings`.
+fn of<'r, 'a>(readings: &'r [Reading<'a>], seat: &Seat) -> Option<&'r Reading<'a>> {
+    readings.iter().find(|r| r.seat.name == seat.name)
+}
+
+/// Whether `seat` is to be ended ([`Rule::DownNow`]) or its work runs,
+/// as `readings` have it.
+fn busy_in(readings: &[Reading], seat: &Seat) -> bool {
+    of(readings, seat).is_some_and(|r| r.ending || r.working)
 }
 
 /// Whether `seat` is to be ended, with the log as `l` holds it: the
@@ -309,17 +375,13 @@ fn check_failed(l: &Loaded, seat: &Seat) -> Option<Act> {
     let phase = l.state.open_phase()?.id;
     (seat.role == Role::Auditor
         && idle(l, &seat.name)
-        && !crate::after_merge::failed_after(l, phase, latest_start(&l.log, &seat.name)).is_empty())
+        && !crate::after_merge::failed_after(
+            l,
+            phase,
+            latest_start(&l.log, &seat.name).unwrap_or(0),
+        )
+        .is_empty())
     .then(|| Act::Start(seat.name.clone(), Rule::CheckFailed))
-}
-
-/// The number of `seat`'s latest `RunStarted` in `log`; 0 where it has
-/// not run.
-fn latest_start(log: &[Event], seat: &AgentName) -> u64 {
-    log.iter()
-        .rev()
-        .find(|e| matches!(&e.structure, Structure::RunStarted { seat: s, .. } if s == seat))
-        .map_or(0, |e| e.seq)
 }
 
 /// [`Rule::GoneRun`]: the seat's run is in the log and its process is
@@ -446,6 +508,14 @@ fn paused_after(log: &[Event], seat: &AgentName, stop: u64) -> bool {
     log.iter().any(|e| {
         e.seq > stop && matches!(&e.structure, Structure::SeatPaused { seat: s, .. } if s == seat)
     })
+}
+
+/// The number of `seat`'s latest `RunStarted` in `log`.
+pub fn latest_start(log: &[Event], seat: &AgentName) -> Option<u64> {
+    log.iter()
+        .rev()
+        .find(|e| matches!(&e.structure, Structure::RunStarted { seat: s, .. } if s == seat))
+        .map(|e| e.seq)
 }
 
 /// The number of `seat`'s latest `RunStopped` in `log`.

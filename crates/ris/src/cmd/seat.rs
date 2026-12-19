@@ -504,20 +504,12 @@ fn taken_over(
         })?;
     }
     let started = at
-        .or_else(|| latest_start(&l.log, &name))
+        .or_else(|| ris::supervise::latest_start(&l.log, &name))
         .unwrap_or_default();
     Ok(Ran {
         status,
         log: shown_run_file(p, seat, started),
     })
-}
-
-/// The number of `seat`'s latest `RunStarted` in `log`.
-fn latest_start(log: &[ris_core::event::Event], seat: &AgentName) -> Option<u64> {
-    log.iter()
-        .rev()
-        .find(|e| matches!(&e.structure, Structure::RunStarted { seat: s, .. } if s == seat))
-        .map(|e| e.seq)
 }
 
 /// A run of a seat's process failed with `e` once its agent had run, to
