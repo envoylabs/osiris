@@ -414,18 +414,14 @@ fn hand(l: &Loaded, seat: &Seat, w: &Waiting) -> Option<Act> {
         .iter()
         .position(|e| e.seq > start)
         .map_or(&[][..], |i| &l.log[i..]);
-    crate::hand::wakes(
-        &hand_at_stop(w, &seat.name),
-        &seat.name,
-        after,
-        w.stop,
-        &holding,
-    )
-    // A merge that landed starts the seat only where it has more to take.
-    .filter(|wake| {
-        *wake != Wake::Merged || !crate::wait::queue(l, &seat.name, seat.role).is_empty()
-    })
-    .map(|wake| Act::Start(seat.name.clone(), Rule::Hand(wake)))
+    let hand = hand_at_stop(w, &seat.name);
+    crate::hand::wakes(&hand, &seat.name, after, w.stop, &holding)
+        // A merge that landed starts the seat only where it has more to
+        // take; where it starts nothing, what came after it is looked at.
+        .find(|wake| {
+            *wake != Wake::Merged || !crate::wait::queue(l, &seat.name, seat.role).is_empty()
+        })
+        .map(|wake| Act::Start(seat.name.clone(), Rule::Hand(wake)))
 }
 
 /// `seat`'s hand as the log stood at the stop it waits from (`w`).

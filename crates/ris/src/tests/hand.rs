@@ -31,7 +31,7 @@ fn event(structure: Structure) -> Event {
 /// What `hand` is woken by after the one event `structure`, the run that
 /// stopped at event 0 having started holding `started`.
 fn woken(hand: &Hand, structure: Structure, started: &[ItemId]) -> Option<Wake> {
-    wakes(hand, &rook(), &[event(structure)], 0, started)
+    wakes(hand, &rook(), &[event(structure)], 0, started).next()
 }
 
 fn failed(item: u32) -> Structure {
@@ -57,7 +57,7 @@ fn handed() -> Hand {
 /// a refused merge, or its merge.
 #[test]
 fn an_item_handed_over_is_woken_by_what_comes_of_its_work_from_its_hand_over() {
-    let at = |seq, structure| wakes(&handed(), &rook(), &[event_at(seq, structure)], 8, &[]);
+    let at = |seq, structure| wakes(&handed(), &rook(), &[event_at(seq, structure)], 8, &[]).next();
     assert_eq!(at(6, failed(1)), Some(Wake::Failed));
     assert_eq!(at(9, failed(1)), Some(Wake::Failed));
     assert_eq!(at(6, refused(1)), Some(Wake::Refused));
@@ -84,7 +84,7 @@ fn left(item: u32) -> Structure {
 /// item, or before the hand-over, does not.
 #[test]
 fn an_item_handed_over_is_woken_by_its_merge_leaving_the_line() {
-    let at = |seq, structure| wakes(&handed(), &rook(), &[event_at(seq, structure)], 8, &[]);
+    let at = |seq, structure| wakes(&handed(), &rook(), &[event_at(seq, structure)], 8, &[]).next();
     assert_eq!(at(6, left(1)), Some(Wake::Left));
     assert_eq!(at(9, left(1)), Some(Wake::Left));
     assert_eq!(at(4, left(1)), None);
@@ -212,7 +212,19 @@ fn a_work_s_output_the_text_checks_refuse_is_left_out() {
 /// carries its checks and its merge.
 #[test]
 fn an_item_handed_over_does_not_wake_its_seat_once() {
-    assert_eq!(wakes(&handed(), &rook(), &[], 8, &[]), None);
+    assert_eq!(wakes(&handed(), &rook(), &[], 8, &[]).next(), None);
+}
+
+/// Every wake is given in the order of the log, not only the first, so a
+/// caller that does not act on one finds the next.
+#[test]
+fn every_wake_is_given_in_the_order_of_the_log() {
+    let after = [
+        event_at(9, merged(1)),
+        event_at(10, message("rook", Some(1))),
+    ];
+    let all: Vec<Wake> = wakes(&handed(), &rook(), &after, 8, &[]).collect();
+    assert_eq!(all, vec![Wake::Merged, Wake::Told]);
 }
 
 fn refused(item: u32) -> Structure {
@@ -309,15 +321,15 @@ fn an_item_in_hand_its_run_did_not_start_with_wakes_it_once() {
         ..Hand::default()
     };
     // Nothing came since the stop: the item its run took up wakes it.
-    assert_eq!(wakes(&hand, &rook(), &[], 0, &[]), Some(Wake::Once));
+    assert_eq!(wakes(&hand, &rook(), &[], 0, &[]).next(), Some(Wake::Once));
     // A run that started holding it had its go: nothing wakes it alone.
-    assert_eq!(wakes(&hand, &rook(), &[], 0, &[ItemId(1)]), None);
+    assert_eq!(wakes(&hand, &rook(), &[], 0, &[ItemId(1)]).next(), None);
     // An item set aside is not in hand, and does not.
     let aside = Hand {
         aside: vec![(ItemId(2), AsideOn::Decision(DecisionId(3)))],
         ..Hand::default()
     };
-    assert_eq!(wakes(&aside, &rook(), &[], 0, &[]), None);
+    assert_eq!(wakes(&aside, &rook(), &[], 0, &[]).next(), None);
 }
 
 #[test]

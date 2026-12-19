@@ -823,6 +823,25 @@ fn a_merge_that_landed_starts_the_seat_only_where_it_has_more_to_take() {
     assert_eq!(landed("landed-more", 1), hand_start(Wake::Merged));
 }
 
+/// A merge that landed and starts nothing does not hide what comes after
+/// it: a message about the item, sent after its merge, starts the seat.
+#[test]
+fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
+    let p = handed_over("told-after-merge", 0);
+    finish(&p);
+    run(
+        &p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: ris_core::ids::CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+    assert!(plan_working(&p, false).acts.is_empty(), "the merge alone");
+    send(&p, "rook", Some(1));
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Told));
+}
+
 #[test]
 fn the_look_after_work_that_ran_applies_every_rule() {
     let p = handed_over("look-again", 0);

@@ -162,29 +162,33 @@ impl Wake {
     }
 }
 
-/// What `hand`, `seat`'s at its stop (event `stop`), is woken by: the
-/// first event of `after`, the log since the start of the run that
-/// stopped, that one of its items waits for; else, where an item in
-/// hand and not handed over is one that run did not start holding
-/// (`started_holding`), [`Wake::Once`].
-pub fn wakes(
-    hand: &Hand,
-    seat: &AgentName,
-    after: &[Event],
+/// What `hand`, `seat`'s at its stop (event `stop`), is woken by, in
+/// order: each event of `after`, the log since the start of the run that
+/// stopped, that one of its items waits for; then, where an item in hand
+/// and not handed over is one that run did not start holding
+/// (`started_holding`), [`Wake::Once`]. Every wake is given, not only the
+/// first, so that one the caller does not act on (a [`Wake::Merged`]
+/// where the seat has nothing more to take) leaves the later ones to be
+/// found.
+pub fn wakes<'a>(
+    hand: &'a Hand,
+    seat: &'a AgentName,
+    after: &'a [Event],
     stop: u64,
-    started_holding: &[ItemId],
-) -> Option<Wake> {
+    started_holding: &'a [ItemId],
+) -> impl Iterator<Item = Wake> + 'a {
     after
         .iter()
-        .find_map(|e| woken_by(hand, seat, e, stop))
-        .or_else(|| {
+        .map(move |e| woken_by(hand, seat, e, stop))
+        .chain(std::iter::once_with(move || {
             hand.done
                 .iter()
                 .chain(&hand.claimed)
                 .filter(|i| !hand.handed.iter().any(|(h, _)| h == *i))
                 .any(|i| !started_holding.contains(i))
                 .then_some(Wake::Once)
-        })
+        }))
+        .flatten()
 }
 
 /// What of `hand`, `seat`'s at its stop (event `stop`), the event `e`
