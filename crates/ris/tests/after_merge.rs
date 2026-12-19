@@ -310,6 +310,46 @@ fn a_failure_names_its_merges_starts_the_auditor_and_holds_the_close() {
 }
 
 #[test]
+fn a_checkout_without_the_mark_ris_writes_is_made_again_and_one_with_it_kept() {
+    // e2e fails while the build cache of the checkout it runs in holds a
+    // file named planted, as a seat could have left it there.
+    let rig = Rig::new("unmarked", &checks("test ! -e target/planted"));
+    let checkout = rig.repo.join(".osiris/after-merge");
+    let plant = || {
+        fs::create_dir_all(checkout.join("target")).unwrap();
+        fs::write(checkout.join("target/planted"), "x\n").unwrap();
+    };
+    let mark = checkout.join(".ris-made-fresh");
+    rig.merge(".gitignore", "target/\n");
+    let first = rig.ok("person", &["after-merge"]);
+    assert!(first.contains("e2e passed on"), "{first}");
+    assert!(!first.contains("made again"), "{first}");
+    assert!(mark.exists(), "{first}");
+
+    // A checkout with no mark, as one made before seats were denied it.
+    fs::remove_file(&mark).unwrap();
+    plant();
+    rig.merge("one.rs", "pub fn one() {}\n");
+    let remade = rig.ok("person", &["after-merge"]);
+    assert!(
+        remade.contains(
+            "after merges: .osiris/after-merge had no mark that ris made it, \
+             so it was removed and made again"
+        ),
+        "{remade}"
+    );
+    assert!(remade.contains("e2e passed on"), "{remade}");
+    assert!(!checkout.join("target/planted").exists(), "{remade}");
+
+    // A checkout with the mark is kept, its build cache with it.
+    plant();
+    rig.merge("two.rs", "pub fn two() {}\n");
+    let kept = rig.ok("person", &["after-merge"]);
+    assert!(!kept.contains("made again"), "{kept}");
+    assert!(kept.contains("e2e FAILED on"), "{kept}");
+}
+
+#[test]
 fn a_failure_not_of_the_code_is_cleared_by_running_it_again_on_the_same_commit() {
     // e2e fails the first time it runs, and passes after: a failure that
     // is not the code's, as a test that timed out under load.

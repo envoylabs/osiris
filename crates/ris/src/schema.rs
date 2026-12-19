@@ -830,6 +830,10 @@ pub struct AfterMergeRan {
     pub runs: Vec<AfterMergeRun>,
     /// Why none ran, in words; null when they ran.
     pub none_because: Option<String>,
+    /// Whether the worktree they run in was removed and made again
+    /// before they ran, for want of the mark ris writes there each time
+    /// it checks a commit out in it; false when none ran.
+    pub remade: bool,
 }
 
 /// One run of a check that runs after merges, as the log records it.

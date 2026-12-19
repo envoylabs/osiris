@@ -751,6 +751,15 @@ pub fn after_merge_dir(root: &Path) -> PathBuf {
     root.join(crate::project::DIR).join("after-merge")
 }
 
+/// The file ris writes in the worktree at [`after_merge_dir`] each time
+/// it has checked a commit out there, which marks the worktree as made
+/// by a ris that denies it to seats. A worktree without it may have been
+/// written by a seat before that deny, in what git ignores and so keeps,
+/// and is removed and made again before the checks run in it.
+pub fn after_merge_mark(root: &Path) -> PathBuf {
+    after_merge_dir(root).join(".ris-made-fresh")
+}
+
 /// Whether a run of the checks that run after merges is going: whether
 /// its lock is owned.
 pub fn after_merge_running(p: &Project) -> bool {

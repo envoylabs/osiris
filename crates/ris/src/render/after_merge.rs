@@ -75,6 +75,19 @@ pub fn lines(standing: &[schema::AfterMergeCheck]) -> Vec<String> {
     standing.iter().map(line).collect()
 }
 
+/// What `ris after-merge` prints once it has run the checks: where each
+/// stands, after a line saying so where the worktree they ran in was
+/// removed and made again (`remade`).
+pub fn ran(remade: bool, standing: &[schema::AfterMergeCheck]) -> String {
+    let remade_said = remade.then(|| {
+        format!(
+            "after merges: {} had no mark that ris made it, so it was removed and made again",
+            crate::status::after_merge_dir(std::path::Path::new("")).display()
+        )
+    });
+    remade_said.into_iter().chain(lines(standing)).join("\n")
+}
+
 /// What `ris audit` tells an auditor of the failed runs `failed`: each,
 /// with the merges one of which is at fault, and then what to do.
 pub fn failed_lines(failed: &[schema::AfterMergeRun]) -> String {

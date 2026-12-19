@@ -116,7 +116,10 @@ fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<O
         ));
     }
     let dir = ris::status::after_merge_dir(&p.root);
-    let checkout = ris::checkout::detached(&p.root, &dir, &tip.0);
+    let remade = remove_unmarked(&p.root)?;
+    let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
+        std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
+    });
     let runs = due
         .iter()
         .map(|name| run_after_merge(p, phase, name, &tip, &dir, checkout.as_ref().err()))
@@ -124,13 +127,28 @@ fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<O
     let l = p.load()?;
     let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
     Ok(Output::of(
-        ris::render::after_merge::lines(&standing).join("\n"),
+        ris::render::after_merge::ran(remade, &standing),
         &schema::AfterMergeRan {
             commit: Some(tip),
             runs,
             none_because: None,
+            remade,
         },
     ))
+}
+
+/// Remove the worktree the checks after merges run in, in the project at
+/// `root`, where it is there without the mark ris writes in it
+/// (`ris::status::after_merge_mark`), so that it is made again: one made
+/// before seats were denied it may hold what a seat planted in its build
+/// cache, which `git clean` keeps as ignored. Whether it was removed.
+fn remove_unmarked(root: &Path) -> std::io::Result<bool> {
+    let dir = ris::status::after_merge_dir(root);
+    let unmarked = dir.exists() && !ris::status::after_merge_mark(root).exists();
+    if unmarked {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(unmarked)
 }
 
 /// What `ris after-merge` says when it runs nothing, on `commit` where
@@ -142,6 +160,7 @@ fn none_ran(commit: Option<CommitHash>, why: &str) -> Output {
             commit,
             runs: Vec::new(),
             none_because: Some(why.to_owned()),
+            remade: false,
         },
     )
 }

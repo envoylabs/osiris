@@ -264,6 +264,10 @@
             "null"
           ]
         },
+        "remade": {
+          "description": "Whether the worktree they run in was removed and made again\nbefore they ran, for want of the mark ris writes there each time\nit checks a commit out in it; false when none ran.",
+          "type": "boolean"
+        },
         "runs": {
           "items": {
             "$ref": "#/$defs/AfterMergeRun"
@@ -274,7 +278,8 @@
       "required": [
         "commit",
         "runs",
-        "none_because"
+        "none_because",
+        "remade"
       ],
       "type": "object"
     },
