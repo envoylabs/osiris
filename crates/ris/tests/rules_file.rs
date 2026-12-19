@@ -193,6 +193,33 @@ fn this_repositorys_rules_hold_values_immutable() {
     }
 }
 
+/// This repository's own part of the rules, rendered, has `ris` decide,
+/// refuse and count from what the log records and never from wording,
+/// with the scan for secrets the one exception; the seats' rules hold
+/// an item and an auditor to the same.
+#[test]
+fn the_rules_decide_from_recorded_facts_not_wording() {
+    let flat = this_repositorys_rules();
+    for words in [
+        "What `ris` decides, refuses or counts is worked out from the log and the store",
+        "never guessed from the words of a text",
+        "the fix is to record it, as a flag on the command or a key on the event",
+        "The one exception is the scan for secrets",
+    ] {
+        assert!(flat.contains(words), "missing: {words}");
+    }
+    let seats = ris::project::RULES
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for words in [
+        "An item that asks the code to decide, refuse or count something names the recorded fact it goes by",
+        "Code that decides, refuses or counts from the words of a text, where a recorded fact should decide it, is a finding.",
+    ] {
+        assert!(seats.contains(words), "missing: {words}");
+    }
+}
+
 /// The starter a project is seeded with holds values immutable, under
 /// how code is judged, in words for any language.
 #[test]

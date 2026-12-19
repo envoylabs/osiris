@@ -144,6 +144,20 @@ command line as well as the core (`PLAN.md`, Architecture):
   the map does and fails when a function there has an effect or calls
   one that has.
 
+What `ris` decides, refuses or counts is worked out from the log and
+the store, by ids and the events recorded for them: what kind a message
+is, what state an item is in, what an item links to. It is looked up,
+never guessed from the words of a text: not from how an item's goal
+begins, nor from what a message says it is. Where the log does not hold
+the fact a check needs, the fix is to record it, as a flag on the
+command or a key on the event, and not to infer it from the text. For
+example, an add that refuses an item naming a finding about a merged
+item with no reworks link goes by the kind the message was sent with
+and the state the log holds for the item it is about; matching goals
+that begin with "Fix" would be a guess, wrong both ways. The one
+exception is the scan for secrets, whose job is to read text for what
+it is.
+
 ## Checks
 
 The standing checks, declared in `.osiris/checks.toml` and run by

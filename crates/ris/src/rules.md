@@ -97,6 +97,10 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   code, `ris item changed <path>:<line>` names the item that last
   changed the line. Work not yet merged is not reworked: its fault is
   a finding for its author.
+- An item that asks the code to decide, refuse or count something names
+  the recorded fact it goes by (the kind a message was sent with, the
+  state of an item, a link between them), never the wording of a text.
+  Where nothing records the fact, the item records it first.
 - A question that stops you goes into `ris`, never only into your
   output: raise it as a decision about the item (see Decisions), set
   the item aside, and take another. Nobody reads a question left in a
@@ -339,7 +343,9 @@ seat that holds it, and it is not the auditor's to read in that seat's
 worktree. For each, it reads
 the diff and the evidence against the goal, the decisions that touch it
 and these rules, and checks the item's mechanical decisions for any
-that should have been substantive. Findings go to the author with
+that should have been substantive. Code that decides, refuses or counts
+from the words of a text, where a recorded fact should decide it, is a
+finding. Findings go to the author with
 `ris send <author> --kind finding --about I-n "..."`; a finding the
 author disputes is raised as a substantive decision. `ris audit I-n`
 records the review. Merges never wait for it: findings are fixed
