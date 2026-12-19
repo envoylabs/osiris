@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::until::{until, until_some};
 
 /// The path of a lock file in a directory of the test's own, named in
 /// its canonical form.
@@ -39,12 +38,8 @@ fn a_probe_of_a_lock_is_not_taken_for_its_owner() {
     probe.lock_shared().unwrap();
     assert_eq!(try_hold(&owner).unwrap(), Hold::Probed);
     assert_eq!(owned(&path), Some(false), "a probe owns nothing");
-    drop(probe);
-    // The probe let go, the lock is free once nothing else holds a copy
-    // of it (`crate::until`).
-    until("the owner takes the lock the probe let go", &|| {
-        hold(&owner).unwrap()
-    });
+    let_go(probe).unwrap();
+    assert!(hold(&owner).unwrap());
     assert_eq!(owned(&path), Some(true));
 }
 
@@ -59,13 +54,9 @@ fn a_lock_held_by_its_owner_refuses_another_and_is_seen_by_a_probe() {
     assert_eq!(try_hold(&other).unwrap(), Hold::Owned);
     assert!(!hold(&other).unwrap());
     assert_eq!(owned(&path), Some(true));
-    drop(owner);
-    until("the lock its owner let go is free", &|| {
-        owned(&path) == Some(false)
-    });
-    until("another takes the lock its owner let go", &|| {
-        hold(&other).unwrap()
-    });
+    let_go(owner).unwrap();
+    assert_eq!(owned(&path), Some(false));
+    assert!(hold(&other).unwrap());
 }
 
 /// Owning a lock makes its file and names this process in it; a second
@@ -85,10 +76,8 @@ fn owning_a_lock_names_the_process_and_refuses_a_second_owner() {
         std::fs::read_to_string(&path).unwrap(),
         "the first owner's\n"
     );
-    drop(first);
-    let _second = until_some("a second owner takes the lock the first let go", &|| {
-        own(&path).unwrap()
-    });
+    let_go(first.unwrap()).unwrap();
+    assert!(own(&path).unwrap().is_some());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), named);
 }
 
@@ -104,8 +93,55 @@ fn a_lock_held_shared_is_held_and_not_owned() {
     second.lock_shared().unwrap();
     assert!(held(&path));
     assert_eq!(owned(&path), Some(false));
-    drop(first);
+    let_go(first).unwrap();
     assert!(held(&path));
-    drop(second);
-    until("the lock both holders let go is free", &|| !held(&path));
+    let_go(second).unwrap();
+    assert!(!held(&path));
 }
+
+/// A lock let go of is free at once, though another thread is starting
+/// child processes all the while. Each child holds a copy of every open
+/// file from its start until it runs its own program, so a lock that
+/// was only closed is found held now and then for that long. Measured
+/// when this was written, over 20000 rounds of taking a lock, closing
+/// its file and probing: about 600 found it held while another thread
+/// started children, none with no child being started, and none where
+/// the lock was unlocked before its file was closed. The probe lets go
+/// of its own hold in the same way, or the next round here would find
+/// the lock owned. The children are this test program itself, asked
+/// for its help, so that no tool of the system is needed.
+#[test]
+fn a_lock_let_go_of_is_free_though_a_child_is_being_started() {
+    let path = lock_path("let-go");
+    let program = std::env::current_exe().unwrap();
+    let starting = std::thread::spawn(move || {
+        (0..CHILDREN).for_each(|_| {
+            std::process::Command::new(&program)
+                .arg("--help")
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+        })
+    });
+    let rounds = std::iter::repeat(())
+        .take_while(|()| !starting.is_finished())
+        .map(|()| {
+            let file = open_lock(&path);
+            assert!(hold(&file).unwrap());
+            let_go(file).unwrap();
+            held(&path)
+        })
+        .collect::<Vec<bool>>();
+    starting.join().unwrap();
+    let found_held = rounds.iter().filter(|held| **held).count();
+    assert_eq!(
+        found_held,
+        0,
+        "of {} locks let go of while children were started, {found_held} were still held",
+        rounds.len()
+    );
+}
+
+/// How many child processes the test of letting go starts, one after
+/// another, while it takes and lets go of its lock.
+const CHILDREN: usize = 200;

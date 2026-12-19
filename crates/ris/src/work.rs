@@ -214,7 +214,7 @@ pub fn wait(dir: &Path, relay: impl Fn(&[u8])) -> Result<Option<u8>, CliError> {
             Stands::Died | Stands::Never => Break(None),
         }
     });
-    drop(waiting);
+    crate::lock::let_go(waiting)?;
     // The fold over an endless run of wakes ends only by a break.
     Ok(ended.break_value().flatten())
 }

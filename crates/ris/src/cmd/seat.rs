@@ -648,7 +648,7 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
         usage,
     })
     .map_err(|e| handed_on(e, seat, quiet, status))?;
-    drop(held);
+    ris::lock::let_go(held)?;
     let status = result.map_err(|e| {
         // `[runner] program` is read only by an adapter that takes its
         // program from it.

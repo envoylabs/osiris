@@ -132,7 +132,7 @@ fn after_looks(
     root: &Path,
     look: &dyn Fn(&Path) -> Result<bool, CliError>,
 ) -> Result<Round, CliError> {
-    drop(held);
+    ris::lock::let_go(held)?;
     if look(root)? {
         say("supervisor: there is more to do since it planned its end; it carries on");
         Ok(Round::Again)
