@@ -1080,8 +1080,8 @@ fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
     );
     assert_eq!(
         crate::status::stop_said(&shown, Role::Builder),
-        "waiting for an item to claim or a decision to follow up, or a refusal of I-1's merge, \
-         or a message about I-1 or to rook"
+        "waiting for an item to claim, a decision to follow up or one sent back to write again, \
+         or a refusal of I-1's merge, or a message about I-1 or to rook"
     );
 }
 

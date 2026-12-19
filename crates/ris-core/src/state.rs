@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::event::{Event, Structure};
-use crate::ids::{DecisionId, Hash, ItemId, MessageId, PhaseId};
+use crate::ids::{Actor, DecisionId, Hash, ItemId, MessageId, PhaseId};
 use crate::primitives::{
     Blocker, CheckRun, Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase,
     PhaseState,
@@ -501,6 +501,14 @@ impl State {
             .filter(|d| matches!(d.state, DecisionState::Open))
     }
 
+    /// Decisions the person sent back to `by`, their raiser, that are
+    /// not yet written again, in the order raised.
+    pub fn sent_back_to<'a>(&'a self, by: &'a Actor) -> impl Iterator<Item = &'a Decision> {
+        self.decisions
+            .values()
+            .filter(move |d| matches!(d.state, DecisionState::SentBack { .. }) && d.by == *by)
+    }
+
     /// Items added to correct `item`'s merged work, in the order added.
     pub fn reworked_by(&self, item: ItemId) -> &[ItemId] {
         self.index.reworked_by.get(&item).map_or(&[], Vec::as_slice)
@@ -814,6 +822,7 @@ impl State {
                     class: *class,
                     by: by.clone(),
                     at: seq,
+                    worded: seq,
                     options: *options,
                     recommended: *recommended,
                     about: *about,
@@ -842,6 +851,27 @@ impl State {
                 by,
                 chosen,
             } => self.decision_taken(seq, *decision, by, *chosen)?,
+            Structure::DecisionSentBack { decision, by } => {
+                self.decision_mut(seq, *decision)?.state = DecisionState::SentBack {
+                    by: by.clone(),
+                    at: seq,
+                };
+            }
+            Structure::DecisionRewritten {
+                decision,
+                options,
+                recommended,
+                ..
+            } => {
+                let d = self.decision_mut(seq, *decision)?;
+                d.worded = seq;
+                d.options = *options;
+                d.recommended = *recommended;
+                // The case it had was for the wording it replaces; the
+                // `DecisionExplained` written with it gives the new one.
+                d.explained = None;
+                d.state = DecisionState::Open;
+            }
             Structure::ItemCarries { item, decisions } => {
                 for d in decisions {
                     self.decision_mut(seq, *d)?;

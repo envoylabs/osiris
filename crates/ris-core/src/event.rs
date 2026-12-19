@@ -395,6 +395,23 @@ pub enum Structure {
         by: Actor,
         chosen: usize,
     },
+    /// The person sent an open decision back to its raiser as unclear.
+    /// The text part carries `why`, what they found unclear.
+    DecisionSentBack {
+        decision: DecisionId,
+        by: Actor,
+    },
+    /// The raiser wrote a decision sent back to it again: the text part
+    /// carries `question` and `option.0` and on, for the count given
+    /// here, as `DecisionRaised`'s does. Written with the
+    /// `DecisionExplained` that gives it its case again. The wording it
+    /// replaces stays on the events that carried it.
+    DecisionRewritten {
+        decision: DecisionId,
+        by: Actor,
+        options: usize,
+        recommended: usize,
+    },
     /// An item carries out decisions, named when it was added. Written
     /// with its `ItemAdded`.
     ItemCarries {

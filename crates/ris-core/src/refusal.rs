@@ -84,6 +84,13 @@ pub enum Refusal {
     /// An explanation needs a summary, a reason for the recommendation,
     /// and at least one pro or con for every option.
     ThinExplanation(DecisionId),
+    /// Sending a decision back as unclear is the person's to do.
+    SendBackIsForThePerson(DecisionId),
+    /// A decision is sent back with a line saying what is unclear; this
+    /// gave none.
+    SendBackNeedsReason(DecisionId),
+    /// Only the decision's raiser writes it again.
+    RewriteIsForTheRaiser(DecisionId),
     /// Replacing an item is the person's to do.
     SupersedeIsForThePerson(ItemId),
     /// The seat is paused: it takes nothing new until resumed.
@@ -227,9 +234,20 @@ impl Refusal {
                 ("merged", _) => "it has merged; further work is a new item".into(),
                 _ => "see its state in `ris report`".into(),
             },
-            Self::IllegalDecisionTransition { state, .. } => {
-                format!("a decision in state {state} is settled; raise a new one to supersede it")
-            }
+            Self::IllegalDecisionTransition {
+                decision, state, ..
+            } => match *state {
+                "sent_back" => format!(
+                    "it is sent back to its raiser to be written again; it is back in the \
+                     person's queue once written: `ris show {decision}`"
+                ),
+                "open" => {
+                    format!("it is in the person's queue and not sent back; `ris show {decision}`")
+                }
+                _ => format!(
+                    "a decision in state {state} is settled; raise a new one to supersede it"
+                ),
+            },
             Self::DependenciesOpen { waiting_on, .. } => format!(
                 "wait for {} to merge, or take another item from `ris ready`",
                 join(waiting_on)
@@ -257,6 +275,16 @@ impl Refusal {
             }
             Self::ThinExplanation(_) => {
                 "give --summary, --why, and a --pro or --con for every option".into()
+            }
+            Self::SendBackIsForThePerson(d) => format!(
+                "the person sends a decision back; a seat that finds {d} unclear sends its \
+                 raiser a finding about its item"
+            ),
+            Self::SendBackNeedsReason(d) => {
+                format!("say what is unclear: `ris decision send-back {d} \"<what is unclear>\"`")
+            }
+            Self::RewriteIsForTheRaiser(d) => {
+                format!("leave it to its raiser: `ris show {d}` names them")
             }
             Self::SeatPaused(seat) => {
                 format!("stop here: the person resumes the seat with `ris seat resume {seat}`")
@@ -430,6 +458,18 @@ impl fmt::Display for Refusal {
                 f,
                 "refused: {d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
             ),
+            Self::SendBackIsForThePerson(d) => {
+                write!(f, "refused: only the person sends {d} back")
+            }
+            Self::SendBackNeedsReason(d) => {
+                write!(
+                    f,
+                    "refused: {d} is sent back with no line saying what is unclear"
+                )
+            }
+            Self::RewriteIsForTheRaiser(d) => {
+                write!(f, "refused: only {d}'s raiser writes it again")
+            }
             Self::SeatPaused(seat) => write!(f, "refused: {seat} is paused by the person"),
             Self::MergeWaitsForUp { seat, item } => write!(
                 f,

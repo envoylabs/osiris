@@ -1287,6 +1287,16 @@
           "type": "string"
         },
         {
+          "const": "SendBack",
+          "description": "The person sending an open decision back to its raiser as\nunclear.",
+          "type": "string"
+        },
+        {
+          "const": "Rewrite",
+          "description": "The raiser writing a decision sent back to it again: its\nquestion, its options and its case.",
+          "type": "string"
+        },
+        {
           "const": "Supersede",
           "description": "The person replacing an item that has not been started with\nanother.",
           "type": "string"
@@ -1588,8 +1598,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "sent_back": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SentBack"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who sent it back and what they found unclear, while it is sent\nback; absent otherwise."
+        },
         "state": {
-          "description": "`open`, `taken` or `superseded`.",
+          "description": "`open`, `sent_back` (the person sent it back to its raiser to be\nwritten again, and it is out of their queue), `taken` or\n`superseded`.",
           "type": "string"
         },
         "taken_by": {
@@ -1682,6 +1703,13 @@
           },
           "type": "array"
         },
+        "sent_back": {
+          "description": "The decisions the person sent back to their raisers as unclear\nand not yet written again, in the order raised: each is shown as\nsent back, with what the person found unclear, and not as\nwaiting on the person.",
+          "items": {
+            "$ref": "#/$defs/Case"
+          },
+          "type": "array"
+        },
         "stale_after_seconds": {
           "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
           "format": "uint64",
@@ -1692,6 +1720,7 @@
       "required": [
         "line",
         "decisions",
+        "sent_back",
         "phases",
         "built_at",
         "stale_after_seconds",
@@ -2415,11 +2444,19 @@
                 "$ref": "#/$defs/HeldNext"
               },
               "type": "array"
+            },
+            "sent_back": {
+              "description": "The decisions the seat raised that the person sent back to\nit as unclear, in the order raised, each to be written again\nwith `ris decision rewrite`.",
+              "items": {
+                "$ref": "#/$defs/Decision"
+              },
+              "type": "array"
             }
           },
           "required": [
             "holding",
             "next",
+            "sent_back",
             "messages",
             "current",
             "earlier"
@@ -4571,6 +4608,13 @@
           },
           "type": "array"
         },
+        "sent_back": {
+          "description": "Substantive decisions the person sent back to their raisers as\nunclear, not yet written again: out of the person's queue, and\nnot counted in `open_decisions`.",
+          "items": {
+            "$ref": "#/$defs/DecisionId"
+          },
+          "type": "array"
+        },
         "set_aside": {
           "description": "Blocked: set aside on a decision, an item or an action.",
           "items": {
@@ -4592,6 +4636,7 @@
         "not_started",
         "open_decisions",
         "follow_ups",
+        "sent_back",
         "faults",
         "running",
         "ready_to_close",
@@ -5322,6 +5367,45 @@
           },
           "required": [
             "thin_explanation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sending a decision back as unclear is the person's to do.",
+          "properties": {
+            "send_back_is_for_the_person": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "send_back_is_for_the_person"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A decision is sent back with a line saying what is unclear; this\ngave none.",
+          "properties": {
+            "send_back_needs_reason": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "send_back_needs_reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Only the decision's raiser writes it again.",
+          "properties": {
+            "rewrite_is_for_the_raiser": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "rewrite_is_for_the_raiser"
           ],
           "type": "object"
         },
@@ -6812,6 +6896,23 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "SentBack": {
+      "description": "A decision sent back to its raiser as unclear.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/Actor"
+        },
+        "why": {
+          "description": "What the person found unclear, in their words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "why"
       ],
       "type": "object"
     },
@@ -8462,6 +8563,62 @@
         },
         {
           "additionalProperties": false,
+          "description": "The person sent an open decision back to its raiser as unclear.\nThe text part carries `why`, what they found unclear.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "decision_sent_back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The raiser wrote a decision sent back to it again: the text part\ncarries `question` and `option.0` and on, for the count given\nhere, as `DecisionRaised`'s does. Written with the\n`DecisionExplained` that gives it its case again. The wording it\nreplaces stays on the events that carried it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "decision_rewritten",
+              "type": "string"
+            },
+            "options": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "recommended": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by",
+            "options",
+            "recommended"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "An item carries out decisions, named when it was added. Written\nwith its `ItemAdded`.",
           "properties": {
             "decisions": {
@@ -9285,6 +9442,12 @@
     "data.decision_raise": {
       "$ref": "#/$defs/DecisionRef"
     },
+    "data.decision_rewrite": {
+      "$ref": "#/$defs/DecisionRef"
+    },
+    "data.decision_send-back": {
+      "$ref": "#/$defs/DecisionRef"
+    },
     "data.decision_unfollow": {
       "$ref": "#/$defs/FollowUpRef"
     },
@@ -9574,6 +9737,12 @@
             },
             {
               "$ref": "#/$defs/data.decision_explain"
+            },
+            {
+              "$ref": "#/$defs/data.decision_send-back"
+            },
+            {
+              "$ref": "#/$defs/data.decision_rewrite"
             },
             {
               "$ref": "#/$defs/data.decision_follow-ups"

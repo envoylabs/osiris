@@ -161,13 +161,13 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
     let status = rig.ok(&["status"]);
     assert!(
         status.lines().any(|l| l.starts_with("rook")
-            && l.ends_with("idle  waiting for an item to claim or a decision to follow up")),
+            && l.ends_with("idle  waiting for an item to claim, a decision to follow up or one sent back to write again")),
         "{status}"
     );
     let summary = rig.ok(&["summary"]);
     assert!(
         summary.lines().any(|l| l.trim_start()
-            == "rook       waiting for an item to claim or a decision to follow up, idle; \
+            == "rook       waiting for an item to claim, a decision to follow up or one sent back to write again, idle; \
                 it starts again by itself, or `ris up rook` starts it now"),
         "{summary}"
     );

@@ -1,6 +1,7 @@
 //! The Decisions view's document: every decision taken, in every phase,
 //! the newest first, each with its case as `ris eli5 --json` gives it
-//! ([`super::eli5_case`]), when it was taken and the phase open then,
+//! ([`super::eli5_case`]), when it was taken and the phase open then;
+//! the decisions sent back to be written again, each with its case;
 //! and every phase the log has, for the window's page to read through
 //! and narrow. Built from the loaded log alone.
 
@@ -40,6 +41,13 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
                     explanation: case.explanation,
                 }
             })
+            .collect(),
+        sent_back: l
+            .state
+            .decisions
+            .values()
+            .filter(|d| matches!(d.state, DecisionState::SentBack { .. }))
+            .map(|d| eli5_case(l, d).1)
             .collect(),
         phases: l
             .state

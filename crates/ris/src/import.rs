@@ -76,7 +76,7 @@ impl Recorded {
                 .state
                 .decisions
                 .values()
-                .map(|d| (normalise(l.text(d.at, "question")), d.id))
+                .map(|d| (normalise(l.text(d.worded, "question")), d.id))
                 .collect(),
         }
     }

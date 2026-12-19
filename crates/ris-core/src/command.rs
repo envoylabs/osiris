@@ -168,6 +168,27 @@ pub enum Command {
         cons: Vec<(usize, Text)>,
         why: Text,
     },
+    /// The person sending an open decision back to its raiser as
+    /// unclear, with `why`, what they found unclear.
+    SendBack {
+        decision: DecisionId,
+        by: Actor,
+        why: Text,
+    },
+    /// The raiser writing a decision sent back to it again: its
+    /// question, its options and recommendation, and its case, which
+    /// takes the same fields as [`Command::Explain`]'s.
+    Rewrite {
+        decision: DecisionId,
+        by: Actor,
+        question: Text,
+        options: Vec<Text>,
+        recommended: usize,
+        summary: Text,
+        pros: Vec<(usize, Text)>,
+        cons: Vec<(usize, Text)>,
+        why: Text,
+    },
     MergeRefused {
         item: ItemId,
         reason: crate::primitives::MergeReason,
@@ -470,6 +491,8 @@ impl Command {
             } => CommandKind::RaiseSubstantive,
             Self::Decide { .. } => CommandKind::Decide,
             Self::Explain { .. } => CommandKind::Explain,
+            Self::SendBack { .. } => CommandKind::SendBack,
+            Self::Rewrite { .. } => CommandKind::Rewrite,
             Self::CheckRan { .. } => CommandKind::CheckRan,
             Self::PhaseCheckRan { .. } => CommandKind::PhaseCheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
@@ -569,16 +592,9 @@ fn item_state_name(k: ItemStateKind) -> &'static str {
 fn decision_state_kind(s: &DecisionState) -> DecisionStateKind {
     match s {
         DecisionState::Open => DecisionStateKind::Open,
+        DecisionState::SentBack { .. } => DecisionStateKind::SentBack,
         DecisionState::Taken { .. } => DecisionStateKind::Taken,
         DecisionState::Superseded(_) => DecisionStateKind::Superseded,
-    }
-}
-
-fn decision_state_name(k: DecisionStateKind) -> &'static str {
-    match k {
-        DecisionStateKind::Open => "open",
-        DecisionStateKind::Taken => "taken",
-        DecisionStateKind::Superseded => "superseded",
     }
 }
 
@@ -610,7 +626,7 @@ fn decision_move(
     transitions::lookup(transitions::DECISION, kind, command).ok_or(
         Refusal::IllegalDecisionTransition {
             decision,
-            state: decision_state_name(kind),
+            state: d.state.name(),
             command,
         },
     )
@@ -740,6 +756,36 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             kind,
             *decision,
             by,
+            Case {
+                summary,
+                pros,
+                cons,
+                why,
+            },
+        ),
+
+        Command::SendBack { decision, by, why } => send_back(state, kind, *decision, by, why),
+
+        Command::Rewrite {
+            decision,
+            by,
+            question,
+            options,
+            recommended,
+            summary,
+            pros,
+            cons,
+            why,
+        } => rewrite(
+            state,
+            kind,
+            *decision,
+            by,
+            Wording {
+                question,
+                options,
+                recommended: *recommended,
+            },
             Case {
                 summary,
                 pros,
@@ -1430,25 +1476,50 @@ fn explain(
     if *by != Actor::Person && *by != d.by {
         return Err(Refusal::NotTheRaiser(decision));
     }
-    for (n, _) in case.pros.iter().chain(case.cons) {
-        if *n >= d.options {
-            return Err(Refusal::NoSuchOption {
-                decision,
-                chosen: *n,
-                options: d.options,
-            });
-        }
+    Ok(vec![case_effect(decision, by, d.options, &case)?])
+}
+
+/// The `DecisionExplained` that gives `decision`, with `options`
+/// options, the case `case`; refused where a point names no option, or
+/// the case is thin.
+fn case_effect(
+    decision: DecisionId,
+    by: &Actor,
+    options: usize,
+    case: &Case,
+) -> Result<Effect, Refusal> {
+    if let Some((n, _)) = case
+        .pros
+        .iter()
+        .chain(case.cons)
+        .find(|(n, _)| *n >= options)
+    {
+        return Err(Refusal::NoSuchOption {
+            decision,
+            chosen: *n,
+            options,
+        });
     }
     let count = |list: &[(usize, Text)], n: usize| list.iter().filter(|(o, _)| *o == n).count();
-    let pro_counts: Vec<usize> = (0..d.options).map(|n| count(case.pros, n)).collect();
-    let con_counts: Vec<usize> = (0..d.options).map(|n| count(case.cons, n)).collect();
+    let pro_counts: Vec<usize> = (0..options).map(|n| count(case.pros, n)).collect();
+    let con_counts: Vec<usize> = (0..options).map(|n| count(case.cons, n)).collect();
     let thin = case.summary.as_str().trim().is_empty()
         || case.why.as_str().trim().is_empty()
-        || (0..d.options).any(|n| pro_counts[n] + con_counts[n] == 0);
+        || (0..options).any(|n| pro_counts[n] + con_counts[n] == 0);
     if thin {
         return Err(Refusal::ThinExplanation(decision));
     }
-    let mut effect = Effect::new(Structure::DecisionExplained {
+    let points = [("pro", case.pros), ("con", case.cons)]
+        .into_iter()
+        .flat_map(|(label, list)| {
+            (0..options).flat_map(move |n| {
+                list.iter()
+                    .filter(move |(o, _)| *o == n)
+                    .enumerate()
+                    .map(move |(k, (_, text))| (format!("option.{n}.{label}.{k}"), text))
+            })
+        });
+    let explained = Effect::new(Structure::DecisionExplained {
         decision,
         by: by.clone(),
         pros: pro_counts,
@@ -1456,14 +1527,72 @@ fn explain(
     })
     .with("summary", case.summary)
     .with("why", case.why);
-    for (label, list) in [("pro", case.pros), ("con", case.cons)] {
-        for n in 0..d.options {
-            for (k, (_, text)) in list.iter().filter(|(o, _)| *o == n).enumerate() {
-                effect = effect.with(&format!("option.{n}.{label}.{k}"), text);
-            }
-        }
+    Ok(points.fold(explained, |e, (field, text)| e.with(&field, text)))
+}
+
+/// `decision`'s wording as written again: the fields of
+/// [`Command::Rewrite`] that [`Command::DecisionRaise`] also takes.
+struct Wording<'a> {
+    question: &'a Text,
+    options: &'a [Text],
+    recommended: usize,
+}
+
+/// The person sends an open decision back to its raiser, saying what is
+/// unclear. It leaves their queue; the item it set aside stays aside.
+fn send_back(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+    why: &Text,
+) -> Result<Vec<Effect>, Refusal> {
+    decision_move(state, decision, kind)?;
+    if *by != Actor::Person {
+        return Err(Refusal::SendBackIsForThePerson(decision));
     }
-    Ok(vec![effect])
+    if why.as_str().trim().is_empty() {
+        return Err(Refusal::SendBackNeedsReason(decision));
+    }
+    Ok(vec![
+        Effect::new(Structure::DecisionSentBack {
+            decision,
+            by: by.clone(),
+        })
+        .with("why", why),
+    ])
+}
+
+/// The raiser writes a decision sent back to it again, wording and case
+/// together, and it is back in the person's queue under its number.
+fn rewrite(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+    wording: Wording,
+    case: Case,
+) -> Result<Vec<Effect>, Refusal> {
+    decision_move(state, decision, kind)?;
+    if *by != state.decisions[&decision].by {
+        return Err(Refusal::RewriteIsForTheRaiser(decision));
+    }
+    let options = wording.options.len();
+    if options < 2 || wording.recommended >= options {
+        return Err(Refusal::MalformedDecision);
+    }
+    let explained = case_effect(decision, by, options, &case)?;
+    let rewritten = wording.options.iter().enumerate().fold(
+        Effect::new(Structure::DecisionRewritten {
+            decision,
+            by: by.clone(),
+            options,
+            recommended: wording.recommended,
+        })
+        .with("question", wording.question),
+        |e, (n, o)| e.with(&format!("option.{n}"), o),
+    );
+    Ok(vec![rewritten, explained])
 }
 
 fn decide(

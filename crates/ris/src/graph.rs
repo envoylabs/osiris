@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ris_core::ids::{ActionId, DecisionId, ItemId};
-use ris_core::primitives::{ActionState, Blocker, DecisionState, ItemState};
+use ris_core::primitives::{ActionState, Blocker, ItemState};
 
 use crate::project::Loaded;
 use crate::render::Scope;
@@ -375,11 +375,7 @@ impl Graph {
 
 fn state(l: &Loaded, n: Node) -> &'static str {
     match n {
-        Node::Decision(d) => match l.state.decisions[&d].state {
-            DecisionState::Open => "open",
-            DecisionState::Taken { .. } => "taken",
-            DecisionState::Superseded(_) => "superseded",
-        },
+        Node::Decision(d) => l.state.decisions[&d].state.name(),
         Node::Action(a) => match l.state.actions[&a].state {
             ActionState::Open => "for you",
             ActionState::Done { .. } => "done",
@@ -415,7 +411,7 @@ fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
         }
         for source in s.lineage(item) {
             for d in s.decisions_about(source) {
-                if matches!(s.decisions[d].state, DecisionState::Open) {
+                if s.decisions[d].state.is_pending() {
                     nodes.insert(Node::Decision(*d));
                 }
             }
@@ -433,7 +429,7 @@ fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
 /// item that is not the open phase's, and its text.
 fn label(l: &Loaded, n: Node) -> String {
     let text = match n {
-        Node::Decision(d) => l.text(l.state.decisions[&d].at, "question"),
+        Node::Decision(d) => l.text(l.state.decisions[&d].worded, "question"),
         Node::Action(a) => l.text(l.state.actions[&a].at, "what"),
         Node::Item(i) => l.text(l.state.items[&i].at, "goal"),
     };

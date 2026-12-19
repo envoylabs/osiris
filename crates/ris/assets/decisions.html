@@ -107,6 +107,7 @@
 <header id="decisions-head">
   <h1 id="decisions-title">decisions</h1>
   <p id="decisions-line"></p>
+  <div id="decisions-sent-back" aria-label="Sent back to be written again"></div>
   <div id="decisions-filters" role="group" aria-label="Narrow the list">
     <label for="decisions-kind">kind</label>
     <select id="decisions-kind" tabindex="0"></select>
@@ -386,6 +387,20 @@
     });
   };
 
+  // The decisions the person sent back, each as sent back to its
+  // raiser with what the person found unclear: they wait on the raiser
+  // writing them again, not on the person.
+  var drawSentBack = function () {
+    var box = document.getElementById("decisions-sent-back");
+    box.textContent = "";
+    (current.sent_back || []).forEach(function (c) {
+      var d = c.decision;
+      add(box, el("div", "quiet", d.id + "  sent back to " + who(d.by) +
+        ", being written again, and not waiting on you: " + d.question +
+        "  (unclear: " + d.sent_back.why + ")"));
+    });
+  };
+
   // Every row is drawn again, so the reader's place is put back after.
   // A decision shown that the filters leave out, or that the document
   // no longer has, gives way to the first listed.
@@ -393,6 +408,7 @@
     var top = list.scrollTop;
     var on = focusedRow();
     document.getElementById("decisions-line").textContent = current.line;
+    drawSentBack();
     built(current);
     drawFilters();
     var shown = listed();

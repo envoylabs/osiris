@@ -122,8 +122,9 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 }
 
 /// What an advisor may not do with `command`, or `None` when it may:
-/// read, add an item, send a message, raise a substantive decision and
-/// explain it, follow a taken decision up, as anyone who may add an item
+/// read, add an item, send a message, raise a substantive decision,
+/// explain it and write it again when the person sends it back, follow a
+/// taken decision up, as anyone who may add an item
 /// may, and record a phase's push. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
@@ -169,6 +170,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Decision {
             action:
                 DecisionCmd::Explain(_)
+                | DecisionCmd::Rewrite(_)
                 | DecisionCmd::FollowUps
                 | DecisionCmd::Follow { .. }
                 | DecisionCmd::Unfollow { .. }

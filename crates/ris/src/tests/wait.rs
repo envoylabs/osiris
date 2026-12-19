@@ -393,6 +393,101 @@ fn a_waiting_auditor_starts_again_for_the_reviews_of_the_phase_once_every_item_h
 }
 
 #[test]
+fn a_decision_sent_back_is_its_raisers_work_and_leaves_the_persons_queue() {
+    let mut p = project("sent-back");
+    let rook = seat("rook");
+    let question = p.text("question", "which way").unwrap();
+    let options = vec![
+        p.text("option", "a").unwrap(),
+        p.text("option", "b").unwrap(),
+    ];
+    let rationale = p.text("rationale", "").unwrap();
+    p.run(&Command::DecisionRaise {
+        by: Actor::Agent(rook.clone()),
+        about: None,
+        class: DecisionClass::Substantive,
+        question,
+        options,
+        recommended: 0,
+        rationale,
+    })
+    .unwrap();
+    let since = since_now(&p, &rook, Role::Builder);
+    let l = p.load().unwrap();
+    let id = l.state.decisions.keys().next().copied().unwrap();
+    let person_inbox = |l: &crate::project::Loaded| {
+        crate::render::inbox(l, &Actor::Person, false, Vec::new(), &Default::default()).json
+    };
+    let decide_queue = |l: &crate::project::Loaded| crate::decide::queue_output(l).json;
+    assert_eq!(person_inbox(&l)["decisions"][0]["id"], id.to_string());
+    assert_eq!(decide_queue(&l)["queue"].as_array().unwrap().len(), 1);
+
+    let why = p.text("why", "what do a and b change?").unwrap();
+    p.run(&Command::SendBack {
+        decision: id,
+        by: Actor::Person,
+        why,
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    // The raiser's work, first in its queue, and it is started for it.
+    assert_eq!(queue(&l, &rook, Role::Builder), [id.to_string()]);
+    assert_eq!(next(&l, &rook, Role::Builder, &since), Next::Start);
+    assert!(queue(&l, &seat("heron"), Role::Lead).is_empty());
+    // The raiser's inbox has it with the person's line.
+    let inbox = crate::render::inbox(
+        &l,
+        &Actor::Agent(rook.clone()),
+        false,
+        Vec::new(),
+        &Default::default(),
+    );
+    assert!(
+        inbox.text.contains(&format!(
+            "{id} sent back by the person as unclear: what do a and b change?"
+        )),
+        "{}",
+        inbox.text
+    );
+    assert!(inbox.text.contains(&format!("ris decision rewrite {id}")));
+    let sent = &inbox.json["sent_back"][0];
+    assert_eq!(sent["state"], "sent_back");
+    assert_eq!(sent["sent_back"]["why"], "what do a and b change?");
+    // Out of the person's queue.
+    assert_eq!(person_inbox(&l)["decisions"], serde_json::json!([]));
+    assert_eq!(decide_queue(&l)["queue"], serde_json::json!([]));
+
+    let text = |p: &Project, field: &str, s: &str| p.text(field, s).unwrap();
+    p.run(&Command::Rewrite {
+        decision: id,
+        by: Actor::Agent(rook.clone()),
+        question: text(&p, "question", "Does ris keep its log in one file?"),
+        options: vec![
+            text(&p, "option.0", "Yes, as today"),
+            text(&p, "option.1", "No, one file a phase"),
+        ],
+        recommended: 1,
+        summary: text(&p, "summary", "where the log is kept"),
+        pros: vec![(0, text(&p, "pro", "nothing changes"))],
+        cons: vec![(1, text(&p, "con", "a reader changes"))],
+        why: text(&p, "why", "a phase's log is read alone"),
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    assert!(queue(&l, &rook, Role::Builder).is_empty());
+    // Back in the person's queue under its number, as written again.
+    let back = &person_inbox(&l)["decisions"][0];
+    assert_eq!(back["id"], id.to_string());
+    assert_eq!(back["question"], "Does ris keep its log in one file?");
+    assert_eq!(
+        back["options"],
+        serde_json::json!(["Yes, as today", "No, one file a phase"])
+    );
+    assert_eq!(back["state"], "open");
+    assert_eq!(decide_queue(&l)["queue"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn a_taken_decision_no_seat_follows_up_is_work_for_every_role_but_the_auditor() {
     let mut p = project("follow-up");
     let since = since_now(&p, &seat("kite"), Role::Advisor);

@@ -409,15 +409,18 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         class: d.class,
         by: d.by.clone(),
         about: d.about,
-        question: l.text(d.at, "question").to_owned(),
+        question: l.text(d.worded, "question").to_owned(),
         options: (0..d.options)
-            .map(|n| l.text(d.at, &format!("option.{n}")).to_owned())
+            .map(|n| l.text(d.worded, &format!("option.{n}")).to_owned())
             .collect(),
         recommended: d.recommended,
-        state: match d.state {
-            DecisionState::Open => "open",
-            DecisionState::Taken { .. } => "taken",
-            DecisionState::Superseded(_) => "superseded",
+        state: d.state.name(),
+        sent_back: match &d.state {
+            DecisionState::SentBack { by, at } => Some(schema::SentBack {
+                by: by.clone(),
+                why: l.text(*at, "why").to_owned(),
+            }),
+            _ => None,
         },
         explained: d.explained.is_some(),
         taken_by: None,
@@ -453,13 +456,13 @@ pub fn follow_ups(l: &Loaded) -> Output {
             "{}{}  {}\n",
             d.id,
             d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
-            l.text(d.at, "question")
+            l.text(d.worded, "question")
         ));
         if let DecisionState::Taken { by, chosen, at } = &d.state {
             let answer = if *chosen >= d.options {
                 l.text(*at, "other")
             } else {
-                l.text(d.at, &format!("option.{chosen}"))
+                l.text(d.worded, &format!("option.{chosen}"))
             };
             s.push_str(&format!("   answer ({by}): {answer}\n"));
         }
@@ -608,7 +611,7 @@ pub fn eli5(l: &Loaded, d: &Decision) -> Output {
     }
     match &d.state {
         DecisionState::Open => text.push_str(&format!(
-            "--\nanswer:  ris decide {0} --choose <option number> --rationale \"...\"\n     or  ris decide {0} --other \"your own answer\" --rationale \"...\"",
+            "--\nanswer:  ris decide {0} --choose <option number> --rationale \"...\"\n     or  ris decide {0} --other \"your own answer\" --rationale \"...\"\n unclear:  ris decision send-back {0} \"what is unclear\"",
             d.id
         )),
         _ => {
@@ -625,7 +628,7 @@ pub fn eli5(l: &Loaded, d: &Decision) -> Output {
 /// decision and a line saying none is recorded.
 pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
     let class = class_name(d.class);
-    let mut s = format!("{} [{class}] {}\n", d.id, l.text(d.at, "question"));
+    let mut s = format!("{} [{class}] {}\n", d.id, l.text(d.worded, "question"));
     if let Some(i) = d.about {
         s.push_str(&format!("about {i}; raised by {}\n", d.by));
     } else {
@@ -659,7 +662,7 @@ pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
         };
         s.push_str(&format!(
             "\n{n}: {}  {mark}\n",
-            l.text(d.at, &format!("option.{n}"))
+            l.text(d.worded, &format!("option.{n}"))
         ));
         for p in &pros {
             s.push_str(&format!("   + {p}\n"));
@@ -669,7 +672,7 @@ pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
         }
         options.push(schema::ExplainedOption {
             option: n,
-            text: l.text(d.at, &format!("option.{n}")).to_owned(),
+            text: l.text(d.worded, &format!("option.{n}")).to_owned(),
             pros: pros.iter().map(|p| (*p).to_owned()).collect(),
             cons: cons.iter().map(|c| (*c).to_owned()).collect(),
         });
@@ -684,7 +687,7 @@ pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
         let answer = if *chosen >= d.options {
             l.text(*at, "other")
         } else {
-            l.text(d.at, &format!("option.{chosen}"))
+            l.text(d.worded, &format!("option.{chosen}"))
         };
         s.push_str(&format!(
             "\ntaken by {by}: {chosen}: {answer}. {}\n",
@@ -712,7 +715,7 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
         "{} [{}] {}{}\n",
         d.id,
         class_name(d.class),
-        l.text(d.at, "question"),
+        l.text(d.worded, "question"),
         d.about
             .map(|i| format!("  (about {i})"))
             .unwrap_or_default()
@@ -725,10 +728,15 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
         };
         s.push_str(&format!(
             "   {mark} {n}: {}\n",
-            l.text(d.at, &format!("option.{n}"))
+            l.text(d.worded, &format!("option.{n}"))
         ));
     }
     match &d.state {
+        DecisionState::SentBack { by, at } => s.push_str(&format!(
+            "     sent back by {by} to {}, to be written again: {}\n",
+            d.by,
+            l.text(*at, "why")
+        )),
         DecisionState::Open if d.explained.is_some() => s.push_str(&format!(
             "     open; * marks the recommendation; the full case: ris eli5 {}\n",
             d.id
@@ -756,13 +764,13 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
 fn decision_line(l: &Loaded, d: &Decision) -> String {
     let chosen = match &d.state {
         DecisionState::Taken { chosen, at, .. } if *chosen >= d.options => l.text(*at, "other"),
-        DecisionState::Taken { chosen, .. } => l.text(d.at, &format!("option.{chosen}")),
+        DecisionState::Taken { chosen, .. } => l.text(d.worded, &format!("option.{chosen}")),
         _ => "open",
     };
     format!(
         "{:<5} {}  → {}  ({}{})",
         d.id.to_string(),
-        l.text(d.at, "question"),
+        l.text(d.worded, "question"),
         chosen,
         d.by,
         d.about.map(|i| format!(", {i}")).unwrap_or_default()
@@ -1033,13 +1041,37 @@ fn next_for_held(i: &Item, held: &Held) -> String {
     }
 }
 
+/// What a seat's inbox says of a decision the person sent back to it:
+/// the person's line, the wording they read, and the command that
+/// writes it again.
+fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
+    let DecisionState::SentBack { by, at } = &d.state else {
+        return String::new();
+    };
+    format!(
+        "{} sent back by {by} as unclear{}: {}\n  as it stands: {}\n  next: write it again, \
+         question, options and case, with `ris decision rewrite {} --question \"...\" \
+         --option \"...\" --option \"...\" --recommend <n> --summary \"...\" --pro \"<n>: ...\" \
+         --con \"<n>: ...\" --why \"...\"`; `ris eli5 {}` shows it in full\n",
+        d.id,
+        d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
+        l.text(*at, "why"),
+        l.text(d.worded, "question"),
+        d.id,
+        d.id
+    )
+}
+
 /// A seat's inbox: the items it has in hand (`State::in_hand`), each
-/// with what it needs next, then its current messages, newest first,
+/// with what it needs next, the decisions the person sent back to it,
+/// each with the person's line, then its current messages, newest first,
 /// then one line counting the earlier ones and naming the flag that
 /// shows them; with `every`, the earlier ones follow, newest first, in
 /// place of the count.
 fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (String, schema::Inbox) {
     let held: Vec<&Item> = l.state.in_hand(name).collect();
+    let raiser = Actor::Agent(name.clone());
+    let sent_back: Vec<&Decision> = l.state.sent_back_to(&raiser).collect();
     let messages: Vec<&Message> = l.state.messages.iter().filter(|m| &m.to == name).collect();
     let (current, earlier): (Vec<&Message>, Vec<&Message>) = messages
         .iter()
@@ -1057,6 +1089,10 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (Strin
                 .collect::<Vec<_>>()
                 .join("\n")
         ));
+    }
+    // Then a decision sent back: the seat is started for it too.
+    for d in &sent_back {
+        s.push_str(&sent_back_lines(l, d));
     }
     if held.is_empty() {
         s.push_str("holding nothing; see `ris ready`\n");
@@ -1114,6 +1150,7 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (Strin
                     next: next_for_held(i, read),
                 })
                 .collect(),
+            sent_back: sent_back.iter().map(|d| decision_json(l, d)).collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
             current: current.iter().map(|m| m.id).collect(),
             earlier: earlier.len(),

@@ -2,7 +2,7 @@
 //! in a line.
 
 use ris_core::ids::{Actor, AgentName, DecisionId};
-use ris_core::primitives::{DecisionClass, ItemState};
+use ris_core::primitives::{Decision, DecisionClass, DecisionState, ItemState};
 
 use super::report::report_in;
 use super::{
@@ -60,6 +60,12 @@ pub fn phase_state(
         .open_decisions()
         .filter(|d| d.class == DecisionClass::Substantive && scope.decision(l, d))
         .map(|d| d.id)
+        .collect();
+    let sent_back: Vec<&Decision> = l
+        .state
+        .decisions
+        .values()
+        .filter(|d| matches!(d.state, DecisionState::SentBack { .. }) && scope.decision(l, d))
         .collect();
     let faults: Vec<AgentName> = l
         .state
@@ -132,6 +138,17 @@ pub fn phase_state(
             open_decisions.len()
         ));
     }
+    if !sent_back.is_empty() {
+        parts.push(format!(
+            "{} decision(s) you sent back are being written again, and do not wait on you ({})",
+            sent_back.len(),
+            sent_back
+                .iter()
+                .map(|d| format!("{} with {}", d.id, d.by))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     // With no seat running, the line ends by saying so and how to start
     // them, which says who takes the follow-ups up as well.
     let idle = items > 0 && !ready_to_close && running.is_empty();
@@ -164,6 +181,7 @@ pub fn phase_state(
         set_aside,
         not_started,
         open_decisions,
+        sent_back: sent_back.iter().map(|d| d.id).collect(),
         follow_ups,
         faults,
         running: running.to_vec(),

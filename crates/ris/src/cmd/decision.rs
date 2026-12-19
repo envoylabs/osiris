@@ -1,5 +1,5 @@
-//! Decisions: `ris decision raise` and `explain`, `ris eli5`, and the
-//! person's `ris decide`.
+//! Decisions: `ris decision raise`, `explain` and `rewrite`, `ris
+//! eli5`, and the person's `ris decide` and `ris decision send-back`.
 
 use ris::project::{CliError, Project};
 use ris::render::{self, Output};
@@ -7,9 +7,13 @@ use ris::schema;
 use ris_core::command::{Choice, Command};
 use ris_core::ids::{Actor, DecisionId, ItemId};
 use ris_core::primitives::{DecisionClass, FollowUp};
+use ris_core::text::Text;
 
 use super::id_list;
-use crate::{DecisionExplain, DecisionFollowed, DecisionRaise};
+use crate::{
+    DecisionCase, DecisionExplain, DecisionFollowed, DecisionRaise, DecisionRewrite,
+    DecisionWording,
+};
 
 /// `ris eli5`: a decision's full case.
 pub(crate) fn eli5(p: &Project, decision: DecisionId) -> Result<Output, CliError> {
@@ -26,17 +30,14 @@ pub(crate) fn explain(
     actor: &Actor,
     e: &DecisionExplain,
 ) -> Result<Output, CliError> {
-    let pros = points(p, "pro", &e.pros)?;
-    let cons = points(p, "con", &e.cons)?;
-    let summary = p.text("summary", &e.summary)?;
-    let why = p.text("why", &e.why)?;
+    let case = case(p, &e.case)?;
     p.run(&Command::Explain {
         decision: e.decision,
         by: actor.clone(),
-        summary,
-        pros,
-        cons,
-        why,
+        summary: case.summary,
+        pros: case.pros,
+        cons: case.cons,
+        why: case.why,
     })?;
     Ok(Output::of(
         format!(
@@ -49,13 +50,94 @@ pub(crate) fn explain(
     ))
 }
 
+/// A decision's case as typed, its text checked: what the core's
+/// `Explain` and `Rewrite` take.
+struct Case {
+    summary: Text,
+    pros: Vec<(usize, Text)>,
+    cons: Vec<(usize, Text)>,
+    why: Text,
+}
+
+fn case(p: &Project, c: &DecisionCase) -> Result<Case, CliError> {
+    Ok(Case {
+        summary: p.text("summary", &c.summary)?,
+        pros: points(p, "pro", &c.pros)?,
+        cons: points(p, "con", &c.cons)?,
+        why: p.text("why", &c.why)?,
+    })
+}
+
+/// A decision's question and options as typed, their text checked.
+fn wording(p: &Project, w: &DecisionWording) -> Result<(Text, Vec<Text>), CliError> {
+    let question = p.text("question", &w.question)?;
+    let options = w
+        .options
+        .iter()
+        .enumerate()
+        .map(|(n, o)| p.text(&format!("option.{n}"), o))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((question, options))
+}
+
+/// `ris decision send-back`: the person sends an open decision back to
+/// its raiser as unclear.
+pub(crate) fn send_back(
+    p: &mut Project,
+    actor: &Actor,
+    decision: DecisionId,
+    unclear: &str,
+) -> Result<Output, CliError> {
+    let why = p.text("why", unclear)?;
+    let (l, _) = p.run(&Command::SendBack {
+        decision,
+        by: actor.clone(),
+        why,
+    })?;
+    let raiser = &l.state.decisions[&decision].by;
+    Ok(Output::of(
+        format!(
+            "{decision} sent back to {raiser}, out of your queue until it is written again; \
+             what it set aside stays aside"
+        ),
+        &schema::DecisionRef { decision },
+    ))
+}
+
+/// `ris decision rewrite`: the raiser writes a decision sent back to it
+/// again, and it is back in the person's queue.
+pub(crate) fn rewrite(
+    p: &mut Project,
+    actor: &Actor,
+    r: &DecisionRewrite,
+) -> Result<Output, CliError> {
+    let (question, options) = wording(p, &r.wording)?;
+    let case = case(p, &r.case)?;
+    p.run(&Command::Rewrite {
+        decision: r.decision,
+        by: actor.clone(),
+        question,
+        options,
+        recommended: r.wording.recommend,
+        summary: case.summary,
+        pros: case.pros,
+        cons: case.cons,
+        why: case.why,
+    })?;
+    Ok(Output::of(
+        format!(
+            "{} written again and back in the person's queue\n  next: `ris eli5 {}` shows it",
+            r.decision, r.decision
+        ),
+        &schema::DecisionRef {
+            decision: r.decision,
+        },
+    ))
+}
+
 /// The points for or against (`field` is `pro` or `con`) as they are
 /// typed, each "<option number>: <text>", as the option and its text.
-fn points(
-    p: &Project,
-    field: &str,
-    list: &[String],
-) -> Result<Vec<(usize, ris_core::text::Text)>, CliError> {
+fn points(p: &Project, field: &str, list: &[String]) -> Result<Vec<(usize, Text)>, CliError> {
     list.iter()
         .map(|raw| {
             let (n, text) = raw
@@ -84,13 +166,7 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
             "a mechanical decision needs --rationale: it is taken at once".into(),
         ));
     }
-    let question = p.text("question", &d.question)?;
-    let options = d
-        .options
-        .iter()
-        .enumerate()
-        .map(|(n, o)| p.text(&format!("option.{n}"), o))
-        .collect::<Result<Vec<_>, _>>()?;
+    let (question, options) = wording(p, &d.wording)?;
     let rationale = p.text("rationale", &d.rationale)?;
     let (l, _) = p.run(&Command::DecisionRaise {
         by: actor.clone(),
@@ -98,12 +174,12 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
         class,
         question,
         options,
-        recommended: d.recommend,
+        recommended: d.wording.recommend,
         rationale,
     })?;
     let id = *l.state.decisions.keys().last().expect("just raised");
     let text = match class {
-        DecisionClass::Mechanical => format!("{id} taken: option {}", d.recommend),
+        DecisionClass::Mechanical => format!("{id} taken: option {}", d.wording.recommend),
         DecisionClass::Substantive => format!(
             "{id} queued for the person's review{}",
             d.about

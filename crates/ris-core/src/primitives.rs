@@ -171,9 +171,13 @@ pub struct Decision {
     pub class: DecisionClass,
     /// Who raised it.
     pub by: Actor,
-    /// The event that raised it; its text part holds `question` and
-    /// `option.0` to `option.{options - 1}`.
+    /// The event that raised it.
     pub at: u64,
+    /// The event whose text part holds its wording, `question` and
+    /// `option.0` to `option.{options - 1}`: the one that raised it, or
+    /// the latest that wrote it again after the person sent it back.
+    /// The earlier wordings stay in the log.
+    pub worded: u64,
     pub options: usize,
     /// Index into the options.
     pub recommended: usize,
@@ -348,8 +352,35 @@ pub enum DecisionState {
         /// The event that took it; its text part holds `rationale`.
         at: u64,
     },
+    /// The person sent it back to its raiser as unclear, to be written
+    /// again: it is out of the person's queue until it is, and the item
+    /// it set aside stays set aside.
+    SentBack {
+        by: Actor,
+        /// The event that sent it back; its text part holds `why`, what
+        /// the person found unclear.
+        at: u64,
+    },
     /// Replaced by a later decision; never edited in place.
     Superseded(DecisionId),
+}
+
+impl DecisionState {
+    /// The state's name, as refusals, the JSON and the graph give it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::SentBack { .. } => "sent_back",
+            Self::Taken { .. } => "taken",
+            Self::Superseded(_) => "superseded",
+        }
+    }
+
+    /// Whether it waits on someone: on the person, open, or on its
+    /// raiser, sent back to be written again.
+    pub fn is_pending(&self) -> bool {
+        matches!(self, Self::Open | Self::SentBack { .. })
+    }
 }
 
 /// A check: a command and its pass condition, declared per project.

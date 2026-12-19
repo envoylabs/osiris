@@ -223,6 +223,21 @@ decision never asks the person to find a fact out (read documentation,
 run a search, look a thing up). Where you cannot reach what would check
 a fact, that is a setup fault (Person actions), not a decision.
 
+The person may send a queued decision back as unclear (`ris decision
+send-back D-4 "what is unclear"`). It leaves their queue, the item it
+set aside stays aside, and `ris inbox` shows it to the seat that raised
+it, with the person's line, first among what that seat has to do. That
+seat writes it again in its place, question, options and case
+together, as this section says, answering the line:
+
+```
+ris decision rewrite D-4 --question "..." --option "..." --option "..." --recommend 1 \
+  --summary "..." --pro "0: ..." --con "1: ..." --why "..."
+```
+
+It keeps its number and is back in the person's queue; the wording it
+replaces stays in the log. Only the seat that raised it writes it again.
+
 ### What follows from a decision
 
 A substantive decision the person takes about an item still in the
@@ -367,9 +382,10 @@ An auditor reads the open phase's queued decisions as it reads its
 items, each as the person will (`ris eli5 D-n`), against Writing a
 decision for the person. Where a question or an option cannot be
 answered without reading the code, it sends the seat that raised the
-decision a finding about the decision's item. `ris` has no command
-that changes a queued decision's question or its options, so what the
-person reads there stays as it was raised. That seat attaches the case
+decision a finding about the decision's item. A queued decision's
+question and options are written again only once the person sends it
+back (`ris decision rewrite`), so until then what the person reads
+there stays as it was raised. That seat attaches the case
 again (`ris decision explain`, which replaces the case), and the case
 opens by restating the question and each option in plain words.
 

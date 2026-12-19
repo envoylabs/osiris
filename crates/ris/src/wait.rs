@@ -15,7 +15,7 @@
 //! down, another run of the seat starting) is an event, so the log
 //! moving is when to look again.
 
-use ris_core::ids::{AgentName, PhaseId};
+use ris_core::ids::{Actor, AgentName, PhaseId};
 use ris_core::primitives::FollowUp;
 
 use crate::config::Role;
@@ -33,14 +33,20 @@ pub fn waits_after(reason: &str, phase_open: bool) -> bool {
 /// What a waiting seat in `role` waits for, in a few words.
 pub fn waits_for(role: Role) -> &'static str {
     match role {
-        Role::Auditor => "an item to review or a review of the phase to do",
-        Role::Advisor => "a decision to follow up",
-        Role::Lead | Role::Builder => "an item to claim or a decision to follow up",
+        Role::Auditor => {
+            "an item to review, a review of the phase to do or a decision sent back to write again"
+        }
+        Role::Advisor => "a decision to follow up or one sent back to write again",
+        Role::Lead | Role::Builder => {
+            "an item to claim, a decision to follow up or one sent back to write again"
+        }
     }
 }
 
 /// What there is for `seat`, in `role`, to take now, as ids in the
-/// order its commands list them: for a lead or a builder the items it
+/// order its commands list them: first, in every role, the decisions it
+/// raised that the person sent back to be written again, which its
+/// inbox shows; then for a lead or a builder the items it
 /// has in hand (`State::in_hand`), which it finishes first, then the
 /// items `ris ready` lists for it, then the taken decisions no seat is
 /// following up; for an advisor those decisions; for an auditor the
@@ -56,7 +62,7 @@ pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
             .map(|d| d.id.to_string())
             .collect::<Vec<_>>()
     };
-    match role {
+    let for_role: Vec<String> = match role {
         Role::Lead | Role::Builder => l
             .state
             .in_hand(seat)
@@ -69,7 +75,17 @@ pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
             .into_iter()
             .chain(reviews_due(l))
             .collect(),
-    }
+    };
+    sent_back(l, seat).into_iter().chain(for_role).collect()
+}
+
+/// The decisions `seat` raised that the person sent back to it, by id.
+fn sent_back(l: &Loaded, seat: &AgentName) -> Vec<String> {
+    let raiser = Actor::Agent(seat.clone());
+    l.state
+        .sent_back_to(&raiser)
+        .map(|d| d.id.to_string())
+        .collect()
 }
 
 /// The kinds of review the open phase waits for, each by its word: none

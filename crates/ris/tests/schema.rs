@@ -285,6 +285,38 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     );
     r.ok(None, &["eli5", "D-2"]);
     r.ok(None, &["eli5", "D-1"]);
+    // Sent back as unclear, D-2 is in heron's inbox, and written again
+    // it is back in the person's queue.
+    r.ok(
+        None,
+        &["decision", "send-back", "D-2", "What is an engine here?"],
+    );
+    let sent = r.ok(heron, &["inbox"]);
+    assert_eq!(sent["sent_back"][0]["id"], "D-2", "{sent}");
+    r.ok(
+        heron,
+        &[
+            "decision",
+            "rewrite",
+            "D-2",
+            "--question",
+            "Which store keeps the log?",
+            "--option",
+            "a file",
+            "--option",
+            "sqlite",
+            "--recommend",
+            "1",
+            "--summary",
+            "Where the log lives",
+            "--pro",
+            "0: small",
+            "--pro",
+            "1: fast",
+            "--why",
+            "Speed matters here",
+        ],
+    );
     let queue = r.ok(None, &["decide"]);
     assert_eq!(queue["queue"][0]["decision"]["id"], "D-2", "{queue}");
     r.ok(None, &["metrics", "I-1"]);

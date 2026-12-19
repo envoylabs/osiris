@@ -55,6 +55,12 @@ pub enum CommandKind {
     /// Attaching the full case for an open decision: pros and cons per
     /// option and why the recommendation holds.
     Explain,
+    /// The person sending an open decision back to its raiser as
+    /// unclear.
+    SendBack,
+    /// The raiser writing a decision sent back to it again: its
+    /// question, its options and its case.
+    Rewrite,
     /// The person replacing an item that has not been started with
     /// another.
     Supersede,
@@ -130,6 +136,8 @@ impl CommandKind {
         Self::Release,
         Self::Audit,
         Self::Explain,
+        Self::SendBack,
+        Self::Rewrite,
         Self::Supersede,
         Self::Retire,
         Self::BringIn,
@@ -194,12 +202,14 @@ impl PhaseStateKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DecisionStateKind {
     Open,
+    SentBack,
     Taken,
     Superseded,
 }
 
 impl DecisionStateKind {
-    pub const ALL: &[DecisionStateKind] = &[Self::Open, Self::Taken, Self::Superseded];
+    pub const ALL: &[DecisionStateKind] =
+        &[Self::Open, Self::SentBack, Self::Taken, Self::Superseded];
 }
 
 /// What a command does to a state. Commands not listed for a state are
@@ -303,6 +313,11 @@ pub const DECISION: &[(DecisionStateKind, CommandKind, Move<DecisionStateKind>)]
         // An open decision can be explained, and explained again: the
         // latest explanation is the one shown.
         (S::Open, C::Explain, Move::Stay),
+        // The person may send an open decision back as unclear; it is
+        // out of their queue, and not taken, until its raiser writes it
+        // again, which puts it back in the queue.
+        (S::Open, C::SendBack, Move::To(S::SentBack)),
+        (S::SentBack, C::Rewrite, Move::To(S::Open)),
         // Taken and Superseded: nothing. A new decision supersedes.
     ]
 };

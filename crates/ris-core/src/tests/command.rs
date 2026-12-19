@@ -229,6 +229,8 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         // below.
         CommandKind::Decide
         | CommandKind::Explain
+        | CommandKind::SendBack
+        | CommandKind::Rewrite
         | CommandKind::PhaseOpen
         | CommandKind::PhaseClose
         | CommandKind::PhaseReview
@@ -497,6 +499,195 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
     assert!(matches!(
         h.run(explain(Actor::Person, p, c)),
         Err(Refusal::IllegalDecisionTransition { state: "taken", .. })
+    ));
+}
+
+fn send_back(by: Actor, why: &str) -> Command {
+    Command::SendBack {
+        decision: DecisionId(1),
+        by,
+        why: t(why),
+    }
+}
+
+/// D-1 written again with three options, the last recommended, and a
+/// point on each.
+fn rewrite(by: Actor) -> Command {
+    Command::Rewrite {
+        decision: DecisionId(1),
+        by,
+        question: t("Which store does ris keep its log in?"),
+        options: vec![t("a file"), t("sqlite"), t("both")],
+        recommended: 2,
+        summary: t("where the log lives"),
+        pros: vec![(0, t("simple")), (2, t("safe"))],
+        cons: vec![(1, t("a dependency"))],
+        why: t("both keeps a reader of either"),
+    }
+}
+
+#[test]
+fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
+    // D-1 is heron's substantive decision on I-1, "which?", options a
+    // and b.
+    let mut h = item_in(ItemStateKind::Blocked);
+    let heron = Actor::Agent(agent("heron"));
+    assert_eq!(
+        h.run(send_back(heron.clone(), "unclear")),
+        Err(Refusal::SendBackIsForThePerson(DecisionId(1)))
+    );
+    assert_eq!(
+        h.run(send_back(Actor::Person, "  ")),
+        Err(Refusal::SendBackNeedsReason(DecisionId(1)))
+    );
+    // Open decisions can only be sent back: there is nothing to write
+    // again yet.
+    assert!(matches!(
+        h.run(rewrite(heron.clone())),
+        Err(Refusal::IllegalDecisionTransition { state: "open", .. })
+    ));
+    h.must(send_back(Actor::Person, "what is a and what is b?"));
+    let d = &h.state.decisions[&DecisionId(1)];
+    assert!(matches!(
+        d.state,
+        DecisionState::SentBack {
+            by: Actor::Person,
+            ..
+        }
+    ));
+    // Out of the person's queue, and not taken, while its item stays
+    // set aside.
+    assert_eq!(h.state.open_decisions().count(), 0);
+    assert_eq!(
+        h.state
+            .sent_back_to(&heron)
+            .map(|d| d.id)
+            .collect::<Vec<_>>(),
+        vec![DecisionId(1)]
+    );
+    assert!(matches!(
+        h.state.items[&ItemId(1)].state,
+        ItemState::Blocked { .. }
+    ));
+    assert!(matches!(
+        h.run(Command::Decide {
+            decision: DecisionId(1),
+            by: Actor::Person,
+            chosen: Choice::Option(0),
+            rationale: t("a"),
+        }),
+        Err(Refusal::IllegalDecisionTransition {
+            state: "sent_back",
+            ..
+        })
+    ));
+    // Not sent back twice.
+    assert!(matches!(
+        h.run(send_back(Actor::Person, "again")),
+        Err(Refusal::IllegalDecisionTransition {
+            state: "sent_back",
+            ..
+        })
+    ));
+    // Only its raiser writes it again: not another seat, nor the person.
+    for other in [Actor::Agent(agent("wren")), Actor::Person] {
+        assert_eq!(
+            h.run(rewrite(other)),
+            Err(Refusal::RewriteIsForTheRaiser(DecisionId(1)))
+        );
+    }
+    h.must(rewrite(heron.clone()));
+    let d = h.state.decisions[&DecisionId(1)].clone();
+    assert_eq!(d.state, DecisionState::Open);
+    assert_eq!((d.options, d.recommended), (3, 2));
+    let e = d.explained.clone().unwrap();
+    assert_eq!((e.pros, e.cons), (vec![1, 0, 1], vec![0, 1, 0]));
+    // Back in the queue under its number, its item still set aside.
+    assert_eq!(
+        h.state.open_decisions().map(|d| d.id).collect::<Vec<_>>(),
+        vec![DecisionId(1)]
+    );
+    assert_eq!(h.state.sent_back_to(&heron).count(), 0);
+    assert!(matches!(
+        h.state.items[&ItemId(1)].state,
+        ItemState::Blocked { .. }
+    ));
+    // The new wording is on the event the decision now names; the one
+    // it raised with stays on its own.
+    let text = |seq: u64, field: &str| {
+        h.log[seq as usize - 1]
+            .text_field(field)
+            .map(|t| t.as_str().to_owned())
+    };
+    assert_ne!(d.worded, d.at);
+    assert_eq!(
+        text(d.worded, "question").as_deref(),
+        Some("Which store does ris keep its log in?")
+    );
+    assert_eq!(text(d.worded, "option.2").as_deref(), Some("both"));
+    assert_eq!(text(d.at, "question").as_deref(), Some("which?"));
+    assert_eq!(text(d.at, "option.1").as_deref(), Some("b"));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+    // Taken now as any open one is.
+    h.must(Command::Decide {
+        decision: DecisionId(1),
+        by: Actor::Person,
+        chosen: Choice::Option(2),
+        rationale: t("both"),
+    });
+    assert_eq!(h.state.items[&ItemId(1)].state, ItemState::Ready);
+}
+
+#[test]
+fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
+    let mut h = item_in(ItemStateKind::Blocked);
+    let heron = Actor::Agent(agent("heron"));
+    h.must(send_back(Actor::Person, "unclear"));
+    let with = |f: &dyn Fn(&mut Command)| {
+        let mut c = rewrite(heron.clone());
+        f(&mut c);
+        c
+    };
+    let one_option = with(&|c| {
+        if let Command::Rewrite {
+            options,
+            recommended,
+            ..
+        } = c
+        {
+            options.truncate(1);
+            *recommended = 0;
+        }
+    });
+    assert_eq!(h.run(one_option), Err(Refusal::MalformedDecision));
+    let thin = with(&|c| {
+        if let Command::Rewrite { pros, .. } = c {
+            pros.truncate(1);
+        }
+    });
+    assert_eq!(
+        h.run(thin),
+        Err(Refusal::ThinExplanation(DecisionId(1))),
+        "option 2 has neither a pro nor a con"
+    );
+    // A point is checked against the options written now, not those
+    // it had.
+    let past = with(&|c| {
+        if let Command::Rewrite { cons, .. } = c {
+            cons.push((3, t("x")));
+        }
+    });
+    assert!(matches!(
+        h.run(past),
+        Err(Refusal::NoSuchOption {
+            chosen: 3,
+            options: 3,
+            ..
+        })
+    ));
+    assert!(matches!(
+        h.state.decisions[&DecisionId(1)].state,
+        DecisionState::SentBack { .. }
     ));
 }
 

@@ -147,8 +147,14 @@ pub struct Decision {
     pub options: Vec<String>,
     /// The recommended option's number.
     pub recommended: usize,
-    /// `open`, `taken` or `superseded`.
+    /// `open`, `sent_back` (the person sent it back to its raiser to be
+    /// written again, and it is out of their queue), `taken` or
+    /// `superseded`.
     pub state: &'static str,
+    /// Who sent it back and what they found unclear, while it is sent
+    /// back; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_back: Option<SentBack>,
     /// Whether it has a full case (`ris eli5`).
     pub explained: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,6 +179,14 @@ pub struct Decision {
     /// open, mechanical, or was taken before follow-ups were recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<FollowUp>,
+}
+
+/// A decision sent back to its raiser as unclear.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SentBack {
+    pub by: Actor,
+    /// What the person found unclear, in their words.
+    pub why: String,
 }
 
 /// What follows from a taken substantive decision.
@@ -303,6 +317,10 @@ pub enum Inbox {
         holding: Vec<Item>,
         /// For each item in `holding`, in its order, what it needs next.
         next: Vec<HeldNext>,
+        /// The decisions the seat raised that the person sent back to
+        /// it as unclear, in the order raised, each to be written again
+        /// with `ris decision rewrite`.
+        sent_back: Vec<Decision>,
         /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
         /// The ids of the current messages, newest first: those about
@@ -461,6 +479,10 @@ pub struct PhaseState {
     /// How many taken decisions, of any phase, wait for a follow-up:
     /// what `ris decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
+    /// Substantive decisions the person sent back to their raisers as
+    /// unclear, not yet written again: out of the person's queue, and
+    /// not counted in `open_decisions`.
+    pub sent_back: Vec<DecisionId>,
     /// Seats with a setup fault reported in their latest run.
     pub faults: Vec<AgentName>,
     /// Seats whose agent is running.
@@ -1812,6 +1834,11 @@ pub struct Decisions {
     pub line: String,
     /// Every decision taken, the newest first.
     pub decisions: Vec<TakenDecision>,
+    /// The decisions the person sent back to their raisers as unclear
+    /// and not yet written again, in the order raised: each is shown as
+    /// sent back, with what the person found unclear, and not as
+    /// waiting on the person.
+    pub sent_back: Vec<Case>,
     /// Every phase the log has, the newest first, for the view to
     /// narrow its list to one and to head each phase's decisions with.
     pub phases: Vec<PhaseHead>,
@@ -1960,6 +1987,8 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("action done", g.subschema_for::<ActionDone>()),
         ("decision raise", g.subschema_for::<DecisionRef>()),
         ("decision explain", g.subschema_for::<DecisionRef>()),
+        ("decision send-back", g.subschema_for::<DecisionRef>()),
+        ("decision rewrite", g.subschema_for::<DecisionRef>()),
         ("decision follow-ups", g.subschema_for::<FollowUps>()),
         ("decision follow", g.subschema_for::<FollowUpRef>()),
         ("decision unfollow", g.subschema_for::<FollowUpRef>()),

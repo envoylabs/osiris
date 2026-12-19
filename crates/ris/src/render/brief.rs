@@ -184,6 +184,10 @@ pub fn brief(
     for d in &decisions {
         let (state, answer) = match &d.state {
             DecisionState::Open => ("open", "waiting for the person".to_owned()),
+            DecisionState::SentBack { .. } => (
+                "sent_back",
+                format!("sent back to {} to be written again", d.by),
+            ),
             DecisionState::Taken { chosen, at, .. } if *chosen >= d.options => (
                 "taken",
                 format!("{} ({})", l.text(*at, "other"), l.text(*at, "rationale")),
@@ -192,7 +196,7 @@ pub fn brief(
                 "taken",
                 format!(
                     "{} ({})",
-                    l.text(d.at, &format!("option.{chosen}")),
+                    l.text(d.worded, &format!("option.{chosen}")),
                     l.text(*at, "rationale")
                 ),
             ),
@@ -201,7 +205,7 @@ pub fn brief(
         lines.push(format!(
             "  {} {} → {answer}\n",
             d.id,
-            l.text(d.at, "question")
+            l.text(d.worded, "question")
         ));
         decisions_json.push(schema::BriefDecision { id: d.id, state });
     }

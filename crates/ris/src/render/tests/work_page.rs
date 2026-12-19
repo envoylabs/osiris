@@ -49,7 +49,7 @@ fn progress(goal: &str) -> Value {
         "phase_state": {
             "phase": "P-2", "line": "0 of 1 items merged; 1 not started",
             "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
-            "open_decisions": [], "follow_ups": 0, "faults": [], "running": [],
+            "open_decisions": [], "sent_back": [], "follow_ups": 0, "faults": [], "running": [],
             "ready_to_close": false, "reviewed": false, "reviews": [],
             "spot_check": {"state": "missing"}, "after_merge": []
         },
@@ -114,6 +114,22 @@ fn taken(id: &str, class: &str, about: Value, chosen: usize, minutes: u64) -> Va
     })
 }
 
+/// D-4, heron's, which the person sent back as unclear, as the
+/// Decisions document carries it.
+fn sent_back() -> Value {
+    json!({
+        "decision": {
+            "id": "D-4", "class": "substantive", "by": {"kind": "agent", "seat": "heron"},
+            "about": "I-6", "question": "Which way for D-4?",
+            "options": ["this way", "that way"], "recommended": 0,
+            "state": "sent_back",
+            "sent_back": {"by": {"kind": "person"}, "why": "What does this way change?"},
+            "explained": false
+        },
+        "explanation": null
+    })
+}
+
 /// Three decisions taken, the newest first: D-3, substantive, in P-2,
 /// with a case and the second option chosen; D-2, substantive, in P-1,
 /// answered outside its options; D-1, mechanical, taken by heron with
@@ -140,6 +156,7 @@ fn decisions() -> Value {
     json!({
         "line": "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical",
         "decisions": [d3, d2, d1],
+        "sent_back": [sent_back()],
         "phases": [
             phase("P-2", "show the work", "open"),
             phase("P-1", "the first work", "closed")
@@ -1144,6 +1161,15 @@ fn the_decisions_view_draws_its_document() {
     assert_eq!(
         s["line"],
         "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical"
+    );
+    // A decision sent back is shown as that, with what was unclear, and
+    // not among those taken or as waiting on the person.
+    assert_eq!(
+        s["sent_back"],
+        json!([
+            "D-4  sent back to heron, being written again, and not waiting on you: \
+             Which way for D-4?  (unclear: What does this way change?)"
+        ])
     );
     assert_eq!(
         s["rows"],

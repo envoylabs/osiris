@@ -864,6 +864,21 @@ enum DecisionCmd {
     /// is about, pros and cons per option, and why the recommendation
     /// holds. Its raiser or the person; again to replace it.
     Explain(DecisionExplain),
+    /// Send an open decision back to the seat that raised it, as
+    /// unclear, with a line saying what is unclear: it leaves your
+    /// queue, the item it set aside stays aside, and its raiser writes
+    /// it again (`ris decision rewrite`). The person's.
+    SendBack {
+        decision: DecisionId,
+        /// What is unclear, in your words.
+        unclear: String,
+    },
+    /// Write a decision the person sent back to you again, in its
+    /// place: its question, its options and recommendation, and its
+    /// case, as `ris decision raise` and `ris decision explain` take
+    /// them. It keeps its number and is back in the person's queue; the
+    /// earlier wording stays in the log. Its raiser's only.
+    Rewrite(DecisionRewrite),
     /// The follow-up queue: substantive decisions taken with nothing
     /// recorded as following from them, oldest first, each with its
     /// question, its answer and who is following it up.
@@ -897,6 +912,37 @@ struct DecisionFollowed {
 #[derive(Args)]
 struct DecisionExplain {
     decision: DecisionId,
+    #[command(flatten)]
+    case: DecisionCase,
+}
+
+#[derive(Args)]
+struct DecisionRewrite {
+    decision: DecisionId,
+    #[command(flatten)]
+    wording: DecisionWording,
+    #[command(flatten)]
+    case: DecisionCase,
+}
+
+/// A decision's question, options and recommendation, as `ris decision
+/// raise` and `ris decision rewrite` take them.
+#[derive(Args)]
+struct DecisionWording {
+    #[arg(long)]
+    question: String,
+    /// An option. Give at least two.
+    #[arg(long = "option", required = true)]
+    options: Vec<String>,
+    /// The recommended option's number.
+    #[arg(long, default_value_t = 0)]
+    recommend: usize,
+}
+
+/// A decision's case, as `ris decision explain` and `ris decision
+/// rewrite` take it.
+#[derive(Args)]
+struct DecisionCase {
     /// What is being decided and what it touches, in plain words.
     #[arg(long)]
     summary: String,
@@ -913,14 +959,8 @@ struct DecisionExplain {
 
 #[derive(Args)]
 struct DecisionRaise {
-    #[arg(long)]
-    question: String,
-    /// An option. Give at least two.
-    #[arg(long = "option", required = true)]
-    options: Vec<String>,
-    /// The recommended option's number.
-    #[arg(long, default_value_t = 0)]
-    recommend: usize,
+    #[command(flatten)]
+    wording: DecisionWording,
     /// The item this is about.
     #[arg(long)]
     about: Option<ItemId>,
@@ -1294,6 +1334,10 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
             DecisionCmd::Raise(d) => cmd::decision::raise(p, actor, d),
+            DecisionCmd::SendBack { decision, unclear } => {
+                cmd::decision::send_back(p, actor, *decision, unclear)
+            }
+            DecisionCmd::Rewrite(r) => cmd::decision::rewrite(p, actor, r),
             DecisionCmd::FollowUps => cmd::decision::follow_ups(p),
             DecisionCmd::Follow { decision } => cmd::decision::follow(p, actor, *decision),
             DecisionCmd::Unfollow { decision } => cmd::decision::unfollow(p, actor, *decision),

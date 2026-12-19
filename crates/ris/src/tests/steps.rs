@@ -94,6 +94,44 @@ fn stop(name: &str) -> Command {
 }
 
 #[test]
+fn a_decision_sent_back_is_unsticking_and_answered_as_written_again() {
+    let mut log = Log::new();
+    log.run(Command::PhaseOpen {
+        goal: t("one"),
+        move_on: false,
+        branch: None,
+    });
+    let kite = Actor::Agent(seat("kite"));
+    // Raised recommending option 1 of three.
+    log.run(raise(kite.clone()));
+    log.run(Command::SendBack {
+        decision: DecisionId(1),
+        by: Actor::Person,
+        why: t("unclear"),
+    });
+    // Written again with two options, recommending option 0.
+    log.run(Command::Rewrite {
+        decision: DecisionId(1),
+        by: kite,
+        question: t("which, plainly?"),
+        options: vec![t("a"), t("b")],
+        recommended: 0,
+        summary: t("which"),
+        pros: vec![(0, t("short")), (1, t("long"))],
+        cons: vec![],
+        why: t("short"),
+    });
+    log.run(decide(1, Choice::Option(0)));
+    let counts = &count(&log.events)[&PhaseId(1)];
+    assert_eq!(counts.steps[&StepKind::Unsticking], 1, "the send-back");
+    assert_eq!(
+        counts.answers,
+        BTreeMap::from([(Answer::Recommended, 1)]),
+        "option 0 is what it recommends as written again"
+    );
+}
+
+#[test]
 fn each_class_of_answer_is_counted_an_answer_of_the_persons_own_among_them() {
     let mut log = Log::new();
     log.run(Command::PhaseOpen {
