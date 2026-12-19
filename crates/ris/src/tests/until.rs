@@ -1,47 +1,77 @@
-//! The one wait of the library's unit tests: look until a condition
-//! holds, or fail naming what was waited for once [`DEADLINE`] has
-//! passed. The integration tests have their own, with the same deadline
-//! (`crates/ris/tests/common`), since they are another crate.
+//! The one wait of the tests, and its deadline: look until a condition
+//! holds, or fail saying what was waited for once the deadline has
+//! passed. The library's unit tests take this file in as
+//! `crate::until`, and the integration tests, another crate, take the
+//! same file into their `common` module, so the deadline and the wait
+//! are stated here alone.
 //!
 //! A condition a test looks at once can be false for a moment where it
 //! has nothing to do with what the test checks. A lock a test lets go is
-//! one such: another test in the same process that starts a child
-//! process hands the child a copy of every open file, the lock among
-//! them, which the child holds until it runs its program, and on a
-//! loaded machine that takes long enough to be seen. A test that checks
-//! that a lock let go is free waits for it here.
+//! one such: another thread of the test binary that starts a process
+//! hands the child a copy of every descriptor, the lock's among them,
+//! which the child holds until it runs its program. Measured on macOS
+//! with four threads starting `git` as the tests do, a lock let go was
+//! found still held in about one round in 270, for up to about 1.3 ms,
+//! and longer on a loaded machine. A test that checks that a lock let go
+//! is free waits for it here.
 
 use std::time::{Duration, Instant};
 
-/// The longest a unit test waits for a condition that working code
-/// meets at once. Seats run their checks at the same time, each a full
-/// workspace test run, so it is long enough that only a condition that
-/// never holds reaches it: it bounds a hang and is no measure of speed.
-/// The integration tests' deadline is the same.
+/// The longest a test waits for a condition that working code meets in
+/// well under a second, or for a process it started to end. Seats run
+/// their checks at the same time, each a full workspace test run, and on
+/// a machine loaded that way a bound of seconds is passed by tests that
+/// would have succeeded; this one is long enough that only a condition
+/// that never holds, or a process that never ends, reaches it. It bounds
+/// a hang and is no measure of speed. A wait ends as soon as its
+/// condition holds.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(180);
 
 /// How long a wait goes before it looks again.
-const LOOK_AGAIN: Duration = Duration::from_millis(10);
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
-/// Wait until `done` holds, or fail naming `what`.
-pub(crate) fn until(what: &str, done: &dyn Fn() -> bool) {
-    until_some(what, &|| done().then_some(()));
+/// Wait until `done` holds, or fail naming `what` once [`DEADLINE`] has
+/// passed.
+pub(crate) fn until(what: &str, done: impl FnMut() -> bool) {
+    until_within(DEADLINE, done, || what.to_owned());
 }
 
 /// Wait until `found` gives something, and give it, or fail naming
-/// `what`.
-pub(crate) fn until_some<T>(what: &str, found: &dyn Fn() -> Option<T>) -> T {
+/// `what` once [`DEADLINE`] has passed.
+pub(crate) fn until_some<T>(what: &str, found: impl FnMut() -> Option<T>) -> T {
+    first_within(DEADLINE, std::iter::repeat_with(found), || what.to_owned())
+}
+
+/// Wait until `done` holds, or fail once `bound` has passed with the
+/// text `failed` gives, which is worked out only then.
+pub(crate) fn until_within(
+    bound: Duration,
+    done: impl FnMut() -> bool,
+    failed: impl FnOnce() -> String,
+) {
+    first_within(
+        bound,
+        std::iter::repeat_with(done).map(|held| held.then_some(())),
+        failed,
+    );
+}
+
+/// The first of `looks` that finds something, looking again every
+/// [`LOOK_AGAIN`]; or fail once `bound` has passed with the text `failed`
+/// gives. Every wait of the tests is this one.
+fn first_within<T>(
+    bound: Duration,
+    looks: impl Iterator<Item = Option<T>>,
+    failed: impl FnOnce() -> String,
+) -> T {
     let start = Instant::now();
-    std::iter::repeat(())
-        .find_map(|()| {
-            found().or_else(|| {
-                assert!(
-                    start.elapsed() < DEADLINE,
-                    "timed out after {DEADLINE:?}: {what}"
-                );
+    looks
+        .take_while(|look| look.is_some() || start.elapsed() < bound)
+        .inspect(|look| {
+            if look.is_none() {
                 std::thread::sleep(LOOK_AGAIN);
-                None
-            })
+            }
         })
-        .expect("the looks end only by finding")
+        .find_map(|look| look)
+        .unwrap_or_else(|| panic!("timed out: {}", failed()))
 }

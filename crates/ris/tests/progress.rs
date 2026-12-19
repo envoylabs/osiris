@@ -13,7 +13,6 @@ use common::Run;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -415,32 +414,13 @@ fn a_second_window_is_refused_while_the_first_one_s_process_lives() {
     wait_until_free(&lock);
 }
 
-/// How long a dropped lock may stay held before a test fails: far past
-/// any transient holder, so only a lock that is never let go reaches it.
-const LOCK_DEADLINE: Duration = Duration::from_secs(10);
-
-/// Wait until no process holds the lock on `file`, failing past
-/// `LOCK_DEADLINE` with how long it was held.
-///
-/// Dropping the test's lock does not free it at once when another
-/// thread of this test binary is spawning a process: the child gets a
-/// copy of every descriptor of the binary, the lock's among them, and
-/// holds it until it execs and its close-on-exec descriptors are
-/// closed. Measured on macOS with four threads spawning `git` as these
-/// tests do, a dropped lock was found still held in about one round in
-/// 270, for up to about 1.3 ms. So the test waits for the condition, not
-/// for a time.
+/// Wait until no process holds the lock on `file`, which another
+/// thread's child can keep held for a moment after the test lets it go
+/// (the tests' one wait, `common::until`, says why).
 fn wait_until_free(file: &std::path::Path) {
-    let started = Instant::now();
-    while ris::ui::held(file) {
-        assert!(
-            started.elapsed() < LOCK_DEADLINE,
-            "the first gone, the lock is still held after {:?}: last seen held at {:?}",
-            LOCK_DEADLINE,
-            started.elapsed()
-        );
-        std::thread::yield_now();
-    }
+    common::until("the first gone, the window's lock is free", || {
+        !ris::ui::held(file)
+    });
 }
 
 /// Once the first window's process has gone, `ris ui` is no longer

@@ -40,6 +40,7 @@ mod mutation;
 mod newer_log;
 mod one_commit;
 mod one_runner;
+mod one_wait;
 mod pause;
 mod phase_branch;
 mod phase_reviews;
