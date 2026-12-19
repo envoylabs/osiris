@@ -105,15 +105,18 @@ pub fn to_run(
         .collect()
 }
 
-/// The merges of `phase`'s items that landed after `check`'s last run
-/// in the phase that passed (from the phase's start where none did), up
-/// to the one that made `commit`; every one since, where none made it.
+/// The merges of `phase`'s items that landed after the one that made
+/// the commit `check`'s last run in the phase that passed ran on (from
+/// the phase's start where none passed, or no merge made that commit),
+/// up to the one that made `commit`; every one since, where none made
+/// it. The count is from the commit the pass ran on and not from when
+/// the pass was recorded: a run takes the head when it starts and
+/// records its result when it ends, and a merge that lands in between
+/// is not in the tree that passed.
 pub fn since(l: &Loaded, phase: PhaseId, check: &str, commit: &CommitHash) -> Vec<ItemId> {
-    let from = latest_passed(l, phase, check).map_or(0, |r| r.at);
     let merges: Vec<(ItemId, &CommitHash)> = l
         .log
         .iter()
-        .filter(|e| e.seq > from)
         .filter_map(|e| match &e.structure {
             Structure::ItemMerged { item, commit }
                 if l.state
@@ -126,11 +129,18 @@ pub fn since(l: &Loaded, phase: PhaseId, check: &str, commit: &CommitHash) -> Ve
             _ => None,
         })
         .collect();
-    let upto = merges
+    // How many of the merges, oldest first, are in the tree of `c`.
+    let made = |c: &CommitHash| merges.iter().position(|(_, by)| *by == c).map(|at| at + 1);
+    let from = latest_passed(l, phase, check)
+        .and_then(|r| made(&r.commit))
+        .unwrap_or(0);
+    let upto = made(commit).unwrap_or(merges.len());
+    merges
+        .get(from..upto)
+        .unwrap_or_default()
         .iter()
-        .position(|(_, c)| *c == commit)
-        .map_or(merges.len(), |at| at + 1);
-    merges[..upto].iter().map(|(item, _)| *item).collect()
+        .map(|(item, _)| *item)
+        .collect()
 }
 
 /// Where each of `checks` stands in `phase` on `tip`, the head of its

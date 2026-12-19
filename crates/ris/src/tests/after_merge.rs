@@ -171,6 +171,43 @@ fn a_failure_names_the_merges_since_the_last_pass_up_to_its_commit() {
 }
 
 #[test]
+fn a_merge_that_lands_while_a_run_passes_is_named_by_the_next_failure() {
+    let p = project("since-during");
+    merged(&p, "c1");
+    // The run takes c1; a merge lands while it goes, and its pass is
+    // recorded after that merge.
+    let during = merged(&p, "c2");
+    ran(&p, "e2e", "c1", true);
+    let l = p.load().unwrap();
+    let ph = phase(&p);
+    assert_eq!(since(&l, ph, "e2e", &commit("c2")), vec![during]);
+    // The failure on c2 is recorded with it.
+    ran(&p, "e2e", "c2", false);
+    let l = p.load().unwrap();
+    assert_eq!(
+        standing(&l, ph, &e2e(), Some(&commit("c2")))[0]
+            .last_run
+            .as_ref()
+            .unwrap()
+            .since,
+        vec![during]
+    );
+}
+
+#[test]
+fn a_pass_on_a_commit_no_merge_made_counts_from_the_phase_start() {
+    let p = project("since-unmade");
+    let first = merged(&p, "c1");
+    ran(&p, "e2e", "elsewhere", true);
+    let second = merged(&p, "c2");
+    let l = p.load().unwrap();
+    assert_eq!(
+        since(&l, phase(&p), "e2e", &commit("c2")),
+        vec![first, second]
+    );
+}
+
+#[test]
 fn standing_reads_the_run_on_the_tip_and_the_last_pass() {
     let p = project("standing");
     merged(&p, "c1");
