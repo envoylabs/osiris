@@ -1021,32 +1021,64 @@ fn doing(p: &Project, l: &Loaded, work: &[ris::work::Running], seat: &AgentName)
     }
 }
 
+/// Where the work making a seat's merge stands (`ris::work::MAKES_MERGE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Making {
+    /// The worker of the item's hand-over runs its checks; the merge
+    /// starts once they pass, unless the seat is paused at its commit.
+    Checks(ItemId),
+    /// The item's merge has started, and goes on to its end.
+    Merge(ItemId),
+}
+
+/// The work running for the seat `doing` that makes an item's merge, and
+/// where it stands: the worker of a hand-over whose item is not done yet
+/// runs its checks; any other runs its merge.
+fn making_merge(doing: &Doing) -> Option<Making> {
+    let (kind, item) = doing
+        .work
+        .iter()
+        .find(|(kind, _)| ris::work::MAKES_MERGE.contains(kind))?;
+    Some(
+        if *kind == ris::work::Kind::Done && doing.hand != Some((*item, true)) {
+            Making::Checks(*item)
+        } else {
+            Making::Merge(*item)
+        },
+    )
+}
+
 /// What `ris down` says of `seat`, brought down `at` while it is
 /// `doing` that: what it is doing now and how far it will go.
 fn down_said(seat: &str, at: StopAt, doing: &Doing) -> String {
-    let merging = doing
-        .work
-        .iter()
-        .find(|(kind, _)| *kind == ris::work::Kind::Merge)
-        .map(|(_, item)| *item);
     let up = format!("`ris up {seat}`");
-    match (at, merging, doing.hand) {
+    match (at, making_merge(doing), doing.hand) {
         (StopAt::Now, _, _) => now_said(seat, doing),
-        (StopAt::Claim, Some(i), _) => format!(
+        (StopAt::Claim, Some(Making::Merge(i)), _) => format!(
             "{seat}: paused; its merge of {i} is running and lands, then it stops at its next claim"
         ),
-        (StopAt::Commit, Some(i), _) => format!(
+        (StopAt::Commit, Some(Making::Merge(i)), _) => format!(
             "{seat}: paused at its commit; its merge of {i} is running and lands, then it stops \
              at its next claim"
         ),
-        (StopAt::Claim, None, Some((i, false))) => format!(
-            "{seat}: paused; it finishes, commits and merges {i}, then stops at its next claim"
+        (StopAt::Claim, Some(Making::Checks(i)), _) => format!(
+            "{seat}: paused; ris runs the checks of {i} and then its merge, and it stops at its \
+             next claim"
         ),
-        (StopAt::Claim, None, Some((i, true))) => {
-            format!("{seat}: paused; it merges {i}, which is done, then stops at its next claim")
-        }
+        (StopAt::Commit, Some(Making::Checks(i)), _) => format!(
+            "{seat}: paused at its commit; ris runs the checks of {i}, and its merge then waits \
+             for {up}"
+        ),
+        (StopAt::Claim, None, Some((i, false))) => format!(
+            "{seat}: paused; it finishes and hands over {i}, which ris checks and merges, then it \
+             stops at its next claim"
+        ),
+        (StopAt::Claim, None, Some((i, true))) => format!(
+            "{seat}: paused; it hands over {i}, which is done, for ris to merge, then stops at \
+             its next claim"
+        ),
         (StopAt::Commit, None, Some((i, false))) => format!(
-            "{seat}: paused at its commit; it finishes and commits {i}, whose merge then waits \
+            "{seat}: paused at its commit; it finishes and hands over {i}, whose merge then waits \
              for {up}"
         ),
         (StopAt::Commit, None, Some((i, true))) => {

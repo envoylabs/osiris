@@ -36,12 +36,44 @@ fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
         (
             StopAt::Claim,
             doing(true, Some((3, false)), &[]),
-            "heron: paused; it finishes, commits and merges I-3, then stops at its next claim",
+            "heron: paused; it finishes and hands over I-3, which ris checks and merges, then it \
+             stops at its next claim",
+        ),
+        (
+            StopAt::Claim,
+            doing(false, Some((3, true)), &[]),
+            "heron: paused; it hands over I-3, which is done, for ris to merge, then stops at its \
+             next claim",
         ),
         (
             StopAt::Claim,
             doing(true, Some((3, true)), &[(Kind::Merge, 3)]),
             "heron: paused; its merge of I-3 is running and lands, then it stops at its next claim",
+        ),
+        (
+            StopAt::Claim,
+            doing(false, Some((3, false)), &[(Kind::Done, 3)]),
+            "heron: paused; ris runs the checks of I-3 and then its merge, and it stops at its \
+             next claim",
+        ),
+        // The worker of a hand-over makes the merge too: once the item is
+        // done, its merge has started and lands.
+        (
+            StopAt::Claim,
+            doing(false, Some((3, true)), &[(Kind::Done, 3)]),
+            "heron: paused; its merge of I-3 is running and lands, then it stops at its next claim",
+        ),
+        (
+            StopAt::Commit,
+            doing(false, Some((3, true)), &[(Kind::Done, 3)]),
+            "heron: paused at its commit; its merge of I-3 is running and lands, then it stops \
+             at its next claim",
+        ),
+        (
+            StopAt::Commit,
+            doing(true, Some((3, false)), &[]),
+            "heron: paused at its commit; it finishes and hands over I-3, whose merge then waits \
+             for `ris up heron`",
         ),
         (
             StopAt::Claim,
@@ -55,8 +87,8 @@ fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
         ),
         (
             StopAt::Commit,
-            doing(true, Some((3, false)), &[(Kind::Done, 3)]),
-            "heron: paused at its commit; it finishes and commits I-3, whose merge then waits \
+            doing(false, Some((3, false)), &[(Kind::Done, 3)]),
+            "heron: paused at its commit; ris runs the checks of I-3, and its merge then waits \
              for `ris up heron`",
         ),
         (

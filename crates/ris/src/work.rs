@@ -191,13 +191,17 @@ pub fn start(dir: &Path, cwd: &Path, seat: &str, args: &[OsString]) -> Result<bo
     Ok(true)
 }
 
+/// The work that makes an item's merge: that of its `ris merge`, and
+/// that of its hand-over (`ris done`), which makes the merge once the
+/// item's checks pass.
+pub const MAKES_MERGE: [Kind; 2] = [Kind::Merge, Kind::Done];
+
 /// Whether the merge of `item` in the project at `root` is being worked
-/// on: whether the worker of its `ris merge` runs, or that of its hand-over
-/// (`ris done`), which makes the merge once the checks pass. A merge that
-/// was asked for and whose worker does not run is gone from the line of
+/// on: whether a worker of [`MAKES_MERGE`] runs for it. A merge that was
+/// asked for and whose worker does not run is gone from the line of
 /// merges ([`crate::merge_line`]).
 pub fn merging(root: &Path, item: ItemId) -> bool {
-    [Kind::Merge, Kind::Done]
+    MAKES_MERGE
         .into_iter()
         .any(|kind| stands(&dir(root, item, kind)) == Stands::Running)
 }

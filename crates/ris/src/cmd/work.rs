@@ -65,7 +65,7 @@ fn handed_commit(p: &Project, item: ItemId) -> Result<String, CliError> {
 /// `started`, or was running already; and where its seat is paused at
 /// its commit (`at_commit`), that the merge waits for `ris up`.
 fn handed_said(item: ItemId, commit: &str, started: bool, at_commit: bool) -> Output {
-    let short = &commit[..commit.len().min(12)];
+    let short = ris::install::short(commit);
     let runs = if started {
         "ris runs its checks on it, then its merge when its turn comes"
     } else {
@@ -102,7 +102,7 @@ pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<
         if let Some(out) = landed(&l, item) {
             return Ok(out);
         }
-        refuse_merge(p, &l, actor, item)?;
+        refuse_merge(&l, actor, item)?;
     }
     let seat = match actor {
         Actor::Agent(seat) => {
@@ -124,21 +124,17 @@ pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<
 
 /// Refuse a merge of `item` that is not to start, with the log as `l`
 /// holds it: one of an item that is not done, which the core refuses,
-/// and one by a seat paused at its commit.
-fn refuse_merge(p: &Project, l: &Loaded, actor: &Actor, item: ItemId) -> Result<(), CliError> {
-    if !matches!(
-        l.state.items.get(&item).map(|i| &i.state),
-        Some(ItemState::Done { .. })
-    ) {
-        record(
-            &p.root,
-            &Command::Merge {
-                item,
-                commit: CommitHash(String::new()),
-            },
-        )?;
-        unreachable!("the core refuses a merge of an item that is not done");
-    }
+/// and one by a seat paused at its commit. The core is asked on the
+/// state `l` holds, which writes nothing: a merge recorded to ask it
+/// would land where the item was made done since `l` was loaded.
+fn refuse_merge(l: &Loaded, actor: &Actor, item: ItemId) -> Result<(), CliError> {
+    ris_core::command::apply(
+        &l.state,
+        &Command::Merge {
+            item,
+            commit: CommitHash(String::new()),
+        },
+    )?;
     if let Actor::Agent(seat) = actor {
         ris_core::command::merge_may_start(&l.state, seat, item).map_err(CliError::Refused)?;
     }
@@ -188,3 +184,7 @@ fn landed(l: &Loaded, item: ItemId) -> Option<Output> {
         &schema::MergeAsked::Landed(schema::Merged { item, commit }),
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/work.rs"]
+mod tests;

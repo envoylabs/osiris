@@ -12,9 +12,9 @@ git repository:
 
 The main checkout is yours and stays on the main line. Each phase's
 work goes onto its branch, `phase/P-n`, which is checked out nowhere:
-a seat's `ris merge` moves it by a ref update, which needs only the git
-directory, so a seat in its sandbox can merge without writing your
-checkout. `git log phase/P-1` and `git diff main...phase/P-1` show the
+the merge `ris` makes of an item a seat hands over with `ris done`
+moves it by a ref update, which needs only the git directory, so the
+merge is made without writing your checkout. `git log phase/P-1` and `git diff main...phase/P-1` show the
 phase's work; `ris phase close` merges it into the main line. Where
 your project's convention needs another name, `ris phase open "<goal>"
 --branch <name>` creates the phase's branch under it: the name is
