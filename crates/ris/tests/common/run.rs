@@ -12,12 +12,9 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use super::{DEADLINE, until};
-
-/// How often a wait looks again at the child and its output.
-const LOOK_AGAIN: Duration = Duration::from_millis(20);
+use super::{DEADLINE, found_within, until};
 
 /// Running a [`Command`] to its end with a bound on the wait.
 pub trait Run {
@@ -85,43 +82,42 @@ pub fn finish(child: Child, what: &str) -> Output {
 pub fn finish_within(mut child: Child, what: &str, bound: Duration) -> Output {
     let stdout = Drain::start(child.stdout.take());
     let stderr = Drain::start(child.stderr.take());
-    let start = Instant::now();
-    let mut status = None;
-    loop {
-        if status.is_none() {
-            status = child.try_wait().expect("the child's status");
-        }
-        if let Some(status) = status
-            && stdout.ended()
-            && stderr.ended()
-        {
-            return Output {
-                status,
-                stdout: stdout.join(),
-                stderr: stderr.join(),
-            };
-        }
-        if start.elapsed() >= bound {
-            hung(&mut child, what, bound, [&stdout, &stderr]);
-        }
-        std::thread::sleep(LOOK_AGAIN);
+    // Ended, with its output closed. Once a child has ended `try_wait`
+    // gives its status again, so each look asks afresh.
+    let ended = found_within(
+        bound,
+        std::iter::repeat_with(|| {
+            child
+                .try_wait()
+                .expect("the child's status")
+                .filter(|_| stdout.ended() && stderr.ended())
+        }),
+    );
+    match ended {
+        Some(status) => Output {
+            status,
+            stdout: stdout.join(),
+            stderr: stderr.join(),
+        },
+        None => hung(&mut child, what, bound, [&stdout, &stderr]),
     }
 }
 
 /// How long a hung child's output is still read once it is stopped.
 /// Its pipes close when its group has ended, so this passes only where
 /// something outside the group holds them open; what was read by then
-/// is shown.
+/// is shown. A test that reaches it has already failed: it bounds what
+/// is gathered to show, and no test waits on it.
 const READ_REST: Duration = Duration::from_secs(5);
 
 /// Stop a child that ran past `bound` and fail, naming it and showing
 /// what it printed.
 fn hung(child: &mut Child, what: &str, bound: Duration, [stdout, stderr]: [&Drain; 2]) -> ! {
     stop(child);
-    let start = Instant::now();
-    while !(stdout.ended() && stderr.ended()) && start.elapsed() < READ_REST {
-        std::thread::sleep(LOOK_AGAIN);
-    }
+    let _ = found_within(
+        READ_REST,
+        std::iter::repeat_with(|| (stdout.ended() && stderr.ended()).then_some(())),
+    );
     panic!(
         "timed out after {bound:?} waiting for `{what}` to end; it was stopped\n\
          --- stdout ---\n{}\n--- stderr ---\n{}",
@@ -134,17 +130,14 @@ fn hung(child: &mut Child, what: &str, bound: Duration, [stdout, stderr]: [&Drai
 /// output the test reads itself. When [`DEADLINE`] passes first, the
 /// child is stopped and the test fails naming `what`.
 pub fn exited(child: &mut Child, what: &str) -> ExitStatus {
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().expect("the child's status") {
-            return status;
-        }
-        if start.elapsed() >= DEADLINE {
-            stop(child);
-            panic!("timed out after {DEADLINE:?} waiting for `{what}` to end; it was stopped");
-        }
-        std::thread::sleep(LOOK_AGAIN);
-    }
+    let ended = found_within(
+        DEADLINE,
+        std::iter::repeat_with(|| child.try_wait().expect("the child's status")),
+    );
+    ended.unwrap_or_else(|| {
+        stop(child);
+        panic!("timed out after {DEADLINE:?} waiting for `{what}` to end; it was stopped")
+    })
 }
 
 /// Stop `child` and everything in its process group, and wait, bounded,

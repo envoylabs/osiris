@@ -399,7 +399,7 @@ fn the_merge_lock_is_waited_for_while_it_is_held() {
     );
     drop(held);
     assert_eq!(
-        told.recv_timeout(Duration::from_secs(30)),
+        told.recv_timeout(crate::until::DEADLINE),
         Ok(true),
         "the waiter takes the lock once it is let go"
     );
@@ -435,7 +435,7 @@ fn hold_the_merge_lock_until_killed() {
 #[test]
 fn the_merge_lock_is_let_go_when_its_holder_dies() {
     use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     let path = temp_db("lock-holder-dies");
     let child = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -451,12 +451,8 @@ fn the_merge_lock_is_let_go_when_its_holder_dies() {
         .unwrap();
     // `kill` and `wait` take `&mut self`: std offers no other way.
     let mut child = child;
-    let bound = Instant::now() + Duration::from_secs(60);
     let held = path.with_extension("held");
-    while !held.exists() {
-        assert!(Instant::now() < bound, "the child took the lock");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    crate::until::until("the child took the lock", || held.exists());
     let (taken, told) = std::sync::mpsc::channel();
     let waiter = {
         let path = path.clone();
@@ -475,7 +471,7 @@ fn the_merge_lock_is_let_go_when_its_holder_dies() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert_eq!(
-        told.recv_timeout(Duration::from_secs(30)),
+        told.recv_timeout(crate::until::DEADLINE),
         Ok(true),
         "the waiter takes the lock once its holder is killed"
     );

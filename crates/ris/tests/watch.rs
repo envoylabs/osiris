@@ -11,7 +11,6 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 fn ok(dir: &Path, args: &[&str]) -> Output {
     let out = ris(dir, "person", args);
@@ -74,18 +73,11 @@ fn a_watcher_sees_what_another_process_appends() {
     // When the watcher has started is not known from outside, so items
     // are added until it prints one: those added before it started are
     // not printed, and from the first it prints, every later one is.
-    let start = Instant::now();
-    let mut seen = Vec::new();
-    while seen.is_empty() {
-        assert!(
-            start.elapsed() < common::DEADLINE,
-            "the watcher printed nothing"
-        );
+    let first = common::until_some("the watcher printed an item added", || {
         ok(&dir, &["item", "add", "probe"]);
-        if let Ok(line) = rx.recv_timeout(Duration::from_millis(100)) {
-            seen.push(event(line));
-        }
-    }
+        rx.try_recv().ok()
+    });
+    let mut seen = vec![event(first)];
     // The log's length now, one event a line, and two more to come.
     let logged = String::from_utf8_lossy(&ok(&dir, &["watch", "--from", "1", "--once"]).stdout)
         .lines()

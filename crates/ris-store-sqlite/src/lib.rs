@@ -399,3 +399,10 @@ fn not_taken(e: rusqlite::Error) -> StoreError {
 #[cfg(test)]
 #[path = "tests/lib.rs"]
 mod tests;
+
+/// The tests' one wait and its deadline, from the file every test tree
+/// of the workspace takes in, so that both are stated once.
+#[cfg(test)]
+#[path = "../../ris/src/tests/until.rs"]
+#[allow(dead_code)]
+mod until;

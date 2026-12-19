@@ -32,7 +32,7 @@ pub use stand_in::stand_in;
 #[path = "../../src/tests/until.rs"]
 mod until;
 #[allow(unused_imports)]
-pub(crate) use until::{DEADLINE, until, until_some, until_within};
+pub(crate) use until::{DEADLINE, found_within, until, until_some, until_within};
 
 /// A fixed git identity for the `ris` a test runs. `ris` itself makes
 /// commits (the closing merge, the rebase inside `ris merge`), and a

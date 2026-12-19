@@ -29,8 +29,9 @@ use std::time::{Duration, Instant};
 /// condition holds.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(180);
 
-/// How long a wait goes before it looks again.
-const LOOK_AGAIN: Duration = Duration::from_millis(50);
+/// How long a wait goes before it looks again: short, since a test that
+/// runs `ris` waits here for each run to end.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
 /// Wait until `done` holds, or fail naming `what` once [`DEADLINE`] has
 /// passed.
@@ -58,14 +59,24 @@ pub(crate) fn until_within(
     );
 }
 
-/// The first of `looks` that finds something, looking again every
-/// [`LOOK_AGAIN`]; or fail once `bound` has passed with the text `failed`
-/// gives. Every wait of the tests is this one.
+/// The first of `looks` that finds something; or fail once `bound` has
+/// passed with the text `failed` gives.
 fn first_within<T>(
     bound: Duration,
     looks: impl Iterator<Item = Option<T>>,
     failed: impl FnOnce() -> String,
 ) -> T {
+    found_within(bound, looks).unwrap_or_else(|| panic!("timed out: {}", failed()))
+}
+
+/// The first of `looks` that finds something, looking again every
+/// [`LOOK_AGAIN`]; `None` once `bound` has passed with nothing found,
+/// for a caller that must undo something before it fails, such as stop
+/// a process it started. Every wait of the tests is this one.
+pub(crate) fn found_within<T>(
+    bound: Duration,
+    looks: impl Iterator<Item = Option<T>>,
+) -> Option<T> {
     let start = Instant::now();
     looks
         .take_while(|look| look.is_some() || start.elapsed() < bound)
@@ -75,5 +86,4 @@ fn first_within<T>(
             }
         })
         .find_map(|look| look)
-        .unwrap_or_else(|| panic!("timed out: {}", failed()))
 }

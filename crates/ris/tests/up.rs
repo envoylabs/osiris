@@ -196,40 +196,45 @@ impl Follower {
     }
 
     /// Read output until `f` holds of all of it, or fail at the tests'
-    /// deadline.
+    /// deadline, showing what it printed.
     fn until(&mut self, what: &str, f: impl Fn(&str) -> bool) {
-        let deadline = Instant::now() + common::DEADLINE;
-        while !f(&self.out) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match self.lines.recv_timeout(left) {
-                Ok(line) => {
-                    self.out.push_str(&line);
-                    self.out.push('\n');
-                }
-                Err(_) => panic!("timed out: {what}; printed:\n{}", self.out),
-            }
-        }
+        let held = common::found_within(
+            common::DEADLINE,
+            std::iter::repeat_with(|| {
+                self.take();
+                f(&self.out).then_some(())
+            }),
+        );
+        assert!(held.is_some(), "timed out: {what}; printed:\n{}", self.out);
     }
 
     /// Everything it printed, once it has exited and closed its output,
     /// or fail at the tests' deadline.
     fn finish(mut self) -> String {
         common::exited(&mut self.child, "the follower");
-        let deadline = Instant::now() + common::DEADLINE;
+        let closed = common::found_within(
+            common::DEADLINE,
+            std::iter::repeat_with(|| self.take().then_some(())),
+        );
+        assert!(
+            closed.is_some(),
+            "timed out: the follower's output to close; printed:\n{}",
+            self.out
+        );
+        self.out
+    }
+
+    /// Take in every line it has printed since the last look: whether
+    /// its output has closed.
+    fn take(&mut self) -> bool {
         loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match self.lines.recv_timeout(left) {
+            match self.lines.try_recv() {
                 Ok(line) => {
                     self.out.push_str(&line);
                     self.out.push('\n');
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return self.out,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    panic!(
-                        "timed out: the follower's output to close; printed:\n{}",
-                        self.out
-                    )
-                }
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => return true,
             }
         }
     }
