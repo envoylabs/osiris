@@ -279,7 +279,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   `reviews_due`, the kinds of review of the whole phase an auditor has
   still to do: those the open phase has none recorded for, once every
   item of the phase has merged, and empty before then, for the person
-  and with `--all`. With an
+  and with `--all`. For an agent, a done item is in `queue` only once
+  a commit of it stands to be read: its seat has handed it over (`ris
+  done`) and its merge has not been refused since. Until then it is in
+  `awaiting_commit`, each with its `item` and `seat`, the seat that is
+  to hand it over; empty with none, and for the person. With an
   item, the review recorded: `item` and `by`. With `--review
   <code|simplify|security>`, an auditor's review of that kind over the
   open phase's change set, recorded: `phase`, `kind`, `seat`, `tip`

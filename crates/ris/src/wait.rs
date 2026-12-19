@@ -82,7 +82,7 @@ fn reviews_due(l: &Loaded) -> Vec<String> {
 }
 
 /// The open phase's done and merged items `seat` did not write and has
-/// not reviewed, in id order.
+/// not reviewed, whose commit stands to be read, in id order.
 fn to_review(l: &Loaded, seat: &AgentName) -> Vec<String> {
     let Some(open) = l.state.open_phase().map(|p| p.id) else {
         return Vec::new();
@@ -91,7 +91,7 @@ fn to_review(l: &Loaded, seat: &AgentName) -> Vec<String> {
         .items
         .values()
         .filter(|i| i.phase == Some(open))
-        .filter(|i| i.awaits_review_by(seat))
+        .filter(|i| l.state.awaits_review_by(i, seat))
         .map(|i| i.id.to_string())
         .chain(l.spot_check_due.map(|phase| phase.to_string()))
         .collect()

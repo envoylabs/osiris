@@ -1147,13 +1147,28 @@ pub fn audit_queue(
         .values()
         .filter(|i| scope.item(i))
         .filter(|i| match actor {
-            Actor::Agent(me) => i.awaits_review_by(me),
+            Actor::Agent(me) => l.state.awaits_review_by(i, me),
             Actor::Person => {
                 matches!(i.state, ItemState::Done { .. } | ItemState::Merged { .. })
                     && i.audited_by.is_empty()
             }
         })
         .collect();
+    // An agent's items that wait for their commit are named, so that
+    // the auditor knows what is coming and from whom.
+    let awaiting: Vec<schema::AwaitingCommit> = match actor {
+        Actor::Agent(me) => l
+            .state
+            .items
+            .values()
+            .filter(|i| scope.item(i) && l.state.awaits_commit_for(i, me))
+            .map(|i| schema::AwaitingCommit {
+                item: i.id,
+                seat: i.author.clone(),
+            })
+            .collect(),
+        Actor::Person => Vec::new(),
+    };
     // The reviews of the whole phase are an auditor's, and are listed
     // for the open phase alone.
     let reviews = match (actor, scope) {
@@ -1187,6 +1202,9 @@ pub fn audit_queue(
                 format!("\nthen, every item of the phase having merged:{kinds}")
             }
     };
+    let listed = awaiting
+        .iter()
+        .fold(listed, |text, a| format!("{text}\n{}", awaiting_line(a)));
     // A spot check due stands alone where nothing else is listed, and
     // after what is listed otherwise.
     let drawn = due.map(|phase| l.state.spot_picks.contains_key(&phase));
@@ -1222,7 +1240,22 @@ pub fn audit_queue(
             queue: queue.iter().map(|i| item_json(l, i)).collect(),
             reviews_due: reviews,
             after_merge_failed: failed,
+            awaiting_commit: awaiting,
         }),
+    )
+}
+
+/// The line `ris audit` gives a done item that waits for its commit:
+/// not to review yet, and who is to hand it over.
+fn awaiting_line(a: &schema::AwaitingCommit) -> String {
+    let who = a
+        .seat
+        .as_ref()
+        .map_or_else(|| "its seat".to_owned(), |s| s.to_string());
+    format!(
+        "{} waits for its commit: it is done, and no commit of it stands to read; \
+         listed to review once {who} hands it over with ris done",
+        a.item
     )
 }
 

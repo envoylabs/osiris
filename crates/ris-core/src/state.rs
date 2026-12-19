@@ -47,6 +47,12 @@ pub struct State {
     /// release, or any move back to ready, clears it.
     #[serde(default)]
     pub handed_over: BTreeMap<ItemId, u64>,
+    /// Items whose merge was refused after their latest hand-over: the
+    /// seat is to change the commit and hand it over again, so no commit
+    /// of the item stands to be read until it does. A hand-over, a merge
+    /// or a move back to ready clears it.
+    #[serde(default)]
+    pub refused: std::collections::BTreeSet<ItemId>,
     pub actions: BTreeMap<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
@@ -335,6 +341,35 @@ impl State {
         })
     }
 
+    /// Whether a commit of `item` stands to be read: it has merged, or it
+    /// is done and its seat handed it over at a commit (`ris done`) whose
+    /// merge has not been refused since. A done item with no hand-over
+    /// recorded, or whose merge was refused, has its change only in its
+    /// seat's worktree until the seat hands it over again.
+    pub fn commit_stands(&self, item: &Item) -> bool {
+        match item.state {
+            ItemState::Merged { .. } => true,
+            ItemState::Done { .. } => {
+                self.handed_over.contains_key(&item.id) && !self.refused.contains(&item.id)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `item` is in `seat`'s review queue: it awaits the seat's
+    /// review ([`Item::awaits_review_by`]) and its commit stands to be
+    /// read ([`Self::commit_stands`]).
+    pub fn awaits_review_by(&self, item: &Item, seat: &crate::ids::AgentName) -> bool {
+        item.awaits_review_by(seat) && self.commit_stands(item)
+    }
+
+    /// Whether `item` would be in `seat`'s review queue but for its
+    /// commit, which does not stand yet: the seat that holds it is to
+    /// hand it over.
+    pub fn awaits_commit_for(&self, item: &Item, seat: &crate::ids::AgentName) -> bool {
+        item.awaits_review_by(seat) && !self.commit_stands(item)
+    }
+
     /// Dependencies of `item` that have not merged. A superseded
     /// dependency stands for its replacement.
     pub fn unlanded_dependencies(&self, item: &Item) -> Vec<ItemId> {
@@ -576,6 +611,7 @@ impl State {
                 // made only of a ready item (`crate::transitions::ITEM`),
                 // so no claim finds a hand-over standing.
                 self.handed_over.remove(item);
+                self.refused.remove(item);
             }
             Structure::ItemDone { item, evidence } => {
                 self.item_mut(seq, *item)?.state = ItemState::Done {
@@ -705,9 +741,13 @@ impl State {
             }
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
-            Structure::RunUsed { .. }
-            | Structure::MergeRefused { .. }
-            | Structure::MergeChecked { .. } => {}
+            Structure::RunUsed { .. } | Structure::MergeChecked { .. } => {}
+            // A refused merge is otherwise read from the log by what
+            // tells its seat; the state keeps only that the item's commit
+            // is to change (`refused`).
+            Structure::MergeRefused { item, .. } => {
+                self.refused.insert(*item);
+            }
             // The line of merges is read from the log by what makes the
             // merges; nothing in the state depends on it.
             Structure::MergeAsked { .. } | Structure::MergeLeft { .. } => {}
@@ -731,6 +771,7 @@ impl State {
             }
             Structure::ItemHandedOver { item, .. } => {
                 self.handed_over.insert(*item, seq);
+                self.refused.remove(item);
             }
             Structure::SeatResumed { seat } => {
                 self.paused.remove(seat);
@@ -926,6 +967,7 @@ impl State {
             evidence,
             commit: commit.clone(),
         };
+        self.refused.remove(&item);
         Ok(())
     }
 

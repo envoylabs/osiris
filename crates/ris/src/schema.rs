@@ -598,6 +598,21 @@ pub struct AuditQueue {
     /// phase's work failed, each that run: for an auditor to take to the
     /// merge at fault. Empty with none, and for the person.
     pub after_merge_failed: Vec<AfterMergeRun>,
+    /// Done items in scope that would be in `queue` but have no commit
+    /// to read yet: none handed over, or the merge of the one handed
+    /// over refused. Each joins `queue` once its seat hands it over
+    /// again. Empty with none, and for the person.
+    pub awaiting_commit: Vec<AwaitingCommit>,
+}
+
+/// A done item that waits for its commit, and the seat that holds it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AwaitingCommit {
+    pub item: ItemId,
+    /// Its author, the seat that is to hand it over; absent where the
+    /// log names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seat: Option<AgentName>,
 }
 
 /// `ris audit I-n`.

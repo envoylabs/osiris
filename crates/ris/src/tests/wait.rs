@@ -47,6 +47,17 @@ fn seat(name: &str) -> AgentName {
     AgentName(name.to_owned())
 }
 
+/// `by` hands `item` over at a commit the test names, as `ris done`
+/// records it; nothing here reads the commit.
+fn hand_over(p: &mut Project, item: ItemId, by: &str) {
+    p.run(&Command::HandOver {
+        item,
+        by: seat(by),
+        commit: CommitHash("abc".into()),
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_due_spot_check_wakes_the_auditor_once_for_the_phase() {
     let mut p = project("spot");
@@ -161,6 +172,13 @@ fn a_waiting_auditor_starts_again_for_a_done_item_it_did_not_write_and_has_not_r
         evidence: vec![EvidenceId(Hash([1; 32]))],
     })
     .unwrap();
+    // Done with no commit handed over, it has no change to read, and
+    // does not start the auditor.
+    let l = p.load().unwrap();
+    assert!(queue(&l, &seat("wren"), Role::Auditor).is_empty());
+    assert_eq!(next(&l, &seat("wren"), Role::Auditor, &since), Next::Wait);
+
+    hand_over(&mut p, item, "rook");
     let l = p.load().unwrap();
     assert_eq!(
         queue(&l, &seat("wren"), Role::Auditor),
@@ -170,6 +188,20 @@ fn a_waiting_auditor_starts_again_for_a_done_item_it_did_not_write_and_has_not_r
     // Its author does not review it.
     assert!(queue(&l, &seat("rook"), Role::Auditor).is_empty());
 
+    // Its merge refused, its seat is to change the commit: it leaves the
+    // queue until the seat hands it over again.
+    p.run(&Command::MergeRefused {
+        item,
+        reason: ris_core::primitives::MergeReason::Conflict,
+    })
+    .unwrap();
+    assert!(queue(&p.load().unwrap(), &seat("wren"), Role::Auditor).is_empty());
+    hand_over(&mut p, item, "rook");
+    assert_eq!(
+        queue(&p.load().unwrap(), &seat("wren"), Role::Auditor),
+        vec!["I-1".to_owned()]
+    );
+
     p.run(&Command::Audit {
         item,
         by: seat("wren"),
@@ -178,6 +210,72 @@ fn a_waiting_auditor_starts_again_for_a_done_item_it_did_not_write_and_has_not_r
     let l = p.load().unwrap();
     assert!(queue(&l, &seat("wren"), Role::Auditor).is_empty());
     assert_eq!(next(&l, &seat("wren"), Role::Auditor, &since), Next::Wait);
+}
+
+/// `ris audit`, as `seat` reads it over the open phase.
+fn audit(p: &Project, seat: &str) -> crate::render::Output {
+    let l = p.load().unwrap();
+    let open = l.state.open_phase().map(|ph| ph.id);
+    crate::render::audit_queue(
+        &l,
+        &Actor::Agent(self::seat(seat)),
+        crate::render::Scope::Open(open),
+        None,
+    )
+}
+
+#[test]
+fn ris_audit_names_a_done_item_with_no_commit_as_waiting_and_lists_it_once_handed_over() {
+    let mut p = project("audit-commit");
+    add_item(&mut p, "the work");
+    let item = ItemId(1);
+    p.run(&Command::Claim {
+        item,
+        agent: seat("rook"),
+    })
+    .unwrap();
+    p.run(&Command::Done {
+        item,
+        by: seat("rook"),
+        evidence: vec![EvidenceId(Hash([1; 32]))],
+    })
+    .unwrap();
+
+    let waiting = audit(&p, "wren");
+    assert!(
+        waiting.text.starts_with("nothing to review\n"),
+        "{}",
+        waiting.text
+    );
+    assert!(
+        waiting.text.contains(
+            "I-1 waits for its commit: it is done, and no commit of it stands to read; \
+             listed to review once rook hands it over with ris done"
+        ),
+        "{}",
+        waiting.text
+    );
+    assert_eq!(waiting.json["queue"], serde_json::json!([]));
+    assert_eq!(
+        waiting.json["awaiting_commit"],
+        serde_json::json!([{ "item": "I-1", "seat": "rook" }])
+    );
+    // Its author is not asked to review it, nor told it waits.
+    assert_eq!(
+        audit(&p, "rook").json["awaiting_commit"],
+        serde_json::json!([])
+    );
+
+    hand_over(&mut p, item, "rook");
+    let listed = audit(&p, "wren");
+    assert!(listed.text.starts_with("I-1 "), "{}", listed.text);
+    assert!(
+        !listed.text.contains("waits for its commit"),
+        "{}",
+        listed.text
+    );
+    assert_eq!(listed.json["queue"][0]["id"], "I-1");
+    assert_eq!(listed.json["awaiting_commit"], serde_json::json!([]));
 }
 
 #[test]

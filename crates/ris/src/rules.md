@@ -332,7 +332,11 @@ An auditor never writes to the tree, and `ris` refuses an auditor seat
 that tries to claim, finish or merge an item, or to get a worktree.
 `ris audit` is its queue: the open phase's done and merged items it did
 not write and has not reviewed; earlier phases' are not its work, and
-`ris audit --all` only shows them. For each, it reads
+`ris audit --all` only shows them. A done item joins the queue once its
+commit stands to be read, handed over and its merge not refused since;
+until then `ris audit` names it as waiting for its commit, with the
+seat that holds it, and it is not the auditor's to read in that seat's
+worktree. For each, it reads
 the diff and the evidence against the goal, the decisions that touch it
 and these rules, and checks the item's mechanical decisions for any
 that should have been substantive. Findings go to the author with
