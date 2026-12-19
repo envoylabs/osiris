@@ -556,34 +556,29 @@ fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
     .acts
 }
 
+/// A seat brought down at once ends itself (`crate::process`): the
+/// supervisor signals nothing, and records the stop of its run once the
+/// run's process is gone, however far the seat was brought down.
 #[test]
-fn a_seat_brought_down_at_once_is_ended_while_its_run_or_its_checks_go() {
+fn a_seat_brought_down_at_once_is_ended_by_no_act_and_its_gone_run_is_recorded() {
     let p = project("down-now");
     run_start(&p, "rook");
-    // Brought down at its next claim or its commit, nothing is ended.
-    pause_at(&p, StopAt::Claim);
-    assert_eq!(acts_ending(&p, true, true), vec![]);
-    pause_at(&p, StopAt::Commit);
-    assert_eq!(acts_ending(&p, true, true), vec![]);
-    pause_at(&p, StopAt::Now);
-    let end = vec![Act::End(name("rook"), Rule::DownNow)];
-    assert_eq!(acts_ending(&p, true, false), end);
-    assert_eq!(acts_ending(&p, true, true), end);
-    // Its run gone: the stop is recorded, whether or not checks of its
-    // still run, which may be work that cannot be stopped and is ended
-    // at the same look.
-    let stop = Act::RecordStop(name("rook"), Rule::GoneRun);
-    assert_eq!(acts_ending(&p, false, false), vec![stop.clone()]);
-    assert_eq!(
-        acts_ending(&p, false, true),
-        [vec![stop], end.clone()].concat()
-    );
-    // Its run stopped: checks of its still running are ended, and keep
-    // the supervisor alive; with none, nothing is left to do.
+    // Its run gone, the stop is recorded, whether or not checks of its
+    // still run.
+    let stop = vec![Act::RecordStop(name("rook"), Rule::GoneRun)];
+    for at in [StopAt::Claim, StopAt::Commit, StopAt::Now] {
+        pause_at(&p, at);
+        assert_eq!(acts_ending(&p, true, true), vec![], "{at:?}");
+        assert_eq!(acts_ending(&p, true, false), vec![], "{at:?}");
+        assert_eq!(acts_ending(&p, false, true), stop, "{at:?}");
+        assert_eq!(acts_ending(&p, false, false), stop, "{at:?}");
+    }
+    // Its run stopped: checks of its still running keep the supervisor
+    // alive; with none, nothing is left to do.
     run_stop(&p, "rook");
-    assert_eq!(acts_ending(&p, false, true), end);
-    // Ending writes nothing to the log, so the supervisor looks again in
-    // time, with no run in the log to make it.
+    assert_eq!(acts_ending(&p, false, true), vec![]);
+    // The end of work writes nothing to the log, so the supervisor looks
+    // again in time, with no run in the log to make it.
     let looks = |working: bool| {
         plan(
             &p.load().unwrap(),
@@ -603,19 +598,6 @@ fn a_seat_brought_down_at_once_is_ended_while_its_run_or_its_checks_go() {
     assert_eq!(looks(true).look_again, Some(RUN_LOOK));
     assert!(!looks(true).end);
     assert_eq!(looks(false).look_again, None);
-    let l = p.load().unwrap();
-    assert!(crate::supervise::to_end(
-        &l,
-        &name("rook"),
-        &|_| false,
-        &|_| true
-    ));
-    assert!(!crate::supervise::to_end(
-        &l,
-        &name("rook"),
-        &|_| false,
-        &|_| false
-    ));
 }
 
 #[test]

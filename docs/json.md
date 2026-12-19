@@ -688,11 +688,12 @@ worker. A worker records a
 `kind` (`done` or `merge`), `by`, the actor whose command started it,
 and `process`, with `id` and `group`: its own process id and process
 group. The latest for an item and a kind is the worker that stands for
-them. `ris down --now` stops a process only where the log names it, in
-a `run_started` or a `work_begun`, and never one that a file under
-`.osiris/` names: a run whose `run_started` has no `process`, and work
-with no `work_begun` or with one whose `by` is not the seat brought
-down, is left running, and the supervisor says why.
+them. The `process` of a `work_begun`, as of a `run_started`, is a
+record and nothing signals by it: `ris down --now` records a
+`seat_paused` with `at` `now`, and each run and worker of that seat,
+following the log, ends its own process group when it sees it. No
+process is stopped by a number read from the log or from a file under
+`.osiris/`.
 
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by

@@ -99,14 +99,14 @@ fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
         (
             StopAt::Now,
             doing(true, Some((3, false)), &[(Kind::Done, 3)]),
-            "heron: paused now; the supervisor ends its agent and `ris done I-3`; I-3 stays \
-             claimed, and what is not committed stays in its worktree",
+            "heron: paused now; ris ends its agent and `ris done I-3`; I-3 stays claimed, and \
+             what is not committed stays in its worktree",
         ),
         (
             StopAt::Now,
             doing(false, Some((3, true)), &[(Kind::Merge, 3)]),
-            "heron: paused now; the supervisor ends `ris merge I-3`; I-3 stays done and not \
-             merged, and what is not committed stays in its worktree",
+            "heron: paused now; ris ends `ris merge I-3`; I-3 stays done and not merged, and \
+             what is not committed stays in its worktree",
         ),
         (
             StopAt::Now,

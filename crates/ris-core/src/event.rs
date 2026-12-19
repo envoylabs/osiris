@@ -214,8 +214,8 @@ pub enum Structure {
     },
     /// A worker began: the process that does the work of `by`'s `ris
     /// done` or `ris merge` of `item` apart from the command, as it
-    /// named itself. It is what `ris down --now` stops of that work, and
-    /// the latest for an item and a kind is the one that stands.
+    /// named itself, a record that nothing signals by; the latest for an
+    /// item and a kind is the one that stands.
     WorkBegun {
         item: ItemId,
         kind: WorkKind,
@@ -261,9 +261,8 @@ pub enum Structure {
     /// from its first message; left out where it held none, and read as
     /// none on events written before it existed, which keep their hash.
     /// `process` is the process that runs the agent and waits for it,
-    /// as it named itself, which is what `ris down --now` stops; absent
-    /// on events written before it existed, which keep their hash, and
-    /// whose run `ris` stops nothing of.
+    /// as it named itself, a record that nothing signals by; absent on
+    /// events written before it existed, which keep their hash.
     RunStarted {
         seat: AgentName,
         #[serde(default, skip_serializing_if = "Option::is_none")]

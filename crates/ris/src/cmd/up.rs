@@ -910,11 +910,12 @@ fn hand_back_conflict(
 /// claim, it finishes and hands over what it holds, which ris checks and
 /// merges, and checks or a merge already running go on to their end
 /// (D-240). At its commit, it finishes and hands over what it holds, ris
-/// runs its checks, and its merge then waits for `ris up`. Now, the supervisor ends its agent and any checks or
-/// merge of its, and its claims and what it has not committed stay. A
-/// seat already paused as far as `at` is left alone; one paused another
-/// way is paused again. Each seat's line says what it is doing now and
-/// how far it goes.
+/// runs its checks, and its merge then waits for `ris up`. Now, its
+/// agent and any checks or merge of its end themselves on seeing the
+/// stop in the log (`ris::process`), and its claims and what it has not
+/// committed stay. A seat already paused as far as `at` is left alone;
+/// one paused another way is paused again. Each seat's line says what
+/// it is doing now and how far it goes.
 pub(crate) fn down(
     p: &mut Project,
     actor: &Actor,
@@ -946,18 +947,24 @@ pub(crate) fn down(
         .into_iter()
         .filter(|s| l.state.stop_at(s) != Some(at))
         .collect();
-    let l = if to_pause.is_empty() {
-        l
-    } else {
+    // What each seat is doing is read before its pause is recorded: once
+    // it is, a run or a worker brought down at once may end itself
+    // before a later look.
+    let work = ris::work::running(&p.root);
+    let doings: Vec<(&AgentName, Doing)> = to_pause
+        .iter()
+        .map(|s| (s, doing(p, &l, &work, s)))
+        .collect();
+    if !to_pause.is_empty() {
         p.run(&Command::Pause {
             seats: to_pause.clone(),
             at,
             actor: actor.clone(),
-        })?
-        .0
-    };
-    // The supervisor ends a seat brought down at once; its line is not
-    // said, since each seat's says it.
+        })?;
+    }
+    // A seat brought down at once ends itself, and the supervisor
+    // records the stop of its run; its line is not said, since each
+    // seat's says it.
     if at == StopAt::Now {
         start_supervisor(p)?;
     }
@@ -970,10 +977,9 @@ pub(crate) fn down(
             },
         ));
     }
-    let work = ris::work::running(&p.root);
-    let changed: Vec<String> = to_pause
+    let changed: Vec<String> = doings
         .iter()
-        .map(|s| down_said(&s.0, at, &doing(p, &l, &work, s)))
+        .map(|(s, doing)| down_said(&s.0, at, doing))
         .collect();
     Ok(Output::of(
         format!("{}{note}", changed.join("\n")),
@@ -1098,7 +1104,7 @@ fn down_said(seat: &str, at: StopAt, doing: &Doing) -> String {
 }
 
 /// What `ris down --now` says of `seat` while it is `doing` that: what
-/// the supervisor ends, and what stays.
+/// ends, each by itself (`ris::process`), and what stays.
 fn now_said(seat: &str, doing: &Doing) -> String {
     let ended: Vec<String> = doing
         .running
@@ -1120,8 +1126,8 @@ fn now_said(seat: &str, doing: &Doing) -> String {
         format!("{seat}: paused now; nothing of it is running{kept}")
     } else {
         format!(
-            "{seat}: paused now; the supervisor ends {}{kept}, and what is not committed stays \
-             in its worktree",
+            "{seat}: paused now; ris ends {}{kept}, and what is not committed stays in its \
+             worktree",
             ended.join(" and ")
         )
     }

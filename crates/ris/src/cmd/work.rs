@@ -169,8 +169,10 @@ fn start(p: &Project, seat: &str, item: ItemId, kind: Kind) -> Result<bool, CliE
 }
 
 /// For the worker, before it does the work of `kind` on `item` for
-/// `actor`: name its own process in the log, which is the process `ris
-/// down --now` stops of that work (`ris::process`).
+/// `actor`: name its own process in the log, and, for a seat's work,
+/// end itself with the checks it runs once the log has the seat brought
+/// down at once (`ris::process`). The person is never brought down, so
+/// their work runs to its end.
 pub(crate) fn begun(p: &Project, actor: &Actor, item: ItemId, kind: Kind) -> Result<(), CliError> {
     record(
         &p.root,
@@ -180,7 +182,11 @@ pub(crate) fn begun(p: &Project, actor: &Actor, item: ItemId, kind: Kind) -> Res
             by: actor.clone(),
             process: ris::process::own(),
         },
-    )
+    )?;
+    if let Actor::Agent(seat) = actor {
+        ris::process::end_on_stop(&p.root, seat, ris::process::Ends::Work);
+    }
+    Ok(())
 }
 
 /// The merge of `item` the log records, as `ris merge` prints one, when

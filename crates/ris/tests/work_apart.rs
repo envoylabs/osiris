@@ -4,7 +4,7 @@
 //! outcome is recorded in the log when the work ends; the command run
 //! again while the work runs starts no second; a failure is first in the
 //! seat's inbox; plain `ris down` lets the work run to its end, and `ris
-//! down --now` has the supervisor stop it; and `ris status` shows the
+//! down --now` has it end itself; and `ris status` shows the
 //! seat's work and where it stands.
 //!
 //! The checks are a stand-in that records each run and then goes on
@@ -358,7 +358,7 @@ fn a_plain_down_leaves_a_running_merge_to_land() {
     assert_eq!(p.state(), "merged");
 }
 
-/// `ris down --now` has the supervisor end a merge that is running, with
+/// `ris down --now` ends a merge that is running, which ends itself with
 /// its checks: the item stays done and not merged, and the seat's inbox
 /// says its hand-over did not land.
 #[test]
@@ -371,9 +371,7 @@ fn down_now_ends_a_running_merge_and_the_item_stays_done() {
     let work = p.work("I-1.merge");
     let said = ok(&p.dir, "person", &["down", "--now", "heron"]);
     assert!(
-        said.contains(
-            "heron: paused now; the supervisor ends `ris merge I-1`; I-1 stays done and not merged"
-        ),
+        said.contains("heron: paused now; ris ends `ris merge I-1`; I-1 stays done and not merged"),
         "{said}"
     );
     common::until("the merge to end", || {
@@ -403,7 +401,7 @@ fn down_now_stops_a_seats_work_with_its_checks() {
     let work = p.work("I-1.done");
     let said = ok(&p.dir, "person", &["down", "--now", "heron"]);
     assert!(
-        said.contains("heron: paused now; the supervisor ends `ris done I-1`; I-1 stays claimed"),
+        said.contains("heron: paused now; ris ends `ris done I-1`; I-1 stays claimed"),
         "{said}"
     );
     common::until("the work to end", || !locked_exclusively(&work.join("out")));

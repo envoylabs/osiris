@@ -604,9 +604,9 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
     // supervisor can tell a run whose process is gone (killed, or the
     // machine restarted) from a live one: the operating system releases
     // the lock however the process ends. It is taken before the run's
-    // start is recorded, so that no run is in the log without it. The
-    // start names this process, which is what `ris down --now` stops
-    // (`ris::process`).
+    // start is recorded, so that no run is in the log without it. Once
+    // started, the run ends itself with its agent when the log has the
+    // seat brought down at once (`ris down --now`, `ris::process`).
     let lock_path = ris::status::run_lock_file(p, seat);
     if let Some(runs) = lock_path.parent() {
         std::fs::create_dir_all(runs)?;
@@ -630,6 +630,7 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
         process: Some(ris::process::own()),
     })?;
     let at = l.state.running[&name];
+    ris::process::end_on_stop(&p.root, &name, ris::process::Ends::Run);
     let log = ris::runner::run_file(&p.runs_dir(), seat, at);
     let shown_log = shown_run_file(p, seat, at);
     let program = adapter.program(&p.config.runner);

@@ -10,10 +10,8 @@
 //! to it: every command already writes to the log, and a write wakes it
 //! (`ris::log_wait`).
 //!
-//! It keeps nothing the log does not hold that a rule reads, so it can
-//! be killed and started again and carry on; from one look to the next
-//! it keeps only what it said of the seats it ended, so as not to say it
-//! again (`end_said`). It ends when another supervisor is
+//! It keeps nothing the log does not hold, so it can be killed and
+//! started again and carry on. It ends when another supervisor is
 //! alive, when nothing is left that it could do until `ris up` (the
 //! plan's `end`, `ris::supervise::Plan`), when the log cannot be read, or by handing
 //! itself over to the installed ris (`ris::newer`) on meeting an event
@@ -166,52 +164,21 @@ fn look_while_due(actor: &Actor, root: &Path) -> Result<(), CliError> {
 }
 
 /// One look at the project: the project, its configuration as it was
-/// read for the look, the log as it was read, what happened that it is
-/// looked at for, and what came, at the look before, of each seat it
-/// ended (`ends`), which this look does not say again ([`end_said`]).
-/// The rules read none of it.
+/// read for the look, the log as it was read, and what happened that it
+/// is looked at for.
 struct Look {
     p: Project,
     l: Loaded,
     happened: Happened,
-    ends: Vec<Ended>,
-}
-
-/// One thing that came of ending a seat: the seat, and the words for its
-/// agent or for one piece of its work, saying it ended or why it may not
-/// have.
-type Ended = (AgentName, String);
-
-/// What came of an act: the line to say of it, where there is one, and,
-/// of an end, each thing that came of it.
-struct Came {
-    said: Option<String>,
-    ends: Vec<Ended>,
-}
-
-impl Came {
-    /// What came of an act that is no end: `line` is said.
-    fn said(line: String) -> Self {
-        Self {
-            said: Some(line),
-            ends: Vec::new(),
-        }
-    }
 }
 
 impl Look {
     /// A look after `happened` at the project in `root`, opened afresh so
-    /// that its configuration is as the person left it, with no look
-    /// before it.
+    /// that its configuration is as the person left it.
     fn of(root: &Path, happened: Happened) -> Result<Self, CliError> {
         let p = Project::open(root)?;
         let l = p.load()?;
-        Ok(Self {
-            p,
-            l,
-            happened,
-            ends: Vec::new(),
-        })
+        Ok(Self { p, l, happened })
     }
 }
 
@@ -224,55 +191,24 @@ fn next_look(actor: &Actor, look: Look) -> Result<Option<Look>, CliError> {
     if plan.end {
         return Ok(None);
     }
-    let ends = plan
-        .acts
-        .iter()
-        .map(|act| {
-            let came = act_on(&look.p, actor, &look.l, act, &look.ends)?;
-            came.said.iter().for_each(|line| say(line));
-            Ok(came.ends)
-        })
-        .collect::<Result<Vec<Vec<Ended>>, CliError>>()?
-        .concat();
+    plan.acts.iter().try_for_each(|act| {
+        say(&act_on(&look.p, actor, &look.l, act)?);
+        Ok::<(), CliError>(())
+    })?;
     let deadline = plan.look_again.map(|d| Instant::now() + d);
     Ok(Some(
         match ris::log_wait::past(&look.p, look.l.state.len, deadline)? {
-            Moved::To(_) => Look {
-                ends,
-                ..Look::of(&look.p.root, Happened::Log)?
-            },
+            Moved::To(_) => Look::of(&look.p.root, Happened::Log)?,
             Moved::Deadline => Look {
                 happened: if plan.every_rule_again {
                     Happened::Log
                 } else {
                     Happened::Time
                 },
-                ends,
                 ..look
             },
         },
     ))
-}
-
-/// The line said of an end of `seat` by `rule`, which `came` to these
-/// things, `before` being what the ends of the look before came to: the
-/// things that did not come of that look's, and no line where there is
-/// none. An end writes nothing to the log, so a seat that stays to be
-/// ended (work of its that cannot be stopped, an agent that may still
-/// run) is ended again at every look: each thing that comes of it is
-/// said at the look it first comes, and not at each look after.
-fn end_said(
-    seat: &AgentName,
-    rule: ris::supervise::Rule,
-    came: &[Ended],
-    before: &[Ended],
-) -> Option<String> {
-    let new: Vec<&str> = came
-        .iter()
-        .filter(|ended| !before.contains(ended))
-        .map(|(_, what)| what.as_str())
-        .collect();
-    (!new.is_empty()).then(|| format!("{seat}: {} ({})", new.join("; "), rule.said()))
 }
 
 /// What the rules say at `look`, asking the outside what they need of
@@ -316,19 +252,11 @@ pub(crate) fn record(root: &Path, command: &Command) -> Result<(), CliError> {
     Project::open(root)?.run(command).map(|_| ())
 }
 
-/// Do `act`, with the log as `l` held it when the act was planned: what
-/// came of it, with the line that says so; of an end, the line says only
-/// what did not come of the ends of the look before (`ends`,
-/// [`end_said`]). A failure that is the seat's alone (a refusal, a start
-/// that could not be made) is in the line and the supervisor goes on; a
-/// log it cannot read is the error.
-fn act_on(
-    p: &Project,
-    actor: &Actor,
-    l: &Loaded,
-    act: &Act,
-    ends: &[Ended],
-) -> Result<Came, CliError> {
+/// Do `act`, with the log as `l` held it when the act was planned: the
+/// line that says what came of it. A failure that is the seat's alone (a
+/// refusal, a start that could not be made) is in the line and the
+/// supervisor goes on; a log it cannot read is the error.
+fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<String, CliError> {
     let (seat, rule, done) = match act {
         Act::LeaveLine(asked, rule) => (
             &asked.seat,
@@ -337,10 +265,10 @@ fn act_on(
                 .map(|()| ris::render::merge_line::gone(asked.item, &asked.seat)),
         ),
         Act::RunAfterMerge => {
-            return Ok(Came::said(match start_after_merge(p) {
+            return Ok(match start_after_merge(p) {
                 Ok(()) => "after merges: a run of the checks started".to_owned(),
                 Err(e) => format!("after merges: the run could not be started: {e}"),
-            }));
+            });
         }
         Act::RecordStop(seat, rule) => (
             seat,
@@ -349,66 +277,12 @@ fn act_on(
                 .map(|()| "its run's stop recorded".to_owned()),
         ),
         Act::Start(seat, rule) => (seat, rule, start(p, seat, l.state.len)),
-        Act::End(seat, rule) => {
-            let came = end(p, l, seat);
-            return Ok(Came {
-                said: end_said(seat, *rule, &came, ends),
-                ends: came,
-            });
-        }
     };
     match done {
-        Ok(what) => Ok(Came::said(format!("{seat}: {what} ({})", rule.said()))),
+        Ok(what) => Ok(format!("{seat}: {what} ({})", rule.said())),
         Err(e) if e.newer_log().is_some() || matches!(e, CliError::Store(_)) => Err(e),
-        Err(e) => Ok(Came::said(format!("{seat}: {e} ({})", rule.said()))),
+        Err(e) => Ok(format!("{seat}: {e} ({})", rule.said())),
     }
-}
-
-/// End `seat`'s run, where the log as `l` holds it has one, with the
-/// agent it runs, and every piece of work its commands left running
-/// apart from them (`ris::work`): what came of each. Its stop is
-/// recorded at a later look, as for any run whose process is gone; what
-/// it held stays held, and what it had not committed stays in its
-/// worktree.
-fn end(p: &Project, l: &Loaded, seat: &AgentName) -> Vec<Ended> {
-    let run = l.state.running.get(seat).map(|at| {
-        let lock = ris::status::run_lock_file(p, &seat.0);
-        match ris::process::stop_run(&lock, run_process(l, *at)) {
-            None => "its agent ended".to_owned(),
-            Some(fault) => format!("its agent may still run: {fault}"),
-        }
-    });
-    run.into_iter()
-        .chain(stop_work(p, l, &seat.0))
-        .map(|what| (seat.clone(), what))
-        .collect()
-}
-
-/// The process the run whose `RunStarted` is the event at `at` named as
-/// its own: none where it names none, as one written before the field
-/// existed does not.
-fn run_process(l: &Loaded, at: u64) -> Option<ris_core::primitives::Process> {
-    match l.event(at).map(|e| &e.structure) {
-        Some(Structure::RunStarted { process, .. }) => *process,
-        _ => None,
-    }
-}
-
-/// Stop the work `seat` left running apart from its commands, each by
-/// the worker the log as `l` holds it names: words for each piece,
-/// saying it stopped or why it may not have.
-fn stop_work(p: &Project, l: &Loaded, seat: &str) -> Vec<String> {
-    ris::work::running(&p.root)
-        .iter()
-        .filter(|w| w.seat == seat)
-        .map(|w| {
-            let what = format!("`ris {} {}`", w.kind.word(), w.item);
-            match ris::work::stop(w, &l.log) {
-                None => format!("{what} stopped; run it again to start it afresh"),
-                Some(fault) => format!("{what} may still run: {fault}"),
-            }
-        })
-        .collect()
 }
 
 /// Start `ris after-merge` in the background, which runs the checks

@@ -37,18 +37,15 @@
 //! nor of the processes the command started reaches it.
 //!
 //! The worker names its process and its process group, which holds the
-//! checks it runs, in the log as it begins (`WorkBegun`), and `ris down
-//! --now` stops that group ([`stop`]). No file of the directory says
-//! which process to stop: a seat's sandbox may write them all
-//! (`crate::process`).
+//! checks it runs, in the log as it begins (`WorkBegun`). It ends that
+//! group itself when the log has its seat brought down at once (`ris
+//! down --now`, `crate::process`); no other process signals it.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, ItemId};
-use ris_core::primitives::Process;
 
 use crate::project::{CliError, DIR, PERSON};
 
@@ -257,48 +254,6 @@ pub fn running(root: &Path) -> Vec<Running> {
         .collect();
     all.sort_by_key(|r| (r.item, r.kind.word()));
     all
-}
-
-/// Stop `work`, which runs for its seat: kill the process group of the
-/// worker `log` names for it, with the checks it runs. `None` when it
-/// is stopped; otherwise why it may still run. `work` is found running
-/// by its lock, which its worker holds for as long as it lives.
-pub fn stop(work: &Running, log: &[Event]) -> Option<String> {
-    match worker(log.iter().rev().map(|e| &e.structure), work) {
-        Ok(process) => crate::process::stop(process),
-        Err(why) => Some(why),
-    }
-    .map(|why| format!("{} of {} {why}", work.kind.word(), work.item))
-}
-
-/// The worker to stop for `work`: the first of `records`, the log's
-/// from its latest back, to say one began for its item and command,
-/// where it began for the seat the work is said to run for. Otherwise
-/// why none is stopped, worded to follow the work's name. A work
-/// directory made or changed by a seat names no process this way, and
-/// names for another seat only that seat's own worker.
-fn worker<'a>(
-    records: impl IntoIterator<Item = &'a Structure>,
-    work: &Running,
-) -> Result<Process, String> {
-    let begun = records.into_iter().find_map(|record| match record {
-        Structure::WorkBegun {
-            item,
-            kind,
-            by,
-            process,
-        } if *item == work.item && *kind == work.kind => Some((by, *process)),
-        _ => None,
-    });
-    match begun {
-        None => Err("has no worker recorded in the log; nothing was signalled".to_owned()),
-        Some((by, _)) if seat_name(by) != work.seat => Err(format!(
-            "is recorded in the log as begun for {}, not for {}; nothing was signalled",
-            seat_name(by),
-            work.seat
-        )),
-        Some((_, process)) => Ok(process),
-    }
 }
 
 #[cfg(test)]

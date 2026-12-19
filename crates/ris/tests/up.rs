@@ -16,6 +16,10 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use itertools::Itertools;
+use ris_core::command::{Effect, seal};
+use ris_core::event::{Salt, Structure};
+use ris_core::ids::{Actor, AgentName, ItemId};
+use ris_core::primitives::{Process, WorkKind};
 use serde_json::Value;
 
 /// The seats [`Rig::new`] declares.
@@ -1528,8 +1532,8 @@ fn status_line(rig: &Rig, seat: &str) -> String {
         .to_owned()
 }
 
-/// `ris down --now` has the supervisor end a running seat's agent at
-/// once: the agent does not run to its end, its run's stop is recorded,
+/// `ris down --now` ends a running seat's agent at once, the run ending
+/// itself: the agent does not run to its end, its run's stop is recorded,
 /// its claim stays, and what it had not committed stays in its worktree.
 #[test]
 fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
@@ -1545,8 +1549,8 @@ fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
     let said = rig.ok(None, &["down", "--now", "rook"]);
     assert!(
         said.contains(
-            "rook: paused now; the supervisor ends its agent; I-1 stays claimed, and what is not \
-             committed stays in its worktree"
+            "rook: paused now; ris ends its agent; I-1 stays claimed, and what is not committed \
+             stays in its worktree"
         ),
         "{said}"
     );
@@ -1571,16 +1575,41 @@ fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
     assert!(!line.contains("running"), "{line}");
 }
 
-/// `ris down --now` stops only a process the log names. A seat's sandbox
-/// may write the files under `.osiris/`, so the test writes there what a
-/// seat could: the id of a process in a group of its own, which is no
-/// part of the seat's run, in the run's held lock file, and in a work
-/// directory made by hand that names the seat and whose lock is held.
-/// That process runs on, the supervisor says why the work made by hand
-/// was not stopped, and the seat's own run is ended all the same.
+/// Append `structures` to the log of the project in `repo` as a seat
+/// could, through `ris_core` and the store, with no `ris` command: the
+/// store is under `.osiris/`, which a seat's sandbox may write, and an
+/// entry the chain accepts needs no secret.
+fn forge(repo: &std::path::Path, structures: Vec<Structure>) {
+    use ris_core::store::Store;
+    let l = ris::project::Project::open(repo).unwrap().load().unwrap();
+    let effects = structures
+        .into_iter()
+        .map(|structure| Effect {
+            structure,
+            text: Default::default(),
+        })
+        .collect();
+    // Stamped with the time of the log's head, so that the test reads no
+    // clock: the entries follow it, as a seat's would.
+    let at = l.log.last().map_or(0, |e| e.at);
+    let events = seal(&l.state, effects, at, || Salt([7; 16]));
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`.
+    let mut store =
+        ris_store_sqlite::SqliteStore::open(&repo.join(".osiris/store.sqlite")).unwrap();
+    store.append(&events).unwrap();
+}
+
+/// `ris down --now` signals no process by a number it has read (D-285).
+/// The test does what a seat could: it appends to the log a
+/// `run_started` of rook and a `work_begun` of rook's `ris done I-1`,
+/// each naming a process that leads a group of its own and is no part
+/// of rook's run, writes that process's id in the run's held lock file,
+/// and makes a work directory for the `ris done` whose lock it holds.
+/// That process runs on, and rook's own run is ended all the same.
 #[test]
-fn down_now_stops_no_process_that_only_a_file_names() {
-    let rig = rook_running_with_an_item("down-now-planted");
+fn down_now_stops_no_process_that_the_log_or_a_file_names() {
+    let rig = rook_running_with_an_item("down-now-forged");
     // A process that runs until its input closes, as it does when the
     // test lets go of it or ends.
     // Mutable by interface: `std::process::Child` is asked whether it
@@ -1591,61 +1620,71 @@ fn down_now_stops_no_process_that_only_a_file_names() {
         .process_group(0)
         .spawn()
         .unwrap();
-    let named = format!("{}\n", bystander.id());
+    let named = Process {
+        id: bystander.id(),
+        group: bystander.id(),
+    };
 
     // In the lock file of rook's run, which the run goes on holding.
     let lock = rig.repo.join(".osiris/runs/rook.lock");
     rig.pid("rook.lock");
-    fs::write(&lock, &named).unwrap();
+    fs::write(&lock, format!("{}\n", named.id)).unwrap();
     assert!(lock_owned(&lock), "the run still holds its lock");
 
-    // In a work directory no command made, said to be rook's.
+    // A work directory no command made, said to be rook's, whose worker
+    // the log is made to name.
     let work = rig.repo.join(".osiris/work/I-1.done");
     fs::create_dir_all(&work).unwrap();
-    for (file, text) in [("seat", "rook"), ("pid", &named), ("group", &named)] {
-        fs::write(work.join(file), text).unwrap();
-    }
+    fs::write(work.join("seat"), "rook").unwrap();
     let out = fs::File::create(work.join("out")).unwrap();
     out.lock().unwrap();
+    let rook = AgentName("rook".to_owned());
+    forge(
+        &rig.repo,
+        vec![
+            Structure::RunStarted {
+                seat: rook.clone(),
+                by: Some(Actor::Person),
+                holding: vec![ItemId(1)],
+                process: Some(named),
+            },
+            Structure::WorkBegun {
+                item: ItemId(1),
+                kind: WorkKind::Done,
+                by: Actor::Agent(rook),
+                process: named,
+            },
+        ],
+    );
 
     rig.ok(None, &["down", "--now", "rook"]);
-    rig.until_seats(&["rook"], "rook's run to be ended", |_| !lock_owned(&lock));
+    rig.until_seats(
+        &["rook"],
+        "rook's run to end and its stop to be recorded",
+        |r| !lock_owned(&lock) && r.events("run_stopped").len() == 1,
+    );
     assert!(
         !rig.repo.join(".osiris/gone-rook").exists(),
         "the agent was ended, not let run to its end"
     );
-    let said =
-        || fs::read_to_string(rig.repo.join(".osiris/runs/supervisor.out")).unwrap_or_default();
-    rig.until("the supervisor says why the work was not stopped", |_| {
-        said().contains(
-            "`ris done I-1` may still run: done of I-1 has no worker recorded in the log; \
-             nothing was signalled",
-        )
-    });
     assert_eq!(
         bystander.try_wait().unwrap(),
         None,
-        "the process the files named runs on"
+        "the process the log and the files named runs on"
     );
 
-    // The stop of the run is recorded while the work made by hand, which
-    // the supervisor goes on trying to end, still holds its lock.
-    rig.until_seats(&["rook"], "the stop of rook's run to be recorded", |r| {
-        r.events("run_stopped").len() == 1
-    });
+    // The stop of the run was recorded while the work made by hand still
+    // holds its lock. The supervisor looks for as long as it does, and
+    // ends once it is let go.
     assert!(lock_owned(&work.join("out")), "the work's lock is held");
-    // The supervisor lives for as long as that lock is held, and looked
-    // at least once more after the stop was recorded, which moved the
-    // log: why the work was not stopped is said once all the same.
     out.unlock().unwrap();
     rig.until("the supervisor to end", |r| {
         !lock_owned(&r.repo.join(".osiris/runs/supervisor.lock"))
     });
     assert_eq!(
-        said().matches("`ris done I-1` may still run").count(),
-        1,
-        "{}",
-        said()
+        bystander.try_wait().unwrap(),
+        None,
+        "the process the log and the files named runs on"
     );
     drop(bystander.stdin.take());
     let ended = common::finish(bystander, "the bystander, its input closed");

@@ -453,10 +453,7 @@ fn a_waiting_merge_whose_seats_work_is_ended_leaves_the_line_and_the_next_is_mad
     p.until_waiting("finch", 2);
 
     let said = ok(&p.main, "person", &["down", "--now", "kite"]);
-    assert!(
-        said.contains("the supervisor ends `ris merge I-2`"),
-        "{said}"
-    );
+    assert!(said.contains("ris ends `ris merge I-2`"), "{said}");
     let kite = ended(kite);
     assert!(!kite.status.success(), "{}", err(&kite));
 

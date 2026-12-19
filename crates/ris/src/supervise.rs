@@ -16,14 +16,11 @@
 //!   that the seat is not counted as running for good. Its process's end
 //!   writes nothing to the log, so while a run is in the log the
 //!   supervisor looks again after [`RUN_LOOK`].
-//! - [`Rule::DownNow`]: a seat the person brought down at once (`ris down
-//!   --now`) has its run, and any checks or merge of its, ended, while
-//!   either is still going. The stop of the run is recorded by
-//!   [`Rule::GoneRun`], which does not wait for this rule: a run whose
-//!   process is gone has its stop recorded though checks or a merge of
-//!   the seat's still go, at the look that ends them. An end writes
-//!   nothing to the log, so while a seat is to be ended the supervisor
-//!   looks again after [`RUN_LOOK`].
+//! - A seat the person brought down at once (`ris down --now`) is ended
+//!   by no rule: its run, and any checks or merge of its, end themselves
+//!   when they see the stop in the log (`crate::process`), and the stop
+//!   of the run is then recorded by [`Rule::GoneRun`], whether or not
+//!   checks or a merge of the seat's still go.
 //! - [`Rule::BroughtUp`]: a seat the person brought up (`ris up`) is
 //!   started, unless it is running or paused.
 //! - [`Rule::NewWork`]: a seat whose last run stopped for want of work
@@ -66,7 +63,6 @@ use std::time::Duration;
 
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, CommitHash, ItemId};
-use ris_core::primitives::StopAt;
 
 use crate::config::{Role, SpotScope};
 use crate::hand::{Hand, Wake};
@@ -94,7 +90,6 @@ pub enum Happened {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     GoneRun,
-    DownNow,
     BroughtUp,
     NewWork,
     /// One of the rules of an item in hand, each named by what came.
@@ -108,7 +103,6 @@ impl Rule {
     pub fn said(self) -> &'static str {
         match self {
             Self::GoneRun => "its run's process is gone",
-            Self::DownNow => "brought down at once by the person",
             Self::BroughtUp => "brought up by the person",
             Self::NewWork => "there is new work for it",
             Self::CheckFailed => "a check that runs after merges failed",
@@ -123,8 +117,6 @@ impl Rule {
 pub enum Act {
     /// Record the stop of the seat's run, whose process is gone.
     RecordStop(AgentName, Rule),
-    /// End the seat's run, and any checks or merge of its.
-    End(AgentName, Rule),
     /// Start the seat.
     Start(AgentName, Rule),
     /// Record that this merge, whose process is gone, left the line of
@@ -205,12 +197,11 @@ pub struct Looks<'a> {
 pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<&'static str> + 'a;
 
 /// What the supervisor does, with the log as `l` holds it, for `seats`
-/// after `happened`: for each seat the act of [`Rule::GoneRun`], and
-/// that of the first of its other rules that gives one
-/// ([`Rule::DownNow`], then [`Rule::BroughtUp`], then
-/// [`Rule::CheckFailed`], then [`Rule::Hand`] and [`Rule::NewWork`],
-/// these two only where `wait_for_work`), which while its run is in the
-/// log only [`Rule::DownNow`] does. Each seat is read once ([`Reading`]), and the
+/// after `happened`: for each seat the first of its rules that gives an
+/// act ([`Rule::GoneRun`], then
+/// [`Rule::BroughtUp`], then [`Rule::CheckFailed`], then
+/// [`Rule::Hand`] and [`Rule::NewWork`], these two only where
+/// `wait_for_work`). Each seat is read once ([`Reading`]), and the
 /// acts, the look again and the end all come of that one reading.
 /// `scope` is the project's spot-check scope, which the log as at a
 /// stop is read with.
@@ -254,13 +245,13 @@ pub fn plan(
     let acts: Vec<Act> = run_after
         .then_some(Act::RunAfterMerge)
         .into_iter()
-        .chain(readings.iter().flat_map(|r| r.acts(l, happened)))
+        .chain(readings.iter().filter_map(|r| r.act(l, happened)))
         .chain(gone_merges(&line, looks))
         .collect();
-    // An end writes nothing to the log, nor does a process that goes, a
-    // run's, a merge's or a run's of the checks after merges, nor the end
-    // of a seat's work, so each is looked for again in time; after work
-    // that ran, with every rule.
+    // A process that goes writes nothing to the log, a run's, a merge's
+    // or a run's of the checks after merges, nor does the end of a seat's
+    // work, so each is looked for again in time; after work that ran,
+    // with every rule.
     let busy = |s: &Seat| busy_in(&readings, s);
     let waiting = |s: &Seat| of(&readings, s).is_some_and(|r| r.wait.is_some());
     let look_again = (in_line
@@ -277,46 +268,34 @@ pub fn plan(
     }
 }
 
-/// What one look reads of a seat, each thing once: whether it is to be
-/// ended ([`to_end`]), whether its work runs, the record of its run's
-/// stop where the run's process is gone ([`Rule::GoneRun`]), the act the
-/// first of the other rules that read no wait gives, and its wait
-/// ([`waits`]) where the look reads it.
+/// What one look reads of a seat, each thing once: whether its work
+/// runs, the act the first of the rules that read no wait gives, and its
+/// wait ([`waits`]) where the look reads it.
 struct Reading<'a> {
     seat: &'a Seat,
-    ending: bool,
     working: bool,
-    gone: Option<Act>,
     act: Option<Act>,
     wait: Option<Waiting>,
 }
 
 impl<'a> Reading<'a> {
-    /// The reading of `seat` before its wait is read: [`Rule::GoneRun`]
-    /// (`gone`), and the first act of [`Rule::DownNow`], then, where the
-    /// log moved, the seat's run is not gone and no work of the seat
-    /// runs, [`Rule::BroughtUp`] and [`Rule::CheckFailed`]. A run whose
-    /// process is gone has its stop recorded whether or not the seat is
-    /// to be ended: work of the seat that cannot be stopped keeps it to
-    /// be ended, and must not keep its run in the log as running.
+    /// The reading of `seat` before its wait is read: [`Rule::GoneRun`],
+    /// then, where the log moved and no work of the seat runs,
+    /// [`Rule::BroughtUp`] and [`Rule::CheckFailed`]. A run whose process
+    /// is gone has its stop recorded whether or not checks or a merge of
+    /// the seat's still go.
     fn first(l: &Loaded, seat: &'a Seat, happened: Happened, looks: &Looks) -> Self {
         let working = (looks.working)(&seat.name);
-        let ending = to_end(l, &seat.name, looks.alive, &|_| working);
-        let gone = gone_run(l, &seat.name, looks);
-        let act = ending
-            .then(|| Act::End(seat.name.clone(), Rule::DownNow))
-            .or_else(|| match happened {
-                // No seat is started while its work runs: its item is
-                // handed over, and what comes of it starts the seat.
-                Happened::Time => None,
-                Happened::Log if working || gone.is_some() => None,
-                Happened::Log => brought_up(l, &seat.name).or_else(|| check_failed(l, seat)),
-            });
+        let act = gone_run(l, &seat.name, looks).or_else(|| match happened {
+            // No seat is started while its work runs: its item is
+            // handed over, and what comes of it starts the seat.
+            Happened::Time => None,
+            Happened::Log if working => None,
+            Happened::Log => brought_up(l, &seat.name).or_else(|| check_failed(l, seat)),
+        });
         Reading {
             seat,
-            ending,
             working,
-            gone,
             act,
             wait: None,
         }
@@ -325,21 +304,20 @@ impl<'a> Reading<'a> {
     /// Whether the look reads no wait of the seat: a rule that reads
     /// none gave an act, or its work runs.
     fn reads_no_wait(&self) -> bool {
-        self.gone.is_some() || self.act.is_some() || self.working
+        self.act.is_some() || self.working
     }
 
-    /// The seat's acts after `happened`: the record of its gone run's
-    /// stop, and then the first rule's act, or, where the log moved,
-    /// what its wait gives ([`Rule::Hand`], then [`Rule::NewWork`]).
-    fn acts(&self, l: &Loaded, happened: Happened) -> impl Iterator<Item = Act> {
-        let act = self.act.clone().or_else(|| match happened {
+    /// The seat's act after `happened`: the first rule's, or, where the
+    /// log moved, what its wait gives ([`Rule::Hand`], then
+    /// [`Rule::NewWork`]).
+    fn act(&self, l: &Loaded, happened: Happened) -> Option<Act> {
+        self.act.clone().or_else(|| match happened {
             Happened::Time => None,
             Happened::Log => self
                 .wait
                 .as_ref()
                 .and_then(|w| hand(l, self.seat, w).or_else(|| new_work(self.seat, w))),
-        });
-        self.gone.clone().into_iter().chain(act)
+        })
     }
 }
 
@@ -348,23 +326,10 @@ fn of<'r, 'a>(readings: &'r [Reading<'a>], seat: &Seat) -> Option<&'r Reading<'a
     readings.iter().find(|r| r.seat.name == seat.name)
 }
 
-/// Whether `seat` is to be ended ([`Rule::DownNow`]) or its work runs,
-/// as `readings` have it.
+/// Whether work of `seat`'s runs (checks or a merge), as `readings` have
+/// it.
 fn busy_in(readings: &[Reading], seat: &Seat) -> bool {
-    of(readings, seat).is_some_and(|r| r.ending || r.working)
-}
-
-/// Whether `seat` is to be ended, with the log as `l` holds it: the
-/// person brought it down at once, and its run's process is `alive`, or
-/// it is `working` (checks or a merge of its run).
-pub fn to_end(
-    l: &Loaded,
-    seat: &AgentName,
-    alive: &dyn Fn(&AgentName) -> bool,
-    working: &dyn Fn(&AgentName) -> bool,
-) -> bool {
-    l.state.stop_at(seat) == Some(StopAt::Now)
-        && ((l.state.running.contains_key(seat) && alive(seat)) || working(seat))
+    of(readings, seat).is_some_and(|r| r.working)
 }
 
 /// [`Rule::GoneMerge`]: each merge in `line` whose process is gone
@@ -566,7 +531,7 @@ pub fn latest_stop(log: &[Event], seat: &AgentName) -> Option<u64> {
 /// stop recorded, or waits for more work, with the log as `l` holds it:
 /// what a supervisor would act on, so that its absence is worth saying.
 /// `waiting` says whether a seat waits for more work, and `busy`
-/// whether it is to be ended ([`Rule::DownNow`]) or its work runs.
+/// whether its work runs.
 pub fn due(
     l: &Loaded,
     seats: &[Seat],

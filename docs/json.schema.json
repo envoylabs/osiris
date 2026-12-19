@@ -7812,7 +7812,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "A worker began: the process that does the work of `by`'s `ris\ndone` or `ris merge` of `item` apart from the command, as it\nnamed itself. It is what `ris down --now` stops of that work, and\nthe latest for an item and a kind is the one that stands.",
+          "description": "A worker began: the process that does the work of `by`'s `ris\ndone` or `ris merge` of `item` apart from the command, as it\nnamed itself, a record that nothing signals by; the latest for an\nitem and a kind is the one that stands.",
           "properties": {
             "by": {
               "$ref": "#/$defs/Actor"
@@ -7964,7 +7964,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, which is what `ris down --now` stops; absent\non events written before it existed, which keep their hash, and\nwhose run `ris` stops nothing of.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.",
           "properties": {
             "by": {
               "anyOf": [
@@ -8897,7 +8897,7 @@
           "type": "boolean"
         },
         "due": {
-          "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, waits for more work, or is to be ended\n(`ris down --now`).",
+          "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, waits for more work, or has checks or a\nmerge running.",
           "type": "boolean"
         }
       },

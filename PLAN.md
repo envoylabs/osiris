@@ -664,8 +664,11 @@ Functional core, imperative shell; hexagonal between components.
   supervisor where none is alive. `ris down` pauses seats, and its
   `seat_paused` events say how far each goes: at its next claim, at its
   commit (`--at-commit`, its hand-over's merge waiting until `ris up`), or at
-  once (`--now`), in which case the supervisor ends the seat's run and
-  any checks or merge of its (`Rule::DownNow`). `ris up --finish` writes
+  once (`--now`), in which case the seat's run and any checks or merge
+  of its end themselves: each follows the log from its start and kills
+  its own process group when it sees the stop (`process::end_on_stop`),
+  so that no process is ever signalled by a number read from the log or
+  a file a seat may write (D-285, amended 2026-12-19). `ris up --finish` writes
   `seat_up` with `finish`: the seat is started to finish what it holds,
   takes nothing new, and is paused again once its run stops.
   The supervisor is not an agent and nothing is sent to it: it reads

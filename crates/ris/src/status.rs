@@ -838,19 +838,15 @@ pub struct Supervisor {
     pub alive: bool,
     /// A seat is due to run or waits to be started again, which no one
     /// does while the supervisor is not alive: one is running, brought
-    /// up and not started yet, waits for more work, or is to be ended
-    /// (`ris down --now`).
+    /// up and not started yet, waits for more work, or has checks or a
+    /// merge running.
     pub due: bool,
 }
 
 /// Where the project's supervisor stands, with the log as `l` holds it.
 pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
     let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
-    let alive = |s: &AgentName| run_alive(p, &s.0);
-    let works = |s: &AgentName| working(p, &s.0);
-    let busy = |s: &crate::supervise::Seat| {
-        crate::supervise::to_end(l, &s.name, &alive, &works) || works(&s.name)
-    };
+    let busy = |s: &crate::supervise::Seat| working(p, &s.name.0);
     Supervisor {
         alive: supervisor_alive(p),
         due: crate::supervise::due(l, &supervised(p), &waiting, &busy),
