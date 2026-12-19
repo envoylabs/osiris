@@ -12,6 +12,8 @@ use std::path::Path;
 use std::process::{Output, Stdio};
 use std::sync::mpsc;
 
+use itertools::Itertools;
+
 fn ok(dir: &Path, args: &[&str]) -> Output {
     let out = ris(dir, "person", args);
     assert!(
@@ -77,7 +79,7 @@ fn a_watcher_sees_what_another_process_appends() {
         ok(&dir, &["item", "add", "probe"]);
         rx.try_recv().ok()
     });
-    let mut seen = vec![event(first)];
+    let first = event(first);
     // The log's length now, one event a line, and two more to come.
     let logged = String::from_utf8_lossy(&ok(&dir, &["watch", "--from", "1", "--once"]).stdout)
         .lines()
@@ -85,12 +87,20 @@ fn a_watcher_sees_what_another_process_appends() {
     ok(&dir, &["item", "add", "first"]);
     ok(&dir, &["item", "add", "second"]);
     let last = logged + 2;
-    while seen.last().unwrap().0 < last {
-        let line = rx
-            .recv_timeout(common::DEADLINE)
-            .expect("the watcher printed the new events");
-        seen.push(event(line));
-    }
+    // What it printed, from the first, up to the last event.
+    let more: Vec<(u64, serde_json::Value)> = if first.0 < last {
+        std::iter::repeat_with(|| {
+            event(
+                rx.recv_timeout(common::DEADLINE)
+                    .expect("the watcher printed the new events"),
+            )
+        })
+        .take_while_inclusive(|e| e.0 < last)
+        .collect()
+    } else {
+        Vec::new()
+    };
+    let seen: Vec<(u64, serde_json::Value)> = std::iter::once(first).chain(more).collect();
     common::stop(&mut child);
     let first = seen[0].0;
     assert!(first > 1, "the event before it started is not printed");

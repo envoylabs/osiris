@@ -17,6 +17,7 @@
 //! is free waits for it here. A lock let go of by `crate::lock::let_go`,
 //! which unlocks, is free at once, and a test of it does not wait.
 
+use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 /// The longest a test waits for a condition that working code meets in
@@ -69,21 +70,38 @@ fn first_within<T>(
     found_within(bound, looks).unwrap_or_else(|| panic!("timed out: {}", failed()))
 }
 
-/// The first of `looks` that finds something, looking again every
-/// [`LOOK_AGAIN`]; `None` once `bound` has passed with nothing found,
-/// for a caller that must undo something before it fails, such as stop
-/// a process it started. Every wait of the tests is this one.
+/// The first of `looks` that finds something; `None` once `bound` has
+/// passed with nothing found, for a caller that must undo something
+/// before it fails, such as stop a process it started.
 pub(crate) fn found_within<T>(
     bound: Duration,
     looks: impl Iterator<Item = Option<T>>,
 ) -> Option<T> {
+    settled_within(bound, looks.map(|look| look.ok_or(()))).ok()
+}
+
+/// The first of `looks` that is `Ok`, looking again every
+/// [`LOOK_AGAIN`]; or, once `bound` has passed, `Err` with the last look,
+/// which is `None` only where there was none. A look that carries what
+/// the looks before it gathered (what a process has printed so far)
+/// gives it back so that a failure can show it. Every wait of the tests
+/// is this one.
+pub(crate) fn settled_within<T, L>(
+    bound: Duration,
+    looks: impl Iterator<Item = Result<T, L>>,
+) -> Result<T, Option<L>> {
     let start = Instant::now();
-    looks
-        .take_while(|look| look.is_some() || start.elapsed() < bound)
-        .inspect(|look| {
-            if look.is_none() {
-                std::thread::sleep(LOOK_AGAIN);
-            }
-        })
-        .find_map(|look| look)
+    let settled = looks.into_iter().try_fold(None, |_, look| match look {
+        Ok(found) => ControlFlow::Break(Ok(found)),
+        Err(last) if start.elapsed() >= bound => ControlFlow::Break(Err(Some(last))),
+        Err(last) => {
+            std::thread::sleep(LOOK_AGAIN);
+            ControlFlow::Continue(Some(last))
+        }
+    });
+    match settled {
+        ControlFlow::Break(settled) => settled,
+        // The looks ran out before the bound: the last is all there is.
+        ControlFlow::Continue(last) => Err(last),
+    }
 }

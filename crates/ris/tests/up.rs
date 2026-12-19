@@ -15,6 +15,7 @@ use std::process::{Command, Output};
 use std::sync::mpsc;
 use std::time::Instant;
 
+use itertools::Itertools;
 use serde_json::Value;
 
 /// The seats [`Rig::new`] declares.
@@ -174,11 +175,21 @@ impl Drop for Rig {
 struct Follower {
     child: std::process::Child,
     lines: mpsc::Receiver<String>,
-    out: String,
+}
+
+/// What a follower has printed so far, and whether its output has
+/// closed.
+#[derive(Clone, Default)]
+struct Printed {
+    text: String,
+    closed: bool,
 }
 
 impl Follower {
-    fn new(mut child: std::process::Child) -> Self {
+    fn new(child: std::process::Child) -> Self {
+        // Mutable by interface: `std::process::Child` hands over its
+        // output only through `&mut self` (`stdout.take`).
+        let mut child = child;
         let stdout = child.stdout.take().unwrap();
         let (tx, lines) = mpsc::channel();
         std::thread::spawn(move || {
@@ -188,54 +199,67 @@ impl Follower {
                 }
             }
         });
-        Self {
+        Self { child, lines }
+    }
+
+    /// Read output, on from what was `printed` before, until `f` holds of
+    /// all of it, and give all of it; or fail at the tests' deadline,
+    /// showing what it printed.
+    fn until(&self, printed: Printed, what: &str, f: impl Fn(&str) -> bool) -> Printed {
+        self.read_until(printed, |p| f(&p.text))
+            .unwrap_or_else(|p| panic!("timed out: {what}; printed:\n{}", p.text))
+    }
+
+    /// Everything it printed, on from what was `printed` before, once it
+    /// has exited and closed its output, or fail at the tests' deadline.
+    fn finish(self, printed: Printed) -> String {
+        // Mutable by interface: `std::process::Child` is waited on through
+        // `&mut self`.
+        let mut child = self.child;
+        common::exited(&mut child, "the follower");
+        let follower = Self {
             child,
-            lines,
-            out: String::new(),
-        }
+            lines: self.lines,
+        };
+        follower
+            .read_until(printed, |p| p.closed)
+            .unwrap_or_else(|p| {
+                panic!(
+                    "timed out: the follower's output to close; printed:\n{}",
+                    p.text
+                )
+            })
+            .text
     }
 
-    /// Read output until `f` holds of all of it, or fail at the tests'
-    /// deadline, showing what it printed.
-    fn until(&mut self, what: &str, f: impl Fn(&str) -> bool) {
-        let held = common::found_within(
-            common::DEADLINE,
-            std::iter::repeat_with(|| {
-                self.take();
-                f(&self.out).then_some(())
-            }),
-        );
-        assert!(held.is_some(), "timed out: {what}; printed:\n{}", self.out);
+    /// Read output, on from `printed`, until `done` holds of what it has
+    /// printed: that, or what it had printed when the deadline passed.
+    fn read_until(
+        &self,
+        printed: Printed,
+        done: impl Fn(&Printed) -> bool,
+    ) -> Result<Printed, Printed> {
+        let looks = std::iter::successors(Some(printed), |before| Some(self.read_on(before)))
+            .map(|p| if done(&p) { Ok(p) } else { Err(p) });
+        common::settled_within(common::DEADLINE, looks).map_err(Option::unwrap_or_default)
     }
 
-    /// Everything it printed, once it has exited and closed its output,
-    /// or fail at the tests' deadline.
-    fn finish(mut self) -> String {
-        common::exited(&mut self.child, "the follower");
-        let closed = common::found_within(
-            common::DEADLINE,
-            std::iter::repeat_with(|| self.take().then_some(())),
-        );
-        assert!(
-            closed.is_some(),
-            "timed out: the follower's output to close; printed:\n{}",
-            self.out
-        );
-        self.out
-    }
-
-    /// Take in every line it has printed since the last look: whether
-    /// its output has closed.
-    fn take(&mut self) -> bool {
-        loop {
-            match self.lines.try_recv() {
-                Ok(line) => {
-                    self.out.push_str(&line);
-                    self.out.push('\n');
-                }
-                Err(mpsc::TryRecvError::Empty) => return false,
-                Err(mpsc::TryRecvError::Disconnected) => return true,
-            }
+    /// What it has printed once the lines it printed since `before` are
+    /// taken in.
+    fn read_on(&self, before: &Printed) -> Printed {
+        let read: Vec<Option<String>> = std::iter::from_fn(|| match self.lines.try_recv() {
+            Ok(line) => Some(Some(line)),
+            Err(mpsc::TryRecvError::Disconnected) => Some(None),
+            Err(mpsc::TryRecvError::Empty) => None,
+        })
+        .take_while_inclusive(Option::is_some)
+        .collect();
+        Printed {
+            text: read
+                .iter()
+                .flatten()
+                .fold(before.text.clone(), |text, line| format!("{text}{line}\n")),
+            closed: before.closed || read.last().is_some_and(Option::is_none),
         }
     }
 }
@@ -1297,24 +1321,30 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
             .spawn()
             .unwrap()
     };
-    let mut text = Follower::new(follow(&["logs", "-f"]));
-    let mut json = Follower::new(follow(&["--json", "logs", "--follow"]));
+    let text = Follower::new(follow(&["logs", "-f"]));
+    let json = Follower::new(follow(&["--json", "logs", "--follow"]));
     // Both followers are reading before the seats stop: each has printed
     // every seat's line.
-    text.until("the text follower prints every seat", |out| {
-        prefixed.iter().all(|p| out.lines().any(|l| l == *p))
-    });
-    json.until("the json follower prints every seat", |out| {
-        ["heron", "rook", "wren"]
-            .iter()
-            .all(|s| out.contains(&format!("\"seat\":\"{s}\"")))
-    });
+    let text_so_far = text.until(
+        Printed::default(),
+        "the text follower prints every seat",
+        |out| prefixed.iter().all(|p| out.lines().any(|l| l == *p)),
+    );
+    let json_so_far = json.until(
+        Printed::default(),
+        "the json follower prints every seat",
+        |out| {
+            ["heron", "rook", "wren"]
+                .iter()
+                .all(|s| out.contains(&format!("\"seat\":\"{s}\"")))
+        },
+    );
     rig.stop_all();
-    let text = text.finish();
+    let text = text.finish(text_so_far);
     for p in prefixed {
         assert!(text.lines().any(|l| l == p), "{p} in:\n{text}");
     }
-    let json = json.finish();
+    let json = json.finish(json_so_far);
     // Each followed line is an envelope of the committed schema.
     common::validate_output(&["logs", "--follow"], &json);
     let seats: Vec<String> = json

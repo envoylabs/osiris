@@ -3,16 +3,34 @@
 //! workspace takes in (the library's unit tests as `crate::until`, the
 //! integration tests' `common` and the store's tests by its path). A
 //! test that waits by itself, by name or not, fails here: what is read
-//! is what a wait is made of (a sleep, a read of the clock, a receive
-//! with a bound, a constant length of time), wherever in a test tree it
-//! stands outside that file. The few that stay are listed in [`KEPT`],
-//! each with why its length is not the shared deadline's to give.
+//! is what a wait is made of, wherever in a test tree it stands outside
+//! that file:
+//!
+//! - a sleep (`sleep`);
+//! - a read of the clock (`Instant::now`, `SystemTime::now`);
+//! - a wait with a bound of its own: a receive (`recv_timeout`,
+//!   `recv_deadline`), a condition variable's (`wait_timeout`,
+//!   `wait_timeout_while`, `wait_timeout_ms`), a thread's park
+//!   (`park_timeout`);
+//! - a length of time held in a `const`, a `static` or a `let` typed
+//!   `Duration`.
+//!
+//! Each is read as code, in a function and in a macro's arguments, and
+//! never in a string or a comment. Left out, since no wait can be made of
+//! them alone: a `Duration` made and handed straight to a call, which the
+//! tests do to give the code under test a length (a lock's wait, a
+//! check's limit). A wait of the test's own made with one still needs one
+//! of the pieces above.
+//!
+//! The few pieces that stay are listed in [`KEPT`], each by the function
+//! it stands in, with why its length is not the shared deadline's to
+//! give; a piece moved to another function is found anew.
 
 use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
 
-use crate::common::{self, Called};
+use crate::common;
 
 /// The one file a wait is made in, from the workspace's root.
 const ONE: &str = "crates/ris/src/tests/until.rs";
@@ -20,163 +38,220 @@ const ONE: &str = "crates/ris/src/tests/until.rs";
 /// What a wait is made of, as this check names each.
 const SLEEP: &str = "a sleep";
 const CLOCK: &str = "a read of the clock";
-const RECEIVE: &str = "a receive with a bound";
-const LENGTH: &str = "a constant length of time";
+const BOUNDED: &str = "a wait with a bound of its own";
+const LENGTH: &str = "a length of time held in a name";
+
+/// The names of a wait with a bound of its own.
+const BOUNDED_WAITS: [&str; 6] = [
+    "recv_timeout",
+    "recv_deadline",
+    "wait_timeout",
+    "wait_timeout_while",
+    "wait_timeout_ms",
+    "park_timeout",
+];
 
 /// Each piece of a wait that stays outside [`ONE`], once for each place
-/// it stands, by file and kind, with why.
-const KEPT: &[(&str, &str, &str)] = &[
+/// it stands: by file, the function it stands in (empty outside one),
+/// and kind, with why.
+const KEPT: &[(&str, &str, &str, &str)] = &[
+    (
+        "crates/ris-store-sqlite/src/tests/lib.rs",
+        "append_path_has_headroom",
+        CLOCK,
+        "a measure of the append path's speed, which the rules do not allow a test: I-491",
+    ),
+    (
+        "crates/ris-store-sqlite/src/tests/lib.rs",
+        "append_path_has_headroom",
+        CLOCK,
+        "a measure of the load's speed, reported and not checked: I-491",
+    ),
+    (
+        "crates/ris-store-sqlite/src/tests/lib.rs",
+        "the_merge_lock_is_let_go_when_its_holder_dies",
+        BOUNDED,
+        "300 ms in which the lock must not be taken, whose length is what is checked",
+    ),
+    (
+        "crates/ris-store-sqlite/src/tests/lib.rs",
+        "the_merge_lock_is_let_go_when_its_holder_dies",
+        BOUNDED,
+        "a channel's receive, bounded by the shared DEADLINE",
+    ),
+    (
+        "crates/ris-store-sqlite/src/tests/lib.rs",
+        "the_merge_lock_is_waited_for_while_it_is_held",
+        SLEEP,
+        "300 ms, thirty turns of the merge lock's wait, whose length is what is checked",
+    ),
+    (
+        "crates/ris-store-sqlite/src/tests/lib.rs",
+        "the_merge_lock_is_waited_for_while_it_is_held",
+        BOUNDED,
+        "a channel's receive, bounded by the shared DEADLINE",
+    ),
     (
         "crates/ris/src/tests/checks.rs",
+        "a_command_stopped_at_its_limit_takes_what_it_started_with_it",
         SLEEP,
         "proves an absence, that nothing a killed check started writes once its time \
          has passed; the length is what is checked, and no condition can be waited for",
     ),
     (
         "crates/ris/src/tests/log_wait.rs",
+        "a_deadline_passed_with_nothing_written_ends_the_wait",
         CLOCK,
         "a deadline already passed, given to the wait under test; nothing waits",
     ),
     (
         "crates/ris/src/tests/log_wait.rs",
+        "a_head_already_past_the_point_returns_at_once",
         CLOCK,
         "a deadline already passed, given to the wait under test; nothing waits",
     ),
     (
         "crates/ris/src/tests/progress.rs",
+        "a_moment_is_as_late_as_either_clock_says",
         CLOCK,
         "a reading of the clock the code under test is given; nothing waits",
     ),
     (
         "crates/ris/src/tests/wake.rs",
+        "a_deadline_already_passed_is_said_so",
+        CLOCK,
+        "a deadline already passed, given to the wait under test; nothing waits",
+    ),
+    (
+        "crates/ris/src/tests/wake.rs",
+        "noticed",
         CLOCK,
         "the shared DEADLINE, given to the wait under test as its deadline",
     ),
     (
         "crates/ris/src/tests/wake.rs",
+        "with_nothing_changing_a_wait_ends_at_its_deadline",
         CLOCK,
         "a deadline of 300 ms given to the wait under test, whose length is what is checked",
     ),
     (
-        "crates/ris/src/tests/wake.rs",
-        CLOCK,
-        "a deadline already passed, given to the wait under test; nothing waits",
-    ),
-    (
         "crates/ris/tests/action.rs",
+        "a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped",
         SLEEP,
         "proves an absence, that nothing a killed check started writes once its time \
          has passed; the length is what is checked, and no condition can be waited for",
     ),
     (
         "crates/ris/tests/bounded_waits.rs",
+        "a_child_that_never_ends_fails_its_test_at_the_deadline_and_is_stopped",
         CLOCK,
         "a test of the bound of the wait on a child, whose length is what is checked",
     ),
     (
         "crates/ris/tests/common/first_run.rs",
+        "run_once",
         CLOCK,
         "measures how long a program's first run took, which is kept as its outcome",
     ),
     (
         "crates/ris/tests/common/ris.rs",
+        "",
         LENGTH,
         "FIRST_RUN, the bound on the operating system's hold on a program's first run, \
          measured and said beside it, which no test is about",
     ),
     (
         "crates/ris/tests/common/run.rs",
+        "",
         LENGTH,
         "READ_REST, how long a test that has already failed gathers a hung child's \
          output to show; no test waits on it",
     ),
     (
+        "crates/ris/tests/decisions.rs",
+        "decided_and_removed",
+        CLOCK,
+        "a time stamped on an event the test writes; nothing waits",
+    ),
+    (
         "crates/ris/tests/merge_lock_wait.rs",
-        RECEIVE,
+        "a_merge_waiting_for_the_lock_names_the_holder_while_it_waits",
+        BOUNDED,
         "a channel's receive, bounded by the shared DEADLINE",
     ),
     (
         "crates/ris/tests/up.rs",
+        "a_wait_ends_as_soon_as_its_condition_holds",
         CLOCK,
         "a test of the one wait itself: that it ends as soon as its condition holds",
     ),
     (
         "crates/ris/tests/wake.rs",
+        "another_process_writing_the_log_wakes_the_wait",
         CLOCK,
         "the shared DEADLINE, given to the wait under test as its deadline",
     ),
     (
         "crates/ris/tests/wake.rs",
+        "another_process_writing_the_log_wakes_the_wait",
         CLOCK,
         "the shared DEADLINE, given to the wait under test as its deadline",
     ),
     (
         "crates/ris/tests/watch.rs",
-        RECEIVE,
-        "a channel's receive, bounded by the shared DEADLINE",
-    ),
-    (
-        "crates/ris-store-sqlite/src/tests/lib.rs",
-        SLEEP,
-        "300 ms, thirty turns of the merge lock's wait, whose length is what is checked",
-    ),
-    (
-        "crates/ris-store-sqlite/src/tests/lib.rs",
-        CLOCK,
-        "a measure of the append path's speed, which the rules do not allow a test: I-491",
-    ),
-    (
-        "crates/ris-store-sqlite/src/tests/lib.rs",
-        CLOCK,
-        "a measure of the load's speed, reported and not checked: I-491",
-    ),
-    (
-        "crates/ris-store-sqlite/src/tests/lib.rs",
-        RECEIVE,
-        "a channel's receive, bounded by the shared DEADLINE",
-    ),
-    (
-        "crates/ris-store-sqlite/src/tests/lib.rs",
-        RECEIVE,
-        "300 ms in which the lock must not be taken, whose length is what is checked",
-    ),
-    (
-        "crates/ris-store-sqlite/src/tests/lib.rs",
-        RECEIVE,
+        "a_watcher_sees_what_another_process_appends",
+        BOUNDED,
         "a channel's receive, bounded by the shared DEADLINE",
     ),
 ];
 
+/// A piece of a wait as found: the file from the workspace's root, the
+/// function it stands in, and its kind.
+type Piece = (String, String, String);
+
 #[test]
 fn every_wait_of_the_tests_is_made_through_the_one_wait() {
-    let found = found();
-    let kept: Vec<(String, String)> = KEPT
+    let found: Vec<Piece> = found().into_iter().sorted().collect();
+    let kept: Vec<Piece> = KEPT
         .iter()
-        .map(|(file, kind, _)| ((*file).to_owned(), (*kind).to_owned()))
+        .map(|(file, function, kind, _)| {
+            (
+                (*file).to_owned(),
+                (*function).to_owned(),
+                (*kind).to_owned(),
+            )
+        })
+        .sorted()
         .collect();
-    let sorted = |v: &[(String, String)]| v.iter().cloned().sorted().collect::<Vec<_>>();
     assert_eq!(
-        sorted(&found),
-        sorted(&kept),
+        found,
+        kept,
         "every wait of the tests is made through {ONE}; a piece of one found \
          elsewhere is either made through it, or listed in KEPT with why its \
          length is not the shared deadline's. Found:\n{}",
         found
             .iter()
-            .map(|(file, kind)| format!("(\"{file}\", {kind}),"))
-            .collect::<Vec<_>>()
+            .map(|(file, function, kind)| format!("(\"{file}\", \"{function}\", {kind}),"))
             .join("\n")
     );
 }
 
-/// Each piece of a wait in a test tree of the workspace outside [`ONE`],
-/// as (file from the root, kind), in file order.
-fn found() -> Vec<(String, String)> {
+/// Each piece of a wait in a test tree of the workspace outside [`ONE`].
+fn found() -> Vec<Piece> {
     let root = workspace();
     test_files(&root)
         .into_iter()
         .filter(|path| !path.ends_with(ONE))
-        .flat_map(|path| pieces(&root, &path))
+        .flat_map(|path| {
+            let shown = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            pieces(&std::fs::read_to_string(&path).unwrap())
+                .into_iter()
+                .map(move |(function, kind)| (shown.clone(), function, kind.to_owned()))
+        })
         .collect()
 }
 
@@ -213,63 +288,122 @@ fn test_files(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The pieces of a wait in the file at `path`, as (file from `root`,
-/// kind). A call is read as code, so text in a string or a comment is
-/// none.
-fn pieces(root: &Path, path: &Path) -> Vec<(String, String)> {
-    let source = std::fs::read_to_string(path).unwrap();
-    let shown = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string();
-    kinds(&source)
+/// The pieces of a wait in `source`, each with the function it stands
+/// in (empty outside one) and its kind.
+fn pieces(source: &str) -> Vec<(String, &'static str)> {
+    let tree = common::parse_rust(source);
+    common::nodes(tree.root_node())
         .into_iter()
-        .map(|kind| (shown.clone(), kind.to_owned()))
+        .flat_map(|node| {
+            kinds_at(node, source)
+                .into_iter()
+                .map(move |kind| (function_of(node, source), kind))
+        })
         .collect()
 }
 
-/// The pieces of a wait in `source`, each by its kind.
-fn kinds(source: &str) -> Vec<&'static str> {
-    let source = source.to_owned();
-    let calls = common::calls(&source).into_iter().filter_map(|call| {
-        match (call.name.as_str(), &call.called) {
-            ("sleep", _) => Some(SLEEP),
-            ("now", Called::Path(path)) if path.ends_with("Instant") => Some(CLOCK),
-            ("recv_timeout", _) => Some(RECEIVE),
-            _ => None,
-        }
+/// The pieces of a wait that `node` is itself: a call, a name holding a
+/// length of time, or the tokens of a macro's arguments.
+fn kinds_at(node: tree_sitter::Node, source: &str) -> Vec<&'static str> {
+    let text = |n: tree_sitter::Node| &source[n.byte_range()];
+    match node.kind() {
+        "call_expression" => node
+            .child_by_field_name("function")
+            .and_then(|function| called(function, source))
+            .into_iter()
+            .collect(),
+        "const_item" | "static_item" | "let_declaration" => node
+            .child_by_field_name("type")
+            .filter(|t| text(*t).ends_with("Duration"))
+            .map(|_| LENGTH)
+            .into_iter()
+            .collect(),
+        "token_tree" => in_tokens(node, source),
+        _ => Vec::new(),
+    }
+}
+
+/// The kind of piece a call of `function` is, where it is one.
+fn called(function: tree_sitter::Node, source: &str) -> Option<&'static str> {
+    let text = |n: tree_sitter::Node| &source[n.byte_range()];
+    let (name, path) = match function.kind() {
+        "field_expression" => (text(function.child_by_field_name("field")?), ""),
+        "scoped_identifier" => (
+            text(function.child_by_field_name("name")?),
+            function.child_by_field_name("path").map_or("", text),
+        ),
+        "identifier" => (text(function), ""),
+        _ => return None,
+    };
+    named(name, path)
+}
+
+/// The kind of piece a call of `name`, by the path `path`, is.
+fn named(name: &str, path: &str) -> Option<&'static str> {
+    match name {
+        "sleep" => Some(SLEEP),
+        "now" if path.ends_with("Instant") || path.ends_with("SystemTime") => Some(CLOCK),
+        _ if BOUNDED_WAITS.contains(&name) => Some(BOUNDED),
+        _ => None,
+    }
+}
+
+/// The pieces of a wait among the tokens directly in `tokens`, the
+/// argument of a macro such as `assert!`, which is not parsed into
+/// calls: a name called (`sleep(…)`, `.recv_timeout(…)`), or a clock's
+/// `now`. A token tree inside it is read on its own.
+fn in_tokens(tokens: tree_sitter::Node, source: &str) -> Vec<&'static str> {
+    let children: Vec<tree_sitter::Node> = (0..tokens.child_count())
+        .filter_map(|i| tokens.child(i))
+        .collect();
+    let text = |n: &tree_sitter::Node| &source[n.byte_range()];
+    let clocks =
+        children
+            .windows(3)
+            .filter_map(|w| match (text(&w[0]), text(&w[1]), text(&w[2])) {
+                (clock, "::", "now") => named("now", clock),
+                _ => None,
+            });
+    let calls = children.windows(2).filter_map(|w| {
+        let is_call = w[1].kind() == "token_tree" && text(&w[1]).starts_with('(');
+        is_call
+            .then(|| named(text(&w[0]), ""))
+            .flatten()
+            .filter(|kind| *kind != CLOCK)
     });
-    let tree = common::parse_rust(&source);
-    let nodes = common::nodes(tree.root_node());
-    let lengths = nodes
-        .iter()
-        .filter(|node| node.kind() == "const_item")
-        .filter(|node| {
-            node.child_by_field_name("type")
-                .is_some_and(|t| source[t.byte_range()].ends_with("Duration"))
-        })
-        .map(|_| LENGTH);
-    let in_macros = nodes
-        .iter()
-        .filter(|node| node.kind() == "token_tree")
-        .flat_map(|tokens| in_tokens(*tokens, &source));
-    calls.chain(lengths).chain(in_macros).collect()
+    clocks.chain(calls).collect()
+}
+
+/// The name of the function `node` stands in, the innermost; empty where
+/// it stands in none.
+fn function_of(node: tree_sitter::Node, source: &str) -> String {
+    std::iter::successors(node.parent(), |n| n.parent())
+        .find(|n| n.kind() == "function_item")
+        .and_then(|f| f.child_by_field_name("name"))
+        .map_or_else(String::new, |name| source[name.byte_range()].to_owned())
 }
 
 /// A wait planted in a test is found whatever it is called and wherever
-/// it stands, in a function or in a macro's arguments, and text in a
-/// string or a comment is none.
+/// it stands, in a function or in a macro's arguments, each by the
+/// function it stands in, and text in a string or a comment is none.
 #[test]
 fn a_wait_planted_in_a_test_is_found_by_what_it_is() {
     let planted = r#"
 const SOON: Duration = Duration::from_millis(5);
+static LATER: Duration = Duration::from_secs(5);
 fn wait_a_bit() {
     let start = Instant::now();
-    while start.elapsed() < SOON {
+    let length: Duration = SOON;
+    while start.elapsed() < length {
         std::thread::sleep(SOON);
     }
     let _ = rx.recv_timeout(SOON);
+}
+fn wait_otherwise() {
+    let stamp = std::time::SystemTime::now();
+    let _ = cvar.wait_timeout(guard, SOON);
+    std::thread::park_timeout(SOON);
+    let _ = rx.recv_deadline(deadline);
 }
 #[test]
 fn t() {
@@ -279,38 +413,36 @@ fn t() {
     let s = "Instant::now() and sleep(SOON) in a string are not either";
 }
 "#;
-    assert_eq!(
-        kinds(planted).into_iter().sorted().collect::<Vec<_>>(),
-        [LENGTH, CLOCK, SLEEP, RECEIVE, RECEIVE, CLOCK]
-            .into_iter()
-            .sorted()
-            .collect::<Vec<_>>()
-    );
-    assert!(kinds("fn quiet() { let x = 1; }").is_empty());
+    let found: Vec<(String, &str)> = pieces(planted).into_iter().sorted().collect();
+    let expected: Vec<(String, &str)> = [
+        ("", LENGTH),
+        ("", LENGTH),
+        ("wait_a_bit", CLOCK),
+        ("wait_a_bit", LENGTH),
+        ("wait_a_bit", SLEEP),
+        ("wait_a_bit", BOUNDED),
+        ("wait_otherwise", CLOCK),
+        ("wait_otherwise", BOUNDED),
+        ("wait_otherwise", BOUNDED),
+        ("wait_otherwise", BOUNDED),
+        ("t", BOUNDED),
+        ("t", CLOCK),
+    ]
+    .into_iter()
+    .map(|(function, kind)| (function.to_owned(), kind))
+    .sorted()
+    .collect();
+    assert_eq!(found, expected);
+    assert!(pieces("fn quiet() { let x = 1; }").is_empty());
 }
 
-/// The pieces of a wait among the tokens directly in `tokens`, the
-/// argument of a macro such as `assert!`, which is not parsed into
-/// calls: a name called (`sleep(…)`, `.recv_timeout(…)`), or
-/// `Instant::now`. A token tree inside it is read on its own.
-fn in_tokens(tokens: tree_sitter::Node, source: &str) -> Vec<&'static str> {
-    let children: Vec<tree_sitter::Node> = (0..tokens.child_count())
-        .filter_map(|i| tokens.child(i))
-        .collect();
-    let text = |n: &tree_sitter::Node| &source[n.byte_range()];
-    children
-        .windows(3)
-        .filter_map(|w| match (text(&w[0]), text(&w[1]), text(&w[2])) {
-            ("Instant", "::", "now") => Some(CLOCK),
-            _ => None,
-        })
-        .chain(children.windows(2).filter_map(|w| {
-            let called = w[1].kind() == "token_tree" && text(&w[1]).starts_with('(');
-            match text(&w[0]) {
-                "sleep" if called => Some(SLEEP),
-                "recv_timeout" if called => Some(RECEIVE),
-                _ => None,
-            }
-        }))
-        .collect()
+/// A kept piece is kept where it stands: moved to another function of
+/// the same file, it is found as a new one.
+#[test]
+fn a_kept_piece_moved_to_another_function_is_found_anew() {
+    let before = pieces("fn kept() { std::thread::sleep(SOON); }\nfn other() {}");
+    let after = pieces("fn kept() {}\nfn other() { std::thread::sleep(SOON); }");
+    assert_eq!(before, [("kept".to_owned(), SLEEP)]);
+    assert_eq!(after, [("other".to_owned(), SLEEP)]);
+    assert_ne!(before, after);
 }
