@@ -941,6 +941,53 @@ fn a_seat_that_released_an_item_holds_nothing_of_it_set_aside_after() {
     assert_eq!(acts(&p), start(Rule::NewWork));
 }
 
+/// A hand-over is of the claim it was made under. wren hands I-1 over, a
+/// check of it fails, and wren releases it; rook claims it in a run that
+/// did not start holding it, and stops. rook's hand holds I-1 as claimed
+/// and not handed over, so it is started for it once.
+#[test]
+fn a_hand_over_is_cleared_by_a_release_and_not_counted_for_the_next_claim() {
+    let p = project("handed-released");
+    add_item(&p, "the work");
+    run_start(&p, "wren");
+    let wren = Actor::Agent(name("wren"));
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("wren"),
+        },
+    )
+    .unwrap();
+    run(
+        &p,
+        &Command::HandOver {
+            item: ItemId(1),
+            by: name("wren"),
+            commit: ris_core::ids::CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+    check_failed(&p);
+    run(
+        &p,
+        &Command::Release {
+            item: ItemId(1),
+            by: wren,
+        },
+    )
+    .unwrap();
+    run_stop(&p, "wren");
+    assert!(p.load().unwrap().state.handed_over.is_empty());
+    run_start(&p, "rook");
+    claim(&p);
+    run_stop(&p, "rook");
+    let hand = Hand::at(&p.load().unwrap().state, &name("rook"));
+    assert_eq!(hand.claimed, [ItemId(1)]);
+    assert!(hand.handed.is_empty(), "wren's hand-over is not rook's");
+    assert_eq!(acts(&p), hand_start(Wake::Once));
+}
+
 #[test]
 fn an_item_set_aside_in_a_phase_that_closed_is_not_in_hand() {
     let p = project("hand-closed");

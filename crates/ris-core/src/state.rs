@@ -43,7 +43,8 @@ pub struct State {
     #[serde(default)]
     pub finishing: std::collections::BTreeSet<crate::ids::AgentName>,
     /// Each item's latest hand-over (`ItemHandedOver`), as the event that
-    /// recorded it.
+    /// recorded it, for as long as the claim it was made under stands: a
+    /// release, or any move back to ready, clears it.
     #[serde(default)]
     pub handed_over: BTreeMap<ItemId, u64>,
     pub actions: BTreeMap<crate::ids::ActionId, crate::primitives::Action>,
@@ -570,6 +571,11 @@ impl State {
             }
             Structure::ItemReady { item, .. } => {
                 self.item_mut(seq, *item)?.state = ItemState::Ready;
+                // Ready, the item is held by no seat, and what was
+                // handed over of it is no one's to wait for. A claim is
+                // made only of a ready item (`crate::transitions::ITEM`),
+                // so no claim finds a hand-over standing.
+                self.handed_over.remove(item);
             }
             Structure::ItemDone { item, evidence } => {
                 self.item_mut(seq, *item)?.state = ItemState::Done {
