@@ -568,11 +568,15 @@ fn a_seat_brought_down_at_once_is_ended_while_its_run_or_its_checks_go() {
     pause_at(&p, StopAt::Now);
     let end = vec![Act::End(name("rook"), Rule::DownNow)];
     assert_eq!(acts_ending(&p, true, false), end);
-    assert_eq!(acts_ending(&p, false, true), end);
-    // Its run gone and nothing of its running: the stop is recorded.
+    assert_eq!(acts_ending(&p, true, true), end);
+    // Its run gone: the stop is recorded, whether or not checks of its
+    // still run, which may be work that cannot be stopped and is ended
+    // at the same look.
+    let stop = Act::RecordStop(name("rook"), Rule::GoneRun);
+    assert_eq!(acts_ending(&p, false, false), vec![stop.clone()]);
     assert_eq!(
-        acts_ending(&p, false, false),
-        vec![Act::RecordStop(name("rook"), Rule::GoneRun)]
+        acts_ending(&p, false, true),
+        [vec![stop], end.clone()].concat()
     );
     // Its run stopped: checks of its still running are ended, and keep
     // the supervisor alive; with none, nothing is left to do.

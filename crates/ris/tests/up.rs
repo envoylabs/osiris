@@ -1628,15 +1628,25 @@ fn down_now_stops_no_process_that_only_a_file_names() {
         "the process the files named runs on"
     );
 
-    // The supervisor goes on trying to end the work made by hand for as
-    // long as its lock is held, and records the run's stop after that.
-    out.unlock().unwrap();
+    // The stop of the run is recorded while the work made by hand, which
+    // the supervisor goes on trying to end, still holds its lock.
     rig.until_seats(&["rook"], "the stop of rook's run to be recorded", |r| {
         r.events("run_stopped").len() == 1
     });
+    assert!(lock_owned(&work.join("out")), "the work's lock is held");
+    // The supervisor lives for as long as that lock is held, and looked
+    // at least once more after the stop was recorded, which moved the
+    // log: why the work was not stopped is said once all the same.
+    out.unlock().unwrap();
     rig.until("the supervisor to end", |r| {
         !lock_owned(&r.repo.join(".osiris/runs/supervisor.lock"))
     });
+    assert_eq!(
+        said().matches("`ris done I-1` may still run").count(),
+        1,
+        "{}",
+        said()
+    );
     drop(bystander.stdin.take());
     let ended = common::finish(bystander, "the bystander, its input closed");
     assert!(ended.status.success(), "it ended by itself: {ended:?}");

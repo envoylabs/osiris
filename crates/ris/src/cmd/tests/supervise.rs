@@ -5,10 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use ris::project::{CliError, Project};
+use ris::supervise::Rule;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 
-use super::{Round, after_looks, ended_said, last_look, owned_said, record};
+use super::{Ended, Round, after_looks, end_said, ended_said, last_look, owned_said, record};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with the builder rook and no wait for work, so that nothing is
@@ -101,6 +102,44 @@ fn the_supervisor_says_how_it_ended_in_words_kept_stable() {
             "nothing is left that it could do until `ris up`"
         )
     );
+}
+
+/// What came of ending rook: `what`.
+fn ended(what: &str) -> Ended {
+    (AgentName("rook".to_owned()), what.to_owned())
+}
+
+/// A seat that stays to be ended is ended at every look, and each thing
+/// that comes of it is said once: at the look it first comes, with the
+/// seat and the rule, and not at a look after one it came at.
+#[test]
+fn what_comes_of_an_end_is_said_at_the_look_it_first_comes() {
+    let rook = AgentName("rook".to_owned());
+    let said = |came: &[Ended], before: &[Ended]| end_said(&rook, Rule::DownNow, came, before);
+    let (agent, work) = (
+        ended("its agent ended"),
+        ended("`ris done I-1` may still run"),
+    );
+    let both = [agent.clone(), work.clone()];
+    assert_eq!(
+        said(&both, &[]).as_deref(),
+        Some(
+            "rook: its agent ended; `ris done I-1` may still run (brought down at once by the \
+             person)"
+        )
+    );
+    // The same at the look after, in whole or in part: nothing is said.
+    assert_eq!(said(&both, &both), None);
+    assert_eq!(said(std::slice::from_ref(&work), &both), None);
+    assert_eq!(said(&[], &both), None);
+    // Only what is new is said.
+    assert_eq!(
+        said(&both, std::slice::from_ref(&agent)).as_deref(),
+        Some("rook: `ris done I-1` may still run (brought down at once by the person)")
+    );
+    // The same words of another seat were not said of this one.
+    let other = (AgentName("wren".to_owned()), work.1.clone());
+    assert!(said(std::slice::from_ref(&work), &[other]).is_some());
 }
 
 #[test]
