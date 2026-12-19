@@ -604,6 +604,21 @@ fn the_page_carries_the_script_that_asks_for_each_later_document() {
     assert!(data.contains("/*FOLLOW*/"));
 }
 
+/// The page on its own holds the states' colours once, in an element of
+/// its own, and a document holding their placeholder does not take
+/// their place.
+#[test]
+fn the_page_carries_the_colours_of_the_states() {
+    let stated = format!("<style>{}</style>", crate::render::state_style::STATES);
+    let plain = embed(&first());
+    assert_eq!(plain.matches(&stated).count(), 1);
+    assert!(!plain.contains("/*STATES*/"));
+    let html = embed(&json!({"line": "/*STATES*/"}));
+    assert_eq!(html.matches(&stated).count(), 1);
+    let (_, data, _) = parts(&html, DATA);
+    assert!(data.contains("/*STATES*/"));
+}
+
 /// Where the following script is there, as in the window, the page
 /// hands it the one function every document goes through; where it is
 /// not, the page draws its first document and asks for nothing.

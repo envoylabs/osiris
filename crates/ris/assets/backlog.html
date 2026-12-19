@@ -66,9 +66,8 @@
   #backlog .tree .row.open { background: rgba(0, 229, 255, 0.13); }
   #backlog .branch { color: #2b3566; white-space: pre; }
   #backlog .id { color: var(--text); font-weight: 600; }
-  #backlog .state.ready { color: var(--text); }
-  #backlog .state.waiting { color: var(--risk); }
-  #backlog .state.blocked { color: var(--deleted); }
+  /* The colour of a row's state is not stated here: the page that holds
+     this page's parts states it (`crate::render::state_style`). */
   #backlog .detail {
     margin: 2px 0 8px 4ch;
     padding: 4px 10px;

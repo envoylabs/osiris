@@ -9,7 +9,9 @@
 //! metrics page's: style, markup and script)
 //! inside a shell that holds a bar to move between the views. So the
 //! view of the map here and the page `ris map` writes are drawn by the
-//! same script, and a change to one is a change to both.
+//! same script, and a change to one is a change to both. The colour of
+//! each state a row is drawn in is no page's own: the shell holds the
+//! one statement of them (`super::state_style`).
 //!
 //! Each of those pages is written so its parts can stand beside the
 //! others': its style names its own elements by id, and its script
@@ -147,6 +149,7 @@ pub(super) fn compose(docs: &Docs, view: View) -> String {
             ("/*BACKLOG_STYLE*/", backlog_page.style),
             ("/*DECISIONS_STYLE*/", decisions_page.style),
             ("/*METRICS_STYLE*/", metrics_page.style),
+            ("/*STATES_STYLE*/", super::state_style::STATES),
             ("/*VIEW*/", view.as_str()),
             ("<!--PROGRESS_BODY-->", progress_page.body),
             ("<!--MAP_BODY-->", map_page.body),

@@ -23,6 +23,7 @@ mod progress;
 pub mod push;
 mod report;
 mod show;
+mod state_style;
 mod summary;
 mod work;
 
