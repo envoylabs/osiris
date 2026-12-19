@@ -295,10 +295,10 @@ fn is_a_place(node: tree_sitter::Node) -> bool {
 /// Whether the tokens after the `mut` at `node`, in what a macro is
 /// given, are a place that begins at a binding ([`is_a_place`]), as far
 /// as tokens show it: up to the next comma or semicolon they begin with
-/// a name or a dereference, and hold no path, no macro and no group in
-/// round or curly brackets. A name is what the grammar reads as one in
-/// a macro's tokens: `dyn` is, and a primitive type such as `u8` is
-/// not.
+/// a name, `self` or a dereference, and hold no path, no macro and no
+/// group in round or curly brackets. A name is what the grammar reads
+/// as one in a macro's tokens: `dyn` is, and a primitive type such as
+/// `u8` is not.
 fn is_a_place_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
     let tokens: Vec<tree_sitter::Node> =
         std::iter::successors(node.next_sibling(), |n| n.next_sibling())
@@ -684,6 +684,7 @@ fn a_borrow_given_to_a_macro_is_read_from_its_tokens() {
     let passed_over = [
         "&mut y",
         "&mut y.field[0]",
+        "&mut self.field",
         "&mut *r",
         "&mut Vec<u8>",
         "&mut dyn Write",
