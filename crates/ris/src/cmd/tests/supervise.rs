@@ -77,8 +77,10 @@ fn a_seat_brought_up_while_the_lock_was_held_has_the_supervisor_carry_on() {
 /// the lock again and says nothing of it.
 #[test]
 fn only_the_first_round_says_the_supervisor_started() {
-    assert_eq!(owned_said(true), Some("supervisor: started"));
-    assert_eq!(owned_said(false), None);
+    assert_eq!(owned_said(0), Some("supervisor: started"));
+    for n in [1, 2, 7] {
+        assert_eq!(owned_said(n), None, "round {n}");
+    }
 }
 
 /// What the supervisor says as it ends, each way, as agents read it.
@@ -87,14 +89,14 @@ fn the_supervisor_says_how_it_ended_in_words_kept_stable() {
     assert_eq!(
         ended_said(&Round::Another),
         (
-            "supervisor: another is alive; this one ends".to_owned(),
+            "supervisor: another is alive; this one ends",
             "another supervisor is alive"
         )
     );
     assert_eq!(
         ended_said(&Round::Ended),
         (
-            "supervisor: ended: nothing is left that it could do until `ris up`".to_owned(),
+            "supervisor: ended: nothing is left that it could do until `ris up`",
             "nothing is left that it could do until `ris up`"
         )
     );
