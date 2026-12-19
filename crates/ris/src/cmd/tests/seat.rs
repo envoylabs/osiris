@@ -103,10 +103,9 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         "{write:?}"
     );
     let deny = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    assert!(
-        deny.contains(&"repo/.osiris/config.toml".to_owned()),
-        "{deny:?}"
-    );
+    for file in ["repo/.osiris/config.toml", "repo/.osiris/after-merge"] {
+        assert!(deny.contains(&file.to_owned()), "{file}: {deny:?}");
+    }
     assert_eq!(
         list(&settings["sandbox"]["network"]["allowedDomains"]),
         runner.network
@@ -130,6 +129,14 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     assert!(
         !write.iter().any(|w| w.starts_with("repo/.git")),
         "{write:?}"
+    );
+    // The auditor may write the store and not the checkout the checks
+    // after merges run in.
+    assert!(write.contains(&"repo/.osiris".to_owned()), "{write:?}");
+    let deny = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    assert!(
+        deny.contains(&"repo/.osiris/after-merge".to_owned()),
+        "{deny:?}"
     );
 
     // On the other tool the level goes as a setting, as written, and

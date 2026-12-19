@@ -744,9 +744,11 @@ pub fn after_merge_lock_file(p: &Project) -> PathBuf {
 
 /// The worktree the checks that run after merges run in, kept from one
 /// run to the next so that what git ignores there (a build cache) is
-/// kept.
-pub fn after_merge_dir(p: &Project) -> PathBuf {
-    p.root.join(crate::project::DIR).join("after-merge")
+/// kept. It is in the main checkout at `root`, and the person's run
+/// works in it outside any sandbox, so no seat may write it
+/// (`crate::runner::protected`).
+pub fn after_merge_dir(root: &Path) -> PathBuf {
+    root.join(crate::project::DIR).join("after-merge")
 }
 
 /// Whether a run of the checks that run after merges is going: whether

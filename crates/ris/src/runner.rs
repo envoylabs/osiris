@@ -124,8 +124,13 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 /// (`crate::adapter::rules_files`), in the main checkout,
 /// in the seat's own directory and inside `.osiris/`, whether or not it
 /// exists, so a seat can neither edit the rules in force nor create a
-/// file that would take precedence. The store and evidence beside them
-/// stay writable; the chain shows any tampering with the store.
+/// file that would take precedence. Beside them, the worktree the
+/// checks that run after merges run in (`crate::status::after_merge_dir`),
+/// which the person's run checks out and builds in outside any sandbox:
+/// a seat that wrote it could point its `.git` at a git directory of its
+/// own, or leave a file in its build cache for the person's checks to
+/// use. The store and evidence beside them stay writable; the chain
+/// shows any tampering with the store.
 pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
     let osiris = root.join(crate::project::DIR);
     let mut out = vec![
@@ -133,6 +138,7 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
         osiris.join("checks.toml"),
         osiris.join(crate::project::RULES_FILE),
         rules.to_path_buf(),
+        crate::status::after_merge_dir(root),
     ];
     for base in [root, dir] {
         out.extend(crate::adapter::rules_files().iter().map(|f| base.join(f)));

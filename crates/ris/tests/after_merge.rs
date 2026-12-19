@@ -404,6 +404,75 @@ fn a_checks_file_with_no_when_line_runs_every_check_at_the_merge() {
 }
 
 #[test]
+fn a_checkout_whose_git_names_another_directory_is_refused_before_git_runs_there() {
+    let rig = Rig::new("relinked", &checks("true"));
+    rig.merge("one.rs", "pub fn one() {}\n");
+    rig.ok("person", &["after-merge"]);
+    let checkout = rig.repo.join(".osiris/after-merge");
+    let own = fs::read_to_string(checkout.join(".git")).unwrap();
+    rig.merge("two.rs", "pub fn two() {}\n");
+
+    // A git directory of another's that holds the phase's commits, with a
+    // hook that leaves a file when git checks a commit out with it, and
+    // the checkout's .git pointed at it.
+    let other = rig.base.join("other");
+    let cloned = Command::new("git")
+        .args(["clone", "-q"])
+        .arg(&rig.repo)
+        .arg(&other)
+        .run();
+    assert!(cloned.status.success(), "{cloned:?}");
+    let hook_ran = rig.file("hook-ran");
+    common::stand_in(
+        &other.join(".git/hooks/post-checkout"),
+        &format!(": > {hook_ran}\n"),
+    );
+    fs::write(
+        checkout.join(".git"),
+        format!("gitdir: {}\n", other.join(".git").display()),
+    )
+    .unwrap();
+
+    // The run fails, saying why, and git never ran with the other's.
+    let ran = rig.ok("person", &["after-merge"]);
+    assert!(ran.contains("e2e FAILED on"), "{ran}");
+    let failed = rig.events("phase_check_ran").last().unwrap().clone();
+    let evidence = rig.ok("person", &["show", failed["evidence"].as_str().unwrap()]);
+    assert!(evidence.contains("refused to run git in"), "{evidence}");
+    assert!(
+        evidence.contains("not an entry in the repository's worktrees"),
+        "{evidence}"
+    );
+    assert!(!PathBuf::from(&hook_ran).exists(), "the other's hook ran");
+
+    // Pointed at another worktree's entry, whose gitdir names that
+    // worktree, it is refused as well.
+    fs::write(checkout.join(".git"), &own).unwrap();
+    let entry = gitdir_entry(&own);
+    let back = fs::read_to_string(entry.join("gitdir")).unwrap();
+    fs::write(
+        entry.join("gitdir"),
+        rig.base.join("elsewhere/.git").display().to_string(),
+    )
+    .unwrap();
+    let ran = rig.ok("person", &["after-merge"]);
+    assert!(ran.contains("e2e FAILED on"), "{ran}");
+    let failed = rig.events("phase_check_ran").last().unwrap().clone();
+    let evidence = rig.ok("person", &["show", failed["evidence"].as_str().unwrap()]);
+    assert!(evidence.contains("names another worktree"), "{evidence}");
+
+    // Its own link back, the run passes.
+    fs::write(entry.join("gitdir"), back).unwrap();
+    let ran = rig.ok("person", &["after-merge"]);
+    assert!(ran.contains("e2e passed on"), "{ran}");
+}
+
+/// The worktree entry a `.git` file's text names.
+fn gitdir_entry(dot_git: &str) -> PathBuf {
+    PathBuf::from(dot_git.trim().strip_prefix("gitdir:").unwrap().trim())
+}
+
+#[test]
 fn a_seat_may_not_run_the_checks_after_merges() {
     let rig = Rig::new("seat", &checks("true"));
     let out = rig.ris("heron", &["after-merge"]);

@@ -115,7 +115,7 @@ fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<O
             },
         ));
     }
-    let dir = ris::status::after_merge_dir(p);
+    let dir = ris::status::after_merge_dir(&p.root);
     let checkout = ris::checkout::detached(&p.root, &dir, &tip.0);
     let runs = due
         .iter()
