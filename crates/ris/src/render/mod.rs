@@ -1202,22 +1202,23 @@ pub fn audit_queue(
                 format!("\nthen, every item of the phase having merged:{kinds}")
             }
     };
-    let listed = awaiting
-        .iter()
-        .fold(listed, |text, a| format!("{text}\n{}", awaiting_line(a)));
-    // A spot check due stands alone where nothing else is listed, and
-    // after what is listed otherwise.
     let drawn = due.map(|phase| l.state.spot_picks.contains_key(&phase));
     let spot = due.zip(drawn).map(|(phase, drawn)| if drawn {
         format!("spot check due for {phase}: after reading the pick, run ris audit --review spot-check")
     } else {
         format!("spot check due for {phase}: ris audit --spot-check")
     });
-    let listed = match spot {
-        Some(next) if nothing => next,
-        Some(next) => format!("{listed}\n{next}"),
-        None => listed,
-    };
+    // The items that wait for their commit follow what is listed, and a
+    // spot check due comes last; where nothing is to review and a spot
+    // check is due, "nothing to review" is left out, since the spot
+    // check is.
+    let head = (!nothing || spot.is_none()).then_some(listed);
+    let listed = head
+        .into_iter()
+        .chain(awaiting.iter().map(awaiting_line))
+        .chain(spot)
+        .collect::<Vec<_>>()
+        .join("\n");
     // A check that fails after merges comes first: the phase's work
     // fails it until a fix lands.
     let failed: Vec<schema::AfterMergeRun> = match (actor, l.state.open_phase()) {

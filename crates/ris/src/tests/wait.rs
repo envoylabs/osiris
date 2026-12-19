@@ -212,15 +212,22 @@ fn a_waiting_auditor_starts_again_for_a_done_item_it_did_not_write_and_has_not_r
     assert_eq!(next(&l, &seat("wren"), Role::Auditor, &since), Next::Wait);
 }
 
-/// `ris audit`, as `seat` reads it over the open phase.
+/// `ris audit`, as `seat` reads it over the open phase, with no spot
+/// check due.
 fn audit(p: &Project, seat: &str) -> crate::render::Output {
+    audit_spot(p, seat, false)
+}
+
+/// `ris audit`, as `seat` reads it over the open phase, with the open
+/// phase's spot check due where `spot_due` is set.
+fn audit_spot(p: &Project, seat: &str, spot_due: bool) -> crate::render::Output {
     let l = p.load().unwrap();
     let open = l.state.open_phase().map(|ph| ph.id);
     crate::render::audit_queue(
         &l,
         &Actor::Agent(self::seat(seat)),
         crate::render::Scope::Open(open),
-        None,
+        open.filter(|_| spot_due),
     )
 }
 
@@ -260,6 +267,17 @@ fn ris_audit_names_a_done_item_with_no_commit_as_waiting_and_lists_it_once_hande
         waiting.json["awaiting_commit"],
         serde_json::json!([{ "item": "I-1", "seat": "rook" }])
     );
+    // With a spot check due, the spot check stands in for "nothing to
+    // review", after the item that waits.
+    let spot = audit_spot(&p, "wren", true);
+    let lines: Vec<&str> = spot.text.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", spot.text);
+    assert!(
+        lines[0].starts_with("I-1 waits for its commit"),
+        "{}",
+        spot.text
+    );
+    assert!(lines[1].starts_with("spot check due for "), "{}", spot.text);
     // Its author is not asked to review it, nor told it waits.
     assert_eq!(
         audit(&p, "rook").json["awaiting_commit"],
