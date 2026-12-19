@@ -389,11 +389,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   "after-merge"` in `.osiris/checks.toml`). `ris after-merge` runs each
   of them that has not run on the head of the open phase's work, and
   each whose latest run there failed (the supervisor's run, with the
-  hidden `--unrun-only`, takes only the first), and records each run: `commit`, the commit they ran on, `runs`, each with
-  `check`, `commit`, `passed`, `evidence` and `since`, the phase's
-  merges after the check's last run that passed, up to the one that
-  made `commit`; and `none_because`, why none ran, in words, null when
-  they ran (`commit` is null where no head was read). `ris status`,
+  hidden `--unrun-only`, takes only the first), and records each run:
+  `commit`, the commit they ran on, `runs`, each with `check`,
+  `commit`, `passed`, `evidence` and `since`, the phase's merges after
+  the check's last run that passed, up to the one that made `commit`;
+  and `none_because`, why none ran, in words, null when they ran
+  (`commit` is null where no head was read). `ris status`,
   `phase_state` in `ris summary` and `ris phase review` carry
   `after_merge`, one entry for each such check, empty with none or no
   phase open: `check`; `on_tip`, `passed` or `failed` for its run on

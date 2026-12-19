@@ -38,6 +38,17 @@ fn runs<'a>(
         .filter(move |r| r.check.0 == check)
 }
 
+/// The latest run of `check` in `phase` on the commit `tip`, if it has
+/// one there.
+fn latest_on<'a>(
+    l: &'a Loaded,
+    phase: PhaseId,
+    check: &'a str,
+    tip: &CommitHash,
+) -> Option<&'a PhaseCheck> {
+    runs(l, phase, check).rev().find(|r| &r.commit == tip)
+}
+
 /// A run as the JSON gives it.
 pub fn run_json(r: &PhaseCheck) -> schema::AfterMergeRun {
     schema::AfterMergeRun {
@@ -79,12 +90,10 @@ pub fn to_run(
 ) -> Vec<String> {
     checks
         .iter()
-        .filter(
-            |check| match runs(l, phase, check).rev().find(|r| &r.commit == tip) {
-                None => true,
-                Some(r) => !r.passed && again == Again::Failed,
-            },
-        )
+        .filter(|check| match latest_on(l, phase, check, tip) {
+            None => true,
+            Some(r) => !r.passed && again == Again::Failed,
+        })
         .cloned()
         .collect()
 }
@@ -131,7 +140,7 @@ pub fn standing(
     checks
         .iter()
         .map(|check| {
-            let on_tip = tip.and_then(|t| runs(l, phase, check).rev().find(|r| &r.commit == t));
+            let on_tip = tip.and_then(|t| latest_on(l, phase, check, t));
             schema::AfterMergeCheck {
                 check: check.clone(),
                 on_tip: match on_tip {

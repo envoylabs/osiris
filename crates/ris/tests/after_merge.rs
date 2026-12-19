@@ -335,6 +335,39 @@ fn a_failure_not_of_the_code_is_cleared_by_running_it_again_on_the_same_commit()
 }
 
 #[test]
+fn the_supervisors_run_takes_a_check_with_no_run_and_leaves_one_that_failed() {
+    // e2e fails the first time it runs and would pass run again; late is
+    // declared after e2e's run, so it has none on the head.
+    let rig = Rig::new("unrun", "");
+    let once = rig.file("failed-once");
+    let e2e = checks(&format!("test -e {once} || {{ : > {once}; exit 1; }}"));
+    let file = rig.repo.join(".osiris/checks.toml");
+    fs::write(&file, &e2e).unwrap();
+    let (_, head) = rig.merge("one.rs", "pub fn one() {}\n");
+    let failed = rig.ok("person", &["after-merge"]);
+    assert!(failed.contains("e2e FAILED on"), "{failed}");
+    fs::write(
+        &file,
+        format!("{e2e}\n[checks.late]\ncommand = \"true\"\nwhen = \"after-merge\"\n"),
+    )
+    .unwrap();
+
+    // The supervisor starts a run for late. e2e comes before it in a
+    // run, so once late's run is recorded, a second run of e2e would be.
+    let said = rig.supervise_until_it_ends();
+    common::until("the supervisor's run of late to be recorded", || {
+        !rig.ran_on("late").is_empty()
+    });
+    assert_eq!(rig.ran_on("late"), std::slice::from_ref(&head), "{said}");
+    assert_eq!(rig.ran_on("e2e"), std::slice::from_ref(&head), "{said}");
+
+    // The person's run takes the failed one again.
+    let passed = rig.ok("person", &["after-merge"]);
+    assert!(passed.contains("e2e passed on"), "{passed}");
+    assert_eq!(rig.ran_on("e2e"), [head.clone(), head]);
+}
+
+#[test]
 fn a_checks_file_with_no_when_line_runs_every_check_at_the_merge() {
     let rig = Rig::new("unchanged", "");
     let log = rig.file("slow-runs");
