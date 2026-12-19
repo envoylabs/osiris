@@ -211,7 +211,10 @@ fn the_close_is_refused_until_the_check_passes_on_the_tip() {
     let on_c2 = standing(&l, ph, &e2e(), Some(&commit("c2")));
     let open = unpassed(&on_c2);
     assert_eq!(open.iter().map(|s| s.check.as_str()).collect_vec(), ["e2e"]);
-    let why = refusal(ph, &commit("c2"), &open);
+    let why = refusal(ph, &open);
+    // The head it names is the one each unpassed check carries.
+    assert!(why.contains("last commit c2 has not passed"), "{why}");
+    assert!(why.contains("e2e: failed on c2;"), "{why}");
     assert!(why.contains("has not passed e2e"), "{why}");
     assert!(why.contains("it last passed on c1"), "{why}");
     assert!(why.contains(COMMAND), "{why}");

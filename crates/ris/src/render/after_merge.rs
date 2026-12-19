@@ -91,9 +91,11 @@ pub fn failed_lines(failed: &[schema::AfterMergeRun]) -> String {
 }
 
 /// Why `phase` may not close: the checks of `open`, which run after
-/// merges, have not passed on `tip`, the head of its work
-/// (`crate::after_merge::unpassed` says which they are).
-pub fn refusal(phase: PhaseId, tip: &CommitHash, open: &[&schema::AfterMergeCheck]) -> String {
+/// merges, have not passed on the head of its work. `open` is what
+/// `crate::after_merge::unpassed` gives, so each check in it carries
+/// that head as its tip.
+pub fn refusal(phase: PhaseId, open: &[&schema::AfterMergeCheck]) -> String {
+    let tip = open.first().and_then(|s| s.tip.as_ref()).map_or("", short);
     let each = open
         .iter()
         .map(|s| {
@@ -105,7 +107,7 @@ pub fn refusal(phase: PhaseId, tip: &CommitHash, open: &[&schema::AfterMergeChec
                 } else {
                     "not run yet"
                 },
-                short(tip),
+                tip,
                 last_passed_said(s)
             )
         })
@@ -115,7 +117,7 @@ pub fn refusal(phase: PhaseId, tip: &CommitHash, open: &[&schema::AfterMergeChec
          next: the supervisor runs them after each merge (`ris up` starts it where none is \
          alive), or `{COMMAND}` runs them now, a failed one again on the same commit; \
          a failure of the code is fixed by an item that merges",
-        short(tip),
+        tip,
         open.iter().map(|s| s.check.as_str()).join(", ")
     )
 }
