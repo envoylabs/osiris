@@ -16,6 +16,9 @@ fn evidence(n: u8) -> EvidenceId {
     EvidenceId(Hash([n; 32]))
 }
 
+/// The time every event the tests seal is given.
+const AT: u64 = 1_700_000_000_000;
+
 /// A deterministic shell: applies, seals and folds, keeping the log.
 struct Harness {
     state: State,
@@ -32,16 +35,38 @@ impl Harness {
         }
     }
 
+    /// The harness once `effects` are sealed onto its log, as a value:
+    /// each event is given the next salt in turn, and the state is the
+    /// fold of the log. Every place in this file that seals does it
+    /// here, so a log is the same however a test came by it.
+    fn sealed(&self, effects: Vec<Effect>) -> Harness {
+        effects.into_iter().fold(
+            Harness {
+                state: State::fold(&self.log).unwrap(),
+                log: self.log.clone(),
+                n: self.n,
+            },
+            |h, effect| {
+                let n = h.n.wrapping_add(1);
+                let log = [h.log, seal(&h.state, vec![effect], AT, || Salt([n; 16]))].concat();
+                Harness {
+                    state: State::fold(&log).unwrap(),
+                    log,
+                    n,
+                }
+            },
+        )
+    }
+
+    /// The harness once `c` is applied to it, as a value, or the
+    /// refusal. This harness is left as it was, so a test asks the
+    /// core's `apply` about the state after with no mutable binding.
+    fn after(&self, c: &Command) -> Result<Harness, Refusal> {
+        apply(&self.state, c).map(|effects| self.sealed(effects))
+    }
+
     fn run(&mut self, c: Command) -> Result<(), Refusal> {
-        let effects = apply(&self.state, &c)?;
-        let events = seal(&self.state, effects, 1_700_000_000_000, || {
-            self.n = self.n.wrapping_add(1);
-            Salt([self.n; 16])
-        });
-        for e in &events {
-            self.state.apply_event(e).unwrap();
-        }
-        self.log.extend(events);
+        *self = self.after(&c)?;
         Ok(())
     }
 
@@ -50,18 +75,6 @@ impl Harness {
         self.run(c)
             .unwrap_or_else(|r| panic!("{kind:?} refused: {r}"));
     }
-}
-
-/// The state a harness holds once `c` is applied to it, as a value: the
-/// harness's log with the command's events after it, folded. The
-/// harness is left as it was, so a test asks the core's `apply` about
-/// the state with no mutable binding.
-fn after(h: &Harness, c: &Command) -> State {
-    let effects = apply(&h.state, c).unwrap_or_else(|r| panic!("{:?} refused: {r}", c.kind()));
-    let events = seal(&h.state, effects, 1_700_000_000_000, || {
-        Salt([h.n.wrapping_add(1); 16])
-    });
-    State::fold(&[h.log.clone(), events].concat()).unwrap()
 }
 
 fn with_phase_and_item() -> Harness {
@@ -870,17 +883,17 @@ fn only_the_person_supersedes_and_only_with_a_live_item() {
 /// again, and nothing is replaced by it.
 #[test]
 fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
-    let state = after(
-        &item_in(ItemStateKind::Superseded),
-        &Command::ItemAdd {
+    let state = item_in(ItemStateKind::Superseded)
+        .after(&Command::ItemAdd {
             tag: crate::command::Tag::Open,
             goal: t("a third"),
             checks: vec![],
             depends_on: vec![],
             carries: vec![],
             reworks: None,
-        },
-    );
+        })
+        .expect("a third item is added")
+        .state;
     let claimed = apply(
         &state,
         &Command::Claim {
@@ -2487,6 +2500,33 @@ fn record(decision: u32, by: Actor, items: &[u32], why: Option<&str>) -> Command
     }
 }
 
+/// The harness gives each event of a command a salt of its own, in
+/// turn, whichever way the command is applied: as a value by `after`,
+/// which `run` is written with.
+#[test]
+fn the_harness_gives_each_event_of_one_command_the_next_salt() {
+    let before = with_phase_and_item()
+        .after(&substantive(None))
+        .expect("a decision is raised");
+    let taken = before
+        .after(&take(1, Choice::Option(0)))
+        .expect("the decision is taken");
+    let salts: Vec<Option<Salt>> = taken.log[before.log.len()..]
+        .iter()
+        .map(|e| e.salt)
+        .collect();
+    assert!(salts.len() > 1, "taking a decision is several events");
+    assert_eq!(
+        salts,
+        (1..=salts.len())
+            .map(|i| Some(Salt([before.n.wrapping_add(i as u8); 16])))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(taken.n, before.n.wrapping_add(salts.len() as u8));
+    assert_eq!(taken.state.head, taken.log.last().unwrap().hash);
+    assert_eq!(before.log, taken.log[..before.log.len()]);
+}
+
 #[test]
 fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
     // I-1 is blocked on D-1.
@@ -2743,10 +2783,7 @@ fn a_decision_taken_before_follow_ups_were_recorded_is_not_queued() {
         .into_iter()
         .filter(|e| !matches!(e.structure, Structure::FollowUpQueued { .. }))
         .collect();
-    for e in seal(&h.state, effects, 1_700_000_000_000, || Salt([9; 16])) {
-        h.state.apply_event(&e).unwrap();
-        h.log.push(e);
-    }
+    h = h.sealed(effects);
     // A later decision is queued; the earlier one is not.
     h.must(substantive(None));
     h.must(take(2, Choice::Option(0)));
