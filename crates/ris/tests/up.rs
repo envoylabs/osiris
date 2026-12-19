@@ -1583,8 +1583,8 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
     let said = rig.ok(None, &["down", "--at-commit", "rook"]);
     assert!(
         said.contains(
-            "rook: paused at its commit; it finishes and hands over I-1, whose merge then waits \
-             for `ris up rook`"
+            "rook: paused at its commit; it finishes and hands over I-1, which ris checks, and \
+             once they pass its merge waits for `ris up rook`"
         ),
         "{said}"
     );

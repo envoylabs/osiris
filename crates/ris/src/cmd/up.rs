@@ -1078,8 +1078,8 @@ fn down_said(seat: &str, at: StopAt, doing: &Doing) -> String {
              its next claim"
         ),
         (StopAt::Commit, None, Some((i, false))) => format!(
-            "{seat}: paused at its commit; it finishes and hands over {i}, whose merge then waits \
-             for {up}"
+            "{seat}: paused at its commit; it finishes and hands over {i}, which ris checks, and \
+             once they pass its merge waits for {up}"
         ),
         (StopAt::Commit, None, Some((i, true))) => {
             format!("{seat}: paused at its commit; {i} is done, and its merge waits for {up}")

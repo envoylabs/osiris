@@ -72,8 +72,8 @@ fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
         (
             StopAt::Commit,
             doing(true, Some((3, false)), &[]),
-            "heron: paused at its commit; it finishes and hands over I-3, whose merge then waits \
-             for `ris up heron`",
+            "heron: paused at its commit; it finishes and hands over I-3, which ris checks, and \
+             once they pass its merge waits for `ris up heron`",
         ),
         (
             StopAt::Claim,
