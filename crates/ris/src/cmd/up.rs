@@ -1062,12 +1062,12 @@ fn down_said(seat: &str, at: StopAt, doing: &Doing) -> String {
              at its next claim"
         ),
         (StopAt::Claim, Some(Making::Checks(i)), _) => format!(
-            "{seat}: paused; ris runs the checks of {i} and then its merge, and it stops at its \
-             next claim"
+            "{seat}: paused; ris runs the checks of {i} and merges it once they pass, and it \
+             stops at its next claim"
         ),
         (StopAt::Commit, Some(Making::Checks(i)), _) => format!(
-            "{seat}: paused at its commit; ris runs the checks of {i}, and its merge then waits \
-             for {up}"
+            "{seat}: paused at its commit; ris runs the checks of {i}, and once they pass its \
+             merge waits for {up}"
         ),
         (StopAt::Claim, None, Some((i, false))) => format!(
             "{seat}: paused; it finishes and hands over {i}, which ris checks and merges, then it \

@@ -53,8 +53,8 @@ fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
         (
             StopAt::Claim,
             doing(false, Some((3, false)), &[(Kind::Done, 3)]),
-            "heron: paused; ris runs the checks of I-3 and then its merge, and it stops at its \
-             next claim",
+            "heron: paused; ris runs the checks of I-3 and merges it once they pass, and it \
+             stops at its next claim",
         ),
         // The worker of a hand-over makes the merge too: once the item is
         // done, its merge has started and lands.
@@ -88,8 +88,8 @@ fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
         (
             StopAt::Commit,
             doing(false, Some((3, false)), &[(Kind::Done, 3)]),
-            "heron: paused at its commit; ris runs the checks of I-3, and its merge then waits \
-             for `ris up heron`",
+            "heron: paused at its commit; ris runs the checks of I-3, and once they pass its \
+             merge waits for `ris up heron`",
         ),
         (
             StopAt::Commit,
