@@ -11,6 +11,7 @@ use ris_core::ids::{Actor, AgentName, CommitHash, DecisionId, ItemId};
 use ris_core::primitives::StopAt;
 
 use super::*;
+use crate::hand::AsideOn;
 use crate::project::Project;
 
 /// A project in a directory of the test's own, named in its canonical
@@ -824,12 +825,8 @@ fn a_seat_whose_finished_item_s_merge_is_refused_is_started() {
     assert_eq!(acts(&p), hand_start(Wake::Refused));
 }
 
-#[test]
-fn a_seat_whose_set_aside_item_s_decision_is_taken_is_started() {
-    let p = project("hand-decided");
-    add_item(&p, "the work");
-    run_start(&p, "rook");
-    claim(&p);
+/// A substantive decision about I-1, raised by `by`, which sets it aside.
+fn raise(p: &Project, by: &str) -> Result<(), crate::project::CliError> {
     let question = p.text("question", "which way?").unwrap();
     let options = vec![
         p.text("option", "this way").unwrap(),
@@ -837,9 +834,9 @@ fn a_seat_whose_set_aside_item_s_decision_is_taken_is_started() {
     ];
     let rationale = p.text("rationale", "").unwrap();
     run(
-        &p,
+        p,
         &Command::DecisionRaise {
-            by: Actor::Agent(name("rook")),
+            by: Actor::Agent(name(by)),
             about: Some(ItemId(1)),
             class: ris_core::primitives::DecisionClass::Substantive,
             question,
@@ -848,13 +845,13 @@ fn a_seat_whose_set_aside_item_s_decision_is_taken_is_started() {
             rationale,
         },
     )
-    .unwrap();
-    run_stop(&p, "rook");
-    // Set aside, the item is not in hand: nothing starts the seat for it.
-    assert!(acts(&p).is_empty());
+}
+
+/// D-1, taken by the person.
+fn decide(p: &Project) {
     let rationale = p.text("rationale", "this way").unwrap();
     run(
-        &p,
+        p,
         &Command::Decide {
             decision: DecisionId(1),
             by: Actor::Person,
@@ -863,7 +860,84 @@ fn a_seat_whose_set_aside_item_s_decision_is_taken_is_started() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn a_seat_whose_set_aside_item_s_decision_is_taken_is_started() {
+    let p = project("hand-decided");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    raise(&p, "rook").unwrap();
+    run_stop(&p, "rook");
+    // Set aside, the item is not in hand: nothing starts the seat for it.
+    assert!(acts(&p).is_empty());
+    decide(&p);
     assert_eq!(acts(&p), hand_start(Wake::Decided));
+}
+
+/// `Hand::at` counts an item set aside on a decision as its author's,
+/// which holds only while no seat but the one holding an item's claim
+/// can set it aside on one. Released, the item cannot be set aside on a
+/// decision by another seat; a seat that claims it afterwards is its
+/// author, and the one that released it holds nothing of it.
+#[test]
+fn a_seat_that_released_an_item_holds_nothing_of_it_set_aside_after() {
+    let p = project("hand-released");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    run(
+        &p,
+        &Command::Release {
+            item: ItemId(1),
+            by: Actor::Agent(name("rook")),
+        },
+    )
+    .unwrap();
+    assert!(
+        raise(&p, "wren").is_err(),
+        "a ready item is not set aside on a decision"
+    );
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("wren"),
+        },
+    )
+    .unwrap();
+    raise(&p, "wren").unwrap();
+    run_stop(&p, "rook");
+    let l = p.load().unwrap();
+    assert_eq!(Hand::at(&l.state, &name("rook")), Hand::default());
+    // Taken, the decision makes I-1 ready, which is new work for any
+    // seat; rook is not started for it as an item of its hand.
+    decide(&p);
+    assert_eq!(acts(&p), start(Rule::NewWork));
+}
+
+#[test]
+fn an_item_set_aside_in_a_phase_that_closed_is_not_in_hand() {
+    let p = project("hand-closed");
+    add_item(&p, "the work");
+    claim(&p);
+    raise(&p, "rook").unwrap();
+    let aside = |p: &Project| Hand::at(&p.load().unwrap().state, &name("rook")).aside;
+    assert_eq!(aside(&p), [(ItemId(1), AsideOn::Decision(DecisionId(1)))]);
+    // The close sends the item, still set aside, to the backlog.
+    run(&p, &Command::PhaseClose).unwrap();
+    let goal = p.text("goal", "the next phase").unwrap();
+    run(
+        &p,
+        &Command::PhaseOpen {
+            goal,
+            move_on: false,
+            branch: None,
+        },
+    )
+    .unwrap();
+    assert!(aside(&p).is_empty());
 }
 
 #[test]

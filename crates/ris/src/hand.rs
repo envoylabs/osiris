@@ -32,7 +32,7 @@
 //! was started for, and is not counted again.
 
 use ris_core::event::{Event, Structure};
-use ris_core::ids::{AgentName, ItemId};
+use ris_core::ids::{AgentName, DecisionId, ItemId};
 use ris_core::primitives::{Blocker, ItemState};
 use ris_core::state::State;
 
@@ -43,18 +43,45 @@ pub struct Hand {
     pub done: Vec<ItemId>,
     /// Claimed.
     pub claimed: Vec<ItemId>,
-    /// Claimed by the seat and set aside, each with what it waits on: a
-    /// decision or another item. An item set aside on several is here
-    /// once for each.
-    pub aside: Vec<(ItemId, Blocker)>,
+    /// Claimed by the seat and set aside, each with what it waits on. An
+    /// item set aside on several is here once for each.
+    pub aside: Vec<(ItemId, AsideOn)>,
     /// Of the items in hand, those handed over, each with the event of
     /// its latest hand-over.
     pub handed: Vec<(ItemId, u64)>,
 }
 
+/// What an item set aside waits on that wakes its seat: a decision to
+/// be taken or another item to merge. An item set aside on a person
+/// action is not in a hand, since nothing a seat waits for clears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsideOn {
+    Decision(DecisionId),
+    Item(ItemId),
+}
+
+impl AsideOn {
+    /// What `b` waits on, where it is one that wakes a seat.
+    fn of(b: &Blocker) -> Option<Self> {
+        match b {
+            Blocker::Decision(d) => Some(Self::Decision(*d)),
+            Blocker::Item(i) => Some(Self::Item(*i)),
+            Blocker::Action(_) => None,
+        }
+    }
+}
+
 impl Hand {
     /// `seat`'s hand in `state`, the state as the log stood at its stop.
+    /// An item set aside is the seat's where the seat is its author, and
+    /// only in the open phase, as a done item in hand is. Its author is
+    /// the seat whose claim it was when it was set aside: only the seat
+    /// holding an item's claim may set it aside on a decision, and a
+    /// blocked item cannot be claimed (`ris_core::transitions::ITEM`).
+    /// A ready item is set aside only by a person action, which wakes
+    /// no seat.
     pub fn at(state: &State, seat: &AgentName) -> Self {
+        let open = state.open_phase().map(|p| p.id);
         let in_hand: Vec<_> = state.in_hand(seat).collect();
         let of = |done: bool| {
             in_hand
@@ -73,12 +100,12 @@ impl Hand {
             aside: state
                 .items
                 .values()
-                .filter(|i| i.author.as_ref() == Some(seat))
+                .filter(|i| i.author.as_ref() == Some(seat) && open.is_some() && i.phase == open)
                 .flat_map(|i| match &i.state {
                     ItemState::Blocked { on } => on
                         .iter()
-                        .filter(|b| matches!(b, Blocker::Decision(_) | Blocker::Item(_)))
-                        .map(|b| (i.id, b.clone()))
+                        .filter_map(AsideOn::of)
+                        .map(|b| (i.id, b))
                         .collect(),
                     _ => Vec::new(),
                 })
@@ -160,7 +187,7 @@ pub fn wakes(
 /// is what it waits for, if anything: what came of an item handed over
 /// before `e`, wherever `e` falls; anything else only after the stop.
 fn woken_by(hand: &Hand, seat: &AgentName, e: &Event, stop: u64) -> Option<Wake> {
-    let aside_on = |wanted: &Blocker| hand.aside.iter().any(|(_, b)| b == wanted);
+    let aside_on = |wanted: AsideOn| hand.aside.iter().any(|(_, b)| *b == wanted);
     let handed = |item: &ItemId| hand.handed_before(*item, e.seq);
     match &e.structure {
         Structure::CheckRan {
@@ -172,10 +199,10 @@ fn woken_by(hand: &Hand, seat: &AgentName, e: &Event, stop: u64) -> Option<Wake>
         Structure::ItemMerged { item, .. } if handed(item) => Some(Wake::Merged),
         _ if e.seq <= stop => None,
         Structure::MergeRefused { item, .. } if hand.done.contains(item) => Some(Wake::Refused),
-        Structure::DecisionTaken { decision, .. } if aside_on(&Blocker::Decision(*decision)) => {
+        Structure::DecisionTaken { decision, .. } if aside_on(AsideOn::Decision(*decision)) => {
             Some(Wake::Decided)
         }
-        Structure::ItemMerged { item, .. } if aside_on(&Blocker::Item(*item)) => Some(Wake::Landed),
+        Structure::ItemMerged { item, .. } if aside_on(AsideOn::Item(*item)) => Some(Wake::Landed),
         Structure::MessageSent { to, about, .. }
             if !hand.items().is_empty()
                 && (to == seat || about.is_some_and(|i| hand.items().contains(&i))) =>
@@ -201,9 +228,8 @@ pub fn waits_on(hand: &Hand, seat: &AgentName) -> Vec<String> {
                 .map(|(i, _)| format!("what comes of {i}'s checks and merge, handed over")),
         )
         .chain(hand.aside.iter().map(|(i, b)| match b {
-            Blocker::Decision(d) => format!("{d} to be taken, for {i}"),
-            Blocker::Item(x) => format!("{x} to merge, for {i}"),
-            Blocker::Action(a) => format!("{a} to be done, for {i}"),
+            AsideOn::Decision(d) => format!("{d} to be taken, for {i}"),
+            AsideOn::Item(x) => format!("{x} to merge, for {i}"),
         }))
         .chain((!items.is_empty()).then(|| {
             let named: Vec<String> = items.iter().map(ToString::to_string).collect();

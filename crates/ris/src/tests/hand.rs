@@ -129,7 +129,7 @@ fn a_finished_item_is_woken_by_its_merge_s_refusal_and_no_other() {
 #[test]
 fn an_item_set_aside_on_a_decision_is_woken_by_its_taking() {
     let hand = Hand {
-        aside: vec![(ItemId(2), Blocker::Decision(DecisionId(3)))],
+        aside: vec![(ItemId(2), AsideOn::Decision(DecisionId(3)))],
         ..Hand::default()
     };
     assert_eq!(woken(&hand, taken(3), &[]), Some(Wake::Decided));
@@ -140,7 +140,7 @@ fn an_item_set_aside_on_a_decision_is_woken_by_its_taking() {
 #[test]
 fn an_item_set_aside_on_another_is_woken_by_its_merge() {
     let hand = Hand {
-        aside: vec![(ItemId(2), Blocker::Item(ItemId(5)))],
+        aside: vec![(ItemId(2), AsideOn::Item(ItemId(5)))],
         ..Hand::default()
     };
     assert_eq!(woken(&hand, merged(5), &[]), Some(Wake::Landed));
@@ -181,7 +181,7 @@ fn an_item_in_hand_its_run_did_not_start_with_wakes_it_once() {
     assert_eq!(wakes(&hand, &rook(), &[], 0, &[ItemId(1)]), None);
     // An item set aside is not in hand, and does not.
     let aside = Hand {
-        aside: vec![(ItemId(2), Blocker::Decision(DecisionId(3)))],
+        aside: vec![(ItemId(2), AsideOn::Decision(DecisionId(3)))],
         ..Hand::default()
     };
     assert_eq!(wakes(&aside, &rook(), &[], 0, &[]), None);
@@ -193,8 +193,8 @@ fn what_a_hand_waits_for_is_said_item_by_item() {
         done: vec![ItemId(1), ItemId(6)],
         claimed: Vec::new(),
         aside: vec![
-            (ItemId(2), Blocker::Decision(DecisionId(3))),
-            (ItemId(4), Blocker::Item(ItemId(5))),
+            (ItemId(2), AsideOn::Decision(DecisionId(3))),
+            (ItemId(4), AsideOn::Item(ItemId(5))),
         ],
         handed: vec![(ItemId(6), 2)],
     };
