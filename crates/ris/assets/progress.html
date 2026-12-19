@@ -75,12 +75,6 @@
   #page .id { color: var(--text); font-weight: 600; }
   /* What changed since the reader last looked. */
   #page .mark { display: inline-block; width: 2ch; color: var(--outside); text-shadow: 0 0 6px rgba(255, 43, 214, 0.8); }
-  #page .state.ready, #page .state.done { color: var(--text); }
-  #page .state.claimed { color: var(--modified); }
-  #page .state.merged { color: var(--added); }
-  #page .state.blocked { color: var(--deleted); }
-  #page .state.waiting, #page .state.open { color: var(--risk); }
-  #page .state.for.you { color: var(--outside); }
   #page .detail {
     margin: 2px 0 8px 4ch;
     padding: 4px 10px;
@@ -100,6 +94,11 @@
   #page .event.new { color: var(--text); }
   #page .event:not(.new) { color: var(--faint); }
 </style>
+<!-- The colour of each state a row is drawn in, which the window's pages
+     share (`crate::render::state_style`). It is an element of its own,
+     after the page's style, so a page that holds this page's parts
+     takes the page's own style and states the colours once itself. -->
+<style>/*STATES*/</style>
 </head>
 <body>
 <header id="progress-head">
@@ -355,6 +354,12 @@
       add(line, el("span", "quiet", " " + seat.role + " "));
       var held = seat.claim_state === "done" ? seat.claim + " (done, not merged)" : seat.claim;
       var doing = seat.claim ? "on " + held : "idle";
+      var w = seat.merge_line;
+      if (w) {
+        doing += "; it waits its turn to merge: " + w.merging + " (" + w.merging_seat +
+          ") is being merged, for " + ago(w.merging_seconds) + ", and " +
+          (w.ahead === 1 ? "1 merge is" : w.ahead + " merges are") + " ahead of it";
+      }
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
         var a = seat.activity;

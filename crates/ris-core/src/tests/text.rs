@@ -150,6 +150,20 @@ fn ordinary_prose_passes() {
     accepted("A hex id 0123456789abcdef0123456789abcdef0123456789abcdef is fine.");
 }
 
+/// An evidence id as ris prints it, `E-` and the whole of its hash, is
+/// no secret; a mixed run that only starts with `E-` still is one.
+#[test]
+fn a_whole_evidence_id_passes() {
+    let id = crate::ids::EvidenceId(crate::ids::Hash([0x5a; 32])).to_string();
+    accepted(&format!(
+        "check test FAILED ({id}); read the evidence ({id})"
+    ));
+    assert_eq!(
+        refused(canary(&["E-Zm9vYmFyYmF6cXV4", "MTIzNDU2Nzg5MEFCQ0RFRkc"])),
+        Category::Secret
+    );
+}
+
 #[test]
 fn refusals_do_not_echo_the_match() {
     let canaries = [

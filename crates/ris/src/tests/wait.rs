@@ -87,6 +87,7 @@ fn unrelated_run(p: &mut Project, who: &str) {
         runner,
         model: None,
         reasoning: None,
+        process: None,
     })
     .unwrap();
     p.run(&Command::RunStop {
@@ -342,6 +343,7 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
         runner,
         model: None,
         reasoning: None,
+        process: None,
     })
     .unwrap();
     let l = p.load().unwrap();
@@ -359,6 +361,7 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
 
     p.run(&Command::Pause {
         seats: vec![rook.clone()],
+        at: ris_core::primitives::StopAt::Claim,
         actor: Actor::Person,
     })
     .unwrap();

@@ -26,13 +26,27 @@ pub enum CommandKind {
     Decide,
     /// Recording a check's run against an item.
     CheckRan,
+    /// Recording a run of a check that runs after merges, on the head of
+    /// the open phase's work.
+    PhaseCheckRan,
     MergeRefused,
     /// Recording that a merge vetted and checked an item's commit.
     MergeChecked,
+    /// Recording that a done item's merge was asked for: its place in
+    /// the line of merges.
+    MergeAsked,
+    /// Recording that a merge asked for left the line, neither made nor
+    /// refused for a recorded reason.
+    MergeLeft,
+    /// Recording that a worker began an item's checks or its merge.
+    WorkBegin,
     /// Recording when a closed phase's work reached the remote.
     PhasePushed,
     Done,
     Merge,
+    /// The holder handing a claimed or done item over, for ris to run
+    /// its checks and then its merge with no agent running.
+    HandOver,
     MessageSend,
     /// Returning a claimed item to ready: by its holder, or the person.
     Release,
@@ -56,6 +70,8 @@ pub enum CommandKind {
     /// The person pausing seats, or resuming them.
     Pause,
     Resume,
+    /// The person bringing seats up, for the supervisor to start.
+    Up,
     /// The runner recording that a seat's agent started or stopped.
     RunStart,
     RunStop,
@@ -100,11 +116,16 @@ impl CommandKind {
         Self::RaiseSubstantive,
         Self::Decide,
         Self::CheckRan,
+        Self::PhaseCheckRan,
         Self::MergeRefused,
         Self::MergeChecked,
+        Self::MergeAsked,
+        Self::MergeLeft,
+        Self::WorkBegin,
         Self::PhasePushed,
         Self::Done,
         Self::Merge,
+        Self::HandOver,
         Self::MessageSend,
         Self::Release,
         Self::Audit,
@@ -115,6 +136,7 @@ impl CommandKind {
         Self::Tag,
         Self::Pause,
         Self::Resume,
+        Self::Up,
         Self::RaiseAction,
         Self::ActionDone,
         Self::SetActionCheck,
@@ -200,6 +222,10 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         (S::Claimed, C::RaiseSubstantive, Move::To(S::Blocked)),
         (S::Claimed, C::CheckRan, Move::Stay),
         (S::Claimed, C::Done, Move::To(S::Done)),
+        // An item is handed over claimed, for its checks to run; or done,
+        // again, after its merge was refused and its commit changed.
+        (S::Claimed, C::HandOver, Move::Stay),
+        (S::Done, C::HandOver, Move::Stay),
         // Until leases arrive with the daemon, a stuck claim is released
         // by hand.
         (S::Claimed, C::Release, Move::To(S::Ready)),
@@ -213,6 +239,9 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // puts it on the branch; the item is merged by the record of
         // the merge, after.
         (S::Done, C::MergeChecked, Move::Stay),
+        // A merge is asked for before it is made, and waits its turn in
+        // the line; asking changes nothing of the item.
+        (S::Done, C::MergeAsked, Move::Stay),
         (S::Done, C::Merge, Move::To(S::Merged)),
         // Audit never holds anything up: it is recorded against a done
         // or merged item, and findings are fixed forward.

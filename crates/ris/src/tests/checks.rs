@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::When;
 
 // No group has this id: it is above the largest pid Linux or macOS
 // gives out, so a kill that did act on it would reach nothing.
@@ -89,6 +90,23 @@ fn trailers_are_read_from_message_lines() {
 }
 
 #[test]
+fn a_checks_evidence_says_how_long_it_ran() {
+    assert_eq!(
+        evidence_header(
+            "test",
+            "cargo test",
+            Some(0),
+            std::time::Duration::from_millis(184_260)
+        ),
+        "check: test\ncommand: cargo test\nexit: 0\ntook: 184.3s\n\n"
+    );
+    assert_eq!(
+        evidence_header("t", "c", None, std::time::Duration::ZERO),
+        "check: t\ncommand: c\nexit: signal\ntook: 0.0s\n\n"
+    );
+}
+
+#[test]
 fn a_check_records_its_output_as_evidence() {
     let dir = std::env::temp_dir().join(format!("ris-checks-test-{}", std::process::id()));
     // Process ids are reused; start from an empty directory.
@@ -100,6 +118,7 @@ fn a_check_records_its_output_as_evidence() {
         "ok",
         &CheckConfig {
             command: "echo fine".into(),
+            when: When::WithTheItem,
         },
         &store,
     )
@@ -107,13 +126,21 @@ fn a_check_records_its_output_as_evidence() {
     assert!(ok.passed);
     let blob = store.get(ok.evidence).unwrap().unwrap();
     let text = String::from_utf8(blob).unwrap();
-    assert!(text.starts_with("check: ok\ncommand: echo fine\nexit: 0\n"));
+    assert!(text.starts_with("check: ok\ncommand: echo fine\nexit: 0\ntook: "));
+    let took = text.lines().nth(3).unwrap();
+    assert!(
+        took.strip_prefix("took: ")
+            .and_then(|s| s.strip_suffix('s'))
+            .is_some_and(|s| s.parse::<f64>().is_ok()),
+        "the duration line reads `took: <seconds>s`: {took}"
+    );
     assert!(text.contains("fine"));
     let bad = run_check(
         &dir,
         "bad",
         &CheckConfig {
             command: "echo boom >&2; exit 3".into(),
+            when: When::WithTheItem,
         },
         &store,
     )

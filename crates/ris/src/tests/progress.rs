@@ -269,6 +269,7 @@ fn a_running_seat_s_output_growing_builds_the_document_again() {
         runner,
         model: None,
         reasoning: None,
+        process: None,
     })
     .unwrap();
     let runs = root.join(crate::project::DIR).join("runs");
@@ -379,20 +380,17 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
         let stop = Arc::clone(&stop);
         std::thread::spawn(move || follow(follower, Duration::from_millis(10), &stop))
     };
-    // Wait for what is looked for, with a deadline that only a broken
-    // follower reaches, even on a machine running other seats' full
-    // test runs at the same time (the integration tests' DEADLINE).
-    let until = |what: &str, done: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(180);
-        while !done() {
-            assert!(Instant::now() < deadline, "the follower never {what}");
-            std::thread::yield_now();
-        }
-    };
-    until("built the first document", &|| !latest.get().is_empty());
+    // Wait for what is looked for, with the deadline only a broken
+    // follower reaches (`crate::until`).
+    use crate::until::until;
+    until("the follower built the first document", &|| {
+        !latest.get().is_empty()
+    });
     assert_eq!(phase(&latest.get()), Value::Null);
     open_phase(&root);
-    until("saw the phase open", &|| phase(&latest.get()) == "P-1");
+    until("the follower saw the phase open", &|| {
+        phase(&latest.get()) == "P-1"
+    });
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     running.join().unwrap();
 }

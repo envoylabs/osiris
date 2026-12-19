@@ -16,7 +16,7 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
-mod common;
+use crate::common;
 use common::Run;
 
 fn git(dir: &Path, args: &[&str]) {

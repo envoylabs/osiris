@@ -10,17 +10,21 @@
 //! A stand-in for the installed program records the arguments it was
 //! handed; a stand-in for the agent tool runs until the test lets it end.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Records the arguments it was run with, one to a line, beside itself,
-/// and says it ran.
+/// Records the arguments it was run with, one to a line, beside itself:
+/// the last run's in `handed`, and every run's in `handed-all`, each
+/// ended by an empty line, since more than one process can be handed
+/// over at once (a seat's, and the supervisor's). Then says it ran.
 const INSTALLED: &str = "\
-    printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\necho 'the installed ris ran'\n";
+    printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/handed\"\n\
+    printf '%s\\n' \"$@\" '' >> \"$(dirname \"$0\")/handed-all\"\n\
+    echo 'the installed ris ran'\n";
 
 /// Runs until the test writes its stop file, then finishes normally.
 const AGENT: &str = "\
@@ -198,6 +202,29 @@ impl Rig {
             .map(|t| t.lines().map(str::to_owned).collect())
     }
 
+    /// The arguments of every command handed over so far, in the order
+    /// they were.
+    fn handovers(&self) -> Vec<Vec<String>> {
+        fs::read_to_string(self.bin.join("handed-all"))
+            .unwrap_or_default()
+            .split("\n\n")
+            .filter(|run| !run.trim().is_empty())
+            .map(|run| run.lines().map(str::to_owned).collect())
+            .collect()
+    }
+
+    /// The handed-over command whose arguments begin, after the flag,
+    /// with `first`, once there is one.
+    fn handed_over(&self, first: &str) -> Vec<String> {
+        let of = |r: &Self| {
+            r.handovers()
+                .into_iter()
+                .find(|args| args.get(1).map(String::as_str) == Some(first))
+        };
+        common::until(&format!("`{first}` handed over"), || of(self).is_some());
+        of(self).unwrap()
+    }
+
     /// The log's events of `kind`.
     fn events(&self, kind: &str) -> Vec<serde_json::Value> {
         self.ok(&["log"])
@@ -213,6 +240,27 @@ impl Drop for Rig {
     fn drop(&mut self) {
         let _ = fs::write(self.repo.join(".osiris/stop-rook"), "");
     }
+}
+
+/// rook's I-1 committed in its worktree `tree`, with its trailers, with
+/// a file of the work and the file the check `ran` leaves, so that the
+/// check run on the commit changes nothing in the worktree.
+fn commit_work(rig: &Rig, tree: &Path) -> String {
+    fs::write(tree.join("work"), "done\n").unwrap();
+    fs::write(tree.join("check-ran"), "").unwrap();
+    rig.git_in(tree, &["add", "-A"]);
+    rig.git_in(
+        tree,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: the work",
+            "-m",
+            "Item: I-1\nAgent: rook",
+        ],
+    );
+    rig.git_in(tree, &["rev-parse", "HEAD"])
 }
 
 fn said(out: &Output) -> String {
@@ -297,6 +345,19 @@ fn done_meeting_an_unknown_kind_runs_no_check_and_says_so_plainly() {
     let tree = rig.repo.with_file_name("repo-rook");
     let claimed = rig.ris_in(&tree, "rook", &["claim", "I-1"]);
     assert!(claimed.status.success(), "{}", said(&claimed));
+    fs::write(tree.join("work"), "done\n").unwrap();
+    rig.git_in(&tree, &["add", "-A"]);
+    rig.git_in(
+        &tree,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: the work",
+            "-m",
+            "Item: I-1\nAgent: rook",
+        ],
+    );
     rig.plant();
     let out = rig.ris_in(&tree, "rook", &["done", "I-1"]);
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
@@ -327,10 +388,26 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     let tree = rig.repo.with_file_name("repo-rook");
     let claimed = rig.ris_in(&tree, "rook", &["claim", "I-1"]);
     assert!(claimed.status.success(), "{}", said(&claimed));
+    fs::write(tree.join("work"), "done\n").unwrap();
+    fs::write(tree.join("first-ran"), "").unwrap();
+    fs::write(tree.join("second-ran"), "").unwrap();
+    rig.git_in(&tree, &["add", "-A"]);
+    rig.git_in(
+        &tree,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: the work",
+            "-m",
+            "Item: I-1\nAgent: rook",
+        ],
+    );
     // A newer ris writes its event once the first check's run is
-    // recorded: the read before the second run's record meets it.
+    // recorded: the read before the second run's record meets it, in the
+    // work the hand-over started.
     rig.plant_after_next("check_ran");
-    let out = rig.ris_in(&tree, "rook", &["done", "I-1"]);
+    let out = common::worked(&tree, "rook", &["done", "I-1"]);
     let text = said(&out);
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert_eq!(rig.handed(), None, "{text}");
@@ -365,9 +442,12 @@ fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program()
         !rig.events("run_started").is_empty()
     });
     let seq = rig.plant();
+    // The supervisor, woken by the planted event, gives way to the
+    // installed ris too, with its own arguments: it carries on from the
+    // log.
+    assert_eq!(rig.handed_over("supervise"), ["--handed-over", "supervise"]);
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
-    common::until("rook's process handed over", || rig.handed().is_some());
-    let handed = rig.handed().unwrap();
+    let handed = rig.handed_over("seat");
     assert_eq!(
         handed,
         [
@@ -440,23 +520,7 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     rook(&["claim", "I-1"]);
-    fs::write(tree.join("work"), "done\n").unwrap();
-    rook(&["done", "I-1"]);
-    // The file the check leaves is committed with the work, so the
-    // merge's run of the check changes nothing in the worktree.
-    rig.git_in(&tree, &["add", "-A"]);
-    rig.git_in(
-        &tree,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: the work",
-            "-m",
-            "Item: I-1\nAgent: rook",
-        ],
-    );
-    let commit = rig.git_in(&tree, &["rev-parse", "HEAD"]);
+    let commit = commit_work(&rig, &tree);
     let phase = rig.git_in(
         &rig.repo,
         &["for-each-ref", "--format=%(refname)", "refs/heads/phase"],
@@ -466,12 +530,12 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
         &holds_git_once_moved(&rig.bin, &phase),
     );
 
-    // The older ris merges: once it has moved the phase branch, a newer
-    // one writes an event of a kind it does not know, and its record of
-    // the merge meets it.
+    // The older ris merges the item handed over: once it has moved the
+    // phase branch, a newer one writes an event of a kind it does not
+    // know, and its record of the merge meets it.
     fs::write(rig.bin.join("armed"), "").unwrap();
     let (out, seq) = std::thread::scope(|s| {
-        let merge = s.spawn(|| rig.ris_in(&tree, "rook", &["merge", "I-1"]));
+        let merge = s.spawn(|| common::worked(&tree, "rook", &["done", "I-1"]));
         common::until("the merge moved the phase branch", || {
             rig.bin.join("moved").exists() || merge.is_finished()
         });
@@ -487,13 +551,15 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
     assert_eq!(rig.handed(), None, "{text}");
     assert!(
         text.contains("this command had recorded check_ran of ran (event ")
+            && text.contains("item_done (event ")
+            && text.contains("merge_asked (event ")
             && text.contains("merge_checked (event ")
             && text.contains("it is not handed to the installed ris"),
         "{text}"
     );
     assert!(
         text.contains(
-            "next: install a ris that knows it, and run `ris merge I-1` again with it \
+            "next: install a ris that knows it, and run `ris done I-1` again with it \
              to finish what this one had not recorded"
         ),
         "{text}"
@@ -510,13 +576,8 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
     // A ris that knows the kind, given the command again, finds the
     // commit on the phase branch and records its merge, running no
     // check again.
-    let out = rig.ris_in(&tree, "rook", &["merge", "I-1"]);
-    assert!(out.status.success(), "{}", said(&out));
-    assert!(
-        String::from_utf8_lossy(&out.stdout).ends_with(&format!("I-1 merged at {commit}\n")),
-        "{}",
-        said(&out)
-    );
+    let out = common::lands(&tree, "rook", &["done", "I-1"]);
+    assert!(out.contains(&format!("I-1 merged at {commit}")), "{out}");
     let merged = rig.events("item_merged");
     assert_eq!(merged.len(), 1, "{merged:?}");
     assert_eq!(merged[0]["structure"]["item"], "I-1");
@@ -532,24 +593,29 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
 #[test]
 fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
     let rig = Rig::new("unchecked", false);
-    rig.ok(&["item", "add", "the work", "--check", "ran"]);
+    // The item's own check writes nothing; the project's check `ran`,
+    // which only the merge runs, writes a file.
+    fs::write(
+        rig.repo.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n[checks.ran]\ncommand = \"touch check-ran\"\n",
+    )
+    .unwrap();
+    rig.ok(&["item", "add", "the work", "--check", "ok"]);
     rig.ok(&["worktree", "rook"]);
     let tree = rig.repo.with_file_name("repo-rook");
     let rook = |args: &[&str]| rig.ris_in(&tree, "rook", args);
     assert!(rook(&["claim", "I-1"]).status.success());
     fs::write(tree.join("work"), "done\n").unwrap();
-    assert!(rook(&["done", "I-1"]).status.success());
-    // The commit leaves out the file the check writes, so the merge's
-    // run of the check passes and the merge is then refused for the
-    // file it left: checks passed, and the phase branch did not move.
-    fs::remove_file(tree.join("check-ran")).unwrap();
+    // The commit leaves out the file the merge's check writes, so the
+    // merge's run of the check passes and the merge is then refused for
+    // the file it left: checks passed, and the phase branch did not move.
     rig.git_in(&tree, &["add", "-A"]);
     let trailers = "Item: I-1\nAgent: rook";
     rig.git_in(
         &tree,
         &["commit", "-q", "-m", "feat: the work", "-m", trailers],
     );
-    let out = rook(&["merge", "I-1"]);
+    let out = common::worked(&tree, "rook", &["done", "I-1"]);
     assert!(!out.status.success(), "{}", said(&out));
     assert!(
         said(&out).contains("changed while I-1's checks ran"),
@@ -586,7 +652,7 @@ fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
     );
     rig.git(&["update-ref", &phase, &amended]);
 
-    let out = rook(&["merge", "I-1"]);
+    let out = common::worked(&tree, "rook", &["merge", "I-1"]);
     assert!(!out.status.success(), "{}", said(&out));
     assert!(said(&out).contains("nothing to merge"), "{}", said(&out));
     assert!(rig.events("item_merged").is_empty());

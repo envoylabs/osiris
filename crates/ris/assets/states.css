@@ -1,0 +1,18 @@
+  /* The colour of each state a row of the window is drawn in, stated
+     here once for every page that draws one: a page marks the state's
+     element with the classes `state` and the state's own word, and
+     states no colour for it. An item's states (ready, waiting, claimed,
+     done, merged, blocked) each have a colour no other of them has, so
+     each can be picked out by eye: a test holds that
+     (`crate::render::state_style`). The other values named are the
+     pages' own. */
+  :root { --done: #b48cff; }
+  .state.ready { color: var(--text); }
+  .state.waiting { color: var(--risk); }
+  .state.claimed { color: var(--modified); }
+  .state.done { color: var(--done); }
+  .state.merged { color: var(--added); }
+  .state.blocked { color: var(--deleted); }
+  /* A decision not yet taken, and a person action not yet done. */
+  .state.open { color: var(--risk); }
+  .state.for.you { color: var(--outside); }

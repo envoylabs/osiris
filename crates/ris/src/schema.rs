@@ -321,9 +321,10 @@ pub enum Inbox {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct HeldNext {
     pub item: ItemId,
-    /// In words, ending in the command that carries it on: `ris done`
-    /// for a claimed item, `ris merge` for a done one, after its commit
-    /// where the seat's branch has none.
+    /// In words, ending in the command that carries it on, `ris done`,
+    /// after its commit where the seat's branch has none, or its fix
+    /// where its hand-over failed; while it is handed over, the end of
+    /// the session.
     pub next: String,
 }
 
@@ -404,6 +405,8 @@ pub struct Summary {
     /// Every seat: whether it is running, what it holds, and for one
     /// that is not running why it stopped and what brings it back.
     pub seats: Vec<SummarySeat>,
+    /// Whether the supervisor, which starts the seats, is alive.
+    pub supervisor: crate::status::Supervisor,
 }
 
 /// A seat as `ris summary` shows it.
@@ -431,6 +434,10 @@ pub struct SummarySeat {
     /// The command that brings a seat that is not running back; null
     /// while it runs, and for an attended seat.
     pub next: Option<String>,
+    /// Where the seat's merge waits its turn in the line of merges: what
+    /// it waits for, as `ris status` gives it for the seat's work. Null
+    /// where it has no merge waiting.
+    pub merge_line: Option<SeatMergeLine>,
 }
 
 /// Where the open phase stands. Its items that are not superseded are
@@ -468,6 +475,9 @@ pub struct PhaseState {
     /// Where each of the three reviews an auditor does over the phase
     /// stands, in the order code, simplify, security.
     pub reviews: Vec<KindReview>,
+    /// Where each check that runs after merges stands on the head of the
+    /// phase's work; empty with no such check.
+    pub after_merge: Vec<AfterMergeCheck>,
 }
 
 /// One kind of review over a phase's change set, and where it stands.
@@ -584,6 +594,10 @@ pub struct AuditQueue {
     /// are due: those with none recorded, once every item of the phase
     /// has merged. Empty before then, and for the person.
     pub reviews_due: Vec<ris_core::primitives::ReviewKind>,
+    /// The checks that run after merges whose latest run on the open
+    /// phase's work failed, each that run: for an auditor to take to the
+    /// merge at fault. Empty with none, and for the person.
+    pub after_merge_failed: Vec<AfterMergeRun>,
 }
 
 /// `ris audit I-n`.
@@ -760,11 +774,38 @@ pub struct Done {
     pub evidence: Vec<EvidenceId>,
 }
 
-/// `ris merge`.
+/// `ris merge`, for an item whose merge has landed.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Merged {
     pub item: ItemId,
     pub commit: String,
+}
+
+/// `ris done` as a seat runs it: the item handed over at `commit`, its
+/// checks and then its merge to run with no agent running. `started` is
+/// false where its work was running already.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct HandedOver {
+    pub item: ItemId,
+    pub commit: String,
+    pub started: bool,
+}
+
+/// `ris merge`, for an item whose merge is now in the line. `started`
+/// is false where it was running already.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct MergeRequested {
+    pub item: ItemId,
+    pub started: bool,
+}
+
+/// `ris merge`: the merge of an item that has landed, or the merge of
+/// one now in the line.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MergeAsked {
+    Landed(Merged),
+    Requested(MergeRequested),
 }
 
 /// `ris check`.
@@ -777,6 +818,61 @@ pub struct Checks {
 pub struct CheckResult {
     pub check: String,
     pub passed: bool,
+}
+
+/// `ris after-merge`: the runs it recorded, of each check that
+/// runs after merges, on `commit`, the head of the open phase's work.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AfterMergeRan {
+    /// The commit they ran on; null when none ran, there being no phase
+    /// open, no check that runs after merges, or another run going.
+    pub commit: Option<CommitHash>,
+    pub runs: Vec<AfterMergeRun>,
+    /// Why none ran, in words; null when they ran.
+    pub none_because: Option<String>,
+    /// Whether the worktree they run in was removed and made again
+    /// before they ran, for want of the mark ris writes there each time
+    /// it checks a commit out in it; false when none ran.
+    pub remade: bool,
+}
+
+/// One run of a check that runs after merges, as the log records it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AfterMergeRun {
+    pub check: String,
+    pub commit: CommitHash,
+    pub passed: bool,
+    pub evidence: EvidenceId,
+    /// The phase's merges since the check's last run that passed, up to
+    /// the one that made `commit`.
+    pub since: Vec<ItemId>,
+}
+
+/// Where a check that runs after merges stands on the head of the open
+/// phase's work, as `ris phase close` reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct AfterMergeCheck {
+    pub check: String,
+    pub on_tip: OnTip,
+    /// The head of the phase's work; null when it cannot be read, as in
+    /// a project that is not in git.
+    pub tip: Option<CommitHash>,
+    /// Its latest run in the phase; null when it has not run.
+    pub last_run: Option<AfterMergeRun>,
+    /// The commit its latest passing run in the phase was on; null when
+    /// none passed.
+    pub last_passed: Option<CommitHash>,
+}
+
+/// How a check that runs after merges stands on the head of the phase's
+/// work: `passed` or `failed`, as its latest run there came out, or
+/// `waiting`, where it has not run there yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OnTip {
+    Passed,
+    Failed,
+    Waiting,
 }
 
 /// `ris decision raise` and `ris decision explain`.
@@ -1035,6 +1131,13 @@ pub struct RunnersNamed {
     pub runner: String,
 }
 
+/// `ris supervise`: why the supervisor ended, where it ends without an
+/// error.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Supervised {
+    pub ended: String,
+}
+
 /// `ris seat start`: the run it waited for, once it has stopped.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct SeatStopped {
@@ -1172,6 +1275,9 @@ pub struct PhaseReviewed {
     /// The items those reviews raised, in id order, and where each
     /// stands.
     pub raised: Vec<RaisedByReview>,
+    /// Where each check that runs after merges stands on the head of the
+    /// phase's work; empty with no such check.
+    pub after_merge: Vec<AfterMergeCheck>,
 }
 
 /// `ris phase close`.
@@ -1198,6 +1304,11 @@ pub struct Status {
     /// Where each of the three reviews an auditor does over the open
     /// phase stands; empty with no phase open.
     pub reviews: Vec<KindReview>,
+    /// Whether the supervisor, which starts the seats, is alive.
+    pub supervisor: crate::status::Supervisor,
+    /// Where each check that runs after merges stands on the head of the
+    /// open phase's work; empty with no phase open or no such check.
+    pub after_merge: Vec<AfterMergeCheck>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1219,6 +1330,12 @@ pub struct SeatStatus {
     pub behind: Option<u32>,
     pub uncommitted: Option<u32>,
     pub paused: bool,
+    /// How far a paused seat goes before it stops, as `ris down` was
+    /// given it: `claim`, `commit` or `now`; null where it is not paused.
+    pub stop_at: Option<ris_core::primitives::StopAt>,
+    /// Brought up by `ris up --finish` to finish what it holds and take
+    /// nothing new, its run not yet stopped.
+    pub finishing: bool,
     pub running: bool,
     pub activity: Option<crate::status::Activity>,
     pub faults: Vec<String>,
@@ -1262,8 +1379,43 @@ pub struct SeatWork {
     /// and the command run again joins it.
     pub waited: bool,
     /// For a merge, where it stands with the merge lock: null for the
-    /// work of `ris done`, and where no merge records holding the lock.
+    /// work of `ris done` while its checks run, and where no merge
+    /// records holding the lock.
     pub merge_lock: Option<SeatMergeLock>,
+    /// Where the item it works stands: `checks`, its checks running (the
+    /// work of `ris done` on an item not yet done); `merge_line`, its
+    /// merge waiting its turn or the merge lock; `merging`, its merge
+    /// holding the lock.
+    pub stage: WorkStage,
+    /// For a merge that waits its turn in the line of merges, which are
+    /// made in the order they were asked for: what it waits for. Null
+    /// for the work of `ris done` while its checks run, for a merge whose
+    /// turn it is, and for one that has not asked yet.
+    pub merge_line: Option<SeatMergeLine>,
+}
+
+/// What a merge that waits its turn in the line of merges waits for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct SeatMergeLine {
+    /// How many merges are ahead of this one, the one being merged
+    /// among them.
+    pub ahead: usize,
+    /// The item being merged now.
+    pub merging: ItemId,
+    /// The seat that item's merge is for.
+    pub merging_seat: String,
+    /// For how many seconds that merge has had its turn.
+    pub merging_seconds: u64,
+}
+
+/// Where a piece of work running apart from its command stands
+/// ([`SeatWork`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkStage {
+    Checks,
+    MergeLine,
+    Merging,
 }
 
 /// Where a merge running apart from its command stands with the merge
@@ -1759,6 +1911,8 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("worktree", g.subschema_for::<Worktree>()),
         ("up", g.subschema_for::<Up>()),
         ("down", g.subschema_for::<Down>()),
+        ("supervise", g.subschema_for::<Supervised>()),
+        ("after-merge", g.subschema_for::<AfterMergeRan>()),
         ("logs", g.subschema_for::<Logs>()),
         ("rules", g.subschema_for::<Rules>()),
         ("skill", g.subschema_for::<Skills>()),
@@ -1798,8 +1952,8 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("eli5", g.subschema_for::<Case>()),
         ("decide", g.subschema_for::<Decide>()),
         ("check", g.subschema_for::<Checks>()),
-        ("done", g.subschema_for::<Done>()),
-        ("merge", g.subschema_for::<Merged>()),
+        ("done", g.subschema_for::<HandedOver>()),
+        ("merge", g.subschema_for::<MergeAsked>()),
         ("inbox", g.subschema_for::<Inbox>()),
         ("send", g.subschema_for::<Sent>()),
         ("show", g.subschema_for::<Show>()),

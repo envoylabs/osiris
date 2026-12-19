@@ -7,7 +7,7 @@
 //! no such phase carries still leaves it alone. A fake agent program on
 //! PATH stands in for the agent tool.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;
@@ -114,7 +114,6 @@ impl Rig {
         );
         self.ok(&self.rook, "rook", &["claim", item]);
         fs::write(self.rook.join(file), "work\n").unwrap();
-        self.ok(&self.rook, "rook", &["done", item]);
         self.git(&self.rook, &["add", "-A"]);
         self.git(
             &self.rook,
@@ -127,7 +126,7 @@ impl Rig {
                 &format!("Item: {item}\nAgent: rook"),
             ],
         );
-        self.ok(&self.rook, "rook", &["merge", item]);
+        common::lands(&self.rook, "rook", &["done", item]);
         self.git(&self.rook, &["rev-parse", "HEAD"])
     }
 

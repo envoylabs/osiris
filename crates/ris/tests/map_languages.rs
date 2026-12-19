@@ -5,7 +5,7 @@
 //! are counted, its test files are left off by the default patterns, and
 //! the range is read in any repository, a project or not.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

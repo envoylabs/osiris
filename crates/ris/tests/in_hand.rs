@@ -1,8 +1,9 @@
 //! What a seat has in hand: the items it claimed and the items it
 //! finished that have not merged. A seat whose item is done and not
-//! merged reads from `ris inbox` that it holds the item and what comes
-//! next, its commit and then the merge; `ris status` shows it on the
-//! item; once merged, the seat holds nothing.
+//! merged, its hand-over's merge held back, reads from `ris inbox` what
+//! held it back, that it holds the item, and that `ris done` hands it
+//! over again; `ris status` shows it on the item; once merged, the seat
+//! holds nothing.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 /// git with an identity of the test's own, so that nothing depends on
@@ -99,32 +100,69 @@ fn rook_status(main: &Path) -> Value {
         .clone()
 }
 
+/// rook's I-1 committed in its worktree and handed over while the
+/// person has rook paused at its commit: its checks pass and it is done,
+/// and its merge waits for `ris up`, so it is done and not merged.
+fn done_not_merged(main: &Path, rook: &Path) {
+    fs::write(rook.join("a.txt"), "a\n").unwrap();
+    git(rook, &["add", "-A"]);
+    git(
+        rook,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: a task",
+            "-m",
+            "Item: I-1\nAgent: rook",
+        ],
+    );
+    ok(main, "person", &["down", "--at-commit", "rook"]);
+    let out = common::worked(rook, "rook", &["done", "I-1"]);
+    assert!(!out.status.success(), "the merge waits for ris up");
+    assert_eq!(json(main, "person", &["show", "I-1"])["state"], "done");
+}
+
 #[test]
 fn a_done_item_not_merged_is_held_until_its_merge() {
     let (main, rook) = project("done");
     ok(&rook, "rook", &["claim", "I-1"]);
     let inbox = ok(&rook, "rook", &["inbox"]);
     assert!(
-        inbox.contains("holding I-1") && inbox.contains("  next: finish it, then ris done I-1"),
+        inbox.contains("holding I-1")
+            && inbox
+                .contains("  next: finish it, commit it once with its trailers, then ris done I-1"),
         "{inbox}"
     );
 
-    fs::write(rook.join("a.txt"), "a\n").unwrap();
-    ok(&rook, "rook", &["done", "I-1"]);
+    done_not_merged(&main, &rook);
 
-    // Done and not committed: held, with its commit next, then the merge.
+    // Done and not merged: held, with its hand-over first. The log
+    // records no failure of it, so what its work printed of the pause is
+    // not shown.
     let inbox = ok(&rook, "rook", &["inbox"]);
     let lines: Vec<&str> = inbox.lines().collect();
     assert!(
-        lines[0].starts_with("holding I-1") && lines[0].contains("done"),
+        lines[0].starts_with("I-1: its hand-over did not land"),
+        "{inbox}"
+    );
+    assert!(
+        inbox.contains("ris recorded no failure of it since the hand-over"),
+        "{inbox}"
+    );
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("holding I-1"))
+        .unwrap_or_else(|| panic!("{inbox}"));
+    assert!(lines[at].contains("done"), "{inbox}");
+    assert_eq!(
+        lines[at + 1],
+        "  next: fix what failed, above; change its one commit; then ris done I-1",
         "{inbox}"
     );
     assert_eq!(
-        lines[1], "  next: commit it once, with its trailers, then ris merge I-1",
-        "{inbox}"
-    );
-    assert_eq!(
-        lines[2], "finish what you hold before you claim another",
+        lines[at + 2],
+        "finish what you hold before you claim another",
         "{inbox}"
     );
     let data = json(&rook, "rook", &["inbox"]);
@@ -146,28 +184,9 @@ fn a_done_item_not_merged_is_held_until_its_merge() {
         "{kite}"
     );
 
-    // Committed: the merge is what is left.
-    git(&rook, &["add", "-A"]);
-    git(
-        &rook,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: a task",
-            "-m",
-            "Item: I-1\nAgent: rook",
-        ],
-    );
-    let inbox = ok(&rook, "rook", &["inbox"]);
-    assert_eq!(
-        inbox.lines().nth(1),
-        Some("  next: ris merge I-1"),
-        "{inbox}"
-    );
-
-    // Merged: nothing in hand.
-    ok(&rook, "rook", &["merge", "I-1"]);
+    // Resumed and handed over again: merged, nothing in hand.
+    ok(&main, "person", &["seat", "resume", "rook"]);
+    common::lands(&rook, "rook", &["done", "I-1"]);
     let inbox = ok(&rook, "rook", &["inbox"]);
     assert!(
         inbox.starts_with("holding nothing; see `ris ready`"),
@@ -184,9 +203,8 @@ fn a_done_item_not_merged_is_held_until_its_merge() {
 fn a_done_item_of_a_closed_phase_is_not_held() {
     let (main, rook) = project("closed");
     ok(&rook, "rook", &["claim", "I-1"]);
-    fs::write(rook.join("a.txt"), "a\n").unwrap();
-    ok(&rook, "rook", &["done", "I-1"]);
-    assert!(ok(&rook, "rook", &["inbox"]).starts_with("holding I-1"));
+    done_not_merged(&main, &rook);
+    assert!(ok(&rook, "rook", &["inbox"]).contains("holding I-1"));
 
     // Closed with the item left done: what the test is about is what a
     // seat holds afterwards, so the close asks for no review.

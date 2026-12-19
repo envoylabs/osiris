@@ -103,6 +103,23 @@ code at the edge that talks to the outside. It carries a comment naming
 the interface that demands it, and does no other mutation on the
 strength of it. The core has none.
 
+A justification is a comment in one of two forms, on the line of the
+place it justifies, in the comment lines directly above it, or in those
+directly above the declaration the place is part of:
+
+```
+// Mutable for speed: `<the benchmark's path, under a benches directory>` <what it measured>
+// Mutable by interface: `<the interface>` <why it demands it>
+```
+
+`crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
+included, and fails on a place with neither, and on a benchmark named
+that is no file under a `benches` directory. It keeps one list of the
+files written before the rule and not yet brought in line, which it
+does not hold to the rule. A file comes off the list when it is brought
+in line, and the test fails while the list names a file that would
+pass; new files are never added to it.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 
@@ -132,18 +149,56 @@ command line as well as the core (`PLAN.md`, Architecture):
 The standing checks, declared in `.osiris/checks.toml` and run by
 `ris done` and `ris merge`:
 
-- `cargo build --workspace`
-- `cargo test --workspace`
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo fmt --all --check`
+- `build`: `cargo build --workspace`
+- `test`: `cargo test --workspace --lib --bins`, the tests of the
+  functions inside each crate
+- `clippy`: `cargo clippy --workspace --all-targets -- -D warnings`
+- `fmt`: `cargo fmt --all --check`
+
+and one that runs after merges (`when = "after-merge"`), which ris
+runs on the phase branch once a merge lands:
+
+- `e2e`: `cargo test --workspace --test '*'`, the tests under each
+  crate's `tests` directory, which run `ris` as a process and take
+  minutes
+
+`.osiris/` is not in git, so `.osiris/checks.toml` is the person's, and
+this split takes effect once that file carries it, with a `ris` that
+reads the `when` line installed; a checks file without it, whose
+`test` is `cargo test --workspace`, runs every test at `ris done` and
+`ris merge`. The lines that make the split:
+
+```toml
+[checks.test]
+command = "cargo test --workspace --lib --bins"
+
+[checks.e2e]
+command = "cargo test --workspace --test '*'"
+when = "after-merge"
+```
 
 They build `ris` with its `window` feature off, so the few lines of
 `ris` behind that feature are compiled by none of them. After changing
-those lines, or what they call in `crates/ris-window`, also run:
+those lines, or what they call in `crates/ris-window`, also run, the
+first two before `ris done` and the third as well where the change is
+more than those lines:
 
 - `cargo clippy -p ris --features window --all-targets -- -D warnings`
-- `cargo test -p ris --features window`
+- `cargo test -p ris --features window --lib --bins`
+- `cargo test -p ris --features window --test '*'`
 
 CI runs both. No test opens a window, and no seat does: run
 `ris window` and `ris ui` only through a test that expects the
 refusal.
+
+The integration tests of `ris` are one test program,
+`crates/ris/tests/integration.rs`, and each file beside it is a module
+of it: a program file just linked starts slowly the first time it runs,
+and with one program for each file that wait was paid once for every
+file on every rebuilt tree (`crates/ris/Cargo.toml` gives the
+measurement). A new test file is
+declared there with a `mod` line, and takes the shared helpers with
+`use crate::common;`; `test_layout.rs` fails on a file that is not
+declared. One file's tests run with
+`cargo test -p ris --test integration <file>::`. No crate has doc tests,
+since a doc test is a test in a source file.

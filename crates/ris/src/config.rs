@@ -1181,10 +1181,59 @@ impl ChecksConfig {
     }
 }
 
-/// One check: a shell command, passing on exit status zero.
+impl ChecksConfig {
+    /// The checks of `names` that `ris done` and `ris merge` run, and,
+    /// apart, those left for after the merge ([`When::AfterMerge`]), each
+    /// in the order given. A name the file does not declare is run now,
+    /// where running it reports that it is not declared.
+    pub fn split(&self, names: &[String]) -> (Vec<String>, Vec<String>) {
+        names.iter().cloned().partition(|name| {
+            self.checks
+                .get(name)
+                .is_none_or(|check| check.when != When::AfterMerge)
+        })
+    }
+
+    /// The checks that run after a merge lands, by name, in the file's
+    /// order.
+    pub fn after_merge(&self) -> Vec<String> {
+        self.checks
+            .iter()
+            .filter(|(_, check)| check.when == When::AfterMerge)
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+}
+
+/// One check: a shell command, passing on exit status zero, and when it
+/// runs.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct CheckConfig {
     pub command: String,
+    /// When it runs: with no `when` line, at `ris done` and `ris merge`;
+    /// with `when = "after-merge"`, by ris on the phase branch after a
+    /// merge lands, and not in either command.
+    #[serde(default, skip_serializing_if = "When::is_with_the_item")]
+    pub when: When,
+}
+
+/// When a check runs.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum When {
+    /// At `ris done` and `ris merge`, on the item's work: what a check
+    /// with no `when` line does.
+    #[default]
+    WithTheItem,
+    /// After a merge lands, by ris on the phase branch with no agent;
+    /// `ris phase close` waits for it to pass on the phase's last merge.
+    AfterMerge,
+}
+
+impl When {
+    fn is_with_the_item(&self) -> bool {
+        *self == Self::WithTheItem
+    }
 }
 
 impl ChecksConfig {
@@ -1196,6 +1245,10 @@ impl ChecksConfig {
     pub const TEMPLATE: &'static str = "\
 # Project checks: a command and its pass condition (exit status zero).
 # Name them on items with `ris item add --check <name>`.
+# A check runs at `ris done` and `ris merge`. One with the line
+# `when = \"after-merge\"` is left out of both and run by ris on the
+# phase's branch once a merge lands; `ris phase close` waits for it to
+# pass on the phase's last commit.
 
 [checks.test]
 command = \"cargo test --workspace\"

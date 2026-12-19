@@ -3,7 +3,7 @@
 //! envelope per line; the top-level keys of each command's data are
 //! pinned here, so changing them is a deliberate format change.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;
@@ -133,11 +133,19 @@ fn every_outcome_is_one_envelope_and_the_data_keys_are_pinned() {
                 "ready",
                 "report",
                 "seats",
+                "supervisor",
             ],
         ),
         (
             &["status"],
-            &["follow_ups", "reviews", "seats", "spot_check"],
+            &[
+                "after_merge",
+                "follow_ups",
+                "reviews",
+                "seats",
+                "spot_check",
+                "supervisor",
+            ],
         ),
         (
             &["report"],

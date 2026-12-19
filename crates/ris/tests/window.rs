@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-mod common;
+use crate::common;
 use common::ris;
 
 /// A project with a builder seat and a page to show.

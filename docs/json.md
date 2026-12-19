@@ -100,7 +100,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   attached to any of those, whatever phase raised them; `unlinked`
   counts the nodes with no edge, which are listed all the same.
   `carried_over` counts the unmerged `items` and open `decisions`
-  outside the open phase that are left out. `next_phase` is `null`
+  outside the open phase that are left out. `supervisor` is where the
+  process that starts the seats stands: `alive`, and `due` (a seat is
+  running, brought up by `ris up` and not started yet, or waiting for
+  more work, which nothing acts on while it is not alive; `ris up`
+  starts it). `next_phase` is `null`
   with a phase open; with none open it is the `phase` that opens next
   and the `items` tagged for it. `phase_state` is where the open
   phase stands, `null` with no phase open: `line` (the one line the
@@ -245,8 +249,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   not in hand, here or wherever an item in hand is spoken of);
   `next`, for each of them in the same order, its `item` and `next`,
   what it needs next in words ending in the command that carries it
-  on (`ris done` for a claimed item; for a done one `ris merge`, after
-  its commit where the seat's branch carries none);
+  on, `ris done` (after its commit where the seat's branch carries
+  none, or its fix where its hand-over failed), or while it is handed
+  over the end of the session;
   `messages`, every message sent to it, oldest first; `current`, the
   ids of those that are current, newest first: about an item not yet
   merged, retired or superseded, or sent since the open phase opened;
@@ -305,10 +310,15 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
   follow-up, as the phase state counts them; `reviews`, the auditor's
   three reviews of the open phase as `phase_state` gives them in `ris
-  summary`, empty with no phase open; and `seats`, each with its role, place, branch,
+  summary`, empty with no phase open; `supervisor`, as `ris summary`
+  gives it; and `seats`, each with its role, place, branch,
   `claim`, the item it has in hand (one it claimed, or one it finished
   that has not merged), and `claim_state`, that item's state, `claimed`
-  or `done` (both null when it holds none), `paused`, `running` and `activity`: for a running seat with a run
+  or `done` (both null when it holds none), `paused`, `stop_at` (how far
+  a paused seat goes before it stops, as `ris down` was given it:
+  `claim`, `commit` or `now`; null where it is not paused), `finishing`
+  (brought up by `ris up --finish` and its run not yet stopped),
+  `running` and `activity`: for a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
@@ -324,13 +334,17 @@ is `plugins and MCP servers: not named in this tool's output`.
   `holding` (its run finished normally with an item in hand, claimed
   or done and not merged), `ended` (anything else: killed, or an
   error) and `waiting` (its run finished as for `work_ready`,
-  `nothing_left` or `holding`, and the process that ran it waits, while the phase is
-  open, to start it again once there is more for its role; with
-  `ris seat start --wait`, which `ris up` runs where
-  `[runner] wait_for_work` is on); `resets`, for `usage_limit`, when the limit resets in the
-  tool's own words, or null; and `ready`, for `work_ready`, the ids of
+  `nothing_left` or `holding`, and the supervisor, which is alive,
+  starts it again once there is more for its role while the phase it
+  stopped in is open, where `[runner] wait_for_work` is on, or once
+  what an item it had stopped with waits for comes); `resets`, for `usage_limit`, when the limit resets in the
+  tool's own words, or null; `ready`, for `work_ready`, the ids of
   the items it could claim, in id order, and empty for any other
-  reason; `runner`, the name of the runner adapter the seat's next run
+  reason; and `waits_on`, for `waiting`, what the items it had when its
+  run stopped, in hand or set aside, wait for, each in a few words
+  (`a refusal of I-7's merge`, `D-4 to be taken, for I-7`, `I-5 to
+  merge, for I-7`, `a message about I-7 or to rook`), and empty where
+  it had none and for any other reason; `runner`, the name of the runner adapter the seat's next run
   uses (`claude` or `codex`); `model`, the
   model the seat's binding asks for, in the tool's own naming, or null
   where the binding names none and the seat runs on the tool's
@@ -358,13 +372,54 @@ is `plugins and MCP servers: not named in this tool's output`.
   runs: each with `item`; `command`, `done` or `merge`; `waited`,
   whether a command waits for it, false once every command that waited
   was cut off (the work runs on to its end all the same, and the
-  command run again joins it); and `merge_lock`, for a merge, where it
+  command run again joins it), and since no command of this ris waits
+  for its work, false but for a command of an earlier one; and
+  `merge_lock`, for a merge, where it
   stands with the lock that lets one merge move the shared branch at a
-  time, or null for the work of `ris done` and where no merge records
-  holding the lock: `holds`, whether this merge holds it, false while
-  it waits for the one that does; `holder`, what the merge holding it
-  merges, an item's id, or a phase's for its closing merge; and
-  `holder_seat`, the seat that merge is for.
+  time, or null for the work of `ris done` while its checks run and
+  where no merge records holding the lock: `holds`, whether this merge
+  holds it, false while it waits for the one that does; `holder`, what
+  the merge holding it merges, an item's id, or a phase's for its
+  closing merge; and `holder_seat`, the seat that merge is for; `stage`,
+  where the item stands: `checks` (the work of `ris done`, its item not
+  yet done), `merge_line` (its merge waiting its turn or the lock) or
+  `merging` (holding the lock); and `merge_line`, for a merge that
+  waits its turn in the line of merges, which are made in the order they
+  were asked for, or null for the work of `ris done` while its checks
+  run, for a merge whose turn it is and for one that has not asked yet:
+  `ahead`, how many merges are ahead of it, the one being merged among
+  them; `merging`, the item being merged now; `merging_seat`, the seat
+  that merge is for; and `merging_seconds`, for how long that merge has
+  had its turn.
+- The checks that run after merges (a check with `when =
+  "after-merge"` in `.osiris/checks.toml`). `ris after-merge` runs each
+  of them that has not run on the head of the open phase's work, and
+  each whose latest run there failed (the supervisor's run, with the
+  hidden `--unrun-only`, takes only the first), and records each run:
+  `commit`, the commit they ran on, `runs`, each with `check`,
+  `commit`, `passed`, `evidence` and `since`, the phase's merges after
+  the check's last run that passed, up to the one that made `commit`;
+  and `none_because`, why none ran, in words, null when they ran
+  (`commit` is null where no head was read). `ris status`,
+  `phase_state` in `ris summary` and `ris phase review` carry
+  `after_merge`, one entry for each such check, empty with none or no
+  phase open: `check`; `on_tip`, `passed` or `failed` for its run on
+  the head of the phase's work, or `waiting` where it has not run
+  there; `tip`, that head, null where it cannot be read (the project is
+  not in git); `last_run`, its latest run in the phase as `runs` gives
+  one, or null; and `last_passed`, the commit its latest passing run was
+  on, or null. `ris phase close` is refused while one of them is not
+  `passed`. An auditor's `ris audit` carries `after_merge_failed`, the
+  latest run of each such check where that run failed, as `runs` gives
+  one; empty with none and for the person.
+- `ris done`, as a seat runs it: `item`; `commit`, the commit handed
+  over; and `started`, false where the item's work was running already.
+  It returns at once; what the work records is in the log
+  (`item_handed_over`, then `check_ran`, `item_done` and the merge's
+  events).
+- `ris merge`: `item` and `commit` (as `merged at` says) where the merge
+  has landed; else `item` and `started`, the merge put in the line, and
+  false where it was running already. It returns at once.
 - `ris seat add`: `seat`, `role`, `runner`, the runner adapter written
   for it (`claude` where none was given), `model`, the model written
   for it, or null where none was given, `reasoning`, the level its
@@ -492,6 +547,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   taken before follow-ups were recorded, `{"follow_up_needs_reason":
   "D-n"}` for a record with no item and no reason, and `seat_paused`
   for a paused seat taking one.
+- `ris merge`: refused with `{"merge_waits_for_up": {"seat", "item"}}`
+  for a seat that `ris down --at-commit` paused at its commit, which
+  starts no merge until `ris up`; a merge already running is joined and
+  lands.
 - `ris watch`: every event as it is appended, including `run_started`
   (its text `runner`, and `model` and `reasoning` where the run was
   given them) and `run_stopped` when the runner starts and stops a
@@ -541,10 +600,24 @@ is `plugins and MCP servers: not named in this tool's output`.
   are part of `input` and `reasoning_output` part of `output` is not
   established, and the adapter (`crates/ris/src/adapter/codex/events.rs`)
   says so; `setup_fault` (with `seat`) when a seat reports a fault in its
-  setup; `risk_judged` (with `phase`, `seat` and `level`) when an
+  setup; `seat_up` (with `seat`) for each seat `ris up` brings up, which
+  the supervisor starts until its next run starts or a setup fault is
+  recorded for it, with `finish: true` (left out when false) for `ris up
+  --finish`, where the seat takes nothing new and its run's stop pauses
+  it; `item_handed_over` (with `item`, `by` and `commit`) when a seat's
+  `ris done`, or its `ris merge`, hands an item over for its checks and
+  merge to run with no agent; `merge_refused` is now also recorded for
+  a refusal of reason `setup`, so that the supervisor starts the seat for
+  it; `seat_paused` (with `seat`) for each seat `ris down` or `ris seat
+  pause` pauses, with `at` (`commit` for `ris down --at-commit`, `now`
+  for `ris down --now`; left out for a pause at the seat's next claim);
+  `risk_judged` (with `phase`, `seat` and `level`) when an
   auditor records a risk judgement; `kind_reviewed` (with `phase`,
   `kind`, `seat`, `tip` and `raised`) when an auditor records a review
-  of one kind over the phase's whole change set; `review_skipped`
+  of one kind over the phase's whole change set; `phase_check_ran`
+  (with `phase`, `check`, `commit`, `passed`, `evidence` and `since`)
+  for each run `ris after-merge` records of a check that runs after
+  merges; `review_skipped`
   (with `phase` and `kind`) for each kind a close goes without, written
   just before the close; and `config_changed` (with
   `command`: `seat_add`, `seat_set`, `seat_allow` or
@@ -555,7 +628,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   events written before it existed, and `holding`, the items the seat
   held as the run started (claimed, or done and not merged, by it), in
   id order; `holding` is left out where the seat held none, and an
-  event written before it existed, which has none, held none. `item_scoped` carries `by`, the actor who tagged the
+  event written before it existed, which has none, held none. It
+  carries `process`, with `id` and `group`: the process id and the
+  process group of the process that runs the seat's agent, as that
+  process named itself; `process` is absent on events written before it
+  existed. `item_scoped` carries `by`, the actor who tagged the
   item or brought it in, and `item_ready` carries `by`, the actor who
   released it; each is absent where the harness wrote the event (an
   item added with a tag, a phase opening or closing, blockers that
@@ -588,6 +665,35 @@ scan and every check, and before the phase branch moves to it. A later
 `ris merge` that finds that commit at the tip of the phase branch with
 no merge recorded at it records the merge and runs no check again; a
 commit with no such event is never recorded as merged that way.
+
+A merge from a seat's worktree records a `merge_asked` event, naming
+the item and the `seat` that holds it, once the item is found done and
+the worktree found to hold only its commit, before the wait for its
+turn and before any check; a merge refused before that records none.
+Merges are made one at a time in the order of these events, and an
+item's stands until its merge is recorded as made (`item_merged`) or
+refused (`merge_refused`), or a `merge_left` event names the item. A
+merge records one only where none stands for its item: `ris merge` run
+again while an earlier one stands, as after its process was stopped and
+before its leaving was recorded, records none and takes the place the
+first asked for. `merge_left` is recorded where a merge that was asked
+for ended with neither: by the merge itself where it could not be set
+up, and where its process is gone, by the supervisor or by a merge
+waiting behind it, whichever sees it first.
+
+The checks and then the merge of an item handed over by `ris done`, and
+the merge of `ris merge`, run in a process apart from the command, a
+worker. A worker records a
+`work_begun` event before anything else it does, naming the `item`, the
+`kind` (`done` or `merge`), `by`, the actor whose command started it,
+and `process`, with `id` and `group`: its own process id and process
+group. The latest for an item and a kind is the worker that stands for
+them. The `process` of a `work_begun`, as of a `run_started`, is a
+record and nothing signals by it: `ris down --now` records a
+`seat_paused` with `at` `now`, and each run and worker of that seat,
+following the log, ends its own process group when it sees it. No
+process is stopped by a number read from the log or from a file under
+`.osiris/`.
 
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by
@@ -939,7 +1045,9 @@ disagree.
 - `graph` is what waits on what in the open phase, the tree `ris
   summary` draws, with the open decisions and person actions attached.
 - `seats` is every seat as `ris summary` gives it: running or stopped
-  and why, its last activity and what it holds.
+  and why, its last activity and what it holds, and `merge_line`, what
+  its merge waits for in the line of merges, as a seat's `work` has it
+  in `ris status`, or null where it has no merge waiting.
 - `decisions` are the open substantive decisions of every phase, which
   wait on the person.
 - `failed_checks` are the failed runs of checks on the open phase's

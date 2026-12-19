@@ -9,7 +9,7 @@
 //! the test pushes and fetches, as the person does, and ris reads only
 //! what git recorded of it.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
@@ -140,7 +140,6 @@ fn work(here: &Path, n: u32) {
         &["item", "add", &format!("work {n}"), "--check", "ok"],
     );
     ok(here, "heron", &["claim", &id]);
-    ok(here, "heron", &["done", &id]);
     fs::write(here.join(format!("work{n}.rs")), "pub fn work() {}\n").unwrap();
     git(here, &["add", "-A"]);
     git(
@@ -154,7 +153,7 @@ fn work(here: &Path, n: u32) {
             &format!("Item: {id}\nAgent: heron"),
         ],
     );
-    ok(here, "heron", &["merge", &id]);
+    common::lands(here, "heron", &["done", &id]);
     git(here, &["switch", "-q", "main"]);
 }
 

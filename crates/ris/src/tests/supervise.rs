@@ -1,0 +1,1297 @@
+//! The supervisor's rules, each by itself, against a real store: a
+//! project of the test's own, changed through the core's commands as
+//! the shell would change it. What the rules ask of the outside (whether
+//! a run's process is alive, why a run stopped) the test answers. No
+//! process runs and nothing waits.
+
+use std::path::PathBuf;
+
+use ris_core::command::{Command, Tag};
+use ris_core::ids::{Actor, AgentName, CommitHash, DecisionId, ItemId};
+use ris_core::primitives::StopAt;
+
+use super::*;
+use crate::hand::AsideOn;
+use crate::project::Project;
+
+/// A project in a directory of the test's own, named in its canonical
+/// form, with a phase open. Not a git repository: nothing here asks git.
+fn project(name: &str) -> Project {
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("ris-supervise-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let p = Project::init(&dir, false).unwrap();
+    let goal = p.text("goal", "the phase").unwrap();
+    run(
+        &p,
+        &Command::PhaseOpen {
+            goal,
+            move_on: false,
+            branch: None,
+        },
+    )
+    .unwrap();
+    p
+}
+
+/// Record `command` in `p`'s log, through the project opened for this
+/// write alone, as the supervisor writes (`cmd::supervise::record`):
+/// the project's way to append takes it mutably.
+fn run(p: &Project, command: &Command) -> Result<(), crate::project::CliError> {
+    Project::open(&p.root)?.run(command).map(|_| ())
+}
+
+fn name(seat: &str) -> AgentName {
+    AgentName(seat.to_owned())
+}
+
+/// The one builder these tests supervise.
+fn rook() -> Vec<Seat> {
+    vec![Seat {
+        name: name("rook"),
+        role: Role::Builder,
+    }]
+}
+
+fn add_item(p: &Project, goal: &str) {
+    let goal = p.text("goal", goal).unwrap();
+    run(
+        p,
+        &Command::ItemAdd {
+            goal,
+            checks: Vec::new(),
+            depends_on: Vec::new(),
+            tag: Tag::Open,
+            carries: Vec::new(),
+            reworks: None,
+        },
+    )
+    .unwrap();
+}
+
+fn run_start(p: &Project, seat: &str) {
+    let runner = p.text("runner", "claude").unwrap();
+    run(
+        p,
+        &Command::RunStart {
+            seat: name(seat),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+        },
+    )
+    .unwrap();
+}
+
+fn run_stop(p: &Project, seat: &str) {
+    run(
+        p,
+        &Command::RunStop {
+            seat: name(seat),
+            actor: Actor::Person,
+            status: Some(0),
+            usage: None,
+        },
+    )
+    .unwrap();
+}
+
+fn person(p: &Project, command: fn(Vec<AgentName>, Actor) -> Command, seat: &str) {
+    run(p, &command(vec![name(seat)], Actor::Person)).unwrap();
+}
+
+fn up(seats: Vec<AgentName>, actor: Actor) -> Command {
+    Command::Up {
+        seats,
+        finish: false,
+        actor,
+    }
+}
+
+fn pause(seats: Vec<AgentName>, actor: Actor) -> Command {
+    Command::Pause {
+        seats,
+        at: StopAt::Claim,
+        actor,
+    }
+}
+
+fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
+    Command::Resume { seats, actor }
+}
+
+/// The plan with every run's process `alive` or not and every latest
+/// run stopped for `stopped`, for the log as `p` holds it.
+fn plan_of(
+    p: &Project,
+    happened: Happened,
+    wait_for_work: bool,
+    alive: bool,
+    stopped: Option<&'static str>,
+) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        wait_for_work,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            alive: &|_| alive,
+            working: &|_| false,
+            stopped: &|_, _| stopped,
+            merging: &|_| true,
+            after_merge: AfterMerge::NONE,
+        },
+    )
+}
+
+/// The acts of the plan for a log that moved, with runs alive and the
+/// latest run stopped for want of work.
+fn acts(p: &Project) -> Vec<Act> {
+    plan_of(p, Happened::Log, true, true, Some("nothing_left")).acts
+}
+
+fn start(rule: Rule) -> Vec<Act> {
+    vec![Act::Start(name("rook"), rule)]
+}
+
+#[test]
+fn a_run_whose_process_is_gone_has_its_stop_recorded_at_any_look() {
+    let p = project("gone");
+    run_start(&p, "rook");
+    for happened in [Happened::Log, Happened::Time] {
+        let plan = plan_of(&p, happened, true, false, None);
+        assert_eq!(
+            plan.acts,
+            [Act::RecordStop(name("rook"), Rule::GoneRun)],
+            "{happened:?}"
+        );
+        // A run in the log is looked at again, since its process's end
+        // writes nothing.
+        assert_eq!(plan.look_again, Some(RUN_LOOK));
+        assert!(!plan.end);
+    }
+    // Alive, it is left to record its own stop.
+    assert!(plan_of(&p, Happened::Log, true, true, None).acts.is_empty());
+}
+
+#[test]
+fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
+    let p = project("brought-up");
+    person(&p, up, "rook");
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
+    // Only when the log moved: a time to look again gives no start.
+    assert!(
+        plan_of(&p, Happened::Time, true, true, None)
+            .acts
+            .is_empty()
+    );
+    // Its run started: it is not started again for that.
+    run_start(&p, "rook");
+    assert!(acts(&p).is_empty());
+    run_stop(&p, "rook");
+    assert_eq!(
+        plan_of(&p, Happened::Log, false, true, Some("ended")).acts,
+        []
+    );
+
+    // A start that failed before its run is a setup fault, and ends it.
+    person(&p, up, "rook");
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
+    let what = p.text("what", "nowhere to work").unwrap();
+    run(
+        &p,
+        &Command::SetupFault {
+            seat: name("rook"),
+            what,
+        },
+    )
+    .unwrap();
+    assert!(
+        plan_of(&p, Happened::Log, false, true, Some("setup_fault"))
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_seat_brought_up_is_started_with_no_phase_open_as_up_started_it() {
+    let p = project("no-phase");
+    run(&p, &Command::PhaseClose).unwrap();
+    person(&p, up, "rook");
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
+}
+
+#[test]
+fn a_paused_seat_is_not_started() {
+    let p = project("paused");
+    // A run that stopped for want of work, and the seat brought up.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    person(&p, up, "rook");
+    add_item(&p, "new work");
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
+    // Paused, neither rule starts it.
+    person(&p, pause, "rook");
+    assert!(acts(&p).is_empty());
+    // Nor resumed: the pause took back its bringing up and ended its
+    // wait, and only `ris up` starts it now.
+    person(&p, resume, "rook");
+    add_item(&p, "more new work");
+    assert!(acts(&p).is_empty());
+}
+
+#[test]
+fn a_pause_ends_a_wait_for_work_and_a_resume_does_not_start_it_again() {
+    let p = project("pause-ends-wait");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert!(acts(&p).is_empty());
+    // A run that starts and stops again begins a wait of its own.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "more work new to it");
+    assert_eq!(acts(&p), start(Rule::NewWork));
+}
+
+#[test]
+fn a_seat_brought_up_and_paused_before_its_start_is_not_started_on_resume() {
+    let p = project("up-then-pause");
+    person(&p, up, "rook");
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    assert!(acts(&p).is_empty());
+}
+
+#[test]
+fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
+    let p = project("reason-at-stop");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "work new to it");
+    let stop = latest_stop(&p.load().unwrap().log, &name("rook")).unwrap();
+    // The answer is `nothing_left` only for the log as it was at the stop.
+    let at_stop = |l: &Loaded, _: &AgentName| (l.state.len == stop).then_some("nothing_left");
+    let plan = plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| false,
+            stopped: &at_stop,
+            merging: &|_| true,
+            after_merge: AfterMerge::NONE,
+        },
+    );
+    assert_eq!(plan.acts, start(Rule::NewWork));
+}
+
+#[test]
+fn a_seat_that_stopped_for_want_of_work_is_started_for_work_new_to_it() {
+    let p = project("new-work");
+    add_item(&p, "work it stopped with");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    // What was in its queue at the stop is no reason, however the log
+    // moves.
+    run_start(&p, "finch");
+    run_stop(&p, "finch");
+    assert!(acts(&p).is_empty());
+
+    add_item(&p, "work new to it");
+    assert_eq!(acts(&p), start(Rule::NewWork));
+    // Only where the configuration has it wait for work.
+    assert!(
+        plan_of(&p, Happened::Log, false, true, Some("nothing_left"))
+            .acts
+            .is_empty()
+    );
+    // Only after a stop it waits after: not a usage limit, a setup
+    // fault or a run that ended otherwise.
+    for reason in ["usage_limit", "setup_fault", "ended", "paused"] {
+        assert!(
+            plan_of(&p, Happened::Log, true, true, Some(reason))
+                .acts
+                .is_empty(),
+            "{reason}"
+        );
+    }
+    // With a run of it going, nothing is started.
+    run_start(&p, "rook");
+    assert!(acts(&p).is_empty());
+}
+
+#[test]
+fn nothing_is_started_for_new_work_once_the_phase_it_stopped_in_has_closed() {
+    let p = project("closed");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    run(&p, &Command::PhaseClose).unwrap();
+    let goal = p.text("goal", "the next phase").unwrap();
+    run(
+        &p,
+        &Command::PhaseOpen {
+            goal,
+            move_on: false,
+            branch: None,
+        },
+    )
+    .unwrap();
+    add_item(&p, "work of the next phase");
+    assert!(acts(&p).is_empty());
+}
+
+#[test]
+fn a_seat_that_never_ran_does_not_wait_for_work() {
+    let p = project("never-ran");
+    add_item(&p, "the work");
+    assert!(acts(&p).is_empty());
+}
+
+#[test]
+fn a_gone_run_is_recorded_before_its_seat_is_started() {
+    let p = project("first-rule");
+    run_start(&p, "rook");
+    person(&p, up, "rook");
+    assert_eq!(
+        plan_of(&p, Happened::Log, true, false, None).acts,
+        [Act::RecordStop(name("rook"), Rule::GoneRun)]
+    );
+}
+
+#[test]
+fn the_supervisor_ends_when_nothing_is_left_it_could_do_without_the_person() {
+    let p = project("ends");
+    // Each latest run stopped for want of work, and its process alive.
+    let ends_now = |p: &Project, wait_for_work: bool| {
+        plan_of(p, Happened::Log, wait_for_work, true, Some("nothing_left")).end
+    };
+    // A seat that never ran waits for nothing: only `ris up` starts it.
+    assert!(ends_now(&p, true));
+    // A seat brought up and not started keeps it, and so does a run in
+    // the log.
+    person(&p, up, "rook");
+    assert!(!ends_now(&p, false));
+    run_start(&p, "rook");
+    assert!(!ends_now(&p, false));
+    // A seat that stopped for want of work keeps it while it waits.
+    run_stop(&p, "rook");
+    assert!(!ends_now(&p, true));
+    assert!(ends_now(&p, false));
+    // Paused after its stop, it waits no more, and a resume does not
+    // bring the wait back.
+    person(&p, pause, "rook");
+    assert!(ends_now(&p, true));
+    person(&p, resume, "rook");
+    assert!(ends_now(&p, true));
+    // A run after the resume begins a wait of its own, which a closed
+    // phase ends.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    assert!(!ends_now(&p, true));
+    run(&p, &Command::PhaseClose).unwrap();
+    assert!(ends_now(&p, true));
+}
+
+/// `project`, with rook in its configuration as a builder the
+/// supervisor starts, and `[runner] wait_for_work` on as `ris init`
+/// writes it.
+fn configured(name: &str) -> Project {
+    let p = project(name);
+    let config = p.root.join(crate::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{}\n\n[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n",
+            text.trim_end()
+        ),
+    )
+    .unwrap();
+    Project::open(&p.root).unwrap()
+}
+
+/// A run of `seat` that starts and finishes normally, with the file its
+/// output goes to, as the runner leaves it; `between` is done while it
+/// runs.
+fn ran(p: &Project, seat: &str, between: impl FnOnce()) {
+    run_start(p, seat);
+    let started = p.load().unwrap().log.last().unwrap().seq;
+    std::fs::create_dir_all(p.runs_dir()).unwrap();
+    std::fs::write(
+        crate::runner::run_file(&p.runs_dir(), seat, started),
+        "{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}\n",
+    )
+    .unwrap();
+    between();
+    run_stop(p, seat);
+}
+
+/// Whether `ris status` has rook waiting for work, and whether it says
+/// a supervisor is due, with the log as `p` holds it.
+fn status_waits(p: &Project) -> (bool, bool) {
+    let l = p.load().unwrap();
+    (
+        crate::status::waits(p, &l, "rook"),
+        crate::status::supervisor(p, &l).due,
+    )
+}
+
+/// The plan for the log as `p` holds it, with every run's process alive
+/// and the stop reasons `ris status` reads.
+fn status_plan(p: &Project) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| false,
+            stopped: &crate::status::stop_reason_in(p),
+            merging: &|_| true,
+            after_merge: AfterMerge::NONE,
+        },
+    )
+}
+
+#[test]
+fn ris_status_reads_a_pause_s_end_of_a_wait_as_the_supervisor_does() {
+    // A seat that stopped for want of work, then paused and resumed.
+    let p = configured("status-pause");
+    ran(&p, "rook", || {});
+    assert_eq!(status_waits(&p), (true, true));
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    assert_eq!(status_waits(&p), (false, false));
+    let plan = status_plan(&p);
+    assert!(plan.acts.is_empty() && plan.end, "{plan:?}");
+
+    // A seat brought up, then paused and resumed before its start.
+    let p = configured("status-up-pause");
+    person(&p, up, "rook");
+    assert_eq!(status_waits(&p), (false, true));
+    person(&p, pause, "rook");
+    person(&p, resume, "rook");
+    assert_eq!(status_waits(&p), (false, false));
+    let plan = status_plan(&p);
+    assert!(plan.acts.is_empty() && plan.end, "{plan:?}");
+}
+
+#[test]
+fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() {
+    let p = configured("stop-paused");
+    ran(&p, "rook", || person(&p, pause, "rook"));
+    person(&p, resume, "rook");
+    add_item(&p, "work new to it");
+    let l = p.load().unwrap();
+    let stop = latest_stop(&l.log, &name("rook")).unwrap();
+    let at_stop = l.as_at(stop, SpotScope::Off).unwrap();
+    assert_eq!(
+        crate::status::stop_reason_in(&p)(&at_stop, &name("rook")),
+        Some("paused")
+    );
+    assert_eq!(status_waits(&p), (false, false));
+    assert!(status_plan(&p).acts.is_empty());
+}
+
+#[test]
+fn a_seat_is_due_while_it_runs_is_brought_up_or_waits() {
+    let p = project("due");
+    let due_now =
+        |p: &Project, waiting: bool| due(&p.load().unwrap(), &rook(), &|_| waiting, &|_| false);
+    assert!(!due_now(&p, false));
+    assert!(due_now(&p, true));
+    person(&p, up, "rook");
+    assert!(due_now(&p, false));
+    run_start(&p, "rook");
+    assert!(due_now(&p, false));
+    run_stop(&p, "rook");
+    assert!(!due_now(&p, false));
+    assert!(due(&p.load().unwrap(), &rook(), &|_| false, &|_| true));
+}
+
+/// rook paused, going as far as `at`.
+fn pause_at(p: &Project, at: StopAt) {
+    run(
+        p,
+        &Command::Pause {
+            seats: vec![name("rook")],
+            at,
+            actor: Actor::Person,
+        },
+    )
+    .unwrap();
+}
+
+/// The acts of the plan for a time to look again, with rook's run
+/// `alive` or not and checks or a merge of its `working` or not.
+fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Time,
+        &Looks {
+            alive: &|_| alive,
+            working: &|_| working,
+            stopped: &|_, _| None,
+            merging: &|_| true,
+            after_merge: AfterMerge::NONE,
+        },
+    )
+    .acts
+}
+
+/// A seat brought down at once ends itself (`crate::process`): the
+/// supervisor signals nothing, and records the stop of its run once the
+/// run's process is gone, however far the seat was brought down.
+#[test]
+fn a_seat_brought_down_at_once_is_ended_by_no_act_and_its_gone_run_is_recorded() {
+    let p = project("down-now");
+    run_start(&p, "rook");
+    // Its run gone, the stop is recorded, whether or not checks of its
+    // still run.
+    let stop = vec![Act::RecordStop(name("rook"), Rule::GoneRun)];
+    for at in [StopAt::Claim, StopAt::Commit, StopAt::Now] {
+        pause_at(&p, at);
+        assert_eq!(acts_ending(&p, true, true), vec![], "{at:?}");
+        assert_eq!(acts_ending(&p, true, false), vec![], "{at:?}");
+        assert_eq!(acts_ending(&p, false, true), stop, "{at:?}");
+        assert_eq!(acts_ending(&p, false, false), stop, "{at:?}");
+    }
+    // Its run stopped: checks of its still running keep the supervisor
+    // alive; with none, nothing is left to do.
+    run_stop(&p, "rook");
+    assert_eq!(acts_ending(&p, false, true), vec![]);
+    // The end of work writes nothing to the log, so the supervisor looks
+    // again in time, with no run in the log to make it.
+    let looks = |working: bool| {
+        plan(
+            &p.load().unwrap(),
+            &rook(),
+            true,
+            SpotScope::Off,
+            Happened::Log,
+            &Looks {
+                alive: &|_| false,
+                working: &|_| working,
+                stopped: &|_, _| None,
+                merging: &|_| true,
+                after_merge: AfterMerge::NONE,
+            },
+        )
+    };
+    assert_eq!(looks(true).look_again, Some(RUN_LOOK));
+    assert!(!looks(true).end);
+    assert_eq!(looks(false).look_again, None);
+}
+
+#[test]
+fn a_seat_brought_up_to_finish_is_started_though_it_was_paused() {
+    let p = project("finish");
+    pause_at(&p, StopAt::Commit);
+    run(
+        &p,
+        &Command::Up {
+            seats: vec![name("rook")],
+            finish: true,
+            actor: Actor::Person,
+        },
+    )
+    .unwrap();
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
+}
+
+/// I-1, claimed by rook.
+fn claim(p: &Project) {
+    run(
+        p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("rook"),
+        },
+    )
+    .unwrap();
+}
+
+/// I-1, finished by rook, with evidence put in the project's store.
+fn finish(p: &Project) {
+    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
+    run(
+        p,
+        &Command::Done {
+            item: ItemId(1),
+            by: name("rook"),
+            evidence: vec![evidence],
+        },
+    )
+    .unwrap();
+}
+
+/// A message from the person to `to`, about `about`.
+fn send(p: &Project, to: &str, about: Option<u32>) {
+    let body = p.text("body", "a word").unwrap();
+    run(
+        p,
+        &Command::MessageSend {
+            from: Actor::Person,
+            to: name(to),
+            kind: ris_core::primitives::MessageKind::Handoff,
+            about: about.map(ItemId),
+            body,
+        },
+    )
+    .unwrap();
+}
+
+/// A project where rook ran, claimed I-1 and stopped holding it, and ran
+/// once more holding it, so that its item in hand has had its run
+/// (`Wake::Once` is spent) and only what it waits for starts it.
+fn holding(name: &str, finished: bool) -> Project {
+    let p = project(name);
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    if finished {
+        finish(&p);
+    }
+    run_stop(&p, "rook");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    assert!(acts(&p).is_empty(), "nothing has come yet");
+    p
+}
+
+fn hand_start(wake: Wake) -> Vec<Act> {
+    start(Rule::Hand(wake))
+}
+
+/// rook hands I-1 over (`ris done`).
+fn hand_over(p: &Project) {
+    run(
+        p,
+        &Command::HandOver {
+            item: ItemId(1),
+            by: name("rook"),
+            commit: ris_core::ids::CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+}
+
+/// A check of I-1 that ran and failed.
+fn check_failed(p: &Project) {
+    let evidence = p.evidence.put(b"check: test\nexit: 1\n").unwrap();
+    run(
+        p,
+        &Command::CheckRan {
+            item: ItemId(1),
+            check: ris_core::ids::CheckId("test".to_owned()),
+            passed: false,
+            evidence,
+        },
+    )
+    .unwrap();
+}
+
+/// The plan for a log that moved, with rook's work running or not.
+fn plan_working(p: &Project, working: bool) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| working,
+            stopped: &|_, _| Some("holding"),
+            // A hand-over's merge is made by its work.
+            merging: &|_| working,
+            after_merge: AfterMerge::NONE,
+        },
+    )
+}
+
+/// A project where rook claimed I-1 in a run, handed it over and its
+/// session ended, `more` items beside it in the queue.
+fn handed_over(name: &str, more: usize) -> Project {
+    let p = project(name);
+    add_item(&p, "the work");
+    (0..more).for_each(|_| add_item(&p, "more work"));
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    run_stop(&p, "rook");
+    p
+}
+
+#[test]
+fn a_seat_that_handed_its_item_over_is_not_started_until_what_comes_of_it() {
+    let p = handed_over("handed", 0);
+    // Nothing starts it at once, nor while its work runs: not the item
+    // it took up in that run, which ris carries.
+    assert!(plan_working(&p, false).acts.is_empty());
+    assert!(plan_working(&p, true).acts.is_empty());
+    check_failed(&p);
+    assert!(
+        plan_working(&p, true).acts.is_empty(),
+        "not while its work still runs"
+    );
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Failed));
+}
+
+/// A hand-over whose merge was asked for and then left the line of
+/// merges, its process gone, starts the seat: nothing else would come of
+/// its work.
+#[test]
+fn a_hand_over_whose_merge_left_the_line_starts_the_seat() {
+    let p = handed_over("left-line", 0);
+    finish(&p);
+    run(
+        &p,
+        &Command::MergeAsked {
+            item: ItemId(1),
+            seat: name("rook"),
+        },
+    )
+    .unwrap();
+    assert!(
+        plan_working(&p, true).acts.is_empty(),
+        "not while its merge goes"
+    );
+    run(&p, &Command::MergeLeft { item: ItemId(1) }).unwrap();
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Left));
+}
+
+#[test]
+fn a_check_that_failed_before_the_session_ended_starts_the_seat() {
+    let p = project("failed-early");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    check_failed(&p);
+    run_stop(&p, "rook");
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Failed));
+}
+
+#[test]
+fn a_merge_that_landed_starts_the_seat_only_where_it_has_more_to_take() {
+    let landed = |name: &str, more: usize| {
+        let p = handed_over(name, more);
+        finish(&p);
+        run(
+            &p,
+            &Command::Merge {
+                item: ItemId(1),
+                commit: ris_core::ids::CommitHash("abc".to_owned()),
+            },
+        )
+        .unwrap();
+        plan_working(&p, false).acts
+    };
+    assert!(landed("landed-alone", 0).is_empty());
+    assert_eq!(landed("landed-more", 1), hand_start(Wake::Merged));
+}
+
+/// A merge that landed and starts nothing does not hide what comes after
+/// it: a message about the item, sent after its merge, starts the seat.
+#[test]
+fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
+    let p = handed_over("told-after-merge", 0);
+    finish(&p);
+    run(
+        &p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: ris_core::ids::CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+    assert!(plan_working(&p, false).acts.is_empty(), "the merge alone");
+    send(&p, "rook", Some(1));
+    assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Told));
+}
+
+#[test]
+fn the_look_after_work_that_ran_applies_every_rule() {
+    let p = handed_over("look-again", 0);
+    let working = plan_working(&p, true);
+    assert_eq!(working.look_again, Some(RUN_LOOK));
+    assert!(working.every_rule_again && !working.end);
+    assert!(!plan_working(&p, false).every_rule_again);
+}
+
+#[test]
+fn a_seat_whose_finished_item_s_merge_is_refused_is_started() {
+    let p = holding("hand-refused", true);
+    // A message to another seat about nothing of its is not it.
+    send(&p, "wren", None);
+    assert!(acts(&p).is_empty());
+    run(
+        &p,
+        &Command::MergeRefused {
+            item: ItemId(1),
+            reason: ris_core::primitives::MergeReason::Check,
+        },
+    )
+    .unwrap();
+    assert_eq!(acts(&p), hand_start(Wake::Refused));
+}
+
+/// A substantive decision about I-1, raised by `by`, which sets it aside.
+fn raise(p: &Project, by: &str) -> Result<(), crate::project::CliError> {
+    let question = p.text("question", "which way?").unwrap();
+    let options = vec![
+        p.text("option", "this way").unwrap(),
+        p.text("option", "that way").unwrap(),
+    ];
+    let rationale = p.text("rationale", "").unwrap();
+    run(
+        p,
+        &Command::DecisionRaise {
+            by: Actor::Agent(name(by)),
+            about: Some(ItemId(1)),
+            class: ris_core::primitives::DecisionClass::Substantive,
+            question,
+            options,
+            recommended: 0,
+            rationale,
+        },
+    )
+}
+
+/// D-1, taken by the person.
+fn decide(p: &Project) {
+    let rationale = p.text("rationale", "this way").unwrap();
+    run(
+        p,
+        &Command::Decide {
+            decision: DecisionId(1),
+            by: Actor::Person,
+            chosen: ris_core::command::Choice::Option(0),
+            rationale,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_seat_whose_set_aside_item_s_decision_is_taken_is_started() {
+    let p = project("hand-decided");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    raise(&p, "rook").unwrap();
+    run_stop(&p, "rook");
+    // Set aside, the item is not in hand: nothing starts the seat for it.
+    assert!(acts(&p).is_empty());
+    decide(&p);
+    assert_eq!(acts(&p), hand_start(Wake::Decided));
+}
+
+/// `Hand::at` counts an item set aside on a decision as its author's,
+/// which holds only while no seat but the one holding an item's claim
+/// can set it aside on one. Released, the item cannot be set aside on a
+/// decision by another seat; a seat that claims it afterwards is its
+/// author, and the one that released it holds nothing of it.
+#[test]
+fn a_seat_that_released_an_item_holds_nothing_of_it_set_aside_after() {
+    let p = project("hand-released");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    run(
+        &p,
+        &Command::Release {
+            item: ItemId(1),
+            by: Actor::Agent(name("rook")),
+        },
+    )
+    .unwrap();
+    assert!(
+        raise(&p, "wren").is_err(),
+        "a ready item is not set aside on a decision"
+    );
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("wren"),
+        },
+    )
+    .unwrap();
+    raise(&p, "wren").unwrap();
+    run_stop(&p, "rook");
+    let l = p.load().unwrap();
+    assert_eq!(Hand::at(&l.state, &name("rook")), Hand::default());
+    // Taken, the decision makes I-1 ready, which is new work for any
+    // seat; rook is not started for it as an item of its hand.
+    decide(&p);
+    assert_eq!(acts(&p), start(Rule::NewWork));
+}
+
+/// A hand-over is of the claim it was made under. wren hands I-1 over, a
+/// check of it fails, and wren releases it; rook claims it in a run that
+/// did not start holding it, and stops. rook's hand holds I-1 as claimed
+/// and not handed over, so it is started for it once.
+#[test]
+fn a_hand_over_is_cleared_by_a_release_and_not_counted_for_the_next_claim() {
+    let p = project("handed-released");
+    add_item(&p, "the work");
+    run_start(&p, "wren");
+    let wren = Actor::Agent(name("wren"));
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: name("wren"),
+        },
+    )
+    .unwrap();
+    run(
+        &p,
+        &Command::HandOver {
+            item: ItemId(1),
+            by: name("wren"),
+            commit: ris_core::ids::CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+    check_failed(&p);
+    run(
+        &p,
+        &Command::Release {
+            item: ItemId(1),
+            by: wren,
+        },
+    )
+    .unwrap();
+    run_stop(&p, "wren");
+    assert!(p.load().unwrap().state.handed_over.is_empty());
+    run_start(&p, "rook");
+    claim(&p);
+    run_stop(&p, "rook");
+    let hand = Hand::at(&p.load().unwrap().state, &name("rook"));
+    assert_eq!(hand.claimed, [ItemId(1)]);
+    assert!(hand.handed.is_empty(), "wren's hand-over is not rook's");
+    assert_eq!(acts(&p), hand_start(Wake::Once));
+}
+
+#[test]
+fn an_item_set_aside_in_a_phase_that_closed_is_not_in_hand() {
+    let p = project("hand-closed");
+    add_item(&p, "the work");
+    claim(&p);
+    raise(&p, "rook").unwrap();
+    let aside = |p: &Project| Hand::at(&p.load().unwrap().state, &name("rook")).aside;
+    assert_eq!(aside(&p), [(ItemId(1), AsideOn::Decision(DecisionId(1)))]);
+    // The close sends the item, still set aside, to the backlog.
+    run(&p, &Command::PhaseClose).unwrap();
+    let goal = p.text("goal", "the next phase").unwrap();
+    run(
+        &p,
+        &Command::PhaseOpen {
+            goal,
+            move_on: false,
+            branch: None,
+        },
+    )
+    .unwrap();
+    assert!(aside(&p).is_empty());
+}
+
+#[test]
+fn a_seat_with_an_item_in_hand_is_started_by_a_message_about_it_or_to_it() {
+    let p = holding("hand-told", false);
+    send(&p, "wren", None);
+    assert!(acts(&p).is_empty());
+    send(&p, "rook", None);
+    assert_eq!(acts(&p), hand_start(Wake::Told));
+    let p = holding("hand-told-about", false);
+    send(&p, "wren", Some(1));
+    assert_eq!(acts(&p), hand_start(Wake::Told));
+}
+
+#[test]
+fn a_seat_that_stops_with_an_item_in_hand_is_started_once_and_not_again() {
+    let p = project("hand-once");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    run_stop(&p, "rook");
+    assert_eq!(acts(&p), hand_start(Wake::Once));
+    // Started for it, the run holds it from its start, and stops again
+    // with it: an unrelated event does not start it again.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    send(&p, "wren", None);
+    assert!(acts(&p).is_empty());
+    // Nor does a usage limit's stop, after which nothing waits.
+    let p = project("hand-once-limit");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    run_stop(&p, "rook");
+    assert!(
+        plan_of(&p, Happened::Log, true, true, Some("usage_limit"))
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
+    let p = configured("hand-status");
+    add_item(&p, "the work");
+    ran(&p, "rook", || {
+        claim(&p);
+        finish(&p);
+    });
+    let l = p.load().unwrap();
+    let rook = &rook()[0];
+    let w = waits(
+        &l,
+        rook,
+        true,
+        SpotScope::Off,
+        &crate::status::stop_reason_in(&p),
+    )
+    .expect("it waits");
+    let shown = crate::status::waiting_stop(&w, &rook.name);
+    assert_eq!(
+        shown.waits_on,
+        ["a refusal of I-1's merge", "a message about I-1 or to rook"]
+    );
+    assert_eq!(
+        crate::status::stop_said(&shown, Role::Builder),
+        "waiting for an item to claim or a decision to follow up, or a refusal of I-1's merge, \
+         or a message about I-1 or to rook"
+    );
+}
+
+/// The plan with every run's process alive and the process of every
+/// merge in the line `merging` or not.
+fn plan_merging(p: &Project, happened: Happened, merging: bool) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| false,
+            stopped: &|_, _| None,
+            merging: &|_| merging,
+            after_merge: AfterMerge::NONE,
+        },
+    )
+}
+
+/// A merge in the line whose process is gone has its leaving recorded,
+/// at any look, since its process's end writes nothing; while a merge is
+/// in the line the supervisor looks again and does not end. One whose
+/// process is alive is left to end by itself.
+#[test]
+fn a_merge_in_the_line_whose_process_is_gone_has_its_leaving_recorded() {
+    let p = project("gone-merge");
+    assert!(plan_merging(&p, Happened::Log, false).end);
+    add_item(&p, "an item to merge");
+    let item = ItemId(1);
+    claim(&p);
+    finish(&p);
+    assert!(plan_merging(&p, Happened::Log, false).end);
+    run(
+        &p,
+        &Command::MergeAsked {
+            item,
+            seat: name("rook"),
+        },
+    )
+    .unwrap();
+    for happened in [Happened::Log, Happened::Time] {
+        let plan = plan_merging(&p, happened, false);
+        assert!(
+            matches!(
+                plan.acts.as_slice(),
+                [Act::LeaveLine(asked, Rule::GoneMerge)]
+                    if asked.item == item && asked.seat == name("rook")
+            ),
+            "{happened:?}: {plan:?}"
+        );
+        assert_eq!(plan.look_again, Some(RUN_LOOK));
+        assert!(!plan.end);
+    }
+    let alive = plan_merging(&p, Happened::Log, true);
+    assert!(alive.acts.is_empty(), "{alive:?}");
+    assert_eq!(alive.look_again, Some(RUN_LOOK));
+    assert!(!alive.end);
+    // Its leaving recorded, nothing is left of it.
+    run(&p, &Command::MergeLeft { item }).unwrap();
+    let after = plan_merging(&p, Happened::Log, false);
+    assert!(after.acts.is_empty() && after.end, "{after:?}");
+}
+
+/// The plan for a log that moved, for `seats`, with every run alive and
+/// no latest run stopped, and the checks that run after merges as given.
+fn after_plan(p: &Project, seats: &[Seat], after_merge: AfterMerge) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        seats,
+        false,
+        SpotScope::Off,
+        Happened::Log,
+        &Looks {
+            alive: &|_| true,
+            working: &|_| false,
+            stopped: &|_, _| None,
+            merging: &|_| true,
+            after_merge,
+        },
+    )
+}
+
+/// A run of e2e, which runs after merges, recorded on `on`.
+fn e2e_ran(p: &Project, on: &CommitHash, passed: bool) {
+    run(
+        p,
+        &Command::PhaseCheckRan {
+            check: ris_core::ids::CheckId("e2e".to_owned()),
+            commit: on.clone(),
+            passed,
+            evidence: ris_core::ids::EvidenceId(ris_core::ids::Hash([1; 32])),
+            since: Vec::new(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_run_of_the_checks_after_merges_is_started_until_one_has_run_on_the_head() {
+    let p = project("after-merge-due");
+    let checks = vec!["e2e".to_owned()];
+    let tip = CommitHash("c1".to_owned());
+    let looks = |running| AfterMerge {
+        checks: &checks,
+        tip: Some(&tip),
+        running,
+    };
+    let due = after_plan(&p, &[], looks(false));
+    assert_eq!(due.acts, vec![Act::RunAfterMerge]);
+    assert!(!due.end);
+    // While a run goes, none is started, and the supervisor stays to
+    // start the next, looking again in case the run's process is killed.
+    let going = after_plan(&p, &[], looks(true));
+    assert!(going.acts.is_empty());
+    assert!(!going.end);
+    assert_eq!(going.look_again, Some(RUN_LOOK));
+    // Once it has run on the head, nothing is left.
+    e2e_ran(&p, &tip, false);
+    let ran = after_plan(&p, &[], looks(false));
+    assert!(ran.acts.is_empty());
+    assert!(ran.end);
+    // With no check that runs after merges, nothing is started.
+    assert!(after_plan(&p, &[], AfterMerge::NONE).end);
+}
+
+#[test]
+fn an_auditor_is_started_for_a_failure_after_merges_once() {
+    let p = project("after-merge-auditor");
+    let wren = vec![Seat {
+        name: name("wren"),
+        role: Role::Auditor,
+    }];
+    let tip = CommitHash("c1".to_owned());
+    e2e_ran(&p, &tip, true);
+    assert!(after_plan(&p, &wren, AfterMerge::NONE).acts.is_empty());
+    e2e_ran(&p, &tip, false);
+    assert_eq!(
+        after_plan(&p, &wren, AfterMerge::NONE).acts,
+        vec![Act::Start(name("wren"), Rule::CheckFailed)]
+    );
+    // A builder is not started for it.
+    assert!(after_plan(&p, &rook(), AfterMerge::NONE).acts.is_empty());
+    // Its run started after the failure: it has seen it.
+    run_start(&p, "wren");
+    run_stop(&p, "wren");
+    assert!(after_plan(&p, &wren, AfterMerge::NONE).acts.is_empty());
+}
+
+/// A start of `seat` that failed before its run, as the supervisor
+/// records it (`cmd::supervise::start`).
+fn start_failed(p: &Project, seat: &str) {
+    let what = p.text("what", "its start failed before its run").unwrap();
+    run(
+        p,
+        &Command::SetupFault {
+            seat: name(seat),
+            what,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_start_that_failed_after_a_wait_for_work_ends_the_wait_until_ris_up() {
+    let p = project("fault-new-work");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "work new to it");
+    assert_eq!(acts(&p), start(Rule::NewWork));
+    start_failed(&p, "rook");
+    let after = plan_of(&p, Happened::Log, true, true, Some("nothing_left"));
+    assert!(after.acts.is_empty(), "{after:?}");
+    assert!(after.end, "it no longer waits: {after:?}");
+    add_item(&p, "more work new to it");
+    assert!(acts(&p).is_empty());
+    // The person brings it up again.
+    person(&p, up, "rook");
+    assert_eq!(acts(&p), start(Rule::BroughtUp));
+}
+
+#[test]
+fn a_start_that_failed_after_a_hand_over_ends_the_wait_for_what_comes_of_it() {
+    let p = handed_over("fault-hand", 0);
+    start_failed(&p, "rook");
+    check_failed(&p);
+    assert!(plan_working(&p, false).acts.is_empty());
+}
+
+#[test]
+fn a_start_that_failed_after_an_auditor_s_run_ends_its_start_for_a_failure() {
+    let p = project("fault-auditor");
+    let wren = vec![Seat {
+        name: name("wren"),
+        role: Role::Auditor,
+    }];
+    run_start(&p, "wren");
+    run_stop(&p, "wren");
+    start_failed(&p, "wren");
+    e2e_ran(&p, &CommitHash("c1".to_owned()), false);
+    assert!(after_plan(&p, &wren, AfterMerge::NONE).acts.is_empty());
+    // A fault its own run reported, before it stopped, does not.
+    run_start(&p, "wren");
+    start_failed(&p, "wren");
+    run_stop(&p, "wren");
+    e2e_ran(&p, &CommitHash("c2".to_owned()), false);
+    assert_eq!(
+        after_plan(&p, &wren, AfterMerge::NONE).acts,
+        vec![Act::Start(name("wren"), Rule::CheckFailed)]
+    );
+}

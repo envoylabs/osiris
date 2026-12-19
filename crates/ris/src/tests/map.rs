@@ -1143,9 +1143,7 @@ fn a_window_is_waited_for_until_it_shows_the_page_and_no_longer() {
     );
     assert!(!closed.exists(), "the window is still up");
     std::fs::write(dir.join(format!("{PAGE_FILE}.close")), "").unwrap();
-    while !closed.exists() {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    crate::until::until("the stand-in's window closed", || closed.exists());
 
     // It says why there is no window: that is passed on, with the file.
     let text = open("echo 'the window could not be made: no display'; exit 1");

@@ -7,13 +7,12 @@
 //! seat, refuses a second window while one is open, and in a ris built
 //! without a window refuses the person; no test opens one.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -86,10 +85,25 @@ impl Scratch {
         );
     }
 
-    /// A check that fails: exit status 3.
+    /// A hand-over whose check fails: its work exits with status 3.
     fn check_fails(&self, agent: Option<&str>, args: &[&str]) {
-        let out = self.ris(agent, args);
+        let out = common::worked(&self.repo, agent.unwrap_or("person"), args);
         assert_eq!(out.status.code(), Some(3), "ris {}", args.join(" "));
+    }
+
+    /// A commit of `file`, written afresh, for `item` by heron, with its
+    /// trailers.
+    fn commit(&self, file: &str, item: &str) {
+        fs::write(self.repo.join(file), format!("{item}\n")).unwrap();
+        self.git(&["add", "-A"]);
+        self.git(&[
+            "commit",
+            "-q",
+            "-m",
+            "feat: the work",
+            "-m",
+            &format!("Item: {item}\nAgent: heron"),
+        ]);
     }
 
     /// `ris --json <args>` as the person: its data.
@@ -109,7 +123,7 @@ impl Scratch {
         let l = p.load().unwrap();
         let seats = ris::status::summary_seats(&p, &l, &|_| false);
         let reviewed = ris::review::stands(&l, ris::review::tip(&p, &l).as_ref());
-        let doc = ris::render::progress(&l, &[], seats, reviewed, 0);
+        let doc = ris::render::progress(&l, &[], seats, reviewed, &[], 0);
         serde_json::to_value(doc).unwrap()
     }
 }
@@ -163,8 +177,10 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
     // A failed run on each of I-1 and I-3; I-2 set aside on a decision;
     // a mechanical decision, taken as it is raised.
     s.ok(heron, &["claim", "I-1"]);
+    s.commit("one.txt", "I-1");
     s.check_fails(heron, &["done", "I-1"]);
     s.ok(heron, &["claim", "I-3"]);
+    s.commit("three.txt", "I-3");
     s.check_fails(heron, &["done", "I-3"]);
     s.ok(rook, &["claim", "I-2"]);
     let raise = |agent, about: &str, class: &[&str]| {
@@ -192,23 +208,13 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
 
     // I-1's check passes once fixed, and I-1 merges; a merge runs every
     // declared check, so the one that cannot pass goes first.
-    fs::write(s.repo.join("fixed"), "").unwrap();
-    s.git(&["add", "-A"]);
-    s.git(&[
-        "commit",
-        "-q",
-        "-m",
-        "feat: the work",
-        "-m",
-        "Item: I-1\nAgent: heron",
-    ]);
-    s.ok(heron, &["done", "I-1"]);
     fs::write(
         s.repo.join(".osiris/checks.toml"),
         "[checks.fixed]\ncommand = \"test -f fixed\"\n",
     )
     .unwrap();
-    s.ok(heron, &["merge", "I-1"]);
+    s.commit("fixed", "I-1");
+    common::lands(&s.repo, "heron", &["done", "I-1"]);
     s.ok(wren, &["audit", "I-1"]);
     s.ok(
         wren,
@@ -415,32 +421,15 @@ fn a_second_window_is_refused_while_the_first_one_s_process_lives() {
     wait_until_free(&lock);
 }
 
-/// How long a dropped lock may stay held before a test fails: far past
-/// any transient holder, so only a lock that is never let go reaches it.
-const LOCK_DEADLINE: Duration = Duration::from_secs(10);
-
-/// Wait until no process holds the lock on `file`, failing past
-/// `LOCK_DEADLINE` with how long it was held.
-///
-/// Dropping the test's lock does not free it at once when another
-/// thread of this test binary is spawning a process: the child gets a
-/// copy of every descriptor of the binary, the lock's among them, and
-/// holds it until it execs and its close-on-exec descriptors are
-/// closed. Measured on macOS with four threads spawning `git` as these
-/// tests do, a dropped lock was found still held in about one round in
-/// 270, for up to about 1.3 ms. So the test waits for the condition, not
-/// for a time.
+/// Wait until no process holds the lock on `file`. The test closes the
+/// holder's file to stand for the window's process ending, which cannot
+/// unlock as `ris::lock::let_go` does, so another thread's child can
+/// keep the lock held for a moment after it (the tests' one wait,
+/// `common::until`, says why).
 fn wait_until_free(file: &std::path::Path) {
-    let started = Instant::now();
-    while ris::ui::held(file) {
-        assert!(
-            started.elapsed() < LOCK_DEADLINE,
-            "the first gone, the lock is still held after {:?}: last seen held at {:?}",
-            LOCK_DEADLINE,
-            started.elapsed()
-        );
-        std::thread::yield_now();
-    }
+    common::until("the first gone, the window's lock is free", || {
+        !ris::ui::held(file)
+    });
 }
 
 /// Once the first window's process has gone, `ris ui` is no longer

@@ -39,14 +39,21 @@ ris ready                       # what you may claim
 ris claim I-7                   # take one; the output is your brief
 ris show I-7                    # the item in full, whenever you need it
 ...work...
-ris done I-7                    # runs the item's checks; output becomes evidence
 git commit -m "feat(scope): summary" -m "Item: I-7
 Agent: <your seat>"
-ris merge I-7                   # runs every project check and merges
+ris done I-7                    # hands the item over; then end your session
 ris inbox                       # messages to you, newest first; read between items
 ris decision follow-ups         # taken decisions waiting for their work; read between items
 # A claim refused with "paused by the person" means stop and wait.
 ```
+
+- `ris done` hands the item over and returns at once. ris then runs
+  the item's checks on your commit and, when they pass, its merge, with
+  no agent running, and you end your session: you run no `ris merge`.
+  If a check fails or the merge is refused, ris starts you again with
+  the failure first in your inbox: fix it, change your one commit, and
+  run `ris done` again, which hands it over again. If it lands, ris
+  starts you again when there is more for you to take.
 
 - Your brief lists the messages others sent about the item, newest
   first. Read each in full (`ris show M-n`) before you start: a
@@ -56,16 +63,24 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 
 - An item lands as one commit, carrying exactly one `Item:` trailer and
   exactly one `Agent:` trailer naming your seat, unless the project has
-  turned trailers off (`ris done` says which). `ris merge` refuses
-  anything else.
-- `ris done` and `ris merge` exit 3 when a check fails. The output is
-  evidence under `.osiris/evidence/`, named in the message. Fix and run
-  again.
+  turned trailers off (`ris done` says which). `ris done` refuses a
+  hand-over whose commit does not carry the item's trailer, and the
+  merge refuses anything else.
+- A check's output is evidence under `.osiris/evidence/`, named where
+  the failure is shown.
 - An item you hold is finished before you claim another. `ris inbox`
   names each item you hold, claimed or done and not merged, with what
-  it needs next: for a done item, its one commit if your branch has
-  none, and then `ris merge`. A session that starts holding one
-  carries it on from there.
+  it needs next: while it is handed over, the end of your session;
+  after a failure, its fix and `ris done` again. A session that starts
+  holding one carries it on from there.
+- The person brings seats down with `ris down`, in one of three forms.
+  Plain, you finish, commit and hand over what you hold, it merges, and
+  your next claim is refused. With `--at-commit`, you finish, commit and
+  hand it over, and its merge waits until `ris up`. With `--now`, your
+  session is ended at once: your claims stay, and what you had not
+  committed stays in your worktree for your next session. A seat started
+  with `ris up --finish` finishes what it holds, and its claims are
+  refused.
 - If you cannot finish an item, `ris release I-7` returns it to ready.
 - You work only the open phase's items. `ris ready` shows you nothing
   else, and `ris claim` refuses an item in the backlog; the person
@@ -94,18 +109,37 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 Each writing seat, the lead included, has its own git worktree on its
 own branch; the store is shared. The phase branch is checked out
 nowhere, and the main checkout is the person's. Commit your item on
-your branch and run `ris merge` from your worktree: it rebases your one
-commit onto the phase branch, runs every check on the result, and moves
-the phase branch forward by a ref update, one merge at a time. If your
-change conflicts with work merged before it, or the combined tree fails
-a check, the merge is refused and nothing moves: rebase onto the phase
-branch yourself, fix, and run `ris merge` again. That is how a later
-item is kept from undoing an earlier one. The checks run in your
-worktree, so it holds the commit and nothing else, uncommitted or
-untracked, from `ris merge` until the merge ends. `ris merge` looks at
-the worktree before it starts and again when the checks end, and
-refuses a merge where it holds more at either look; a change made and
-undone in between is not seen, so make none.
+your branch and run `ris done` from your worktree: its merge rebases
+your one commit onto the phase branch, runs every check on the result,
+and moves the phase branch forward by a ref update, one merge at a
+time; a check that passed on your commit is not run again where the
+tree that lands is the same. Merges are made in the order they were
+asked for: a merge asked for behind others waits its turn for as long
+as they take, and `ris status` says which item is being merged and how
+many merges are ahead of it. If your change conflicts with work merged
+before it, or the combined tree fails a check, the merge is refused and
+nothing moves: ris starts you again, and you rebase onto the phase
+branch yourself, fix, and run `ris done` again. That is how a later
+item is kept from undoing an earlier one. Every refusal of a merge ends
+with a line that says what to do next. The merge takes the commit it
+finds when its turn comes. The checks run in your worktree, so from
+`ris done` until the merge ends the worktree holds that commit and
+nothing else, uncommitted or untracked, and your branch stays where it
+is. The worktree is looked at when you hand over, when the merge's turn
+comes and again when its checks end, and the merge is refused where the
+worktree holds more at any of those looks or the branch has moved while
+the checks ran; a change made and undone in between is not seen, so
+make none.
+
+A check the checks file marks `when = "after-merge"` is not among the
+checks `ris done` and `ris merge` run, and both say which they left
+out. Once a merge lands, ris runs those checks on the phase branch
+with no agent, one run at a time on its newest commit, and records
+each run. So the phase branch may hold a commit that fails one of them
+until the fix lands; `ris status` says where each stands. The main
+line receives only a tree on which every check passed: `ris phase
+close` waits for each to pass on the phase's last commit, and its
+closing merge runs every check.
 
 ## Decisions
 
@@ -254,7 +288,7 @@ Nothing secret, and nothing that identifies a person or a machine, goes
 into harness state or into a commit: no credentials, no names or
 addresses of real people, no hostnames or usernames, no absolute paths
 (paths are relative to the repository root). `ris` scans every text
-field, and `ris merge` scans every line a commit adds and its message,
+field, and the merge scans every line a commit adds and its message,
 and refuses on a hit without echoing it. There are no exceptions. `ris
 scan` runs the same scan over the tree before you commit. A test that
 needs a planted secret or path assembles it at runtime from pieces,
@@ -310,6 +344,16 @@ records the review. Merges never wait for it: findings are fixed
 forward. A fault the auditor raises as an item, rather than as a
 finding, names the merged work it corrects with `ris item add
 --reworks I-n`.
+
+A check that runs after merges and fails on the phase branch starts
+the auditor, and `ris audit` lists the failure first, with the merges
+since the check last passed, one of which is at fault. The auditor
+reads the failure (`ris show E-n`), finds the merge at fault, records
+a higher risk for the files it changed (`ris audit --file <path>
+--risk high --why "..."`), and sends its author the finding (`ris send
+<author> --kind finding --about I-n "..."`); where the cause is not one
+merge, it adds an item for it (`ris item add "..."`). A later run that
+passes takes the failure off the list.
 
 An auditor reads the open phase's queued decisions as it reads its
 items, each as the person will (`ris eli5 D-n`), against Writing a
@@ -524,6 +568,23 @@ code at the edge that talks to the outside. It carries a comment naming
 the interface that demands it, and does no other mutation on the
 strength of it. The core has none.
 
+A justification is a comment in one of two forms, on the line of the
+place it justifies, in the comment lines directly above it, or in those
+directly above the declaration the place is part of:
+
+```
+// Mutable for speed: `<the benchmark's path, under a benches directory>` <what it measured>
+// Mutable by interface: `<the interface>` <why it demands it>
+```
+
+`crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
+included, and fails on a place with neither, and on a benchmark named
+that is no file under a `benches` directory. It keeps one list of the
+files written before the rule and not yet brought in line, which it
+does not hold to the rule. A file comes off the list when it is brought
+in line, and the test fails while the list names a file that would
+pass; new files are never added to it.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 
@@ -553,18 +614,56 @@ command line as well as the core (`PLAN.md`, Architecture):
 The standing checks, declared in `.osiris/checks.toml` and run by
 `ris done` and `ris merge`:
 
-- `cargo build --workspace`
-- `cargo test --workspace`
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo fmt --all --check`
+- `build`: `cargo build --workspace`
+- `test`: `cargo test --workspace --lib --bins`, the tests of the
+  functions inside each crate
+- `clippy`: `cargo clippy --workspace --all-targets -- -D warnings`
+- `fmt`: `cargo fmt --all --check`
+
+and one that runs after merges (`when = "after-merge"`), which ris
+runs on the phase branch once a merge lands:
+
+- `e2e`: `cargo test --workspace --test '*'`, the tests under each
+  crate's `tests` directory, which run `ris` as a process and take
+  minutes
+
+`.osiris/` is not in git, so `.osiris/checks.toml` is the person's, and
+this split takes effect once that file carries it, with a `ris` that
+reads the `when` line installed; a checks file without it, whose
+`test` is `cargo test --workspace`, runs every test at `ris done` and
+`ris merge`. The lines that make the split:
+
+```toml
+[checks.test]
+command = "cargo test --workspace --lib --bins"
+
+[checks.e2e]
+command = "cargo test --workspace --test '*'"
+when = "after-merge"
+```
 
 They build `ris` with its `window` feature off, so the few lines of
 `ris` behind that feature are compiled by none of them. After changing
-those lines, or what they call in `crates/ris-window`, also run:
+those lines, or what they call in `crates/ris-window`, also run, the
+first two before `ris done` and the third as well where the change is
+more than those lines:
 
 - `cargo clippy -p ris --features window --all-targets -- -D warnings`
-- `cargo test -p ris --features window`
+- `cargo test -p ris --features window --lib --bins`
+- `cargo test -p ris --features window --test '*'`
 
 CI runs both. No test opens a window, and no seat does: run
 `ris window` and `ris ui` only through a test that expects the
 refusal.
+
+The integration tests of `ris` are one test program,
+`crates/ris/tests/integration.rs`, and each file beside it is a module
+of it: a program file just linked starts slowly the first time it runs,
+and with one program for each file that wait was paid once for every
+file on every rebuilt tree (`crates/ris/Cargo.toml` gives the
+measurement). A new test file is
+declared there with a `mod` line, and takes the shared helpers with
+`use crate::common;`; `test_layout.rs` fails on a file that is not
+declared. One file's tests run with
+`cargo test -p ris --test integration <file>::`. No crate has doc tests,
+since a doc test is a test in a source file.

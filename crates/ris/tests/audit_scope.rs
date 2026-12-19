@@ -9,7 +9,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -21,6 +21,38 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap()
+}
+
+/// `git <args>` in `dir`, which is to succeed.
+fn git_in(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+        .args(args)
+        .current_dir(dir)
+        .run();
+    assert!(
+        out.status.success(),
+        "git {}: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A commit of `note.txt`, written afresh, for `item`, with its trailers.
+fn commit_note(dir: &Path, item: &str) {
+    fs::write(dir.join("note.txt"), format!("{item} done\n")).unwrap();
+    git_in(dir, &["add", "note.txt"]);
+    git_in(
+        dir,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: a note",
+            "-m",
+            &format!("Item: {item}\nAgent: heron"),
+        ],
+    );
 }
 
 fn queue(dir: &Path, agent: &str, args: &[&str]) -> Vec<String> {
@@ -104,7 +136,6 @@ fn spot_picks_record_the_commit_and_route_findings() {
     ok(&dir, "person", &["item", "add", "delivered", "--no-checks"]);
     fs::write(dir.join("note.txt"), "done\n").unwrap();
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
     git(&["add", "note.txt"]);
     git(&[
         "commit",
@@ -113,7 +144,7 @@ fn spot_picks_record_the_commit_and_route_findings() {
         "-m",
         "Item: I-1\nAgent: heron",
     ]);
-    ok(&dir, "person", &["merge", "I-1"]);
+    common::lands(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
     let commit = git(&["rev-parse", "HEAD"]);
     let data = |agent: &str, args: &[&str]| {
         let all = [&["--json"], args].concat();
@@ -223,6 +254,10 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     let dir = std::env::temp_dir().join(format!("ris-audit-scope-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
+    git_in(&dir, &["init", "-q", "-b", "main"]);
+    fs::write(dir.join("README"), "base\n").unwrap();
+    git_in(&dir, &["add", "-A"]);
+    git_in(&dir, &["commit", "-q", "-m", "base"]);
     ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(
@@ -238,13 +273,19 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     .unwrap();
     // `init` seats wren as the auditor.
     assert!(ok(&dir, "person", &["status"]).contains("wren"));
-    fs::write(dir.join("note.txt"), "done\n").unwrap();
+    // Each hand-over's merge runs the project's checks: one that passes.
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
 
     // P-1 finishes an item nobody reviews.
     ok(&dir, "person", &["phase", "open", "first"]);
     ok(&dir, "person", &["item", "add", "old work", "--no-checks"]);
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
+    commit_note(&dir, "I-1");
+    common::lands(&dir, "heron", &["done", "I-1", "--evidence", "note.txt"]);
     ok(
         &dir,
         "person",
@@ -255,7 +296,8 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     ok(&dir, "person", &["phase", "open", "second"]);
     ok(&dir, "person", &["item", "add", "new work", "--no-checks"]);
     ok(&dir, "heron", &["claim", "I-2"]);
-    ok(&dir, "heron", &["done", "I-2", "--evidence", "note.txt"]);
+    commit_note(&dir, "I-2");
+    common::lands(&dir, "heron", &["done", "I-2", "--evidence", "note.txt"]);
 
     // The auditor's queue, and the person's, hold only the open phase's.
     assert_eq!(queue(&dir, "wren", &[]), ["I-2"]);

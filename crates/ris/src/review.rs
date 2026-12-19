@@ -112,10 +112,16 @@ pub fn run(
     let reviews = crate::reviews::standing(&l, phase);
     let raised = crate::reviews::raised(&l, phase);
     let spot_check = crate::spot::standing(&l, phase);
+    let after_merge =
+        crate::after_merge::standing(&l, phase, &p.checks.after_merge(), tip.as_ref());
     let mut text = format!(
-        "{list}\n\n{}\n{}\n\nreviewed {phase}{at}",
+        "{list}\n\n{}\n{}\n{}\nreviewed {phase}{at}",
         crate::reviews::block(&reviews, &raised),
-        spot_check.line()
+        spot_check.line(),
+        crate::render::after_merge::lines(&after_merge)
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
     );
     let (spot_checks, spot_findings) = crate::render::spot_review(&l, phase)?;
     for pick in &spot_checks {
@@ -166,6 +172,7 @@ pub fn run(
             spot_check,
             reviews,
             raised,
+            after_merge,
         },
     ))
 }

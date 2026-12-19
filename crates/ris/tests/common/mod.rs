@@ -4,7 +4,6 @@
 #![allow(dead_code)]
 
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -18,48 +17,22 @@ mod stand_in;
 #[allow(unused_imports)]
 pub use first_run::first_run;
 #[allow(unused_imports)]
-pub use ris::{RIS, program_command, ris, ris_command};
+pub use ris::{RIS, lands, program_command, ris, ris_command, work_after, worked};
 #[allow(unused_imports)]
 pub use run::{Run, describe, exited, finish, finish_within, stop};
 #[allow(unused_imports)]
 pub use seat::{run_described, until_seats};
 #[allow(unused_imports)]
-pub use sources::{Call, Called, calls, parse_rust, test_sources, tests_dir};
+pub use sources::{Call, Called, calls, nodes, parse_rust, rust_sources, test_sources, tests_dir};
 #[allow(unused_imports)]
 pub use stand_in::stand_in;
 
-/// The longest a test waits for a condition that a working `ris` meets
-/// in well under a second, or for a process it started to end. Seats
-/// run their checks at the same time, each a full workspace test run,
-/// and on a machine loaded that way a bound of seconds is passed by
-/// tests that would have succeeded; this one is long enough that only
-/// a condition that never holds, or a process that never ends, reaches
-/// it. It bounds a hang and is no measure of speed. A wait ends as soon
-/// as its condition holds.
-pub const DEADLINE: Duration = Duration::from_secs(180);
-
-/// Wait until `done` holds, looking again every 50 ms, or fail naming
-/// `what` once [`DEADLINE`] has passed.
-pub fn until(what: &str, done: impl FnMut() -> bool) {
-    until_within(DEADLINE, done, || what.to_owned());
-}
-
-/// Wait until `done` holds, looking again every 50 ms, or fail once
-/// `bound` has passed with the text `failed` gives, which is worked out
-/// only then. Every wait of the tests is this one loop.
-pub fn until_within(
-    bound: Duration,
-    mut done: impl FnMut() -> bool,
-    failed: impl FnOnce() -> String,
-) {
-    let start = Instant::now();
-    while !done() {
-        if start.elapsed() >= bound {
-            panic!("timed out: {}", failed());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
+/// The tests' one wait and its deadline, from the file the library's
+/// unit tests use too, so that both are stated once.
+#[path = "../../src/tests/until.rs"]
+mod until;
+#[allow(unused_imports)]
+pub(crate) use until::{DEADLINE, found_within, settled_within, until, until_some, until_within};
 
 /// A fixed git identity for the `ris` a test runs. `ris` itself makes
 /// commits (the closing merge, the rebase inside `ris merge`), and a

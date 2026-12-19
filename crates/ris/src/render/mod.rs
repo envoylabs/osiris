@@ -13,15 +13,18 @@
 //! them share, and the shorter outputs (ready, the inbox, a decision's
 //! case, the review queue), are here.
 
+pub mod after_merge;
 mod backlog;
 pub mod brief;
 mod decisions;
 pub mod help;
+pub mod merge_line;
 pub mod metrics;
 mod progress;
 pub mod push;
 mod report;
 mod show;
+mod state_style;
 mod summary;
 mod work;
 
@@ -894,18 +897,10 @@ ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<has
 /// with `every` all of them.
 ///
 /// `checks` is what running the person's action checks did before
-/// this, which goes ahead of the text and into the data. `commits`
-/// says, for each done item a seat has in hand, whether its branch
-/// carries the item's commit; an item it leaves out is one git could
-/// not say for.
-pub fn inbox(
-    l: &Loaded,
-    actor: &Actor,
-    every: bool,
-    checks: Vec<String>,
-    commits: &BTreeMap<ItemId, bool>,
-) -> Output {
-    let (text, mut data) = inbox_in(l, actor, Scope::All, every, commits);
+/// this, which goes ahead of the text and into the data. `held` is what
+/// the shell read of the items a seat has in hand ([`Held`]).
+pub fn inbox(l: &Loaded, actor: &Actor, every: bool, checks: Vec<String>, held: &Held) -> Output {
+    let (text, mut data) = inbox_in(l, actor, Scope::All, every, held);
     let text = with_checks(text, &checks);
     match &mut data {
         schema::Inbox::Person { checks: c, .. } | schema::Inbox::Seat { checks: c, .. } => {
@@ -927,13 +922,13 @@ fn with_checks(text: String, checks: &[String]) -> String {
 /// The inbox with the person's decisions limited to `scope`. Held items
 /// and person actions are not phase work and always show; a seat's
 /// messages are its current ones, or with `every` all of them.
-/// `commits` is as `inbox` takes it.
+/// `held` is as `inbox` takes it.
 fn inbox_in(
     l: &Loaded,
     actor: &Actor,
     scope: Scope,
     every: bool,
-    commits: &BTreeMap<ItemId, bool>,
+    held: &Held,
 ) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
@@ -977,25 +972,64 @@ fn inbox_in(
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name, every, commits),
+        Actor::Agent(name) => agent_inbox(l, name, every, held),
     }
 }
 
-/// What an item a seat has in hand needs next, as a command line: for
-/// one it claimed, its work and `ris done`; for one it finished, its
-/// commit where `commits` says the branch has none, or does not know,
-/// and then `ris merge`.
-fn next_for_held(i: &Item, commits: &BTreeMap<ItemId, bool>) -> String {
+/// What the shell read of the items a seat has in hand, for its inbox.
+#[derive(Clone, Debug, Default)]
+pub struct Held {
+    /// For each done item, whether the seat's branch carries its commit;
+    /// an item left out is one git could not say for.
+    pub commits: BTreeMap<ItemId, bool>,
+    /// The items whose hand-over's work runs now (`crate::work`).
+    pub working: std::collections::BTreeSet<ItemId>,
+    /// For each item whose latest hand-over's work ended without its
+    /// merge landing, what that work printed of why, as
+    /// `crate::hand::not_landed` lets it be shown: the failure the seat
+    /// is started for, which its inbox shows first.
+    pub failed: BTreeMap<ItemId, String>,
+}
+
+/// What the inbox shows in place of what a hand-over's work printed,
+/// where the log records no failure of the item since its hand-over.
+pub fn work_unrecorded() -> &'static str {
+    "(not shown: its work ended without success, and ris recorded no failure of it since the \
+     hand-over)"
+}
+
+/// What the inbox shows in place of what a hand-over's work printed,
+/// where the text checks refuse it for holding `category`, which is
+/// named, and never the match.
+pub fn work_left_out(category: ris_core::text::Category) -> String {
+    format!(
+        "(left out: what it printed holds {}, which the text checks refuse)",
+        category.description()
+    )
+}
+
+/// What an item a seat has in hand needs next, as a command line: none
+/// while its hand-over's work runs but the end of the session; else its
+/// fix where its hand-over failed, its commit where `held` says the
+/// branch has none or does not know, and then `ris done`, which hands it
+/// over.
+fn next_for_held(i: &Item, held: &Held) -> String {
     let id = i.id;
-    match (&i.state, commits.get(&id)) {
-        (ItemState::Done { .. }, Some(true)) => format!("ris merge {id}"),
+    if held.working.contains(&id) {
+        return "it is handed over: ris runs its checks and its merge; end your session".to_owned();
+    }
+    if held.failed.contains_key(&id) {
+        return format!("fix what failed, above; change its one commit; then ris done {id}");
+    }
+    match (&i.state, held.commits.get(&id)) {
+        (ItemState::Done { .. }, Some(true)) => format!("ris done {id}, which hands it over"),
         (ItemState::Done { .. }, Some(false)) => {
-            format!("commit it once, with its trailers, then ris merge {id}")
+            format!("commit it once, with its trailers, then ris done {id}")
         }
         (ItemState::Done { .. }, None) => format!(
-            "commit it once, with its trailers, if your branch has no commit for it, then ris merge {id}"
+            "commit it once, with its trailers, if your branch has no commit for it, then ris done {id}"
         ),
-        _ => format!("finish it, then ris done {id}"),
+        _ => format!("finish it, commit it once with its trailers, then ris done {id}"),
     }
 }
 
@@ -1004,12 +1038,7 @@ fn next_for_held(i: &Item, commits: &BTreeMap<ItemId, bool>) -> String {
 /// then one line counting the earlier ones and naming the flag that
 /// shows them; with `every`, the earlier ones follow, newest first, in
 /// place of the count.
-fn agent_inbox(
-    l: &Loaded,
-    name: &AgentName,
-    every: bool,
-    commits: &BTreeMap<ItemId, bool>,
-) -> (String, schema::Inbox) {
+fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (String, schema::Inbox) {
     let held: Vec<&Item> = l.state.in_hand(name).collect();
     let messages: Vec<&Message> = l.state.messages.iter().filter(|m| &m.to == name).collect();
     let (current, earlier): (Vec<&Message>, Vec<&Message>) = messages
@@ -1018,6 +1047,17 @@ fn agent_inbox(
         .copied()
         .partition(|m| is_current(l, m));
     let mut s = String::new();
+    // What failed of a hand-over comes first: it is what the seat was
+    // started for.
+    for (item, why) in held.iter().filter_map(|i| read.failed.get_key_value(&i.id)) {
+        s.push_str(&format!(
+            "{item}: its hand-over did not land; its work said:\n{}\n",
+            why.lines()
+                .map(|line| format!("  {line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ));
+    }
     if held.is_empty() {
         s.push_str("holding nothing; see `ris ready`\n");
     } else {
@@ -1025,7 +1065,7 @@ fn agent_inbox(
             s.push_str(&format!(
                 "holding {}\n  next: {}\n",
                 item_line(l, i),
-                next_for_held(i, commits)
+                next_for_held(i, read)
             ));
         }
         s.push_str("finish what you hold before you claim another\n");
@@ -1071,7 +1111,7 @@ fn agent_inbox(
                 .iter()
                 .map(|i| schema::HeldNext {
                     item: i.id,
-                    next: next_for_held(i, commits),
+                    next: next_for_held(i, read),
                 })
                 .collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
@@ -1155,10 +1195,24 @@ pub fn audit_queue(
     } else {
         format!("spot check due for {phase}: ris audit --spot-check")
     });
-    let text = match spot {
+    let listed = match spot {
         Some(next) if nothing => next,
         Some(next) => format!("{listed}\n{next}"),
         None => listed,
+    };
+    // A check that fails after merges comes first: the phase's work
+    // fails it until a fix lands.
+    let failed: Vec<schema::AfterMergeRun> = match (actor, l.state.open_phase()) {
+        (Actor::Agent(_), Some(phase)) => crate::after_merge::failed_after(l, phase.id, 0)
+            .into_iter()
+            .map(crate::after_merge::run_json)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let text = if failed.is_empty() {
+        listed
+    } else {
+        format!("{}\n{listed}", after_merge::failed_lines(&failed))
     };
     Output::of(
         text,
@@ -1167,6 +1221,7 @@ pub fn audit_queue(
             spot_check_drawn: drawn,
             queue: queue.iter().map(|i| item_json(l, i)).collect(),
             reviews_due: reviews,
+            after_merge_failed: failed,
         }),
     )
 }

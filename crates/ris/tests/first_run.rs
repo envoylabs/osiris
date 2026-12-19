@@ -7,7 +7,7 @@
 //! at once. The script appends a line to a file each time it runs, so
 //! the number of lines is the number of runs.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::PathBuf;

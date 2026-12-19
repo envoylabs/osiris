@@ -74,3 +74,84 @@ pub fn program_command(program: &Path, dir: &Path, agent: Option<&str>) -> Comma
 pub fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
     ris_command(dir, Some(agent)).args(args).run()
 }
+
+/// `ris done` or `ris merge` (in `args`) in `dir` as `agent`, and then
+/// the work it started apart from itself (`ris::work`), waited for to its
+/// end: what the command printed followed by what the work printed, with
+/// the work's exit code, as though the command had waited for it. A
+/// command refused before it hands anything over is that refusal. The
+/// work's files are read where ris keeps them, under the project's
+/// `.osiris/work/`, as a test reads ris's other files.
+pub fn worked(dir: &Path, agent: &str, args: &[&str]) -> Output {
+    work_after(dir, args, ris(dir, agent, args))
+}
+
+/// As [`worked`], for the command `args` already run in `dir`, which
+/// printed `asked`: for a test that runs ris with an environment of its
+/// own.
+pub fn work_after(dir: &Path, args: &[&str], asked: Output) -> Output {
+    use std::os::unix::process::ExitStatusExt;
+    if !asked.status.success() {
+        return asked;
+    }
+    let work = work_dir(dir, args);
+    super::until(
+        &format!("the work of `ris {}` to end", args.join(" ")),
+        || !locked(&work.join("out")),
+    );
+    let read = |name: &str| std::fs::read(work.join(name)).unwrap_or_default();
+    // A worker that left no exit code died; it is read as a failure.
+    let code = String::from_utf8_lossy(&read("exit"))
+        .trim()
+        .parse::<i32>()
+        .unwrap_or(1);
+    Output {
+        status: std::process::ExitStatus::from_raw(code << 8),
+        stdout: [asked.stdout, read("out")].concat(),
+        stderr: [asked.stderr, read("err")].concat(),
+    }
+}
+
+/// As [`worked`], for work that is to succeed: what the command and its
+/// work printed to standard output; the test fails with their error
+/// output where either failed.
+pub fn lands(dir: &Path, agent: &str, args: &[&str]) -> String {
+    let out = worked(dir, agent, args);
+    assert!(
+        out.status.success(),
+        "ris {} and its work: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The directory of the work `args` (`done I-n` or `merge I-n`, after
+/// any flags) asks for, under the project whose checkout or worktree
+/// `dir` is.
+fn work_dir(dir: &Path, args: &[&str]) -> std::path::PathBuf {
+    let at = args
+        .iter()
+        .position(|a| matches!(*a, "done" | "merge"))
+        .unwrap_or_else(|| panic!("`ris {}` is neither done nor merge", args.join(" ")));
+    let item = args[at + 1];
+    let n = item.trim_start_matches("I-").trim_start_matches('I');
+    let common = Command::new("git")
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .current_dir(dir)
+        .run();
+    let common = std::path::PathBuf::from(String::from_utf8_lossy(&common.stdout).trim());
+    let root = common.parent().expect("a git directory has a parent");
+    root.join(".osiris/work")
+        .join(format!("I-{n}.{}", args[at]))
+}
+
+/// Whether a process holds the lock on the file at `path` exclusively,
+/// as a worker holds its output: a shared probe cannot take it.
+fn locked(path: &Path) -> bool {
+    std::fs::File::open(path).is_ok_and(|f| match f.try_lock_shared() {
+        Ok(()) => f.unlock().is_err(),
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(std::fs::TryLockError::Error(_)) => false,
+    })
+}

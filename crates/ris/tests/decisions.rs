@@ -4,7 +4,7 @@
 //! fits `page.decisions` of the committed schema with every object
 //! closed.
 
-mod common;
+use crate::common;
 use common::Run as _;
 
 use std::fs;

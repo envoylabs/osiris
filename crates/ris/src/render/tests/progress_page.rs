@@ -62,7 +62,7 @@ fn first() -> Value {
             "set_aside": ["I-2"], "not_started": 1,
             "open_decisions": ["D-1"], "follow_ups": 0, "faults": [], "running": ["heron"],
             "ready_to_close": false, "reviewed": false, "reviews": [],
-            "spot_check": {"state": "missing"}
+            "spot_check": {"state": "missing"}, "after_merge": []
         },
         "next_phase": null,
         "items": [
@@ -94,10 +94,12 @@ fn first() -> Value {
             {"seat": "heron", "role": "lead", "running": true, "claim": "I-3",
              "claim_state": "claimed",
              "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
-             "stopped": null, "attended": false, "next": null},
+             "stopped": null, "attended": false, "next": null,
+             "merge_line": {"ahead": 1, "merging": "I-9", "merging_seat": "kite",
+                            "merging_seconds": 240}},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
-             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": []},
-             "attended": false, "next": "ris up wren"}
+             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []},
+             "attended": false, "next": "ris up wren", "merge_line": null}
         ],
         "decisions": [
             {"id": "D-1", "class": "substantive", "by": seat("rook"), "about": "I-2",
@@ -176,8 +178,8 @@ fn work_ready() -> Value {
     doc["seats"].as_array_mut().unwrap().push(json!({
         "seat": "rook", "role": "builder", "running": false, "claim": null,
         "claim_state": null, "activity": null,
-        "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"]},
-        "attended": false, "next": "ris up rook"
+        "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"], "waits_on": []},
+        "attended": false, "next": "ris up rook", "merge_line": null
     }));
     doc
 }
@@ -254,7 +256,8 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
     assert_eq!(
         s["seats"],
         json!([
-            "heron lead running, on I-3last 2m ago: Bash: cargo test",
+            "heron lead running, on I-3; it waits its turn to merge: I-9 (kite) is being \
+             merged, for 4m, and 1 merge is ahead of itlast 2m ago: Bash: cargo test",
             "wren auditor stopped: nothing left to claim, idle; ris up wren"
         ])
     );
@@ -599,6 +602,21 @@ fn the_page_carries_the_script_that_asks_for_each_later_document() {
     let (_, data, script) = parts(&html, DATA);
     assert!(html.find(script).unwrap() > follows);
     assert!(data.contains("/*FOLLOW*/"));
+}
+
+/// The page on its own holds the states' colours once, in an element of
+/// its own, and a document holding their placeholder does not take
+/// their place.
+#[test]
+fn the_page_carries_the_colours_of_the_states() {
+    let stated = format!("<style>{}</style>", crate::render::state_style::STATES);
+    let plain = embed(&first());
+    assert_eq!(plain.matches(&stated).count(), 1);
+    assert!(!plain.contains("/*STATES*/"));
+    let html = embed(&json!({"line": "/*STATES*/"}));
+    assert_eq!(html.matches(&stated).count(), 1);
+    let (_, data, _) = parts(&html, DATA);
+    assert!(data.contains("/*STATES*/"));
 }
 
 /// Where the following script is there, as in the window, the page

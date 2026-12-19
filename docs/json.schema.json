@@ -191,6 +191,130 @@
         }
       ]
     },
+    "AfterMergeCheck": {
+      "description": "Where a check that runs after merges stands on the head of the open\nphase's work, as `ris phase close` reads it.",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "last_passed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit its latest passing run in the phase was on; null when\nnone passed."
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AfterMergeRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its latest run in the phase; null when it has not run."
+        },
+        "on_tip": {
+          "$ref": "#/$defs/OnTip"
+        },
+        "tip": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The head of the phase's work; null when it cannot be read, as in\na project that is not in git."
+        }
+      },
+      "required": [
+        "check",
+        "on_tip",
+        "tip",
+        "last_run",
+        "last_passed"
+      ],
+      "type": "object"
+    },
+    "AfterMergeRan": {
+      "description": "`ris after-merge`: the runs it recorded, of each check that\nruns after merges, on `commit`, the head of the open phase's work.",
+      "properties": {
+        "commit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit they ran on; null when none ran, there being no phase\nopen, no check that runs after merges, or another run going."
+        },
+        "none_because": {
+          "description": "Why none ran, in words; null when they ran.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remade": {
+          "description": "Whether the worktree they run in was removed and made again\nbefore they ran, for want of the mark ris writes there each time\nit checks a commit out in it; false when none ran.",
+          "type": "boolean"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/AfterMergeRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commit",
+        "runs",
+        "none_because",
+        "remade"
+      ],
+      "type": "object"
+    },
+    "AfterMergeRun": {
+      "description": "One run of a check that runs after merges, as the log records it.",
+      "properties": {
+        "check": {
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitHash"
+        },
+        "evidence": {
+          "$ref": "#/$defs/EvidenceId"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "since": {
+          "description": "The phase's merges since the check's last run that passed, up to\nthe one that made `commit`.",
+          "items": {
+            "$ref": "#/$defs/ItemId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "check",
+        "commit",
+        "passed",
+        "evidence",
+        "since"
+      ],
+      "type": "object"
+    },
     "AgentName": {
       "description": "An agent's configured name: a durable pseudonym for a seat, never a\nreal person's name. The configuration that declares it is scanned\nlike any other free text.",
       "type": "string"
@@ -245,6 +369,13 @@
     "AuditQueue": {
       "description": "`ris audit` with no item.",
       "properties": {
+        "after_merge_failed": {
+          "description": "The checks that run after merges whose latest run on the open\nphase's work failed, each that run: for an auditor to take to the\nmerge at fault. Empty with none, and for the person.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeRun"
+          },
+          "type": "array"
+        },
         "queue": {
           "items": {
             "$ref": "#/$defs/Item"
@@ -279,7 +410,8 @@
       },
       "required": [
         "queue",
-        "reviews_due"
+        "reviews_due",
+        "after_merge_failed"
       ],
       "type": "object"
     },
@@ -1074,13 +1206,38 @@
           "type": "string"
         },
         {
+          "const": "PhaseCheckRan",
+          "description": "Recording a run of a check that runs after merges, on the head of\nthe open phase's work.",
+          "type": "string"
+        },
+        {
           "const": "MergeChecked",
           "description": "Recording that a merge vetted and checked an item's commit.",
           "type": "string"
         },
         {
+          "const": "MergeAsked",
+          "description": "Recording that a done item's merge was asked for: its place in\nthe line of merges.",
+          "type": "string"
+        },
+        {
+          "const": "MergeLeft",
+          "description": "Recording that a merge asked for left the line, neither made nor\nrefused for a recorded reason.",
+          "type": "string"
+        },
+        {
+          "const": "WorkBegin",
+          "description": "Recording that a worker began an item's checks or its merge.",
+          "type": "string"
+        },
+        {
           "const": "PhasePushed",
           "description": "Recording when a closed phase's work reached the remote.",
+          "type": "string"
+        },
+        {
+          "const": "HandOver",
+          "description": "The holder handing a claimed or done item over, for ris to run\nits checks and then its merge with no agent running.",
           "type": "string"
         },
         {
@@ -1121,6 +1278,11 @@
         {
           "const": "Pause",
           "description": "The person pausing seats, or resuming them.",
+          "type": "string"
+        },
+        {
+          "const": "Up",
+          "description": "The person bringing seats up, for the supervisor to start.",
           "type": "string"
         },
         {
@@ -1503,25 +1665,6 @@
         "built_at",
         "stale_after_seconds",
         "look_error"
-      ],
-      "type": "object"
-    },
-    "Done": {
-      "description": "`ris done`.",
-      "properties": {
-        "evidence": {
-          "items": {
-            "$ref": "#/$defs/EvidenceId"
-          },
-          "type": "array"
-        },
-        "item": {
-          "$ref": "#/$defs/ItemId"
-        }
-      },
-      "required": [
-        "item",
-        "evidence"
       ],
       "type": "object"
     },
@@ -2042,6 +2185,26 @@
       ],
       "type": "object"
     },
+    "HandedOver": {
+      "description": "`ris done` as a seat runs it: the item handed over at `commit`, its\nchecks and then its merge to run with no agent running. `started` is\nfalse where its work was running already.",
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "commit",
+        "started"
+      ],
+      "type": "object"
+    },
     "Hash": {
       "description": "A SHA-256 hash: 64 lowercase hex characters.",
       "pattern": "^[0-9a-f]{64}$",
@@ -2054,7 +2217,7 @@
           "$ref": "#/$defs/ItemId"
         },
         "next": {
-          "description": "In words, ending in the command that carries it on: `ris done`\nfor a claimed item, `ris merge` for a done one, after its commit\nwhere the seat's branch has none.",
+          "description": "In words, ending in the command that carries it on, `ris done`,\nafter its commit where the seat's branch has none, or its fix\nwhere its hand-over failed; while it is handed over, the end of\nthe session.",
           "type": "string"
         }
       },
@@ -3293,6 +3456,17 @@
         }
       ]
     },
+    "MergeAsked": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Merged"
+        },
+        {
+          "$ref": "#/$defs/MergeRequested"
+        }
+      ],
+      "description": "`ris merge`: the merge of an item that has landed, or the merge of\none now in the line."
+    },
     "MergeReason": {
       "description": "The stage that kept a merge from landing. Contains no command output.",
       "enum": [
@@ -3305,8 +3479,24 @@
       ],
       "type": "string"
     },
+    "MergeRequested": {
+      "description": "`ris merge`, for an item whose merge is now in the line. `started`\nis false where it was running already.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "started"
+      ],
+      "type": "object"
+    },
     "Merged": {
-      "description": "`ris merge`.",
+      "description": "`ris merge`, for an item whose merge has landed.",
       "properties": {
         "commit": {
           "type": "string"
@@ -3758,6 +3948,15 @@
       ],
       "type": "object"
     },
+    "OnTip": {
+      "description": "How a check that runs after merges stands on the head of the phase's\nwork: `passed` or `failed`, as its latest run there came out, or\n`waiting`, where it has not run there yet.",
+      "enum": [
+        "passed",
+        "failed",
+        "waiting"
+      ],
+      "type": "string"
+    },
     "Phase": {
       "properties": {
         "goal": {
@@ -4175,6 +4374,13 @@
     "PhaseReviewed": {
       "description": "`ris phase review`: the review recorded, and what it covered.",
       "properties": {
+        "after_merge": {
+          "description": "Where each check that runs after merges stands on the head of the\nphase's work; empty with no such check.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeCheck"
+          },
+          "type": "array"
+        },
         "map": {
           "anyOf": [
             {
@@ -4248,13 +4454,21 @@
         "map",
         "spot_check",
         "reviews",
-        "raised"
+        "raised",
+        "after_merge"
       ],
       "type": "object"
     },
     "PhaseState": {
       "description": "Where the open phase stands. Its items that are not superseded are\neach in one of `merged`, `in_progress`, `set_aside` and\n`not_started`, which add up to `items`.",
       "properties": {
+        "after_merge": {
+          "description": "Where each check that runs after merges stands on the head of the\nphase's work; empty with no such check.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeCheck"
+          },
+          "type": "array"
+        },
         "faults": {
           "description": "Seats with a setup fault reported in their latest run.",
           "items": {
@@ -4352,7 +4566,8 @@
         "ready_to_close",
         "reviewed",
         "spot_check",
-        "reviews"
+        "reviews",
+        "after_merge"
       ],
       "type": "object"
     },
@@ -4384,6 +4599,26 @@
         "start",
         "end",
         "changed"
+      ],
+      "type": "object"
+    },
+    "Process": {
+      "description": "A process as it named itself when it began: its process id and the\nprocess group it was in. The log holds one for each process `ris`\nmay later stop (a seat's run, a worker), and `ris` stops no process\nit reads of anywhere else.",
+      "properties": {
+        "group": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "group"
       ],
       "type": "object"
     },
@@ -5082,6 +5317,31 @@
           },
           "required": [
             "seat_paused"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The seat was brought down at its commit (`ris down --at-commit`):\nits merge of the item waits for `ris up`.",
+          "properties": {
+            "merge_waits_for_up": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "seat": {
+                  "$ref": "#/$defs/AgentName"
+                }
+              },
+              "required": [
+                "seat",
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "merge_waits_for_up"
           ],
           "type": "object"
         },
@@ -6145,6 +6405,38 @@
       ],
       "type": "object"
     },
+    "SeatMergeLine": {
+      "description": "What a merge that waits its turn in the line of merges waits for.",
+      "properties": {
+        "ahead": {
+          "description": "How many merges are ahead of this one, the one being merged\namong them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merging": {
+          "$ref": "#/$defs/ItemId",
+          "description": "The item being merged now."
+        },
+        "merging_seat": {
+          "description": "The seat that item's merge is for.",
+          "type": "string"
+        },
+        "merging_seconds": {
+          "description": "For how many seconds that merge has had its turn.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ahead",
+        "merging",
+        "merging_seat",
+        "merging_seconds"
+      ],
+      "type": "object"
+    },
     "SeatMergeLock": {
       "description": "Where a merge running apart from its command stands with the merge\nlock, as the merge that holds it records.",
       "properties": {
@@ -6234,6 +6526,10 @@
           },
           "type": "array"
         },
+        "finishing": {
+          "description": "Brought up by `ris up --finish` to finish what it holds and take\nnothing new, its run not yet stopped.",
+          "type": "boolean"
+        },
         "held_by": {
           "description": "What holds the seat on that agent tool, a line each, where that\nis not the per-role list of commands; empty where it is.",
           "items": {
@@ -6294,6 +6590,17 @@
         "seat": {
           "type": "string"
         },
+        "stop_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StopAt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How far a paused seat goes before it stops, as `ris down` was\ngiven it: `claim`, `commit` or `now`; null where it is not paused."
+        },
         "stopped": {
           "anyOf": [
             {
@@ -6339,6 +6646,8 @@
         "behind",
         "uncommitted",
         "paused",
+        "stop_at",
+        "finishing",
         "running",
         "activity",
         "faults",
@@ -6388,6 +6697,17 @@
         "item": {
           "$ref": "#/$defs/ItemId"
         },
+        "merge_line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatMergeLine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a merge that waits its turn in the line of merges, which are\nmade in the order they were asked for: what it waits for. Null\nfor the work of `ris done` while its checks run, for a merge whose\nturn it is, and for one that has not asked yet."
+        },
         "merge_lock": {
           "anyOf": [
             {
@@ -6397,7 +6717,11 @@
               "type": "null"
             }
           ],
-          "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done`, and where no merge records holding the lock."
+          "description": "For a merge, where it stands with the merge lock: null for the\nwork of `ris done` while its checks run, and where no merge\nrecords holding the lock."
+        },
+        "stage": {
+          "$ref": "#/$defs/WorkStage",
+          "description": "Where the item it works stands: `checks`, its checks running (the\nwork of `ris done` on an item not yet done); `merge_line`, its\nmerge waiting its turn or the merge lock; `merging`, its merge\nholding the lock."
         },
         "waited": {
           "description": "Whether a command waits for it. False once every command that\nwaited was cut off: the work runs on to its end all the same,\nand the command run again joins it.",
@@ -6408,7 +6732,9 @@
         "item",
         "command",
         "waited",
-        "merge_lock"
+        "merge_lock",
+        "stage",
+        "merge_line"
       ],
       "type": "object"
     },
@@ -6896,6 +7222,13 @@
     "Status": {
       "description": "`ris status`.",
       "properties": {
+        "after_merge": {
+          "description": "Where each check that runs after merges stands on the head of the\nopen phase's work; empty with no phase open or no such check.",
+          "items": {
+            "$ref": "#/$defs/AfterMergeCheck"
+          },
+          "type": "array"
+        },
         "follow_ups": {
           "description": "How many taken decisions wait for a follow-up: what `ris\ndecision follow-ups` lists, held by a seat or not.",
           "format": "uint",
@@ -6924,13 +7257,19 @@
               "type": "null"
             }
           ]
+        },
+        "supervisor": {
+          "$ref": "#/$defs/Supervisor",
+          "description": "Whether the supervisor, which starts the seats, is alive."
         }
       },
       "required": [
         "seats",
         "follow_ups",
         "spot_check",
-        "reviews"
+        "reviews",
+        "supervisor",
+        "after_merge"
       ],
       "type": "object"
     },
@@ -6969,6 +7308,26 @@
       ],
       "type": "object"
     },
+    "StopAt": {
+      "description": "How far a seat the person pauses goes before it stops (`ris down`).",
+      "oneOf": [
+        {
+          "const": "claim",
+          "description": "It finishes and hands over what it holds, which ris checks and\nmerges, and stops at its next claim: the pause there was before\nthe others.",
+          "type": "string"
+        },
+        {
+          "const": "commit",
+          "description": "It finishes and hands over what it holds; ris checks it, its\nmerge waits for `ris up`, and the seat stops there.",
+          "type": "string"
+        },
+        {
+          "const": "now",
+          "description": "Its agent, and any checks or merge of its, are ended at once.",
+          "type": "string"
+        }
+      ]
+    },
     "Stopped": {
       "description": "Why a seat that is not running stopped, read from how its latest\nrun ended and from the log.",
       "properties": {
@@ -6980,7 +7339,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the process that ran it waits to start it again\nonce there is more for its role.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the supervisor, which is alive, will start it\nagain once there is more for its role.",
           "type": "string"
         },
         "resets": {
@@ -6989,12 +7348,20 @@
             "string",
             "null"
           ]
+        },
+        "waits_on": {
+          "description": "For `waiting`: what the items the seat had when its run stopped,\nin hand or set aside, wait for, each in a few words, any of which\nhas the supervisor start it again; empty where it had none, and\nfor any other reason.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
         "reason",
         "resets",
-        "ready"
+        "ready",
+        "waits_on"
       ],
       "type": "object"
     },
@@ -7379,6 +7746,102 @@
         },
         {
           "additionalProperties": false,
+          "description": "The merge of a done item was asked for by `seat`, which holds\nit. Merges are made one at a time in the order of these records;\nan item's stands until its merge is made (`ItemMerged`), refused\n(`MergeRefused`) or leaves the line (`MergeLeft`).",
+          "properties": {
+            "event": {
+              "const": "merge_asked",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A merge that was asked for left the line of merges with the\nmerge neither made nor refused for a recorded reason: its process\nis gone, or it could not be set up.",
+          "properties": {
+            "event": {
+              "const": "merge_left",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The seat that holds an item handed it over at `commit` (`ris\ndone`): ris runs its checks on that commit and then its merge,\nwith no agent running, and the seat's session ends. The item's\nstate does not change; its checks and its merge record their own.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "item_handed_over",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "by",
+            "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A worker began: the process that does the work of `by`'s `ris\ndone` or `ris merge` of `item` apart from the command, as it\nnamed itself, a record that nothing signals by; the latest for an\nitem and a kind is the one that stands.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "event": {
+              "const": "work_begun",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "kind": {
+              "$ref": "#/$defs/WorkKind"
+            },
+            "process": {
+              "$ref": "#/$defs/Process"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "kind",
+            "by",
+            "process"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The person replaced a ready or blocked item with another.",
           "properties": {
             "by": {
@@ -7501,7 +7964,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.",
           "properties": {
             "by": {
               "anyOf": [
@@ -7522,6 +7985,16 @@
                 "$ref": "#/$defs/ItemId"
               },
               "type": "array"
+            },
+            "process": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Process"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "seat": {
               "$ref": "#/$defs/AgentName"
@@ -7633,8 +8106,11 @@
         },
         {
           "additionalProperties": false,
-          "description": "The person paused a seat: its next claim or audit is refused\nuntil it is resumed. What it holds now it finishes.",
+          "description": "The person paused a seat: its next claim or audit is refused\nuntil it is resumed. How far it goes before it stops is `at`, left\nout for a pause at its next claim, where what it holds now it\nfinishes and merges.",
           "properties": {
+            "at": {
+              "$ref": "#/$defs/StopAt"
+            },
             "event": {
               "const": "seat_paused",
               "type": "string"
@@ -7655,6 +8131,27 @@
             "event": {
               "const": "seat_resumed",
               "type": "string"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The person brought a seat up (`ris up`): the supervisor starts it\nuntil its next run starts, or a setup fault is recorded for it,\nwhichever comes first. With `finish` (left out when false), the\nseat is brought up to finish what it holds and take nothing new:\nit is not paused while its run goes, its claims are refused, and\nthe run's stop pauses it.",
+          "properties": {
+            "event": {
+              "const": "seat_up",
+              "type": "string"
+            },
+            "finish": {
+              "type": "boolean"
             },
             "seat": {
               "$ref": "#/$defs/AgentName"
@@ -8119,6 +8616,47 @@
         },
         {
           "additionalProperties": false,
+          "description": "A check that runs after merges (`when = \"after-merge\"`) ran on\n`commit`, the head of the phase's work, with no agent. `since` is\nthe phase's merges that landed after the check's last run that\npassed, up to the one that made `commit`: on a failure, the\nmerges one of which is at fault.",
+          "properties": {
+            "check": {
+              "$ref": "#/$defs/CheckId"
+            },
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "phase_check_ran",
+              "type": "string"
+            },
+            "evidence": {
+              "$ref": "#/$defs/EvidenceId"
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "phase": {
+              "$ref": "#/$defs/PhaseId"
+            },
+            "since": {
+              "items": {
+                "$ref": "#/$defs/ItemId"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "event",
+            "phase",
+            "check",
+            "commit",
+            "passed",
+            "evidence",
+            "since"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "about": {
               "anyOf": [
@@ -8216,6 +8754,10 @@
             "$ref": "#/$defs/SummarySeat"
           },
           "type": "array"
+        },
+        "supervisor": {
+          "$ref": "#/$defs/Supervisor",
+          "description": "Whether the supervisor, which starts the seats, is alive."
         }
       },
       "required": [
@@ -8228,7 +8770,8 @@
         "next_phase",
         "carried_over",
         "checks",
-        "seats"
+        "seats",
+        "supervisor"
       ],
       "type": "object"
     },
@@ -8263,6 +8806,17 @@
             "string",
             "null"
           ]
+        },
+        "merge_line": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SeatMergeLine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the seat's merge waits its turn in the line of merges: what\nit waits for, as `ris status` gives it for the seat's work. Null\nwhere it has no merge waiting."
         },
         "next": {
           "description": "The command that brings a seat that is not running back; null\nwhile it runs, and for an attended seat.",
@@ -8302,7 +8856,8 @@
         "activity",
         "stopped",
         "attended",
-        "next"
+        "next",
+        "merge_line"
       ],
       "type": "object"
     },
@@ -8319,6 +8874,36 @@
       "required": [
         "item",
         "superseded_by"
+      ],
+      "type": "object"
+    },
+    "Supervised": {
+      "description": "`ris supervise`: why the supervisor ended, where it ends without an\nerror.",
+      "properties": {
+        "ended": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ended"
+      ],
+      "type": "object"
+    },
+    "Supervisor": {
+      "description": "Where the project's supervisor stands.",
+      "properties": {
+        "alive": {
+          "description": "The supervisor is alive: it starts the seats when their rules say\n(`crate::supervise`).",
+          "type": "boolean"
+        },
+        "due": {
+          "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, waits for more work, or has checks or a\nmerge running.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "alive",
+        "due"
       ],
       "type": "object"
     },
@@ -8597,6 +9182,23 @@
       ],
       "type": "object"
     },
+    "WorkKind": {
+      "description": "The command whose work runs apart from it, in a worker: `ris done`\nruns an item's checks and then its merge, `ris merge` its merge.",
+      "enum": [
+        "done",
+        "merge"
+      ],
+      "type": "string"
+    },
+    "WorkStage": {
+      "description": "Where a piece of work running apart from its command stands\n([`SeatWork`]).",
+      "enum": [
+        "checks",
+        "merge_line",
+        "merging"
+      ],
+      "type": "string"
+    },
     "Worktree": {
       "description": "`ris worktree`.",
       "properties": {
@@ -8621,6 +9223,9 @@
     },
     "data.action_raise": {
       "$ref": "#/$defs/ActionRaised"
+    },
+    "data.after-merge": {
+      "$ref": "#/$defs/AfterMergeRan"
     },
     "data.audit": {
       "$ref": "#/$defs/Audit"
@@ -8653,7 +9258,7 @@
       "$ref": "#/$defs/FollowUpRef"
     },
     "data.done": {
-      "$ref": "#/$defs/Done"
+      "$ref": "#/$defs/HandedOver"
     },
     "data.down": {
       "$ref": "#/$defs/Down"
@@ -8704,7 +9309,7 @@
       "$ref": "#/$defs/Map"
     },
     "data.merge": {
-      "$ref": "#/$defs/Merged"
+      "$ref": "#/$defs/MergeAsked"
     },
     "data.metrics": {
       "$ref": "#/$defs/Metrics"
@@ -8785,6 +9390,9 @@
     "data.summary": {
       "$ref": "#/$defs/Summary"
     },
+    "data.supervise": {
+      "$ref": "#/$defs/Supervised"
+    },
     "data.up": {
       "$ref": "#/$defs/Up"
     },
@@ -8833,6 +9441,12 @@
             },
             {
               "$ref": "#/$defs/data.down"
+            },
+            {
+              "$ref": "#/$defs/data.supervise"
+            },
+            {
+              "$ref": "#/$defs/data.after-merge"
             },
             {
               "$ref": "#/$defs/data.logs"

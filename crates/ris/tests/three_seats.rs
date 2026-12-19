@@ -9,7 +9,7 @@
 //! recording a person action done. The phase ends with every item
 //! merged and reviewed and the chain verified.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
@@ -189,11 +189,10 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
     assert!(ok(&main, "person", &["show", "A-1"]).contains("open"));
 
     // Lead and builder finish together, and their merges race on two
-    // threads for the one phase branch. Each lands, or the one that
-    // loses is refused cleanly and lands when run again.
-    ok(heron, "heron", &["done", "I-1"]);
+    // threads for the one phase branch: each hands its item over, and
+    // the two hand-overs' merges meet at the lock. Each lands, or the
+    // one that loses is refused cleanly and lands when handed over again.
     commit(heron, "store.txt", "I-1", "heron");
-    ok(&rook, "rook", &["done", "I-2"]);
     commit(&rook, "cli.txt", "I-2", "rook");
     let race: Vec<(PathBuf, &str, &str)> = vec![
         (heron.to_path_buf(), "heron", "I-1"),
@@ -206,7 +205,12 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
             let barrier = barrier.clone();
             std::thread::spawn(move || {
                 std::sync::Barrier::wait(&barrier);
-                (dir.clone(), agent, item, ris(&dir, agent, &["merge", item]))
+                (
+                    dir.clone(),
+                    agent,
+                    item,
+                    common::worked(&dir, agent, &["done", item]),
+                )
             })
         })
         .collect();
@@ -222,7 +226,7 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
                 matches!(out.status.code(), Some(1 | 2)) && !err.trim().is_empty(),
                 "{agent}'s losing merge says why: {err}"
             );
-            ok(dir, agent, &["merge", item]);
+            common::lands(dir, agent, &["done", item]);
         }
     }
     // An agent never audits its own work, lead or builder.
@@ -252,9 +256,8 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
     // I-1 has merged, so the dependent item is free; the builder takes
     // it, and the auditor reviews it too.
     ok(&rook, "rook", &["claim", "I-3"]);
-    ok(&rook, "rook", &["done", "I-3"]);
     commit(&rook, "report.txt", "I-3", "rook");
-    ok(&rook, "rook", &["merge", "I-3"]);
+    common::lands(&rook, "rook", &["done", "I-3"]);
     ok(wren, "wren", &["audit", "I-3"]);
 
     // The phase's record: everything merged and reviewed, the chain

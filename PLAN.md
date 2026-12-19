@@ -2,7 +2,7 @@
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
 2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
-2026-12-02 and 2026-12-15.
+2026-12-02, 2026-12-15, 2026-12-18 and 2026-12-19.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -214,20 +214,31 @@ most projects it is "the tests are green". A phase pauses when its items
 are done or blocked and its substantive decisions are waiting; usually
 nothing needs running at that point, only the decision queue draining.
 
-The checks of `ris done`, and the checks and the merge of `ris merge`,
-run in a process of ris's own, apart from the command that asked for
-them (D-229). The command starts that process, waits for it, and prints
-what it printed with its exit code, so a seat sees what it always saw;
-but the work's life is no longer the life of an agent tool's command,
-which the tool ends at its own limit. A command cut off leaves the work
-running to its end, with its outcome in the log; the same command run
-again for the item joins the work in progress instead of starting it
-again, and once a merge has landed it gives the merge the log records.
-Each piece of work is found by its item under `.osiris/work/`, where a
+A seat commits its item and runs `ris done`, which hands it over
+(D-247): it records `item_handed_over`, starts the item's work in a
+process of ris's own, apart from the command (D-229), and returns at
+once, and the seat's session ends. The work runs the item's checks on
+the commit and, when they pass, its merge when its turn comes, with no
+agent running; a check that passed on the commit is not run again where
+the tree that lands is the same. A seat runs no `ris merge`; `ris merge`
+stays for the person and puts the merge in the line, returning at once
+(D-242). A failed check and a refused merge are recorded in the log, and
+the supervisor starts the seat for them, with what the work printed
+first in its inbox (`hand::Wake::Failed`, `Wake::Refused`). Since any
+seat may write `.osiris/work/`, the inbox shows what a work printed
+only where the log records a failure of the item since its hand-over,
+and only where it passes the text checks; else it says the text was
+left out (`hand::not_landed`). A merge that
+lands starts it where it has more to take (`Wake::Merged`). No seat is
+started while its work runs. `ris done` run again for an item whose work
+runs starts no second copy, and once a merge has landed `ris merge`
+gives the merge the log records. Each piece of work is found by its item under `.osiris/work/`, where a
 lock its process holds for its life tells work that runs from work
-whose process died. `ris down` stops a seat's work with the seat, and
-`ris status` shows the seat waiting on it. Item checks have no deadline
-of ris's own (D-232); a check that hangs is stopped by `ris down`.
+whose process died. Plain `ris down` lets a seat's work run to its end
+(D-240); `ris down --now` has the supervisor stop it with the seat's
+agent, and `ris status` shows the seat waiting on it. Item checks have
+no deadline of ris's own (D-232); a check that hangs is stopped by
+`ris down --now`.
 
 ### Commits
 
@@ -497,7 +508,7 @@ enum Structure {                              // an event's structural part
     SetupFault { seat },                      // a seat's sandbox or permissions lack something
     ConfigChanged { command },                // a command of the person's changed the configuration
     RiskJudged { phase, seat, level },        // an auditor's judgement of one changed file, for the map
-    SeatPaused { seat }, SeatResumed { seat },
+    SeatPaused { seat }, SeatResumed { seat }, SeatUp { seat },
     DecisionRaised { decision, class, by, about, options, recommended },
     DecisionTaken { decision, by, chosen },
     ItemCarries { item, decisions },          // an item names the decisions it carries out
@@ -646,19 +657,63 @@ Functional core, imperative shell; hexagonal between components.
   claim, which it names), finished with an item in hand (one it
   claimed, or one it finished that has not merged), paused by the
   person, a setup fault, or the agent tool's usage limit with the time
-  it resets. A seat whose run finishes normally is started again once
-  there is work for its role: the process that ran it follows the log
-  while the phase is open and starts a fresh session when the role's
-  queue, which for a writing seat begins with the items it has in hand,
-  holds something that was not in it when the run ended (work the seat
-  stopped beside and could not take, an item in hand among it, is no
-  reason), and `ris status` says it is waiting and for what. The wait
-  ends with the phase it started in, even where another opens before
-  the process looks, a pause or `ris down`. `ris seat start`
-  is one run; `ris up` asks for the wait with `--wait`, and
-  `[runner] wait_for_work = false` has it ask for none. A process waits
-  for the log through one port (`log_wait`), which blocks until the
-  log's head has moved past a given point or a deadline passes.
+  it resets.
+- **The supervisor:** one process for a project, `ris supervise`, is
+  the only thing that starts a seat's run (D-238). `ris up` writes to
+  the log which seats the person brought up (`seat_up`) and starts the
+  supervisor where none is alive. `ris down` pauses seats, and its
+  `seat_paused` events say how far each goes: at its next claim, at its
+  commit (`--at-commit`, its hand-over's merge waiting until `ris up`), or at
+  once (`--now`), in which case the seat's run and any checks or merge
+  of its end themselves: each follows the log from its start and kills
+  its own process group when it sees the stop (`process::end_on_stop`),
+  so that no process is ever signalled by a number read from the log or
+  a file a seat may write (D-285, amended 2026-12-19). `ris up --finish` writes
+  `seat_up` with `finish`: the seat is started to finish what it holds,
+  takes nothing new, and is paused again once its run stops.
+  The supervisor is not an agent and nothing is sent to it: it reads
+  the events every command already writes, woken by a write as any
+  process that waits for the log is, and applies fixed rules
+  (`supervise::plan`), a function with no effect from the log, and what
+  the operating system says of the processes holding the seats' runs,
+  to what to do. Each rule has a name and is tested by itself:
+  *gone run* records the stop of a run whose process is gone, looked
+  for again every few seconds while a run is in the log, since a
+  process's end writes nothing; *brought up* starts a seat the person
+  brought up, until its run starts or its start fails, which is
+  recorded as a setup fault; *new work* starts again a seat whose run
+  finished normally once the role's queue, which for a writing seat
+  begins with the items it has in hand, holds something that was not
+  in it when the run ended (work the seat stopped beside and could not
+  take, an item in hand among it, is no reason), while the phase it
+  stopped in is open and `[runner] wait_for_work` is on; and, under the
+  same conditions, *hand* starts again a seat whose items at its stop
+  wait for something that has come since (a finished item's merge
+  refused, the decision or the item one set aside waits on taken or
+  merged, a message about one or to the seat), or that stopped with an
+  item in hand its run did not start with, once (`crate::hand`). No rule starts
+  a paused or running seat, and a pause ends a seat's wait and takes
+  back its bringing up, so that once resumed it is started again by
+  `ris up` and not by the resume. A start that fails before its run is
+  recorded as a setup fault, which likewise takes back the seat's
+  bringing up and ends its wait, and keeps an auditor from being started
+  for a failed check, until `ris up`. `ris status` says such a seat is waiting
+  and for what. A start is a `ris seat start`, one run in a process of
+  its own that holds the run's lock, records the run's start and stop
+  and outlives the supervisor. The supervisor keeps nothing the log does
+  not hold: killed and started again, it records the stop of a run that
+  ended while none lived and starts what fell due. It ends when nothing
+  is left that it could do until `ris up` (no run in the log, no seat
+  brought up and not started, and none that can wait for work), and on
+  meeting an event of a kind it does not know it hands itself over to
+  the installed ris (`newer`), which carries on from the log. `ris
+  status` and `ris summary` say whether it is alive, and where it is not
+  while a seat is due to run, that nothing will be started and that
+  `ris up` brings it back. It is not the daemon below: it decides when
+  seats start and does not own the store; each command still opens the
+  store itself. A process waits for the log through one port
+  (`log_wait`), which blocks until the log's head has moved past a
+  given point or a deadline passes.
 - **Rules, rendered per tool:** one source, rendered into whatever each
   agent tool reads (`CLAUDE.md`, `AGENTS.md`, and so on).
 - **Human interface:** the CLI's `inbox` and `report` first, or a local
@@ -882,7 +937,10 @@ client's history free of them.
 ### Evidence
 
 Large blobs (test logs, benchmark output, diffs) live on disk,
-addressed by content hash; the store holds only the hashes.
+addressed by content hash; the store holds only the hashes. A check's
+evidence opens with the check's name, its command, its exit status and
+how long it ran (`took: 184.3s`), and then holds what it printed, so a
+slow check is read from one line.
 
 ## Coordination and context
 

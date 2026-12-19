@@ -28,7 +28,8 @@ pub const PROGRESS_EVENTS: usize = 30;
 /// and `reviewed` are what `ris summary` is given: which seats' agents
 /// are running now and what their runs say, read by the caller, and
 /// whether the person's review stands at the tip of the phase's work.
-/// `built_at` is the caller's clock, in milliseconds since the Unix
+/// `after_merge` is where each check that runs after merges stands on
+/// that tip (`crate::status::after_merge`). `built_at` is the caller's clock, in milliseconds since the Unix
 /// epoch.
 ///
 /// With no phase open, the phase and its state are null and the items
@@ -40,6 +41,7 @@ pub fn progress(
     running: &[AgentName],
     seats: Vec<schema::SummarySeat>,
     reviewed: bool,
+    after_merge: &[schema::AfterMergeCheck],
     built_at: u64,
 ) -> schema::Progress {
     let open = l.state.open_phase();
@@ -58,7 +60,13 @@ pub fn progress(
         .collect();
     schema::Progress {
         phase: open.map(|p| phase_head(l, p)),
-        phase_state: phase_state(l, running, super::follower_running(&seats), reviewed),
+        phase_state: phase_state(
+            l,
+            running,
+            super::follower_running(&seats),
+            reviewed,
+            after_merge,
+        ),
         next_phase: next_phase(l).map(|(phase, items)| next_phase_json(l, phase, &items)),
         items: items.iter().map(|i| progress_item(l, i)).collect(),
         graph: crate::graph::Graph::of_scope(l, scope).json(l),
@@ -85,8 +93,8 @@ pub fn progress(
 }
 
 /// The progress page's template: the script that asks the window for
-/// each later document goes in at `/*FOLLOW*/`, and the first document
-/// at `/*DATA*/`.
+/// each later document goes in at `/*FOLLOW*/`, the colours of the
+/// states at `/*STATES*/`, and the first document at `/*DATA*/`.
 pub(super) const PAGE: &str = include_str!("../../assets/progress.html");
 
 /// The progress page, self-contained, with `doc` as its first document.
@@ -97,12 +105,14 @@ pub fn progress_page(doc: &schema::Progress) -> String {
     embed(&serde_json::to_value(doc).expect("the document serialises"))
 }
 
-/// The page with the following script and `doc` written in: the script
-/// first, so no text in the document is taken for its place; the
-/// document whole, as JSON in a script element the page reads back,
-/// with `<` written as its escape so no text in it can end the element.
+/// The page with the states' colours, the following script and `doc`
+/// written in: the document last, so no text in it is taken for
+/// another's place; the document whole, as JSON in a script element the
+/// page reads back, with `<` written as its escape so no text in it can
+/// end the element.
 fn embed(doc: &serde_json::Value) -> String {
-    PAGE.replacen("/*FOLLOW*/", crate::follow::SCRIPT, 1)
+    PAGE.replacen("/*STATES*/", super::state_style::STATES, 1)
+        .replacen("/*FOLLOW*/", crate::follow::SCRIPT, 1)
         .replacen("/*DATA*/", &doc.to_string().replace('<', "\\u003c"), 1)
 }
 

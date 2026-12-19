@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-mod common;
+use crate::common;
 use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -135,7 +135,7 @@ fn summary_status_and_the_progress_document_count_the_follow_ups_waiting() {
         let summary = json(dir, "person", &["summary"]);
         let status = json(dir, "person", &["status"]);
         let l = ris::project::Project::open(dir).unwrap().load().unwrap();
-        let progress = ris::render::progress(&l, &[], Vec::new(), false, 7);
+        let progress = ris::render::progress(&l, &[], Vec::new(), false, &[], 7);
         (
             summary["data"]["phase_state"]["follow_ups"].clone(),
             status["data"]["follow_ups"].clone(),

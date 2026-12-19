@@ -287,7 +287,7 @@ impl Reread {
 fn build(p: &Project, wall: u64) -> Result<(schema::Progress, Vec<AgentName>), CliError> {
     let l = p.load()?;
     let r = crate::status::reads(p, &l);
-    let doc = crate::render::progress(&l, &r.running, r.seats, r.reviewed, wall);
+    let doc = crate::render::progress(&l, &r.running, r.seats, r.reviewed, &r.after_merge, wall);
     Ok((doc, r.running))
 }
 

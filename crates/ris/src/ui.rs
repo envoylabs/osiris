@@ -89,8 +89,10 @@ pub fn lock_file(p: &Project) -> PathBuf {
 /// the project is open. With no such file, none ever was.
 pub fn held(file: &Path) -> bool {
     match File::open(file) {
-        // Taken here, it was free; it is released as `lock` is dropped.
-        Ok(lock) => lock.try_lock().is_err(),
+        // Taken here, it was free, and is let go of at once, not left
+        // to the closing of the file (`crate::lock::let_go` says why).
+        // Where it cannot be let go of, it is held.
+        Ok(lock) => lock.try_lock().is_err() || crate::lock::let_go(lock).is_err(),
         Err(_) => false,
     }
 }

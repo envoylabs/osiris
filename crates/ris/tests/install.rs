@@ -4,7 +4,7 @@
 //! work in progress is never installed and the install never goes stale.
 //! A failed build leaves the last good program in place.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
@@ -139,9 +139,8 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
             .run()
     };
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     let first = commit(&dir, "first.txt", "I-1");
-    ok(&dir, "heron", &["merge", "I-1"]);
+    common::lands(&dir, "heron", &["done", "I-1"]);
     let main_before = git(&dir, &["rev-parse", "main"]);
     let untouched = |what: &str| {
         assert_eq!(git(&dir, &["rev-parse", "main"]), main_before, "{what}");
@@ -207,9 +206,8 @@ fn the_persons_ris_is_the_last_merged_build_and_never_work_in_progress() {
 
     // A seat merges: it records the commit and installs nothing.
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     let first = commit(&dir, "first.txt", "I-1");
-    ok(&dir, "heron", &["merge", "I-1"]);
+    common::lands(&dir, "heron", &["done", "I-1"]);
     assert_eq!(installed(&base), None, "a seat's ris never installs");
     let refused = ris(&dir, "heron", &["install"]);
     assert!(!refused.status.success());
@@ -246,8 +244,7 @@ fn the_persons_ris_is_the_last_merged_build_and_never_work_in_progress() {
 
     // A merged commit whose build fails: the command still runs, says
     // so once, and the last good program stays.
-    ok(&dir, "heron", &["done", "I-2"]);
-    ok(&dir, "heron", &["merge", "I-2"]);
+    common::lands(&dir, "heron", &["done", "I-2"]);
     let out = ok(&dir, "person", &["report"]);
     assert!(
         stderr(&out).contains("warning: could not install") && stderr(&out).contains("ris install"),

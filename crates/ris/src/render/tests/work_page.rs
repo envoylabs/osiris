@@ -51,7 +51,7 @@ fn progress(goal: &str) -> Value {
             "items": 1, "merged": 0, "in_progress": [], "set_aside": [], "not_started": 1,
             "open_decisions": [], "follow_ups": 0, "faults": [], "running": [],
             "ready_to_close": false, "reviewed": false, "reviews": [],
-            "spot_check": {"state": "missing"}
+            "spot_check": {"state": "missing"}, "after_merge": []
         },
         "next_phase": null,
         "items": [{"id": "I-1", "goal_start": "The work.", "state": "ready", "seat": null,
@@ -432,6 +432,8 @@ fn only_the_template_s_own_places_are_filled() {
         "/*DECISIONS_SCRIPT*/",
         "/*METRICS_STYLE*/",
         "/*METRICS_SCRIPT*/",
+        "/*STATES_STYLE*/",
+        "/*STATES*/",
         "/*D3*/",
         "/*FOLLOW*/",
     ] {
@@ -463,6 +465,8 @@ fn the_page_is_made_of_the_five_pages_parts() {
         assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
     }
     assert!(html.contains(crate::follow::SCRIPT));
+    // The states' colours are stated once for the views that draw one.
+    assert_eq!(html.matches(crate::render::state_style::STATES).count(), 1);
     assert!(html.contains("var drawMap = function (doc, open) {"));
     assert!(html.contains("window.showProgress = function (doc) {"));
     assert!(html.contains("window.showBacklog = function (doc) {"));

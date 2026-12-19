@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Output;
 
-mod common;
+use crate::common;
 use common::{Run, ris, ris_command};
 
 /// `ris <args>` in `dir` with no seat set.

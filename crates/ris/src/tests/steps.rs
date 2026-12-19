@@ -1,7 +1,7 @@
 use ris_core::command::{Choice, Command, Tag, apply, seal};
 use ris_core::event::Salt;
 use ris_core::ids::{ItemId, PhaseId};
-use ris_core::primitives::{ConfigCommand, DecisionClass};
+use ris_core::primitives::{ConfigCommand, DecisionClass, StopAt};
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
 
@@ -80,6 +80,7 @@ fn start(name: &str) -> Command {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     }
 }
 
@@ -162,6 +163,7 @@ fn pausing_or_resuming_several_seats_is_one_step_a_command() {
     // `ris down`: one command, three events.
     log.run(Command::Pause {
         seats: three.clone(),
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     // `ris up`: one command resuming all three.
@@ -173,10 +175,12 @@ fn pausing_or_resuming_several_seats_is_one_step_a_command() {
     // two steps.
     log.run(Command::Pause {
         seats: vec![seat("rook")],
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     log.run(Command::Pause {
         seats: vec![seat("heron")],
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     let steps = &count(&log.events)[&PhaseId(1)].steps;
@@ -194,6 +198,7 @@ fn open(log: &mut Log, goal: &str) {
 fn pause(log: &mut Log, seats: &[&str]) {
     log.run(Command::Pause {
         seats: seats.iter().map(|s| seat(s)).collect(),
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
 }
@@ -262,6 +267,7 @@ fn a_pause_whose_time_is_unknown_counts_for_each_seat() {
     });
     log.run(Command::Pause {
         seats: vec![seat("rook"), seat("heron")],
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     let events: Vec<Event> = log
@@ -375,6 +381,7 @@ fn a_run_started_counts_only_where_it_names_the_person() {
         seat: seat("rook"),
         by: Some(actor),
         holding: vec![],
+        process: None,
     };
     assert_eq!(step(&by(Actor::Person), false), Some(StepKind::Process));
     assert_eq!(step(&by(Actor::Person), true), Some(StepKind::Unsticking));

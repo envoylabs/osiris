@@ -234,15 +234,18 @@ static LATE_PATTERNS: LazyLock<Vec<(Category, Regex)>> = LazyLock::new(|| {
 
 /// A run of 32 or more token characters mixing upper case, lower case
 /// and digits. Hex hashes are excluded: they are lower case throughout
-/// and legitimately appear in text (commit and evidence ids).
+/// and legitimately appear in text (commit and evidence ids). An
+/// evidence id as ris prints it, `E-` and its hash (`ids::EvidenceId`),
+/// is one run with its prefix, so the prefix is not counted.
 fn has_high_entropy_run(s: &str) -> bool {
     static RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/=_-]{32,}").unwrap());
     RUN.find_iter(s).any(|m| {
         let run = m.as_str();
+        let hash = run.strip_prefix("E-").unwrap_or(run);
         run.chars().any(|c| c.is_ascii_uppercase())
             && run.chars().any(|c| c.is_ascii_lowercase())
             && run.chars().any(|c| c.is_ascii_digit())
-            && !run.chars().all(|c| c.is_ascii_hexdigit())
+            && !hash.chars().all(|c| c.is_ascii_hexdigit())
     })
 }
 

@@ -4,7 +4,7 @@
 //! each seat's output read back. A fake agent program on PATH stands in
 //! for the agent tool.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;
@@ -15,6 +15,11 @@ use std::process::{Command, Output};
 use std::sync::mpsc;
 use std::time::Instant;
 
+use itertools::Itertools;
+use ris_core::command::{Effect, seal};
+use ris_core::event::{Salt, Structure};
+use ris_core::ids::{Actor, AgentName, ItemId};
+use ris_core::primitives::{Process, WorkKind};
 use serde_json::Value;
 
 /// The seats [`Rig::new`] declares.
@@ -111,6 +116,34 @@ impl Rig {
         }
     }
 
+    /// The process named in the lock file `name` under `.osiris/runs/`,
+    /// once one is: a seat's run (`<seat>.lock`) or the supervisor
+    /// (`supervisor.lock`).
+    fn pid(&self, name: &str) -> String {
+        let lock = self.repo.join(".osiris/runs").join(name);
+        self.until(&format!("{name} names its process"), |_| {
+            fs::read_to_string(&lock).is_ok_and(|s| !s.trim().is_empty())
+        });
+        fs::read_to_string(&lock).unwrap().trim().to_owned()
+    }
+
+    /// Kill the process named in the lock file `name` outright, so that
+    /// it records nothing.
+    fn kill(&self, name: &str) {
+        let pid = self.pid(name);
+        assert!(
+            Command::new("kill")
+                .args(["-KILL", &pid])
+                .run()
+                .status
+                .success(),
+            "kill {name}"
+        );
+        self.until(&format!("{name} is free"), |r| {
+            !lock_owned(&r.repo.join(".osiris/runs").join(name))
+        });
+    }
+
     /// Wait until `f` holds, or fail at the tests' deadline.
     fn until(&self, what: &str, f: impl Fn(&Self) -> bool) {
         common::until(what, || f(self));
@@ -121,6 +154,16 @@ impl Rig {
     fn until_seats(&self, seats: &[&str], what: &str, f: impl Fn(&Self) -> bool) {
         common::until_seats(&self.repo, seats, what, || f(self));
     }
+}
+
+/// Whether a process holds the lock on the file at `path`, exclusively
+/// as its owner does: a probe that cannot take it shared.
+fn lock_owned(path: &std::path::Path) -> bool {
+    fs::File::open(path).is_ok_and(|f| match f.try_lock_shared() {
+        Ok(()) => false,
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(fs::TryLockError::Error(_)) => false,
+    })
 }
 
 /// A failing test must not leave agents running in the background:
@@ -136,11 +179,21 @@ impl Drop for Rig {
 struct Follower {
     child: std::process::Child,
     lines: mpsc::Receiver<String>,
-    out: String,
+}
+
+/// What a follower has printed so far, and whether its output has
+/// closed.
+#[derive(Clone, Default)]
+struct Printed {
+    text: String,
+    closed: bool,
 }
 
 impl Follower {
-    fn new(mut child: std::process::Child) -> Self {
+    fn new(child: std::process::Child) -> Self {
+        // Mutable by interface: `std::process::Child` hands over its
+        // output only through `&mut self` (`stdout.take`).
+        let mut child = child;
         let stdout = child.stdout.take().unwrap();
         let (tx, lines) = mpsc::channel();
         std::thread::spawn(move || {
@@ -150,49 +203,67 @@ impl Follower {
                 }
             }
         });
-        Self {
+        Self { child, lines }
+    }
+
+    /// Read output, on from what was `printed` before, until `f` holds of
+    /// all of it, and give all of it; or fail at the tests' deadline,
+    /// showing what it printed.
+    fn until(&self, printed: Printed, what: &str, f: impl Fn(&str) -> bool) -> Printed {
+        self.read_until(printed, |p| f(&p.text))
+            .unwrap_or_else(|p| panic!("timed out: {what}; printed:\n{}", p.text))
+    }
+
+    /// Everything it printed, on from what was `printed` before, once it
+    /// has exited and closed its output, or fail at the tests' deadline.
+    fn finish(self, printed: Printed) -> String {
+        // Mutable by interface: `std::process::Child` is waited on through
+        // `&mut self`.
+        let mut child = self.child;
+        common::exited(&mut child, "the follower");
+        let follower = Self {
             child,
-            lines,
-            out: String::new(),
-        }
+            lines: self.lines,
+        };
+        follower
+            .read_until(printed, |p| p.closed)
+            .unwrap_or_else(|p| {
+                panic!(
+                    "timed out: the follower's output to close; printed:\n{}",
+                    p.text
+                )
+            })
+            .text
     }
 
-    /// Read output until `f` holds of all of it, or fail at the tests'
-    /// deadline.
-    fn until(&mut self, what: &str, f: impl Fn(&str) -> bool) {
-        let deadline = Instant::now() + common::DEADLINE;
-        while !f(&self.out) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match self.lines.recv_timeout(left) {
-                Ok(line) => {
-                    self.out.push_str(&line);
-                    self.out.push('\n');
-                }
-                Err(_) => panic!("timed out: {what}; printed:\n{}", self.out),
-            }
-        }
+    /// Read output, on from `printed`, until `done` holds of what it has
+    /// printed: that, or what it had printed when the deadline passed.
+    fn read_until(
+        &self,
+        printed: Printed,
+        done: impl Fn(&Printed) -> bool,
+    ) -> Result<Printed, Printed> {
+        let looks = std::iter::successors(Some(printed), |before| Some(self.read_on(before)))
+            .map(|p| if done(&p) { Ok(p) } else { Err(p) });
+        common::settled_within(common::DEADLINE, looks).map_err(Option::unwrap_or_default)
     }
 
-    /// Everything it printed, once it has exited and closed its output,
-    /// or fail at the tests' deadline.
-    fn finish(mut self) -> String {
-        common::exited(&mut self.child, "the follower");
-        let deadline = Instant::now() + common::DEADLINE;
-        loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match self.lines.recv_timeout(left) {
-                Ok(line) => {
-                    self.out.push_str(&line);
-                    self.out.push('\n');
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return self.out,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    panic!(
-                        "timed out: the follower's output to close; printed:\n{}",
-                        self.out
-                    )
-                }
-            }
+    /// What it has printed once the lines it printed since `before` are
+    /// taken in.
+    fn read_on(&self, before: &Printed) -> Printed {
+        let read: Vec<Option<String>> = std::iter::from_fn(|| match self.lines.try_recv() {
+            Ok(line) => Some(Some(line)),
+            Err(mpsc::TryRecvError::Disconnected) => Some(None),
+            Err(mpsc::TryRecvError::Empty) => None,
+        })
+        .take_while_inclusive(Option::is_some)
+        .collect();
+        Printed {
+            text: read
+                .iter()
+                .flatten()
+                .fold(before.text.clone(), |text, line| format!("{text}{line}\n")),
+            closed: before.closed || read.last().is_some_and(Option::is_none),
         }
     }
 }
@@ -663,7 +734,7 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
         "{inbox}"
     );
     assert!(inbox.contains("about I-1"), "{inbox}");
-    assert!(inbox.contains("`ris merge I-1`"), "{inbox}");
+    assert!(inbox.contains("`ris done I-1`"), "{inbox}");
 
     // What it is told works: the cherry-pick stops on the conflict in
     // the seat's own file, not in a rules file.
@@ -676,11 +747,13 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     assert_eq!(unmerged, "shared");
 }
 
-/// A `ris seat start` killed outright never records its stop. Up sees
-/// its process is gone, clears the run and starts the seat again,
-/// instead of counting it as running for good.
+/// The supervisor and a seat's `ris seat start` killed outright while
+/// the run goes on record nothing, and status says no seat will be
+/// started. Up starts a supervisor again, which, from the log alone,
+/// records the stop of the run that ended without it and starts the
+/// seat again, instead of counting it as running for good.
 #[test]
-fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
+fn a_supervisor_started_again_records_a_run_that_ended_without_it_and_starts_the_seat() {
     let rig = Rig::new("up-gone", WAITING_AGENT);
     let rook_runs = |r: &Rig, event: &str| {
         r.events(event)
@@ -689,23 +762,15 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
             .count()
     };
     rig.ok(None, &["up"]);
-    let lock = rig.repo.join(".osiris/runs/rook.lock");
-    rig.until("rook's run names its process", |_| {
-        fs::read_to_string(&lock).is_ok_and(|s| !s.trim().is_empty())
-    });
     // The lock names the process before it starts the agent: wait for
     // the agent's first line, so the kill leaves an agent behind.
     rig.until("rook's agent has started", |r| {
         r.ok(None, &["logs", "rook"]).contains("hello from rook")
     });
-    let pid = fs::read_to_string(&lock).unwrap().trim().to_owned();
-    assert!(
-        Command::new("kill")
-            .args(["-KILL", &pid])
-            .run()
-            .status
-            .success()
-    );
+    // The supervisor goes first, so nothing records the run's end; then
+    // the run's own process.
+    rig.kill("supervisor.lock");
+    rig.kill("rook.lock");
     // Its agent is left behind; let it go too, then clear the way for
     // the next one.
     let stop = rig.repo.join(".osiris/stop-rook");
@@ -719,21 +784,63 @@ fn up_clears_a_run_whose_process_is_gone_and_starts_it_again() {
         0,
         "the kill recorded nothing"
     );
+    // With no supervisor, status says nothing will be started, and how
+    // to bring it back.
+    let status = rig.ok(None, &["status"]);
+    assert!(
+        status.contains("supervisor: not running, so no seat will be started or started again"),
+        "{status}"
+    );
+    assert!(status.contains("next: `ris up` brings it back"), "{status}");
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
+    assert_eq!(
+        v["data"]["supervisor"],
+        serde_json::json!({"alive": false, "due": true})
+    );
 
+    // Up starts a supervisor again, which records the run's stop and
+    // starts the seat it was brought up.
     let out = rig.ok(None, &["up"]);
     assert!(
         out.contains("rook: its last run ended without being recorded"),
         "{out}"
     );
-    assert!(out.contains("rook: started"), "{out}");
-    assert_eq!(rook_runs(&rig, "run_stopped"), 1);
-    // The new run's start is recorded by the `ris seat start` process up
-    // launched, which may not have reached it when up returns.
-    rig.until("rook's second run is recorded as started", |r| {
-        rook_runs(r, "run_started") == 2
+    assert!(out.contains("supervisor: started"), "{out}");
+    rig.until("rook's stop is recorded and its second run started", |r| {
+        rook_runs(r, "run_stopped") == 1 && rook_runs(r, "run_started") == 2
     });
     // The live ones are left as they are.
     assert!(!out.contains("heron:"), "{out}");
+}
+
+/// The supervisor, once alive, is the only process that starts a seat:
+/// `ris up` run again starts no second one, and each seat's one run is
+/// one the supervisor started, as its output says. (Which process is a
+/// run's parent is not asked: the tools that say so differ between
+/// systems.)
+#[test]
+fn up_twice_leaves_one_supervisor_and_only_it_starts_the_seats() {
+    let rig = Rig::new("up-one-supervisor", WAITING_AGENT);
+    rig.ok(None, &["up"]);
+    let supervisor = rig.pid("supervisor.lock");
+    rig.ok(None, &["up"]);
+    assert_eq!(rig.pid("supervisor.lock"), supervisor);
+    let printed =
+        || fs::read_to_string(rig.repo.join(".osiris/runs/supervisor.out")).unwrap_or_default();
+    rig.until("the supervisor says it started each seat", |_| {
+        SEATS
+            .iter()
+            .all(|s| printed().contains(&format!("{s}: started (brought up by the person)")))
+    });
+    assert_eq!(
+        rig.events("run_started").len(),
+        SEATS.len(),
+        "{}",
+        printed()
+    );
+    assert_eq!(printed().matches(": started (").count(), SEATS.len());
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "summary"]).stdout).unwrap();
+    assert_eq!(v["data"]["supervisor"]["alive"], true);
 }
 
 /// The summary's opening line names `ris up` only when no seat is
@@ -760,19 +867,10 @@ fn summary_says_when_no_seat_is_running() {
     let text = rig.ok(None, &["summary"]);
     assert!(!text.lines().next().unwrap().contains(none), "{text}");
 
-    // Its `ris seat start` killed outright: nothing records the stop.
-    let lock = rig.repo.join(".osiris/runs/rook.lock");
-    rig.until("rook's run names its process", |_| {
-        fs::read_to_string(&lock).is_ok_and(|s| !s.trim().is_empty())
-    });
-    let pid = fs::read_to_string(&lock).unwrap().trim().to_owned();
-    assert!(
-        Command::new("kill")
-            .args(["-KILL", &pid])
-            .run()
-            .status
-            .success()
-    );
+    // The supervisor and its `ris seat start` killed outright: nothing
+    // records the stop.
+    rig.kill("supervisor.lock");
+    rig.kill("rook.lock");
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
     rig.until("the gone run is not counted", |r| {
         state(r)["running"] == serde_json::json!([])
@@ -787,6 +885,12 @@ fn summary_says_when_no_seat_is_running() {
         text.lines().any(|l| l.trim_start().starts_with("rook")
             && l.contains("stopped: ended")
             && l.ends_with("`ris up rook` starts it again")),
+        "{text}"
+    );
+    // And that, with the supervisor gone while a run is in the log,
+    // nothing will be started until `ris up`.
+    assert!(
+        text.contains("supervisor: not running, so no seat will be started or started again"),
         "{text}"
     );
 }
@@ -897,12 +1001,13 @@ fn summary_shows_a_running_seat_and_what_it_holds() {
     );
 }
 
-/// A start that fails is reported as failing, with why, not as started.
-/// `ris up` says at once what it saw within its window, so on a loaded
-/// machine a start that has not failed yet is said to have started; in
-/// every case the start's failure ends up in the file it prints to,
-/// which the test waits for. Which line `ris up` writes for a start that
-/// has exited is checked without a window, through `start_of`.
+/// A run whose agent tool cannot be run is reported as stopped, with
+/// why, not as running. `ris up` says at once what it saw within its
+/// window, so on a loaded machine a start that has not ended yet is said
+/// to have started; in every case the run's failure ends up in the file
+/// its `ris seat start` prints to, which the test waits for. Which line
+/// `ris up` writes for each way a start goes is checked without a
+/// window, through `start_of`.
 #[test]
 fn up_reports_a_start_that_fails() {
     let rig = Rig::new("up-fails", WAITING_AGENT);
@@ -912,7 +1017,7 @@ fn up_reports_a_start_that_fails() {
     let out = rig.ok(None, &["up", "wren"]);
     let failure = "could not run `no-such-agent-tool`";
     assert!(
-        out.contains(&format!("wren: failed to start: {failure}"))
+        out.contains(&format!("wren: started and already stopped: {failure}"))
             || out.contains("wren: started; "),
         "{out}"
     );
@@ -1028,15 +1133,15 @@ fn status_says_why_each_stopped_seat_stopped() {
     };
     assert_eq!(
         stopped("rook"),
-        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)", "ready": []})
+        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)", "ready": [], "waits_on": []})
     );
     assert_eq!(
         stopped("heron"),
-        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": []})
+        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []})
     );
     assert_eq!(
         stopped("wren"),
-        serde_json::json!({"reason": "ended", "resets": null, "ready": []})
+        serde_json::json!({"reason": "ended", "resets": null, "ready": [], "waits_on": []})
     );
     let text = rig.ok(None, &["status"]);
     let line = |name: &str| {
@@ -1101,8 +1206,9 @@ fn a_seat_that_stops_with_work_ready_for_it_is_not_said_to_have_nothing_left() {
             .unwrap()["stopped"]
             .clone()
     };
-    let ready = serde_json::json!({"reason": "work_ready", "resets": null, "ready": ["I-1"]});
-    let none = serde_json::json!({"reason": "nothing_left", "resets": null, "ready": []});
+    let ready = serde_json::json!({"reason": "work_ready", "resets": null, "ready": ["I-1"], "waits_on": []});
+    let none =
+        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []});
     for command in ["status", "summary"] {
         assert_eq!(stopped(command, "heron"), ready, "{command}");
         assert_eq!(stopped(command, "rook"), ready, "{command}");
@@ -1219,24 +1325,30 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
             .spawn()
             .unwrap()
     };
-    let mut text = Follower::new(follow(&["logs", "-f"]));
-    let mut json = Follower::new(follow(&["--json", "logs", "--follow"]));
+    let text = Follower::new(follow(&["logs", "-f"]));
+    let json = Follower::new(follow(&["--json", "logs", "--follow"]));
     // Both followers are reading before the seats stop: each has printed
     // every seat's line.
-    text.until("the text follower prints every seat", |out| {
-        prefixed.iter().all(|p| out.lines().any(|l| l == *p))
-    });
-    json.until("the json follower prints every seat", |out| {
-        ["heron", "rook", "wren"]
-            .iter()
-            .all(|s| out.contains(&format!("\"seat\":\"{s}\"")))
-    });
+    let text_so_far = text.until(
+        Printed::default(),
+        "the text follower prints every seat",
+        |out| prefixed.iter().all(|p| out.lines().any(|l| l == *p)),
+    );
+    let json_so_far = json.until(
+        Printed::default(),
+        "the json follower prints every seat",
+        |out| {
+            ["heron", "rook", "wren"]
+                .iter()
+                .all(|s| out.contains(&format!("\"seat\":\"{s}\"")))
+        },
+    );
     rig.stop_all();
-    let text = text.finish();
+    let text = text.finish(text_so_far);
     for p in prefixed {
         assert!(text.lines().any(|l| l == p), "{p} in:\n{text}");
     }
-    let json = json.finish();
+    let json = json.finish(json_so_far);
     // Each followed line is an envelope of the committed schema.
     common::validate_output(&["logs", "--follow"], &json);
     let seats: Vec<String> = json
@@ -1396,4 +1508,325 @@ fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
         "{said}"
     );
     assert!(!said.contains("git worktree remove"), "{said}");
+}
+
+/// rook brought up alone, its agent running, holding I-1, an item the
+/// person added.
+fn rook_running_with_an_item(name: &str) -> Rig {
+    let rig = Rig::new(name, WAITING_AGENT);
+    rig.ok(None, &["item", "add", "the work"]);
+    rig.ok(None, &["up", "rook"]);
+    rig.until_seats(&["rook"], "rook's run to start", |r| {
+        r.events("run_started").len() == 1
+    });
+    rig.ok(Some("rook"), &["claim", "I-1"]);
+    rig
+}
+
+/// rook's line in `ris status`.
+fn status_line(rig: &Rig, seat: &str) -> String {
+    let text = rig.ok(None, &["status"]);
+    text.lines()
+        .find(|l| l.starts_with(seat))
+        .unwrap_or_else(|| panic!("{seat} in:\n{text}"))
+        .to_owned()
+}
+
+/// `ris down --now` ends a running seat's agent at once, the run ending
+/// itself: the agent does not run to its end, its run's stop is recorded,
+/// its claim stays, and what it had not committed stays in its worktree.
+#[test]
+fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
+    let rig = rook_running_with_an_item("down-now");
+    let tree = rig.repo.with_file_name("repo-rook");
+    fs::write(tree.join("wip.txt"), "not committed\n").unwrap();
+    assert!(
+        status_line(&rig, "rook").contains("running"),
+        "{}",
+        status_line(&rig, "rook")
+    );
+
+    let said = rig.ok(None, &["down", "--now", "rook"]);
+    assert!(
+        said.contains(
+            "rook: paused now; ris ends its agent; I-1 stays claimed, and what is not committed \
+             stays in its worktree"
+        ),
+        "{said}"
+    );
+    rig.until_seats(
+        &["rook"],
+        "rook's run to be ended and its stop recorded",
+        |r| r.events("run_stopped").len() == 1,
+    );
+    assert!(
+        !rig.repo.join(".osiris/gone-rook").exists(),
+        "the agent was ended, not let run to its end"
+    );
+    assert!(
+        tree.join("wip.txt").exists(),
+        "what was not committed stays"
+    );
+    let line = status_line(&rig, "rook");
+    assert!(
+        line.contains("holds I-1") && line.contains("uncommitted") && line.contains("paused"),
+        "{line}"
+    );
+    assert!(!line.contains("running"), "{line}");
+}
+
+/// Append `structures` to the log of the project in `repo` as a seat
+/// could, through `ris_core` and the store, with no `ris` command: the
+/// store is under `.osiris/`, which a seat's sandbox may write, and an
+/// entry the chain accepts needs no secret.
+fn forge(repo: &std::path::Path, structures: Vec<Structure>) {
+    use ris_core::store::Store;
+    let l = ris::project::Project::open(repo).unwrap().load().unwrap();
+    let effects = structures
+        .into_iter()
+        .map(|structure| Effect {
+            structure,
+            text: Default::default(),
+        })
+        .collect();
+    // Stamped with the time of the log's head, so that the test reads no
+    // clock: the entries follow it, as a seat's would.
+    let at = l.log.last().map_or(0, |e| e.at);
+    let events = seal(&l.state, effects, at, || Salt([7; 16]));
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`.
+    let mut store =
+        ris_store_sqlite::SqliteStore::open(&repo.join(".osiris/store.sqlite")).unwrap();
+    store.append(&events).unwrap();
+}
+
+/// `ris down --now` signals no process by a number it has read (D-285).
+/// The test does what a seat could: it appends to the log a
+/// `run_started` of rook and a `work_begun` of rook's `ris done I-1`,
+/// each naming a process that leads a group of its own and is no part
+/// of rook's run, writes that process's id in the run's held lock file,
+/// and makes a work directory for the `ris done` whose lock it holds.
+/// That process runs on, and rook's own run is ended all the same.
+#[test]
+fn down_now_stops_no_process_that_the_log_or_a_file_names() {
+    let rig = rook_running_with_an_item("down-now-forged");
+    // A process that runs until its input closes, as it does when the
+    // test lets go of it or ends.
+    // Mutable by interface: `std::process::Child` is asked whether it
+    // has ended, and gives up its input, through `&mut self`.
+    let mut bystander = Command::new("cat")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let named = Process {
+        id: bystander.id(),
+        group: bystander.id(),
+    };
+
+    // In the lock file of rook's run, which the run goes on holding.
+    let lock = rig.repo.join(".osiris/runs/rook.lock");
+    rig.pid("rook.lock");
+    fs::write(&lock, format!("{}\n", named.id)).unwrap();
+    assert!(lock_owned(&lock), "the run still holds its lock");
+
+    // A work directory no command made, said to be rook's, whose worker
+    // the log is made to name.
+    let work = rig.repo.join(".osiris/work/I-1.done");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("seat"), "rook").unwrap();
+    let out = fs::File::create(work.join("out")).unwrap();
+    out.lock().unwrap();
+    let rook = AgentName("rook".to_owned());
+    forge(
+        &rig.repo,
+        vec![
+            Structure::RunStarted {
+                seat: rook.clone(),
+                by: Some(Actor::Person),
+                holding: vec![ItemId(1)],
+                process: Some(named),
+            },
+            Structure::WorkBegun {
+                item: ItemId(1),
+                kind: WorkKind::Done,
+                by: Actor::Agent(rook),
+                process: named,
+            },
+        ],
+    );
+
+    rig.ok(None, &["down", "--now", "rook"]);
+    rig.until_seats(
+        &["rook"],
+        "rook's run to end and its stop to be recorded",
+        |r| !lock_owned(&lock) && r.events("run_stopped").len() == 1,
+    );
+    assert!(
+        !rig.repo.join(".osiris/gone-rook").exists(),
+        "the agent was ended, not let run to its end"
+    );
+    assert_eq!(
+        bystander.try_wait().unwrap(),
+        None,
+        "the process the log and the files named runs on"
+    );
+
+    // The stop of the run was recorded while the work made by hand still
+    // holds its lock. The supervisor looks for as long as it does, and
+    // ends once it is let go.
+    assert!(lock_owned(&work.join("out")), "the work's lock is held");
+    out.unlock().unwrap();
+    rig.until("the supervisor to end", |r| {
+        !lock_owned(&r.repo.join(".osiris/runs/supervisor.lock"))
+    });
+    assert_eq!(
+        bystander.try_wait().unwrap(),
+        None,
+        "the process the log and the files named runs on"
+    );
+    drop(bystander.stdin.take());
+    let ended = common::finish(bystander, "the bystander, its input closed");
+    assert!(ended.status.success(), "it ended by itself: {ended:?}");
+}
+
+/// `ris down --at-commit` lets a seat finish its item, commit it and hand
+/// it over: `ris done` says the merge waits for `ris up`, and the work it
+/// starts records the item done and makes no merge, with words that say
+/// the commit is kept and the merge waits for `ris up`. After `ris up`,
+/// the seat's inbox names `ris done` for the item, which hands it over
+/// again, and it lands.
+#[test]
+fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
+    let rig = rook_running_with_an_item("down-at-commit");
+    let said = rig.ok(None, &["down", "--at-commit", "rook"]);
+    assert!(
+        said.contains(
+            "rook: paused at its commit; it finishes and hands over I-1, which ris checks, and \
+             once they pass its merge waits for `ris up rook`"
+        ),
+        "{said}"
+    );
+    assert!(
+        status_line(&rig, "rook").contains("paused: finishing, stops at its commit"),
+        "{}",
+        status_line(&rig, "rook")
+    );
+
+    let tree = rig.repo.with_file_name("repo-rook");
+    fs::write(tree.join("work.txt"), "the work\n").unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+            .args(args)
+            .current_dir(&tree)
+            .run();
+        assert!(out.status.success(), "git {}", args.join(" "));
+    };
+    git(&["add", "-A"]);
+    git(&[
+        "commit",
+        "-q",
+        "-m",
+        "feat: the work",
+        "-m",
+        "Item: I-1\nAgent: rook",
+    ]);
+
+    let handed = common::worked(&tree, "rook", &["done", "I-1"]);
+    let out = String::from_utf8_lossy(&handed.stdout);
+    assert!(
+        out.contains("I-1 handed over at")
+            && out.contains("you are paused at your commit, so its merge waits for `ris up`"),
+        "{out}"
+    );
+    let err = String::from_utf8_lossy(&handed.stderr);
+    assert!(!handed.status.success(), "{err}");
+    assert!(
+        err.contains(
+            "refused: rook is paused by the person at its commit: the commit of I-1 is kept, and \
+             its merge waits for `ris up rook`"
+        ),
+        "{err}"
+    );
+    let shown = rig.ok(None, &["show", "I-1"]);
+    assert!(
+        shown.starts_with("I-1 done "),
+        "the item is done and not merged: {shown}"
+    );
+
+    // The agent ends its session; `ris up` starts it again, and its inbox
+    // names the hand-over as next.
+    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    rig.until_seats(&["rook"], "rook's run to stop", |r| {
+        r.events("run_stopped").len() == 1
+    });
+    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+    let up = rig.ok(None, &["up", "rook"]);
+    assert!(up.contains("rook: resumed"), "{up}");
+    let inbox = rig.ok(Some("rook"), &["inbox"]);
+    assert!(inbox.contains("then ris done I-1"), "{inbox}");
+    let landed = common::lands(&tree, "rook", &["done", "I-1"]);
+    assert!(landed.contains("I-1 merged at"), "{landed}");
+}
+
+/// `ris up --finish` starts a paused seat that holds an item to finish
+/// it, taking nothing new, and pauses it once its run stops; a seat that
+/// holds nothing is not started, and the command says so.
+#[test]
+fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
+    let rig = rook_running_with_an_item("up-finish");
+    rig.ok(None, &["item", "add", "more work"]);
+    rig.ok(None, &["down", "rook"]);
+    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    rig.until_seats(&["rook"], "rook's run to stop", |r| {
+        r.events("run_stopped").len() == 1
+    });
+    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+
+    let out = rig.ok(None, &["up", "--finish", "rook", "heron"]);
+    assert!(
+        out.contains(
+            "rook: brought up to finish I-1; it takes nothing new, and is paused once its run \
+             stops"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("heron: not started: it holds nothing to finish"),
+        "{out}"
+    );
+    assert!(!out.contains("rook: resumed"), "{out}");
+    rig.until_seats(&["rook"], "rook's second run to start", |r| {
+        r.events("run_started").len() == 2
+    });
+    assert!(
+        status_line(&rig, "rook").contains("finishing: takes nothing new"),
+        "{}",
+        status_line(&rig, "rook")
+    );
+    let claim = rig.ris(Some("rook"), &["claim", "I-2"]);
+    assert!(
+        String::from_utf8_lossy(&claim.stderr).contains("paused by the person"),
+        "{}",
+        String::from_utf8_lossy(&claim.stderr)
+    );
+    assert!(
+        rig.events("run_started")
+            .iter()
+            .all(|e| e["structure"]["seat"] != "heron"),
+        "heron is not started"
+    );
+
+    // Its run stops: it is down again.
+    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    rig.until_seats(&["rook"], "rook's second run to stop", |r| {
+        r.events("run_stopped").len() == 2
+    });
+    let line = status_line(&rig, "rook");
+    assert!(
+        line.contains("paused") && !line.contains("finishing"),
+        "{line}"
+    );
 }

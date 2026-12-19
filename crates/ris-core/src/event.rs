@@ -37,7 +37,8 @@ use crate::ids::{
     MessageId, PhaseId,
 };
 use crate::primitives::{
-    Blocker, ConfigCommand, DecisionClass, MessageKind, ReviewKind, RiskLevel, RunUsage,
+    Blocker, ConfigCommand, DecisionClass, MessageKind, Process, ReviewKind, RiskLevel, RunUsage,
+    StopAt, WorkKind,
 };
 use crate::text::Text;
 
@@ -188,6 +189,39 @@ pub enum Structure {
         item: ItemId,
         commit: CommitHash,
     },
+    /// The merge of a done item was asked for by `seat`, which holds
+    /// it. Merges are made one at a time in the order of these records;
+    /// an item's stands until its merge is made (`ItemMerged`), refused
+    /// (`MergeRefused`) or leaves the line (`MergeLeft`).
+    MergeAsked {
+        item: ItemId,
+        seat: AgentName,
+    },
+    /// A merge that was asked for left the line of merges with the
+    /// merge neither made nor refused for a recorded reason: its process
+    /// is gone, or it could not be set up.
+    MergeLeft {
+        item: ItemId,
+    },
+    /// The seat that holds an item handed it over at `commit` (`ris
+    /// done`): ris runs its checks on that commit and then its merge,
+    /// with no agent running, and the seat's session ends. The item's
+    /// state does not change; its checks and its merge record their own.
+    ItemHandedOver {
+        item: ItemId,
+        by: AgentName,
+        commit: CommitHash,
+    },
+    /// A worker began: the process that does the work of `by`'s `ris
+    /// done` or `ris merge` of `item` apart from the command, as it
+    /// named itself, a record that nothing signals by; the latest for an
+    /// item and a kind is the one that stands.
+    WorkBegun {
+        item: ItemId,
+        kind: WorkKind,
+        by: Actor,
+        process: Process,
+    },
     /// The person replaced a ready or blocked item with another.
     ItemSuperseded {
         item: ItemId,
@@ -226,12 +260,17 @@ pub enum Structure {
     /// (`State::held_by`), which the run's token split counts as worked
     /// from its first message; left out where it held none, and read as
     /// none on events written before it existed, which keep their hash.
+    /// `process` is the process that runs the agent and waits for it,
+    /// as it named itself, a record that nothing signals by; absent on
+    /// events written before it existed, which keep their hash.
     RunStarted {
         seat: AgentName,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Actor>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         holding: Vec<ItemId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        process: Option<Process>,
     },
     /// The seat's agent stopped, with its exit status when it had one.
     RunStopped {
@@ -269,12 +308,27 @@ pub enum Structure {
         command: ConfigCommand,
     },
     /// The person paused a seat: its next claim or audit is refused
-    /// until it is resumed. What it holds now it finishes.
+    /// until it is resumed. How far it goes before it stops is `at`, left
+    /// out for a pause at its next claim, where what it holds now it
+    /// finishes and merges.
     SeatPaused {
         seat: AgentName,
+        #[serde(default, skip_serializing_if = "StopAt::is_claim")]
+        at: StopAt,
     },
     SeatResumed {
         seat: AgentName,
+    },
+    /// The person brought a seat up (`ris up`): the supervisor starts it
+    /// until its next run starts, or a setup fault is recorded for it,
+    /// whichever comes first. With `finish` (left out when false), the
+    /// seat is brought up to finish what it holds and take nothing new:
+    /// it is not paused while its run goes, its claims are refused, and
+    /// the run's stop pauses it.
+    SeatUp {
+        seat: AgentName,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        finish: bool,
     },
     /// An auditor reviewed a done or merged item. Findings travel as
     /// messages; this records only that the review happened.
@@ -390,6 +444,19 @@ pub enum Structure {
         check: CheckId,
         passed: bool,
         evidence: EvidenceId,
+    },
+    /// A check that runs after merges (`when = "after-merge"`) ran on
+    /// `commit`, the head of the phase's work, with no agent. `since` is
+    /// the phase's merges that landed after the check's last run that
+    /// passed, up to the one that made `commit`: on a failure, the
+    /// merges one of which is at fault.
+    PhaseCheckRan {
+        phase: PhaseId,
+        check: CheckId,
+        commit: CommitHash,
+        passed: bool,
+        evidence: EvidenceId,
+        since: Vec<ItemId>,
     },
     MessageSent {
         message: MessageId,

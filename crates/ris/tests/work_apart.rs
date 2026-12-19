@@ -1,21 +1,22 @@
-//! The checks of `ris done` and the checks and merge of `ris merge` run
-//! in a process of ris's own, apart from the command (D-229): a command
-//! cut off while they run leaves them running to their end, with their
-//! outcome in the log; the same command run again joins the work rather
-//! than starting it again, and ends as it ends; `ris down` stops it; and
-//! `ris status` shows the seat waiting on it.
+//! The work of a hand-over (`ris done`: the item's checks, then its
+//! merge) and of `ris merge` runs in a process of ris's own, apart from
+//! the command (D-229), which returns at once (D-247, D-242): the
+//! outcome is recorded in the log when the work ends; the command run
+//! again while the work runs starts no second; a failure is first in the
+//! seat's inbox; plain `ris down` lets the work run to its end, and `ris
+//! down --now` has it end itself; and `ris status` shows the
+//! seat's work and where it stands.
 //!
 //! The checks are a stand-in that records each run and then goes on
 //! until the test writes a file saying whether it passes, so no test
 //! waits a fixed time.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -24,13 +25,6 @@ fn git(dir: &Path, args: &[&str]) {
         .current_dir(dir)
         .run();
     assert!(out.status.success(), "git {}", args.join(" "));
-}
-
-fn command(dir: &Path, agent: &str, args: &[&str]) -> Command {
-    // `Command` is built through `&mut self`: std offers no other way.
-    let mut cmd = common::ris_command(dir, Some(agent));
-    cmd.args(args);
-    cmd
 }
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -42,18 +36,6 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap()
-}
-
-/// Start `ris` with `args` in a process group of its own, as an agent
-/// tool runs a command, without waiting for it.
-fn spawn(dir: &Path, agent: &str, args: &[&str]) -> Child {
-    command(dir, agent, args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .unwrap()
 }
 
 /// A project at width one with one builder seat, `heron`, an item `I-1`
@@ -204,88 +186,9 @@ fn locked_exclusively(path: &Path) -> bool {
     matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
 }
 
-/// Whether a command waits for the work in `dir`.
-fn waited(dir: &Path) -> bool {
-    let Ok(file) = fs::File::open(dir.join("waiting")) else {
-        return false;
-    };
-    matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
-}
-
-#[test]
-fn a_done_cut_off_runs_on_and_the_command_run_again_joins_it() {
-    let p = Project::new("done", "slow");
-    let mut first = spawn(&p.dir, "heron", &["done", "I-1"]);
-    p.until_runs(1);
-    // The agent tool ends the command, and everything in its group.
-    common::stop(&mut first);
-    let work = p.work("I-1.done");
-    assert!(
-        locked_exclusively(&work.join("out")),
-        "the work runs on without its command"
-    );
-    common::until("no command to wait for the work", || !waited(&work));
-    let status = ok(&p.dir, "person", &["--json", "status"]);
-    let seats: serde_json::Value = serde_json::from_str(&status).unwrap();
-    assert_eq!(
-        seats["data"]["seats"][0]["work"],
-        serde_json::json!([{"item": "I-1", "command": "done", "waited": false, "merge_lock": null}]),
-        "{status}"
-    );
-
-    // Run again, the command joins the work: it waits on it, and the
-    // stand-in has run once.
-    let again = spawn(&p.dir, "heron", &["done", "I-1"]);
-    common::until("the command run again to wait for the work", || {
-        waited(&work)
-    });
-    p.go(true);
-    let out = common::finish(again, "ris done I-1, run again");
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{text}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(text.contains("I-1: check slow passed"), "{text}");
-    assert!(
-        text.contains("I-1 done with 1 piece(s) of evidence"),
-        "{text}"
-    );
-    assert_eq!(p.runs().len(), 1, "one run of the check, joined");
-    assert_eq!(p.state(), "done");
-}
-
-#[test]
-fn a_failed_check_ends_a_joined_command_as_it_ends_the_first() {
-    let p = Project::new("failed", "slow");
-    let mut first = spawn(&p.dir, "heron", &["done", "I-1"]);
-    p.until_runs(1);
-    let work = p.work("I-1.done");
-    // The first command is cut off, so that the one waiting next is
-    // known to be the second, which has then joined the work.
-    common::stop(&mut first);
-    common::until("no command to wait for the work", || !waited(&work));
-    let second = spawn(&p.dir, "heron", &["done", "I-1"]);
-    common::until("the second command to wait", || waited(&work));
-    p.go(false);
-    let second = common::finish(second, "ris done I-1, joined");
-    let err = String::from_utf8_lossy(&second.stderr);
-    assert_eq!(
-        second.status.code(),
-        Some(3),
-        "a failed check exits 3: {err}"
-    );
-    assert!(err.contains("slow"), "the failed check is named: {err}");
-    assert_eq!(p.runs().len(), 1, "no second run of the check");
-    assert_eq!(p.state(), "claimed");
-}
-
-#[test]
-fn a_merge_cut_off_lands_and_run_again_says_where() {
-    let p = Project::new("merge", "ok");
-    ok(&p.dir, "heron", &["done", "I-1"]);
-    fs::write(p.dir.join("a.txt"), "a\n").unwrap();
+/// A commit of `file`, written afresh, for I-1, with heron's trailers.
+fn commit(p: &Project, file: &str) {
+    fs::write(p.dir.join(file), format!("{file}\n")).unwrap();
     git(&p.dir, &["add", "-A"]);
     git(
         &p.dir,
@@ -293,60 +196,249 @@ fn a_merge_cut_off_lands_and_run_again_says_where() {
             "commit",
             "-q",
             "-m",
-            "feat: a",
+            &format!("feat: {file}"),
             "-m",
             "Item: I-1\nAgent: heron",
         ],
     );
-    let mut merge = spawn(&p.dir, "person", &["merge", "I-1"]);
+}
+
+/// Wait until the work in `work` has ended.
+fn until_ended(work: &Path) {
+    common::until(&format!("the work in {} to end", work.display()), || {
+        !locked_exclusively(&work.join("out"))
+    });
+}
+
+/// I-1 done and not merged: handed over at two commits, its check passes
+/// and its merge is refused for the second; the two are then made one.
+fn done_not_merged(p: &Project) {
+    commit(p, "a.txt");
+    commit(p, "b.txt");
+    let out = common::worked(&p.dir, "heron", &["done", "I-1"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("2 commits"), "{err}");
+    git(&p.dir, &["reset", "-q", "--soft", "HEAD~2"]);
+    git(
+        &p.dir,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: a and b",
+            "-m",
+            "Item: I-1\nAgent: heron",
+        ],
+    );
+    assert_eq!(p.state(), "done");
+}
+
+/// `ris done` with no commit carrying the item is refused. With one, it
+/// hands the item over and returns while its check still runs; the
+/// check's outcome is recorded once it ends, and the merge that follows
+/// does not run the item's check again on the tree it passed on. `ris
+/// done` again while the work runs starts no second copy, and `ris
+/// status` shows the work and where it stands.
+#[test]
+fn done_hands_over_and_returns_before_its_check_has_ended() {
+    let p = Project::new("handed", "slow");
+    let none = ris(&p.dir, "heron", &["done", "I-1"]);
+    let err = String::from_utf8_lossy(&none.stderr);
+    assert!(!none.status.success(), "no commit to hand over: {err}");
+    assert!(err.contains("Item:"), "{err}");
+
+    commit(&p, "a.txt");
+    let said = ok(&p.dir, "heron", &["done", "I-1"]);
+    assert!(said.contains("I-1 handed over at "), "{said}");
     p.until_runs(1);
-    common::stop(&mut merge);
+    let work = p.work("I-1.done");
+    assert!(
+        locked_exclusively(&work.join("out")),
+        "its check still runs"
+    );
+    assert_eq!(p.state(), "claimed", "no outcome before the check ends");
+    let status = ok(&p.dir, "person", &["--json", "status"]);
+    let seats: serde_json::Value = serde_json::from_str(&status).unwrap();
+    let running = &seats["data"]["seats"][0]["work"][0];
+    assert_eq!(running["item"], "I-1", "{status}");
+    assert_eq!(running["command"], "done", "{status}");
+    assert_eq!(running["stage"], "checks", "{status}");
+
+    let again = ok(&p.dir, "heron", &["done", "I-1"]);
+    assert!(again.contains("its work is running already"), "{again}");
     p.go(true);
-    common::until("the merge cut off to land", || p.state() == "merged");
+    until_ended(&work);
+    assert_eq!(p.state(), "merged");
+    assert_eq!(p.runs().len(), 1, "the check ran once: {:?}", p.runs());
+    let printed = fs::read_to_string(work.join("out")).unwrap();
+    assert!(
+        printed.contains("I-1: check slow passed on this tree at its hand-over; not run again"),
+        "{printed}"
+    );
+}
+
+/// A failed check is recorded when its work ends, and is the first thing
+/// in the seat's inbox; the item stays claimed. Fixed and handed over
+/// again, the check runs once more, and the item lands.
+#[test]
+fn a_failed_check_is_first_in_the_inbox_and_a_fix_hands_over_again() {
+    let p = Project::new("failed", "slow");
+    commit(&p, "a.txt");
+    ok(&p.dir, "heron", &["done", "I-1"]);
+    p.until_runs(1);
+    p.go(false);
+    let work = p.work("I-1.done");
+    until_ended(&work);
+    assert_eq!(p.state(), "claimed");
+    let inbox = ok(&p.dir, "heron", &["inbox"]);
+    assert!(
+        inbox.starts_with("I-1: its hand-over did not land"),
+        "{inbox}"
+    );
+    assert!(inbox.contains("check slow FAILED"), "{inbox}");
+
+    // The fix changes the one commit, and is handed over again.
+    git(&p.dir, &["commit", "-q", "--amend", "--no-edit"]);
+    p.go(true);
+    let again = ok(&p.dir, "heron", &["done", "I-1"]);
+    assert!(again.contains("ris runs its checks on it"), "{again}");
+    until_ended(&work);
+    assert_eq!(p.state(), "merged");
+    assert_eq!(p.runs().len(), 2, "one run for each hand-over");
+}
+
+/// `ris merge` of a done item returns while its merge's checks still
+/// run; the merge lands when they end, and run again once it has, the
+/// command says where.
+#[test]
+fn merge_returns_before_the_merge_has_landed_and_run_again_says_where() {
+    let p = Project::new("merge", "ok");
+    done_not_merged(&p);
+    let said = ok(&p.dir, "person", &["merge", "I-1"]);
+    assert!(said.contains("I-1: its merge is in the line"), "{said}");
+    p.until_runs(1);
+    assert_eq!(p.state(), "done", "it has not landed yet");
+    p.go(true);
+    until_ended(&p.work("I-1.merge"));
+    assert_eq!(p.state(), "merged");
     let again = ok(&p.dir, "person", &["merge", "I-1"]);
     assert!(again.starts_with("I-1 merged at "), "{again}");
     assert_eq!(p.runs().len(), 1, "the merge landed once and ran no more");
 }
 
+/// Whether the process `pid` still runs.
+fn alive(pid: &str) -> bool {
+    Command::new("sh")
+        .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
+        .run()
+        .status
+        .success()
+}
+
+/// Plain `ris down` lets a merge that is running land (D-240): the seat
+/// is paused, and its merge's checks go on to their end.
 #[test]
-fn down_stops_a_seats_work_with_its_checks() {
+fn a_plain_down_leaves_a_running_merge_to_land() {
+    let p = Project::new("down-plain", "ok");
+    done_not_merged(&p);
+    ok(&p.dir, "heron", &["merge", "I-1"]);
+    p.until_runs(1);
+    let check = p.runs()[0].clone();
+    let said = ok(&p.dir, "person", &["down", "heron"]);
+    assert!(
+        said.contains(
+            "heron: paused; its merge of I-1 is running and lands, then it stops at its next claim"
+        ),
+        "{said}"
+    );
+    assert!(alive(&check), "the merge's check runs on");
+    assert!(locked_exclusively(&p.work("I-1.merge").join("out")));
+    p.go(true);
+    until_ended(&p.work("I-1.merge"));
+    assert_eq!(p.state(), "merged");
+}
+
+/// `ris down --now` ends a merge that is running, which ends itself with
+/// its checks: the item stays done and not merged, and the seat's inbox
+/// says its hand-over did not land.
+#[test]
+fn down_now_ends_a_running_merge_and_the_item_stays_done() {
+    let p = Project::new("down-now", "ok");
+    done_not_merged(&p);
+    ok(&p.dir, "heron", &["merge", "I-1"]);
+    p.until_runs(1);
+    let check = p.runs()[0].clone();
+    let work = p.work("I-1.merge");
+    let said = ok(&p.dir, "person", &["down", "--now", "heron"]);
+    assert!(
+        said.contains("heron: paused now; ris ends `ris merge I-1`; I-1 stays done and not merged"),
+        "{said}"
+    );
+    common::until("the merge to end", || {
+        !locked_exclusively(&work.join("out"))
+    });
+    common::until("the merge's check to end", || !alive(&check));
+    assert_eq!(p.state(), "done");
+    let inbox = ok(&p.dir, "heron", &["inbox"]);
+    assert!(
+        inbox.starts_with("I-1: its hand-over did not land"),
+        "{inbox}"
+    );
+    common::until("the supervisor to end", || {
+        !locked_exclusively(&p.dir.join(".osiris/runs/supervisor.lock"))
+    });
+}
+
+/// `ris down --now` ends the checks of a hand-over that are running; the
+/// item stays claimed.
+#[test]
+fn down_now_stops_a_seats_work_with_its_checks() {
     let p = Project::new("down", "slow");
-    let done = spawn(&p.dir, "heron", &["done", "I-1"]);
+    commit(&p, "a.txt");
+    ok(&p.dir, "heron", &["done", "I-1"]);
     p.until_runs(1);
     let check = p.runs()[0].clone();
     let work = p.work("I-1.done");
-    let said = ok(&p.dir, "person", &["down", "heron"]);
-    assert!(said.contains("heron: `ris done I-1` stopped"), "{said}");
+    let said = ok(&p.dir, "person", &["down", "--now", "heron"]);
+    assert!(
+        said.contains("heron: paused now; ris ends `ris done I-1`; I-1 stays claimed"),
+        "{said}"
+    );
     common::until("the work to end", || !locked_exclusively(&work.join("out")));
     // The check's own process is stopped with it.
-    common::until("the stand-in check to end", || {
-        !Command::new("sh")
-            .args(["-c", &format!("kill -0 {check} 2>/dev/null")])
-            .run()
-            .status
-            .success()
-    });
-    let out = common::finish(done, "ris done I-1");
-    assert_eq!(out.status.code(), Some(1));
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("ended without an outcome"), "{err}");
+    common::until("the stand-in check to end", || !alive(&check));
     assert_eq!(p.state(), "claimed");
+    common::until("the supervisor to end", || {
+        !locked_exclusively(&p.dir.join(".osiris/runs/supervisor.lock"))
+    });
 }
 
+/// A worker that dies on its own leaves a failure that the seat's inbox
+/// shows first, naming no cause it does not know. Since the log records
+/// no failure of the item, what the worker printed, which stands in a
+/// file any seat may write, is not shown.
 #[test]
-fn a_worker_that_dies_on_its_own_shows_what_it_printed_and_names_no_cause() {
+fn a_worker_that_dies_on_its_own_shows_its_failure_and_names_no_cause() {
     let p = Project::new("dies", "dies");
-    let out = ris(&p.dir, "heron", &["done", "I-1"]);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(
-        err.contains("worker fault: the stand-in ended its worker"),
-        "what the worker printed is shown: {err}"
-    );
-    assert!(err.contains("ended without an outcome"), "{err}");
-    assert!(
-        !err.contains("ris down"),
-        "no cause it does not know: {err}"
-    );
+    commit(&p, "a.txt");
+    ok(&p.dir, "heron", &["done", "I-1"]);
+    until_ended(&p.work("I-1.done"));
     assert_eq!(p.state(), "claimed");
+    let inbox = ok(&p.dir, "heron", &["inbox"]);
+    assert!(
+        inbox.starts_with("I-1: its hand-over did not land"),
+        "{inbox}"
+    );
+    assert!(
+        inbox.contains("ris recorded no failure of it since the hand-over"),
+        "{inbox}"
+    );
+    assert!(
+        !inbox.contains("worker fault: the stand-in ended its worker"),
+        "what the worker printed, unrecorded, is not shown: {inbox}"
+    );
+    assert!(
+        !inbox.contains("ris down"),
+        "no cause it does not know: {inbox}"
+    );
 }

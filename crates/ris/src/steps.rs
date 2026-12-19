@@ -154,7 +154,7 @@ fn around_closes(log: &[Event]) -> BTreeSet<usize> {
     log.iter()
         .enumerate()
         .fold(Bracket::default(), |b, (i, e)| match &e.structure {
-            Structure::SeatPaused { seat } => Bracket {
+            Structure::SeatPaused { seat, .. } => Bracket {
                 paused: b
                     .paused
                     .iter()

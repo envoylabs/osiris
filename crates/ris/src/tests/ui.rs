@@ -1,5 +1,4 @@
 use ris_core::ids::AgentName;
-use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -86,22 +85,15 @@ fn the_lock_is_held_while_its_holder_lives_and_free_once_it_has_gone() {
     drop(wait_to_take(&file));
 }
 
-// A child spawned by another test can inherit the descriptor until it execs.
+/// Take the lock in `file` once its holder has gone. The test closes
+/// the holder's file to stand for the window's process ending, which
+/// cannot unlock as `crate::lock::let_go` does, so another test's child
+/// process can keep the lock held for a moment (`crate::until`), and
+/// the test waits for it.
 fn wait_to_take(file: &Path) -> std::fs::File {
-    const LOCK_DEADLINE: Duration = Duration::from_secs(10);
-    let started = Instant::now();
-    loop {
-        if let Some(lock) = take(file).unwrap() {
-            return lock;
-        }
-        assert!(
-            started.elapsed() < LOCK_DEADLINE,
-            "the first gone, the lock is still held after {:?}: last seen held at {:?}",
-            LOCK_DEADLINE,
-            started.elapsed()
-        );
-        std::thread::yield_now();
-    }
+    crate::until::until_some("the first gone, the lock is free to take", &|| {
+        take(file).unwrap()
+    })
 }
 
 #[test]

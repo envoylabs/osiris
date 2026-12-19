@@ -70,7 +70,15 @@ const COMMAND_AREAS: &[(&str, &[&str])] = &[
     ),
     (
         "work",
-        &["ready", "claim", "release", "check", "done", "merge"],
+        &[
+            "ready",
+            "claim",
+            "release",
+            "check",
+            "done",
+            "merge",
+            "after-merge",
+        ],
     ),
     ("talk", &["inbox", "send"]),
     ("read", &["show", "summary", "report", "metrics"]),
@@ -110,13 +118,34 @@ enum Cmd {
     Up {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
+        /// Start each seat to finish and hand over what it holds, and take
+        /// nothing new; a seat holding nothing is not started. Once its
+        /// run stops it is paused again.
+        #[arg(long)]
+        finish: bool,
     },
-    /// Bring the harness down without losing work: each seat finishes
-    /// the item it holds, then its agent stops. Safe to run again.
+    /// Bring the harness down without losing work. Plain, each seat
+    /// finishes and hands over the item it holds, which ris checks and
+    /// merges, and its agent stops at its next claim; a check or a merge
+    /// already running goes on to its end. Safe to run again.
     Down {
         /// Only these seats; all of them when none is named.
         seats: Vec<String>,
+        /// Each seat finishes its item and hands it over: ris runs its
+        /// checks, and its merge then waits for `ris up`.
+        #[arg(long, conflicts_with = "now")]
+        at_commit: bool,
+        /// End each seat's agent, and any checks or merge of its, at
+        /// once: its claims stay, and what is not committed stays in its
+        /// worktree.
+        #[arg(long)]
+        now: bool,
     },
+    /// Be the project's supervisor, which starts the seats by fixed rules
+    /// over the log: `ris up` starts it in the background where none is
+    /// alive. Not run by hand.
+    #[command(hide = true)]
+    Supervise,
     /// A seat's latest run output, as text. With no seat, every seat's,
     /// each line prefixed with its seat.
     Logs {
@@ -268,6 +297,18 @@ enum Cmd {
     Check {
         /// Only these checks; all of them when none are named.
         names: Vec<String>,
+    },
+    /// Run the checks that run after merges (`when = "after-merge"`) on
+    /// the head of the open phase's work, in a worktree of their own, and
+    /// record each run: those not run there yet, and those whose run
+    /// there failed, again. The supervisor runs it after each merge; the
+    /// person's.
+    AfterMerge {
+        /// Only the checks not run on the head yet, leaving a failed one
+        /// as it is: how the supervisor runs it, so that a failure is not
+        /// run again and again with nothing changed.
+        #[arg(long, hide = true)]
+        unrun_only: bool,
     },
     /// Mark a held item done, attaching evidence.
     Done {
@@ -687,22 +728,17 @@ enum SeatCmd {
     /// changes. The person's only.
     NameRunners,
     /// Start a seat's agent unattended through the runner, in its own
-    /// directory, and wait for it to stop. The person's only.
+    /// directory, and wait for it to stop: one run. The supervisor runs
+    /// it to start a seat. The person's only.
     Start {
         seat: String,
         /// Copy the agent's output to its log only, not to the screen.
         #[arg(long)]
         quiet: bool,
-        /// When the run ends holding nothing, wait while the phase is
-        /// open and start the seat again once there is something for
-        /// it; `ris up` passes this where [runner] wait_for_work is on.
-        #[arg(long)]
-        wait: bool,
         /// Carry on from a run an older ris was watching when it met an
         /// event of a kind it did not know and handed its process over
         /// (`ris::newer`): record the run's stop where that ris could
-        /// not, then wait as it would have. Given by that ris, never by
-        /// hand.
+        /// not. Given by that ris, never by hand.
         #[arg(long, hide = true)]
         after_run: bool,
         /// With `--after-run`: the exit status the older ris saw the
@@ -978,6 +1014,9 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
         }
     }
     use ris::schema::ErrorKind;
+    // The text holds a next step that was added to the error; its kind
+    // and its details are those of the error it was added to.
+    let e = e.cause();
     let mut error = schema::Error {
         kind: match e {
             CliError::Refused(_) => ErrorKind::Refused,
@@ -995,7 +1034,8 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
                 ErrorKind::Store
             }
             CliError::Io(_) => ErrorKind::Io,
-            CliError::Other(_) => ErrorKind::Other,
+            // `cause` gives no error of this kind.
+            CliError::Other(_) | CliError::Next { .. } => ErrorKind::Other,
         },
         message: message.join("\n"),
         next: (!next.is_empty()).then(|| next.join("; ")),
@@ -1057,11 +1097,6 @@ fn main() -> ExitCode {
     let matches = command.get_matches_mut();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut command).exit());
     ris::style::init(cli.json);
-    if let Some(dir) = &cli.work_in
-        && let Err(e) = ris::work::begun(dir)
-    {
-        eprintln!("ris: recording the work's process group: {e}");
-    }
     let code = finish(&cli, run(&cli).map_err(|e| hand_over(&cli, e)));
     if let Some(dir) = &cli.work_in {
         use std::io::Write;
@@ -1166,7 +1201,7 @@ fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
                     _ => eprintln!("{text}"),
                 }
             }
-            match e {
+            match e.cause() {
                 CliError::Refused(_)
                 | CliError::Leak { .. }
                 | CliError::RoleForbids { .. }
@@ -1231,9 +1266,14 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             }
         }
         Cmd::Worktree { seat } => cmd::setup::worktree(p, seat),
-        Cmd::Up { seats } => cmd::up::up(p, actor, seats),
+        Cmd::Up { seats, finish } => cmd::up::up(p, actor, seats, *finish),
         Cmd::Install => cmd::install::install(p, actor),
-        Cmd::Down { seats } => cmd::up::down(p, actor, seats),
+        Cmd::Down {
+            seats,
+            at_commit,
+            now,
+        } => cmd::up::down(p, actor, seats, cmd::up::stop_at(*at_commit, *now)),
+        Cmd::Supervise => cmd::supervise::supervise(p, actor),
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),
             None => cmd::logs::logs_all(p, *follow, json),
@@ -1264,17 +1304,30 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             }
             None => cmd::decision::queue(p, actor, json),
         },
-        // The work of done and merge runs apart from the command; the
-        // worker started for it does it here (`ris::work`).
-        Cmd::Done { item, .. } if cli.work_in.is_none() => {
-            cmd::work::apart(p, actor, *item, ris::work::Kind::Done)
-        }
+        // Done and merge hand the item over and return; the worker started
+        // for it does the work here (`ris::work`).
+        Cmd::Done { item, .. } if cli.work_in.is_none() => cmd::work::hand_over(p, actor, *item),
         Cmd::Merge { item, .. } if cli.work_in.is_none() => {
-            cmd::work::apart(p, actor, *item, ris::work::Kind::Merge)
+            cmd::work::request_merge(p, actor, *item)
         }
-        Cmd::Done { item, evidence } => cmd::check::done(p, actor, *item, evidence),
-        Cmd::Merge { item, commit } => cmd::merge::merge(p, *item, commit.as_deref()),
+        Cmd::Done { item, evidence } => {
+            cmd::work::begun(p, actor, *item, ris::work::Kind::Done)?;
+            cmd::check::carry(p, actor, *item, evidence)
+        }
+        Cmd::Merge { item, commit } => {
+            cmd::work::begun(p, actor, *item, ris::work::Kind::Merge)?;
+            cmd::merge::merge(p, *item, commit.as_deref(), None)
+        }
         Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::AfterMerge { unrun_only } => cmd::check::after_merge(
+            p,
+            actor,
+            if *unrun_only {
+                ris::after_merge::Again::No
+            } else {
+                ris::after_merge::Again::Failed
+            },
+        ),
         Cmd::Audit {
             spot_check: true, ..
         } => cmd::audit::pick(p, actor),
@@ -1439,17 +1492,9 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
         SeatCmd::Start {
             seat,
             quiet,
-            wait,
             after_run,
             status,
-        } => cmd::seat::start(
-            p,
-            actor,
-            seat,
-            *quiet || json,
-            *wait,
-            after_run.then_some(*status),
-        ),
+        } => cmd::seat::start(p, actor, seat, *quiet || json, after_run.then_some(*status)),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),

@@ -4,7 +4,7 @@
 //! phase close merges what is merged, carries the rest over, and its
 //! report counts the items opened with, planned, merged and carried over.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
@@ -129,8 +129,8 @@ fn a_phase_runs_through_a_queued_decision_and_closes_with_its_tally() {
     assert!(!err.contains("check-in"), "{err}");
 
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     commit(&dir, "a.txt", "I-1");
+    common::lands(&dir, "heron", &["done", "I-1"]);
     ok(&dir, "person", &["merge", "I-1"]);
 
     // While open, the report counts what would carry over.
@@ -159,8 +159,8 @@ fn a_phase_runs_through_a_queued_decision_and_closes_with_its_tally() {
     ok(&dir, "person", &["decide", "D-1", "--choose", "0"]);
     ok(&dir, "person", &["item", "bring-in", "I-2"]);
     ok(&dir, "heron", &["claim", "I-2"]);
-    ok(&dir, "heron", &["done", "I-2"]);
     commit(&dir, "b.txt", "I-2");
+    common::lands(&dir, "heron", &["done", "I-2"]);
     ok(&dir, "person", &["merge", "I-2"]);
     // Planned: I-4; I-2 was brought in, not planned here, and counts
     // where it was added. Merged: I-2. Open: I-3 and I-4.

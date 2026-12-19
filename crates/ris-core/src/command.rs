@@ -12,7 +12,8 @@ use crate::ids::{
 use crate::primitives::ActionState;
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
-    ModelTokens, PhaseState, PushSource, ReviewKind, RiskLevel, RunUsage,
+    ModelTokens, PhaseState, Process, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
+    WorkKind,
 };
 use crate::refusal::Refusal;
 use crate::state::State;
@@ -178,6 +179,30 @@ pub enum Command {
         item: ItemId,
         commit: CommitHash,
     },
+    /// Record that the merge of a done item was asked for by `seat`,
+    /// which holds it: the item's place in the line of merges, which
+    /// are made one at a time in the order they were asked for. A done
+    /// item only.
+    MergeAsked {
+        item: ItemId,
+        seat: AgentName,
+    },
+    /// Record that a merge that was asked for left the line of merges
+    /// with the merge neither made nor refused for a reason that is
+    /// recorded: its process is gone, or it could not be set up.
+    MergeLeft {
+        item: ItemId,
+    },
+    /// Record that a worker began the work of `by`'s `ris done` or `ris
+    /// merge` of `item`, as the process it named itself. An item the
+    /// log holds, in any state: the command the worker runs refuses
+    /// what it refuses.
+    WorkBegin {
+        item: ItemId,
+        kind: WorkKind,
+        by: Actor,
+        process: Process,
+    },
     /// Record when a closed phase's closing commit reached the main
     /// line's remote-tracking branch. Once for a phase.
     PhasePushed {
@@ -192,6 +217,16 @@ pub enum Command {
         passed: bool,
         evidence: EvidenceId,
     },
+    /// Record the run of a check that runs after merges, on `commit`, the
+    /// head of the open phase's work, with the merges `since` its last
+    /// run that passed. Who may record it is the shell's to check.
+    PhaseCheckRan {
+        check: CheckId,
+        commit: CommitHash,
+        passed: bool,
+        evidence: EvidenceId,
+        since: Vec<ItemId>,
+    },
     Done {
         item: ItemId,
         by: AgentName,
@@ -199,6 +234,14 @@ pub enum Command {
     },
     Merge {
         item: ItemId,
+        commit: CommitHash,
+    },
+    /// The seat that holds an item hands it over at `commit` (`ris
+    /// done`), for ris to run its checks and then its merge with no
+    /// agent running.
+    HandOver {
+        item: ItemId,
+        by: AgentName,
         commit: CommitHash,
     },
     /// Record that an auditor has reviewed a done or merged item.
@@ -251,12 +294,15 @@ pub enum Command {
     /// paused seat, or one already running, is refused. The event's
     /// text records the runner, and the model and the reasoning level
     /// the run was given where it was given them.
+    /// `process` is the process that runs the agent, as it named
+    /// itself.
     RunStart {
         seat: AgentName,
         actor: Actor,
         runner: Text,
         model: Option<Text>,
         reasoning: Option<Text>,
+        process: Option<Process>,
     },
     /// The seat's agent stopped. `usage` is what the run used, where its
     /// output reports any.
@@ -342,14 +388,22 @@ pub enum Command {
     SkipReviews {
         kinds: Vec<ReviewKind>,
     },
-    /// Pause seats: each finishes what it holds, and its next claim or
+    /// Pause seats: each goes as far as `at` says, and its next claim or
     /// audit is refused until it is resumed. The person's only.
     Pause {
         seats: Vec<AgentName>,
+        at: StopAt,
         actor: Actor,
     },
     Resume {
         seats: Vec<AgentName>,
+        actor: Actor,
+    },
+    /// Bring seats up, for the supervisor to start each; with `finish`,
+    /// to finish what each holds and take nothing new. The person's only.
+    Up {
+        seats: Vec<AgentName>,
+        finish: bool,
         actor: Actor,
     },
     /// Replace an item that has not been started with another, which
@@ -417,11 +471,16 @@ impl Command {
             Self::Decide { .. } => CommandKind::Decide,
             Self::Explain { .. } => CommandKind::Explain,
             Self::CheckRan { .. } => CommandKind::CheckRan,
+            Self::PhaseCheckRan { .. } => CommandKind::PhaseCheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
+            Self::MergeAsked { .. } => CommandKind::MergeAsked,
+            Self::MergeLeft { .. } => CommandKind::MergeLeft,
+            Self::WorkBegin { .. } => CommandKind::WorkBegin,
             Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
             Self::Merge { .. } => CommandKind::Merge,
+            Self::HandOver { .. } => CommandKind::HandOver,
             Self::MessageSend { .. } => CommandKind::MessageSend,
             Self::Release { .. } => CommandKind::Release,
             Self::Audit { .. } => CommandKind::Audit,
@@ -443,6 +502,7 @@ impl Command {
             Self::SetActionCheck { .. } => CommandKind::SetActionCheck,
             Self::Pause { .. } => CommandKind::Pause,
             Self::Resume { .. } => CommandKind::Resume,
+            Self::Up { .. } => CommandKind::Up,
             Self::FollowUpTake { .. } => CommandKind::FollowUpTake,
             Self::FollowUpReturn { .. } => CommandKind::FollowUpReturn,
             Self::FollowUpRecord { .. } => CommandKind::FollowUpRecord,
@@ -710,6 +770,27 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
+        Command::PhaseCheckRan {
+            check,
+            commit,
+            passed,
+            evidence,
+            since,
+        } => {
+            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            if let Some(unknown) = since.iter().find(|i| !state.items.contains_key(i)) {
+                return Err(Refusal::UnknownItem(*unknown));
+            }
+            Ok(vec![Effect::new(Structure::PhaseCheckRan {
+                phase,
+                check: check.clone(),
+                commit: commit.clone(),
+                passed: *passed,
+                evidence: *evidence,
+                since: since.clone(),
+            })])
+        }
+
         Command::MergeRefused { item, reason } => {
             if !state.items.contains_key(item) {
                 return Err(Refusal::UnknownItem(*item));
@@ -725,6 +806,38 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             Ok(vec![Effect::new(Structure::MergeChecked {
                 item: *item,
                 commit: commit.clone(),
+            })])
+        }
+
+        Command::MergeAsked { item, seat } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::MergeAsked {
+                item: *item,
+                seat: seat.clone(),
+            })])
+        }
+
+        Command::MergeLeft { item } => {
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![Effect::new(Structure::MergeLeft { item: *item })])
+        }
+
+        Command::WorkBegin {
+            item,
+            kind: work,
+            by,
+            process,
+        } => {
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![Effect::new(Structure::WorkBegun {
+                item: *item,
+                kind: *work,
+                by: by.clone(),
+                process: *process,
             })])
         }
 
@@ -754,6 +867,8 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
+        Command::HandOver { item, by, commit } => hand_over(state, kind, *item, by, commit),
+
         Command::Audit { item, by } => audit(state, kind, *item, by),
 
         Command::Release { item, by } => {
@@ -773,10 +888,12 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             runner,
             model,
             reasoning,
+            process,
         } => run_start(
             state,
             seat,
             actor,
+            *process,
             runner,
             [("model", model), ("reasoning", reasoning)],
         ),
@@ -940,22 +1057,20 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             note,
         } => action_done(state, kind, *action, by, evidence, note.as_ref()),
 
-        Command::Pause { seats, actor } | Command::Resume { seats, actor } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::SeatControlIsForThePerson);
-            }
-            let pause = matches!(command, Command::Pause { .. });
-            Ok(seats
-                .iter()
-                .map(|seat| {
-                    Effect::new(if pause {
-                        Structure::SeatPaused { seat: seat.clone() }
-                    } else {
-                        Structure::SeatResumed { seat: seat.clone() }
-                    })
-                })
-                .collect())
+        Command::Pause { seats, at, actor } => {
+            seat_control(actor, seats, |seat| Structure::SeatPaused { seat, at: *at })
         }
+        Command::Resume { seats, actor } => {
+            seat_control(actor, seats, |seat| Structure::SeatResumed { seat })
+        }
+        Command::Up {
+            seats,
+            finish,
+            actor,
+        } => seat_control(actor, seats, |seat| Structure::SeatUp {
+            seat,
+            finish: *finish,
+        }),
 
         Command::Supersede { item, by, actor } => supersede(state, kind, *item, *by, actor),
 
@@ -1154,13 +1269,70 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
     Ok(effects)
 }
 
+/// `by` hands `item` over at `commit`: only the seat that holds it, as
+/// claimed or as the author of a done item.
+fn hand_over(
+    state: &State,
+    kind: CommandKind,
+    item: ItemId,
+    by: &AgentName,
+    commit: &CommitHash,
+) -> Result<Vec<Effect>, Refusal> {
+    item_move(state, item, kind)?;
+    require_claimant(state, item, &Actor::Agent(by.clone()))?;
+    let i = &state.items[&item];
+    if let (ItemState::Done { .. }, Some(author)) = (&i.state, &i.author)
+        && author != by
+    {
+        return Err(Refusal::NotTheClaimant {
+            item,
+            holder: author.clone(),
+        });
+    }
+    Ok(vec![Effect::new(Structure::ItemHandedOver {
+        item,
+        by: by.clone(),
+        commit: commit.clone(),
+    })])
+}
+
+/// Whether `seat` may start a merge of `item` now: not while the person
+/// has it paused at its commit (`ris down --at-commit`), when the merge
+/// waits for `ris up`. A merge already running is not asked this, and
+/// goes on to its end.
+pub fn merge_may_start(state: &State, seat: &AgentName, item: ItemId) -> Result<(), Refusal> {
+    match state.stop_at(seat) {
+        Some(StopAt::Commit) => Err(Refusal::MergeWaitsForUp {
+            seat: seat.clone(),
+            item,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The person's pause, resume or bringing up of `seats`: the event `of`
+/// gives for each seat. Refused to anyone but the person.
+fn seat_control(
+    actor: &Actor,
+    seats: &[AgentName],
+    of: impl Fn(AgentName) -> Structure,
+) -> Result<Vec<Effect>, Refusal> {
+    if *actor != Actor::Person {
+        return Err(Refusal::SeatControlIsForThePerson);
+    }
+    Ok(seats
+        .iter()
+        .map(|seat| Effect::new(of(seat.clone())))
+        .collect())
+}
+
 fn claim(
     state: &State,
     kind: CommandKind,
     item: ItemId,
     agent: &AgentName,
 ) -> Result<Vec<Effect>, Refusal> {
-    if state.paused.contains(agent) {
+    if state.takes_nothing_new(agent) {
         return Err(Refusal::SeatPaused(agent.clone()));
     }
     item_move(state, item, kind)?;
@@ -1433,7 +1605,7 @@ fn follow_up_take(
     by: &Actor,
 ) -> Result<Vec<Effect>, Refusal> {
     if let Actor::Agent(seat) = by
-        && state.paused.contains(seat)
+        && state.takes_nothing_new(seat)
     {
         return Err(Refusal::SeatPaused(seat.clone()));
     }
@@ -1530,13 +1702,14 @@ fn audit(
     })])
 }
 
-/// A run's start, naming the items its seat holds as it starts, its
-/// text the runner and each of `given` (the model and the reasoning
-/// level) that the run was given.
+/// A run's start, naming the items its seat holds as it starts and the
+/// `process` that runs it, its text the runner and each of `given` (the
+/// model and the reasoning level) that the run was given.
 fn run_start(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
+    process: Option<Process>,
     runner: &Text,
     given: [(&'static str, &Option<Text>); 2],
 ) -> Result<Vec<Effect>, Refusal> {
@@ -1556,6 +1729,7 @@ fn run_start(
         seat: seat.clone(),
         by: Some(actor.clone()),
         holding: state.held_by(seat),
+        process,
     })
     .with("runner", runner);
     for (field, text) in given {

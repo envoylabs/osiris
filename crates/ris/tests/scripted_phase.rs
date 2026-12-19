@@ -3,7 +3,7 @@
 //! a merging and a close. Output is compared to a golden file with
 //! hashes normalised. Set `UPDATE_GOLDEN=1` to rewrite the golden file.
 
-mod common;
+use crate::common;
 use common::Run as _;
 
 use std::fs;
@@ -48,6 +48,19 @@ impl Sandbox {
     /// call and its output in the transcript.
     fn ris(&mut self, agent: Option<&str>, args: &[&str]) -> Run {
         let out = common::ris(&self.dir, agent.unwrap_or("person"), args);
+        self.record(agent, args, out)
+    }
+
+    /// As [`Sandbox::ris`] for a `ris done` or `ris merge`, with the work
+    /// it hands over waited for ([`common::worked`]): what the command and
+    /// then its work printed, with the work's exit code.
+    fn worked(&mut self, agent: Option<&str>, args: &[&str]) -> Run {
+        let out = common::worked(&self.dir, agent.unwrap_or("person"), args);
+        self.record(agent, args, out)
+    }
+
+    /// The run `out` of `ris <args>` as `agent`, put in the transcript.
+    fn record(&mut self, agent: Option<&str>, args: &[&str], out: std::process::Output) -> Run {
         let run = Run {
             status: out.status.code().unwrap_or(-1),
             stdout: String::from_utf8(out.stdout).unwrap(),
@@ -356,10 +369,12 @@ fn scripted_phase_matches_the_golden_transcript() {
         "check records nothing"
     );
 
-    // Done runs the item's checks; a failing check leaves it claimed,
-    // with the failure as evidence.
+    // Done hands the item over at its commit, and its work runs the
+    // item's checks; a failing check leaves it claimed, with the failure
+    // as evidence.
     sb.ok(wren, &["claim", "I-4"]);
-    let r = sb.ris(wren, &["done", "I-4"]);
+    sb.commit("feat: nothing yet", "Item: I-4\nAgent: wren");
+    let r = sb.worked(wren, &["done", "I-4"]);
     assert_eq!(r.status, 3, "a failed check exits 3: {}", r.stderr);
     assert!(r.stderr.contains("check lint FAILED"));
     let r = sb.ok(None, &["--json", "report"]);
@@ -373,37 +388,41 @@ fn scripted_phase_matches_the_golden_transcript() {
         .unwrap();
     assert_eq!(i4["state"], "claimed");
 
-    // Only the holder finishes; then merge needs a commit naming the item.
-    sb.refused(wren, &["done", "I-1"]);
-    sb.ok(heron, &["done", "I-1"]);
+    // A merge is of a done item; a hand-over needs a commit naming the
+    // item at the head of the worktree.
     sb.refused(None, &["merge", "I-2"]); // not done
-    let r = sb.ris(None, &["merge", "I-1"]);
-    assert_eq!(r.status, 1, "no commits yet: {}", r.stderr);
+    let r = sb.ris(heron, &["done", "I-1"]);
+    assert_eq!(r.status, 1, "no commit for I-1 yet: {}", r.stderr);
+    assert!(r.stderr.contains("names I-4, not I-1"), "{}", r.stderr);
     sb.commit("feat: the envelope", "Item: I-3\nAgent: heron");
-    let r = sb.ris(None, &["merge", "I-1"]);
+    let r = sb.ris(heron, &["done", "I-1"]);
     assert_eq!(r.status, 1);
     assert!(r.stderr.contains("names I-3, not I-1"), "{}", r.stderr);
-    // Co-authorship is the agent's alias, and it must be the item's author.
+    // Co-authorship is the agent's alias, and it must be the item's
+    // author: the merge the hand-over's work makes vets it.
     sb.commit("feat: the envelope", "Item: I-1");
-    let r = sb.ris(None, &["merge", "I-1"]);
+    let r = sb.worked(heron, &["done", "I-1"]);
     assert_eq!(r.status, 1);
     assert!(r.stderr.contains("no `Agent:` trailer"), "{}", r.stderr);
     sb.commit("feat: the envelope", "Item: I-1\nAgent: wren");
-    let r = sb.ris(None, &["merge", "I-1"]);
+    let r = sb.worked(heron, &["done", "I-1"]);
     assert_eq!(r.status, 1);
     assert!(r.stderr.contains("done by heron"), "{}", r.stderr);
+    // Only the holder hands an item over.
+    sb.refused(wren, &["done", "I-1"]);
     sb.commit("feat: the envelope", "Item: I-1\nAgent: heron");
     // The full checks run at merge, and the project's lint check fails.
-    let r = sb.ris(None, &["merge", "I-1"]);
+    let r = sb.worked(heron, &["done", "I-1"]);
     assert_eq!(r.status, 3);
     assert!(r.stderr.contains("check lint FAILED"));
-    // Fix the lint and merge.
+    // Fix the lint and hand it over again: it merges.
     fs::write(
         sb.dir.join(".osiris/checks.toml"),
         "[checks.test]\ncommand = \"echo 3 tests ok\"\n\n[checks.lint]\ncommand = \"echo lint clean\"\n",
     )
     .unwrap();
-    sb.ok(None, &["merge", "I-1"]);
+    let r = sb.worked(heron, &["done", "I-1"]);
+    assert_eq!(r.status, 0, "{}", r.stderr);
     // Run again once it has landed, the merge says where (D-229).
     let again = sb.ok(None, &["merge", "I-1"]);
     assert!(
@@ -414,9 +433,6 @@ fn scripted_phase_matches_the_golden_transcript() {
     // I-3 went back to ready when its decision was taken, so it is
     // claimed afresh; with no checks it needs attached evidence.
     sb.ok(heron, &["claim", "I-3"]);
-    sb.refused(heron, &["done", "I-3"]);
-    fs::write(sb.dir.join("bench.txt"), "1200 events/s\n").unwrap();
-    sb.ok(heron, &["done", "I-3", "--evidence", "bench.txt"]);
     // The exit scan: a commit that adds an identifying path is refused
     // at merge, naming the file and line and not the text; `ris scan`
     // finds the same thing in the tree.
@@ -426,7 +442,12 @@ fn scripted_phase_matches_the_golden_transcript() {
     )
     .unwrap();
     sb.commit("docs: notes", "Item: I-3\nAgent: heron");
-    let r = sb.refused(None, &["merge", "I-3"]);
+    let r = sb.worked(heron, &["done", "I-3"]);
+    assert_eq!(r.status, 2, "no evidence: {}", r.stderr);
+    assert!(r.stderr.contains("refused:"), "{}", r.stderr);
+    fs::write(sb.dir.join("bench.txt"), "1200 events/s\n").unwrap();
+    let r = sb.worked(heron, &["done", "I-3", "--evidence", "bench.txt"]);
+    assert_eq!(r.status, 2, "{}", r.stderr);
     assert!(r.stderr.contains("notes.txt:2"), "{}", r.stderr);
     assert!(!r.stderr.contains(&canary[..12]));
     let r = sb.ris(None, &["scan"]);
@@ -436,7 +457,7 @@ fn scripted_phase_matches_the_golden_transcript() {
     sb.ok(None, &["scan"]);
     // A fix stacked on the refused commit makes two: an item merges as
     // exactly one commit beyond the last merge, so it is squashed.
-    let r = sb.ris(None, &["merge", "I-3"]);
+    let r = sb.worked(heron, &["done", "I-3"]);
     assert_eq!(r.status, 1);
     assert!(
         r.stderr.contains("2 commits since the last merge"),
@@ -444,7 +465,8 @@ fn scripted_phase_matches_the_golden_transcript() {
         r.stderr
     );
     sb.squash(2, "docs: notes", "Item: I-3\nAgent: heron");
-    sb.ok(None, &["merge", "I-3"]);
+    let r = sb.worked(heron, &["done", "I-3"]);
+    assert_eq!(r.status, 0, "{}", r.stderr);
 
     // I-2's dependency has merged.
     sb.ok(wren, &["claim", "I-2"]);

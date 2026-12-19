@@ -16,21 +16,18 @@ fn scratch(name: &str) -> PathBuf {
     std::fs::canonicalize(&dir).unwrap()
 }
 
-/// How long a test waits for a notice before it fails. It bounds a hang
-/// and measures no speed: a notice comes in well under a second, and a
-/// loaded machine is given far longer.
-const BOUND: Duration = Duration::from_secs(30);
-
-/// Wait on `change` until a notice comes, failing at [`BOUND`]: a
-/// notice and not the slow re-check behind it, so this shows that the
-/// system's notices reach the wait.
+/// Wait on `change` until a notice comes, failing at the tests' one
+/// deadline (`crate::until::DEADLINE`), given to the wait under test as
+/// its own: a notice and not the slow re-check behind it, so this shows
+/// that the system's notices reach the wait.
 fn noticed(change: &Change, what: &str) {
-    let until = Instant::now() + BOUND;
+    let deadline = crate::until::DEADLINE;
+    let until = Instant::now() + deadline;
     loop {
         match change.wait(Some(until)) {
             Woke::Changed => return,
             Woke::Recheck => {}
-            Woke::Deadline => panic!("no notice of {what} within {BOUND:?}"),
+            Woke::Deadline => panic!("no notice of {what} within {deadline:?}"),
         }
     }
 }
@@ -140,7 +137,7 @@ fn with_nothing_changing_a_wait_ends_at_its_deadline() {
     .unwrap();
     assert_eq!(got, None);
     assert!(started.elapsed() >= wait);
-    assert!(started.elapsed() < BOUND, "the wait ended");
+    assert!(started.elapsed() < crate::until::DEADLINE, "the wait ended");
     assert!(checks.into_inner() >= 1);
 }
 

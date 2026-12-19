@@ -5,20 +5,8 @@ use std::path::Path;
 
 use ris::project::CliError;
 
-/// Run git in `dir`; the trimmed stdout, or the trimmed stderr as the
-/// error.
-pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
-}
+/// Run git in `dir`, as the library runs it (`ris::git::git`).
+pub(crate) use ris::git::git;
 
 /// Whether the repository of `dir` has a branch of this name.
 pub(crate) fn branch_exists(dir: &Path, name: &str) -> bool {

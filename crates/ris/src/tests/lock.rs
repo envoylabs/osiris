@@ -38,7 +38,7 @@ fn a_probe_of_a_lock_is_not_taken_for_its_owner() {
     probe.lock_shared().unwrap();
     assert_eq!(try_hold(&owner).unwrap(), Hold::Probed);
     assert_eq!(owned(&path), Some(false), "a probe owns nothing");
-    drop(probe);
+    let_go(probe).unwrap();
     assert!(hold(&owner).unwrap());
     assert_eq!(owned(&path), Some(true));
 }
@@ -54,7 +54,7 @@ fn a_lock_held_by_its_owner_refuses_another_and_is_seen_by_a_probe() {
     assert_eq!(try_hold(&other).unwrap(), Hold::Owned);
     assert!(!hold(&other).unwrap());
     assert_eq!(owned(&path), Some(true));
-    drop(owner);
+    let_go(owner).unwrap();
     assert_eq!(owned(&path), Some(false));
     assert!(hold(&other).unwrap());
 }
@@ -76,7 +76,7 @@ fn owning_a_lock_names_the_process_and_refuses_a_second_owner() {
         std::fs::read_to_string(&path).unwrap(),
         "the first owner's\n"
     );
-    drop(first);
+    let_go(first.unwrap()).unwrap();
     assert!(own(&path).unwrap().is_some());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), named);
 }
@@ -93,8 +93,8 @@ fn a_lock_held_shared_is_held_and_not_owned() {
     second.lock_shared().unwrap();
     assert!(held(&path));
     assert_eq!(owned(&path), Some(false));
-    drop(first);
+    let_go(first).unwrap();
     assert!(held(&path));
-    drop(second);
+    let_go(second).unwrap();
     assert!(!held(&path));
 }

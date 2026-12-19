@@ -4,19 +4,15 @@
 //! system's notice of that rename reaches the wait, and the wait for
 //! the log's head ends at the event written.
 
-mod common;
+use crate::common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ris::log_wait::{Moved, past};
 use ris::project::Project;
 use ris::wake::{Change, Woke};
-
-/// How long the test waits for the notice before it fails. It bounds a
-/// hang and measures no speed.
-const BOUND: Duration = Duration::from_secs(60);
 
 /// A project in a directory of the test's own, named in its canonical
 /// form.
@@ -55,19 +51,22 @@ fn another_process_writing_the_log_wakes_the_wait() {
         let root = root.clone();
         std::thread::spawn(move || add_item_from_another_process(&root))
     };
-    let until = Instant::now() + BOUND;
+    let until = Instant::now() + common::DEADLINE;
     loop {
         match change.wait(Some(until)) {
             Woke::Changed => break,
             Woke::Recheck => {}
-            Woke::Deadline => panic!("no notice of the other process's write within {BOUND:?}"),
+            Woke::Deadline => panic!(
+                "no notice of the other process's write within {:?}",
+                common::DEADLINE
+            ),
         }
     }
     writer.join().unwrap();
 
     // The wait for the head ends at what was written.
     assert_eq!(
-        past(&p, seen, Some(Instant::now() + BOUND)).unwrap(),
+        past(&p, seen, Some(Instant::now() + common::DEADLINE)).unwrap(),
         Moved::To(seen + 1)
     );
     let _ = fs::remove_dir_all(&root);

@@ -19,22 +19,141 @@ use super::setup::shown_beside;
 /// `ris merge`: from the main checkout (width one) the commit is
 /// already on the phase's branch; from a seat's worktree it is rebased
 /// onto it first. Either way it is vetted and every check run before
-/// the merge is recorded.
+/// the merge is recorded, but those `passed` names as passed on the tree
+/// that lands. A refusal is recorded, but one by the core of a merge
+/// that may not start: the supervisor reads a recorded one, and starts
+/// the seat for it.
 pub(crate) fn merge(
     p: &mut Project,
     item: ItemId,
     commit: Option<&str>,
+    passed: Option<&Passed>,
 ) -> Result<Output, CliError> {
-    match land(p, item, commit) {
+    match land(p, item, commit, passed) {
         Ok(output) => Ok(output),
         Err(LandingError(reason, error)) => {
-            if !matches!(reason, MergeReason::State | MergeReason::Setup) {
-                // Recording the measurement must preserve the original refusal.
+            // Recording how the merge ended must preserve the original
+            // refusal. Either record takes the merge out of the line.
+            if reason != MergeReason::State {
                 let _ = p.run(&Command::MergeRefused { item, reason });
+            } else if in_line(p, item) {
+                let _ = p.run(&Command::MergeLeft { item });
             }
-            Err(error)
+            Err(with_next(item, error))
         }
     }
+}
+
+/// How a line that says what to do next begins, in what `ris` prints.
+const NEXT: &str = "\n  next: ";
+
+/// `error`, the refusal of `item`'s merge, ending with a line that says
+/// what to do next. A refusal that names its own next step keeps it;
+/// one of any kind that only says what went wrong (what git said, a
+/// file that could not be read, a failure of the store) is given the
+/// step that is left: deal with it and ask again. A log with an event
+/// this build does not know is left as it is, since the command is
+/// handed over or says itself what finishes it (`ris::newer`).
+fn with_next(item: ItemId, error: CliError) -> CliError {
+    if error.newer_log().is_some() || error.to_string().contains(NEXT) {
+        return error;
+    }
+    CliError::Next {
+        error: Box::new(error),
+        next: format!("deal with what is said above, and run `ris done {item}` again"),
+    }
+}
+
+/// Whether the merge of `item` is in the line of merges; not, where the
+/// log cannot be read.
+fn in_line(p: &Project, item: ItemId) -> bool {
+    p.load()
+        .is_ok_and(|l| ris::merge_line::place(&ris::merge_line::line(&l.log), item).is_some())
+}
+
+/// How long a merge that waits its turn goes before it looks again
+/// whether a merge ahead of it is gone, whose process's end writes
+/// nothing to the log: as long as the supervisor goes for a run.
+const LINE_LOOK: std::time::Duration = ris::supervise::RUN_LOOK;
+
+/// Wait until the turn of `item`'s merge, held by `seat`, has come: the
+/// merge is asked for where it is not in the line, and waits there for
+/// as long as the merges asked for before it take. It says which merge
+/// it waits for, each time that changes.
+fn wait_for_turn(p: &mut Project, item: ItemId, seat: &str) -> Result<(), CliError> {
+    use std::ops::ControlFlow::{Break, Continue};
+    let ended =
+        std::iter::repeat(()).try_fold(None, |said, ()| match line_step(p, item, seat, said) {
+            Ok(Some(said)) => Continue(said),
+            Ok(None) => Break(Ok(())),
+            Err(e) => Break(Err(e)),
+        });
+    // The fold over an endless run of looks ends only by a break.
+    ended.break_value().unwrap_or(Ok(()))
+}
+
+/// One look at the line for `item`'s merge, and what the line's rules
+/// say to do ([`ris::merge_line::step`]): `None` when its turn has come,
+/// or the item it last said it waits for (`said`, or the one it has just
+/// named) to look again with.
+fn line_step(
+    p: &mut Project,
+    item: ItemId,
+    seat: &str,
+    said: Option<ItemId>,
+) -> Result<Option<Option<ItemId>>, CliError> {
+    use ris::merge_line::Step;
+    let l = p.load()?;
+    let root = p.root.clone();
+    let alive = |other: ItemId| ris::work::merging(&root, other);
+    let line = ris::merge_line::line(&l.log);
+    match ris::merge_line::step(&line, item, &alive) {
+        Step::Go => Ok(None),
+        Step::Ask => {
+            p.run(&Command::MergeAsked {
+                item,
+                seat: ris_core::ids::AgentName(seat.to_owned()),
+            })?;
+            Ok(Some(said))
+        }
+        Step::Clear(gone) => {
+            gone.iter().try_for_each(|asked| {
+                eprintln!("{}", ris::render::merge_line::gone(asked.item, &asked.seat));
+                p.run(&Command::MergeLeft { item: asked.item }).map(|_| ())
+            })?;
+            Ok(Some(said))
+        }
+        Step::Wait { merging } => {
+            let waits = ris::status::waits_in(&line, item, ris::project::now_millis())
+                .filter(|_| said != Some(merging));
+            if let Some(waits) = waits {
+                eprintln!("{}", ris::render::merge_line::merge_waits(item, &waits));
+            }
+            let deadline = std::time::Instant::now() + LINE_LOOK;
+            ris::log_wait::past(p, l.state.len, Some(deadline))?;
+            Ok(Some(Some(merging)))
+        }
+    }
+}
+
+/// The checks that passed on a tree, which a merge landing that same
+/// tree does not run again: a hand-over's item checks (`ris done`).
+pub(crate) struct Passed {
+    /// The tree they passed on, as git names it.
+    pub tree: String,
+    /// The checks, by name.
+    pub checks: Vec<String>,
+}
+
+/// Those of `passed` that need not run again on the tree of `commit` in
+/// `dir`: all of them where it is the tree they passed on, else none.
+fn not_again(dir: &Path, commit: &str, passed: Option<&Passed>) -> Vec<String> {
+    passed
+        .filter(|ps| {
+            git(dir, &["rev-parse", &format!("{commit}^{{tree}}")]).ok() == Some(ps.tree.clone())
+        })
+        .map(|ps| ps.checks.clone())
+        .unwrap_or_default()
 }
 
 pub(super) struct LandingError(MergeReason, CliError);
@@ -55,7 +174,12 @@ pub(super) fn form(error: CliError) -> LandingError {
     LandingError(MergeReason::CommitForm, error)
 }
 
-fn land(p: &mut Project, item: ItemId, commit: Option<&str>) -> Result<Output, LandingError> {
+fn land(
+    p: &mut Project,
+    item: ItemId,
+    commit: Option<&str>,
+    passed: Option<&Passed>,
+) -> Result<Output, LandingError> {
     // The item must be done before anything runs or resolves;
     // the core produces the refusal.
     let l = p.load()?;
@@ -72,15 +196,17 @@ fn land(p: &mut Project, item: ItemId, commit: Option<&str>) -> Result<Output, L
     let author = last_claimant(&l, item)
         .ok_or_else(|| CliError::Other(format!("{item} has no claim in the log")))?;
     let (commit, lines) = if same_dir(&p.work, &p.root) {
-        merge_in_main_checkout(p, &l, item, &author, commit)?
+        merge_in_main_checkout(p, &l, item, &author, commit, passed)?
     } else {
         if commit.is_some() {
-            return Err(CliError::Other(
-                "--commit is for width one; from a worktree, merge commits HEAD".into(),
-            )
+            return Err(CliError::Other(format!(
+                "refused: --commit is for the main checkout; from a seat's worktree, the merge \
+                 is of the commit the worktree is at\n  \
+                 next: run `ris merge {item}` with no --commit"
+            ))
             .into());
         }
-        merge_from_worktree(p, item, &author)?
+        merge_from_worktree(p, item, &author, passed)?
     };
     let (_, _) = p.run(&Command::Merge {
         item,
@@ -112,6 +238,7 @@ fn merge_in_main_checkout(
     item: ItemId,
     author: &str,
     commit: Option<&str>,
+    passed: Option<&Passed>,
 ) -> Result<(String, Vec<String>), LandingError> {
     if let Some(phase) = ris::status::phase_branch(p, l) {
         let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
@@ -127,7 +254,8 @@ fn merge_in_main_checkout(
         None => checks::git_head(&p.work)?,
     };
     require_one_commit(p, l, item, &commit).map_err(form)?;
-    let lines = vet_and_check(p, item, author, &commit)?;
+    let skip = not_again(&p.work, &commit, passed);
+    let lines = vet_and_check(p, item, author, &commit, &skip)?;
     Ok((commit, lines))
 }
 
@@ -289,9 +417,17 @@ fn merge_from_worktree(
     p: &mut Project,
     item: ItemId,
     author: &str,
+    passed: Option<&Passed>,
 ) -> Result<(String, Vec<String>), LandingError> {
     // Before the wait for the lock, so a merge that cannot go through
     // is refused at once.
+    holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::BeforeChecks)?;
+    // Merges are made in the order they were asked for. The seat may
+    // change its commit while this one waits its turn, and the commit
+    // found when the turn comes is the one that merges, so the worktree
+    // is looked at again then. The lock stays as the guard against two
+    // merges at once, and against a phase's closing merge.
+    wait_for_turn(p, item, author)?;
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::BeforeChecks)?;
     let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load()?;
@@ -329,7 +465,7 @@ fn merge_from_worktree(
             MergeReason::Conflict,
             CliError::Other(format!(
                 "refused: {item} conflicts with work merged to {phase} before it ({})\n  \
-             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris merge {item}` again",
+             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris done {item}` again",
                 e.lines().next().unwrap_or("rebase failed")
             )),
         ));
@@ -345,12 +481,14 @@ fn merge_from_worktree(
         return Ok((commit, vec![line]));
     }
     one_commit_beyond(&count, &phase).map_err(form)?;
-    let lines = vet_and_check(p, item, author, &commit)?;
+    let skip = not_again(&p.work, &commit, passed);
+    let lines = vet_and_check(p, item, author, &commit, &skip)?;
     // The checks ran in this worktree: a change still here when they
     // end means they did not run on the commit alone. This is a second
     // look and not a watch: a change made and undone while they ran is
     // not seen.
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::AfterChecks)?;
+    still_at(item, &commit, &checks::git_head(&p.work)?)?;
     // Recorded before the branch moves: `merge_left_unrecorded` reads it.
     p.run(&Command::MergeChecked {
         item,
@@ -385,13 +523,13 @@ fn merge_left_unrecorded(log: &[&Structure], item: ItemId, commit: &str) -> bool
 /// What git reports of the worktree of `dir` that its HEAD does not
 /// hold: `git status --porcelain`, a line for each tracked file changed,
 /// staged or not, and each untracked file git does not ignore.
-fn worktree_status(dir: &Path) -> Result<String, CliError> {
+pub(super) fn worktree_status(dir: &Path) -> Result<String, CliError> {
     git(dir, &["status", "--porcelain", "--untracked-files=all"]).map_err(CliError::Other)
 }
 
 /// When a worktree was looked at for files its commit does not hold.
 #[derive(Clone, Copy)]
-enum Seen {
+pub(super) enum Seen {
     /// Before the merge starts.
     BeforeChecks,
     /// After the checks passed, before the phase branch moves.
@@ -406,7 +544,11 @@ const NAMED: usize = 10;
 /// is `worktree_status` there: any line of it refuses the merge, naming
 /// the files, since a check that passes with an uncommitted edit in the
 /// tree says nothing of the commit that merges.
-fn holds_only_the_commit(item: ItemId, status: &str, seen: Seen) -> Result<(), CliError> {
+pub(super) fn holds_only_the_commit(
+    item: ItemId,
+    status: &str,
+    seen: Seen,
+) -> Result<(), CliError> {
     // A line is two status letters, a space and the path; the first
     // line's leading space, where it has one, is trimmed with the output.
     let files: Vec<&str> = status
@@ -432,15 +574,34 @@ fn holds_only_the_commit(item: ItemId, status: &str, seen: Seen) -> Result<(), C
             "refused: your worktree holds changes that are not in {item}'s commit ({named}{more}), \
              and the checks would run on them and not on the commit alone\n  \
              next: put what belongs to {item} into its one commit (`git commit --amend`), \
-             clear the rest, and run `ris merge {item}` again"
+             clear the rest, and run `ris done {item}` again"
         ),
         Seen::AfterChecks => format!(
             "refused: your worktree changed while {item}'s checks ran ({named}{more}), \
              so they did not run on the commit alone\n  \
-             next: clear the changes and run `ris merge {item}` again, leaving the worktree \
+             next: clear the changes and run `ris done {item}` again, leaving the worktree \
              as it is until the merge ends; a file a check writes is named in .gitignore"
         ),
     }))
+}
+
+/// From its turn until it ends, a merge is of one commit: the checks
+/// ran on `commit`, so the merge is refused where the worktree's head is
+/// at another (`head`) when they end. A commit may be changed while its
+/// merge waits its turn, and not after.
+fn still_at(item: ItemId, commit: &str, head: &str) -> Result<(), CliError> {
+    if head == commit {
+        return Ok(());
+    }
+    let short = |hash: &str| hash[..hash.len().min(8)].to_owned();
+    Err(CliError::Other(format!(
+        "refused: your branch moved while {item}'s checks ran, from {} to {}, so they were not \
+         of the commit that is there now\n  \
+         next: run `ris done {item}` again, and leave the branch as it is from when the checks \
+         start until the merge ends",
+        short(commit),
+        short(head)
+    )))
 }
 
 /// The lock every merge onto a branch the seats share is made under,
@@ -471,7 +632,10 @@ fn landing_branch(p: &Project, l: &Loaded) -> Result<String, CliError> {
     let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
     if here == "HEAD" {
         return Err(CliError::Other(
-            "the main worktree is detached; check out the branch merges land on there".into(),
+            "refused: the main checkout is on no branch, so there is none for the merge to land \
+             on\n  next: the person checks out there the branch merges land on, and the merge is \
+             asked for again"
+                .into(),
         ));
     }
     Ok(here)
@@ -493,7 +657,7 @@ fn refuse_rebase(
     match outlook {
         RebaseOutlook::Conflict(files) => Err(CliError::Other(format!(
             "refused: {item} conflicts with work merged to {phase} before it (in {})\n  \
-             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris merge {item}` again",
+             next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris done {item}` again",
             files.join(", ")
         ))),
         RebaseOutlook::Clean { rules } => {
@@ -505,7 +669,7 @@ fn refuse_rebase(
                 "refused: {phase} changed {} since your branch left it, and this seat \
                  cannot write a rules file, so it cannot rebase onto {phase}\n  \
                  next: stop and say so; the person's `ris up {author}` brings your branch \
-                 up to {phase}, and then `ris merge {item}` goes through",
+                 up to {phase}, and then `ris done {item}` goes through",
                 locked.join(", ")
             )))
         }
@@ -566,7 +730,7 @@ fn move_phase_branch(
             )
             .map_err(|e| {
                 CliError::Other(format!(
-                    "could not move {phase} to {commit}: {e}\n  next: run `ris merge {item}` again"
+                    "could not move {phase} to {commit}: {e}\n  next: run `ris done {item}` again"
                 ))
             })?;
         }

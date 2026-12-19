@@ -2,7 +2,9 @@
 //! owns the filesystem, the store and the clock, and renders output.
 
 pub mod adapter;
+pub mod after_merge;
 pub mod backlog;
+pub mod checkout;
 pub mod checks;
 pub mod colour;
 pub mod config;
@@ -14,7 +16,9 @@ pub mod evidence;
 pub mod exits;
 pub mod export;
 pub mod follow;
+pub mod git;
 pub mod graph;
+pub mod hand;
 pub mod hook;
 pub mod import;
 pub mod install;
@@ -23,11 +27,13 @@ pub mod log_follower;
 pub mod log_wait;
 pub mod map;
 pub mod map_live;
+pub mod merge_line;
 pub mod merge_lock;
 pub mod metrics_view;
 pub mod newer;
 pub mod onmain;
 pub mod preflight;
+pub mod process;
 pub mod progress;
 pub mod project;
 pub mod push;
@@ -43,6 +49,7 @@ pub mod spot;
 pub mod status;
 pub mod steps;
 pub mod style;
+pub mod supervise;
 pub mod syntax;
 pub mod ui;
 pub mod wait;
@@ -53,3 +60,7 @@ pub mod work;
 #[cfg(test)]
 #[path = "tests/page_stand_in.rs"]
 pub(crate) mod page_stand_in;
+
+#[cfg(test)]
+#[path = "tests/until.rs"]
+pub(crate) mod until;

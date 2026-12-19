@@ -103,10 +103,9 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         "{write:?}"
     );
     let deny = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
-    assert!(
-        deny.contains(&"repo/.osiris/config.toml".to_owned()),
-        "{deny:?}"
-    );
+    for file in ["repo/.osiris/config.toml", "repo/.osiris/after-merge"] {
+        assert!(deny.contains(&file.to_owned()), "{file}: {deny:?}");
+    }
     assert_eq!(
         list(&settings["sandbox"]["network"]["allowedDomains"]),
         runner.network
@@ -130,6 +129,14 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
     assert!(
         !write.iter().any(|w| w.starts_with("repo/.git")),
         "{write:?}"
+    );
+    // The auditor may write the store and not the checkout the checks
+    // after merges run in.
+    assert!(write.contains(&"repo/.osiris".to_owned()), "{write:?}");
+    let deny = list(&settings["sandbox"]["filesystem"]["denyWrite"]);
+    assert!(
+        deny.contains(&"repo/.osiris/after-merge".to_owned()),
+        "{deny:?}"
     );
 
     // On the other tool the level goes as a setting, as written, and
@@ -282,21 +289,21 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
 }
 
 /// A start still running when `ris up` stops watching is started; one
-/// that exited is said with the first line it printed: failed when it
-/// exited with failure, already stopped when with success.
+/// that failed is said with the first line of its setup fault, and one
+/// already stopped with the first line its `ris seat start` printed.
 #[test]
-fn a_start_is_said_by_whether_and_how_it_exited_and_what_it_printed() {
-    let printed = "could not run `no-such-tool` for wren: not found\n  next: install it\n";
-    let running = start_of("wren", None, printed);
+fn a_start_is_said_by_how_it_went_and_the_first_line_of_what_it_said() {
+    let said = "its start failed before its run: wren has nowhere to work yet\n  next: x\n";
+    let running = start_of("wren", Outcome::Running, said);
     assert_eq!(running.outcome, Outcome::Running);
     assert_eq!(running.line, started_line("wren"));
-    let failed = start_of("wren", Some(false), printed);
+    let failed = start_of("wren", Outcome::Failed, said);
     assert_eq!(failed.outcome, Outcome::Failed);
     assert_eq!(
         failed.line,
-        "wren: failed to start: could not run `no-such-tool` for wren: not found"
+        "wren: failed to start: its start failed before its run: wren has nowhere to work yet"
     );
-    let stopped = start_of("wren", Some(true), "nothing to claim\n");
+    let stopped = start_of("wren", Outcome::Stopped, "nothing to claim\n");
     assert_eq!(stopped.outcome, Outcome::Stopped);
     assert_eq!(
         stopped.line,
@@ -322,7 +329,7 @@ fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
         seq: 42,
         recorded: vec!["run_started (event 40)".into()],
     };
-    let handed = handed_on(interrupted, "wren", true, true, Some(0));
+    let handed = handed_on(interrupted, "wren", true, Some(0));
     assert_eq!(
         carried(&handed),
         Some(vec![
@@ -332,7 +339,6 @@ fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
             "--after-run",
             "--status=0",
             "--quiet",
-            "--wait"
         ])
     );
     let met = handed.newer_log().unwrap();
@@ -342,7 +348,7 @@ fn a_seat_s_process_that_has_appended_is_still_handed_over_to_carry_on() {
 
 #[test]
 fn a_hand_over_already_made_keeps_its_own_arguments() {
-    let handed = handed_on(CliError::Other("x".into()), "wren", false, false, Some(1));
+    let handed = handed_on(CliError::Other("x".into()), "wren", false, Some(1));
     assert!(matches!(handed, CliError::Other(_)));
     let first = handed_on(
         CliError::Interrupted {
@@ -352,19 +358,11 @@ fn a_hand_over_already_made_keeps_its_own_arguments() {
         },
         "wren",
         false,
-        true,
         Some(3),
     );
-    let again = handed_on(first, "wren", false, true, Some(0));
+    let again = handed_on(first, "wren", false, Some(0));
     assert_eq!(
         carried(&again),
-        Some(vec![
-            "seat",
-            "start",
-            "wren",
-            "--after-run",
-            "--status=3",
-            "--wait"
-        ])
+        Some(vec!["seat", "start", "wren", "--after-run", "--status=3"])
     );
 }

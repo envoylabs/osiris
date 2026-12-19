@@ -5,7 +5,7 @@
 //! unless told to close unreviewed, and the summary's ready line points
 //! at the review until it stands.
 
-mod common;
+use crate::common;
 use common::{Run, ris, ris_command};
 
 use std::fs;
@@ -115,7 +115,6 @@ fn setup(name: &str) -> PathBuf {
 /// Claim, finish and merge `item`, its commit adding a source file.
 fn work(dir: &Path, item: &str) {
     ok(dir, "heron", &["claim", item]);
-    ok(dir, "heron", &["done", item]);
     let file = format!("src/{}.rs", item.to_lowercase().replace('-', "_"));
     fs::write(dir.join(&file), "pub fn f() {}\n").unwrap();
     git(dir, &["add", "-A"]);
@@ -130,7 +129,7 @@ fn work(dir: &Path, item: &str) {
             &format!("Item: {item}\nAgent: heron"),
         ],
     );
-    ok(dir, "person", &["merge", item]);
+    common::lands(dir, "heron", &["done", item]);
 }
 
 #[test]

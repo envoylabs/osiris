@@ -233,6 +233,71 @@ pub enum RiskLevel {
     High,
 }
 
+/// How far a seat the person pauses goes before it stops (`ris down`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopAt {
+    /// It finishes and hands over what it holds, which ris checks and
+    /// merges, and stops at its next claim: the pause there was before
+    /// the others.
+    #[default]
+    Claim,
+    /// It finishes and hands over what it holds; ris checks it, its
+    /// merge waits for `ris up`, and the seat stops there.
+    Commit,
+    /// Its agent, and any checks or merge of its, are ended at once.
+    Now,
+}
+
+impl StopAt {
+    /// Whether this is the pause there was before the others, which a
+    /// `seat_paused` event leaves unsaid.
+    pub fn is_claim(&self) -> bool {
+        *self == Self::Claim
+    }
+}
+
+/// The command whose work runs apart from it, in a worker: `ris done`
+/// runs an item's checks and then its merge, `ris merge` its merge.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkKind {
+    Done,
+    Merge,
+}
+
+impl WorkKind {
+    /// The command's name, as `ris` is given it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Merge => "merge",
+        }
+    }
+
+    /// The kind `word` names, if it names one.
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "done" => Some(Self::Done),
+            "merge" => Some(Self::Merge),
+            _ => None,
+        }
+    }
+}
+
+/// A process as it named itself when it began: its process id and the
+/// process group it was in. The log holds one for each process `ris`
+/// may later stop (a seat's run, a worker), and `ris` stops no process
+/// it reads of anywhere else.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Process {
+    pub id: u32,
+    pub group: u32,
+}
+
 /// A kind of review an auditor does once in a phase, over the phase's
 /// whole change set: for defects, for code that could be simpler, and
 /// for what the change exposes.

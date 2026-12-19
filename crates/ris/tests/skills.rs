@@ -7,7 +7,7 @@
 //! them. A skill folder that is not compiled in fails the unit test
 //! beside `crates/ris/src/skills.rs`, so every skill is read here.
 
-mod common;
+use crate::common;
 use common::{Run, ris_command};
 
 use std::fs;

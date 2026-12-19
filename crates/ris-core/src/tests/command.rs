@@ -165,6 +165,10 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             item,
             commit: CommitHash("def".into()),
         },
+        CommandKind::MergeAsked => Command::MergeAsked {
+            item,
+            seat: agent("heron"),
+        },
         CommandKind::Done => Command::Done {
             item,
             by: agent("heron"),
@@ -173,6 +177,11 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         CommandKind::Merge => Command::Merge {
             item,
             commit: CommitHash("def".into()),
+        },
+        CommandKind::HandOver => Command::HandOver {
+            item,
+            by: agent("heron"),
+            commit: CommitHash("abc".into()),
         },
         CommandKind::Release => Command::Release {
             item,
@@ -214,6 +223,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::ItemAdd
         | CommandKind::Pause
         | CommandKind::Resume
+        | CommandKind::Up
         | CommandKind::ActionDone
         | CommandKind::SetActionCheck
         | CommandKind::RunStart
@@ -221,7 +231,10 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::SetupFault
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
+        | CommandKind::MergeLeft
+        | CommandKind::WorkBegin
         | CommandKind::PhasePushed
+        | CommandKind::PhaseCheckRan
         | CommandKind::JudgeRisk
         | CommandKind::SpotPick
         | CommandKind::SpotFinding
@@ -970,6 +983,7 @@ fn a_paused_seat_finishes_what_it_holds_and_takes_nothing_new() {
     let heron = agent("heron");
     let pause = |actor| Command::Pause {
         seats: vec![agent("heron"), agent("wren")],
+        at: StopAt::Claim,
         actor,
     };
     assert_eq!(
@@ -1011,6 +1025,93 @@ fn a_paused_seat_finishes_what_it_holds_and_takes_nothing_new() {
         agent: heron,
     });
     assert!(h.state.paused.contains(&agent("wren")));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_pause_says_how_far_the_seat_goes_and_a_resume_forgets_it() {
+    let mut h = item_in(ItemStateKind::Claimed);
+    let heron = agent("heron");
+    let pause = |at| Command::Pause {
+        seats: vec![agent("heron")],
+        at,
+        actor: Actor::Person,
+    };
+    assert_eq!(h.state.stop_at(&heron), None);
+    h.must(pause(StopAt::Commit));
+    assert_eq!(h.state.stop_at(&heron), Some(StopAt::Commit));
+    h.must(pause(StopAt::Now));
+    assert_eq!(h.state.stop_at(&heron), Some(StopAt::Now));
+    h.must(pause(StopAt::Claim));
+    assert_eq!(h.state.stop_at(&heron), Some(StopAt::Claim));
+    h.must(pause(StopAt::Commit));
+    h.must(Command::Resume {
+        seats: vec![heron.clone()],
+        actor: Actor::Person,
+    });
+    assert_eq!(h.state.stop_at(&heron), None);
+    assert!(h.state.stops_at.is_empty());
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
+fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops() {
+    let mut h = item_in(ItemStateKind::Claimed);
+    let heron = agent("heron");
+    h.must(Command::Pause {
+        seats: vec![heron.clone()],
+        at: StopAt::Commit,
+        actor: Actor::Person,
+    });
+    h.must(Command::Up {
+        seats: vec![heron.clone()],
+        finish: true,
+        actor: Actor::Person,
+    });
+    // Not paused, so that its run may start, and brought up for the
+    // supervisor to start it.
+    assert_eq!(h.state.stop_at(&heron), None);
+    assert!(h.state.brought_up.contains(&heron));
+    h.must(Command::RunStart {
+        seat: heron.clone(),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+    });
+    // What it holds it finishes; nothing new does it take.
+    h.must(Command::Done {
+        item: ItemId(1),
+        by: heron.clone(),
+        evidence: vec![evidence(1)],
+    });
+    assert_eq!(
+        h.run(Command::Claim {
+            item: ItemId(2),
+            agent: heron.clone()
+        }),
+        Err(Refusal::SeatPaused(heron.clone()))
+    );
+    h.must(Command::RunStop {
+        seat: heron.clone(),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+    });
+    assert_eq!(h.state.stop_at(&heron), Some(StopAt::Claim));
+    assert!(h.state.finishing.is_empty());
+    // A plain bringing up after a resume lets it take work again.
+    h.must(Command::Resume {
+        seats: vec![heron.clone()],
+        actor: Actor::Person,
+    });
+    h.must(Command::Up {
+        seats: vec![heron.clone()],
+        finish: false,
+        actor: Actor::Person,
+    });
+    assert!(!h.state.takes_nothing_new(&heron));
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
@@ -1145,6 +1246,38 @@ fn a_decision_and_an_action_together_must_both_clear() {
 }
 
 #[test]
+fn a_worker_that_began_is_recorded_for_an_item_the_log_holds_in_any_state() {
+    let mut h = with_phase_and_item();
+    let begin = |item, kind| Command::WorkBegin {
+        item: ItemId(item),
+        kind,
+        by: Actor::Agent(agent("heron")),
+        process: Process { id: 41, group: 40 },
+    };
+    // I-1 is ready: the command the worker goes on to run refuses what
+    // it refuses, and the worker is in the log whichever it is.
+    let before = h.state.clone();
+    h.must(begin(1, WorkKind::Done));
+    assert_eq!(
+        h.log.last().unwrap().structure,
+        Structure::WorkBegun {
+            item: ItemId(1),
+            kind: WorkKind::Done,
+            by: Actor::Agent(agent("heron")),
+            process: Process { id: 41, group: 40 },
+        }
+    );
+    h.must(begin(1, WorkKind::Merge));
+    assert_eq!(
+        h.run(begin(99, WorkKind::Done)),
+        Err(Refusal::UnknownItem(ItemId(99)))
+    );
+    // Nothing in the state depends on it but the length of the log.
+    assert_eq!(h.state.items, before.items);
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
 fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
     let mut h = with_phase_and_item();
     let start = |actor| Command::RunStart {
@@ -1153,6 +1286,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         runner: t("claude"),
         model: None,
         reasoning: Some(t("medium")),
+        process: Some(Process { id: 41, group: 41 }),
     };
     assert_eq!(
         h.run(start(Actor::Agent(agent("heron")))),
@@ -1165,6 +1299,14 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
     assert_eq!(said("runner").as_deref(), Some("claude"));
     assert_eq!(said("reasoning").as_deref(), Some("medium"));
     assert_eq!(said("model"), None);
+    // And the process that runs it, as it was given.
+    assert!(matches!(
+        started.structure,
+        Structure::RunStarted {
+            process: Some(Process { id: 41, group: 41 }),
+            ..
+        }
+    ));
     assert!(matches!(
         h.run(start(Actor::Person)),
         Err(Refusal::AlreadyRunning { .. })
@@ -1179,6 +1321,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
     assert_eq!(h.run(stop), Err(Refusal::NotRunning(agent("rook"))));
     h.must(Command::Pause {
         seats: vec![agent("rook")],
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(
@@ -1221,6 +1364,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     };
     let holding = |h: &Harness| match &h.log.last().unwrap().structure {
         Structure::RunStarted { holding, .. } => holding.clone(),
@@ -1242,6 +1386,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     });
     let run = h.log.last().unwrap().seq;
     let usage = crate::primitives::RunUsage {
@@ -1306,6 +1451,7 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         runner: t("claude"),
         model: None,
         reasoning: None,
+        process: None,
     });
     let tokens = |input| crate::primitives::ModelTokens {
         input,
@@ -1962,6 +2108,7 @@ fn a_review_of_a_kind_is_recorded_for_the_open_phase_and_stays_after_a_merge() {
     // A paused seat records nothing.
     h.must(Command::Pause {
         seats: vec![agent("wren")],
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(
@@ -2022,6 +2169,7 @@ fn a_risk_judgement_is_recorded_against_the_open_phase() {
     // A paused seat records none.
     h.must(Command::Pause {
         seats: vec![agent("wren")],
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(
@@ -2316,6 +2464,7 @@ fn only_a_taken_substantive_decision_has_a_follow_up_and_a_paused_seat_takes_non
     h.must(take(1, Choice::Option(0)));
     h.must(Command::Pause {
         seats: vec![agent("heron")],
+        at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(

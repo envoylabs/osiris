@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use ris_core::event::Structure;
 use ris_core::ids::AgentName;
-use ris_core::primitives::ItemState;
+use ris_core::primitives::{ItemState, StopAt};
 
 use crate::adapter::Adapter;
 use crate::config::Role;
@@ -63,6 +63,12 @@ pub struct Seat {
     pub uncommitted: Option<u32>,
     /// Paused by the person: takes nothing new until resumed.
     pub paused: bool,
+    /// How far a paused seat goes before it stops (`ris down`); `None`
+    /// where it is not paused.
+    pub stop_at: Option<StopAt>,
+    /// Brought up to finish what it holds and take nothing new (`ris up
+    /// --finish`), its run not yet stopped.
+    pub finishing: bool,
     /// Started by the runner and not yet seen to stop.
     pub running: bool,
     /// For a running seat: what its latest run last did, and how long
@@ -211,8 +217,8 @@ pub struct Stopped {
     /// `usage_limit`, `setup_fault`, `paused`, `work_ready`,
     /// `nothing_left`, `holding` (it finished with an item in hand: one
     /// it claimed, or one it finished that has not merged), `ended`, or
-    /// `waiting` while the process that ran it waits to start it again
-    /// once there is more for its role.
+    /// `waiting` while the supervisor, which is alive, will start it
+    /// again once there is more for its role.
     pub reason: &'static str,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
@@ -220,6 +226,11 @@ pub struct Stopped {
     /// For `work_ready`: the open phase's items the seat could claim
     /// now, in id order; empty for any other reason.
     pub ready: Vec<String>,
+    /// For `waiting`: what the items the seat had when its run stopped,
+    /// in hand or set aside, wait for, each in a few words, any of which
+    /// has the supervisor start it again; empty where it had none, and
+    /// for any other reason.
+    pub waits_on: Vec<String>,
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
@@ -258,6 +269,7 @@ pub fn stopped(
         reason,
         resets,
         ready,
+        waits_on: Vec::new(),
     }
 }
 
@@ -508,8 +520,11 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let runs = p.runs_dir();
     let work = crate::work::running(&p.root);
     let holder = crate::merge_lock::holder(&p.root);
+    let line = crate::merge_line::line(&l.log);
+    let now_millis = crate::project::now_millis();
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
+    let supervised = supervisor_alive(p);
     p.config
         .agents
         .iter()
@@ -567,16 +582,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
             let stopped = if running {
                 None
             } else {
-                let st = stop_of(
-                    &runs,
-                    name,
-                    reads,
-                    !faults.is_empty(),
-                    paused,
-                    claim.is_some(),
-                    claimable(l, cfg.role),
-                );
-                shown_stop(p, name, st)
+                shown_stop(p, l, name, supervised, run_stop(l, &runs, name, cfg))
             };
             Seat {
                 seat: name.clone(),
@@ -590,6 +596,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 behind,
                 uncommitted,
                 paused,
+                stop_at: l.state.stop_at(&AgentName(name.clone())),
+                finishing: l.state.finishing.contains(&AgentName(name.clone())),
                 running,
                 activity: running
                     .then(|| activity(&runs, name, reads, quiet_after, now))
@@ -611,34 +619,110 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
-                work: work_of(&work, holder.as_ref(), name),
+                work: work_of(&work, holder.as_ref(), &line, now_millis, &l.state, name),
             }
         })
         .collect()
 }
 
 /// Of the work running apart from its command, `seat`'s, with where each
-/// merge stands with the merge lock that `holder` holds.
+/// merge stands with the merge lock that `holder` holds and in the
+/// `line` of merges at `now` (milliseconds since the Unix epoch), and
+/// where each item stands, `state` being the log's.
 pub fn work_of(
     work: &[crate::work::Running],
     holder: Option<&crate::merge_lock::Holder>,
+    line: &crate::merge_line::Line,
+    now: u64,
+    state: &ris_core::state::State,
     seat: &str,
 ) -> Vec<crate::schema::SeatWork> {
     work.iter()
         .filter(|w| w.seat == seat)
-        .map(|w| crate::schema::SeatWork {
-            item: w.item,
-            command: w.kind.word().to_owned(),
-            waited: w.waited,
-            merge_lock: holder
-                .filter(|_| w.kind == crate::work::Kind::Merge)
-                .map(|h| crate::schema::SeatMergeLock {
-                    holds: h.of == w.item.to_string(),
-                    holder: h.of.clone(),
-                    holder_seat: h.seat.clone(),
-                }),
+        .map(|w| {
+            let stage = stage_of(w, holder, state);
+            // The work of `ris done` is at its merge once its checks have
+            // passed, as the work of `ris merge` is from its start.
+            let merges = stage != crate::schema::WorkStage::Checks;
+            crate::schema::SeatWork {
+                item: w.item,
+                command: w.kind.word().to_owned(),
+                waited: w.waited,
+                merge_lock: holder
+                    .filter(|_| merges)
+                    .map(|h| crate::schema::SeatMergeLock {
+                        holds: h.of == w.item.to_string(),
+                        holder: h.of.clone(),
+                        holder_seat: h.seat.clone(),
+                    }),
+                stage,
+                merge_line: merges.then(|| waits_in(line, w.item, now)).flatten(),
+            }
         })
         .collect()
+}
+
+/// What the merge of `item` waits for in `line` at `now`: nothing where
+/// it is first, or not in the line.
+pub fn waits_in(
+    line: &crate::merge_line::Line,
+    item: ris_core::ids::ItemId,
+    now: u64,
+) -> Option<crate::schema::SeatMergeLine> {
+    let ahead = crate::merge_line::place(line, item).filter(|ahead| *ahead > 0)?;
+    let merging = line.asked.first()?;
+    Some(crate::schema::SeatMergeLine {
+        ahead,
+        merging: merging.item,
+        merging_seat: merging.seat.to_string(),
+        merging_seconds: now.saturating_sub(line.turn_since) / 1000,
+    })
+}
+
+/// What the merge `seat` asked for waits for in `line` at `now`, where
+/// its process runs in the project at `root`: nothing where the seat has
+/// no merge in the line, where its merge is first, and where its process
+/// is gone, since that merge leaves the line.
+fn merge_waits(
+    root: &Path,
+    line: &crate::merge_line::Line,
+    seat: &str,
+    now: u64,
+) -> Option<crate::schema::SeatMergeLine> {
+    line.asked
+        .iter()
+        .find(|asked| asked.seat.0 == seat)
+        .filter(|asked| crate::work::merging(root, asked.item))
+        .and_then(|asked| waits_in(line, asked.item, now))
+}
+
+/// Where work `w` stands, `holder` holding the merge lock and `state`
+/// being the log's ([`work_stage`]).
+fn stage_of(
+    w: &crate::work::Running,
+    holder: Option<&crate::merge_lock::Holder>,
+    state: &ris_core::state::State,
+) -> crate::schema::WorkStage {
+    work_stage(
+        w.kind,
+        matches!(
+            state.items.get(&w.item).map(|i| &i.state),
+            Some(ItemState::Done { .. })
+        ),
+        holder.is_some_and(|h| h.of == w.item.to_string()),
+    )
+}
+
+/// Where work of `kind` stands, on an item `done` or not, whose merge
+/// `holds` the merge lock or not: the work of `ris done` runs its
+/// checks until the item is done, and then its merge.
+pub fn work_stage(kind: crate::work::Kind, done: bool, holds: bool) -> crate::schema::WorkStage {
+    use crate::schema::WorkStage;
+    match (kind, done, holds) {
+        (crate::work::Kind::Done, false, _) => WorkStage::Checks,
+        (_, _, true) => WorkStage::Merging,
+        (_, _, false) => WorkStage::MergeLine,
+    }
 }
 
 /// The lock a seat's live run holds, which also names its process.
@@ -646,39 +730,207 @@ pub fn run_lock_file(p: &Project, seat: &str) -> PathBuf {
     p.runs_dir().join(format!("{seat}.lock"))
 }
 
-/// The lock a seat's process holds while it waits for more work
-/// (`crate::wait`), which also names the process.
-pub fn wait_lock_file(p: &Project, seat: &str) -> PathBuf {
-    p.runs_dir().join(crate::wait::lock_name(seat))
+/// The lock the project's supervisor (`crate::supervise`) holds for as
+/// long as it lives, which also names its process.
+pub fn supervisor_lock_file(p: &Project) -> PathBuf {
+    p.runs_dir().join("supervisor.lock")
 }
 
-/// Whether a process is waiting to start `seat` again: whether its wait
-/// lock is owned. No lock file, or one that is free, is no wait.
-pub fn waiting(p: &Project, seat: &str) -> bool {
-    crate::lock::owned(&wait_lock_file(p, seat)) == Some(true)
+/// The lock a run of the checks that run after merges holds for as long
+/// as it goes (`ris after-merge`), so that one goes at a time.
+pub fn after_merge_lock_file(p: &Project) -> PathBuf {
+    p.runs_dir().join("after-merge.lock")
 }
 
-/// A stopped seat's stop as shown: `waiting` while a process waits to
-/// start it again, and otherwise as its run ended.
-fn shown_stop(p: &Project, seat: &str, stopped: Option<Stopped>) -> Option<Stopped> {
-    stopped.map(|st| {
-        if waiting(p, seat) {
-            Stopped {
-                reason: "waiting",
-                resets: None,
-                ready: Vec::new(),
-            }
-        } else {
-            st
+/// The worktree the checks that run after merges run in, kept from one
+/// run to the next so that what git ignores there (a build cache) is
+/// kept. It is in the main checkout at `root`, and the person's run
+/// works in it outside any sandbox, so no seat may write it
+/// (`crate::runner::protected`).
+pub fn after_merge_dir(root: &Path) -> PathBuf {
+    root.join(crate::project::DIR).join("after-merge")
+}
+
+/// The file ris writes in the worktree at [`after_merge_dir`] each time
+/// it has checked a commit out there, which marks the worktree as made
+/// by a ris that denies it to seats. A worktree without it may have been
+/// written by a seat before that deny, in what git ignores and so keeps,
+/// and is removed and made again before the checks run in it.
+pub fn after_merge_mark(root: &Path) -> PathBuf {
+    after_merge_dir(root).join(".ris-made-fresh")
+}
+
+/// Whether a run of the checks that run after merges is going: whether
+/// its lock is owned.
+pub fn after_merge_running(p: &Project) -> bool {
+    crate::lock::owned(&after_merge_lock_file(p)) == Some(true)
+}
+
+/// Where each check that runs after merges stands on the head of the
+/// open phase's work, as `ris phase close` reads it; none with no phase
+/// open.
+pub fn after_merge(p: &Project, l: &Loaded) -> Vec<crate::schema::AfterMergeCheck> {
+    let checks = p.checks.after_merge();
+    match l.state.open_phase() {
+        Some(phase) if !checks.is_empty() => {
+            crate::after_merge::standing(l, phase.id, &checks, crate::review::tip(p, l).as_ref())
         }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the project's supervisor is alive: whether its lock is
+/// owned. No lock file, or one that is free, is no supervisor.
+pub fn supervisor_alive(p: &Project) -> bool {
+    crate::lock::owned(&supervisor_lock_file(p)) == Some(true)
+}
+
+/// The seats the supervisor starts: those the configuration has `ris
+/// up` start, with their roles, in its order.
+pub fn supervised(p: &Project) -> Vec<crate::supervise::Seat> {
+    p.config
+        .agents
+        .iter()
+        .filter(|(_, cfg)| cfg.start)
+        .map(|(name, cfg)| crate::supervise::Seat {
+            name: AgentName(name.clone()),
+            role: cfg.role,
+        })
+        .collect()
+}
+
+/// Whether `seat` waits for the supervisor to start it again, with the
+/// log as `l` holds it ([`wait_of`]).
+pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
+    wait_of(p, l, seat).is_some()
+}
+
+/// `seat`'s wait for the supervisor to start it again, with the log as
+/// `l` holds it: where the seat is one the supervisor starts, by the
+/// supervisor's rule (`crate::supervise::waits`) under the project's
+/// configuration.
+fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Waiting> {
+    let cfg = p.config.agents.get(seat).filter(|c| c.start)?;
+    let seat = crate::supervise::Seat {
+        name: AgentName(seat.to_owned()),
+        role: cfg.role,
+    };
+    crate::supervise::waits(
+        l,
+        &seat,
+        p.config.runner.wait_for_work,
+        p.config.spot_check.scope,
+        &stop_reason_in(p),
+    )
+}
+
+/// Why a seat's latest run stopped, with the log as given, as the
+/// supervisor's rules ask it (`crate::supervise::Stopped`).
+pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<&'static str> + '_ {
+    move |l, seat| stop_reason(p, l, &seat.0).map(|st| st.reason)
+}
+
+/// Where the project's supervisor stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Supervisor {
+    /// The supervisor is alive: it starts the seats when their rules say
+    /// (`crate::supervise`).
+    pub alive: bool,
+    /// A seat is due to run or waits to be started again, which no one
+    /// does while the supervisor is not alive: one is running, brought
+    /// up and not started yet, waits for more work, or has checks or a
+    /// merge running.
+    pub due: bool,
+}
+
+/// Where the project's supervisor stands, with the log as `l` holds it.
+pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
+    let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
+    let busy = |s: &crate::supervise::Seat| working(p, &s.name.0);
+    Supervisor {
+        alive: supervisor_alive(p),
+        due: crate::supervise::due(l, &supervised(p), &waiting, &busy),
+    }
+}
+
+/// What is said of the supervisor: that it is running; or, where it is
+/// not while a seat is due to run, that nothing will be started and the
+/// command that brings it back; or that it is not running.
+pub fn supervisor_line(s: &Supervisor) -> String {
+    match (s.alive, s.due) {
+        (true, _) => "supervisor: running; it starts the seats".to_owned(),
+        (false, true) => "supervisor: not running, so no seat will be started or started again\n  \
+                          next: `ris up` brings it back"
+            .to_owned(),
+        (false, false) => "supervisor: not running; `ris up` starts it".to_owned(),
+    }
+}
+
+/// A stopped seat's stop as shown: `waiting` while the supervisor is
+/// alive (`supervised`) and will start it again ([`wait_of`]), and
+/// otherwise as its run ended.
+fn shown_stop(
+    p: &Project,
+    l: &Loaded,
+    seat: &str,
+    supervised: bool,
+    stopped: Option<Stopped>,
+) -> Option<Stopped> {
+    stopped.map(|st| {
+        supervised
+            .then(|| wait_of(p, l, seat))
+            .flatten()
+            .map_or(st, |w| waiting_stop(&w, &AgentName(seat.to_owned())))
     })
 }
 
+/// The stop shown for `seat` while it waits (`w`): `waiting`, with what
+/// the items it had at its stop wait for (`crate::hand::waits_on`).
+pub fn waiting_stop(w: &crate::supervise::Waiting, seat: &AgentName) -> Stopped {
+    Stopped {
+        reason: "waiting",
+        resets: None,
+        ready: Vec::new(),
+        waits_on: crate::hand::waits_on(&crate::supervise::hand_at_stop(w, seat), seat),
+    }
+}
+
+/// Why `seat`'s latest run stopped, as its run file and the log `l` say,
+/// before any wait is shown in its place: `None` where it has not run.
+pub fn stop_reason(p: &Project, l: &Loaded, seat: &str) -> Option<Stopped> {
+    let cfg = p.config.agents.get(seat)?;
+    run_stop(l, &p.runs_dir(), seat, cfg)
+}
+
+/// A seat's stop from its latest run in `runs` and the log `l`, its
+/// configuration `cfg` naming its role and the tool that reads it.
+fn run_stop(
+    l: &Loaded,
+    runs: &Path,
+    seat: &str,
+    cfg: &crate::config::AgentConfig,
+) -> Option<Stopped> {
+    let name = AgentName(seat.to_owned());
+    stop_of(
+        runs,
+        seat,
+        reads_latest(l, runs, seat, cfg),
+        l.state.faults.get(&name).is_some_and(|f| !f.is_empty()),
+        l.state.paused.contains(&name),
+        l.state.in_hand(&name).next().is_some(),
+        claimable(l, cfg.role),
+    )
+}
+
 /// A stopped seat's state in words, for a seat in `role`: what it waits
-/// for, or why it stopped.
+/// for, its role's work and then what its items wait for, or why it
+/// stopped.
 pub fn stop_said(st: &Stopped, role: Role) -> String {
     if st.reason == "waiting" {
-        format!("waiting for {}", crate::wait::waits_for(role))
+        let all: Vec<String> = std::iter::once(crate::wait::waits_for(role).to_owned())
+            .chain(st.waits_on.iter().cloned())
+            .collect();
+        format!("waiting for {}", all.join(", or "))
     } else {
         format!("stopped: {}", stopped_words(st))
     }
@@ -690,6 +942,12 @@ pub fn stop_said(st: &Stopped, role: Role) -> String {
 /// a live run must never be cleared.
 pub fn run_alive(p: &Project, seat: &str) -> bool {
     crate::lock::owned(&run_lock_file(p, seat)) != Some(false)
+}
+
+/// Whether checks or a merge that `seat`'s commands started apart from
+/// themselves (`crate::work`) are running now.
+pub fn working(p: &Project, seat: &str) -> bool {
+    crate::work::running(&p.root).iter().any(|w| w.seat == seat)
 }
 
 /// Whether a seat that follows decisions up is running now: any seat
@@ -715,12 +973,18 @@ pub struct Reads {
     /// Whether the person's review stands at the tip of the phase's
     /// work now.
     pub reviewed: bool,
+    /// Where the supervisor stands.
+    pub supervisor: Supervisor,
+    /// Where each check that runs after merges stands on the head of the
+    /// open phase's work ([`after_merge`]).
+    pub after_merge: Vec<crate::schema::AfterMergeCheck>,
 }
 
-/// Read the seats' runs and the review, for the work as `l` holds it.
+/// Read the seats' runs, the review and the supervisor, for the work as
+/// `l` holds it.
 pub fn reads(p: &Project, l: &Loaded) -> Reads {
-    // A run whose process is gone stays in the log as running until
-    // `ris up` clears it; it is not counted here.
+    // A run whose process is gone stays in the log as running until the
+    // supervisor records its stop; it is not counted here.
     let running: Vec<AgentName> = l
         .state
         .running
@@ -735,6 +999,8 @@ pub fn reads(p: &Project, l: &Loaded) -> Reads {
         running,
         seats,
         reviewed,
+        supervisor: supervisor(p, l),
+        after_merge: after_merge(p, l),
     }
 }
 
@@ -768,6 +1034,9 @@ pub fn summary_seats(
     let runs = p.runs_dir();
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
+    let supervised = supervisor_alive(p);
+    let line = crate::merge_line::line(&l.log);
+    let now_millis = crate::project::now_millis();
     p.config
         .agents
         .iter()
@@ -776,20 +1045,10 @@ pub fn summary_seats(
             let (claim, claim_state) = in_hand_of(l, name).unzip();
             let reads = reads_latest(l, &runs, name, cfg);
             let running = l.state.running.contains_key(&seat) && alive(name);
-            let faulted = l.state.faults.get(&seat).is_some_and(|f| !f.is_empty());
             let stopped = if running {
                 None
             } else {
-                let st = stop_of(
-                    &runs,
-                    name,
-                    reads,
-                    faulted,
-                    l.state.paused.contains(&seat),
-                    claim.is_some(),
-                    claimable(l, cfg.role),
-                );
-                shown_stop(p, name, st)
+                shown_stop(p, l, name, supervised, run_stop(l, &runs, name, cfg))
             };
             crate::schema::SummarySeat {
                 seat: name.clone(),
@@ -801,6 +1060,7 @@ pub fn summary_seats(
                 stopped,
                 attended: !cfg.start,
                 next: next_of(name, running, cfg),
+                merge_line: merge_waits(&p.root, &line, name, now_millis),
                 claim,
                 claim_state,
             }
@@ -836,9 +1096,13 @@ fn work_ready_next(seat: &str, next: &str) -> String {
 /// and the command that brings it back, with what comes before that
 /// command when something does.
 pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
-    let doing = match &s.claim {
+    let holds = match &s.claim {
         Some(item) => format!("on {}", in_hand_words(item, s.claim_state)),
         None => "idle".to_owned(),
+    };
+    let doing = match &s.merge_line {
+        Some(waits) => format!("{holds}; {}", crate::render::merge_line::seat_waits(waits)),
+        None => holds,
     };
     let mut line = format!("{:<10} ", s.seat);
     if s.running {
@@ -926,6 +1190,43 @@ fn checkout_said(s: &Seat) -> String {
     }
 }
 
+/// Where the item that work `w` runs for stands, in words: its checks,
+/// or its merge in the line, with what it waits for where that is known
+/// (its turn in the line of merges, then the merge lock), or merging.
+fn stage_said(w: &crate::schema::SeatWork) -> String {
+    use crate::schema::WorkStage;
+    match (w.stage, &w.merge_line, &w.merge_lock) {
+        (WorkStage::Checks, _, _) => "its checks run".to_owned(),
+        (WorkStage::Merging, _, _) => "it is merging, and holds the merge lock".to_owned(),
+        // A merge that waits its turn says what it waits for in the
+        // line; the lock is then the one ahead's.
+        (WorkStage::MergeLine, Some(line), _) => format!(
+            "its merge is in the line; {}",
+            crate::render::merge_line::seat_waits(line)
+        ),
+        (WorkStage::MergeLine, None, Some(m)) => format!(
+            "its merge is in the line; it waits for the merge lock, which {} ({}) holds",
+            m.holder, m.holder_seat
+        ),
+        (WorkStage::MergeLine, None, None) => "its merge is in the line".to_owned(),
+    }
+}
+
+/// What a seat's line says of the person's pause, where its pause is
+/// `stop_at` and it was brought up to `finishing`: a running seat under
+/// a pause is finishing, and says how far it goes.
+fn pause_said(stop_at: Option<StopAt>, finishing: bool, running: bool) -> &'static str {
+    match (stop_at, finishing, running) {
+        (Some(StopAt::Claim), _, true) => "  paused: finishing, stops at its next claim",
+        (Some(StopAt::Commit), _, true) => "  paused: finishing, stops at its commit",
+        (Some(StopAt::Now), _, true) => "  paused: being ended now",
+        (Some(StopAt::Commit), _, false) => "  paused at its commit: its merge waits for ris up",
+        (Some(_), _, false) => "  paused",
+        (None, true, _) => "  finishing: takes nothing new, then is paused",
+        (None, false, _) => "",
+    }
+}
+
 /// A seat as text, `place` being its worktree as shown: everything
 /// about the seat on its first line; for a running seat its last
 /// activity beneath it; for one that stopped with work ready for it,
@@ -949,9 +1250,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     if s.running {
         line.push_str("  running");
     }
-    if s.paused {
-        line.push_str("  paused");
-    }
+    line.push_str(pause_said(s.stop_at, s.finishing, s.running));
     if let Some(st) = &s.stopped {
         line.push_str(&format!("  {}", stop_said(st, s.role)));
     }
@@ -975,23 +1274,10 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     }
     for w in &s.work {
         line.push_str(&format!(
-            "\n{:<10} waiting on `ris {} {}`, running apart from its command{}{}",
+            "\n{:<10} {} handed over: {}",
             "",
-            w.command,
             w.item,
-            if w.waited {
-                ""
-            } else {
-                "; its command was cut off, and run again it joins the work"
-            },
-            match &w.merge_lock {
-                None => String::new(),
-                Some(m) if m.holds => "; it holds the merge lock".to_owned(),
-                Some(m) => format!(
-                    "; it waits for the merge lock, which {} ({}) holds",
-                    m.holder, m.holder_seat
-                ),
-            }
+            stage_said(w)
         ));
     }
     for f in &s.faults {
@@ -1045,6 +1331,14 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         text.push_str(&crate::reviews::line(&reviews));
         text.push('\n');
     }
+    let after_merge = after_merge(p, l);
+    for line in crate::render::after_merge::lines(&after_merge) {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    let supervisor = supervisor(p, l);
+    text.push_str(&supervisor_line(&supervisor));
+    text.push('\n');
     text.push_str("--\n+n -n: commits ahead of and behind the phase branch");
     let rows = seats
         .iter()
@@ -1060,6 +1354,8 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             behind: s.behind,
             uncommitted: s.uncommitted,
             paused: s.paused,
+            stop_at: s.stop_at,
+            finishing: s.finishing,
             running: s.running,
             activity: s.activity.clone(),
             faults: s.faults.clone(),
@@ -1080,6 +1376,8 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             follow_ups,
             spot_check,
             reviews,
+            supervisor,
+            after_merge,
         },
     )
 }

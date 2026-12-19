@@ -4,7 +4,7 @@
 //! conflict with the main line. The phase stays open and the main line
 //! does not move.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
@@ -33,6 +33,8 @@ fn ris_without_identity(dir: &Path, args: &[&str]) -> Output {
     common::GIT_IDENTITY
         .iter()
         .fold(
+            // Mutable by interface: `std::process::Command` takes each
+            // change to a command's environment through `&mut self`.
             &mut common::ris_command(dir, Some("person")),
             |cmd, (key, _)| cmd.env_remove(key),
         )
@@ -86,7 +88,6 @@ fn a_close_with_no_git_identity_is_refused_as_that() {
     git(&dir, &["switch", "-q", "phase/P-1"]);
     ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     fs::write(dir.join("a.txt"), "a\n").unwrap();
     git(&dir, &["add", "-A"]);
     git(
@@ -100,7 +101,7 @@ fn a_close_with_no_git_identity_is_refused_as_that() {
             "Item: I-1\nAgent: heron",
         ],
     );
-    ok(&dir, "person", &["merge", "I-1"]);
+    common::lands(&dir, "heron", &["done", "I-1"]);
     let main_before = git(&dir, &["rev-parse", "main"]);
 
     let out = ris_without_identity(&dir, &["phase", "close", "--unreviewed", "--skip-reviews"]);

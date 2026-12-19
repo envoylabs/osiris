@@ -5,7 +5,7 @@
 //! finds a missing permission reports it with `ris seat fault`, which
 //! `ris status` shows until the seat's next run, not as a decision.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;

@@ -32,6 +32,21 @@ pub struct State {
     pub index: Index,
     /// Seats the person has paused.
     pub paused: std::collections::BTreeSet<crate::ids::AgentName>,
+    /// How far each paused seat goes before it stops, for a pause not at
+    /// its next claim (`StopAt::is_claim`); a seat paused at its next
+    /// claim is not in it.
+    #[serde(default)]
+    pub stops_at: BTreeMap<crate::ids::AgentName, crate::primitives::StopAt>,
+    /// Seats the person brought up to finish what they hold (`SeatUp`
+    /// with `finish`), whose run has not stopped since: each takes
+    /// nothing new, and its run's stop pauses it.
+    #[serde(default)]
+    pub finishing: std::collections::BTreeSet<crate::ids::AgentName>,
+    /// Each item's latest hand-over (`ItemHandedOver`), as the event that
+    /// recorded it, for as long as the claim it was made under stands: a
+    /// release, or any move back to ready, clears it.
+    #[serde(default)]
+    pub handed_over: BTreeMap<ItemId, u64>,
     pub actions: BTreeMap<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
@@ -40,6 +55,11 @@ pub struct State {
     /// the events that recorded them, oldest first.
     #[serde(default)]
     pub faults: BTreeMap<crate::ids::AgentName, Vec<u64>>,
+    /// Seats the person brought up (`SeatUp`) whose run has not started
+    /// since, and that have not been paused, nor had a setup fault
+    /// recorded, since: the seats the supervisor is to start.
+    #[serde(default)]
+    pub brought_up: std::collections::BTreeSet<crate::ids::AgentName>,
     /// The risk judgements auditors recorded in each phase, as the
     /// events that recorded them, oldest first. The file each is about
     /// is in the event's text, which the fold does not read.
@@ -69,6 +89,24 @@ pub struct State {
     /// recorded.
     #[serde(default)]
     pub pushed: BTreeMap<crate::ids::PhaseId, Pushed>,
+    /// The runs of the checks that run after merges, in each phase,
+    /// oldest first.
+    #[serde(default)]
+    pub phase_checks: BTreeMap<crate::ids::PhaseId, Vec<PhaseCheck>>,
+}
+
+/// A run of a check that runs after merges, on a commit at the head of
+/// a phase's work: the event that recorded it, the check, the commit,
+/// whether it passed, its output as evidence, and the phase's merges
+/// since the check's last run that passed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhaseCheck {
+    pub at: u64,
+    pub check: crate::ids::CheckId,
+    pub commit: crate::ids::CommitHash,
+    pub passed: bool,
+    pub evidence: crate::ids::EvidenceId,
+    pub since: Vec<ItemId>,
 }
 
 /// When a phase's closing commit reached the main line's
@@ -261,6 +299,20 @@ impl State {
     /// worked between a claim and a merge or release.
     pub fn held_by(&self, seat: &crate::ids::AgentName) -> Vec<ItemId> {
         self.in_hand(seat).map(|i| i.id).collect()
+    }
+
+    /// Whether `seat` may take no new work (a claim, a follow-up): it is
+    /// paused, or brought up only to finish what it holds.
+    pub fn takes_nothing_new(&self, seat: &crate::ids::AgentName) -> bool {
+        self.paused.contains(seat) || self.finishing.contains(seat)
+    }
+
+    /// How far `seat` goes before it stops, where the person has paused
+    /// it; `None` where it is not paused.
+    pub fn stop_at(&self, seat: &crate::ids::AgentName) -> Option<crate::primitives::StopAt> {
+        self.paused
+            .contains(seat)
+            .then(|| self.stops_at.get(seat).copied().unwrap_or_default())
     }
 
     /// The items `seat` has in hand, in id order: those it has claimed,
@@ -519,6 +571,11 @@ impl State {
             }
             Structure::ItemReady { item, .. } => {
                 self.item_mut(seq, *item)?.state = ItemState::Ready;
+                // Ready, the item is held by no seat, and what was
+                // handed over of it is no one's to wait for. A claim is
+                // made only of a ready item (`crate::transitions::ITEM`),
+                // so no claim finds a hand-over standing.
+                self.handed_over.remove(item);
             }
             Structure::ItemDone { item, evidence } => {
                 self.item_mut(seq, *item)?.state = ItemState::Done {
@@ -543,9 +600,14 @@ impl State {
                 // A new run is the person's retry after fixing the
                 // setup: what the last run reported is cleared.
                 self.faults.remove(seat);
+                self.brought_up.remove(seat);
             }
             Structure::SetupFault { seat } => {
                 self.faults.entry(seat.clone()).or_default().push(seq);
+                // A start that failed before its run is recorded as a
+                // fault: the seat is not started again until the person
+                // brings it up again.
+                self.brought_up.remove(seat);
             }
             Structure::RiskJudged { phase, .. } => {
                 self.risks.entry(*phase).or_default().push(seq);
@@ -571,6 +633,26 @@ impl State {
                         tip: tip.clone(),
                         raised: raised.clone(),
                         merged_since: 0,
+                    });
+            }
+            Structure::PhaseCheckRan {
+                phase,
+                check,
+                commit,
+                passed,
+                evidence,
+                since,
+            } => {
+                self.phase_checks
+                    .entry(*phase)
+                    .or_default()
+                    .push(PhaseCheck {
+                        at: seq,
+                        check: check.clone(),
+                        commit: commit.clone(),
+                        passed: *passed,
+                        evidence: *evidence,
+                        since: since.clone(),
                     });
             }
             Structure::ReviewSkipped { phase, kind } => {
@@ -615,20 +697,56 @@ impl State {
             }
             Structure::RunStopped { seat, .. } => {
                 self.running.remove(seat);
+                // A seat brought up to finish what it held is down once
+                // its run has stopped.
+                if self.finishing.remove(seat) {
+                    self.paused.insert(seat.clone());
+                }
             }
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
             Structure::RunUsed { .. }
             | Structure::MergeRefused { .. }
             | Structure::MergeChecked { .. } => {}
+            // The line of merges is read from the log by what makes the
+            // merges; nothing in the state depends on it.
+            Structure::MergeAsked { .. } | Structure::MergeLeft { .. } => {}
+            // A worker's process is read from the log by what stops it;
+            // nothing in the state depends on it.
+            Structure::WorkBegun { .. } => {}
             // A record for counting the person's steps; the configuration
             // it names is not in the state.
             Structure::ConfigChanged { .. } => {}
-            Structure::SeatPaused { seat } => {
+            Structure::SeatPaused { seat, at } => {
                 self.paused.insert(seat.clone());
+                if at.is_claim() {
+                    self.stops_at.remove(seat);
+                } else {
+                    self.stops_at.insert(seat.clone(), *at);
+                }
+                // A pause takes back the person's bringing it up: it is
+                // started again only by `ris up`.
+                self.brought_up.remove(seat);
+                self.finishing.remove(seat);
+            }
+            Structure::ItemHandedOver { item, .. } => {
+                self.handed_over.insert(*item, seq);
             }
             Structure::SeatResumed { seat } => {
                 self.paused.remove(seat);
+                self.stops_at.remove(seat);
+            }
+            Structure::SeatUp { seat, finish } => {
+                self.brought_up.insert(seat.clone());
+                if *finish {
+                    // Not paused, so that its run may start; it takes
+                    // nothing new (`takes_nothing_new`) instead.
+                    self.paused.remove(seat);
+                    self.stops_at.remove(seat);
+                    self.finishing.insert(seat.clone());
+                } else {
+                    self.finishing.remove(seat);
+                }
             }
             Structure::ItemSuperseded { item, by } => {
                 self.item_mut(seq, *item)?.state = ItemState::Superseded { by: *by };

@@ -5,7 +5,7 @@
 //! branch is still there. An open under a name the branch cannot take
 //! is refused with nothing created.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
@@ -137,9 +137,8 @@ fn a_phase_runs_from_open_to_close_on_the_branch_it_was_given() {
     git(&dir, &["switch", "-q", "release/first"]);
     ok(&dir, "person", &["item", "add", "the one", "--check", "ok"]);
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     commit(&dir, "work.rs", "I-1");
-    let merged = ok(&dir, "heron", &["merge", "I-1"]);
+    let merged = common::lands(&dir, "heron", &["done", "I-1"]);
     assert!(merged.contains("I-1 merged at"), "{merged}");
     let tip = git(&dir, &["rev-parse", "release/first"]);
     assert!(merged.contains(&tip), "{merged}");
@@ -211,9 +210,8 @@ fn a_closed_phase_whose_named_branch_is_still_there_is_mapped() {
     git(&dir, &["switch", "-q", "feature/kept"]);
     ok(&dir, "person", &["item", "add", "the one", "--check", "ok"]);
     ok(&dir, "heron", &["claim", "I-1"]);
-    ok(&dir, "heron", &["done", "I-1"]);
     commit(&dir, "work.rs", "I-1");
-    ok(&dir, "heron", &["merge", "I-1"]);
+    common::lands(&dir, "heron", &["done", "I-1"]);
     let tip = git(&dir, &["rev-parse", "feature/kept"]);
 
     // Until its work is on the main line the phase stays open, and the

@@ -68,13 +68,28 @@ pub fn own(path: &Path) -> std::io::Result<Option<File>> {
     Ok(Some(file))
 }
 
+/// Let go of the lock held through `file`, in a process that lives on:
+/// the lock is free when this returns. Closing the file is not enough
+/// for that. The lock belongs to the open file and not to the handle,
+/// and a child process that another thread is starting holds a copy of
+/// every open file from its start until it runs its own program, so a
+/// lock that was only closed stays held for that long, and a probe made
+/// at once finds it held. Unlocking frees it for every copy. A process
+/// that ends cannot do this, and a child it was starting may hold its
+/// lock a moment longer.
+pub fn let_go(file: File) -> std::io::Result<()> {
+    file.unlock()
+}
+
 /// Whether the lock on the file at `path` is owned by a process, probed
 /// shared so that the probe never keeps its owner from taking it; `None`
 /// when the file cannot be opened or the lock cannot be tried.
 pub fn owned(path: &Path) -> Option<bool> {
     let file = OpenOptions::new().read(true).open(path).ok()?;
     match file.try_lock_shared() {
-        Ok(()) => Some(false),
+        // The probe's own hold is let go of, not left to the closing of
+        // its file ([`let_go`]).
+        Ok(()) => let_go(file).ok().map(|()| false),
         Err(TryLockError::WouldBlock) => Some(true),
         Err(TryLockError::Error(_)) => None,
     }
@@ -83,12 +98,19 @@ pub fn owned(path: &Path) -> Option<bool> {
 /// Whether any process holds the lock on the file at `path`, shared or
 /// exclusively: for a lock its holders take shared, which [`owned`]
 /// would find free. The probe holds it exclusively for a moment, which
-/// a process beginning to hold it just waits out. No file is no holder.
+/// a process beginning to hold it just waits out, and lets go of
+/// ([`let_go`]) so that it is not left held by the probe. No file is no
+/// holder.
 pub fn held(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
     };
-    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+    match file.try_lock() {
+        // Where the probe's hold cannot be let go of, the lock is held.
+        Ok(()) => let_go(file).is_err(),
+        Err(TryLockError::WouldBlock) => true,
+        Err(TryLockError::Error(_)) => false,
+    }
 }
 
 #[cfg(test)]

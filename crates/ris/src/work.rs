@@ -1,11 +1,13 @@
-//! Work apart from the command that asked for it (D-229): the checks of
-//! `ris done`, and the checks and the merge of `ris merge`, run in a
-//! process of ris's own, a worker, so that the end of the command, of
-//! the agent tool's command that ran it or of the seat's session does
-//! not end them. The command starts the worker, waits for it through
-//! the wait port ([`crate::wake`]), and prints what the worker printed
-//! with the worker's exit code; the same command run again for the item
-//! while the worker runs joins it rather than starting a second.
+//! Work apart from the command that asked for it (D-229): the checks
+//! and then the merge of an item handed over by `ris done`, and the
+//! checks and the merge of `ris merge`, run in a process of ris's own, a
+//! worker, so that the end of the command, of the agent tool's command
+//! that ran it or of the seat's session does not end them. The command
+//! starts the worker and returns at once (D-247, D-242); what the worker
+//! records in the log is its outcome, and what it prints stays in its
+//! directory, where a seat's inbox reads it after a failure. The same
+//! command run again for the item while the worker runs starts no
+//! second.
 //!
 //! A worker is the same `ris` binary run with the command's own
 //! arguments behind [`FLAG`], which names its directory under
@@ -21,14 +23,8 @@
 //!   has given to another process is never mistaken for the worker.
 //! - `exit`: the worker's exit code, put in place as its last act. A
 //!   worker whose lock is free and which left no exit code died.
-//! - `seat`: the seat whose command started it, which `ris down` and
-//!   `ris status` look for.
-//! - `group`: the worker's process group, which holds the checks it
-//!   runs and which `ris down` stops.
-//! - `pid`: the worker's process id, put in place before `group`.
-//!   `ris down` kills the recorded group only while that process runs
-//!   and is in it, and never group 1, so a file another process wrote
-//!   cannot aim its kill at a group ris did not start ([`stop`]).
+//! - `seat`: the seat whose command started it, written before the
+//!   worker runs, which `ris down` and `ris status` look for.
 //! - `start.lock`: held while a command looks for a worker and starts
 //!   one, so two commands at once start one worker between them.
 //! - `waiting`: held shared by each command that waits for the worker,
@@ -39,15 +35,19 @@
 //! and exits: the worker is no child of the command and in a process
 //! group of its own, so neither a stop of the command's process group
 //! nor of the processes the command started reaches it.
+//!
+//! The worker names its process and its process group, which holds the
+//! checks it runs, in the log as it begins (`WorkBegun`). It ends that
+//! group itself when the log has its seat brought down at once (`ris
+//! down --now`, `crate::process`); no other process signals it.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use ris_core::ids::ItemId;
-use rustix::process::Pid;
+use ris_core::ids::{Actor, ItemId};
 
-use crate::project::{CliError, DIR};
+use crate::project::{CliError, DIR, PERSON};
 
 /// The argument, given before the command's own, that makes a `ris`
 /// process the worker whose directory follows it.
@@ -57,33 +57,18 @@ const OUT: &str = "out";
 const ERR: &str = "err";
 const EXIT: &str = "exit";
 const SEAT: &str = "seat";
-const GROUP: &str = "group";
-const PID: &str = "pid";
 const START: &str = "start.lock";
 const WAITING: &str = "waiting";
 
 /// The command whose work runs apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Done,
-    Merge,
-}
+pub use ris_core::primitives::WorkKind as Kind;
 
-impl Kind {
-    /// The command's name, as `ris` is given it.
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Done => "done",
-            Self::Merge => "merge",
-        }
-    }
-
-    fn from_word(word: &str) -> Option<Self> {
-        match word {
-            "done" => Some(Self::Done),
-            "merge" => Some(Self::Merge),
-            _ => None,
-        }
+/// The name a work directory's `seat` file gives `actor`, whose command
+/// started the work.
+pub fn seat_name(actor: &Actor) -> &str {
+    match actor {
+        Actor::Agent(name) => &name.0,
+        Actor::Person => PERSON,
     }
 }
 
@@ -157,11 +142,9 @@ pub fn start(dir: &Path, cwd: &Path, seat: &str, args: &[OsString]) -> Result<bo
     if stands(dir) == Stands::Running {
         return Ok(false);
     }
-    for stale in [EXIT, GROUP] {
-        match fs::remove_file(dir.join(stale)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
+    match fs::remove_file(dir.join(EXIT)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
     }
     fs::write(dir.join(SEAT), seat)?;
     let out = File::create(dir.join(OUT))?;
@@ -189,68 +172,41 @@ pub fn start(dir: &Path, cwd: &Path, seat: &str, args: &[OsString]) -> Result<bo
     Ok(true)
 }
 
-/// Block until the work in `dir` ends, through the wait port: its exit
-/// code, or `None` when its worker died without one. Holds the waiting
-/// lock shared meanwhile. What the worker puts in its error output is
-/// given to `relay` as it comes, the whole of it by the time this
-/// returns, so a line the worker says while it waits, such as the merge
-/// it waits for, reaches the command's reader while it waits.
-pub fn wait(dir: &Path, relay: impl Fn(&[u8])) -> Result<Option<u8>, CliError> {
-    use std::ops::ControlFlow::{Break, Continue};
-    let waiting = File::create(dir.join(WAITING))?;
-    waiting.lock_shared()?;
-    let change = crate::wake::Change::watch(&[dir.to_path_buf(), dir.join(ERR)]);
-    let ended = std::iter::repeat(()).try_fold(0, |shown, ()| {
-        // Where the work stands is looked at before its error output is
-        // read, so the output read after an end is the whole of it.
-        let stands = stands(dir);
-        let shown = relay_err(dir, shown, &relay);
-        match stands {
-            Stands::Running => {
-                change.wait(None);
-                Continue(shown)
-            }
-            Stands::Ended(code) => Break(Some(code)),
-            Stands::Died | Stands::Never => Break(None),
-        }
-    });
-    drop(waiting);
-    // The fold over an endless run of wakes ends only by a break.
-    Ok(ended.break_value().flatten())
-}
+/// The work that makes an item's merge: that of its `ris merge`, and
+/// that of its hand-over (`ris done`), which makes the merge once the
+/// item's checks pass.
+pub const MAKES_MERGE: [Kind; 2] = [Kind::Merge, Kind::Done];
 
-/// Give `relay` what the work in `dir` has put in its error output past
-/// the first `shown` bytes, and return how many it has now been given.
-fn relay_err(dir: &Path, shown: usize, relay: &impl Fn(&[u8])) -> usize {
-    let err = fs::read(dir.join(ERR)).unwrap_or_default();
-    match err.get(shown..) {
-        Some(fresh) if !fresh.is_empty() => {
-            relay(fresh);
-            err.len()
-        }
-        _ => shown,
-    }
+/// Whether the merge of `item` in the project at `root` is being worked
+/// on: whether a worker of [`MAKES_MERGE`] runs for it. A merge that was
+/// asked for and whose worker does not run is gone from the line of
+/// merges ([`crate::merge_line`]).
+pub fn merging(root: &Path, item: ItemId) -> bool {
+    MAKES_MERGE
+        .into_iter()
+        .any(|kind| stands(&dir(root, item, kind)) == Stands::Running)
 }
 
 /// Whether any command waits for the work in `dir`: whether its
-/// waiting lock, which each holds shared, is held.
+/// waiting lock, which each holds shared, is held. Since `ris done` and
+/// `ris merge` return at once (D-247, D-242), no command of this ris
+/// waits; a command of an earlier one may.
 pub fn waited(dir: &Path) -> bool {
     crate::lock::held(&dir.join(WAITING))
 }
 
-/// What the work in `dir` printed to its standard output. Its error
-/// output is given as it comes, by [`wait`].
-pub fn printed(dir: &Path) -> Vec<u8> {
-    fs::read(dir.join(OUT)).unwrap_or_default()
-}
-
-/// For the worker, as it begins: record its process id, then its
-/// process group, which `ris down` stops.
-pub fn begun(dir: &Path) -> std::io::Result<()> {
-    let pid = rustix::process::getpid();
-    put(dir, PID, &pid.as_raw_nonzero().to_string())?;
-    let group = rustix::process::getpgrp();
-    put(dir, GROUP, &group.as_raw_nonzero().to_string())
+/// What the work in `dir` printed to its error output, with when it last
+/// wrote there, where its worker ended without success: exited non-zero,
+/// or died. `None` while it runs, where it succeeded, or where none ran.
+pub fn failed(dir: &Path) -> Option<(std::time::SystemTime, String)> {
+    match stands(dir) {
+        Stands::Ended(0) | Stands::Running | Stands::Never => None,
+        Stands::Ended(_) | Stands::Died => {
+            let err = dir.join(ERR);
+            let at = fs::metadata(&err).and_then(|m| m.modified()).ok()?;
+            Some((at, fs::read_to_string(err).unwrap_or_default()))
+        }
+    }
 }
 
 /// For the worker, as its last act: put its exit code in place.
@@ -298,70 +254,6 @@ pub fn running(root: &Path) -> Vec<Running> {
         .collect();
     all.sort_by_key(|r| (r.item, r.kind.word()));
     all
-}
-
-/// Stop `work`: kill its worker's process group, with the checks it
-/// runs. `None` when it is stopped; otherwise why it may still run.
-pub fn stop(work: &Running) -> Option<String> {
-    stop_with(work, crate::checks::kill_group)
-}
-
-/// [`stop`], killing a group by `kill`, which a test replaces to see
-/// whether anything was signalled. The group is killed only when
-/// [`killable`] finds it is the recorded worker's own.
-fn stop_with(work: &Running, kill: impl Fn(Pid) -> Option<String>) -> Option<String> {
-    let group = recorded(&work.dir, GROUP);
-    let worker = recorded(&work.dir, PID);
-    let worker_group = worker.map(|w| rustix::process::getpgid(Some(w)));
-    match killable(group, worker, worker_group) {
-        Ok(g) => kill(g),
-        Err(why) => Some(format!("{} of {} {why}", work.kind.word(), work.item)),
-    }
-}
-
-/// The process id in `dir/name`: a positive number, or nothing.
-fn recorded(dir: &Path, name: &str) -> Option<Pid> {
-    fs::read_to_string(dir.join(name))
-        .ok()
-        .and_then(|n| n.trim().parse::<i32>().ok())
-        .filter(|n| *n > 0)
-        .and_then(Pid::from_raw)
-}
-
-/// Whether the recorded `group` may be killed: it is greater than 1,
-/// and the recorded `worker` runs in it, as `worker_group`, the
-/// system's answer for the worker's group, says. The group to kill,
-/// or why not, worded to follow the work's name.
-fn killable(
-    group: Option<Pid>,
-    worker: Option<Pid>,
-    worker_group: Option<rustix::io::Result<Pid>>,
-) -> Result<Pid, String> {
-    let Some(group) = group else {
-        return Err("has recorded no process group to stop".to_string());
-    };
-    if group.as_raw_nonzero().get() <= 1 {
-        return Err(format!(
-            "has recorded process group {group}, which ris never starts; nothing was signalled"
-        ));
-    }
-    let (Some(worker), Some(found)) = (worker, worker_group) else {
-        return Err(format!(
-            "has recorded no worker process, so its group {group} cannot be checked; nothing was signalled"
-        ));
-    };
-    match found {
-        Ok(found) if found == group => Ok(group),
-        Ok(found) => Err(format!(
-            "has recorded process group {group}, but its worker {worker} runs in group {found}; nothing was signalled"
-        )),
-        Err(rustix::io::Errno::SRCH) => Err(format!(
-            "has recorded worker {worker}, which no longer runs; group {group} was not signalled"
-        )),
-        Err(e) => Err(format!(
-            "could not read the group of its worker {worker} ({e}); group {group} was not signalled"
-        )),
-    }
 }
 
 #[cfg(test)]

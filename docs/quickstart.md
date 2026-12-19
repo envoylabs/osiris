@@ -12,17 +12,18 @@ git repository:
 
 The main checkout is yours and stays on the main line. Each phase's
 work goes onto its branch, `phase/P-n`, which is checked out nowhere:
-a seat's `ris merge` moves it by a ref update, which needs only the git
-directory, so a seat in its sandbox can merge without writing your
-checkout. `git log phase/P-1` and `git diff main...phase/P-1` show the
-phase's work; `ris phase close` merges it into the main line. Where
-your project's convention needs another name, `ris phase open "<goal>"
---branch <name>` creates the phase's branch under it: the name is
-recorded with the phase's opening, so merges, `ris up`, `ris status`,
-`ris map` and the closing merge all use it, and `ris summary` and
-`ris report` show it. The open is refused, with nothing created, when
-the name is not a valid branch name, is the main line or is a branch
-that already exists, and when `phase_branches` is off.
+the merge `ris` makes of an item a seat hands over with `ris done`
+moves it by a ref update, which needs only the git directory, so the
+merge is made without writing your checkout. `git log phase/P-1` and
+`git diff main...phase/P-1` show the phase's work; `ris phase close`
+merges it into the main line. Where your project's convention needs
+another name, `ris phase open "<goal>" --branch <name>` creates the
+phase's branch under it: the name is recorded with the phase's
+opening, so merges, `ris up`, `ris status`, `ris map` and the closing
+merge all use it, and `ris summary` and `ris report` show it. The open
+is refused, with nothing created, when the name is not a valid branch
+name, is the main line or is a branch that already exists, and when
+`phase_branches` is off.
 
 The person runs `ris` with `RIS_AGENT=person`. `ris` refuses every
 command when `RIS_AGENT` is unset, so an agent that loses its seat's
@@ -330,7 +331,39 @@ command = "cargo test --workspace"
 
 [checks.lint]
 command = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[checks.e2e]
+command = "cargo test --workspace --test '*'"
+when = "after-merge"
 ```
+
+`ris done` and `ris merge` run every check with no `when` line, as a
+checks file that sets none has them all run. A check with `when =
+"after-merge"` is left out of both, which say so in their output, and
+is run by ris after a merge lands: the supervisor runs `ris after-merge`
+on the head of the phase's branch, in a worktree of its own under
+`.osiris/after-merge`, with no agent. One run goes at a time, on the
+newest commit, so the merges that land while one runs share the next.
+Each run is recorded with the commit it ran on, and `ris status`, `ris
+summary` and `ris phase review` say where each such check stands. Put
+there the checks that are slow and that a merge seldom breaks, such as
+the tests that run the program as a process; keep with the item the
+ones a merge must pass.
+
+So the phase's branch may hold a commit that fails such a check, until
+the fix lands. A run that fails is recorded with the merges since the
+check last passed, one of which is at fault, and the auditor is
+started for it: it finds the merge, records a higher risk for its files
+and sends its author the finding, or adds an item where no one merge
+is the cause. `ris phase close` is refused while such a check has not
+passed on the phase's last commit, saying which check, on which commit
+it last passed, and that `ris after-merge` runs it now. The supervisor
+does not run a check again on a commit where it failed, since nothing
+has changed there; your `ris after-merge` does, so a failure that was
+not the code's (a test that timed out under load, a checkout that
+failed) is cleared on the same commit. And the closing
+merge runs every check, these with the rest, so the main line receives
+only a tree on which every check passed.
 
 ## The four steps
 
@@ -349,7 +382,8 @@ Once the harness is declared, the work runs in four steps, each yours:
    landed on its branch), and names the review; `ris phase close
    --unreviewed` closes without one. It also refuses while one of the
    auditor's three reviews of the phase has not been done (below),
-   unless the close skips it. Once closed, the phase's change set
+   unless the close skips it, and while a check that runs after merges
+   has not passed on the phase's last commit. Once closed, the phase's change set
    stays readable with `ris map P-n`.
 
 There is no check-in in between. A seat that needs a judgement only you
@@ -516,27 +550,70 @@ ended for any other ending, read from how its last run ended.
 A seat has in hand the items it claimed and the items it finished that
 have not merged. `ris status` shows a seat on a done item as holding
 it, `done, not merged`, and the seat's `ris inbox` names the item with
-what it needs next: its commit, where the seat's branch has none, and
-then `ris merge`. A seat finishes what it has in hand before it claims
+what it needs next. A seat finishes what it has in hand before it claims
 another.
 
+A seat's loop is: claim, work, commit once with the item's trailers,
+then `ris done`. `ris done` hands the item over and returns at once,
+and the seat ends its session; it runs no `ris merge`. ris then runs the
+item's checks on that commit and, when they pass, its merge when its
+turn comes, with no agent running; a check that passed on the commit is
+not run again where the tree that lands is the same. `ris status` shows
+a handed-over item with where it stands: its checks running, its merge
+in the line, or merging. If a check fails or the merge is refused, the
+supervisor starts the seat again with the failure first in its inbox;
+the seat fixes it, changes its one commit and runs `ris done` again. If
+the merge lands, the seat is started again when there is more for it
+to take. A seat is not started while its hand-over's work runs. `ris
+merge I-n` stays for you, and for an item done before this loop: it
+puts the merge in the line and returns at once.
+
+The seats are started by the supervisor, one process for the project
+that `ris up` starts in the background where none is running. It is
+not an agent: it follows the log and starts seats by fixed rules, and
+it is the only thing that starts them. `ris up` records which seats you
+brought up and the supervisor starts each; a start that fails before
+its run is recorded as a setup fault of the seat, which `ris status`
+shows, and is not tried again until you run `ris up` again. Where a
+seat's run ends with its process gone (killed, or the machine
+restarted), the supervisor records the stop.
+
 A seat whose run finishes normally does not wait for you to start it
-again. While the phase is open, the process `ris up` started
-for it stays and follows the log, and `ris status` says the seat is
+again. While the phase is open, `ris status` says the seat is
 waiting and for what: an item to claim or a decision to follow up for
 the lead and the builders, a decision to follow up for an advisor, an
 item to review for an auditor. Once there is such work that was not
-there when the run ended, it starts the seat again in a fresh session;
-work the seat stopped beside, which it could not take, does not start
-it, and nor does an item it stopped holding, so it is never started in
-a loop. A seat started again for new work while it holds an item reads
-in `ris inbox` that it finishes that one first; `ris up <seat>` starts
-it at once. The wait ends when the phase closes, when
-the seat is paused, or with `ris down`; a run that ends on a usage
-limit, a setup fault or a pause is not followed by a wait. `ris up`
-asks for the wait by starting each seat with `ris seat start --wait`;
-set `[runner] wait_for_work = false` for one run per `ris up`. A bare
-`ris seat start` is always one run.
+there when the run ended, the supervisor starts the seat again in a
+fresh session; work the seat stopped beside, which it could not take,
+does not start it, so it is never started in a loop. A seat started
+again for new work while it holds an item reads in `ris inbox` that it
+finishes that one first; `ris up <seat>` starts it at once.
+
+A seat that stopped with an item is also started again when what that
+item waits for comes: for an item it finished, its merge refused; for
+an item set aside on a decision, the decision taken; for one set aside
+on another item, that item merged; and for any of them, a message about
+it or to the seat. `ris status` names these beside the seat. A seat
+that stops with an item in hand its run did not start with is started
+again at once for it, once: the run started for it holds the item from
+its start, so stopping with it again does not start the seat again
+until one of those comes. The wait ends when the phase closes,
+when the seat is paused, when a start of it fails before its run (a
+setup fault, which `ris status` shows), or with `ris down`, and only
+`ris up` starts the seat again; a run that ends on a usage
+limit, a setup fault or a pause is not followed by a wait. Set
+`[runner] wait_for_work = false` for one run per `ris up`. `ris seat
+start` is one run, in the foreground.
+
+The supervisor keeps nothing of its own: killed and started again with
+`ris up`, it carries on from the log. It ends by itself once nothing is
+left that it could do until the next `ris up`: no seat running, none
+brought up and not started, and none that can wait for work. `ris
+status` says whether it is running, and `ris summary` says so where it
+is not while a seat is due to run, since nothing is started then; `ris
+up` brings it back. When a newer ris is installed while it runs, it
+hands itself over to that one on meeting an event only the newer one
+knows.
 
 Beneath each seat, `ris status` names the agent tool that runs it,
 whether with your own setup for that tool, the reasoning level its next
@@ -992,18 +1069,58 @@ else: the close still runs the checks on the merged result, and still
 asks for your own review unless it is given `--unreviewed`. Each kind
 a close went without is recorded with it, and the close says so.
 
-`ris down` kills no agent: each agent stops at its next claim, and
-worktrees and the log are kept. `ris up` after the next `ris phase
-open` brings everything back. What it does stop is the work of a
-seat's `ris done` or `ris merge` still running: those run in a process
-of ris's own, apart from the command, so that an agent tool's limit on
-a command does not cut them off, and `ris status` shows a seat waiting
-on one. `ris down` stops that process and the checks it runs, and says
-so; an item whose merge it stopped is still done and not merged, and
-`ris merge` run again starts the merge afresh. Let a merge you want in
-the phase land, as `ris status` shows, before you run `ris down`.
+`ris down` has three forms, which differ in how far each seat goes
+before it stops. Each prints, for every seat, what it is doing now and
+how far it will go, and `ris status` shows a seat still finishing
+under a pause as that. Worktrees and the log are kept in every form,
+and `ris up` brings the seats back.
 
-Merges move the shared branch one at a time, under one lock. The merge
+```sh
+ris down              # each seat finishes and hands over its item, which ris checks and merges, then stops at its next claim
+ris down --at-commit  # each seat finishes and hands over its item; ris checks it, and its merge waits for ris up
+ris down --now        # each seat's agent, and any checks or merge of its, are ended at once
+```
+
+- Plain `ris down` kills nothing. Each agent stops at its next claim,
+  and a check or a merge already running goes on to its end, so a merge
+  that has started lands.
+- `ris down --at-commit` lets each seat commit and hand its item over
+  with `ris done`, which says the merge waits for `ris up`; the item's
+  checks run, and its merge does not. After `ris up`, the seat's inbox
+  names `ris done` again as its next step, which hands the item over
+  for its merge. Merges are made one at a
+  time and each runs every check, so this form stops the seats without
+  waiting on a queue of merges.
+- `ris down --now` has the supervisor end each seat's agent at once,
+  with the checks of a `ris done` or `ris merge` of its that are
+  running. These run in a process of ris's own, apart from the command,
+  so that an agent tool's limit on a command does not cut them off.
+  What the seat holds stays held, what it had not committed stays in
+  its worktree, and `ris status` shows where each seat was left. An
+  item whose merge was ended is still done and not merged, and `ris
+  merge` run again starts the merge afresh.
+
+To have a paused seat finish what it holds and take nothing new, in one
+command, run `ris up <seat> --finish`. The seat is started, its claims
+are refused, and it is paused again once its run stops. A seat that
+holds nothing is not started, and the command says so.
+
+Merges from the seats' worktrees are made in the order they were asked
+for. A `ris merge` asked for while another is being made waits its
+turn, however long the ones ahead of it take, and prints a line such
+as `I-381 waits its turn to merge: I-379 (heron) is being merged, for
+4m, and 2 merges are ahead of it`; `ris status` says the same of each
+seat whose merge waits. A seat may still change its commit while its
+merge waits, and the merge takes the commit it finds when its turn
+comes; from then until it ends the merge is of that commit, and it is
+refused where the branch has moved or the worktree holds anything else
+when the checks end. A merge that is refused, or whose process is gone
+(`ris down --now` ends it), leaves the line, and the next is made. Every
+refusal of a merge ends with a line that says what to do next.
+
+Merges move the shared branch one at a time, under one lock, which
+stays as the guard against two at once and holds a phase's close apart
+from the seats' merges. The merge
 that holds it records which item, or which phase's close, it is for;
 a merge or a close that finds it held prints a line naming that one,
 such as `waiting for the merge lock: I-379 (heron) is merging; this

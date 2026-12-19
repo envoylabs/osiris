@@ -2,7 +2,7 @@
 //! seen by a running watcher, each event verified and printed as one
 //! JSON line.
 
-mod common;
+use crate::common;
 use common::{Run, ris, ris_command};
 
 use std::fs;
@@ -11,7 +11,8 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+
+use itertools::Itertools;
 
 fn ok(dir: &Path, args: &[&str]) -> Output {
     let out = ris(dir, "person", args);
@@ -74,18 +75,11 @@ fn a_watcher_sees_what_another_process_appends() {
     // When the watcher has started is not known from outside, so items
     // are added until it prints one: those added before it started are
     // not printed, and from the first it prints, every later one is.
-    let start = Instant::now();
-    let mut seen = Vec::new();
-    while seen.is_empty() {
-        assert!(
-            start.elapsed() < common::DEADLINE,
-            "the watcher printed nothing"
-        );
+    let first = common::until_some("the watcher printed an item added", || {
         ok(&dir, &["item", "add", "probe"]);
-        if let Ok(line) = rx.recv_timeout(Duration::from_millis(100)) {
-            seen.push(event(line));
-        }
-    }
+        rx.try_recv().ok()
+    });
+    let first = event(first);
     // The log's length now, one event a line, and two more to come.
     let logged = String::from_utf8_lossy(&ok(&dir, &["watch", "--from", "1", "--once"]).stdout)
         .lines()
@@ -93,12 +87,20 @@ fn a_watcher_sees_what_another_process_appends() {
     ok(&dir, &["item", "add", "first"]);
     ok(&dir, &["item", "add", "second"]);
     let last = logged + 2;
-    while seen.last().unwrap().0 < last {
-        let line = rx
-            .recv_timeout(common::DEADLINE)
-            .expect("the watcher printed the new events");
-        seen.push(event(line));
-    }
+    // What it printed, from the first, up to the last event.
+    let more: Vec<(u64, serde_json::Value)> = if first.0 < last {
+        std::iter::repeat_with(|| {
+            event(
+                rx.recv_timeout(common::DEADLINE)
+                    .expect("the watcher printed the new events"),
+            )
+        })
+        .take_while_inclusive(|e| e.0 < last)
+        .collect()
+    } else {
+        Vec::new()
+    };
+    let seen: Vec<(u64, serde_json::Value)> = std::iter::once(first).chain(more).collect();
     common::stop(&mut child);
     let first = seen[0].0;
     assert!(first > 1, "the event before it started is not printed");

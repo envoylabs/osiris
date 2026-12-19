@@ -187,6 +187,7 @@ fn the_files_that_set_limits_are_denied_by_absolute_path() {
         "Edit(//r/.osiris/checks.toml)",
         "Edit(//r/.osiris/OSIRIS.md)",
         "Edit(//r-rook/CLAUDE.local.md)",
+        "Edit(//r/.osiris/after-merge)",
     ] {
         assert!(d.contains(&want.to_owned()), "{want} in {d:?}");
     }

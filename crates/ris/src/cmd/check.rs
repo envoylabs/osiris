@@ -1,14 +1,15 @@
-//! Checks: `ris check`, `ris scan`, `ris done`, and the runs a merge is
-//! held to.
+//! Checks: `ris check`, `ris scan`, `ris done`, the runs a merge is held
+//! to, and `ris after-merge`, the checks that run after merges.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ris::checks;
-use ris::project::{CliError, Project};
+use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
-use ris_core::ids::{Actor, CheckId, EvidenceId, ItemId};
+use ris_core::ids::{Actor, CheckId, CommitHash, EvidenceId, ItemId, PhaseId};
+use ris_core::primitives::ItemState;
 
 use super::agent_only;
 
@@ -50,6 +51,169 @@ pub(crate) fn check(p: &Project, names: &[String]) -> Result<Output, CliError> {
     ))
 }
 
+/// `ris after-merge`: run each check that runs after merges and has not
+/// run on the head of the open phase's work, and with `again` each whose
+/// latest run there failed, there, in a worktree of its own, and record
+/// each run with the commit. The supervisor starts it after each merge,
+/// without `again`; the person runs it with. One goes at a time: one
+/// started while another goes runs nothing, and the supervisor starts
+/// the next once that one ends, on the newest commit.
+pub(crate) fn after_merge(
+    p: &mut Project,
+    actor: &Actor,
+    again: ris::after_merge::Again,
+) -> Result<Output, CliError> {
+    if *actor != Actor::Person {
+        return Err(CliError::Other(format!(
+            "refused: the checks that run after merges are run by ris, with no agent\n  \
+             next: the supervisor runs them after each merge, and `ris status` says where they stand; \
+             the person may run `{}`",
+            ris::after_merge::COMMAND
+        )));
+    }
+    std::fs::create_dir_all(p.runs_dir())?;
+    let Some(held) = ris::lock::own(&ris::status::after_merge_lock_file(p))? else {
+        return Ok(none_ran(None, "another run of them is going"));
+    };
+    let ran = after_merge_held(p, again);
+    ris::lock::let_go(held)?;
+    ran
+}
+
+/// What `ris after-merge` does while it holds the lock: the runs on the
+/// head of the open phase's work that `again` asks for
+/// (`ris::after_merge::to_run`), each recorded.
+fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<Output, CliError> {
+    let checks = p.checks.after_merge();
+    let l = p.load()?;
+    let Some(phase) = l.state.open_phase().map(|phase| phase.id) else {
+        return Ok(none_ran(None, "no phase is open"));
+    };
+    if checks.is_empty() {
+        return Ok(none_ran(
+            None,
+            "no check in .osiris/checks.toml has `when = \"after-merge\"`",
+        ));
+    }
+    let Some(tip) = ris::review::tip(p, &l) else {
+        return Ok(none_ran(
+            None,
+            "the head of the phase's work cannot be read: the project is not in git",
+        ));
+    };
+    let due = ris::after_merge::to_run(&l, phase, &checks, &tip, again);
+    if due.is_empty() {
+        return Ok(none_ran(
+            Some(tip),
+            match again {
+                ris::after_merge::Again::Failed => {
+                    "each has passed on the head of the phase's work already"
+                }
+                ris::after_merge::Again::No => {
+                    "each has run on the head of the phase's work already"
+                }
+            },
+        ));
+    }
+    let dir = ris::status::after_merge_dir(&p.root);
+    let remade = remove_unmarked(&p.root)?;
+    let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
+        std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
+    });
+    let runs = due
+        .iter()
+        .map(|name| run_after_merge(p, phase, name, &tip, &dir, checkout.as_ref().err()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let l = p.load()?;
+    let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
+    Ok(Output::of(
+        ris::render::after_merge::ran(remade, &standing),
+        &schema::AfterMergeRan {
+            commit: Some(tip),
+            runs,
+            none_because: None,
+            remade,
+        },
+    ))
+}
+
+/// Remove the worktree the checks after merges run in, in the project at
+/// `root`, where it is there without the mark ris writes in it
+/// (`ris::status::after_merge_mark`), so that it is made again: one made
+/// before seats were denied it may hold what a seat planted in its build
+/// cache, which `git clean` keeps as ignored. Whether it was removed.
+fn remove_unmarked(root: &Path) -> std::io::Result<bool> {
+    let dir = ris::status::after_merge_dir(root);
+    let unmarked = dir.exists() && !ris::status::after_merge_mark(root).exists();
+    if unmarked {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(unmarked)
+}
+
+/// What `ris after-merge` says when it runs nothing, on `commit` where
+/// it read one, and `why`.
+fn none_ran(commit: Option<CommitHash>, why: &str) -> Output {
+    Output::of(
+        format!("after merges: nothing run: {why}"),
+        &schema::AfterMergeRan {
+            commit,
+            runs: Vec::new(),
+            none_because: Some(why.to_owned()),
+            remade: false,
+        },
+    )
+}
+
+/// Run the check `name`, which runs after merges, on `tip` in `phase`,
+/// in the worktree at `dir`, and record the run with the merges since
+/// its last pass. Where `tip` could not be checked out there
+/// (`unready`, what git said), the run fails, and its evidence says why.
+fn run_after_merge(
+    p: &mut Project,
+    phase: PhaseId,
+    name: &str,
+    tip: &CommitHash,
+    dir: &Path,
+    unready: Option<&String>,
+) -> Result<schema::AfterMergeRun, CliError> {
+    let check =
+        p.checks.checks.get(name).cloned().ok_or_else(|| {
+            CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
+        })?;
+    let (passed, evidence) = match unready {
+        None => {
+            let outcome = checks::run_check(dir, name, &check, &p.evidence)?;
+            (outcome.passed, outcome.evidence)
+        }
+        Some(why) => (
+            false,
+            p.evidence.put(
+                format!(
+                    "check: {name}\ncommand: {}\n\nnot run: {} could not be checked out to run it in:\n{why}\n",
+                    check.command, tip
+                )
+                .as_bytes(),
+            )?,
+        ),
+    };
+    let since = ris::after_merge::since(&p.load()?, phase, name, tip);
+    p.run(&Command::PhaseCheckRan {
+        check: CheckId(name.to_owned()),
+        commit: tip.clone(),
+        passed,
+        evidence,
+        since: since.clone(),
+    })?;
+    Ok(schema::AfterMergeRun {
+        check: name.to_owned(),
+        commit: tip.clone(),
+        passed,
+        evidence,
+        since,
+    })
+}
+
 /// `ris scan`: scan the files git tracks or would pick up, or the paths
 /// named, as `ris merge` scans a commit. Scanning no files is an error,
 /// not a clean result.
@@ -88,7 +252,7 @@ pub(crate) fn done(
 ) -> Result<Output, CliError> {
     let agent = agent_only(actor)?;
     let l = p.load()?;
-    let names: Vec<String> = l
+    let named: Vec<String> = l
         .state
         .items
         .get(&item)
@@ -97,11 +261,13 @@ pub(crate) fn done(
         .iter()
         .map(ToString::to_string)
         .collect();
+    let (names, after) = p.checks.split(&named);
     let CheckRuns {
         lines,
         evidence: mut ids,
         failed,
     } = run_checks(p, item, &names)?;
+    let lines: Vec<String> = lines.into_iter().chain(left_for_after(&after)).collect();
     for file in evidence {
         ids.push(p.evidence.put_file(file)?);
     }
@@ -122,16 +288,8 @@ pub(crate) fn done(
     if !text.is_empty() {
         text.push('\n');
     }
-    let commit_hint = if p.config.trailers {
-        format!(
-            "commit with `Item: {item}` and `Agent: {}` as trailers",
-            p.actor()?.to_string().trim_start_matches("agent ")
-        )
-    } else {
-        "commit it as one commit".to_owned()
-    };
     text.push_str(&format!(
-        "{item} done with {} piece(s) of evidence\n  next: {commit_hint}, then `ris merge {item}`",
+        "{item} done with {} piece(s) of evidence; its merge follows",
         ids.len()
     ));
     Ok(Output::of(
@@ -141,6 +299,66 @@ pub(crate) fn done(
             evidence: ids,
         },
     ))
+}
+
+/// The line that names the checks left for after the merge, which ris
+/// runs on the phase branch once it lands; none where there are none.
+fn left_for_after(after: &[String]) -> Option<String> {
+    (!after.is_empty()).then(|| {
+        format!(
+            "left for after the merge: {}; ris runs {} on the phase branch once it lands, and `ris status` says where {} stand",
+            after.join(", "),
+            if after.len() == 1 { "it" } else { "them" },
+            if after.len() == 1 { "it" } else { "they" },
+        )
+    })
+}
+
+/// The work of a hand-over (`ris done`), in its worker: the item's checks
+/// on the commit handed over, where the item is not done already, and
+/// then its merge, in which the checks that passed are not run again on
+/// a tree that is the one they passed on. The merge waits while the seat
+/// is paused at its commit, until `ris up`.
+pub(crate) fn carry(
+    p: &mut Project,
+    actor: &Actor,
+    item: ItemId,
+    evidence: &[PathBuf],
+) -> Result<Output, CliError> {
+    let seat = agent_only(actor)?;
+    let l = p.load()?;
+    let tree = super::git::git(&p.work, &["rev-parse", "HEAD^{tree}"]).map_err(CliError::Other)?;
+    let done_already = matches!(
+        l.state.items.get(&item).map(|i| &i.state),
+        Some(ItemState::Done { .. })
+    );
+    let passed = if done_already {
+        Vec::new()
+    } else {
+        done(p, actor, item, evidence)?;
+        // Those `ris done` ran: the item's checks but those left for
+        // after the merge.
+        p.checks.split(&item_checks(&l, item)).0
+    };
+    ris_core::command::merge_may_start(&p.load()?.state, &seat, item).map_err(CliError::Refused)?;
+    super::merge::merge(
+        p,
+        item,
+        None,
+        Some(&super::merge::Passed {
+            tree,
+            checks: passed,
+        }),
+    )
+}
+
+/// The names of `item`'s checks, as the log holds it in `l`.
+fn item_checks(l: &Loaded, item: ItemId) -> Vec<String> {
+    l.state
+        .items
+        .get(&item)
+        .map(|i| i.checks.iter().map(ToString::to_string).collect())
+        .unwrap_or_default()
 }
 
 /// What running an item's checks produced.
@@ -196,13 +414,15 @@ fn run_checks(p: &mut Project, item: ItemId, names: &[String]) -> Result<CheckRu
 }
 
 /// Everything a commit must pass before it merges: its trailers, the
-/// exit scan, and every project check, run in the caller's worktree.
-/// Returns the per-check lines.
+/// exit scan, and every project check, run in the caller's worktree,
+/// but those in `passed`, which passed on this commit's tree and are not
+/// run again. Returns the per-check lines.
 pub(super) fn vet_and_check(
     p: &mut Project,
     item: ItemId,
     author: &str,
     commit: &str,
+    passed: &[String],
 ) -> Result<Vec<String>, super::merge::LandingError> {
     let message = checks::commit_message(&p.work, commit)?;
     if p.config.trailers {
@@ -217,8 +437,11 @@ pub(super) fn vet_and_check(
         }
         .into());
     }
-    let names: Vec<String> = p.checks.checks.keys().cloned().collect();
-    let CheckRuns { lines, failed, .. } = run_checks(p, item, &names)?;
+    let every: Vec<String> = p.checks.checks.keys().cloned().collect();
+    let (names, after) = p.checks.split(&every);
+    let (again, not_again): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|name| !passed.contains(name));
+    let CheckRuns { lines, failed, .. } = run_checks(p, item, &again)?;
     if !failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,
@@ -228,5 +451,12 @@ pub(super) fn vet_and_check(
         }
         .into());
     }
-    Ok(lines)
+    Ok(not_again
+        .iter()
+        .map(|name| {
+            format!("{item}: check {name} passed on this tree at its hand-over; not run again")
+        })
+        .chain(lines)
+        .chain(left_for_after(&after))
+        .collect())
 }

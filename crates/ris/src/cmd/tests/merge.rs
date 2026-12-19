@@ -1,10 +1,11 @@
 use ris::project::CliError;
 use ris_core::event::Structure;
 use ris_core::ids::{CommitHash, ItemId};
+use ris_core::store::StoreError;
 
 use super::{
     RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, one_commit_beyond,
-    refuse_rebase,
+    refuse_rebase, still_at, with_next,
 };
 
 fn checked(item: ItemId, commit: &str) -> Structure {
@@ -59,7 +60,7 @@ fn a_worktree_that_holds_more_than_the_commit_is_refused_naming_the_files() {
         ),
         "{why}"
     );
-    assert!(why.contains("run `ris merge I-7` again"), "{why}");
+    assert!(why.contains("run `ris done I-7` again"), "{why}");
 
     // Past ten, the rest are counted.
     let many: String = (0..13).map(|n| format!("?? f{n}\n")).collect();
@@ -139,7 +140,7 @@ fn a_rebase_is_refused_on_a_conflict_or_a_rules_file_the_seat_cannot_write() {
         why.contains("the person's `ris up rook` brings your branch"),
         "{why}"
     );
-    assert!(why.contains("`ris merge I-7` goes through"), "{why}");
+    assert!(why.contains("`ris done I-7` goes through"), "{why}");
     let why = rebase(clean(), &none).unwrap();
     assert!(why.contains("changed AGENTS.md, CLAUDE.md since"), "{why}");
 
@@ -161,4 +162,67 @@ fn an_item_merges_as_exactly_one_commit_beyond_the_phase_branch() {
         "{why}"
     );
     assert!(why.contains("`git reset --soft phase/P-3`"), "{why}");
+}
+
+#[test]
+fn a_merge_is_of_the_commit_its_checks_ran_on() {
+    let item = ItemId(7);
+    assert_eq!(refusal(still_at(item, "abc123", "abc123")), None);
+    let moved = refusal(still_at(item, "abc123", "def456")).expect("a refusal");
+    assert!(
+        moved.starts_with(
+            "refused: your branch moved while I-7's checks ran, from abc123 to def456"
+        ),
+        "{moved}"
+    );
+    assert!(
+        moved.contains("\n  next: run `ris done I-7` again"),
+        "{moved}"
+    );
+}
+
+#[test]
+fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
+    let item = ItemId(7);
+    let said = |error| with_next(item, error).to_string();
+    // What only says what went wrong is given the step that is left.
+    assert_eq!(
+        said(CliError::Other("fatal: not a git repository".into())),
+        "fatal: not a git repository\n  next: deal with what is said above, and run \
+         `ris done I-7` again"
+    );
+    // Whatever kind the error is: a failure of the store or of a file is
+    // given the same step, and stays the kind of error it was.
+    let left = "\n  next: deal with what is said above, and run `ris done I-7` again";
+    let store = || CliError::Store(StoreError::Backend("database is locked".into()));
+    assert_eq!(said(store()), format!("{}{left}", store()));
+    assert!(matches!(
+        with_next(item, store()).cause(),
+        CliError::Store(StoreError::Backend(_))
+    ));
+    let file = || CliError::Io(std::io::Error::other("no such file"));
+    assert_eq!(said(file()), format!("{}{left}", file()));
+    // A refusal that names its next step keeps it, and gets no second:
+    // one in words, one by the core, a failed check.
+    let named = "refused: it conflicts\n  next: rebase, and run `ris merge I-7` again";
+    assert_eq!(said(CliError::Other(named.into())), named);
+    let core = || CliError::Refused(ris_core::Refusal::UnknownItem(item));
+    assert_eq!(said(core()), core().to_string());
+    let check = || CliError::ChecksFailed {
+        item,
+        stage: "merged",
+        failed: Vec::new(),
+        lines: Vec::new(),
+    };
+    assert_eq!(said(check()), check().to_string());
+    // A log with an event this build does not know is handed over or
+    // says itself what finishes it, and is left as it is.
+    let newer = with_next(
+        item,
+        CliError::Store(StoreError::UnknownKind {
+            seq: 9,
+            kind: "a_kind_no_build_has".into(),
+        }),
+    );
+    assert!(matches!(newer, CliError::Store(_)), "{newer}");
 }

@@ -3,10 +3,142 @@ use std::collections::BTreeMap;
 use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::CliError;
 
+use ris::work::Kind;
+use ris_core::ids::ItemId;
+use ris_core::primitives::StopAt;
+
 use super::{
-    Outcome, Start, ToolMissing, cannot_read, held_lines, said, seats_named, tools_missing,
-    tools_missing_said, works_in_a_worktree,
+    Doing, Outcome, Start, ToolMissing, cannot_read, down_said, finish_said, held_lines, said,
+    seats_named, stop_at, tools_missing, tools_missing_said, works_in_a_worktree,
 };
+
+/// What a seat is doing: its agent `running` or not, with `hand` in
+/// hand and `work` running apart from its commands.
+fn doing(running: bool, hand: Option<(u32, bool)>, work: &[(Kind, u32)]) -> Doing {
+    Doing {
+        running,
+        hand: hand.map(|(i, done)| (ItemId(i), done)),
+        work: work.iter().map(|(k, i)| (*k, ItemId(*i))).collect(),
+    }
+}
+
+#[test]
+fn ris_down_s_flags_say_how_far_the_seats_go() {
+    assert_eq!(stop_at(false, false), StopAt::Claim);
+    assert_eq!(stop_at(true, false), StopAt::Commit);
+    assert_eq!(stop_at(false, true), StopAt::Now);
+}
+
+/// Each line says what the seat is doing now and how far it goes.
+#[test]
+fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
+    let cases = [
+        (
+            StopAt::Claim,
+            doing(true, Some((3, false)), &[]),
+            "heron: paused; it finishes and hands over I-3, which ris checks and merges, then it \
+             stops at its next claim",
+        ),
+        (
+            StopAt::Claim,
+            doing(false, Some((3, true)), &[]),
+            "heron: paused; it hands over I-3, which is done, for ris to merge, then stops at its \
+             next claim",
+        ),
+        (
+            StopAt::Claim,
+            doing(true, Some((3, true)), &[(Kind::Merge, 3)]),
+            "heron: paused; its merge of I-3 is running and lands, then it stops at its next claim",
+        ),
+        (
+            StopAt::Claim,
+            doing(false, Some((3, false)), &[(Kind::Done, 3)]),
+            "heron: paused; ris runs the checks of I-3 and merges it once they pass, and it \
+             stops at its next claim",
+        ),
+        // The worker of a hand-over makes the merge too: once the item is
+        // done, its merge has started and lands.
+        (
+            StopAt::Claim,
+            doing(false, Some((3, true)), &[(Kind::Done, 3)]),
+            "heron: paused; its merge of I-3 is running and lands, then it stops at its next claim",
+        ),
+        (
+            StopAt::Commit,
+            doing(false, Some((3, true)), &[(Kind::Done, 3)]),
+            "heron: paused at its commit; its merge of I-3 is running and lands, then it stops \
+             at its next claim",
+        ),
+        (
+            StopAt::Commit,
+            doing(true, Some((3, false)), &[]),
+            "heron: paused at its commit; it finishes and hands over I-3, which ris checks, and \
+             once they pass its merge waits for `ris up heron`",
+        ),
+        (
+            StopAt::Claim,
+            doing(true, None, &[]),
+            "heron: paused; its agent stops at its next claim",
+        ),
+        (
+            StopAt::Claim,
+            doing(false, None, &[]),
+            "heron: paused; its agent is not running",
+        ),
+        (
+            StopAt::Commit,
+            doing(false, Some((3, false)), &[(Kind::Done, 3)]),
+            "heron: paused at its commit; ris runs the checks of I-3, and once they pass its \
+             merge waits for `ris up heron`",
+        ),
+        (
+            StopAt::Commit,
+            doing(true, Some((3, true)), &[]),
+            "heron: paused at its commit; I-3 is done, and its merge waits for `ris up heron`",
+        ),
+        (
+            StopAt::Now,
+            doing(true, Some((3, false)), &[(Kind::Done, 3)]),
+            "heron: paused now; ris ends its agent and `ris done I-3`; I-3 stays claimed, and \
+             what is not committed stays in its worktree",
+        ),
+        (
+            StopAt::Now,
+            doing(false, Some((3, true)), &[(Kind::Merge, 3)]),
+            "heron: paused now; ris ends `ris merge I-3`; I-3 stays done and not merged, and \
+             what is not committed stays in its worktree",
+        ),
+        (
+            StopAt::Now,
+            doing(false, None, &[]),
+            "heron: paused now; nothing of it is running",
+        ),
+    ];
+    for (at, doing, said) in cases {
+        assert_eq!(down_said("heron", at, &doing), said, "{at:?} {doing:?}");
+    }
+}
+
+#[test]
+fn ris_up_finish_starts_only_a_seat_with_something_in_hand_and_its_agent_stopped() {
+    assert_eq!(
+        finish_said("heron", &[ItemId(3)], false),
+        Ok(
+            "heron: brought up to finish I-3; it takes nothing new, and is paused once its run \
+             stops"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        finish_said("heron", &[], false),
+        Err("heron: not started: it holds nothing to finish".to_owned())
+    );
+    let running = finish_said("heron", &[ItemId(3)], true).unwrap_err();
+    assert!(
+        running.starts_with("heron: not started: its agent is running"),
+        "{running}"
+    );
+}
 
 /// The seats on a tool that reads by shell command with no command to
 /// read with are named, each with what to run; one with its own read

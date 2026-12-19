@@ -3,7 +3,7 @@
 //! phase the merged item was added in), or from where
 //! the phase branch left the main line before the first.
 
-mod common;
+use crate::common;
 use common::{Run, ris};
 
 use std::fs;
@@ -77,10 +77,27 @@ fn setup() -> PathBuf {
     dir
 }
 
+/// heron's `ris done` of `item`, with the checks and the merge it hands
+/// over waited for ([`common::worked`]).
+fn done(dir: &Path, item: &str) -> std::process::Output {
+    common::worked(dir, "heron", &["done", item])
+}
+
+/// What refused heron's hand-over of `item`, its checks or its merge.
 fn refusal(dir: &Path, item: &str) -> String {
-    let out = ris(dir, "person", &["merge", item]);
-    assert!(!out.status.success(), "merge {item} should be refused");
+    let out = done(dir, item);
+    assert!(!out.status.success(), "the hand-over of {item} should fail");
     String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// heron's hand-over of `item` lands.
+fn lands(dir: &Path, item: &str) {
+    let out = done(dir, item);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -89,7 +106,16 @@ fn an_item_is_one_commit_from_the_phase_start_and_from_each_merge() {
     let heron = "heron";
 
     ok(&dir, heron, &["claim", "I-1"]);
-    ok(&dir, heron, &["done", "I1"]);
+    // No commit carries the item yet: there is nothing to hand over.
+    let none = ris(&dir, heron, &["done", "I1"]);
+    assert!(!none.status.success(), "a hand-over with no commit");
+    commit(&dir, "a.txt", "I-1");
+    commit(&dir, "b.txt", "I-1");
+    let err = refusal(&dir, "I1");
+    assert!(
+        err.contains("2 commits since where the phase left main"),
+        "{err}"
+    );
     // Evidence is shown by id, with or without the hyphen, in full or
     // by a prefix of at least eight characters.
     let shown = ris(&dir, "person", &["--json", "show", "I1"]);
@@ -107,27 +133,18 @@ fn an_item_is_one_commit_from_the_phase_start_and_from_each_merge() {
         !ris(&dir, "person", &["show", "E-0000"]).status.success(),
         "too short to be an id"
     );
-    assert!(refusal(&dir, "I-1").contains("nothing to merge"));
-    commit(&dir, "a.txt", "I-1");
-    commit(&dir, "b.txt", "I-1");
-    let err = refusal(&dir, "I-1");
-    assert!(
-        err.contains("2 commits since where the phase left main"),
-        "{err}"
-    );
     git(&dir, &["reset", "-q", "--soft", "HEAD~2"]);
     commit(&dir, "a.txt", "I-1");
-    ok(&dir, "person", &["merge", "I-1"]);
+    lands(&dir, "I-1");
 
     ok(&dir, heron, &["claim", "I-2"]);
-    ok(&dir, heron, &["done", "I-2"]);
     commit(&dir, "c.txt", "I-2");
     commit(&dir, "d.txt", "I-2");
     let err = refusal(&dir, "I-2");
     assert!(err.contains("2 commits since the last merge"), "{err}");
     git(&dir, &["reset", "-q", "--soft", "HEAD~2"]);
     commit(&dir, "c.txt", "I-2");
-    ok(&dir, "person", &["merge", "I-2"]);
+    lands(&dir, "I-2");
 }
 
 /// An item carried over from an earlier phase and merged in this one
@@ -138,9 +155,8 @@ fn a_carried_over_items_merge_counts_for_the_next_item() {
     let dir = setup();
     let heron = "heron";
     ok(&dir, heron, &["claim", "I-1"]);
-    ok(&dir, heron, &["done", "I-1"]);
     commit(&dir, "a.txt", "I-1");
-    ok(&dir, "person", &["merge", "I-1"]);
+    lands(&dir, "I-1");
     // I-2 is left ready and carries over.
     ok(
         &dir,
@@ -153,12 +169,10 @@ fn a_carried_over_items_merge_counts_for_the_next_item() {
     ok(&dir, "person", &["item", "bring-in", "I-2"]);
 
     ok(&dir, heron, &["claim", "I-2"]);
-    ok(&dir, heron, &["done", "I-2"]);
     commit(&dir, "b.txt", "I-2");
-    ok(&dir, "person", &["merge", "I-2"]);
+    lands(&dir, "I-2");
 
     ok(&dir, heron, &["claim", "I-3"]);
-    ok(&dir, heron, &["done", "I-3"]);
     commit(&dir, "c.txt", "I-3");
-    ok(&dir, "person", &["merge", "I-3"]);
+    lands(&dir, "I-3");
 }

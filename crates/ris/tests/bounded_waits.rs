@@ -6,7 +6,7 @@
 //! stand-in programs, and the test sources are read for a wait on a
 //! child process made outside it.
 
-mod common;
+use crate::common;
 use common::Run;
 
 use std::fs;
