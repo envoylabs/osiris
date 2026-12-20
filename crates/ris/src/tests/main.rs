@@ -679,15 +679,10 @@ fn the_data_keys_of_status_and_verify_are_pinned() {
 /// from the person would write to it.
 #[test]
 fn a_command_refused_to_an_advisor_writes_nothing() {
-    let p = own::project("main-advisor-writes-nothing");
-    std::fs::write(
-        p.root.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [agents.heron]\nrole = \"lead\"\n\
-         [agents.owl]\nrole = \"advisor\"\n",
-    )
-    .unwrap();
-    let p = ris::project::Project::open(&p.root).unwrap();
+    let p = own::seated(
+        &own::project("main-advisor-writes-nothing"),
+        "[agents.heron]\nrole = \"lead\"\n[agents.owl]\nrole = \"advisor\"\n",
+    );
     own::open(&p, "a phase");
     own::add(&p, "an item");
     let length = || p.read_from(0).unwrap().len();
@@ -696,14 +691,42 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
             <crate::Cli as clap::Parser>::try_parse_from([&["ris"][..], args].concat()).unwrap();
         super::run_as(&cli, ris::project::Project::open(&p.root).unwrap(), actor)
     };
+    // An open decision about I-1, which the person could take, so that a
+    // decide refused to the advisor is a write held back. A substantive
+    // decision is raised about an item a seat holds.
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    as_(&heron, &["claim", "I-1"]).expect("heron claims I-1");
+    as_(
+        &heron,
+        &[
+            "decision",
+            "raise",
+            "--substantive",
+            "--about",
+            "I-1",
+            "--question",
+            "Does the item keep its name?",
+            "--option",
+            "It keeps it",
+            "--option",
+            "It is renamed",
+            "--recommend",
+            "0",
+        ],
+    )
+    .expect("the person raises D-1");
     let owl = Actor::Agent(AgentName("owl".to_owned()));
     let before = length();
+    // `up`, `check` and `worktree` are left out: they act outside the log,
+    // starting seats, running checks and making a worktree, so the log's
+    // length cannot show them refused.
     for args in [
         &["claim", "I-1"][..],
         &["done", "I-1"],
         &["merge", "I-1"],
         &["release", "I-1"],
         &["audit", "I-1"],
+        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
         &[
             "decision",
             "raise",
@@ -731,6 +754,10 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
     }
     // A command the dispatch lets through is written, so the length read
     // above would show a write.
-    as_(&Actor::Person, &["item", "add", "another item"]).expect("the person adds an item");
-    assert_eq!(length(), before + 1);
+    as_(
+        &Actor::Person,
+        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+    )
+    .expect("the person takes D-1");
+    assert!(length() > before, "the person's decide wrote nothing");
 }
