@@ -2112,6 +2112,22 @@
       ],
       "type": "object"
     },
+    "Fault": {
+      "description": "A point a decision fails, and the field that fails it, named as the\ntext fields of a decision are: `question`, `option.1`, `summary`.",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        }
+      },
+      "required": [
+        "field",
+        "point"
+      ],
+      "type": "object"
+    },
     "FollowUp": {
       "description": "What follows from a taken substantive decision.",
       "properties": {
@@ -4691,6 +4707,19 @@
       ],
       "type": "object"
     },
+    "Point": {
+      "description": "One point of the standard that a program checks.",
+      "enum": [
+        "one_sentence",
+        "one_question",
+        "no_id",
+        "no_path",
+        "no_code_name",
+        "today",
+        "every_option"
+      ],
+      "type": "string"
+    },
     "Process": {
       "description": "A process as it named itself when it began: its process id and the\nprocess group it was in. The log holds one for each process `ris`\nmay later stop (a seat's run, a worker), and `ris` stops no process\nit reads of anywhere else.",
       "properties": {
@@ -5380,6 +5409,30 @@
           },
           "required": [
             "thin_explanation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A decision a seat writes for the person fails points of the\nstandard that a program checks ([`crate::standard`]).",
+          "properties": {
+            "not_as_a_decision_is_written": {
+              "properties": {
+                "faults": {
+                  "items": {
+                    "$ref": "#/$defs/Fault"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "faults"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "not_as_a_decision_is_written"
           ],
           "type": "object"
         },

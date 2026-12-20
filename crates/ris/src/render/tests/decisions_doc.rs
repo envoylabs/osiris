@@ -60,7 +60,7 @@ fn the_document_holds_every_decision_taken_with_its_case() {
         Command::Explain {
             decision: DecisionId(2),
             by: heron(),
-            summary: text("Where the work is kept."),
+            summary: text("Where the work is kept today."),
             pros: vec![(0, text("simple"))],
             cons: vec![(1, text("a dependency"))],
             why: text("Simple is enough."),
@@ -106,7 +106,7 @@ fn the_document_holds_every_decision_taken_with_its_case() {
     let by_id = |id: &str| taken.iter().find(|t| t["decision"]["id"] == id).unwrap();
     assert_eq!(
         by_id("D-2")["explanation"]["summary"],
-        "Where the work is kept."
+        "Where the work is kept today."
     );
     assert_eq!(by_id("D-2")["decision"]["chosen"], 1);
     assert_eq!(by_id("D-3")["decision"]["other"], "green");

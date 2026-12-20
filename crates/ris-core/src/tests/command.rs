@@ -1,6 +1,7 @@
 use super::*;
 use crate::ids::PhaseId;
 use crate::primitives::PhaseState;
+use crate::standard::Point;
 use crate::text::Policy;
 use crate::transitions::PhaseStateKind;
 
@@ -10,6 +11,13 @@ fn t(s: &str) -> Text {
 
 fn agent(name: &str) -> AgentName {
     AgentName(name.into())
+}
+
+fn fault(field: &str, point: Point) -> Fault {
+    Fault {
+        field: field.to_owned(),
+        point,
+    }
 }
 
 fn evidence(n: u8) -> EvidenceId {
@@ -466,7 +474,7 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
         |by: Actor, pros: Vec<(usize, Text)>, cons: Vec<(usize, Text)>| Command::Explain {
             decision: DecisionId(1),
             by,
-            summary: t("which way"),
+            summary: t("which way, and what happens today"),
             pros,
             cons,
             why: t("a is cheaper to reverse"),
@@ -483,8 +491,15 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
             vec![(0, t("simple"))],
             vec![]
         )),
-        Err(Refusal::ThinExplanation(DecisionId(1))),
+        Err(Refusal::NotAsADecisionIsWritten {
+            faults: vec![fault("option.1", Point::EveryOption)]
+        }),
         "option 1 has neither a pro nor a con"
+    );
+    assert_eq!(
+        h.run(explain(Actor::Person, vec![(0, t("simple"))], vec![])),
+        Err(Refusal::ThinExplanation(DecisionId(1))),
+        "the person's own case is thin, and not held to the standard"
     );
     assert!(matches!(
         h.run(explain(
@@ -554,7 +569,7 @@ fn rewrite_as(by: Actor, wording: Wording) -> Command {
         question: t("Which store does ris keep its log in?"),
         options: wording.options,
         recommended: wording.recommended,
-        summary: t("where the log lives"),
+        summary: t("where the log lives, which today is a file"),
         pros: wording.pros,
         cons: wording.cons,
         why: t("both keeps a reader of either"),
@@ -707,7 +722,9 @@ fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
     );
     assert_eq!(
         refusal(thin),
-        Some(Refusal::ThinExplanation(DecisionId(1))),
+        Some(Refusal::NotAsADecisionIsWritten {
+            faults: vec![fault("option.2", Point::EveryOption)]
+        }),
         "option 2 has neither a pro nor a con"
     );
     // A point is checked against the options written now, not those
@@ -3166,4 +3183,125 @@ fn a_closed_phase_s_push_is_recorded_once() {
     );
     assert_eq!(h.state.pushed[&PhaseId(1)].at, 5, "the first record stands");
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// A decision about I-1 with a question that names code, an id and
+/// asks two things, and an option that names a file.
+fn raised_unclear(by: Actor, about: Option<ItemId>, class: DecisionClass) -> Command {
+    Command::DecisionRaise {
+        by,
+        about,
+        class,
+        question: t("Should claim_state keep covering a done item per I-7? And what starts it?"),
+        options: vec![t("keep"), t("revert, in src/state.rs")],
+        recommended: 0,
+        rationale: t("cheap to reverse"),
+    }
+}
+
+#[test]
+fn a_substantive_decision_a_seat_raises_is_held_to_how_one_is_written() {
+    let h = item_in(ItemStateKind::Claimed);
+    let heron = Actor::Agent(agent("heron"));
+    let unclear = raised_unclear(heron.clone(), Some(ItemId(1)), DecisionClass::Substantive);
+    assert_eq!(
+        h.after(&unclear).map(|_| ()),
+        Err(Refusal::NotAsADecisionIsWritten {
+            faults: vec![
+                fault("question", Point::OneSentence),
+                fault("question", Point::OneQuestion),
+                fault("question", Point::NoId),
+                fault("question", Point::NoCodeName),
+                fault("option.1", Point::NoPath),
+            ]
+        })
+    );
+    // A mechanical decision is taken as it is raised, and the person's
+    // own is read by nobody else: neither is held to the standard.
+    let mechanical = raised_unclear(heron.clone(), Some(ItemId(1)), DecisionClass::Mechanical);
+    assert!(h.after(&mechanical).is_ok());
+    let own = raised_unclear(Actor::Person, None, DecisionClass::Substantive);
+    assert!(h.after(&own).is_ok());
+    // Written plainly, it is queued and sets its item aside.
+    let plain = Command::DecisionRaise {
+        by: heron,
+        about: Some(ItemId(1)),
+        class: DecisionClass::Substantive,
+        question: t("Does a seat stay shown as holding an item it has finished?"),
+        options: vec![t("It stays, from ris claim until its merge"), t("It goes")],
+        recommended: 0,
+        rationale: t(""),
+    };
+    let after = h.after(&plain).unwrap();
+    assert!(matches!(
+        after.state.items[&ItemId(1)].state,
+        ItemState::Blocked { .. }
+    ));
+}
+
+#[test]
+fn a_case_a_seat_attaches_says_what_happens_today() {
+    // D-1 is heron's substantive decision on I-1, with two options.
+    let h = item_in(ItemStateKind::Blocked);
+    let case = |by: Actor, summary: &str| Command::Explain {
+        decision: DecisionId(1),
+        by,
+        summary: t(summary),
+        pros: vec![(0, t("simple"))],
+        cons: vec![(1, t("slow"))],
+        why: t("a is cheaper to reverse"),
+    };
+    let heron = Actor::Agent(agent("heron"));
+    assert_eq!(
+        h.after(&case(heron.clone(), "which way")).map(|_| ()),
+        Err(Refusal::NotAsADecisionIsWritten {
+            faults: vec![fault("summary", Point::Today)]
+        })
+    );
+    assert!(h.after(&case(Actor::Person, "which way")).is_ok());
+    assert!(
+        h.after(&case(heron, "Today ris takes a; the question is which way"))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_decision_written_again_is_held_to_how_one_is_written() {
+    let h = item_in(ItemStateKind::Blocked);
+    let sent_back = h.after(&send_back(Actor::Person, "unclear")).unwrap();
+    let heron = Actor::Agent(agent("heron"));
+    assert!(sent_back.after(&rewrite(heron.clone())).is_ok());
+    let Command::Rewrite {
+        decision,
+        by,
+        recommended,
+        summary,
+        pros,
+        cons,
+        why,
+        ..
+    } = rewrite(heron)
+    else {
+        unreachable!("rewrite gives a Rewrite")
+    };
+    let named = Command::Rewrite {
+        decision,
+        by,
+        question: t("Which store does ris keep its log in, per D-9?"),
+        options: vec![t("a file"), t("sqlite"), t("both, behind open_store()")],
+        recommended,
+        summary,
+        pros,
+        cons,
+        why,
+    };
+    assert_eq!(
+        sent_back.after(&named).map(|_| ()),
+        Err(Refusal::NotAsADecisionIsWritten {
+            faults: vec![
+                fault("question", Point::NoId),
+                fault("option.2", Point::NoCodeName),
+            ]
+        })
+    );
 }

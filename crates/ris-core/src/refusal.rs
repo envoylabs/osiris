@@ -8,6 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, MessageId, PhaseId};
+use crate::standard::{self, Fault};
 use crate::text::Category;
 use crate::transitions::CommandKind;
 
@@ -84,6 +85,11 @@ pub enum Refusal {
     /// An explanation needs a summary, a reason for the recommendation,
     /// and at least one pro or con for every option.
     ThinExplanation(DecisionId),
+    /// A decision a seat writes for the person fails points of the
+    /// standard that a program checks ([`crate::standard`]).
+    NotAsADecisionIsWritten {
+        faults: Vec<Fault>,
+    },
     /// Sending a decision back as unclear is the person's to do.
     SendBackIsForThePerson(DecisionId),
     /// A decision is sent back with a line saying what is unclear; this
@@ -283,6 +289,10 @@ impl Refusal {
             Self::ThinExplanation(_) => {
                 "give --summary, --why, and a --pro or --con for every option".into()
             }
+            Self::NotAsADecisionIsWritten { .. } => format!(
+                "write it as `ris skill {}` says, and give the command again",
+                standard::SKILL
+            ),
             Self::SendBackIsForThePerson(d) => format!(
                 "the person sends a decision back; a seat that finds {d} unclear sends its \
                  raiser a finding about its item"
@@ -468,6 +478,15 @@ impl fmt::Display for Refusal {
             Self::ThinExplanation(d) => write!(
                 f,
                 "refused: {d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
+            ),
+            Self::NotAsADecisionIsWritten { faults } => write!(
+                f,
+                "refused: the decision is not written as one put to the person is: {}",
+                faults
+                    .iter()
+                    .map(|fault| format!("{}: {}", fault.field, fault.point.said()))
+                    .collect::<Vec<_>>()
+                    .join("; ")
             ),
             Self::SendBackIsForThePerson(d) => {
                 write!(f, "refused: only the person sends {d} back")

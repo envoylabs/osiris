@@ -401,7 +401,7 @@ fn every_ris_command_in_a_skill_exists() {
             named.into_iter().map(move |command| {
                 let word: String = command["ris ".len()..]
                     .chars()
-                    .take_while(|c| c.is_ascii_lowercase() || *c == '-')
+                    .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
                     .collect();
                 (skill.name, word)
             })

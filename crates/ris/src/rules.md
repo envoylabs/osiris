@@ -169,7 +169,7 @@ The test is the cost of reversing, not whether reversal is possible.
   ```
   Then attach the full case, which the person reads with `ris eli5`:
   ```
-  ris decision explain D-4 --summary "what is being decided, plainly" \
+  ris decision explain D-4 --summary "what is asked, what happens today, what happens under each option" \
     --pro "0: ..." --con "0: ..." --pro "1: ..." --con "1: ..." \
     --why "why the recommendation is the recommendation"
   ```
@@ -181,45 +181,13 @@ The test is the cost of reversing, not whether reversal is possible.
 ### Writing a decision for the person
 
 The person reads a queued decision without having followed the work,
-and the decisions are their part of a phase. Write each for that
-reader.
-
-- The question says in one sentence what the person is asked to choose,
-  as what `ris` or the project will then do, in the words the person
-  would use for it. It names no key, function, file, event or part of
-  an item; those go in the case, with file and line.
-- Each option says in one sentence what happens if it is chosen, from
-  the person's side, and says so where it is what happens today.
-- An option that adds or changes a command names the command or the
-  flag as the person would type it, and says whether a command that
-  exists behaves differently afterwards. A name the person has to read
-  to judge the option is not left to the builder.
-- No general word stands in for the thing itself: not a form, a
-  mechanism or a shape, but the command, the file or the step.
-- A decision asks one thing: two questions are two decisions.
-- A change that is already merged and needed the person's say is put
-  as that, by itself: what was changed, who is touched by it, and
-  whether it stays.
-- The case opens with what happened and what is asked, in the same
-  plain words, before any detail. It then walks through what happens
-  under each option step by step, starting from what the person types,
-  and says what happens today in the same way.
-
-One decision, written both ways. Not this, which names keys, a function
-and a part of an item, and asks two things:
-
-```
---question "Should holding and claim_state keep covering a done item per part Five of I-7, and should next() start a seat stopped as holding?"
---option "keep, and build part Five" --option "revert"
-```
-
-But this, and what to build next as a decision of its own:
-
-```
---question "Does a seat stay shown as holding an item it has finished and not yet merged, in ris inbox and ris status, as a change already merged made it?"
---option "It stays: a seat is shown holding an item from ris claim until its merge"
---option "It goes back to how it was: a seat is shown holding an item only until ris done"
-```
+and the decisions are their part of a phase: write each so that they
+can take it from what `ris eli5` prints and nothing else. How that is
+done is the skill osiris-decide, with its checklist and three decisions
+each written both ways: read it (`ris skill osiris-decide`) before you
+raise a substantive decision, attach its case or write one again, and
+follow it. `ris` refuses a decision a seat writes for the person that
+fails a point of the checklist a program can check, and says which.
 
 A decision puts a judgement to the person. The facts it rests on are
 yours to check before you raise it, and its case quotes them; a
@@ -232,7 +200,7 @@ send-back D-4 "what is unclear"`). It leaves their queue, the item it
 set aside stays aside, and `ris inbox` shows it to the seat that raised
 it, with the person's line, first among what that seat has to do. That
 seat writes it again in its place, question, options and case
-together, as this section says, answering the line:
+together, as the skill says, answering the line:
 
 ```
 ris decision rewrite D-4 --question "..." --option "..." --option "..." --recommend 1 \
@@ -386,8 +354,8 @@ merge, it adds an item for it (`ris item add "..."`). A later run that
 passes takes the failure off the list.
 
 An auditor reads the open phase's queued decisions as it reads its
-items, each as the person will (`ris eli5 D-n`), against Writing a
-decision for the person. Where a question or an option cannot be
+items, each as the person will (`ris eli5 D-n`), against the skill on
+writing one (`ris skill osiris-decide`). Where a question or an option cannot be
 answered without reading the code, it sends the seat that raised the
 decision a finding about the decision's item. A queued decision's
 question and options are written again only once the person sends it

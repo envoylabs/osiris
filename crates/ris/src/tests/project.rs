@@ -145,12 +145,13 @@ fn a_mark_counts_only_in_the_project_its_run_was_started_in() {
     }
 }
 
-/// The rules say how a decision put to the person is written: its
+/// The rules send a seat to the skill on how a decision put to the
+/// person is written, and the skill, not the rules, states it: its
 /// question, its options, one thing to a decision, a merged change put
-/// by itself, how its case opens, and one decision written both ways;
-/// and an auditor's rules hold its read of the queued decisions.
+/// by itself and how its case opens. An auditor's rules hold its read
+/// of the queued decisions against the same skill.
 #[test]
-fn the_rules_say_how_a_decision_for_the_person_is_written() {
+fn the_rules_send_a_seat_to_the_skill_on_writing_a_decision() {
     let section = |name: &str| {
         RULES
             .split("\n## ")
@@ -162,24 +163,40 @@ fn the_rules_say_how_a_decision_for_the_person_is_written() {
     };
     let decisions = section("Decisions\n");
     for part in [
-        "The question says in one sentence what the person is asked to choose",
-        "in the words the person would use for it",
-        "It names no key, function, file, event or part of an item; those go in the case, with file and line",
-        "Each option says in one sentence what happens if it is chosen, from the person's side",
-        "says so where it is what happens today",
-        "names the command or the flag as the person would type it",
-        "No general word stands in for the thing itself",
-        "A decision asks one thing: two questions are two decisions",
-        "A change that is already merged and needed the person's say is put as that, by itself",
-        "The case opens with what happened and what is asked, in the same plain words, before any detail",
-        "starting from what the person types",
-        "One decision, written both ways. Not this",
-        "But this, and what to build next as a decision of its own",
+        "write each so that they can take it from what `ris eli5` prints and nothing else",
+        "How that is done is the skill osiris-decide",
+        "read it (`ris skill osiris-decide`) before you raise a substantive decision, attach its case or write one again",
+        "`ris` refuses a decision a seat writes for the person that fails a point of the checklist a program can check",
     ] {
         assert!(decisions.contains(part), "the rules do not say: {part}");
     }
+    // The standard itself is stated once, in the skill, and not here.
+    let skill = crate::skills::named(ris_core::standard::SKILL)
+        .expect("the skill is shipped")
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "One sentence that says what the person is asked to choose",
+        "in the words the person would use for it",
+        "It names no key, function, file, event, id, or part of an item",
+        "One sentence that says what happens if it is chosen, from the person's side",
+        "It says so where it is what happens today",
+        "names the command or the flag as the person would type it",
+        "No general word stands in for the thing itself",
+        "Where you find two questions, they are two decisions",
+        "A change that is already merged and needed the person's say is put as that, by itself",
+        "What happened and what is asked, in the plain words of the question, before any detail",
+        "starting from what the person or a seat types",
+        "Check each one where it is recorded",
+    ] {
+        assert!(skill.contains(part), "the skill does not say: {part}");
+        assert!(!decisions.contains(part), "the rules say it too: {part}");
+    }
     let auditor = section("An auditor's seat\n");
     for part in [
+        "against the skill on writing one (`ris skill osiris-decide`)",
         "An auditor reads the open phase's queued decisions as it reads its items",
         "Where a question or an option cannot be answered without reading the code, it sends the seat that raised the decision a finding",
     ] {

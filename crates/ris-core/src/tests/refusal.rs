@@ -218,3 +218,33 @@ fn a_follow_up_another_seat_holds_names_its_holder() {
     let next = refusal.next_step();
     assert!(next.contains("`ris decision follow-ups`"), "{next}");
 }
+
+/// A decision that fails the standard is refused with each point it
+/// fails, in the standard's own words beside the field that fails it,
+/// and the next step names the skill.
+#[test]
+fn a_decision_below_the_standard_is_told_each_point_and_the_skill() {
+    let fault = |field: &str, point| Fault {
+        field: field.to_owned(),
+        point,
+    };
+    let refusal = Refusal::NotAsADecisionIsWritten {
+        faults: vec![
+            fault("question", standard::Point::OneSentence),
+            fault("option.1", standard::Point::NoId),
+        ],
+    };
+    assert_eq!(
+        refusal.to_string(),
+        format!(
+            "refused: the decision is not written as one put to the person is: \
+             question: {}; option.1: {}",
+            standard::Point::OneSentence.said(),
+            standard::Point::NoId.said()
+        )
+    );
+    assert_eq!(
+        refusal.next_step(),
+        "write it as `ris skill osiris-decide` says, and give the command again"
+    );
+}

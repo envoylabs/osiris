@@ -494,7 +494,11 @@ fn a_decision_sent_back_is_its_raisers_work_and_leaves_the_persons_queue() {
             text(&p, "option.1", "No, one file a phase"),
         ],
         recommended: 1,
-        summary: text(&p, "summary", "where the log is kept"),
+        summary: text(
+            &p,
+            "summary",
+            "where the log is kept, which today is one file",
+        ),
         pros: vec![(0, text(&p, "pro", "nothing changes"))],
         cons: vec![(1, text(&p, "con", "a reader changes"))],
         why: text(&p, "why", "a phase's log is read alone"),

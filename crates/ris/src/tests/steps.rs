@@ -116,7 +116,7 @@ fn a_decision_sent_back_is_unsticking_and_answered_as_written_again() {
         question: t("which, plainly?"),
         options: vec![t("a"), t("b")],
         recommended: 0,
-        summary: t("which"),
+        summary: t("which, and what happens today"),
         pros: vec![(0, t("short")), (1, t("long"))],
         cons: vec![],
         why: t("short"),

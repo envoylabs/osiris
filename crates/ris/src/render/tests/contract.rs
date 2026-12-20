@@ -71,7 +71,7 @@ fn explain(n: u32) -> Command {
     Command::Explain {
         decision: DecisionId(n),
         by: agent("heron"),
-        summary: text("Where it lives"),
+        summary: text("Where it lives today"),
         pros: vec![(0, text("small")), (1, text("fast"))],
         cons: vec![(0, text("slow"))],
         why: text("Speed matters here"),
@@ -86,7 +86,7 @@ fn rewrite(n: u32) -> Command {
         question: text("Which store keeps the log?"),
         options: vec![text("a file"), text("sqlite")],
         recommended: 1,
-        summary: text("Where the log lives"),
+        summary: text("Where the log lives today"),
         pros: vec![(0, text("small")), (1, text("fast"))],
         cons: Vec::new(),
         why: text("Speed matters here"),

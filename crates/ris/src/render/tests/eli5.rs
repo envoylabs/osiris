@@ -34,7 +34,7 @@ fn explained() -> Loaded {
         [Command::Explain {
             decision: DecisionId(1),
             by: agent("heron"),
-            summary: text("Where the log lives"),
+            summary: text("Where the log lives today"),
             pros: points(&[
                 (0, "bundled, nothing to install"),
                 (0, "one file"),
@@ -65,7 +65,7 @@ fn eli5_gives_the_whole_case_in_words_and_in_its_data() {
     let l = explained();
     let out = case(&l);
     for want in [
-        "Where the log lives",
+        "Where the log lives today",
         "0: sqlite  * recommended",
         "   + bundled, nothing to install",
         "   + one file",

@@ -87,7 +87,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
         &Command::Explain {
             decision: DecisionId(1),
             by: heron(),
-            summary: p.text("summary", "Where the log lives").unwrap(),
+            summary: p.text("summary", "Where the log lives today").unwrap(),
             pros: vec![(0, p.text("option.0.pro", "nothing to install").unwrap())],
             cons: vec![(1, p.text("option.1.con", "a native build").unwrap())],
             why: p.text("why", "One file to back up").unwrap(),
@@ -108,7 +108,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
         .collect();
     assert_eq!(ids, ["D-1", "D-2", "D-3"], "{q}");
     assert_eq!(
-        queue[0]["explanation"]["summary"], "Where the log lives",
+        queue[0]["explanation"]["summary"], "Where the log lives today",
         "{q}"
     );
     assert!(queue[1]["explanation"].is_null(), "{q}");
@@ -117,7 +117,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
     // out-of-range digit; D-2 skipped; input ends at D-3, which quits.
     let (out, screen) = walked(&mut p, &Actor::Person, "x\n7\n1\nnative is fine here\ns\n");
     let out = out.unwrap();
-    assert!(screen.contains("Where the log lives"), "{screen}");
+    assert!(screen.contains("Where the log lives today"), "{screen}");
     assert!(screen.contains("+ nothing to install"), "{screen}");
     for id in ["D-1", "D-2", "D-3"] {
         let prompt =

@@ -513,6 +513,24 @@ either follows them on any agent tool. They are what an auditor looks
 for in the code; a writing seat may run the simplify pass over its own
 change before `ris done`.
 
+One skill is about what reaches you. A seat writes a decision it puts
+to you as `ris skill osiris-decide` says: it checks the facts first,
+asks one thing in one sentence, says for each option what you will see
+happen, and opens the case with what is asked and what happens today.
+`ris` holds a seat to the part of that a program can check. A
+substantive decision is refused as it is raised (`ris decision raise
+--substantive`), and as it is written again (`ris decision rewrite`),
+where its question is more than one sentence or has more than one
+question mark, or where the question or an option holds the id of an
+item or a decision, the path of a file, or a name from the code (a
+word joined with an underscore, or one holding `::` or `()`). A case
+is refused as it is attached (`ris decision explain`) where its
+summary does not say what happens today, in that word, or an option
+has no point for or against. The refusal names each point failed with
+the field that fails it, and the skill. A decision you raise yourself
+and a mechanical decision are not held to it, and nor is a decision
+loaded by `ris import`.
+
 Seats work only the open phase's items. An item's phase is a tag: the
 open phase, a later one by its number, or none, which is the backlog.
 An item added while a phase is open is that phase's unless `--phase`

@@ -17,6 +17,7 @@ use crate::primitives::{
     WorkKind,
 };
 use crate::refusal::Refusal;
+use crate::standard::{self, Fault};
 use crate::state::State;
 use crate::text::Text;
 use crate::transitions::{
@@ -1479,6 +1480,9 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
     if r.options.len() < 2 || r.recommended >= r.options.len() {
         return Err(Refusal::MalformedDecision);
     }
+    if r.class == DecisionClass::Substantive {
+        written_for_the_person(r.by, wording_faults(r.question, r.options))?;
+    }
     if let Some(item) = r.about {
         item_move(state, item, kind)?;
         require_claimant(state, item, r.by)?;
@@ -1516,6 +1520,23 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
         }
     }
     Ok(effects)
+}
+
+/// The points of the standard that a question and its options fail.
+fn wording_faults(question: &Text, options: &[Text]) -> Vec<Fault> {
+    let options: Vec<&str> = options.iter().map(Text::as_str).collect();
+    standard::wording(question.as_str(), &options)
+}
+
+/// A decision `by` writes for the person is refused where it has
+/// `faults`. The person's own is not held to the standard: nobody else
+/// has to read it.
+fn written_for_the_person(by: &Actor, faults: Vec<Fault>) -> Result<(), Refusal> {
+    if *by == Actor::Person || faults.is_empty() {
+        Ok(())
+    } else {
+        Err(Refusal::NotAsADecisionIsWritten { faults })
+    }
 }
 
 /// The case for a decision: the text fields of [`Command::Explain`].
@@ -1565,10 +1586,14 @@ fn case_effect(
     let count = |list: &[(usize, Text)], n: usize| list.iter().filter(|(o, _)| *o == n).count();
     let pro_counts: Vec<usize> = (0..options).map(|n| count(case.pros, n)).collect();
     let con_counts: Vec<usize> = (0..options).map(|n| count(case.cons, n)).collect();
-    let thin = case.summary.as_str().trim().is_empty()
-        || case.why.as_str().trim().is_empty()
-        || (0..options).any(|n| pro_counts[n] + con_counts[n] == 0);
-    if thin {
+    let points: Vec<usize> = (0..options)
+        .map(|n| pro_counts[n] + con_counts[n])
+        .collect();
+    let empty = case.summary.as_str().trim().is_empty() || case.why.as_str().trim().is_empty();
+    if !empty {
+        written_for_the_person(by, standard::case(case.summary.as_str(), &points))?;
+    }
+    if empty || standard::unpointed(&points).next().is_some() {
         return Err(Refusal::ThinExplanation(decision));
     }
     let points = [("pro", case.pros), ("con", case.cons)]
@@ -1643,6 +1668,7 @@ fn rewrite(
     if options < 2 || wording.recommended >= options {
         return Err(Refusal::MalformedDecision);
     }
+    written_for_the_person(by, wording_faults(wording.question, wording.options))?;
     let explained = case_effect(decision, by, options, &case)?;
     let rewritten = wording.options.iter().enumerate().fold(
         Effect::new(Structure::DecisionRewritten {

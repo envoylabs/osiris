@@ -30,6 +30,10 @@ OpenAI agent CLI. A run replaces the folders of the shipped skills'
 names and leaves every other folder there alone. Run it again whenever
 the skills change: `ris up` says when a tool's folder is behind.
 
+- `osiris-decide`: write a decision put to the person so that someone
+  who has not followed the work can take it: a procedure, a checklist
+  whose checkable points `ris` refuses on, and three decisions each
+  written both ways.
 - `osiris-onboard`: load an existing project into osiris: checks, a
   backlog and standing decisions, imported after the person approves.
 - `osiris-review`: review a change set for defects, and report each
