@@ -675,9 +675,15 @@ fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
 
 #[test]
 fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
-    let mut h = item_in(ItemStateKind::Blocked);
+    let sent_back = item_in(ItemStateKind::Blocked)
+        .after(&send_back(Actor::Person, "unclear"))
+        .expect("the person sends D-1 back");
+    assert!(matches!(
+        sent_back.state.decisions[&DecisionId(1)].state,
+        DecisionState::SentBack { .. }
+    ));
+    let refusal = |c: Command| sent_back.after(&c).err();
     let heron = Actor::Agent(agent("heron"));
-    h.must(send_back(Actor::Person, "unclear"));
     let one_option = rewrite_as(
         heron.clone(),
         Wording {
@@ -686,7 +692,7 @@ fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
             ..good_wording()
         },
     );
-    assert_eq!(h.run(one_option), Err(Refusal::MalformedDecision));
+    assert_eq!(refusal(one_option), Some(Refusal::MalformedDecision));
     let thin = rewrite_as(
         heron.clone(),
         Wording {
@@ -695,8 +701,8 @@ fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
         },
     );
     assert_eq!(
-        h.run(thin),
-        Err(Refusal::ThinExplanation(DecisionId(1))),
+        refusal(thin),
+        Some(Refusal::ThinExplanation(DecisionId(1))),
         "option 2 has neither a pro nor a con"
     );
     // A point is checked against the options written now, not those
@@ -709,16 +715,12 @@ fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
         },
     );
     assert!(matches!(
-        h.run(past),
-        Err(Refusal::NoSuchOption {
+        refusal(past),
+        Some(Refusal::NoSuchOption {
             chosen: 3,
             options: 3,
             ..
         })
-    ));
-    assert!(matches!(
-        h.state.decisions[&DecisionId(1)].state,
-        DecisionState::SentBack { .. }
     ));
 }
 
