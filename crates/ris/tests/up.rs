@@ -1400,9 +1400,7 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     rig.until_seats(&["rook"], "rook stopped", |r| {
         r.events("run_stopped").len() == 1
     });
-    let rebase = common::built::git_command(&wt)
-        .args(["rebase", "phase/P-1"])
-        .run();
+    let rebase = git_command(&wt).args(["rebase", "phase/P-1"]).run();
     assert!(!rebase.status.success(), "the rebase stops on the conflict");
     assert_eq!(
         git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]),
