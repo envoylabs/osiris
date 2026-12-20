@@ -24,15 +24,6 @@ fn scratch(name: &str) -> PathBuf {
     fs::canonicalize(&dir).unwrap()
 }
 
-/// The message a panic carried.
-fn message(payload: Box<dyn std::any::Any + Send>) -> String {
-    payload
-        .downcast_ref::<String>()
-        .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-        .unwrap_or_default()
-}
-
 /// Whether the process `pid` has ended and been reaped: no process has
 /// its id. The stand-in is reaped by the helper that stopped it, and its
 /// own child, once orphaned, by the system.
@@ -80,7 +71,7 @@ fn a_child_that_never_ends_fails_its_test_at_the_deadline_and_is_stopped() {
         common::finish_within(child, "the never-ending stand-in", bound)
     }));
     let took = start.elapsed();
-    let said = message(failed.expect_err("a child that never ends fails the wait"));
+    let said = common::panic_text(failed.expect_err("a child that never ends fails the wait"));
     assert!(took >= bound, "it waited its bound, {took:?}");
     assert!(took < common::DEADLINE, "and not the tests' deadline");
     assert!(said.contains("timed out"), "{said}");
@@ -101,7 +92,7 @@ fn a_command_run_past_its_bound_is_named_in_the_failure() {
         // A short bound, as above: the length is what the test checks.
         never_ending(&dir.join("pids")).run_within(Duration::from_millis(300))
     }));
-    let said = message(failed.expect_err("a command that never ends fails"));
+    let said = common::panic_text(failed.expect_err("a command that never ends fails"));
     assert!(said.contains("sh -c echo started"), "{said}");
     let _ = fs::remove_dir_all(&dir);
 }

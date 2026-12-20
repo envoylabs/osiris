@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::once::Keyed;
-use super::{Run, ris_command};
+use super::{Run, panic_text, ris_command};
 
 /// `git <args>` in `dir`, as a build runs it, with an identity for the
 /// commits it makes: what it printed, trimmed. The build fails where git
@@ -123,13 +123,7 @@ impl Build {
         let dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
         // `make` is a function with no state of its own, so a panic in it
         // leaves nothing half-changed but the directory, which is not used.
-        catch_unwind(AssertUnwindSafe(|| (self.make)(&dir))).map_err(|panic| {
-            panic
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                .unwrap_or_else(|| "it panicked".to_owned())
-        })?;
+        catch_unwind(AssertUnwindSafe(|| (self.make)(&dir))).map_err(panic_text)?;
         Ok(dir)
     }
 }

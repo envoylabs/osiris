@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 pub mod built;
+mod caught;
 mod first_run;
 mod once;
 mod ris;
@@ -18,6 +19,8 @@ mod stand_in;
 // As for dead code above: each test file uses its own part.
 #[allow(unused_imports)]
 pub use built::Build;
+#[allow(unused_imports)]
+pub use caught::panic_text;
 #[allow(unused_imports)]
 pub use first_run::first_run;
 #[allow(unused_imports)]

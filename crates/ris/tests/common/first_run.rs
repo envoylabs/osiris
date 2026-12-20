@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::Run;
 use super::once::Keyed;
+use super::{Run, panic_text};
 
 /// How the first run of one program ended: how long it took, or why it
 /// failed. Kept so that every caller sees the same outcome.
@@ -56,13 +56,7 @@ fn run_once(program: &Path, args: &[&str], bound: Duration) -> Outcome {
             .current_dir(std::env::temp_dir())
             .run_within(bound)
     });
-    let out = ran.map_err(|panic| {
-        panic
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-            .unwrap_or_else(|| "it panicked".to_owned())
-    })?;
+    let out = ran.map_err(panic_text)?;
     if out.status.success() {
         Ok(start.elapsed())
     } else {
