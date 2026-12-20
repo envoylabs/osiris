@@ -821,7 +821,9 @@ the merge of a seat's `ris done` or `ris merge` run (they run in the
 installed program, apart from the command that asked for them), your
 commands install nothing: each says in one line that a newer build
 waits, naming the items whose work runs, and your first command after
-that work ends installs it. `ris install` installs at once whatever
+that work ends installs it. Work that starts while the build runs holds
+it back in the same way: running work is looked for again right before
+the new program replaces the old one, and the build is left unused. `ris install` installs at once whatever
 runs, and names the work that goes on in the build that started it. A
 build that fails is reported once and leaves the last good program in
 place; `ris install` tries it again. A phase is closed by that build

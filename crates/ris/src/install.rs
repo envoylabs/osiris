@@ -129,10 +129,39 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Build `commit` in the checkout and install the program. The commit
-/// is resolved in `root`'s repository; the full hash installed is
-/// returned.
-pub fn install(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<String, CliError> {
+/// Whether an install replaces the installed program while work runs
+/// apart from its command ([`crate::work`]) in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnderWork {
+    /// It replaces it: `ris install`, asked for by name.
+    Replace,
+    /// It leaves it in place: the catch-up before a person's command.
+    /// Asked right before the rename, since work can start while the
+    /// build runs, and a build takes minutes.
+    Wait,
+}
+
+/// What an install did with the built program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Installed {
+    /// It replaced the installed program; the full hash of its commit.
+    Replaced(String),
+    /// It left the built program staged beside the installed one and
+    /// renamed nothing, since the work of these items started while it
+    /// built ([`UnderWork::Wait`]). Nothing is recorded as installed or
+    /// failed, so the next catch-up builds it again.
+    Waits(String, Vec<ItemId>),
+}
+
+/// Build `commit` in the checkout and install the program, unless work
+/// runs right before the rename and `under` says to wait. The commit is
+/// resolved in `root`'s repository.
+pub fn install(
+    root: &Path,
+    cfg: &InstallConfig,
+    commit: &str,
+    under: UnderWork,
+) -> Result<Installed, CliError> {
     let paths = cfg.paths(root);
     let full = run(
         root,
@@ -140,7 +169,7 @@ pub fn install(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<String,
         &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
     )
     .map_err(CliError::Other)?;
-    let attempt = || -> Result<(), String> {
+    let attempt = || -> Result<Vec<ItemId>, String> {
         // Untracked files go; ignored ones (the build cache) stay.
         crate::checkout::detached(root, &paths.src, &full)?;
         run(&paths.src, "sh", &["-c", &cfg.build])?;
@@ -162,15 +191,22 @@ pub fn install(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<String,
             fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
                 .map_err(|e| e.to_string())?;
         }
-        fs::rename(&staged, to).map_err(|e| format!("installing: {e}"))?;
-        Ok(())
+        let running = match under {
+            UnderWork::Replace => Vec::new(),
+            UnderWork::Wait => running_items(root),
+        };
+        if running.is_empty() {
+            fs::rename(&staged, to).map_err(|e| format!("installing: {e}"))?;
+        }
+        Ok(running)
     };
     match attempt() {
-        Ok(()) => {
+        Ok(running) if running.is_empty() => {
             fs::write(&paths.installed, format!("{full}\n"))?;
             let _ = fs::remove_file(&paths.failed);
-            Ok(full)
+            Ok(Installed::Replaced(full))
         }
+        Ok(running) => Ok(Installed::Waits(full, running)),
         Err(e) => {
             if let Some(parent) = paths.failed.parent() {
                 let _ = fs::create_dir_all(parent);
@@ -199,7 +235,9 @@ pub enum CaughtUp {
 }
 
 /// The items whose `ris done` or `ris merge` runs apart from its
-/// command in the project at `root`, each once, in order.
+/// command in the project at `root`, each once, in order. An effect: it
+/// reads `.osiris/work` ([`crate::work::running`]); [`waits`] and
+/// [`installed_under`] decide from what it read.
 pub fn running_items(root: &Path) -> Vec<ItemId> {
     crate::work::running(root)
         .into_iter()
@@ -244,7 +282,8 @@ pub fn installed_under(running: &[ItemId]) -> Option<String> {
 
 /// Install the last good build when it is not what is installed, its
 /// build has not already failed, and no work runs apart from its
-/// command ([`waits`]). `None` when there is nothing to do: no
+/// command ([`waits`]), asked both before the build and right before
+/// the rename ([`UnderWork::Wait`]). `None` when there is nothing to do: no
 /// `[install]`, no merge yet, or already current.
 pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<CaughtUp> {
     let (item, commit) = last_merged(log)?;
@@ -260,15 +299,20 @@ pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<Caugh
     {
         return None;
     }
+    // Asked before the build too, so that no build is run while the
+    // answer is already to wait.
     if let Some(line) = waits(item, &full, &running_items(root)) {
         return Some(CaughtUp::Waits(line));
     }
-    Some(match install(root, cfg, &full) {
-        Ok(_) => CaughtUp::Installed(format!(
+    Some(match install(root, cfg, &full, UnderWork::Wait) {
+        Ok(Installed::Replaced(full)) => CaughtUp::Installed(format!(
             "installed ris from {} ({item}, the last merge) to {}",
             short(&full),
             cfg.to
         )),
+        Ok(Installed::Waits(full, running)) => CaughtUp::Waits(
+            waits(item, &full, &running).expect("an install waits only while work runs"),
+        ),
         Err(e) => CaughtUp::Failed(format!("warning: {e}")),
     })
 }

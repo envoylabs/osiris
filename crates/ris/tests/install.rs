@@ -8,8 +8,9 @@ use crate::common;
 use common::{Run, ris};
 
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -268,6 +269,69 @@ fn the_persons_ris_waits_for_running_work_before_installing() {
         String::from_utf8_lossy(&out.stdout)
     );
     let _ = fs::remove_dir_all(&base);
+}
+
+/// Work that starts while the catch-up builds holds the rename back as
+/// work running before the build does: the build here waits for a file
+/// the test writes only once it holds a worker's lock, so the work
+/// starts after the catch-up's first look and before its rename. The
+/// command renames nothing and says the build waits; once the work's
+/// exit is recorded the next command installs it.
+#[test]
+fn work_started_during_the_build_holds_the_install_back() {
+    // Outside the repository, assembled at runtime: `started` says the
+    // build has begun, `go` lets it finish. The build's own wait is
+    // bounded by the tests' deadline, so a test that fails first leaves
+    // no build polling.
+    let probe = std::env::temp_dir().join(format!("ris-install-race-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&probe);
+    fs::create_dir_all(&probe).unwrap();
+    let (started, go) = (probe.join("started"), probe.join("go"));
+    let tries = common::DEADLINE.as_millis() / 50;
+    let (dir, base) = setup_building(&format!(
+        "touch {started:?} && n=0 && while [ ! -e {go:?} ] && [ $n -lt {tries} ]; do sleep 0.05; n=$((n+1)); done \
+         && git rev-parse HEAD > out/ris"
+    ));
+    ok(&dir, "heron", &["claim", "I-1"]);
+    let first = commit(&dir, "first.txt", "I-1");
+    common::lands(&dir, "heron", &["done", "I-1"]);
+
+    let child = common::ris_command(&dir, Some("person"))
+        .arg("report")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    common::until("the catch-up's build to start", || started.exists());
+    let running = worker_running(&dir, "I-7");
+    fs::write(&go, "").unwrap();
+    let out = common::finish(child, "ris report");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("waits for the checks or merge running for I-7"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(installed(&base), None, "nothing renamed under the work");
+    assert!(
+        !base.join("build").join("installed").exists()
+            && !base.join("build").join("failed").exists(),
+        "the build is recorded neither installed nor failed"
+    );
+
+    fs::write(dir.join(".osiris/work/I-7.done/exit"), "0").unwrap();
+    drop(running);
+    let out = ok(&dir, "person", &["report"]);
+    assert!(
+        stderr(&out).contains("installed ris from"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(installed(&base).as_deref(), Some(first.as_str()));
+    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&probe);
 }
 
 #[test]
