@@ -9,8 +9,84 @@ use ris_core::primitives::StopAt;
 
 use super::{
     Doing, Outcome, Start, ToolMissing, cannot_read, down_said, finish_said, held_lines, said,
-    seats_named, stop_at, tools_missing, tools_missing_said, works_in_a_worktree,
+    seats_named, settled_commits, settled_of, stop_at, tools_missing, tools_missing_said,
+    works_in_a_worktree,
 };
+
+/// A seat's branch is moved past a server's squash or rebase only where
+/// every commit of its own is a merged item of a phase whose work is on
+/// the main line: how many, and those phases, each once.
+#[test]
+fn a_seat_holding_only_settled_commits_is_moved_and_one_with_its_own_is_not() {
+    use ris_core::ids::PhaseId;
+    let settled: BTreeMap<String, PhaseId> = [
+        ("a1".to_owned(), PhaseId(1)),
+        ("a2".to_owned(), PhaseId(1)),
+        ("b1".to_owned(), PhaseId(2)),
+    ]
+    .into();
+    assert_eq!(settled_of(["a1"], &settled), Some((1, "P-1".to_owned())));
+    assert_eq!(
+        settled_of(["b1", "a2", "a1"], &settled),
+        Some((3, "P-1, P-2".to_owned()))
+    );
+    // A commit of its own, merged nowhere: moving it would lose it.
+    assert_eq!(settled_of(["mine", "a1"], &settled), None);
+    // Nothing of its own: nothing to move past.
+    assert_eq!(settled_of([], &settled), None);
+}
+
+/// The settled commits are those of the items merged in a phase that
+/// closed on a merge made elsewhere, whichever way the server made it;
+/// a phase whose closing merge was made here, or one still open, has
+/// none.
+#[test]
+fn the_settled_commits_are_the_merged_items_of_phases_whose_work_is_on_the_main_line() {
+    use crate::cmd::own;
+    use ris_core::command::Command;
+    use ris_core::ids::{AgentName, CommitHash, EvidenceId, Hash, PhaseId};
+    let p = own::project("settled-commits");
+    let land = |item: u32, commit: &str| {
+        let item = ItemId(item);
+        let heron = AgentName("heron".to_owned());
+        [
+            Command::Claim {
+                item,
+                agent: heron.clone(),
+            },
+            Command::Done {
+                item,
+                by: heron,
+                evidence: vec![EvidenceId(Hash::ZERO)],
+            },
+            Command::Merge {
+                item,
+                commit: CommitHash(commit.to_owned()),
+            },
+        ]
+    };
+    let phase = |goal: &str, item: u32, commit: &str| {
+        own::open(&p, goal);
+        own::add(&p, goal);
+        land(item, commit).iter().for_each(|c| own::run(&p, c));
+    };
+    // P-1 closes on the server's squash, P-2 on its own closing merge,
+    // and P-3 is open.
+    phase("first", 1, "c1");
+    own::run(
+        &p,
+        &Command::PhaseCloseMerged {
+            first: CommitHash("s1".to_owned()),
+            last: CommitHash("s1".to_owned()),
+        },
+    );
+    phase("second", 2, "c2");
+    own::run(&p, &Command::PhaseClose);
+    phase("third", 3, "c3");
+
+    let settled = settled_commits(&p.load().unwrap());
+    assert_eq!(settled, BTreeMap::from([("c1".to_owned(), PhaseId(1))]));
+}
 
 /// What a seat is doing: its agent `running` or not, with `hand` in
 /// hand and `work` running apart from its commands.

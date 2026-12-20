@@ -98,6 +98,36 @@ fn a_judgement_names_a_file_a_level_and_a_reason() {
     );
 }
 
+/// A review of a kind over the phase is an auditor's: a lead is refused
+/// by its role, and the person by the command, which is an agent's.
+#[test]
+fn only_an_auditor_records_a_review_of_the_phase() {
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = own::project("audit-review");
+    let command = crate::Cli::try_parse_from(["ris", "audit", "--review", "simplify"])
+        .unwrap()
+        .command;
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let forbidden = crate::cmd::role::forbidden_by_role(&p, &heron, &command)
+        .expect_err("a lead does not record a review")
+        .to_string();
+    assert!(
+        forbidden.contains("record a review of the phase: an auditor does, once for each kind"),
+        "{forbidden}"
+    );
+    let wren = Actor::Agent(AgentName("wren".to_owned()));
+    assert!(crate::cmd::role::forbidden_by_role(&p, &wren, &command).is_ok());
+    let person = refused(super::review(
+        &mut p,
+        &Actor::Person,
+        ris_core::primitives::ReviewKind::Simplify,
+        &[],
+    ));
+    assert!(person.contains("this command is an agent's"), "{person}");
+}
+
 /// Only an auditor records one: not a seat that writes the change, and
 /// not the person, whose reading the map is for; and with no phase open
 /// there is no change set to judge.

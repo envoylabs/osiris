@@ -147,18 +147,7 @@ pub fn run(
     let to_push = (!p.config.merge_on_close)
         .then(|| crate::status::phase_branch(p, &l))
         .flatten();
-    match to_push {
-        Some(branch) => text.push_str(&format!(
-            "\n  next: push {branch}, have it merged into {main} on the git server, pull {main}, \
-             then `ris phase close`, which closes {phase} once its work is on {main}; \
-             a merge here before then moves the phase on, and the close asks for the review again",
-            main = p.config.main_line
-        )),
-        None => text.push_str(
-            "\n  next: `ris phase close`; a merge before then moves the phase on, \
-             and the close asks for the review again",
-        ),
-    }
+    text.push_str(&next(phase, to_push.as_deref(), &p.config.main_line));
     Ok(Output::of(
         text,
         &schema::PhaseReviewed {
@@ -176,3 +165,23 @@ pub fn run(
         },
     ))
 }
+
+/// The review's last line: the close, and where the closing merge is
+/// left to the git server, `to_push`, the branch to push first and have
+/// merged into `main` there.
+pub fn next(phase: PhaseId, to_push: Option<&str>, main: &str) -> String {
+    match to_push {
+        Some(branch) => format!(
+            "\n  next: push {branch}, have it merged into {main} on the git server, pull {main}, \
+             then `ris phase close`, which closes {phase} once its work is on {main}; \
+             a merge here before then moves the phase on, and the close asks for the review again"
+        ),
+        None => "\n  next: `ris phase close`; a merge before then moves the phase on, \
+                 and the close asks for the review again"
+            .to_owned(),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/review.rs"]
+mod tests;

@@ -136,3 +136,7 @@ pub(crate) fn preflight(p: &Project) -> Vec<ris::preflight::Missing> {
 pub(crate) fn shown_beside(p: &Project, path: &Path) -> String {
     ris::config::relative(&p.root, path).display().to_string()
 }
+
+#[cfg(test)]
+#[path = "tests/setup.rs"]
+mod tests;

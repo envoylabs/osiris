@@ -1,0 +1,45 @@
+//! `ris init`'s own function, in a directory of the test's own: the
+//! editable starter rules are installed as the project's part and the
+//! rules file rendered from it, in either layout, and a part the project
+//! has already is kept and rendered.
+
+use std::fs;
+
+use super::init;
+use crate::cmd::own;
+
+const STARTER: &str = include_str!("../../starter-rules.md");
+
+#[test]
+fn init_renders_editable_starter_rules_in_both_layouts() {
+    for (local, source, target) in [
+        (false, "docs/project-rules.md", "OSIRIS.md"),
+        (true, ".osiris/project-rules.md", ".osiris/OSIRIS.md"),
+    ] {
+        let dir = own::dir(&format!("init-starter-{local}"));
+        init(&dir, local).unwrap();
+        assert_eq!(fs::read_to_string(dir.join(source)).unwrap(), STARTER);
+        assert_eq!(
+            fs::read_to_string(dir.join(target)).unwrap(),
+            ris::rules_file::render(source, target, STARTER)
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn init_preserves_and_renders_an_existing_project_source() {
+    let dir = own::dir("init-existing");
+    fs::create_dir_all(dir.join("docs")).unwrap();
+    fs::write(dir.join("docs/project-rules.md"), "Our rule.\n").unwrap();
+    init(&dir, false).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.join("docs/project-rules.md")).unwrap(),
+        "Our rule.\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("OSIRIS.md")).unwrap(),
+        ris::rules_file::render("docs/project-rules.md", "OSIRIS.md", "Our rule.\n")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

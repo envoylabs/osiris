@@ -260,6 +260,93 @@ fn summary_opens_with_the_phases_state_in_one_line() {
     assert!(all.text.starts_with("== decisions =="), "{}", all.text);
 }
 
+/// Every item merged and the auditor's reviews done: the line asks for
+/// the person's review until it stands at the tip of the phase's work,
+/// and then for the close.
+#[test]
+fn with_the_auditors_reviews_done_the_line_asks_for_the_review_then_the_close() {
+    use ris_core::primitives::ReviewKind;
+    let l = loaded_with(
+        SpotScope::Off,
+        [
+            open("review it"),
+            add("first", Tag::Open),
+            add("second", Tag::Open),
+        ]
+        .into_iter()
+        .chain(worked(1))
+        .chain(worked(2))
+        .chain(ReviewKind::ALL.map(|kind| Command::RecordReview {
+            by: seat("wren"),
+            kind,
+            tip: None,
+            raised: Vec::new(),
+        })),
+    );
+    let line = |reviewed| {
+        let state = phase_state(&l, &[], false, reviewed, &[]).expect("a phase is open");
+        (state.line, state.reviewed)
+    };
+    assert_eq!(
+        line(false),
+        (
+            "all 2 items merged: ready to review with `ris phase review`".to_owned(),
+            false
+        )
+    );
+    assert_eq!(
+        line(true),
+        (
+            "all 2 items merged and reviewed: ready to close with `ris phase close`".to_owned(),
+            true
+        )
+    );
+}
+
+/// A phase opened on a branch of its own name has the summary and the
+/// report name it, in text and as data, and keeps it once closed; a
+/// phase on the default branch has neither spell it out.
+#[test]
+fn a_phase_on_a_branch_of_its_own_name_is_named_by_the_summary_and_the_report() {
+    let named = loaded_with(
+        SpotScope::Off,
+        [Command::PhaseOpen {
+            goal: crate::written::text("the work"),
+            move_on: false,
+            branch: Some(crate::written::text("release/first")),
+        }],
+    );
+    let summary = summary_of(&named, HERON, false);
+    assert!(
+        summary.text.contains("\nbranch: release/first\n"),
+        "{}",
+        summary.text
+    );
+    assert_eq!(
+        summary.json["report"]["phase"]["branch"],
+        json!("release/first")
+    );
+    let shown = report(&named);
+    assert!(
+        shown.text.contains("\nbranch: release/first\n"),
+        "{}",
+        shown.text
+    );
+    assert_eq!(shown.json["phase"]["branch"], json!("release/first"));
+    let closed = after(named, [Command::PhaseClose]);
+    assert_eq!(
+        report(&closed).json["phase"]["branch"],
+        json!("release/first"),
+        "the closed phase keeps the name it ran under"
+    );
+
+    let next = after(closed, [open("the next")]);
+    assert!(!summary_of(&next, HERON, false).text.contains("branch:"));
+    let shown = report(&next);
+    assert!(!shown.text.contains("branch:"), "{}", shown.text);
+    assert_eq!(shown.json["phase"]["branch"], Value::Null);
+}
+
 /// P-1 leaves an item unstarted and one set aside on a decision, and
 /// closes.
 fn carried_over() -> Loaded {

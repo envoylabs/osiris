@@ -2,12 +2,22 @@
 //! record = "reflog"`, `ris phase open` reads the reflog of the main
 //! line's remote-tracking branch and records, once, when each closed
 //! phase's closing commit arrived there, by a push from this checkout or
-//! by a fetch; `ris phase pushed` records it by hand. With the key off,
-//! nothing is read.
+//! by a fetch.
 //!
 //! A bare repository stands in for the remote. `ris` reaches it never:
 //! the test pushes and fetches, as the person does, and ris reads only
-//! what git recorded of it.
+//! what git recorded of it. What is here is git's: a push, a fetch, a
+//! merge on the remote pulled before the close, a reflog that no longer
+//! shows the push, and a main line with no upstream, each read once.
+//!
+//! Which entry of a reflog brought a commit, and when, is
+//! `ris::push::arrival`'s, tested with the reflog's lines as plain values
+//! in `src/tests/push.rs`, which also holds a push measured from the
+//! close, the ref the configuration names, and the key off. A push
+//! recorded by hand is tested on `ris phase pushed`'s function in
+//! `src/cmd/tests/phase.rs`, who may record one in
+//! `src/cmd/tests/role.rs`, and what the metrics make of a push in
+//! `src/render/tests/metrics.rs`.
 
 use crate::common;
 use common::built::git;
@@ -30,17 +40,11 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
 }
 
 fn data(dir: &Path, agent: &str, args: &[&str]) -> Value {
-    let mut a = vec!["--json"];
-    a.extend_from_slice(args);
+    let a: Vec<&str> = std::iter::once("--json")
+        .chain(args.iter().copied())
+        .collect();
     let v: Value = serde_json::from_str(&ok(dir, agent, &a)).unwrap();
     v["data"].clone()
-}
-
-/// Why `ris` refused, having failed.
-fn refused(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(!out.status.success(), "ris {} passed", args.join(" "));
-    String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
 /// A test's repositories, removed at its end.
@@ -51,6 +55,8 @@ struct Repos {
 }
 
 impl Drop for Repos {
+    // Mutable by interface: `std::ops::Drop` hands its implementer
+    // `&mut self`; nothing of the repositories is changed.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
@@ -103,7 +109,7 @@ fn setup(name: &str, push: &str) -> Repos {
         here.join(".osiris/config.toml"),
         format!(
             "denylist = [\"example client\"]\ndocs_item = false\n{push}\n\
-             [agents.heron]\nrole = \"lead\"\n[agents.kestrel]\nrole = \"advisor\"\n"
+             [agents.heron]\nrole = \"lead\"\n"
         ),
     )
     .unwrap();
@@ -185,23 +191,7 @@ fn newest_move(here: &Path) -> u64 {
 }
 
 #[test]
-fn with_the_key_off_nothing_is_read_or_recorded() {
-    let r = setup("off", "");
-    open(&r.here, 1);
-    work_and_close(&r.here, 1);
-    git(&r.here, &["push", "-q", "origin", "main"]);
-    let opened = open(&r.here, 2);
-    assert_eq!(opened["pushes"], json!([]));
-    assert_eq!(opened["push_not_read"], Value::Null);
-    let m = data(&r.here, "person", &["metrics", "P-1"]);
-    assert_eq!(
-        m["close_to_push_ms"]["unknown"],
-        "no push recorded for phase"
-    );
-}
-
-#[test]
-fn a_pushed_closing_commit_is_recorded_once_with_the_reflog_s_time() {
+fn a_pushed_closing_commit_is_recorded_with_the_reflog_s_time() {
     let r = setup("pushed", ON);
     open(&r.here, 1);
     work_and_close(&r.here, 1);
@@ -212,31 +202,15 @@ fn a_pushed_closing_commit_is_recorded_once_with_the_reflog_s_time() {
     git(&r.here, &["push", "-q", "origin", "main"]);
     let pushed_at = newest_move(&r.here);
     // Both closing commits went in the one push.
-    let opened = ok(&r.here, "person", &["phase", "open", "phase 3"]);
-    assert!(
-        opened.contains("recorded P-1's push to origin/main, ")
-            && opened.contains(": pushed from this checkout"),
-        "{opened}"
-    );
-    let m = data(&r.here, "person", &["metrics", "P-1"]);
-    assert_eq!(m["push_source"], "pushed");
-    let item = data(&r.here, "person", &["metrics", "I-1"]);
-    assert!(item["to_push_ms"].is_u64(), "{item}");
-    // The log, an event to a line.
-    let records: Vec<Value> = ok(&r.here, "person", &["log"])
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|e| e["structure"]["event"] == "phase_pushed")
-        .collect();
-    assert_eq!(records.len(), 2, "{records:?}");
-    for (record, phase) in records.iter().zip(["P-1", "P-2"]) {
-        assert_eq!(record["structure"]["phase"], phase);
-        assert_eq!(record["structure"]["pushed_at"], json!(pushed_at));
-        assert_eq!(record["structure"]["source"], "pushed");
+    let opened = open(&r.here, 3);
+    let pushes = opened["pushes"].as_array().expect("the pushes recorded");
+    assert_eq!(pushes.len(), 2, "{opened}");
+    for (push, phase) in pushes.iter().zip(["P-1", "P-2"]) {
+        assert_eq!(push["phase"], phase);
+        assert_eq!(push["pushed_at_ms"], json!(pushed_at));
+        assert_eq!(push["source"], "pushed");
+        assert_eq!(push["branch"], "refs/remotes/origin/main");
     }
-    // A second look records nothing again.
-    work_and_close(&r.here, 3);
-    assert_eq!(open(&r.here, 4)["pushes"], json!([]));
 }
 
 #[test]
@@ -281,88 +255,22 @@ fn work_merged_on_the_remote_and_fetched_before_the_close_is_pushed_before_it() 
     assert_eq!(push["source"], "fetched");
     assert_eq!(push["pushed_at_ms"], json!(seen_at));
     assert_eq!(push["after_close_ms"], Value::Null);
-    let m = data(&r.here, "person", &["metrics", "P-1"]);
-    assert_eq!(
-        m["close_to_push_ms"]["unknown"], "pushed before the phase's close was recorded",
-        "{m}"
-    );
-    let text = ok(&r.here, "person", &["metrics", "P-1"]);
-    assert!(
-        text.contains("not known (pushed before the phase's close was recorded)"),
-        "{text}"
-    );
 }
 
 #[test]
-fn a_push_the_reflog_no_longer_shows_is_not_recorded_and_is_recorded_by_hand() {
-    let r = setup("unshown", "");
+fn a_push_the_reflog_no_longer_shows_is_not_recorded() {
+    let r = setup("unshown", ON);
     open(&r.here, 1);
     work_and_close(&r.here, 1);
     git(&r.here, &["push", "-q", "origin", "main"]);
     git(&r.here, &["reflog", "expire", "--expire=now", "--all"]);
-    // The key is turned on after the phase's push left the reflog.
-    let config = r.here.join(".osiris/config.toml");
-    let text = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
-        text.replace("docs_item = false\n", &format!("docs_item = false\n{ON}")),
-    )
-    .unwrap();
-    assert!(
-        fs::read_to_string(&config)
-            .unwrap()
-            .contains("record = \"reflog\""),
-        "the key is not on"
-    );
     let opened = open(&r.here, 2);
     assert_eq!(opened["pushes"], json!([]), "{opened}");
     assert_eq!(opened["push_not_read"], Value::Null, "{opened}");
-    let m = data(&r.here, "person", &["metrics", "P-1"]);
-    assert_eq!(
-        m["close_to_push_ms"]["unknown"],
-        "no push recorded for phase"
-    );
-    // With the key on, a phase whose push the reflog shows is recorded,
-    // and the earlier ones are not. P-2's push is the first entry after
-    // the expiry, with none before it that does not hold its commit, so
-    // its arrival is not shown either; P-3's push has P-2's entry before
-    // it, which does not hold P-3's commit, so P-3's arrival is shown.
-    work_and_close(&r.here, 2);
-    git(&r.here, &["push", "-q", "origin", "main"]);
-    assert_eq!(open(&r.here, 3)["pushes"], json!([]));
-    work_and_close(&r.here, 3);
-    git(&r.here, &["push", "-q", "origin", "main"]);
-    let opened = open(&r.here, 4);
-    assert_eq!(
-        opened["pushes"].as_array().map(Vec::len),
-        Some(1),
-        "{opened}"
-    );
-    assert_eq!(opened["pushes"][0]["phase"], "P-3", "{opened}");
-    assert_eq!(opened["pushes"][0]["source"], "pushed", "{opened}");
-    // Recorded by hand, the push is measured from the close.
-    ok(
-        &r.here,
-        "person",
-        &["phase", "pushed", "P-1", "--at", "2030-01-01T00:00:00Z"],
-    );
-    let closed_at = ok(&r.here, "person", &["log"])
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .find(|e| e["structure"]["event"] == "phase_closed")
-        .and_then(|e| e["at"].as_u64())
-        .unwrap();
-    let m = data(&r.here, "person", &["metrics", "P-1"]);
-    assert_eq!(m["push_source"], "by_hand");
-    assert_eq!(
-        m["close_to_push_ms"],
-        json!(1_893_456_000_000_u64 - closed_at),
-        "{m}"
-    );
 }
 
 #[test]
-fn a_main_line_with_no_upstream_is_said_and_a_named_branch_is_read() {
+fn a_main_line_with_no_upstream_is_said() {
     let r = setup("upstream", ON);
     git(&r.here, &["branch", "--unset-upstream", "main"]);
     open(&r.here, 1);
@@ -376,45 +284,4 @@ fn a_main_line_with_no_upstream_is_said_and_a_named_branch_is_read() {
             .is_some_and(|s| s.contains("main has no upstream")),
         "{opened}"
     );
-    // Named in the configuration, the branch is read without one.
-    let config = r.here.join(".osiris/config.toml");
-    let text = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
-        text.replace(ON, &format!("{ON}remote = \"origin\"\nbranch = \"main\"\n")),
-    )
-    .unwrap();
-    work_and_close(&r.here, 2);
-    let opened = open(&r.here, 3);
-    assert_eq!(opened["pushes"][0]["phase"], "P-1", "{opened}");
-    assert_eq!(opened["push_not_read"], Value::Null);
-}
-
-#[test]
-fn a_push_is_recorded_by_hand_for_a_closed_phase_once() {
-    let r = setup("by-hand", "");
-    open(&r.here, 1);
-    let err = refused(&r.here, "person", &["phase", "pushed", "P-1"]);
-    assert!(err.contains("P-1 is not closed"), "{err}");
-    work_and_close(&r.here, 1);
-    let err = refused(&r.here, "heron", &["phase", "pushed", "P-1"]);
-    assert!(err.contains("the person or the advisor"), "{err}");
-    let err = refused(
-        &r.here,
-        "person",
-        &["phase", "pushed", "P-1", "--at", "today"],
-    );
-    assert!(err.contains("is not a time"), "{err}");
-    let recorded = data(
-        &r.here,
-        "kestrel",
-        &["phase", "pushed", "P-1", "--at", "2030-01-01T00:00:00Z"],
-    );
-    assert_eq!(recorded["source"], "by_hand");
-    assert_eq!(recorded["pushed_at_ms"], json!(1_893_456_000_000_u64));
-    assert_eq!(recorded["branch"], Value::Null);
-    let err = refused(&r.here, "person", &["phase", "pushed", "P-1"]);
-    assert!(err.contains("already recorded"), "{err}");
-    let err = refused(&r.here, "person", &["phase", "pushed", "P-9"]);
-    assert!(err.contains("no phase P-9"), "{err}");
 }

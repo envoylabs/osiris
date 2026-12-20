@@ -2,6 +2,8 @@
 //! calls a command's function. No process runs: the log is changed
 //! through the core's commands, as the shell changes it.
 
+use std::path::PathBuf;
+
 use ris::project::Project;
 use ris_core::command::{Command, Tag};
 
@@ -9,11 +11,16 @@ use ris_core::command::{Command, Tag};
 /// canonical form. `name` is the test's, and no other test's in this
 /// program. Not a git repository: a test that asks git makes it one.
 pub(crate) fn project(name: &str) -> Project {
+    Project::init(&dir(name), false).expect("the project is made")
+}
+
+/// An empty directory of the test's own, named in its canonical form,
+/// for a test that makes what is in it. `name` is as for [`project`].
+pub(crate) fn dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ris-own-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the test's directory is made");
-    let dir = std::fs::canonicalize(&dir).expect("the directory has a canonical name");
-    Project::init(&dir, false).expect("the project is made")
+    std::fs::canonicalize(&dir).expect("the directory has a canonical name")
 }
 
 /// Record `command` in `p`'s log, through the project opened for this

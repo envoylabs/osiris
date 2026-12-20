@@ -6,6 +6,13 @@
 //! the closing merge of the phase renders it, and `ris rules --render
 //! ... --check`, which CI runs on the main line, says whether a file is
 //! current.
+//!
+//! What starts a process here is what only a process shows: the paths
+//! read from the project's root wherever `ris` runs, and the rules file
+//! rendered into the closing merge in git. What `ris rules` and `ris
+//! init` write and refuse is tested on their functions in
+//! `src/cmd/tests/rules.rs` and `src/cmd/tests/setup.rs`; the rest of
+//! this file reads the rules as text, and starts nothing.
 
 use crate::common;
 use common::{Run, ris};
@@ -44,46 +51,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// The starter rules are the project's own part: none of their headings
+/// is one of the rules every seat is given, and they name neither `ris`
+/// nor this repository's code.
 #[test]
-fn init_renders_editable_starter_rules_in_both_layouts() {
+fn the_starter_rules_are_the_projects_own_part() {
     let starter = include_str!("../src/starter-rules.md");
-    for (init, source, target) in [
-        (vec!["init"], SOURCE, "OSIRIS.md"),
-        (
-            vec!["init", "--local"],
-            ".osiris/project-rules.md",
-            ".osiris/OSIRIS.md",
-        ),
-    ] {
-        let dir = scratch("starter");
-        ok(&dir, "person", &init);
-        assert_eq!(fs::read_to_string(dir.join(source)).unwrap(), starter);
-        assert_eq!(
-            fs::read_to_string(dir.join(target)).unwrap(),
-            ris::rules_file::render(source, target, starter)
-        );
-        fs::write(dir.join(source), "").unwrap();
-        ok(&dir, "person", &["rules", "--starter", source]);
-        ok(
-            &dir,
-            "person",
-            &["rules", "--render", source, "--to", target],
-        );
-        assert_eq!(
-            fs::read_to_string(dir.join(target)).unwrap(),
-            ris::rules_file::render(source, target, "")
-        );
-        let new_source = "alternative.md";
-        assert!(
-            !ris(&dir, "heron", &["rules", "--starter", new_source])
-                .status
-                .success()
-        );
-        assert!(!dir.join(new_source).exists());
-        ok(&dir, "person", &["rules", "--starter", new_source]);
-        assert_eq!(fs::read_to_string(dir.join(new_source)).unwrap(), starter);
-        fs::remove_dir_all(dir).unwrap();
-    }
     for line in starter.lines().filter(|line| line.starts_with('#')) {
         assert!(!ris::project::RULES.lines().any(|general| general == line));
     }
@@ -92,20 +65,17 @@ fn init_renders_editable_starter_rules_in_both_layouts() {
 
 /// The paths `ris rules` is given are from the project's root, wherever
 /// in the project it runs: a starter installed and a file rendered from
-/// a subdirectory land at the root. `--starter` with `--check` is
-/// refused and writes nothing, since a check writes nothing.
+/// a subdirectory land at the root. What the commands do with the paths
+/// is tested on their functions in `src/cmd/tests/rules.rs`, and
+/// `ris init`'s starter in `src/cmd/tests/setup.rs`.
 #[test]
-fn rules_paths_are_from_the_root_and_a_starter_is_not_checked() {
+fn rules_paths_are_from_the_root_wherever_ris_runs() {
     let dir = scratch("rules-root");
     ok(&dir, "person", &["init"]);
     let sub = dir.join("src/deep");
     fs::create_dir_all(&sub).unwrap();
     let source = "rules/own.md";
     let target = "OWN.md";
-
-    let refused = ris(&sub, "person", &["rules", "--starter", source, "--check"]);
-    assert!(!refused.status.success());
-    assert!(!dir.join(source).exists() && !sub.join(source).exists());
 
     ok(&sub, "person", &["rules", "--starter", source]);
     assert!(dir.join(source).exists() && !sub.join(source).exists());
@@ -115,11 +85,6 @@ fn rules_paths_are_from_the_root_and_a_starter_is_not_checked() {
         &["rules", "--render", source, "--to", target],
     );
     assert!(dir.join(target).exists() && !sub.join(target).exists());
-    ok(
-        &sub,
-        "heron",
-        &["rules", "--render", source, "--to", target, "--check"],
-    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -258,19 +223,6 @@ fn starter_judged() -> &'static str {
         .expect("a section on how code is judged")
 }
 
-#[test]
-fn init_preserves_and_renders_an_existing_project_source() {
-    let dir = scratch("starter-existing");
-    fs::write(dir.join(SOURCE), "Our rule.\n").unwrap();
-    ok(&dir, "person", &["init"]);
-    assert_eq!(fs::read_to_string(dir.join(SOURCE)).unwrap(), "Our rule.\n");
-    assert_eq!(
-        fs::read_to_string(dir.join("OSIRIS.md")).unwrap(),
-        ris::rules_file::render(SOURCE, "OSIRIS.md", "Our rule.\n")
-    );
-    fs::remove_dir_all(dir).unwrap();
-}
-
 /// A directory of the test's own, named in its canonical form.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
@@ -280,76 +232,6 @@ fn scratch(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("docs")).unwrap();
     dir
-}
-
-/// `--check` writes nothing and says whether the file is current, for
-/// a seat as for the person: exit 3 and the first differing line when
-/// it is not.
-#[test]
-fn the_check_says_whether_a_rules_file_is_current_and_writes_nothing() {
-    let dir = scratch("check");
-    ok(&dir, "person", &["init"]);
-    fs::write(dir.join(SOURCE), "# Ours\n\nOne rule of our own.\n").unwrap();
-    let check = ["rules", "--render", SOURCE, "--to", RULES_FILE, "--check"];
-
-    // No rules file yet: an error, and the check does not make one.
-    assert!(!ris(&dir, "heron", &check).status.success());
-    assert!(!dir.join(RULES_FILE).exists());
-
-    ok(
-        &dir,
-        "person",
-        &["rules", "--render", SOURCE, "--to", RULES_FILE],
-    );
-    for who in ["person", "heron", "wren"] {
-        let text = ok(&dir, who, &check);
-        assert!(
-            text.contains("AGENTS.md is what the rules and docs/project-rules.md render"),
-            "{text}"
-        );
-    }
-    let out = ris(
-        &dir,
-        "heron",
-        &[
-            "--json", "rules", "--render", SOURCE, "--to", RULES_FILE, "--check",
-        ],
-    );
-    common::validate_output(&check, &String::from_utf8_lossy(&out.stdout));
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["data"]["current"], true, "{v}");
-    assert_eq!(v["data"]["checked"], RULES_FILE);
-
-    // The project's part changes and the file is not rendered again.
-    fs::write(dir.join(SOURCE), "# Ours\n\nAnother rule.\n").unwrap();
-    let before = fs::read_to_string(dir.join(RULES_FILE)).unwrap();
-    let out = ris(&dir, "heron", &check);
-    assert_eq!(out.status.code(), Some(3), "{out:?}");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("AGENTS.md is not what the rules and docs/project-rules.md render"),
-        "{err}"
-    );
-    assert!(
-        err.contains("in the file: \"One rule of our own.\""),
-        "{err}"
-    );
-    assert!(err.contains("rendered:    \"Another rule.\""), "{err}");
-    assert!(
-        err.contains("the person runs `ris rules --render docs/project-rules.md --to AGENTS.md`"),
-        "{err}"
-    );
-    assert_eq!(fs::read_to_string(dir.join(RULES_FILE)).unwrap(), before);
-    let out = ris(
-        &dir,
-        "heron",
-        &[
-            "--json", "rules", "--render", SOURCE, "--to", RULES_FILE, "--check",
-        ],
-    );
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["error"]["kind"], "check_failed", "{v}");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A phase that changes the project's part closes with the rules file
@@ -404,16 +286,10 @@ fn closing_a_phase_renders_the_rules_file_into_the_closing_merge() {
         fs::read_to_string(dir.join(RULES_FILE)).unwrap(),
         rendered("The first rule.")
     );
-    let out = ok(
+    ok(
         &dir,
         "person",
         &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    assert!(
-        out.contains(
-            "closing merge: rendered AGENTS.md from the rules and docs/project-rules.md, which the phase changed; the merge carries it"
-        ),
-        "{out}"
     );
     // The main line holds the file as rendered, in the merge commit
     // itself: one commit past the phase's, differing from it in the
@@ -426,22 +302,15 @@ fn closing_a_phase_renders_the_rules_file_into_the_closing_merge() {
     );
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
     assert_eq!(on_main("CLAUDE.md"), "@AGENTS.md\n");
-    ok(
-        &dir,
-        "heron",
-        &["rules", "--render", SOURCE, "--to", RULES_FILE, "--check"],
-    );
 
     // A phase that leaves the rules alone renders nothing.
     ok(&dir, "person", &["phase", "open", "two"]);
     phase_commit("phase/P-2", &[("a.txt", "a\n")]);
-    let out = ok(
+    ok(
         &dir,
         "person",
         &["phase", "close", "--unreviewed", "--skip-reviews"],
     );
-    assert!(out.contains("closing merge: phase/P-2 into main"), "{out}");
-    assert!(!out.contains("rendered"), "{out}");
     assert_eq!(git(&dir, &["diff", "--name-only", "main^2", "main"]), "");
 
     // A close refused by a failing check undoes the merge and the
@@ -458,77 +327,9 @@ fn closing_a_phase_renders_the_rules_file_into_the_closing_merge() {
         &["phase", "close", "--unreviewed", "--skip-reviews"],
     );
     assert!(!out.status.success(), "{out:?}");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("the merge was undone"), "{err}");
     assert_eq!(git(&dir, &["rev-parse", "main"]), before);
     assert_eq!(on_main(RULES_FILE), rendered("The second rule."));
     assert_eq!(git(&dir, &["status", "--porcelain"]), "");
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// The command writes that same file, for the person and nobody else.
-#[test]
-fn the_person_renders_a_rules_file_and_a_seat_is_refused() {
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("ris-rules-render-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("docs")).unwrap();
-    assert!(ris(&dir, "person", &["init"]).status.success());
-    fs::write(dir.join(SOURCE), "# Ours\n\nOne rule of our own.\n").unwrap();
-    let render = ["rules", "--render", SOURCE, "--to", RULES_FILE];
-
-    // A seat never writes its own rules, whatever its role.
-    for seat in ["heron", "wren"] {
-        let out = ris(&dir, seat, &render);
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "{seat} rendered the rules");
-        assert!(err.contains("only the person renders"), "{err}");
-        assert!(!dir.join(RULES_FILE).exists());
-    }
-
-    let out = ris(&dir, "person", &render);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        text.contains("rendered AGENTS.md from the rules and docs/project-rules.md"),
-        "{text}"
-    );
-    let written = fs::read_to_string(dir.join(RULES_FILE)).unwrap();
-    assert_eq!(
-        written,
-        ris::rules_file::render(SOURCE, RULES_FILE, "# Ours\n\nOne rule of our own.\n")
-    );
-    // The rules ris prints are in it whole, and the project's part.
-    let rules = String::from_utf8(ris(&dir, "person", &["rules"]).stdout).unwrap();
-    assert!(written.contains(rules.trim_end()), "the template, whole");
-    assert!(written.ends_with("One rule of our own.\n"), "{written}");
-
-    // Again changes nothing, and says so.
-    let out = ris(
-        &dir,
-        "person",
-        &["--json", "rules", "--render", SOURCE, "--to", RULES_FILE],
-    );
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["data"]["changed"], false, "{v}");
-    assert_eq!(v["data"]["rendered"], RULES_FILE);
-
-    // A path outside the directory is refused, and nothing is written
-    // there. Built from pieces: no rooted path stands in the tree.
-    let outside = format!("..{}escaped.md", '/');
-    let out = ris(
-        &dir,
-        "person",
-        &["rules", "--render", SOURCE, "--to", &outside],
-    );
-    assert!(!out.status.success());
-    assert!(!dir.with_file_name("escaped.md").exists());
     let _ = fs::remove_dir_all(&dir);
 }
 

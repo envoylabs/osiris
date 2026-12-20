@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use itertools::Itertools;
+
 use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
@@ -719,15 +721,23 @@ fn only_settled(
     settled: &BTreeMap<String, PhaseId>,
 ) -> Option<(usize, String)> {
     let own = git(dir, &["rev-list", &format!("{phase}..HEAD")]).ok()?;
-    let mut phases = std::collections::BTreeSet::new();
-    let mut count = 0;
-    for commit in own.lines().filter(|c| !c.is_empty()) {
-        phases.insert(*settled.get(commit)?);
-        count += 1;
-    }
-    (count > 0).then(|| {
-        let phases: Vec<String> = phases.iter().map(PhaseId::to_string).collect();
-        (count, phases.join(", "))
+    settled_of(own.lines().filter(|c| !c.is_empty()), settled)
+}
+
+/// Whether `own`, the commits a seat's branch holds beyond the phase's,
+/// are all in `settled`: how many, and the phases they are of, each
+/// once, in order. `None` when there are none, or one is not settled.
+fn settled_of<'a>(
+    own: impl IntoIterator<Item = &'a str>,
+    settled: &BTreeMap<String, PhaseId>,
+) -> Option<(usize, String)> {
+    let phases: Vec<PhaseId> = own
+        .into_iter()
+        .map(|commit| settled.get(commit).copied())
+        .collect::<Option<_>>()?;
+    (!phases.is_empty()).then(|| {
+        let named = phases.iter().sorted().dedup().join(", ");
+        (phases.len(), named)
     })
 }
 

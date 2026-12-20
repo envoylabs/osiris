@@ -1,9 +1,15 @@
-//! `ris phase review`: the person's review step before a close. It
-//! prints the phase's state, walks the open decisions, shows the change
-//! set ranked by risk and records the review at the tip of the phase's
-//! work. `ris phase close` refuses a tip that has not been reviewed,
-//! unless told to close unreviewed, and the summary's ready line points
-//! at the review until it stands.
+//! `ris phase review`, the person's review step before a close, as a
+//! process: the review is recorded at the tip of the phase's work as git
+//! gives it, a commit that moves the branch is read by the close, and the
+//! open decisions are walked with the person's answers read from
+//! standard input.
+//!
+//! What the review prints as a whole, and the refusals of a close never
+//! reviewed and of a seat's review, are held once by the scripted phase
+//! (`tests/golden/scripted_phase.txt`). Whether a review stands at a tip,
+//! and what the close says where it does not, is `ris::review`'s, tested
+//! in `src/tests/review.rs`; the summary's line for a phase reviewed and
+//! not in `src/render/tests/summary_views.rs`.
 
 use crate::common;
 use common::built::git;
@@ -29,8 +35,9 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
 }
 
 fn data(dir: &Path, args: &[&str]) -> Value {
-    let mut a = vec!["--json"];
-    a.extend_from_slice(args);
+    let a: Vec<&str> = std::iter::once("--json")
+        .chain(args.iter().copied())
+        .collect();
     let out = ok(dir, "person", &a);
     common::validate_output(args, &out);
     serde_json::from_str::<Value>(&out).unwrap()["data"].clone()
@@ -38,6 +45,8 @@ fn data(dir: &Path, args: &[&str]) -> Value {
 
 /// The person's command with `input` on its standard input, as lines.
 fn with_input(dir: &Path, args: &[&str], input: &str) -> Output {
+    // Mutable by interface: `std::process::Child` gives up the pipe to
+    // its stdin only through `&mut self` (`child.stdin.take()`).
     let mut child = ris_command(dir, Some("person"))
         .args(args)
         .stdin(Stdio::piped())
@@ -55,33 +64,26 @@ fn with_input(dir: &Path, args: &[&str], input: &str) -> Output {
     common::finish(child, &format!("ris {}", args.join(" ")))
 }
 
-fn refused_close(dir: &Path) -> String {
-    let out = ris(dir, "person", &["phase", "close"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    String::from_utf8(out.stderr).unwrap()
-}
+/// The project every test here starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "review",
+    make: project,
+};
 
-fn first_line(dir: &Path) -> String {
-    ok(dir, "person", &["summary"])
-        .lines()
-        .next()
-        .unwrap()
-        .to_owned()
-}
-
-/// A repository on `main` with a project in it, and P-1 open with its
-/// branch checked out here, so the person commits and merges its items.
-fn setup(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-review-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"fixture\"\n").unwrap();
-    fs::write(dir.join("src/lib.rs"), "pub fn base() {}\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, "person", &["init", "--local"]);
+/// A repository on `main` with a project in it, a lead and an auditor,
+/// and P-1 open with its branch checked out here, so the person commits
+/// and merges its items, and with two items added. The auditor's three
+/// reviews of the phase are recorded, so what these tests read is the
+/// person's review alone.
+fn project(dir: &Path) {
+    common::built::repository(
+        dir,
+        &[
+            ("Cargo.toml", "[package]\nname = \"fixture\"\n"),
+            ("src/lib.rs", "pub fn base() {}\n"),
+        ],
+        common::built::Init::Local,
+    );
     fs::write(
         dir.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
@@ -93,14 +95,22 @@ fn setup(name: &str) -> PathBuf {
          [agents.wren]\nrole = \"auditor\"\n[spot_check]\nscope = 'off'\n",
     )
     .unwrap();
-    ok(&dir, "person", &["phase", "open", "review it"]);
-    git(&dir, &["switch", "-q", "phase/P-1"]);
-    // The auditor's three reviews of the phase are recorded, so what
-    // these tests read is the person's review alone.
-    for kind in ["code", "simplify", "security"] {
-        ok(&dir, "wren", &["audit", "--review", kind]);
+    common::built::person(dir, &["phase", "open", "review it"]);
+    git(dir, &["switch", "-q", "phase/P-1"]);
+    for goal in ["first", "second"] {
+        common::built::person(dir, &["item", "add", goal, "--check", "ok"]);
     }
-    dir
+    for kind in ["code", "simplify", "security"] {
+        let out = ris(dir, "wren", &["audit", "--review", kind]);
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+/// A copy of [`PROJECT`] for the test `name`.
+fn setup(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ris-review-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    PROJECT.copy_to(&dir)
 }
 
 /// Claim, finish and merge `item`, its commit adding a source file.
@@ -124,122 +134,44 @@ fn work(dir: &Path, item: &str) {
 }
 
 #[test]
-fn the_close_waits_for_a_review_at_the_tip_of_the_phases_work() {
+fn the_review_is_recorded_at_the_tip_git_gives_and_a_commit_that_moves_it_is_read_by_the_close() {
     let dir = setup("tip");
-    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
-    ok(&dir, "person", &["item", "add", "second", "--check", "ok"]);
     work(&dir, "I-1");
-
-    // Never reviewed: the close says so, and names the review and the
-    // way to close without one.
-    let why = refused_close(&dir);
-    assert!(why.contains("P-1 has not been reviewed"), "{why}");
-    assert!(why.contains("`ris phase review`"), "{why}");
-    assert!(why.contains("`ris phase close --unreviewed`"), "{why}");
-
-    // The review is the person's.
-    let out = ris(&dir, "heron", &["phase", "review"]);
-    assert_eq!(out.status.code(), Some(2), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("only the person reviews the phase"),
-        "{out:?}"
-    );
-
-    // While the phase is open, on what has merged so far: the state as
-    // the summary gives it first, then the change set ranked, then the
-    // review recorded at the tip.
-    let summary = ok(&dir, "person", &["summary"]);
-    let text = ok(&dir, "person", &["phase", "review"]);
-    assert!(text.starts_with(summary.trim_end()), "{text}");
-    let tip = git(&dir, &["rev-parse", "phase/P-1"]);
-    let list = text.find("src/i_1.rs (added)").expect("the change set");
-    let recorded = text
-        .find(&format!("reviewed P-1 at {}", &tip[..12]))
-        .expect("the review");
-    assert!(list < recorded, "{text}");
-    assert!(
-        text.contains("`ris map` draws the same files as a graph beside this list"),
-        "{text}"
-    );
-
-    // The merge of I-2 moves the phase on: the review no longer stands,
-    // and the summary points at the review, not the close.
     work(&dir, "I-2");
-    let line = first_line(&dir);
-    assert_eq!(
-        line,
-        "all 2 items merged: ready to review with `ris phase review`"
-    );
-    assert_eq!(data(&dir, &["summary"])["phase_state"]["reviewed"], false);
-    assert!(refused_close(&dir).contains("P-1 has not been reviewed"));
 
-    // Reviewed again, in JSON: the tip and the change set are the data.
+    // Recorded at the head of the phase's branch, which is the map's.
     let review = data(&dir, &["phase", "review"]);
     let tip = git(&dir, &["rev-parse", "phase/P-1"]);
     assert_eq!(review["phase"], "P-1");
     assert_eq!(review["tip"], json!(tip));
     assert_eq!(review["map"]["tip"], json!(tip));
-    assert_eq!(review["open"], json!([]));
-    let line = first_line(&dir);
-    assert_eq!(
-        line,
-        "all 2 items merged and reviewed: ready to close with `ris phase close`"
-    );
-    assert_eq!(data(&dir, &["summary"])["phase_state"]["reviewed"], true);
 
-    // The branch moved by a commit that is no item's: the review was of
-    // another tip, and the close says so.
+    // A commit that is no item's moves the branch: the close reads the
+    // new tip, and the review was of another.
     fs::write(
         dir.join("src/lib.rs"),
         "pub fn base() {}\npub fn more() {}\n",
     )
     .unwrap();
     git(&dir, &["commit", "-q", "-am", "chore: by hand"]);
-    // The summary reads it as the close does.
-    assert_eq!(
-        first_line(&dir),
-        "all 2 items merged: ready to review with `ris phase review`"
-    );
-    assert_eq!(data(&dir, &["summary"])["phase_state"]["reviewed"], false);
-    let why = refused_close(&dir);
+    git(&dir, &["switch", "-q", "main"]);
+    let out = ris(&dir, "person", &["phase", "close"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        why.contains(&format!(
-            "P-1 was reviewed at {}, and its work has moved since",
-            &tip[..12]
-        )),
-        "{why}"
+        String::from_utf8_lossy(&out.stderr).contains("its work has moved since"),
+        "{out:?}"
     );
 
-    // Reviewed at the tip, it closes, and the close says how the
-    // closed phase's change set is read.
+    // Reviewed at the new tip, it closes.
     ok(&dir, "person", &["phase", "review"]);
-    git(&dir, &["switch", "-q", "main"]);
-    let closed = ok(&dir, "person", &["phase", "close"]);
-    assert!(
-        closed.contains(
-            "P-1's change set stays readable: `ris map P-1`, or `ris map P-1 --html <file>`"
-        ),
-        "{closed}"
-    );
-    let map = data(&dir, &["map", "P-1"]);
-    assert_eq!(map["phase"], "P-1");
-    assert!(
-        map["nodes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|n| n["path"] == "src/i_2.rs"),
-        "{map}"
-    );
+    ok(&dir, "person", &["phase", "close"]);
 
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn the_review_walks_the_open_decisions_and_close_may_skip_it() {
+fn the_review_walks_the_open_decisions_with_the_answers_from_standard_input() {
     let dir = setup("walk");
-    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
-    ok(&dir, "person", &["item", "add", "second", "--check", "ok"]);
     let raise = |item: &str, question: &str| {
         ok(&dir, "heron", &["claim", item]);
         ok(
@@ -268,7 +200,7 @@ fn the_review_walks_the_open_decisions_and_close_may_skip_it() {
     assert_eq!(review["taken"], json!([]));
 
     // At the terminal the walk is `ris decide`'s: a key picks, a line
-    // gives the rationale.
+    // gives the rationale, and `s` skips.
     raise("I-2", "and then?");
     let out = with_input(&dir, &["phase", "review"], "1\nthe second\ns\n");
     assert!(out.status.success(), "{out:?}");
@@ -284,20 +216,6 @@ fn the_review_walks_the_open_decisions_and_close_may_skip_it() {
         data(&dir, &["decide"])["queue"].as_array().unwrap().len(),
         1
     );
-
-    // The close may go without a review when the person says so.
-    git(
-        &dir,
-        &["commit", "-q", "--allow-empty", "-m", "chore: move on"],
-    );
-    assert!(refused_close(&dir).contains("its work has moved since"));
-    git(&dir, &["switch", "-q", "main"]);
-    let closed = ok(
-        &dir,
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    assert!(closed.contains("P-1 closed"), "{closed}");
 
     let _ = fs::remove_dir_all(&dir);
 }

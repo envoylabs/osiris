@@ -97,3 +97,7 @@ pub(crate) fn render(
         },
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/rules.rs"]
+mod tests;

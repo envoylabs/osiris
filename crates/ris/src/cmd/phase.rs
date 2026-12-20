@@ -231,22 +231,14 @@ pub(crate) fn close(
     }
     // An auditor did each of the three reviews over the phase, or the
     // close goes without it.
-    let missing_spot = l.spot_check_due == Some(phase_id);
-    let missing: Vec<_> = ris::reviews::asked(&l, phase_id, skip)
-        .into_iter()
-        .chain((missing_spot && !skip_spot).then_some(ReviewKind::SpotCheck))
-        .collect();
-    if !missing.is_empty() {
-        return Err(CliError::Other(ris::reviews::refusal(
-            phase_id,
-            &missing,
-            &ris::reviews::auditors(&p.config),
-        )));
-    }
-    let skipped_reviews: Vec<_> = ris::reviews::gone_without(&l, phase_id, skip)
-        .into_iter()
-        .chain(missing_spot.then_some(ReviewKind::SpotCheck))
-        .collect();
+    let skipped_reviews = ris::reviews::for_close(
+        &l,
+        phase_id,
+        skip,
+        skip_spot,
+        &ris::reviews::auditors(&p.config),
+    )
+    .map_err(CliError::Other)?;
     let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
     // The kinds the close goes without are recorded with it, once the
     // closing merge is made and nothing can refuse the close.
@@ -355,11 +347,9 @@ fn closing_of(
             .collect();
         merged_elsewhere(p, phase, named, merged_at, &merged)
     } else if merged_at.is_some() {
-        Err(CliError::Other(format!(
-            "refused: --merged-at names a merge made elsewhere, and this project's \
-             closing merge is made here (merge_on_close = true)\n  \
-             next: `ris phase close` merges {named} into {}",
-            p.config.main_line
+        Err(CliError::Other(merged_at_made_here(
+            &named,
+            &p.config.main_line,
         )))
     } else {
         Ok(Closing {
@@ -368,6 +358,38 @@ fn closing_of(
             drop: None,
         })
     }
+}
+
+/// The refusal of `--merged-at` in a project whose closing merge of
+/// `named`, the phase's branch, into `main` is made here.
+fn merged_at_made_here(named: &str, main: &str) -> String {
+    format!(
+        "refused: --merged-at names a merge made elsewhere, and this project's \
+         closing merge is made here (merge_on_close = true)\n  \
+         next: `ris phase close` merges {named} into {main}"
+    )
+}
+
+/// The closing's line where a merge made elsewhere put `phase`'s work on
+/// `main` as `on` says.
+fn made_elsewhere(phase: PhaseId, main: &str, on: &ris::onmain::OnMain) -> String {
+    format!(
+        "closing merge: made elsewhere; {phase}'s work is on {main} {}",
+        on.said()
+    )
+}
+
+/// The refusal of a close whose `branch`'s work is not found on `main`,
+/// with how to put it there and how to name a merge not recognised.
+fn not_on_main(phase: PhaseId, branch: &str, main: &str) -> String {
+    format!(
+        "refused: {branch}'s work is not on {main} in this repository, so {phase} stays open \
+         (merge_on_close = false leaves the merge to the git server)\n  \
+         next: push {branch}, have it merged into {main} on the server, pull {main}, \
+         then `ris phase close` again\n  \
+         next: for a merge this does not recognise (one resolved by hand on the server), \
+         `ris phase close --merged-at <commit>` names the commit on {main} that carries the work"
+    )
 }
 
 /// The work is on the main line and the close recorded: the branch a
@@ -405,12 +427,7 @@ fn merged_elsewhere(
     let main = p.config.main_line.clone();
     let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
     let made = p.config.phase_branches && branch_exists(&p.root, &named);
-    let at = |on: &ris::onmain::OnMain| {
-        format!(
-            "closing merge: made elsewhere; {phase}'s work is on {main} {}",
-            on.said()
-        )
-    };
+    let at = |on: &ris::onmain::OnMain| made_elsewhere(phase, &main, on);
     if let Some(name) = merged_at {
         let on = ris::onmain::named(&p.root, &main, name).map_err(|why| {
             CliError::Other(format!(
@@ -459,14 +476,7 @@ fn merged_elsewhere(
             on_main: None,
             drop: made.then_some(branch),
         }),
-        Found::Missing => Err(CliError::Other(format!(
-            "refused: {branch}'s work is not on {main} in this repository, so {phase} stays open \
-             (merge_on_close = false leaves the merge to the git server)\n  \
-             next: push {branch}, have it merged into {main} on the server, pull {main}, \
-             then `ris phase close` again\n  \
-             next: for a merge this does not recognise (one resolved by hand on the server), \
-             `ris phase close --merged-at <commit>` names the commit on {main} that carries the work"
-        ))),
+        Found::Missing => Err(CliError::Other(not_on_main(phase, &branch, &main))),
     }
 }
 
@@ -655,47 +665,78 @@ fn render_rules_into_merge(root: &Path) -> Result<Vec<(String, String)>, String>
 /// --branch`), or nothing when it can. Nothing is created here, so a
 /// refusal leaves the repository as it was.
 fn refuse_branch_name(p: &Project, given: &str) -> Result<(), CliError> {
-    let refused =
-        |why: String, next: &str| Err(CliError::Other(format!("refused: {why}\n  next: {next}")));
-    if !p.config.phase_branches {
-        return refused(
+    let main = &p.config.main_line;
+    // Asked of git where they are git's: whether this is a repository,
+    // whether git takes the name (a name that starts with a dash would
+    // be read as an option, here and by whoever uses it), and whether a
+    // branch has it already.
+    let why = if !p.config.phase_branches {
+        Some(BadName::Off)
+    } else if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
+        Some(BadName::NotGit)
+    } else if given.starts_with('-')
+        || git(&p.root, &["check-ref-format", "--branch", given]).is_err()
+    {
+        Some(BadName::Invalid)
+    } else if given == main {
+        Some(BadName::Main)
+    } else if branch_exists(&p.root, given) {
+        Some(BadName::Exists)
+    } else {
+        None
+    };
+    match why {
+        Some(why) => Err(CliError::Other(bad_name_said(given, main, why))),
+        None => Ok(()),
+    }
+}
+
+/// Why a phase's branch cannot take a name.
+#[derive(Clone, Copy, Debug)]
+enum BadName {
+    /// Phase branches are off in the configuration.
+    Off,
+    /// The project is not a git repository.
+    NotGit,
+    /// Git does not take it as a branch's name.
+    Invalid,
+    /// It is the main line's.
+    Main,
+    /// A branch has it already.
+    Exists,
+}
+
+/// The refusal of `--branch given` for `why`, with what to do instead;
+/// `main` is the main line.
+fn bad_name_said(given: &str, main: &str, why: BadName) -> String {
+    let (why, next) = match why {
+        BadName::Off => (
             "phase branches are off (phase_branches = false), so the phase has no branch to name"
                 .to_owned(),
             "open the phase without --branch, or set phase_branches = true in .osiris/config.toml",
-        );
-    }
-    if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
-        return refused(
+        ),
+        BadName::NotGit => (
             "the project is not a git repository, so the phase has no branch to name".to_owned(),
             "open the phase without --branch",
-        );
-    }
-    // Asked of git, whose rules they are; a name that starts with a
-    // dash would be read as an option, here and by whoever uses it.
-    if given.starts_with('-') || git(&p.root, &["check-ref-format", "--branch", given]).is_err() {
-        return refused(
+        ),
+        BadName::Invalid => (
             format!("`{given}` is not a valid branch name"),
             "give a name git takes, such as feature/the-work (`git check-ref-format --branch <name>` says)",
-        );
-    }
-    let main = &p.config.main_line;
-    if given == main {
-        return refused(
+        ),
+        BadName::Main => (
             format!(
                 "`{given}` is the main line, which the phase's branch is made from and merged into"
             ),
             "give the phase's branch a name of its own",
-        );
-    }
-    if branch_exists(&p.root, given) {
-        return refused(
+        ),
+        BadName::Exists => (
             format!(
                 "the branch `{given}` already exists, and a phase's branch is made new from {main}"
             ),
             "give a name no branch has, or delete that branch first",
-        );
-    }
-    Ok(())
+        ),
+    };
+    format!("refused: {why}\n  next: {next}")
 }
 
 /// With phase branches on, create the phase's branch from the main

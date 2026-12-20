@@ -304,12 +304,15 @@ pub(crate) fn done(
 /// The line that names the checks left for after the merge, which ris
 /// runs on the phase branch once it lands; none where there are none.
 fn left_for_after(after: &[String]) -> Option<String> {
+    let (them, they) = if after.len() == 1 {
+        ("it", "it stands")
+    } else {
+        ("them", "they stand")
+    };
     (!after.is_empty()).then(|| {
         format!(
-            "left for after the merge: {}; ris runs {} on the phase branch once it lands, and `ris status` says where {} stand",
+            "left for after the merge: {}; ris runs {them} on the phase branch once it lands, and `ris status` says where {they}",
             after.join(", "),
-            if after.len() == 1 { "it" } else { "them" },
-            if after.len() == 1 { "it" } else { "they" },
         )
     })
 }
@@ -471,3 +474,7 @@ pub(super) fn vet_and_check(
         .chain(left_for_after(&after))
         .collect())
 }
+
+#[cfg(test)]
+#[path = "tests/check.rs"]
+mod tests;

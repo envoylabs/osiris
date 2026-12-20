@@ -1,5 +1,76 @@
 use super::*;
 
+/// A push as recorded is measured from the phase's close: a time before
+/// the close was recorded is not known, and one recorded by hand names
+/// no branch. What `ris phase open` says of each is one line.
+#[test]
+fn a_push_is_measured_from_the_close_and_said_with_how_it_was_learned() {
+    use crate::written::{loaded, open};
+    let l = loaded([open("the work"), Command::PhaseClose]);
+    let p1 = PhaseId(1);
+    let closed = closed_at(&l, p1).expect("the close is in the log");
+
+    let later = recorded(
+        &l,
+        p1,
+        Some("refs/remotes/origin/main".to_owned()),
+        closed + 120_000,
+        PushSource::Pushed,
+    );
+    assert_eq!(later.after_close_ms, Some(120_000));
+    assert_eq!(later.branch.as_deref(), Some("refs/remotes/origin/main"));
+    let said = crate::render::push::recorded(&later);
+    assert!(
+        said.starts_with("recorded P-1's push to origin/main, ")
+            && said.ends_with(" after its close: pushed from this checkout"),
+        "{said}"
+    );
+
+    // Merged on the remote and fetched before the close.
+    let before = recorded(&l, p1, None, closed - 1, PushSource::Fetched);
+    assert_eq!(before.after_close_ms, None);
+    assert!(
+        crate::render::push::recorded(&before)
+            .ends_with("before its close was recorded: seen by a fetch")
+    );
+
+    let by_hand = recorded(&l, p1, None, closed + 1, PushSource::ByHand);
+    assert_eq!(by_hand.branch, None);
+    assert!(crate::render::push::recorded(&by_hand).ends_with(": recorded by hand"));
+}
+
+/// The ref `[push]` reads is the one it names, where it names a remote
+/// and a branch, with no git asked.
+#[test]
+fn a_remote_and_branch_named_in_the_configuration_are_read_without_an_upstream() {
+    let config = Config::parse(
+        "denylist = [\"example client\"]\n[push]\nrecord = \"reflog\"\nremote = \"origin\"\nbranch = \"main\"\n",
+    )
+    .expect("the configuration parses");
+    assert_eq!(
+        tracking_ref(Path::new("no-repository-here"), &config).as_deref(),
+        Some("refs/remotes/origin/main")
+    );
+}
+
+/// With `[push]` off, as a project starts, nothing is read or recorded.
+#[test]
+fn with_the_key_off_nothing_is_read_or_recorded() {
+    let dir = std::env::temp_dir().join(format!("ris-push-off-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so `look`, which may record, takes its
+    // project so.
+    let mut p = Project::init(&dir, false).unwrap();
+    assert_eq!(p.config.push.record, PushRecord::Off);
+    let look = look(&mut p).unwrap();
+    assert!(look.recorded.is_empty());
+    assert_eq!(look.not_read, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn entry(commit: &str, at_secs: u64, by_push: bool) -> Entry {
     Entry {
         commit: commit.to_owned(),
