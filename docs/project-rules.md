@@ -152,15 +152,15 @@ begins, nor from what a message says it is. Where the log does not hold
 the fact a check needs, the fix is to record it, as a flag on the
 command or a key on the event, and not to infer it from the text. An
 id named in a text, read out of it and then looked up in the log, is a
-recorded fact and may be gone by: what the log holds for that id
-decides, not the words around it. What is refused is judging a thing by
-those other words, such as how a goal begins or what a message calls
-itself. For example, an add that refuses an item naming a finding about a merged
-item with no reworks link goes by the kind the message was sent with
-and the state the log holds for the item it is about; matching goals
-that begin with "Fix" would be a guess, wrong both ways. The one
-exception is the scan for secrets, whose job is to read text for what
-it is.
+recorded fact, and `ris` may decide by it: what the log holds for that
+id decides, not the words around it. What is refused is judging a
+thing by those other words, such as how a goal begins or what a message
+calls itself. For example, an add that refuses an item naming a finding
+about a merged item with no reworks link goes by the kind the message
+was sent with and the state the log holds for the item it is about;
+matching goals that begin with "Fix" would be a guess, wrong both ways.
+The one exception is the scan for secrets, whose job is to read text
+for what it is.
 
 ## Checks
 
