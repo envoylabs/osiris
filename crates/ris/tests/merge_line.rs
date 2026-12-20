@@ -12,32 +12,16 @@
 //! no test waits a fixed time.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// The builders, in the order of their items: `rook` holds `I-1`, `kite`
 /// `I-2` and `finch` `I-3`.
 const SEATS: [&str; 3] = ["rook", "kite", "finch"];
-
-/// git with an identity of the test's own, so that nothing depends on
-/// the machine's git configuration.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -113,7 +97,7 @@ const PROJECT: common::Build = common::Build {
 /// merge is held on names a directory of the test's own, so each test
 /// writes the whole file.
 fn project(main: &Path) {
-    common::built::repository(main);
+    common::built::repository(main, common::built::README, common::built::Init::Local);
     let config = main.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -399,7 +383,7 @@ fn a_commit_changed_while_its_merge_waits_is_the_one_that_lands() {
     made(kite, "I-2");
     assert_eq!(
         git(&p.main, &["show", "phase/P-1:later.txt"]),
-        "added while the merge waited\n"
+        "added while the merge waited"
     );
     assert_eq!(p.landed(), ["feat: rook", "feat: kite"]);
 }

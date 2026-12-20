@@ -30,7 +30,7 @@ const PROJECT: common::Build = common::Build {
 /// checks file is the one `ris init` writes: each test writes its own,
 /// which nothing before it reads.
 fn project(repo: &Path) {
-    common::built::repository(repo);
+    common::built::repository(repo, common::built::README, common::built::Init::Local);
     fs::write(
         repo.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
@@ -84,19 +84,9 @@ impl Rig {
         fs::read_to_string(self.file(name)).map_or(0, |s| s.lines().count())
     }
 
+    /// git in the repository ([`common::built::git`]).
     fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(
-            out.status.success(),
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        common::built::git(&self.repo, args)
     }
 
     /// The PATH `ris` runs with: the stand-in agent's directory first.

@@ -10,28 +10,13 @@
 //! what git recorded of it.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -82,14 +67,14 @@ const PROJECT: common::Build = common::Build {
 /// and a project made in it by `ris init --local`. `here` has no remote
 /// yet: a remote is named by its path, which a copy does not share.
 fn project(base: &Path) {
-    common::built::git(base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
+    git(base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
     let here = base.join("here");
     fs::create_dir_all(&here).unwrap();
-    common::built::git(&here, &["init", "-q", "-b", "main"]);
-    fs::write(here.join("lib.rs"), "pub fn base() {}\n").unwrap();
-    common::built::git(&here, &["add", "-A"]);
-    common::built::git(&here, &["commit", "-q", "-m", "base"]);
-    common::built::person(&here, &["init", "--local"]);
+    common::built::repository(
+        &here,
+        &[("lib.rs", "pub fn base() {}\n")],
+        common::built::Init::Local,
+    );
 }
 
 /// A remote holding one commit on `main`, and the person's repository

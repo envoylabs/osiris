@@ -23,17 +23,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::once::Keyed;
-use super::{Run, panic_text, ris_command};
+use super::{GIT_IDENTITY, Run, panic_text, ris_command};
 
-/// `git <args>` in `dir`, as a build runs it, with an identity for the
-/// commits it makes: what it printed, trimmed. The build fails where git
-/// does.
+/// git in `dir` with [`GIT_IDENTITY`] for the commits it makes, so that
+/// nothing depends on the machine's git configuration: the command, for
+/// a test that reads how git ended.
+pub fn git_command(dir: &Path) -> Command {
+    // Mutable by interface: `std::process::Command` takes each change to
+    // a command through `&mut self`.
+    let mut command = Command::new("git");
+    command.current_dir(dir).envs(GIT_IDENTITY);
+    command
+}
+
+/// `git <args>` in `dir`, as a build or a test runs it ([`git_command`]):
+/// what it printed, trimmed. The build or the test fails where git does.
 pub fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
+    let out = git_command(dir).args(args).run();
     assert!(
         out.status.success(),
         "git {}: {}",
@@ -60,14 +66,33 @@ pub fn person(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// What most builds start with in `dir`: a repository on `main` whose one
-/// commit holds a README, and a project made in it by `ris init --local`.
-pub fn repository(dir: &Path) {
+/// The one file most builds commit: a README.
+pub const README: &[(&str, &str)] = &[("README", "base\n")];
+
+/// How [`repository`] makes the project: `ris init --local`, which
+/// changes nothing git tracks, or `ris init`, which writes its rules into
+/// the tree.
+pub enum Init {
+    Local,
+    Tracked,
+}
+
+/// What builds start with in `dir`: a repository on `main` whose one
+/// commit holds `files`, each a path under `dir` and its text, and a
+/// project made in it as `init` says.
+pub fn repository(dir: &Path, files: &[(&str, &str)], init: Init) {
     git(dir, &["init", "-q", "-b", "main"]);
-    fs::write(dir.join("README"), "base\n").unwrap();
+    files.iter().for_each(|(path, text)| {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    });
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "base"]);
-    person(dir, &["init", "--local"]);
+    match init {
+        Init::Local => person(dir, &["init", "--local"]),
+        Init::Tracked => person(dir, &["init"]),
+    };
 }
 
 /// A project the tests of a file start from: its name, unique in the

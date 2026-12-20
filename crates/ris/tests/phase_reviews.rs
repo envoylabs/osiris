@@ -7,23 +7,14 @@
 //! `ris phase review` say where each kind stands.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -63,13 +54,14 @@ const PROJECT: common::Build = common::Build {
 /// `ris init` writes: each test writes its own, which nothing before it
 /// reads.
 fn project(dir: &Path) {
-    common::built::git(dir, &["init", "-q", "-b", "main"]);
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(dir.join("Cargo.toml"), "[package]\nname = \"fixture\"\n").unwrap();
-    fs::write(dir.join("src/lib.rs"), "pub fn base() {}\n").unwrap();
-    common::built::git(dir, &["add", "-A"]);
-    common::built::git(dir, &["commit", "-q", "-m", "base"]);
-    common::built::person(dir, &["init", "--local"]);
+    common::built::repository(
+        dir,
+        &[
+            ("Cargo.toml", "[package]\nname = \"fixture\"\n"),
+            ("src/lib.rs", "pub fn base() {}\n"),
+        ],
+        common::built::Init::Local,
+    );
     fs::write(
         dir.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
@@ -77,7 +69,7 @@ fn project(dir: &Path) {
     )
     .unwrap();
     common::built::person(dir, &["phase", "open", "review it"]);
-    common::built::git(dir, &["switch", "-q", "phase/P-1"]);
+    git(dir, &["switch", "-q", "phase/P-1"]);
 }
 
 /// A copy of [`PROJECT`] whose one check is `check`.

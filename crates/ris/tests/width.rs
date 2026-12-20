@@ -1,26 +1,13 @@
 //! Several builders, each in its own git worktree, sharing one store.
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -48,11 +35,7 @@ const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n";
 /// is the one `ris init` writes; the phase's opening reads neither that
 /// nor the seats, so a test writes both after it.
 fn project(main: &Path) {
-    common::built::git(main, &["init", "-q", "-b", "main"]);
-    fs::write(main.join("README"), "base\n").unwrap();
-    common::built::git(main, &["add", "-A"]);
-    common::built::git(main, &["commit", "-q", "-m", "base"]);
-    common::built::person(main, &["init"]);
+    common::built::repository(main, common::built::README, common::built::Init::Tracked);
     fs::write(main.join(".osiris/config.toml"), CONFIG).unwrap();
     common::built::person(main, &["phase", "open", "width test"]);
 }

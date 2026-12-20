@@ -6,6 +6,7 @@
 
 use crate::common;
 use common::Run;
+use common::built::git;
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -35,7 +36,7 @@ const PROJECT: common::Build = common::Build {
 /// seats [`SEATS`] and the stand-in agent as its runner, and its phase
 /// open.
 fn project(repo: &Path) {
-    common::built::repository(repo);
+    common::built::repository(repo, common::built::README, common::built::Init::Local);
     fs::write(
         repo.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
@@ -73,13 +74,9 @@ impl Rig {
         Self { repo, bin }
     }
 
+    /// git in the repository ([`common::built::git`]).
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
+        common::built::git(&self.repo, args);
     }
 
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
@@ -517,21 +514,10 @@ fn up_takes_the_main_checkout_off_the_phase_branch() {
 }
 
 impl Rig {
-    /// Run git in `dir` and return its trimmed output.
-    fn git_in(&self, dir: &std::path::Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(dir)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    }
-
     /// Move the phase branch on by one empty commit, as another seat's
     /// merge would. The new tip.
     fn advance_phase(&self) -> String {
-        let next = self.git_in(
+        let next = git(
             &self.repo,
             &[
                 "commit-tree",
@@ -542,7 +528,7 @@ impl Rig {
                 "merged elsewhere",
             ],
         );
-        self.git_in(&self.repo, &["update-ref", "refs/heads/phase/P-1", &next]);
+        git(&self.repo, &["update-ref", "refs/heads/phase/P-1", &next]);
         next
     }
 }
@@ -556,7 +542,7 @@ fn up_brings_an_idle_worktree_up_to_the_phase_branch() {
     let rig = Rig::new("up-stale", WAITING_AGENT);
     rig.ok(None, &["up", "rook"]);
     let wt = rig.repo.with_file_name("repo-rook");
-    let head = |r: &Rig| r.git_in(&wt, &["rev-parse", "HEAD"]);
+    let head = || git(&wt, &["rev-parse", "HEAD"]);
 
     // Idle and clean: brought up, still on its own branch.
     let tip = rig.advance_phase();
@@ -565,7 +551,7 @@ fn up_brings_an_idle_worktree_up_to_the_phase_branch() {
         out.contains("rook: brought up to phase/P-1 (1 commits)"),
         "{out}"
     );
-    assert_eq!(head(&rig), tip);
+    assert_eq!(head(), tip);
     assert_eq!(head_branch(&wt), "rook");
 
     // Up to date: nothing said about it.
@@ -580,7 +566,7 @@ fn up_brings_an_idle_worktree_up_to_the_phase_branch() {
         out.contains("rook: 1 behind phase/P-1, left alone: its worktree has uncommitted changes"),
         "{out}"
     );
-    assert_ne!(head(&rig), tip);
+    assert_ne!(head(), tip);
     fs::remove_file(wt.join("scratch")).unwrap();
 
     // A claimed item: left alone.
@@ -588,7 +574,7 @@ fn up_brings_an_idle_worktree_up_to_the_phase_branch() {
     rig.ok(Some("rook"), &["claim", "I-1"]);
     let out = rig.ok(None, &["up", "rook"]);
     assert!(out.contains("left alone: it holds I-1"), "{out}");
-    assert_ne!(head(&rig), tip);
+    assert_ne!(head(), tip);
 }
 
 /// A worktree with a commit of its own is never moved by `ris up`: no
@@ -599,16 +585,16 @@ fn up_leaves_a_worktree_with_its_own_commits_alone() {
     rig.ok(None, &["up", "rook"]);
     let wt = rig.repo.with_file_name("repo-rook");
     fs::write(wt.join("mine"), "work\n").unwrap();
-    rig.git_in(&wt, &["add", "mine"]);
-    rig.git_in(&wt, &["commit", "-q", "-m", "mine"]);
-    let own = rig.git_in(&wt, &["rev-parse", "HEAD"]);
+    git(&wt, &["add", "mine"]);
+    git(&wt, &["commit", "-q", "-m", "mine"]);
+    let own = git(&wt, &["rev-parse", "HEAD"]);
     rig.advance_phase();
     let out = rig.ok(None, &["up", "rook"]);
     assert!(
         out.contains("rook: 1 behind phase/P-1, left alone: its branch holds commits of its own"),
         "{out}"
     );
-    assert_eq!(rig.git_in(&wt, &["rev-parse", "HEAD"]), own);
+    assert_eq!(git(&wt, &["rev-parse", "HEAD"]), own);
 }
 
 /// The one rebase `ris up` does: a seat's sandbox refuses writes to a
@@ -625,9 +611,9 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
     rig.ok(None, &["up", "rook"]);
     let wt = rig.repo.with_file_name("repo-rook");
     fs::write(wt.join("mine"), "work\n").unwrap();
-    rig.git_in(&wt, &["add", "mine"]);
-    rig.git_in(&wt, &["commit", "-q", "-m", "mine"]);
-    let own = rig.git_in(&wt, &["rev-parse", "HEAD"]);
+    git(&wt, &["add", "mine"]);
+    git(&wt, &["commit", "-q", "-m", "mine"]);
+    let own = git(&wt, &["rev-parse", "HEAD"]);
 
     // The phase branch gains a commit that adds a rules file, made in a
     // worktree of its own that is then removed.
@@ -641,9 +627,9 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
         "phase/P-1",
     ]);
     fs::write(side.join("AGENTS.md"), "rules\n").unwrap();
-    rig.git_in(&side, &["add", "AGENTS.md"]);
-    rig.git_in(&side, &["commit", "-q", "-m", "rules"]);
-    let tip = rig.git_in(&side, &["rev-parse", "HEAD"]);
+    git(&side, &["add", "AGENTS.md"]);
+    git(&side, &["commit", "-q", "-m", "rules"]);
+    let tip = git(&side, &["rev-parse", "HEAD"]);
     rig.git(&["update-ref", "refs/heads/phase/P-1", &tip]);
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
@@ -654,7 +640,7 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
         "{out}"
     );
     assert!(out.contains("left alone: its agent is running"), "{out}");
-    assert_eq!(rig.git_in(&wt, &["rev-parse", "HEAD"]), own);
+    assert_eq!(git(&wt, &["rev-parse", "HEAD"]), own);
 
     // Stopped: rebased, with its own commit on top of the phase branch.
     rig.stop_all();
@@ -666,8 +652,8 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
         out.contains("rook: rebased onto phase/P-1 over its change to AGENTS.md"),
         "{out}"
     );
-    assert_eq!(rig.git_in(&wt, &["rev-parse", "HEAD^"]), tip);
-    assert_eq!(rig.git_in(&wt, &["log", "-1", "--format=%s"]), "mine");
+    assert_eq!(git(&wt, &["rev-parse", "HEAD^"]), tip);
+    assert_eq!(git(&wt, &["log", "-1", "--format=%s"]), "mine");
     assert_eq!(head_branch(&wt), "rook");
     assert_eq!(fs::read_to_string(wt.join("AGENTS.md")).unwrap(), "rules\n");
     assert_eq!(fs::read_to_string(wt.join("mine")).unwrap(), "work\n");
@@ -689,10 +675,10 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     rig.ok(Some("rook"), &["claim", "I-1"]);
     let wt = rig.repo.with_file_name("repo-rook");
     fs::write(wt.join("shared"), "rook's\n").unwrap();
-    rig.git_in(&wt, &["add", "shared"]);
-    rig.git_in(&wt, &["commit", "-q", "-m", "mine"]);
-    let own = rig.git_in(&wt, &["rev-parse", "HEAD"]);
-    let fork = rig.git_in(&wt, &["rev-parse", "HEAD^"]);
+    git(&wt, &["add", "shared"]);
+    git(&wt, &["commit", "-q", "-m", "mine"]);
+    let own = git(&wt, &["rev-parse", "HEAD"]);
+    let fork = git(&wt, &["rev-parse", "HEAD^"]);
 
     // The phase branch adds a rules file and the same file, differently.
     let side = rig.repo.with_file_name("repo-side");
@@ -706,9 +692,9 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     ]);
     fs::write(side.join("AGENTS.md"), "rules\n").unwrap();
     fs::write(side.join("shared"), "the phase's\n").unwrap();
-    rig.git_in(&side, &["add", "AGENTS.md", "shared"]);
-    rig.git_in(&side, &["commit", "-q", "-m", "rules"]);
-    let tip = rig.git_in(&side, &["rev-parse", "HEAD"]);
+    git(&side, &["add", "AGENTS.md", "shared"]);
+    git(&side, &["commit", "-q", "-m", "rules"]);
+    let tip = git(&side, &["rev-parse", "HEAD"]);
     rig.git(&["update-ref", "refs/heads/phase/P-1", &tip]);
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
@@ -728,9 +714,9 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
 
     // The worktree is on the phase branch, still on the seat's branch,
     // and the commit is kept.
-    assert_eq!(rig.git_in(&wt, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(&wt, &["rev-parse", "HEAD"]), tip);
     assert_eq!(head_branch(&wt), "rook");
-    assert_eq!(rig.git_in(&wt, &["rev-parse", &kept]), own);
+    assert_eq!(git(&wt, &["rev-parse", &kept]), own);
     assert_eq!(fs::read_to_string(wt.join("AGENTS.md")).unwrap(), "rules\n");
 
     // The seat is told, about its item, the cherry-pick that brings the
@@ -751,7 +737,7 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
         .args(["cherry-pick", &range])
         .run();
     assert!(!pick.status.success());
-    let unmerged = rig.git_in(&wt, &["diff", "--name-only", "--diff-filter=U"]);
+    let unmerged = git(&wt, &["diff", "--name-only", "--diff-filter=U"]);
     assert_eq!(unmerged, "shared");
 }
 
@@ -1399,8 +1385,8 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     rig.ok(None, &["up", "rook"]);
     let wt = rig.repo.with_file_name("repo-rook");
     fs::write(wt.join("shared"), "rook's\n").unwrap();
-    rig.git_in(&wt, &["add", "shared"]);
-    rig.git_in(&wt, &["commit", "-q", "-m", "mine"]);
+    git(&wt, &["add", "shared"]);
+    git(&wt, &["commit", "-q", "-m", "mine"]);
 
     // The phase branch adds the same file, differently.
     let side = rig.repo.with_file_name("repo-side");
@@ -1413,9 +1399,9 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
         "phase/P-1",
     ]);
     fs::write(side.join("shared"), "the phase's\n").unwrap();
-    rig.git_in(&side, &["add", "shared"]);
-    rig.git_in(&side, &["commit", "-q", "-m", "theirs"]);
-    let tip = rig.git_in(&side, &["rev-parse", "HEAD"]);
+    git(&side, &["add", "shared"]);
+    git(&side, &["commit", "-q", "-m", "theirs"]);
+    let tip = git(&side, &["rev-parse", "HEAD"]);
     rig.git(&["update-ref", "refs/heads/phase/P-1", &tip]);
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
@@ -1423,10 +1409,8 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     rig.until_seats(&["rook"], "rook stopped", |r| {
         r.events("run_stopped").len() == 1
     });
-    let rebase = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
+    let rebase = common::built::git_command(&wt)
         .args(["rebase", "phase/P-1"])
-        .current_dir(&wt)
         .run();
     assert!(!rebase.status.success(), "the rebase stops on the conflict");
     assert_eq!(head_branch(&wt), "HEAD", "git leaves the head detached");
@@ -1470,7 +1454,7 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
         told.contains("a rebase of rook onto phase/P-1 is unfinished in your worktree"),
         "{told}"
     );
-    let unmerged = rig.git_in(&wt, &["diff", "--name-only", "--diff-filter=U"]);
+    let unmerged = git(&wt, &["diff", "--name-only", "--diff-filter=U"]);
     assert_eq!(unmerged, "shared", "the rebase is left as it was");
 }
 
@@ -1724,23 +1708,18 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
 
     let tree = rig.repo.with_file_name("repo-rook");
     fs::write(tree.join("work.txt"), "the work\n").unwrap();
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&tree)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
-    };
-    git(&["add", "-A"]);
-    git(&[
-        "commit",
-        "-q",
-        "-m",
-        "feat: the work",
-        "-m",
-        "Item: I-1\nAgent: rook",
-    ]);
+    git(&tree, &["add", "-A"]);
+    git(
+        &tree,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "feat: the work",
+            "-m",
+            "Item: I-1\nAgent: rook",
+        ],
+    );
 
     let handed = common::worked(&tree, "rook", &["done", "I-1"]);
     let out = String::from_utf8_lossy(&handed.stdout);
