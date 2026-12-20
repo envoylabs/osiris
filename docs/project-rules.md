@@ -255,7 +255,11 @@ are kept under `tools/`:
 - `test-starts`: `bash tools/test-starts.sh`, which builds the test
   programs with `cargo test --no-run` (its arguments go to cargo; with
   none, `--workspace`) and times each program's first and second start,
-  one line for each. Reads only.
+  one line for each. It is not declared `reads_only`: the build writes
+  `target/` (and `Cargo.lock` where it is stale) and compiles and runs
+  the tree's build scripts, so only a lead or a builder runs it, in its
+  own worktree, and an auditor or an advisor, which has no worktree and
+  would build in the checkout it runs from, is refused it.
 
 The lines that declare it:
 
@@ -263,7 +267,6 @@ The lines that declare it:
 [tools.test-starts]
 command = "bash tools/test-starts.sh"
 about = "times each test program's first and second start; arguments go to cargo test --no-run"
-reads_only = true
 ```
 
 It reads no process list. Whether a seat's sandbox shows one was not

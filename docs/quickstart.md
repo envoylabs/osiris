@@ -372,13 +372,15 @@ as timing a program. A seat's allow list holds `ris` and little more,
 and allowing it an interpreter on any script would let it run anything;
 a tool is one named command instead, which you declare. Each is a name,
 a `command`, a line `about` saying what it is for, and, for a tool that
-changes nothing, `reads_only = true`:
+changes no file at all, `reads_only = true`. A tool that builds is not
+one: a build writes its target directory and runs the tree's build
+scripts. This repository's `test-starts` builds the test programs, so
+its declaration has no `reads_only` line:
 
 ```toml
 [tools.test-starts]
 command = "bash tools/test-starts.sh"
 about = "times each test program's first and second start; arguments go to cargo test --no-run"
-reads_only = true
 ```
 
 `ris tool` lists them, and `ris tool <name> [arguments]` runs one in

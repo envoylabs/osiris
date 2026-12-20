@@ -44,9 +44,11 @@ pub struct ToolConfig {
     pub command: String,
     /// What it is for, in one line, as `ris tool` lists it.
     pub about: String,
-    /// That it changes nothing: only such a tool may be run by a seat
-    /// that never writes to the tree. Without the line, it may change
-    /// files.
+    /// That it changes no file at all, a build directory included, and
+    /// runs nothing of the tree's that might (a tool that builds is not
+    /// one): only such a tool may be run by a seat that never writes to
+    /// the tree, and so has no worktree of its own. Without the line, it
+    /// may change files.
     #[serde(default)]
     pub reads_only: bool,
 }
