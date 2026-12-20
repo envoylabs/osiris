@@ -327,3 +327,53 @@ fn a_commit_given_by_any_name_is_its_full_hash() {
     let why = refusal(full_hash(&p, "no-such-ref").map(|_| ())).unwrap();
     assert!(why.contains("no-such-ref names no commit"), "{why}");
 }
+
+/// A merge from the main checkout given `--commit` a short hash records
+/// the item merged at the commit's full hash, so that a lookup by the
+/// hash git blame gives finds it.
+#[test]
+fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
+    let p = own::project("merge-recorded-full");
+    own::git_repo(&p);
+    // No checks: what is shown is what the merge records, not a check.
+    std::fs::write(p.root.join(".osiris/checks.toml"), "").unwrap();
+    let p = ris::project::Project::open(&p.root).unwrap();
+    own::open(&p, "a phase");
+    own::add(&p, "a note");
+    let item = ItemId(1);
+    let heron = || AgentName("heron".to_owned());
+    run(
+        &p,
+        &Command::Claim {
+            item,
+            agent: heron(),
+        },
+    );
+    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
+    run(
+        &p,
+        &Command::Done {
+            item,
+            by: heron(),
+            evidence: vec![evidence],
+        },
+    );
+    std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
+    let full = own::commit(&p, &["notes.txt"], "a note\n\nItem: I-1\nAgent: heron");
+
+    // Mutable by interface: `super::merge` takes the project as
+    // `ris::project::Project::run` does, to append to the store.
+    let mut opened = ris::project::Project::open(&p.root).unwrap();
+    super::merge(&mut opened, item, Some(&full[..7]), None).expect("the merge lands");
+    let recorded: Vec<String> = p
+        .load()
+        .unwrap()
+        .log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::ItemMerged { commit, .. } => Some(commit.0.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(recorded, [full]);
+}

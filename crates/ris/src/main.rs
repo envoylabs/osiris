@@ -1291,25 +1291,35 @@ fn exit_code(e: &CliError) -> u8 {
     }
 }
 
-/// The dispatch: find the project and who is asking, refuse what the
-/// seat's role rules out, and call the function named for the command.
+/// The dispatch: find the project and who is asking, from the working
+/// directory and the environment, and run the command as them.
 fn run(cli: &Cli) -> Result<Output, CliError> {
     let cwd = std::env::current_dir()?;
     if let Some(out) = run_anywhere(&cli.command, &cwd) {
         return out;
     }
-    let mut p = Project::find(&cwd)?;
+    let p = Project::find(&cwd)?;
     let actor = p.actor()?;
-    cmd::role::forbidden_by_role(&p, &actor, &cli.command)?;
+    run_as(cli, p, &actor)
+}
+
+/// The command `cli` run by `actor` in `p`: refuse what the seat's role
+/// rules out before anything else, and call the function named for the
+/// command.
+// Mutable by interface: `ris::project::Project::run` appends to the
+// store through `&mut self`, and the commands dispatched here take the
+// project so.
+fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> {
+    cmd::role::forbidden_by_role(&p, actor, &cli.command)?;
     if let Cmd::Window { file } = &cli.command {
-        return cmd::map::window(&actor, file);
+        return cmd::map::window(actor, file);
     }
     if let Cmd::Ui { view, hold: true } = &cli.command {
-        return cmd::ui::hold(&p, &actor, window_view(view));
+        return cmd::ui::hold(&p, actor, window_view(view));
     }
     // D-48: the person's ris catches up with the last merge before it
     // does anything else. A seat's never does: it runs in a sandbox.
-    if actor == Actor::Person
+    if *actor == Actor::Person
         && !matches!(cli.command, Cmd::Install)
         && let Some(cfg) = &p.config.install
     {
@@ -1321,7 +1331,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         );
         cmd::install::catch_up(&p, cfg, closing)?;
     }
-    let (p, actor, json) = (&mut p, &actor, cli.json);
+    let (p, json) = (&mut p, cli.json);
 
     match &cli.command {
         Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),

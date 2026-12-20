@@ -673,3 +673,64 @@ fn the_data_keys_of_status_and_verify_are_pinned() {
         "{verified}"
     );
 }
+
+/// The dispatch asks the role before anything runs: each command an
+/// advisor is refused leaves the log as it was, though the same command
+/// from the person would write to it.
+#[test]
+fn a_command_refused_to_an_advisor_writes_nothing() {
+    let p = own::project("main-advisor-writes-nothing");
+    std::fs::write(
+        p.root.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [agents.heron]\nrole = \"lead\"\n\
+         [agents.owl]\nrole = \"advisor\"\n",
+    )
+    .unwrap();
+    let p = ris::project::Project::open(&p.root).unwrap();
+    own::open(&p, "a phase");
+    own::add(&p, "an item");
+    let length = || p.read_from(0).unwrap().len();
+    let as_ = |actor: &Actor, args: &[&str]| {
+        let cli =
+            <crate::Cli as clap::Parser>::try_parse_from([&["ris"][..], args].concat()).unwrap();
+        super::run_as(&cli, ris::project::Project::open(&p.root).unwrap(), actor)
+    };
+    let owl = Actor::Agent(AgentName("owl".to_owned()));
+    let before = length();
+    for args in [
+        &["claim", "I-1"][..],
+        &["done", "I-1"],
+        &["merge", "I-1"],
+        &["release", "I-1"],
+        &["audit", "I-1"],
+        &[
+            "decision",
+            "raise",
+            "--about",
+            "I-1",
+            "--question",
+            "q",
+            "--option",
+            "a",
+            "--option",
+            "b",
+        ],
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+        &["item", "supersede", "I-1", "--by", "I-1"],
+        &["action", "raise", "x", "--done-when", "y"],
+    ] {
+        let refused = as_(&owl, args);
+        assert!(
+            matches!(refused, Err(CliError::RoleForbids { .. })),
+            "ris {}: {:?}",
+            args.join(" "),
+            refused.map(|out| out.text)
+        );
+        assert_eq!(length(), before, "ris {} wrote to the log", args.join(" "));
+    }
+    // A command the dispatch lets through is written, so the length read
+    // above would show a write.
+    as_(&Actor::Person, &["item", "add", "another item"]).expect("the person adds an item");
+    assert_eq!(length(), before + 1);
+}
