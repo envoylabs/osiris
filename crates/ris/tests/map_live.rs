@@ -5,32 +5,17 @@
 //! window.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use ris::map_live::Follower;
 use ris::progress::Moment;
 use ris::project::Project;
 use serde_json::Value;
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);

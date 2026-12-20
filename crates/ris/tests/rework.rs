@@ -5,12 +5,12 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::Value;
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -27,16 +27,6 @@ fn json(dir: &Path, args: &[&str]) -> Value {
     let mut all = vec!["--json"];
     all.extend_from_slice(args);
     serde_json::from_str::<Value>(&ok(dir, "person", &all)).unwrap()["data"].clone()
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-    String::from_utf8(out.stdout).unwrap()
 }
 
 #[test]

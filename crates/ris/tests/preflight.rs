@@ -10,7 +10,7 @@ use common::Run;
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 struct Rig {
     repo: PathBuf,
@@ -56,12 +56,7 @@ impl Rig {
     }
 
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
+        common::built::git(&self.repo, args);
     }
 
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {

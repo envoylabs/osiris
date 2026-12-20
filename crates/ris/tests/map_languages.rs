@@ -7,27 +7,13 @@
 
 use crate::common;
 use common::Run;
+use common::built::git;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
 
 /// `ris` as anyone at all: outside a project no seat is needed.
 fn anyone(dir: &Path, args: &[&str]) -> Output {

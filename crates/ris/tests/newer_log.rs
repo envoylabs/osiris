@@ -12,10 +12,11 @@
 
 use crate::common;
 use common::Run;
+use common::built::git;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// Records the arguments it was run with, one to a line, beside itself:
 /// the last run's in `handed`, and every run's in `handed-all`, each
@@ -92,18 +93,7 @@ impl Rig {
     }
 
     fn git(&self, args: &[&str]) {
-        self.git_in(&self.repo, args);
-    }
-
-    /// `git <args>` in `dir`, and what it printed, trimmed.
-    fn git_in(&self, dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(dir)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        git(&self.repo, args);
     }
 
     /// `ris <args>` in `dir` as `agent`, with the stand-ins first on PATH.
@@ -245,11 +235,11 @@ impl Drop for Rig {
 /// rook's I-1 committed in its worktree `tree`, with its trailers, with
 /// a file of the work and the file the check `ran` leaves, so that the
 /// check run on the commit changes nothing in the worktree.
-fn commit_work(rig: &Rig, tree: &Path) -> String {
+fn commit_work(tree: &Path) -> String {
     fs::write(tree.join("work"), "done\n").unwrap();
     fs::write(tree.join("check-ran"), "").unwrap();
-    rig.git_in(tree, &["add", "-A"]);
-    rig.git_in(
+    git(tree, &["add", "-A"]);
+    git(
         tree,
         &[
             "commit",
@@ -260,7 +250,7 @@ fn commit_work(rig: &Rig, tree: &Path) -> String {
             "Item: I-1\nAgent: rook",
         ],
     );
-    rig.git_in(tree, &["rev-parse", "HEAD"])
+    git(tree, &["rev-parse", "HEAD"])
 }
 
 fn said(out: &Output) -> String {
@@ -346,8 +336,8 @@ fn done_meeting_an_unknown_kind_runs_no_check_and_says_so_plainly() {
     let claimed = rig.ris_in(&tree, "rook", &["claim", "I-1"]);
     assert!(claimed.status.success(), "{}", said(&claimed));
     fs::write(tree.join("work"), "done\n").unwrap();
-    rig.git_in(&tree, &["add", "-A"]);
-    rig.git_in(
+    git(&tree, &["add", "-A"]);
+    git(
         &tree,
         &[
             "commit",
@@ -391,8 +381,8 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     fs::write(tree.join("work"), "done\n").unwrap();
     fs::write(tree.join("first-ran"), "").unwrap();
     fs::write(tree.join("second-ran"), "").unwrap();
-    rig.git_in(&tree, &["add", "-A"]);
-    rig.git_in(
+    git(&tree, &["add", "-A"]);
+    git(
         &tree,
         &[
             "commit",
@@ -521,8 +511,8 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     rook(&["claim", "I-1"]);
-    let commit = commit_work(&rig, &tree);
-    let phase = rig.git_in(
+    let commit = commit_work(&tree);
+    let phase = git(
         &rig.repo,
         &["for-each-ref", "--format=%(refname)", "refs/heads/phase"],
     );
@@ -567,7 +557,7 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
         "{text}"
     );
     rig.unplant(seq);
-    assert_eq!(rig.git_in(&rig.repo, &["rev-parse", &phase]), commit);
+    assert_eq!(git(&rig.repo, &["rev-parse", &phase]), commit);
     assert!(rig.events("item_merged").is_empty());
     let checked = rig.events("merge_checked");
     assert_eq!(checked.len(), 1, "{checked:?}");
@@ -611,9 +601,9 @@ fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
     // The commit leaves out the file the merge's check writes, so the
     // merge's run of the check passes and the merge is then refused for
     // the file it left: checks passed, and the phase branch did not move.
-    rig.git_in(&tree, &["add", "-A"]);
+    git(&tree, &["add", "-A"]);
     let trailers = "Item: I-1\nAgent: rook";
-    rig.git_in(
+    git(
         &tree,
         &["commit", "-q", "-m", "feat: the work", "-m", trailers],
     );
@@ -634,8 +624,8 @@ fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
     // The commit is amended, and git, not a merge, puts it on the phase
     // branch.
     fs::write(tree.join("work"), "something else\n").unwrap();
-    rig.git_in(&tree, &["add", "-A"]);
-    rig.git_in(
+    git(&tree, &["add", "-A"]);
+    git(
         &tree,
         &[
             "commit",
@@ -647,8 +637,8 @@ fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
             trailers,
         ],
     );
-    let amended = rig.git_in(&tree, &["rev-parse", "HEAD"]);
-    let phase = rig.git_in(
+    let amended = git(&tree, &["rev-parse", "HEAD"]);
+    let phase = git(
         &rig.repo,
         &["for-each-ref", "--format=%(refname)", "refs/heads/phase"],
     );

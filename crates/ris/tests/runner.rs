@@ -6,21 +6,13 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 
 use crate::common;
 use common::Run;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
+use common::built::git;
 
 /// `ris <args>` in `dir` as `agent`, with `bin`, which holds the fake
 /// agent, first on PATH.

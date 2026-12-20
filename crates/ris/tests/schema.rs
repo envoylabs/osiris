@@ -48,17 +48,7 @@ impl Run {
     }
 
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(
-            out.status.success(),
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        common::built::git(&self.repo, args);
     }
 
     fn command(&self, dir: &Path, agent: Option<&str>) -> Command {

@@ -5,26 +5,12 @@
 //! does not move.
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
+use std::process::Output;
 
 /// `ris` as the person with git's identity off: no global or system
 /// config, nothing in the environment, and `user.useConfigOnly` so git

@@ -12,7 +12,7 @@ use common::Run;
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 
@@ -61,12 +61,7 @@ impl Rig {
     }
 
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
+        common::built::git(&self.repo, args);
     }
 
     fn ris(&self, args: &[&str]) -> Output {
@@ -218,14 +213,7 @@ fn a_seat_waiting_with_a_done_item_is_started_at_once_by_up() {
     );
     rig.ok(&["down", "--at-commit", "rook"]);
     fs::write(tree.join("work.txt"), "work\n").unwrap();
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&tree)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
-    };
+    let git = |args: &[&str]| common::built::git(&tree, args);
     git(&["add", "-A"]);
     git(&[
         "commit",

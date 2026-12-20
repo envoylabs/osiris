@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::common;
+use common::built::git;
 use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -77,16 +78,6 @@ fn project(name: &str) -> PathBuf {
 }
 
 /// `git <args>` in `dir`, which is to succeed.
-fn git(dir: &Path, args: &[&str]) {
-    use common::Run;
-    let out = std::process::Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
-
 #[test]
 fn each_refusal_holds_and_nothing_is_retired_by_a_refused_command() {
     let dir = project("refusals");

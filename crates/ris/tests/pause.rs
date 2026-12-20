@@ -2,20 +2,10 @@
 //! what they hold, without typing into an agent's prompt.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
-
-/// `git <args>` in `dir`, which is to succeed.
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);

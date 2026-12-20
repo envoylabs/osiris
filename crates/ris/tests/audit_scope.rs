@@ -10,6 +10,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
@@ -23,26 +24,11 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// `git <args>` in `dir`, which is to succeed.
-fn git_in(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 /// A commit of `note.txt`, written afresh, for `item`, with its trailers.
 fn commit_note(dir: &Path, item: &str) {
     fs::write(dir.join("note.txt"), format!("{item} done\n")).unwrap();
-    git_in(dir, &["add", "note.txt"]);
-    git_in(
+    git(dir, &["add", "note.txt"]);
+    git(
         dir,
         &[
             "commit",
@@ -254,10 +240,10 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     let dir = std::env::temp_dir().join(format!("ris-audit-scope-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    git_in(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["init", "-q", "-b", "main"]);
     fs::write(dir.join("README"), "base\n").unwrap();
-    git_in(&dir, &["add", "-A"]);
-    git_in(&dir, &["commit", "-q", "-m", "base"]);
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
     ok(&dir, "person", &["init"]);
     let config = dir.join(".osiris/config.toml");
     fs::write(

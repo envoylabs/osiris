@@ -5,22 +5,13 @@
 //! A failed build leaves the last good program in place.
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 use std::fs;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
+use std::process::{Output, Stdio};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> Output {
     let out = ris(dir, agent, args);
