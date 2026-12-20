@@ -1129,6 +1129,72 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
     assert_eq!(State::fold(&h.log).unwrap().items, h.state.items);
 }
 
+/// I-3 depends on I-1 directly: I-1 is retired only with I-3, and no
+/// item that is not there is retired.
+#[test]
+fn an_item_waited_on_directly_is_retired_only_with_its_waiter() {
+    let h = item_in(ItemStateKind::Ready)
+        .after(&Command::ItemAdd {
+            tag: crate::command::Tag::Open,
+            goal: t("built on the first"),
+            checks: vec![],
+            depends_on: vec![ItemId(1)],
+            carries: vec![],
+            reworks: Rework::Unstated,
+        })
+        .unwrap();
+    assert!(matches!(
+        h.after(&retire(&[1], Actor::Person)),
+        Err(Refusal::RetireWaitedOn { item: ItemId(1), waiting }) if waiting == [ItemId(3)]
+    ));
+    assert!(matches!(
+        h.after(&retire(&[99], Actor::Person)),
+        Err(Refusal::UnknownItem(ItemId(99)))
+    ));
+    let retired = h.after(&retire(&[1, 3], Actor::Person)).unwrap();
+    assert!(matches!(
+        retired.state.items[&ItemId(3)].state,
+        ItemState::Retired { .. }
+    ));
+}
+
+/// A retired item, left in the backlog by the phase that closed, is
+/// neither brought into the next phase nor tagged for any phase.
+#[test]
+fn a_retired_item_is_neither_brought_in_nor_tagged() {
+    let next = item_in(ItemStateKind::Retired)
+        .after(&Command::PhaseClose)
+        .and_then(|h| {
+            h.after(&Command::PhaseOpen {
+                goal: t("next"),
+                move_on: false,
+                branch: None,
+            })
+        })
+        .unwrap();
+    let refused = |c: Command| {
+        matches!(
+            next.after(&c),
+            Err(Refusal::IllegalItemTransition {
+                item: ItemId(1),
+                state: "retired",
+                ..
+            })
+        )
+    };
+    assert!(refused(Command::BringIn {
+        item: ItemId(1),
+        actor: Actor::Person,
+    }));
+    for phase in [Some(PhaseId(3)), None] {
+        assert!(refused(Command::Tag {
+            item: ItemId(1),
+            phase,
+            actor: Actor::Person,
+        }));
+    }
+}
+
 /// The reverse index is a second copy of facts the log already
 /// holds, so it is checked against a full scan after every command
 /// of a long pseudo-random history of adds, dependencies, decisions
@@ -1556,6 +1622,33 @@ fn a_person_action_blocks_or_informs_and_only_the_person_does_it() {
     assert_eq!(h.state.items[&ItemId(1)].state, ItemState::Ready);
     assert_eq!(h.state.check_index(), Ok(()));
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// Only the person gives an action a check: the person's own ris runs
+/// it.
+#[test]
+fn only_the_person_gives_an_action_a_check() {
+    let h = item_in(ItemStateKind::Ready)
+        .after(&Command::RaiseAction {
+            by: Actor::Person,
+            what: t("add rook"),
+            done_when: t("rook is in the config"),
+            blocks: vec![ItemId(1)],
+            informs: vec![],
+        })
+        .unwrap();
+    let a = crate::ids::ActionId(1);
+    let check = |by| Command::SetActionCheck {
+        action: a,
+        by,
+        check: t("true"),
+    };
+    assert_eq!(
+        h.after(&check(Actor::Agent(agent("heron")))).err(),
+        Some(Refusal::ActionIsForThePerson(a))
+    );
+    let checked = h.after(&check(Actor::Person)).unwrap();
+    assert!(checked.state.actions[&a].check.is_some());
 }
 
 /// An item blocked on a decision and an action together becomes
@@ -2505,6 +2598,28 @@ fn closing_a_phase_clears_the_tag_of_what_has_not_merged() {
             Structure::PhaseClosed { .. }
         ]
     ));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// A substantive decision still open does not hold the close: the phase
+/// closes with the item set aside on it, which keeps waiting, with no
+/// phase, and the decision stays in the person's queue.
+#[test]
+fn a_phase_closes_holding_an_item_set_aside_on_an_open_decision() {
+    let mut h = item_in(ItemStateKind::Blocked);
+    h.must(Command::PhaseClose);
+    assert!(matches!(
+        h.state.phases[&PhaseId(1)].state,
+        PhaseState::Closed { .. }
+    ));
+    assert_eq!(
+        h.state.items[&ItemId(1)].state,
+        ItemState::Blocked {
+            on: vec![Blocker::Decision(DecisionId(1))]
+        }
+    );
+    assert_eq!(phases(&h, 1), (None, Some(PhaseId(1))));
+    assert_eq!(h.state.decisions[&DecisionId(1)].state, DecisionState::Open);
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 

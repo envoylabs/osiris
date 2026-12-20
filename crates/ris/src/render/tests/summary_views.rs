@@ -20,8 +20,8 @@ use crate::config::{Role, SpotScope};
 use crate::page_schema::validate_data;
 use crate::project::Loaded;
 use crate::written::{
-    add, after, agent, claim, decide, depending, done, loaded_with, never_run, open, raise, seat,
-    supersede,
+    add, after, agent, claim, decide, depending, done, loaded_with, never_run, open, raise,
+    raise_action, retire_all, reworking, seat, supersede,
 };
 
 /// The seats of a project made with the template.
@@ -389,6 +389,36 @@ fn with_no_phase_open_the_summary_says_so_and_names_the_next_step() {
     assert!(text.contains("no items in this phase yet"), "{text}");
 }
 
+/// Before the first phase opens, the summary lists the items tagged for
+/// it, and counts the rest, an item tagged for a later phase among them.
+#[test]
+fn with_no_phase_open_the_summary_lists_what_the_next_phase_opens_with() {
+    use ris_core::ids::PhaseId;
+    let l = written([
+        add("someday", Tag::None),
+        add("first", Tag::Phase(PhaseId(1))),
+        add("second", Tag::Phase(PhaseId(2))),
+        add("also first", Tag::Phase(PhaseId(1))),
+    ]);
+    let out = summary_of(&l, TEMPLATE_SEATS, false);
+    let text = &out.text;
+    assert!(text.starts_with("no phase is open"), "{text}");
+    assert!(
+        text.contains("2 item(s) tagged for P-1, which has them when it opens:"),
+        "{text}"
+    );
+    assert!(
+        text.contains("I-2") && text.contains("I-4") && !text.contains("I-3 "),
+        "{text}"
+    );
+    assert!(
+        text.contains("2 item(s) and 0 open decision(s) outside the next phase are not shown"),
+        "{text}"
+    );
+    assert_eq!(out.json["next_phase"]["phase"], "P-1");
+    assert_eq!(ids(&out.json["next_phase"]["items"]), ["I-2", "I-4"]);
+}
+
 #[test]
 fn summary_shows_the_open_phase_and_counts_the_rest() {
     // P-2 has its own item; the summary shows only it.
@@ -734,4 +764,84 @@ fn a_waiting_item_has_one_state_on_every_screen() {
         .clone();
     assert_eq!(item["state"], "ready", "the stored state is unchanged");
     assert_eq!(item["waiting_on"], json!(["I-1"]));
+}
+
+/// Every phase's summary leaves retired items out, though they sit in
+/// the backlog beside an item still wanted, which it shows; its report
+/// counts them.
+#[test]
+fn every_phase_s_summary_leaves_retired_items_out_and_counts_them() {
+    let l = written([
+        open("first"),
+        add("done never merged", Tag::Open),
+        add("set aside", Tag::Open),
+        add("never started", Tag::Open),
+        add("still wanted", Tag::Open),
+        claim(1, "heron"),
+        done(1, "heron"),
+        claim(2, "heron"),
+        set_aside(2, "which way"),
+        retire_all(&[1, 2, 3], "not needed"),
+        Command::PhaseClose,
+        open("second"),
+    ]);
+    let all = summary_of(&l, HERON, true).text;
+    for goal in ["done never merged", "set aside", "never started"] {
+        assert!(!all.contains(goal), "{goal} is in summary --all: {all}");
+    }
+    assert!(all.contains("still wanted"), "{all}");
+    assert!(all.contains("retired: 3 items"), "{all}");
+}
+
+/// A rework is an edge of its own kind, from the merged item to the
+/// item that reworks it, drawn with its own line.
+#[test]
+fn a_rework_is_an_edge_of_its_own_kind() {
+    let l = written(
+        [open("rework"), add("first", Tag::Open)]
+            .into_iter()
+            .chain(worked(1))
+            .chain([reworking("fix first", 1)]),
+    );
+    let out = summary_of(&l, HERON, false);
+    assert_eq!(
+        out.json["graph"]["edges"],
+        json!([{ "from": "I-1", "to": "I-2", "kind": "reworks" }])
+    );
+    assert!(out.text.contains("└┈┈ I-2"), "{}", out.text);
+}
+
+/// A person action is drawn as an edge to each item it links: one that
+/// blocks to the item that waits for it, one that informs to the item
+/// that goes ahead.
+#[test]
+fn a_person_action_is_drawn_to_what_it_blocks_and_what_it_informs() {
+    let l = written([
+        open("actions"),
+        add("the runner", Tag::Open),
+        add("go", Tag::Open),
+        raise_action("add a builder seat", "ris status lists it", &[1], &[2]),
+    ]);
+    assert_eq!(
+        summary_of(&l, HERON, false).json["graph"]["edges"],
+        json!([
+            { "from": "A-1", "to": "I-1", "kind": "blocks" },
+            { "from": "A-1", "to": "I-2", "kind": "informs" },
+        ])
+    );
+}
+
+/// What the person's action checks did, as the shell hands it over, is
+/// the summary's first lines.
+#[test]
+fn the_summary_opens_with_what_the_action_checks_did() {
+    let l = written([open("checks"), add("needs the seat", Tag::Open)]);
+    let closed = vec!["A-1 closed itself: its check passed".to_owned()];
+    let out = summary(&l, &Actor::Person, false, closed, never_run(&l, HERON));
+    assert!(
+        out.text
+            .starts_with("A-1 closed itself: its check passed\n"),
+        "{}",
+        out.text
+    );
 }

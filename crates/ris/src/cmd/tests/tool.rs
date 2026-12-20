@@ -2,8 +2,6 @@
 //! auditor and an advisor, and tools that are shell commands run by the
 //! test's `sh`.
 
-use std::path::PathBuf;
-
 use ris::project::{CliError, Project};
 use ris_core::ids::{Actor, AgentName};
 
@@ -30,23 +28,16 @@ about = \"fails\"
 /// form, with the seats rook (a builder), wren (an auditor) and owl (an
 /// advisor), and `tools` as its tools file, if any.
 fn project(name: &str, tools: Option<&str>) -> Project {
-    let dir = std::env::temp_dir().join(format!("ris-tool-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir: PathBuf = std::fs::canonicalize(&dir).unwrap();
-    Project::init(&dir, false).unwrap();
-    std::fs::write(
-        dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [agents.rook]\nrole = \"builder\"\n\
+    let p = crate::cmd::own::project(&format!("tool-{name}"));
+    if let Some(tools) = tools {
+        std::fs::write(p.root.join(".osiris/tools.toml"), tools).unwrap();
+    }
+    crate::cmd::own::seated(
+        &p,
+        "[agents.rook]\nrole = \"builder\"\n\
          [agents.wren]\nrole = \"auditor\"\n\
          [agents.owl]\nrole = \"advisor\"\n",
     )
-    .unwrap();
-    if let Some(tools) = tools {
-        std::fs::write(dir.join(".osiris/tools.toml"), tools).unwrap();
-    }
-    Project::open(&dir).unwrap()
 }
 
 fn seat(name: &str) -> Actor {

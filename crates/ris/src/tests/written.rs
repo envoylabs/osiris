@@ -7,7 +7,7 @@
 
 use ris_core::command::{Choice, Command, Tag, apply, seal};
 use ris_core::event::{Event, Salt};
-use ris_core::ids::{Actor, AgentName, DecisionId, EvidenceId, Hash, ItemId};
+use ris_core::ids::{ActionId, Actor, AgentName, DecisionId, EvidenceId, Hash, ItemId};
 use ris_core::primitives::{DecisionClass, MessageKind};
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
@@ -46,6 +46,34 @@ pub(crate) fn depending(goal: &str, tag: Tag, on: &[u32]) -> Command {
     }
 }
 
+/// `ris item add <goal> --check <check>` for each of `checks`, in the
+/// open phase; none given is `--no-checks`, as the shell sends it.
+pub(crate) fn checked(goal: &str, checks: &[&str]) -> Command {
+    Command::ItemAdd {
+        tag: Tag::Open,
+        goal: text(goal),
+        checks: checks
+            .iter()
+            .map(|c| ris_core::ids::CheckId((*c).to_owned()))
+            .collect(),
+        depends_on: vec![],
+        carries: vec![],
+        reworks: ris_core::command::Rework::Unstated,
+    }
+}
+
+/// `ris item add <goal> --carries D-<decision>`, in the open phase.
+pub(crate) fn carrying(goal: &str, decision: u32) -> Command {
+    Command::ItemAdd {
+        tag: Tag::Open,
+        goal: text(goal),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![DecisionId(decision)],
+        reworks: ris_core::command::Rework::Unstated,
+    }
+}
+
 /// `ris claim I-<item>` as the seat `name`.
 pub(crate) fn claim(item: u32, name: &str) -> Command {
     Command::Claim {
@@ -64,6 +92,14 @@ pub(crate) fn done(item: u32, name: &str) -> Command {
     }
 }
 
+/// I-<item>'s merge, landed at a commit, as a merge's work records it.
+pub(crate) fn merge(item: u32) -> Command {
+    Command::Merge {
+        item: ItemId(item),
+        commit: ris_core::ids::CommitHash(format!("commit-of-{item}")),
+    }
+}
+
 /// The person's `ris item supersede I-<item> --by I-<by>`.
 pub(crate) fn supersede(item: u32, by: u32) -> Command {
     Command::Supersede {
@@ -75,10 +111,64 @@ pub(crate) fn supersede(item: u32, by: u32) -> Command {
 
 /// The person's `ris item retire I-<item> --reason <reason>`.
 pub(crate) fn retire(item: u32, reason: &str) -> Command {
+    retire_all(&[item], reason)
+}
+
+/// The person's `ris item retire <items> --reason <reason>`, the items
+/// named in the order given.
+pub(crate) fn retire_all(items: &[u32], reason: &str) -> Command {
     Command::Retire {
-        items: vec![ItemId(item)],
+        items: items.iter().copied().map(ItemId).collect(),
         reason: text(reason),
         actor: Actor::Person,
+    }
+}
+
+/// `ris item add <goal> --reworks I-<of>`, in the open phase.
+pub(crate) fn reworking(goal: &str, of: u32) -> Command {
+    Command::ItemAdd {
+        tag: Tag::Open,
+        goal: text(goal),
+        checks: vec![],
+        depends_on: vec![],
+        carries: vec![],
+        reworks: ris_core::command::Rework::Of(ItemId(of)),
+    }
+}
+
+/// The person's `ris action raise <what> --done-when <done_when>`,
+/// with `--blocks` and `--informs` each of the items numbered.
+pub(crate) fn raise_action(
+    what: &str,
+    done_when: &str,
+    blocks: &[u32],
+    informs: &[u32],
+) -> Command {
+    Command::RaiseAction {
+        by: Actor::Person,
+        what: text(what),
+        done_when: text(done_when),
+        blocks: blocks.iter().copied().map(ItemId).collect(),
+        informs: informs.iter().copied().map(ItemId).collect(),
+    }
+}
+
+/// The person's `ris action check A-<action> --command <check>`.
+pub(crate) fn action_check(action: u32, check: &str) -> Command {
+    Command::SetActionCheck {
+        action: ActionId(action),
+        by: Actor::Person,
+        check: text(check),
+    }
+}
+
+/// The person's `ris action done A-<action> --note <note>`.
+pub(crate) fn action_done(action: u32, note: &str) -> Command {
+    Command::ActionDone {
+        action: ActionId(action),
+        by: Actor::Person,
+        evidence: vec![],
+        note: Some(text(note)),
     }
 }
 
@@ -114,6 +204,33 @@ pub(crate) fn decide(decision: u32, option: usize, rationale: &str) -> Command {
         by: Actor::Person,
         chosen: Choice::Option(option),
         rationale: text(rationale),
+    }
+}
+
+/// `ris decision follow D-<decision>` by `by`.
+pub(crate) fn follow(decision: u32, by: Actor) -> Command {
+    Command::FollowUpTake {
+        decision: DecisionId(decision),
+        by,
+    }
+}
+
+/// `ris decision unfollow D-<decision>` by `by`.
+pub(crate) fn unfollow(decision: u32, by: Actor) -> Command {
+    Command::FollowUpReturn {
+        decision: DecisionId(decision),
+        by,
+    }
+}
+
+/// `ris decision followed D-<decision>` by `by`: `--item` each of the
+/// items numbered in `items`, or with none, `--none <why>`.
+pub(crate) fn followed(decision: u32, by: Actor, items: &[u32], why: Option<&str>) -> Command {
+    Command::FollowUpRecord {
+        decision: DecisionId(decision),
+        by,
+        items: items.iter().copied().map(ItemId).collect(),
+        why: why.map(text),
     }
 }
 

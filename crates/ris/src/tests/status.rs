@@ -1,5 +1,58 @@
 use super::*;
 
+/// A paused seat that is not running says it is paused on its line,
+/// beside what it holds, or beside idle where it holds nothing.
+#[test]
+fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
+    let heron = Seat {
+        seat: "heron".into(),
+        role: Role::Lead,
+        worktree: None,
+        branch: Some("heron".into()),
+        rebase: None,
+        claim: Some("I-1".into()),
+        claim_state: Some("claimed"),
+        ahead: Some(0),
+        behind: Some(0),
+        uncommitted: Some(0),
+        paused: true,
+        stop_at: Some(StopAt::Claim),
+        finishing: false,
+        running: false,
+        activity: None,
+        faults: Vec::new(),
+        stopped: None,
+        last_run: None,
+        next: None,
+        runner: "claude".into(),
+        model: None,
+        runs_name_model: true,
+        reasoning: "medium".into(),
+        person_setup: true,
+        held_by: Vec::new(),
+        work: Vec::new(),
+    };
+    let text = seat_lines(&heron, "../heron");
+    let first = text.lines().next().unwrap_or_default();
+    assert!(
+        first.starts_with("heron") && first.contains("  holds I-1") && first.ends_with("  paused"),
+        "{text}"
+    );
+    let wren = Seat {
+        seat: "wren".into(),
+        role: Role::Auditor,
+        claim: None,
+        claim_state: None,
+        ..heron
+    };
+    let text = seat_lines(&wren, "../wren");
+    let first = text.lines().next().unwrap_or_default();
+    assert!(
+        first.starts_with("wren") && first.contains("  idle") && first.ends_with("  paused"),
+        "{text}"
+    );
+}
+
 /// A running seat that is also paused says so on its own line, not
 /// at the end of the activity line beneath it.
 #[test]

@@ -182,3 +182,7 @@ pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<String
     }
     Ok(lines)
 }
+
+#[cfg(test)]
+#[path = "tests/action.rs"]
+mod tests;

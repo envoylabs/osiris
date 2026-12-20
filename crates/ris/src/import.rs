@@ -307,3 +307,7 @@ pub fn plan(
         Err(problems)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/import.rs"]
+mod tests;

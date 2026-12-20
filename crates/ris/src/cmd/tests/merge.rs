@@ -4,8 +4,8 @@ use ris_core::ids::{CommitHash, ItemId};
 use ris_core::store::StoreError;
 
 use super::{
-    CountedFrom, RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, merged_since,
-    one_commit_beyond, one_commit_from, refuse_rebase, still_at, with_next,
+    CountedFrom, RebaseOutlook, Seen, full_hash, holds_only_the_commit, merge_left_unrecorded,
+    merged_since, one_commit_beyond, one_commit_from, refuse_rebase, still_at, with_next,
 };
 use crate::cmd::own::{self, run};
 use ris_core::command::Command;
@@ -311,4 +311,19 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
         }),
     );
     assert!(matches!(newer, CliError::Store(_)), "{newer}");
+}
+
+/// `--commit` given a short hash or a ref is recorded at the commit's
+/// full hash, as git blame names it; a name that is no commit is
+/// refused.
+#[test]
+fn a_commit_given_by_any_name_is_its_full_hash() {
+    let p = crate::cmd::own::project("merge-full-hash");
+    crate::cmd::own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "base line\n").unwrap();
+    let full = crate::cmd::own::commit(&p, &["notes.txt"], "base");
+    assert_eq!(full_hash(&p, &full[..7]).unwrap(), full);
+    assert_eq!(full_hash(&p, "HEAD").unwrap(), full);
+    let why = refusal(full_hash(&p, "no-such-ref").map(|_| ())).unwrap();
+    assert!(why.contains("no-such-ref names no commit"), "{why}");
 }

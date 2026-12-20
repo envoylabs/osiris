@@ -112,6 +112,22 @@ fn with_no_mark_ris_agent_says_who_is_acting() {
     }
 }
 
+/// Unset, the refusal names RIS_AGENT, the person's way to act and the
+/// configuration's seats, so whoever lost the variable can set it.
+#[test]
+fn an_unset_ris_agent_is_refused_naming_the_person_and_the_seats() {
+    let root = Path::new("project");
+    let refused = actor_from(None, Some(root), None, root, &two_seats()).unwrap_err();
+    let CliError::NoActor(seats) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(seats, &["rook", "wren"]);
+    let said = refused.to_string();
+    for words in ["RIS_AGENT is not set", "RIS_AGENT=person", "rook", "wren"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+}
+
 /// A run is of one project: in another, which a seat's run reaches by
 /// leaving RIS_ROOT out or naming that project in it (as every test
 /// that starts ris in its own scratch project does), RIS_AGENT says

@@ -8,7 +8,7 @@ use ris_core::primitives::{DecisionClass, MessageKind};
 
 use super::{BRIEF_MAX, Rules, brief};
 use crate::project::Loaded;
-use crate::written::{add, loaded, open, seat, text};
+use crate::written::{add, loaded, open, raise_action, seat, text};
 
 /// A project's rules file, as the brief names one.
 const RULES: Rules = Rules {
@@ -213,4 +213,21 @@ fn a_carried_over_items_brief_names_the_open_phase() {
     ];
     let body = said(&claimed(commands, 1), 1);
     assert!(body.contains("project: P-2 the next goal"), "{body}");
+}
+
+/// The brief of an item a person action informs names the action, that
+/// it informs, and that it is still open.
+#[test]
+fn a_brief_names_the_person_action_that_informs_the_item() {
+    let commands = vec![
+        open("actions"),
+        add("the runner", Tag::Open),
+        add("go", Tag::Open),
+        raise_action("add a builder seat", "ris status lists it", &[1], &[2]),
+    ];
+    let body = said(&claimed(commands, 2), 2);
+    assert!(
+        body.contains("A-1 (informs) add a builder seat → open"),
+        "{body}"
+    );
 }

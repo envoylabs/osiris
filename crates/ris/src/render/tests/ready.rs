@@ -7,7 +7,9 @@ use ris_core::ids::{Actor, ItemId};
 
 use super::ready;
 use crate::project::Loaded;
-use crate::written::{add, after, loaded, open, seat};
+use crate::written::{
+    add, after, claim, depending, done, loaded, merge, open, retire_all, reworking, seat,
+};
 
 /// The id each line of `ris ready` opens with.
 pub(super) fn ids(text: &str) -> Vec<&str> {
@@ -61,4 +63,36 @@ fn a_seat_s_ready_holds_the_open_phase_s_items_and_one_brought_into_it() {
     );
     assert!(ris_core::event::verify(&brought.log).is_ok());
     assert!(brought.state.check_index().is_ok());
+}
+
+/// Retired items are offered to no one; the item kept beside them is.
+#[test]
+fn a_retired_item_is_never_offered() {
+    let l = loaded([
+        open("retire"),
+        add("base", Tag::Open),
+        depending("built on base", Tag::Open, &[1]),
+        add("kept", Tag::Open),
+        retire_all(&[1, 2], "the client dropped it"),
+    ]);
+    for reader in [Actor::Person, Actor::Agent(seat("heron"))] {
+        let text = ready(&l, &reader).text;
+        assert_eq!(ids(&text), ["I-3"], "{text}");
+    }
+}
+
+/// An item that reworks merged work is offered at once: the link holds
+/// nothing back.
+#[test]
+fn an_item_that_reworks_merged_work_is_offered() {
+    let l = loaded([
+        open("rework"),
+        add("first", Tag::Open),
+        claim(1, "heron"),
+        done(1, "heron"),
+        merge(1),
+        reworking("fix first", 1),
+    ]);
+    let text = ready(&l, &Actor::Agent(seat("heron"))).text;
+    assert_eq!(ids(&text), ["I-2"], "{text}");
 }

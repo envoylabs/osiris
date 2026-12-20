@@ -1,21 +1,21 @@
 use ris::config::Config;
-use ris::project::CliError;
+use ris::project::{CliError, Project};
+use ris_core::command::Command;
+use ris_core::ids::{Actor, CheckId, ItemId, PhaseId};
 
 use ris::onmain::{How, OnMain};
-use ris_core::ids::PhaseId;
 
 use super::{
-    BadName, bad_name_said, branch_to_merge, made_elsewhere, merged_at_made_here, merged_line,
-    not_on_main, refuse_empty_denylist,
+    BadName, DOCS_GOAL, bad_name_said, branch_to_merge, made_elsewhere, merged_at_made_here,
+    merged_line, not_on_main, open, refuse_empty_denylist, require_docs_merged,
 };
+use crate::cmd::own::{self, add, run};
 
 /// `ris phase pushed` records a closed phase's push once, at the time
 /// given, with no branch; a phase not closed, one with no such id, and a
 /// time with no offset are refused.
 #[test]
 fn a_push_is_recorded_by_hand_for_a_closed_phase_once() {
-    use crate::cmd::own;
-    use ris_core::command::Command;
     let refused = |result: Result<ris::render::Output, CliError>| match result {
         Err(e) => e.to_string(),
         Ok(out) => panic!("expected a refusal, got {}", out.text),
@@ -121,6 +121,179 @@ fn a_close_left_to_the_server_says_where_the_work_is_or_what_to_push() {
         why.contains("next: `ris phase close` merges phase/P-1 into main"),
         "{why}"
     );
+}
+
+/// A project of the test's own with the denylist filled, two declared
+/// checks, and `docs_item` as given. Not a git repository, so a phase
+/// opens with no branch.
+fn docs_project(name: &str, docs_item: bool) -> Project {
+    let made = own::project(name);
+    std::fs::write(
+        made.root.join(".osiris/config.toml"),
+        format!("denylist = [\"example client\"]\ndocs_item = {docs_item}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        made.root.join(".osiris/checks.toml"),
+        "[checks.build]\ncommand = \"true\"\n\n[checks.test]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    Project::open(&made.root).unwrap()
+}
+
+/// With `docs_item` on, a phase opens with an item to bring the docs up
+/// to date, held to every declared check, and says so; the phase may not
+/// close while that item is unmerged, and may once it is superseded.
+#[test]
+fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = docs_project("phase-docs-on", true);
+    let out = open(&mut p, "with docs", false, None).unwrap();
+    assert!(
+        out.text
+            .contains("\n  I-1 brings the docs up to date; close waits for it"),
+        "{}",
+        out.text
+    );
+    assert_eq!(out.json["docs_item"], "I-1");
+    let l = p.load().unwrap();
+    let docs = &l.state.items[&ItemId(1)];
+    assert_eq!(l.text(docs.at, "goal"), DOCS_GOAL);
+    assert!(DOCS_GOAL.starts_with("Docs describe the system as built"));
+    assert_eq!(
+        docs.checks,
+        [CheckId("build".to_owned()), CheckId("test".to_owned())],
+        "every declared check"
+    );
+
+    match require_docs_merged(&l, PhaseId(1)) {
+        Err(CliError::Other(why)) => assert!(
+            why.starts_with("refused: I-1 (the docs) is not merged"),
+            "{why}"
+        ),
+        other => panic!("expected the close to wait for the docs, got {other:?}"),
+    }
+
+    // Superseded counts as settled: the person chose another item.
+    add(&p, "docs, rewritten");
+    run(
+        &p,
+        &Command::Supersede {
+            item: ItemId(1),
+            by: ItemId(2),
+            actor: Actor::Person,
+        },
+    );
+    assert!(require_docs_merged(&p.load().unwrap(), PhaseId(1)).is_ok());
+    close_unreviewed(&mut p).unwrap();
+}
+
+/// `ris phase close --unreviewed --skip-reviews`.
+// Mutable by interface: `ris_core::store::Store::append` takes the
+// store through `&mut self`, so the close, which writes, takes its
+// project so.
+fn close_unreviewed(p: &mut Project) -> Result<ris::render::Output, CliError> {
+    super::close(
+        p,
+        true,
+        &ris::reviews::skipped(true, [false; 3]),
+        true,
+        None,
+    )
+}
+
+/// With `docs_item` off, a phase opens with no docs item, says nothing
+/// of one, and nothing about the docs holds its close.
+#[test]
+fn a_phase_opens_with_no_docs_item_where_it_is_turned_off() {
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = docs_project("phase-docs-off", false);
+    let out = open(&mut p, "without docs", false, None).unwrap();
+    assert!(!out.text.contains("docs up to date"), "{}", out.text);
+    assert!(out.json["docs_item"].is_null(), "{}", out.json);
+    let l = p.load().unwrap();
+    assert!(l.state.items.is_empty());
+    assert!(require_docs_merged(&l, PhaseId(1)).is_ok());
+    close_unreviewed(&mut p).unwrap();
+}
+
+/// A phase opens with the items tagged for it and says so, or, opened
+/// with `--move-on`, moves their tags on to the next phase and says so;
+/// its close takes the tag off each item it leaves unmerged, started or
+/// not, and says how many, and leaves an item tagged for a later phase
+/// as it is.
+#[test]
+fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the_rest() {
+    use ris_core::command::Tag;
+    use ris_core::ids::AgentName;
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = docs_project("phase-tagged", false);
+    own::add_for(&p, "one", Tag::Phase(PhaseId(1)));
+    own::add_for(&p, "two", Tag::Phase(PhaseId(1)));
+    own::add_for(&p, "later", Tag::Phase(PhaseId(2)));
+    let out = open(&mut p, "first", false, None).unwrap();
+    assert!(
+        out.text.contains("\n  2 item(s) tagged for it are in it:"),
+        "{}",
+        out.text
+    );
+    assert_eq!(out.json["brought_in"], serde_json::json!(["I-1", "I-2"]));
+    assert_eq!(out.json["moved_on"], serde_json::json!([]));
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: AgentName("heron".to_owned()),
+        },
+    );
+    let out = close_unreviewed(&mut p).unwrap();
+    // The close's data carries the phase's tally, as `ris report` gives
+    // it: I-3, added with no phase open, is carried over too
+    // (`render::report::tally`).
+    let tally = &out.json["phase"]["tally"];
+    assert_eq!(
+        [
+            &tally["opened_with"],
+            &tally["merged"],
+            &tally["carried_over"]
+        ],
+        [2, 0, 3],
+        "{}",
+        out.json
+    );
+    assert!(
+        out.text
+            .contains("\n2 item(s) not merged have no phase now"),
+        "{}",
+        out.text
+    );
+    let phase = |l: &ris::project::Loaded, item: u32| l.state.items[&ItemId(item)].phase;
+    let l = p.load().unwrap();
+    assert_eq!(
+        [phase(&l, 1), phase(&l, 2), phase(&l, 3)],
+        [None, None, Some(PhaseId(2))]
+    );
+
+    let out = open(&mut p, "second", true, None).unwrap();
+    assert!(
+        out.text
+            .contains("\n  1 item(s) tagged for it moved on to P-3:"),
+        "{}",
+        out.text
+    );
+    assert_eq!(out.json["brought_in"], serde_json::json!([]));
+    assert_eq!(out.json["moved_on"], serde_json::json!(["I-3"]));
+    assert_eq!(
+        p.load().unwrap().state.items[&ItemId(3)].phase,
+        Some(PhaseId(3))
+    );
+    std::fs::remove_dir_all(&p.root).unwrap();
 }
 
 /// The first phase is refused while the denylist is empty, as the

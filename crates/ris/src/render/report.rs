@@ -228,6 +228,10 @@ pub struct Tally {
     pub carried_over: usize,
 }
 
+#[cfg(test)]
+#[path = "tests/report.rs"]
+mod tests;
+
 /// The tally of `phase`, from the log: its merges are the `ItemMerged`
 /// events between its opening and its close (or the head, while open).
 pub fn tally(l: &Loaded, phase: PhaseId) -> Tally {

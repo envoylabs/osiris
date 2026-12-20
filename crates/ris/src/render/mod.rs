@@ -1342,6 +1342,14 @@ mod contract_tests;
 #[path = "tests/audit_queue.rs"]
 mod audit_queue_tests;
 
+#[cfg(test)]
+#[path = "tests/actions.rs"]
+mod actions_tests;
+
+#[cfg(test)]
+#[path = "tests/follow_ups.rs"]
+mod follow_ups_tests;
+
 pub fn spot_pick(pick: &crate::schema::SpotPick) -> String {
     let mut lines = vec![format!(
         "spot check {} at {}: {} place(s)",

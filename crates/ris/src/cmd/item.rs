@@ -177,15 +177,19 @@ pub(crate) fn bring_in(p: &mut Project, actor: &Actor, item: ItemId) -> Result<O
 /// `ris item changed <path>:<line>`: the item that last changed a line,
 /// from the commit `git blame` gives for it in the current checkout.
 pub(crate) fn changed(p: &Project, at: &str) -> Result<Output, CliError> {
+    changed_in(p, &std::env::current_dir()?, at)
+}
+
+/// [`changed`], with `git blame` run in the checkout `here`.
+fn changed_in(p: &Project, here: &std::path::Path, at: &str) -> Result<Output, CliError> {
     let (path, line) = file_line(at)?;
-    let here = std::env::current_dir()?;
     let range = format!("{line},{line}");
-    let blame = git(&here, &["blame", "--porcelain", "-L", &range, "--", path])
+    let blame = git(here, &["blame", "--porcelain", "-L", &range, "--", path])
         .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
     let commit = blamed_commit(&blame);
     let trailer = match commit {
         Some(c) => git(
-            &here,
+            here,
             &["log", "-1", "--format=%(trailers:key=Item,valueonly)", c],
         )
         .ok(),

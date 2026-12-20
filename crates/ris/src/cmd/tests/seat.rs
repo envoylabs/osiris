@@ -897,3 +897,55 @@ fn a_change_to_the_configuration_is_recorded_and_no_change_is_not() {
     assert_eq!(config_of(&root), was);
     assert_eq!(config_changes(&p).len(), 3);
 }
+
+/// `ris seat pause` with no seat named pauses every seat in the
+/// configuration and says which item each holding one finishes; a seat
+/// the configuration does not name is refused as unknown.
+#[test]
+fn a_pause_names_what_each_seat_finishes_and_refuses_an_unknown_seat() {
+    use crate::cmd::own::{self, add, open, run};
+    use ris_core::command::Command;
+    use ris_core::ids::{Actor, AgentName, ItemId};
+
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = own::project("seat-pause");
+    open(&p, "pause");
+    add(&p, "one");
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: AgentName("heron".to_owned()),
+        },
+    );
+    let unknown = super::set_paused(&mut p, &Actor::Person, Some("nobody"), true).err();
+    assert!(
+        matches!(&unknown, Some(CliError::UnknownAgent(name)) if name == "nobody"),
+        "{unknown:?}"
+    );
+    let out = super::set_paused(&mut p, &Actor::Person, None, true).unwrap();
+    assert_eq!(out.text, "paused: heron, wren\n  heron finishes I-1");
+    assert_eq!(
+        out.json["finishing"],
+        serde_json::json!(["heron finishes I-1"])
+    );
+    // `ris status` reads the pause from the log; resuming one seat
+    // leaves the other paused.
+    let paused = |p: &ris::project::Project| -> Vec<(String, bool)> {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .map(|s| (s.seat, s.paused))
+            .collect()
+    };
+    assert_eq!(
+        paused(&p),
+        [("heron".to_owned(), true), ("wren".to_owned(), true)]
+    );
+    super::set_paused(&mut p, &Actor::Person, Some("heron"), false).unwrap();
+    assert_eq!(
+        paused(&p),
+        [("heron".to_owned(), false), ("wren".to_owned(), true)]
+    );
+}

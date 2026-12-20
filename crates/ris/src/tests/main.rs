@@ -144,6 +144,7 @@ fn a_refusal_exits_with_2_a_failed_check_with_3_and_any_other_failure_with_1() {
         super::exit_code(&CliError::UnknownAgent("nobody".to_owned())),
         1
     );
+    assert_eq!(super::exit_code(&CliError::Other("x".to_owned())), 1);
     assert_eq!(
         super::exit_code(&CliError::Next {
             error: Box::new(refused()),
@@ -151,6 +152,209 @@ fn a_refusal_exits_with_2_a_failed_check_with_3_and_any_other_failure_with_1() {
         }),
         2
     );
+}
+
+/// The command `args` parse to.
+pub(crate) fn parsed(args: &[&str]) -> super::Cmd {
+    use clap::Parser;
+    super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied()))
+        .unwrap_or_else(|e| panic!("{args:?}: {e}"))
+        .command
+}
+
+/// An answer to `ris decide` needs a decision to answer: `--choose`
+/// with none named is a usage error. Named, the rationale may be left
+/// out, and is then empty.
+#[test]
+fn an_answer_to_decide_needs_a_decision_and_its_rationale_is_optional() {
+    use clap::Parser;
+    let orphan = super::Cli::try_parse_from(["ris", "decide", "--choose", "0"])
+        .err()
+        .expect("an answer with no decision is refused");
+    assert_eq!(
+        orphan.kind(),
+        clap::error::ErrorKind::MissingRequiredArgument
+    );
+    match parsed(&["decide", "D-1", "--choose", "0"]) {
+        super::Cmd::Decide {
+            decision,
+            choose,
+            rationale,
+            ..
+        } => {
+            assert_eq!(decision, Some(ris_core::ids::DecisionId(1)));
+            assert_eq!(choose, Some(0));
+            assert_eq!(rationale, "");
+        }
+        _ => panic!("ris decide parses to Decide"),
+    }
+}
+
+/// `ris item add` takes `--no-checks` or `--check`, not both: the two
+/// together are a usage error.
+#[test]
+fn an_item_has_no_checks_or_named_ones_not_both() {
+    use clap::Parser;
+    let both = super::Cli::try_parse_from([
+        "ris",
+        "item",
+        "add",
+        "both",
+        "--no-checks",
+        "--check",
+        "test",
+    ])
+    .err()
+    .expect("--no-checks with --check is refused");
+    assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
+    match parsed(&["item", "add", "none", "--no-checks"]) {
+        super::Cmd::Item {
+            action: super::ItemCmd::Add(a),
+        } => assert!(a.no_checks && a.checks.is_empty()),
+        _ => panic!("ris item add parses to Add"),
+    }
+}
+
+/// `ris audit --help` says what a finding's pick and place are.
+#[test]
+fn audit_help_says_what_the_pick_and_the_place_of_a_finding_are() {
+    let help = super::command()
+        .find_subcommand_mut("audit")
+        .expect("ris audit is a command")
+        .render_help()
+        .to_string();
+    let line = |flag: &str| {
+        help.lines()
+            .find(|l| l.trim_start().starts_with(flag))
+            .unwrap_or_else(|| panic!("no {flag} in:\n{help}"))
+            .to_owned()
+    };
+    assert!(
+        line("--pick").contains("The spot check's pick number"),
+        "{help}"
+    );
+    assert!(
+        line("--place").contains("The one-based number of the place"),
+        "{help}"
+    );
+}
+
+/// `ris audit --all` names a queue, not a review: it does not go with
+/// an item.
+#[test]
+fn audit_all_does_not_go_with_an_item() {
+    use clap::Parser;
+    assert!(super::Cli::try_parse_from(["ris", "audit", "I-2", "--all"]).is_err());
+    assert!(matches!(
+        parsed(&["audit", "--all"]),
+        super::Cmd::Audit { all: true, .. }
+    ));
+}
+
+/// A phase's tag is a phase or `none`: any other word is a usage error.
+#[test]
+fn a_phase_tag_is_a_phase_or_none() {
+    use clap::Parser;
+    let refused = super::Cli::try_parse_from(["ris", "item", "phase", "I-3", "soon"])
+        .err()
+        .expect("a tag that is no phase is refused");
+    assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
+    assert!(matches!(
+        parsed(&["item", "phase", "I-3", "none"]),
+        super::Cmd::Item {
+            action: super::ItemCmd::Phase { .. }
+        }
+    ));
+}
+
+/// A person action's items and the action itself may be named in lower
+/// case and with no hyphen.
+#[test]
+fn a_person_action_and_its_items_are_named_in_any_case() {
+    use ris_core::ids::{ActionId, ItemId};
+    match parsed(&[
+        "action",
+        "raise",
+        "add a builder seat",
+        "--done-when",
+        "ris status lists it",
+        "--blocks",
+        "I-1",
+        "--informs",
+        "i2",
+    ]) {
+        super::Cmd::Action {
+            action: super::ActionCmd::Raise {
+                blocks, informs, ..
+            },
+        } => {
+            assert_eq!(blocks, [ItemId(1)]);
+            assert_eq!(informs, [ItemId(2)]);
+        }
+        _ => panic!("ris action raise parses to Raise"),
+    }
+    match parsed(&["action", "done", "a1", "--note", "rook added"]) {
+        super::Cmd::Action {
+            action: super::ActionCmd::Done { action, .. },
+        } => assert_eq!(action, ActionId(1)),
+        _ => panic!("ris action done parses to Done"),
+    }
+}
+
+/// `ris init` runs with no project and so with nobody said to be
+/// acting; a command on a project, reading or writing, is not run
+/// before the project is found and who is acting is known.
+#[test]
+fn init_needs_no_actor_and_a_command_on_a_project_does() {
+    let dir = std::env::temp_dir().join(format!("ris-main-init-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let ran = super::run_anywhere(&parsed(&["init"]), &dir).expect("init runs anywhere");
+    assert!(ran.is_ok(), "{:?}", ran.err());
+    assert!(dir.join(".osiris/config.toml").is_file());
+    for args in [
+        &["phase", "open", "x"][..],
+        &["ready"],
+        &["decide", "D-1", "--choose", "0"],
+    ] {
+        assert!(
+            super::run_anywhere(&parsed(args), &dir).is_none(),
+            "ris {}",
+            args.join(" ")
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Under `--json` a failure for want of a seat is its envelope on
+/// stdout, of kind `no_actor`, and nothing on stderr; otherwise its
+/// text on stderr.
+#[test]
+fn a_failure_under_json_is_its_envelope_on_stdout() {
+    use ris::project::CliError;
+    let unset = || Err(CliError::NoActor(vec!["heron".to_owned()]));
+    let said = printed(true, &unset());
+    assert_eq!(said.stderr, None);
+    let v = envelope(&said);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["error"]["kind"], "no_actor");
+    let text = CliError::NoActor(vec!["heron".to_owned()]).to_string();
+    assert_eq!(printed(false, &unset()).stderr, Some(text));
+}
+
+/// A role's refusal under `--json` names the seat and its role.
+#[test]
+fn a_role_refusal_s_envelope_names_the_seat_and_its_role() {
+    let refused = ris::project::CliError::RoleForbids {
+        seat: "kite".to_owned(),
+        role: ris::config::Role::Advisor,
+        what: "claim items",
+    };
+    let v = super::error_envelope(&refused);
+    assert_eq!(v["error"]["kind"], "role_forbids");
+    assert_eq!(v["error"]["seat"], "kite");
+    assert_eq!(v["error"]["role"], "advisor");
 }
 
 /// `ris progress`, which `ris ui` replaced, is no command: what is typed

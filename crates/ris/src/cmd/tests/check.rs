@@ -1,11 +1,16 @@
-//! The checks that run after merges, on `ris after-merge`'s and the
-//! hand-over's own functions: run by ris and the person only, and named
-//! where a hand-over leaves them for after the merge. Running them on
-//! the phase branch's head is a process's, in `tests/after_merge.rs`.
+//! The checks command's own functions, against a project of the test's
+//! own (`cmd::own`). The checks that run after merges, on `ris
+//! after-merge`'s and the hand-over's functions: run by ris and the
+//! person only, and named where a hand-over leaves them for after the
+//! merge; running them on the phase branch's head is a process's, in
+//! `tests/after_merge.rs`. And what `ris scan` gives back, on a store
+//! made a git repository; which files are read, and how a line is
+//! scanned, is `ris::exits`'s and is tested there.
 
+use ris::project::CliError;
 use ris_core::ids::{Actor, AgentName};
 
-use super::{after_merge, left_for_after};
+use super::{after_merge, left_for_after, scan};
 use crate::cmd::own;
 
 #[test]
@@ -56,5 +61,41 @@ fn a_hand_over_names_the_checks_it_leaves_for_after_the_merge() {
             "left for after the merge: e2e, bench; ris runs them on the phase branch once it \
              lands, and `ris status` says where they stand"
         )
+    );
+}
+
+/// A scan that read no file is refused, not called clean; a file with
+/// nothing in it is clean, counted; a file holding a home path is a
+/// leak.
+#[test]
+fn a_scan_of_nothing_is_not_clean_and_a_clean_file_is_counted() {
+    let p = own::project("check-scan");
+    ris::git::git(&p.root, &["init", "-q"]).unwrap();
+    let scanned = |path: &str| scan(&p, &[path.to_owned()]);
+
+    std::fs::create_dir_all(p.root.join("empty")).unwrap();
+    match scanned("empty") {
+        Err(CliError::Other(why)) => {
+            assert!(why.starts_with("nothing scanned"), "{why}");
+            assert!(!why.contains("clean:"), "{why}");
+        }
+        Err(other) => panic!("expected nothing scanned, got {other:?}"),
+        Ok(out) => panic!(
+            "expected an empty directory to be refused, got {}",
+            out.text
+        ),
+    }
+
+    std::fs::write(p.root.join("fine.md"), "nothing to see\n").unwrap();
+    let fine = scanned("fine.md").unwrap();
+    assert_eq!(fine.text, "clean: 1 file(s) scanned");
+
+    // A home path, assembled at runtime so the literal is never in the
+    // tree: the exit scan has no exceptions.
+    let home = ["/Us", "ers/someone/notes.txt"].concat();
+    std::fs::write(p.root.join("new.md"), format!("see {home}\n")).unwrap();
+    assert!(
+        matches!(scanned("new.md"), Err(CliError::Leak { .. })),
+        "a file holding a home path is a leak"
     );
 }

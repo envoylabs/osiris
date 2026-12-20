@@ -1,9 +1,12 @@
 use clap::Parser;
+use ris::config::Role;
+use ris::project::CliError;
 use ris_core::ids::{Actor, AgentName};
 
 use super::{advisor_forbids, forbidden_by_role};
 use crate::Cmd;
 use crate::cmd::own;
+use crate::tests::parsed;
 
 /// When a phase's work was pushed is the person's to record, and the
 /// advisor's beside them: a seat that writes is refused by its role.
@@ -48,4 +51,142 @@ fn an_advisor_may_ask_for_a_tool_and_its_declaration_decides() {
         advisor_forbids(&Cmd::Check { names: Vec::new() }),
         Some("run checks")
     );
+}
+
+fn seat(name: &str) -> Actor {
+    Actor::Agent(AgentName(name.to_owned()))
+}
+
+/// What an advisor may not do, each written as typed.
+const ADVISOR_REFUSED: &[&[&str]] = &[
+    &["claim", "I-1"],
+    &["done", "I-1"],
+    &["merge", "I-1"],
+    &["release", "I-1"],
+    &["audit", "I-1"],
+    &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+    &[
+        "decision",
+        "raise",
+        "--question",
+        "q",
+        "--option",
+        "a",
+        "--option",
+        "b",
+    ],
+    &["check"],
+    &["phase", "close", "--unreviewed", "--skip-reviews"],
+    &["item", "supersede", "I-1", "--by", "I-1"],
+    &["action", "raise", "x", "--done-when", "y"],
+    &["up"],
+];
+
+/// An advisor reads, adds items, sends messages and raises substantive
+/// decisions, and is refused everything else as an advisor, before the
+/// command runs (`main.rs` `run` asks this function first); a lead may
+/// do what the advisor is refused, and an auditor is refused taking,
+/// finishing and merging an item. No seat, the person included, gets a
+/// worktree for a seat that does not write.
+#[test]
+fn an_advisor_adds_sends_and_raises_and_is_refused_the_rest() {
+    let p = own::seated(
+        &own::project("role-advisor"),
+        "[agents.heron]\nrole = \"lead\"\n\
+         [agents.wren]\nrole = \"auditor\"\n\
+         [agents.kite]\nrole = \"advisor\"\n",
+    );
+    let (kite, heron) = (seat("kite"), seat("heron"));
+    let allowed: &[&[&str]] = &[
+        &["ready"],
+        &["inbox"],
+        &["summary"],
+        &["report"],
+        &["status"],
+        &["verify"],
+        &["audit"],
+        &["item", "add", "the parser drops trailing blank lines"],
+        &["send", "heron", "--kind", "question", "is I-1 settled?"],
+        &[
+            "decision",
+            "raise",
+            "--substantive",
+            "--question",
+            "split the parser?",
+            "--option",
+            "yes",
+            "--option",
+            "no",
+        ],
+        &[
+            "decision",
+            "explain",
+            "D-1",
+            "--summary",
+            "s",
+            "--pro",
+            "0: a",
+            "--con",
+            "1: b",
+            "--why",
+            "w",
+        ],
+        &["show", "I-1"],
+        &["eli5", "D-1"],
+    ];
+    for args in allowed {
+        let ran = forbidden_by_role(&p, &kite, &parsed(args));
+        assert!(ran.is_ok(), "ris {}: {ran:?}", args.join(" "));
+    }
+    for args in ADVISOR_REFUSED {
+        let refused = forbidden_by_role(&p, &kite, &parsed(args))
+            .expect_err(&format!("ris {} is refused to an advisor", args.join(" ")));
+        assert!(
+            matches!(&refused, CliError::RoleForbids { seat, role: Role::Advisor, .. } if seat == "kite"),
+            "ris {}: {refused:?}",
+            args.join(" ")
+        );
+        let said = refused.to_string();
+        assert!(
+            said.contains("kite is an advisor, and an advisor does not"),
+            "ris {}: {said}",
+            args.join(" ")
+        );
+        let lead = forbidden_by_role(&p, &heron, &parsed(args));
+        assert!(lead.is_ok(), "a lead: ris {}: {lead:?}", args.join(" "));
+    }
+    // An auditor never writes: it takes, finishes and merges nothing.
+    for args in [&["claim", "I-3"][..], &["done", "I-1"], &["merge", "I-1"]] {
+        let refused = forbidden_by_role(&p, &seat("wren"), &parsed(args));
+        assert!(
+            matches!(
+                &refused,
+                Err(CliError::RoleForbids {
+                    role: Role::Auditor,
+                    ..
+                })
+            ),
+            "ris {}: {refused:?}",
+            args.join(" ")
+        );
+    }
+    // Tagging an item for a phase is the advisor's and the person's.
+    let tagging = parsed(&["item", "phase", "I-1", "P-2"]);
+    assert!(forbidden_by_role(&p, &kite, &tagging).is_ok());
+    assert!(forbidden_by_role(&p, &Actor::Person, &tagging).is_ok());
+    for writer in [&heron, &seat("wren")] {
+        let refused = forbidden_by_role(&p, writer, &tagging);
+        assert!(
+            matches!(&refused, Err(CliError::RoleForbids { what, .. }) if *what == ris::project::PLANS_PHASES),
+            "{writer:?}: {refused:?}"
+        );
+    }
+    for actor in [&kite, &heron, &Actor::Person] {
+        let refused = forbidden_by_role(&p, actor, &parsed(&["worktree", "kite"]));
+        assert!(
+            matches!(&refused, Err(CliError::RoleForbids { seat, role: Role::Advisor, .. }) if seat == "kite"),
+            "{actor:?}: {refused:?}"
+        );
+    }
+    std::fs::remove_dir_all(&p.root).unwrap();
 }

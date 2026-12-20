@@ -1,6 +1,7 @@
 //! `ris export` against a real store (`cmd::own`): one JSONL file per
 //! closed phase, scanned first, and enough to verify and replay
-//! elsewhere. And `ris log`, the log as a stream.
+//! elsewhere. And `ris log`, the log as a stream, `ris watch`, and
+//! `ris import` of a backlog.
 
 use std::fs;
 
@@ -10,7 +11,7 @@ use ris_core::event::{Event, Structure, verify};
 use ris_core::state::State;
 use serde_json::Value;
 
-use super::{export, log};
+use super::{export, import, log};
 use crate::cmd::own::{self, add, open, run};
 
 /// The events of the files `names` in `dir`, in order.
@@ -61,6 +62,98 @@ fn a_watch_once_replays_from_where_it_is_asked_and_refuses_beyond_the_log() {
         beyond.starts_with("--from 99 is beyond the log's "),
         "{beyond}"
     );
+}
+
+/// `ris import` of a backlog: a seat's is refused, as the decisions it
+/// records are the person's; a dry run says what it would import and
+/// writes nothing; the import writes it all and names what it added;
+/// the same file again is refused and writes nothing. What the plan
+/// holds, and each problem it names, is tested in `tests/import.rs`.
+#[test]
+fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = own::project("import");
+    open(&p, "import");
+    let file = p.root.join("backlog.toml");
+    let good = include_str!("../../tests/backlog.toml");
+    fs::write(&file, good).unwrap();
+    let nothing_written = |p: &Project| {
+        let l = p.load().unwrap();
+        assert!(l.state.items.is_empty() && l.state.decisions.is_empty());
+    };
+
+    let heron = ris_core::ids::Actor::Agent(ris_core::ids::AgentName("heron".to_owned()));
+    assert!(refused(import(&mut p, &heron, &file, false)).contains("the person's"));
+    nothing_written(&p);
+
+    let person = ris_core::ids::Actor::Person;
+    let dry = import(&mut p, &person, &file, true).unwrap();
+    assert_eq!(
+        dry.text,
+        "valid: would import 2 item(s) and 3 decision(s), 1 of them open; nothing written"
+    );
+    nothing_written(&p);
+
+    // A file with a problem is refused, dry or not, and writes nothing.
+    let bad = p.root.join("bad.toml");
+    fs::write(
+        &bad,
+        "[[decision]]\nquestion = \"No recommendation\"\noptions = [\"a\", \"b\"]\nrationale = \"open\"\n",
+    )
+    .unwrap();
+    for dry_run in [true, false] {
+        let why = refused(import(&mut p, &person, &bad, dry_run));
+        assert!(why.contains("1 problem(s)"), "{why}");
+        nothing_written(&p);
+    }
+
+    let done = import(&mut p, &person, &file, false).unwrap();
+    assert_eq!(
+        done.text,
+        "imported items I-1 to I-2 and decisions D-1 to D-3; 1 open, waiting in ris inbox"
+    );
+    let l = p.load().unwrap();
+    let shown = |id: &str| ris::render::show(&l, id, &person).unwrap().text;
+    assert!(shown("I-2").contains("depends on: I-1"), "{}", shown("I-2"));
+    let d2 = shown("D-2");
+    assert!(
+        d2.contains("later, with leases") && d2.contains("taken by the person"),
+        "{d2}"
+    );
+    // The open question waits for the person, its recommendation intact.
+    let inbox = ris::render::inbox(
+        &l,
+        &person,
+        false,
+        Vec::new(),
+        &ris::render::Held::default(),
+    )
+    .json;
+    let waiting = inbox["decisions"].as_array().unwrap();
+    assert_eq!(waiting.len(), 1, "{inbox}");
+    assert_eq!(waiting[0]["id"], "D-3", "{inbox}");
+    assert_eq!(waiting[0]["recommended"], 1, "{inbox}");
+
+    // It is decided like any other.
+    run(
+        &p,
+        &Command::Decide {
+            decision: ris_core::ids::DecisionId(3),
+            by: person.clone(),
+            chosen: ris_core::command::Choice::Option(1),
+            rationale: p.text("rationale", "agreed").unwrap(),
+        },
+    );
+
+    let before = p.load().unwrap().log.len();
+    let why = refused(import(&mut p, &person, &file, false));
+    assert!(
+        why.starts_with("refused: nothing was imported; 5 problem(s):\n  item 1: "),
+        "{why}"
+    );
+    assert_eq!(p.load().unwrap().log.len(), before, "nothing written");
 }
 
 #[test]
