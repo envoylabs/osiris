@@ -7,15 +7,15 @@
 //! process ([`Build::copy_to`]).
 //!
 //! A copy is the same project only where nothing in it names the
-//! directory it was built in. Git names it in three places a build may
-//! leave, and a project holding one is not copied
-//! ([`Build::copyable`]): a worktree, whose `.git` file names its git
-//! directory by an absolute path; a repository with worktrees, whose
-//! `.git/worktrees` names each worktree by one; and a repository with a
-//! remote, whose URL for a repository on the same disk is its path.
-//! `ris init` and the commands a build runs before any worktree write
-//! only relative paths under `.osiris/`, so a project built by them is
-//! copied.
+//! directory it was built in, and a project in which a file holds that
+//! directory's path is not copied ([`Build::copyable`]). Git names it in
+//! three places a build may leave, and these are said by name: a
+//! worktree, whose `.git` file names its git directory by an absolute
+//! path; a repository with worktrees, whose `.git/worktrees` names each
+//! worktree by one; and a repository with a remote, whose URL for a
+//! repository on the same disk is its path. Any other file that holds
+//! the path, as one would where `ris` came to record the project's root,
+//! is refused as that file.
 
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -129,13 +129,35 @@ impl Build {
 }
 
 /// Why the tree at `dir` cannot be copied by its files, as the module
-/// says: the first place in it that names the directory by its path.
+/// says: the first place in it that names the directory by its path,
+/// said as git's where it is one of git's.
 fn copyable(dir: &Path) -> Result<(), String> {
     entries(dir)
         .map_err(|e| format!("reading {}: {e}", dir.display()))?
         .iter()
-        .find_map(|path| names_its_place(path))
+        .find_map(|path| names_its_place(path).or_else(|| holds_the_path(path, dir)))
         .map_or(Ok(()), Err)
+}
+
+/// Whether the file at `path`, or the link, holds the path of `dir` as
+/// bytes, said as a reason; `None` where it does not, and for a
+/// directory.
+fn holds_the_path(path: &Path, dir: &Path) -> Option<String> {
+    let kind = fs::symlink_metadata(path).ok()?.file_type();
+    let held = if kind.is_symlink() {
+        fs::read_link(path)
+            .ok()?
+            .into_os_string()
+            .into_encoded_bytes()
+    } else if kind.is_file() {
+        fs::read(path).ok()?
+    } else {
+        return None;
+    };
+    let needle = dir.as_os_str().as_encoded_bytes();
+    held.windows(needle.len())
+        .any(|w| w == needle)
+        .then(|| format!("{} holds the path it was built in", path.display()))
 }
 
 /// What git keeps at `path` that names a directory by its absolute path,

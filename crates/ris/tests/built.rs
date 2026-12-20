@@ -88,6 +88,17 @@ fn with_a_remote(dir: &Path) {
     .unwrap();
 }
 
+/// A project whose store holds the directory it was built in, as one
+/// would where `ris` recorded the project's root.
+fn names_its_root(dir: &Path) {
+    fs::create_dir_all(dir.join(".osiris")).unwrap();
+    fs::write(
+        dir.join(".osiris/root"),
+        format!("root = {}\n", dir.display()),
+    )
+    .unwrap();
+}
+
 /// A repository's git directory with neither.
 fn plain(dir: &Path) {
     fs::create_dir_all(dir.join(".git/refs")).unwrap();
@@ -104,6 +115,11 @@ fn a_project_that_names_where_it_was_built_is_not_copied() {
             "names the repository's worktrees",
         ),
         ("built-remote", with_a_remote, "names a remote"),
+        (
+            "built-root",
+            names_its_root,
+            ".osiris/root holds the path it was built in",
+        ),
     ];
     let base = scratch("refused");
     cases.into_iter().for_each(|(name, make, why)| {
