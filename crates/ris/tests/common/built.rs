@@ -15,7 +15,8 @@
 //! worktree by one; and a repository with a remote, whose URL for a
 //! repository on the same disk is its path. Any other file that holds
 //! the path, as one would where `ris` came to record the project's root,
-//! is refused as that file.
+//! is refused as that file. Whether a build can be copied is worked out
+//! once, when it is made, and kept with it.
 
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -102,19 +103,25 @@ pub struct Build {
     pub make: fn(&Path),
 }
 
-/// Where a build was made, or why it failed: kept, so that every test
-/// that asks sees the one outcome and the build is not made again.
-type Outcome = Result<PathBuf, String>;
+/// A project as it was built: the directory, and whether it can be
+/// copied by its files ([`copyable`]), worked out once when the build is
+/// made, since nothing a test may do to the shared build changes it.
+#[derive(Clone)]
+struct Built {
+    dir: PathBuf,
+    copyable: Result<(), String>,
+}
+
+/// The build, or why it failed: kept, so that every test that asks sees
+/// the one outcome and the build is not made again.
+type Outcome = Result<Built, String>;
 
 impl Build {
     /// The directory the project was built in, built the first time any
     /// test in this program asks. For a test that only reads it: a test
     /// that writes to it changes what every other test reads.
     pub fn shared(&self) -> PathBuf {
-        static BUILT: Keyed<&'static str, Outcome> = Keyed::new();
-        BUILT
-            .get(&self.name, || self.build())
-            .unwrap_or_else(|why| panic!("the build of `{}` failed: {why}", self.name))
+        self.built().dir
     }
 
     /// A copy of the project at `to`, which is made and must hold nothing:
@@ -122,11 +129,11 @@ impl Build {
     /// no other test sees. The test fails where the project is not one
     /// that can be copied ([`Build::copyable`]).
     pub fn copy_to(&self, to: &Path) -> PathBuf {
-        let built = self.shared();
-        if let Err(why) = copyable(&built) {
+        let built = self.built();
+        if let Err(why) = built.copyable {
             panic!("the project `{}` cannot be copied: {why}", self.name);
         }
-        copy_tree(&built, to)
+        copy_tree(&built.dir, to)
             .unwrap_or_else(|e| panic!("copying `{}` to {}: {e}", self.name, to.display()));
         to.to_path_buf()
     }
@@ -134,12 +141,21 @@ impl Build {
     /// Whether the project can be copied by its files: why not, where
     /// something in it names the directory it was built in.
     pub fn copyable(&self) -> Result<(), String> {
-        copyable(&self.shared())
+        self.built().copyable
+    }
+
+    /// The project as built, built the first time any test in this
+    /// program asks.
+    fn built(&self) -> Built {
+        static BUILT: Keyed<&'static str, Outcome> = Keyed::new();
+        BUILT
+            .get(&self.name, || self.build())
+            .unwrap_or_else(|why| panic!("the build of `{}` failed: {why}", self.name))
     }
 
     /// Build the project in a directory of its own, named in its
-    /// canonical form. A build that panics is a failure kept as the
-    /// outcome, with what it said.
+    /// canonical form, and work out whether it can be copied. A build
+    /// that panics is a failure kept as the outcome, with what it said.
     fn build(&self) -> Outcome {
         let dir =
             std::env::temp_dir().join(format!("ris-built-{}-{}", self.name, std::process::id()));
@@ -149,7 +165,10 @@ impl Build {
         // `make` is a function with no state of its own, so a panic in it
         // leaves nothing half-changed but the directory, which is not used.
         catch_unwind(AssertUnwindSafe(|| (self.make)(&dir))).map_err(panic_text)?;
-        Ok(dir)
+        Ok(Built {
+            copyable: copyable(&dir),
+            dir,
+        })
     }
 }
 
