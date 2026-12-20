@@ -581,6 +581,11 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
             "ended",
             "stopped: ended, idle; `ris logs rook` shows how it ended, `ris up rook` starts it again",
         ),
+        (
+            "waiting",
+            "waiting for an item to claim, a decision to follow up or one sent back to write \
+             again, idle; it starts again by itself, or `ris up rook` starts it now",
+        ),
     ] {
         assert_eq!(
             summary_line(&seat(Some(reason))),
@@ -871,4 +876,124 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
 
     assert_eq!(place(None, "kite"), "no worktree (ris worktree kite)");
     assert_eq!(place(Some("../proj-rook".into()), "rook"), "../proj-rook");
+}
+
+/// A seat's line says how far a running seat under a pause goes, that a
+/// stopped one paused at its commit has its merge wait for `ris up`,
+/// and that one brought up to finish takes nothing new.
+#[test]
+fn a_seat_s_pause_is_said_with_how_far_it_goes() {
+    use ris_core::primitives::StopAt;
+    assert_eq!(
+        pause_said(Some(StopAt::Claim), false, true),
+        "  paused: finishing, stops at its next claim"
+    );
+    assert_eq!(
+        pause_said(Some(StopAt::Commit), false, true),
+        "  paused: finishing, stops at its commit"
+    );
+    assert_eq!(
+        pause_said(Some(StopAt::Now), false, true),
+        "  paused: being ended now"
+    );
+    assert_eq!(
+        pause_said(Some(StopAt::Commit), false, false),
+        "  paused at its commit: its merge waits for ris up"
+    );
+    for at in [StopAt::Claim, StopAt::Now] {
+        assert_eq!(pause_said(Some(at), true, false), "  paused");
+    }
+    for running in [true, false] {
+        assert_eq!(
+            pause_said(None, true, running),
+            "  finishing: takes nothing new, then is paused"
+        );
+        assert_eq!(pause_said(None, false, running), "");
+    }
+}
+
+/// What a seat's worktree has checked out, as its status line says it:
+/// its branch; with no branch, the rebase unfinished there, or else a
+/// detached head; and nothing for a seat with no worktree.
+#[test]
+fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
+    let seat = |worktree: Option<&str>, branch: Option<&str>, rebase: Option<Rebase>| Seat {
+        seat: "rook".into(),
+        role: Role::Builder,
+        worktree: worktree.map(PathBuf::from),
+        branch: branch.map(str::to_owned),
+        rebase,
+        claim: None,
+        claim_state: None,
+        ahead: None,
+        behind: None,
+        uncommitted: None,
+        paused: false,
+        stop_at: None,
+        finishing: false,
+        running: false,
+        activity: None,
+        faults: Vec::new(),
+        stopped: None,
+        last_run: None,
+        next: None,
+        runner: "claude".into(),
+        model: None,
+        runs_name_model: true,
+        reasoning: "medium".into(),
+        person_setup: true,
+        held_by: Vec::new(),
+        work: Vec::new(),
+    };
+    let rebase = || {
+        Some(Rebase {
+            branch: "rook".into(),
+            onto: "phase/P-1".into(),
+        })
+    };
+    let wt = Some("/r/repo-rook");
+    assert_eq!(checkout_said(&seat(wt, Some("rook"), rebase())), "  [rook]");
+    assert_eq!(
+        checkout_said(&seat(wt, None, rebase())),
+        "  [rebase of rook onto phase/P-1 unfinished]"
+    );
+    assert_eq!(checkout_said(&seat(wt, None, None)), "  [detached head]");
+    assert_eq!(checkout_said(&seat(None, None, None)), "");
+}
+
+/// A seat not running is given the command that starts it; a running
+/// seat, and an attended one, which `ris up` does not start, none.
+#[test]
+fn only_a_stopped_seat_ris_up_starts_is_given_the_command_that_starts_it() {
+    let started: crate::config::AgentConfig = toml::from_str("role = \"builder\"").unwrap();
+    let attended: crate::config::AgentConfig =
+        toml::from_str("role = \"builder\"\nstart = false").unwrap();
+    assert_eq!(
+        next_of("rook", false, &started).as_deref(),
+        Some("ris up rook")
+    );
+    assert_eq!(next_of("rook", true, &started), None);
+    assert_eq!(next_of("rook", false, &attended), None);
+}
+
+/// The supervisor's line: running; not running while a seat is due,
+/// which nothing then starts, with the command that brings it back; or
+/// not running with nothing due.
+#[test]
+fn the_supervisor_s_line_says_whether_a_seat_due_is_left_unstarted() {
+    let line = |alive, due| supervisor_line(&Supervisor { alive, due });
+    assert_eq!(line(true, true), "supervisor: running; it starts the seats");
+    assert_eq!(
+        line(true, false),
+        "supervisor: running; it starts the seats"
+    );
+    assert_eq!(
+        line(false, true),
+        "supervisor: not running, so no seat will be started or started again\n  \
+         next: `ris up` brings it back"
+    );
+    assert_eq!(
+        line(false, false),
+        "supervisor: not running; `ris up` starts it"
+    );
 }

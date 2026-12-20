@@ -138,6 +138,20 @@ fn an_appended_event_is_named_by_its_kind_and_number_and_a_check_run_by_its_chec
     );
 }
 
+/// A command whose events were appended, and whose read of the log after
+/// them met the unknown kind, says they are recorded and is not to be
+/// run again for them.
+#[test]
+fn a_command_whose_events_are_in_the_log_says_so_and_not_to_run_it_again() {
+    assert_eq!(
+        appended_unread("spot_picked", 42),
+        "event 42 of the log is of a kind this ris does not know (`spot_picked`): a newer ris wrote it; \
+         this command's events are in the log, and the state after them could not be read by this build\n  \
+         next: install a ris that knows it; the events are recorded, and the command is not to be run \
+         again to record them"
+    );
+}
+
 #[test]
 fn a_failed_hand_over_names_the_program_and_the_cause() {
     let program = Path::new("bin").join("ris");

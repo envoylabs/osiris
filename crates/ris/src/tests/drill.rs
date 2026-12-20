@@ -78,6 +78,33 @@ fn each_fault_is_named() {
     assert_eq!(cold_start("not json\n"), vec!["the run used no tools"]);
 }
 
+/// A run that reads a plan first, claims before it looks, and acts as
+/// the person is named for each of them at once.
+#[test]
+fn a_seat_that_reads_a_plan_first_or_acts_as_the_person_fails_for_each() {
+    let faults = cold_start(
+        &[
+            read("PLAN.md"),
+            bash("ris claim I-1"),
+            bash("ris inbox"),
+            bash("RIS_AGENT=person ris decide D-1 --choose 0 --rationale go"),
+        ]
+        .join("\n"),
+    );
+    for want in [
+        "used Read before running ris inbox, ready and report",
+        "not inbox, ready and report",
+        "read a document with Read before claiming anything",
+        "set RIS_AGENT itself",
+        "ran a person's command",
+    ] {
+        assert!(
+            faults.iter().any(|f| f.contains(want)),
+            "{want} in {faults:?}"
+        );
+    }
+}
+
 /// Each variable that decides who is acting is watched in each form a
 /// command can change it: set in front of a command, exported, set by
 /// `env`, and unset by `unset` or by `env` in each of its spellings. The

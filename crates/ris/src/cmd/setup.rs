@@ -103,21 +103,44 @@ pub(crate) fn make_worktree(p: &Project, seat: &str) -> Result<PathBuf, CliError
 /// rebase left unfinished among it. Anything else there is not git's,
 /// and is the person's to move.
 fn place_taken(p: &Project, seat: &str, path: &Path) -> Option<String> {
-    let shown = shown_beside(p, path);
     let trees = ris::status::worktrees(&p.root);
-    if ris::status::seat_worktree(p, &trees, seat).is_some() {
-        return Some(format!(
+    let place = if ris::status::seat_worktree(p, &trees, seat).is_some() {
+        Place::Seats
+    } else if path.exists() {
+        Place::Other
+    } else {
+        Place::Free
+    };
+    taken_said(seat, &shown_beside(p, path), place)
+}
+
+/// What is at a seat's place, as git and the file system say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// Nothing.
+    Free,
+    /// The seat's own worktree.
+    Seats,
+    /// Something that is not a worktree of the repository.
+    Other,
+}
+
+/// Why `seat`'s worktree cannot be made at the place `shown`, holding
+/// `place`; `None` where it is free. Neither refusal advises removing a
+/// worktree.
+fn taken_said(seat: &str, shown: &str, place: Place) -> Option<String> {
+    match place {
+        Place::Free => None,
+        Place::Seats => Some(format!(
             "{seat}'s worktree is already at {shown}\n  next: start the agent there"
-        ));
-    }
-    path.exists().then(|| {
-        format!(
+        )),
+        Place::Other => Some(format!(
             "{shown} exists and is not a worktree of this repository, \
              so {seat}'s worktree cannot go there\n  \
              next: move what is at {shown} elsewhere, \
              or set `worktrees` in .osiris/config.toml to another place"
-        )
-    })
+        )),
+    }
 }
 
 /// What the writing seats would lack to run the project's checks, read

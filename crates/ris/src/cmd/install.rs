@@ -110,3 +110,7 @@ pub(crate) fn catch_up(p: &Project, cfg: &InstallConfig, closing: bool) -> Resul
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/install.rs"]
+mod tests;

@@ -47,6 +47,34 @@ fn setup() -> (PathBuf, PathBuf) {
     setup_building("git rev-parse HEAD > out/ris")
 }
 
+/// The configuration every project here starts from: the lead heron,
+/// and no `[install]`, which each test adds with paths of its own.
+const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n\
+    [agents.heron]\nrole = \"lead\"\n";
+
+/// The project every test starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "install",
+    make: project,
+};
+
+/// A repository on `main` with one commit, a project in it at width one
+/// with [`CONFIG`], its phase open with the main checkout on the phase
+/// branch, and two items, I-1 and I-2.
+fn project(dir: &Path) {
+    common::built::repository(dir, common::built::README, common::built::Init::Local);
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::person(dir, &["phase", "open", "install the last good build"]);
+    git(dir, &["switch", "-q", "phase/P-1"]);
+    common::built::person(dir, &["item", "add", "first", "--check", "ok"]);
+    common::built::person(dir, &["item", "add", "second", "--check", "ok"]);
+}
+
 /// The same project, whose build makes `out/ris` with `make`, a shell
 /// command.
 fn setup_building(make: &str) -> (PathBuf, PathBuf) {
@@ -54,18 +82,7 @@ fn setup_building(make: &str) -> (PathBuf, PathBuf) {
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let base = std::env::temp_dir().join(format!("ris-install-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    let dir = base.join("proj");
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    fs::write(dir.join("README"), "base\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, "person", &["init", "--local"]);
-    fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
-    )
-    .unwrap();
+    let dir = PROJECT.copy_to(&base.join("proj"));
     // Paths outside the repository, assembled at runtime: absolute
     // paths are never written into the tree.
     let to = base.join("bin").join("ris");
@@ -73,27 +90,17 @@ fn setup_building(make: &str) -> (PathBuf, PathBuf) {
     fs::write(
         dir.join(".osiris/config.toml"),
         format!(
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [install]\n\
+            "{CONFIG}[install]\n\
              build = {command:?}\n\
              artifact = \"out/ris\"\n\
              to = {to:?}\n\
-             dir = {build:?}\n\
-             [agents.heron]\nrole = \"lead\"\n",
+             dir = {build:?}\n",
             command = format!("test ! -e broken && mkdir -p out && {make}"),
             to = to.to_string_lossy(),
             build = build.to_string_lossy(),
         ),
     )
     .unwrap();
-    ok(
-        &dir,
-        "person",
-        &["phase", "open", "install the last good build"],
-    );
-    git(&dir, &["switch", "-q", "phase/P-1"]);
-    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
-    ok(&dir, "person", &["item", "add", "second", "--check", "ok"]);
     (dir, base)
 }
 
@@ -335,28 +342,13 @@ fn work_started_during_the_build_holds_the_install_back() {
 fn the_persons_ris_is_the_last_merged_build_and_never_work_in_progress() {
     let (dir, base) = setup();
 
-    // Nothing merged: nothing to install, and nothing is.
-    let out = ris(&dir, "person", &["install"]);
-    assert!(!out.status.success());
-    assert!(
-        stderr(&out).contains("no item has been merged yet"),
-        "{}",
-        stderr(&out)
-    );
-    assert_eq!(installed(&base), None);
-
-    // A seat merges: it records the commit and installs nothing.
+    // A seat merges: it records the commit and installs nothing. What
+    // `ris install` refuses before it builds (a seat, nothing merged) is
+    // its function's, tested beside it.
     ok(&dir, "heron", &["claim", "I-1"]);
     let first = commit(&dir, "first.txt", "I-1");
     common::lands(&dir, "heron", &["done", "I-1"]);
     assert_eq!(installed(&base), None, "a seat's ris never installs");
-    let refused = ris(&dir, "heron", &["install"]);
-    assert!(!refused.status.success());
-    assert!(
-        stderr(&refused).contains("the person's"),
-        "{}",
-        stderr(&refused)
-    );
 
     // The person's next command, whatever it is, installs that build.
     let out = ok(&dir, "person", &["inbox"]);

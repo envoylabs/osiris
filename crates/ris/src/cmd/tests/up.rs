@@ -8,9 +8,9 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::StopAt;
 
 use super::{
-    Doing, Outcome, Start, ToolMissing, cannot_read, down_said, finish_said, held_lines, said,
-    seats_named, settled_commits, settled_of, stop_at, tools_missing, tools_missing_said,
-    works_in_a_worktree,
+    Doing, Keeps, Outcome, Start, ToolMissing, cannot_read, down_said, finish_said, held_back,
+    held_lines, rebase_held_back, said, seats_named, settled_commits, settled_of, stop_at,
+    tools_missing, tools_missing_said, works_in_a_worktree,
 };
 
 /// A seat's branch is moved past a server's squash or rebase only where
@@ -480,4 +480,86 @@ fn up_says_what_holds_a_started_seat_on_the_second_tool() {
     }
     assert_eq!(lines.len(), 2 + held.len() + 1, "{lines:?}");
     assert_eq!(lines.last().unwrap(), &starts[2].line);
+}
+
+/// A seat behind the phase branch is fast-forwarded only with no commit
+/// of its own, nothing in hand and nothing uncommitted, whether or not
+/// its agent runs; moved past settled commits of its own only with
+/// nothing in hand, nothing uncommitted and its agent stopped. The first
+/// that holds is said.
+#[test]
+fn a_seat_behind_is_left_alone_for_the_first_thing_a_move_could_lose() {
+    let keeps = |ahead, claim, uncommitted, running, past_settled| Keeps {
+        ahead,
+        claim,
+        uncommitted,
+        running,
+        past_settled,
+    };
+    let why = |k: Keeps| held_back("rook", &k);
+    // A fast-forward.
+    assert_eq!(why(keeps(0, None, 0, true, false)), None);
+    assert_eq!(
+        why(keeps(1, Some("I-1"), 1, false, false)).as_deref(),
+        Some("its branch holds commits of its own")
+    );
+    assert_eq!(
+        why(keeps(0, Some("I-1"), 1, false, false)).as_deref(),
+        Some("it holds I-1")
+    );
+    assert_eq!(
+        why(keeps(0, None, 1, false, false)).as_deref(),
+        Some("its worktree has uncommitted changes")
+    );
+    // Past settled commits: those are its own commits, and the move is
+    // not made under a running agent.
+    assert_eq!(why(keeps(2, None, 0, false, true)), None);
+    assert_eq!(
+        why(keeps(2, Some("I-1"), 1, true, true)).as_deref(),
+        Some("it holds I-1")
+    );
+    assert_eq!(
+        why(keeps(2, None, 1, true, true)).as_deref(),
+        Some("its worktree has uncommitted changes")
+    );
+    assert_eq!(
+        why(keeps(2, None, 0, true, true)).as_deref(),
+        Some("its agent is running\n  next: `ris up rook` once it has stopped")
+    );
+}
+
+/// The rebase over a rules-file change is not begun over uncommitted
+/// changes, nor under a running agent, and each says what to do next.
+#[test]
+fn a_rebase_over_a_rules_file_waits_for_a_clean_worktree_and_a_stopped_agent() {
+    assert_eq!(rebase_held_back("rook", 0, false), None);
+    assert_eq!(
+        rebase_held_back("rook", 2, true).as_deref(),
+        Some(
+            "its worktree has uncommitted changes\n  next: commit or clear them, then `ris up rook`"
+        )
+    );
+    assert_eq!(
+        rebase_held_back("rook", 0, true).as_deref(),
+        Some("its agent is running\n  next: `ris up rook` once it has stopped")
+    );
+}
+
+/// A seat cannot bring the harness up or down: both are refused before
+/// anything is looked at or changed.
+#[test]
+fn a_seat_brings_nothing_up_or_down() {
+    use ris_core::ids::{Actor, AgentName};
+    let mut p = crate::cmd::own::project("up-by-a-seat");
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let refused = |r: Result<ris::render::Output, CliError>| {
+        matches!(
+            r,
+            Err(CliError::Refused(
+                ris_core::Refusal::SeatControlIsForThePerson
+            ))
+        )
+    };
+    assert!(refused(super::up(&mut p, &heron, &[], false)));
+    assert!(refused(super::down(&mut p, &heron, &[], StopAt::Claim)));
 }

@@ -43,3 +43,29 @@ fn init_preserves_and_renders_an_existing_project_source() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// A seat's place holding its own worktree, as after a run ended in the
+/// middle of a rebase, or something that is no worktree of the
+/// repository, is refused, saying what to do and advising removing no
+/// worktree; a free place is not.
+#[test]
+fn a_seat_s_place_taken_is_refused_without_advising_a_worktree_removed() {
+    use super::{Place, taken_said};
+    assert_eq!(taken_said("rook", "../repo-rook", Place::Free), None);
+    let seats = taken_said("rook", "../repo-rook", Place::Seats).unwrap();
+    assert_eq!(
+        seats,
+        "rook's worktree is already at ../repo-rook\n  next: start the agent there"
+    );
+    let other = taken_said("rook", "../repo-rook", Place::Other).unwrap();
+    assert!(
+        other.starts_with(
+            "../repo-rook exists and is not a worktree of this repository, so rook's worktree \
+             cannot go there"
+        ),
+        "{other}"
+    );
+    for said in [seats, other] {
+        assert!(!said.contains("git worktree remove"), "{said}");
+    }
+}

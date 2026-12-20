@@ -111,6 +111,17 @@ fn done_says_whether_it_started_the_work_or_found_it_running() {
         again.text
     );
     assert_eq!(again.json["started"], false);
+    // A seat paused at its commit is told its merge waits for `ris up`.
+    let paused = handed_said(ItemId(1), "0123456789abcdef", true, true);
+    assert!(
+        paused.text.contains(
+            "then its merge when its turn comes; you are paused at your commit, so its merge \
+             waits for `ris up`\n"
+        ),
+        "{}",
+        paused.text
+    );
+    assert!(!started.text.contains("paused"), "{}", started.text);
 }
 
 /// `ris merge` says the merge is in the line when it starts it, and once

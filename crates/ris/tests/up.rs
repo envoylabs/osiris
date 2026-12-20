@@ -339,12 +339,6 @@ fn up_puts_a_worktree_where_the_configuration_says() {
         porcelain.is_empty(),
         "the main checkout stays clean: {porcelain}"
     );
-
-    // A template every seat would share is refused before anything runs.
-    fs::write(&config, format!("worktrees = \"../shared\"\n{c}")).unwrap();
-    let out = rig.ris(None, &["status"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("must contain {seat}"));
 }
 
 #[test]
@@ -361,19 +355,18 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
             .collect()
     };
 
-    // An agent cannot bring the harness up.
-    assert_eq!(rig.ris(Some("heron"), &["up"]).status.code(), Some(2));
-
     // First up: each writing seat, the lead included, gets its own
     // worktree (D-43); the auditor reads the main checkout. All three
     // start.
     let out = rig.ok(None, &["up"]);
-    assert!(out.contains("rook: worktree at ../repo-rook"), "{out}");
-    assert!(out.contains("heron: worktree at ../repo-heron"), "{out}");
-    assert!(!out.contains("wren: worktree"), "{out}");
-    for seat in ["heron", "rook", "wren"] {
-        assert!(out.contains(&format!("{seat}: started")), "{out}");
-    }
+    assert!(rig.repo.with_file_name("repo-rook").join("README").exists());
+    assert!(
+        rig.repo
+            .with_file_name("repo-heron")
+            .join("README")
+            .exists()
+    );
+    assert!(!rig.repo.with_file_name("repo-wren").exists());
     rig.until("all three running", |r| running(r).len() == 3);
     // The runner's program is on PATH and the test's home holds no
     // skills: up says so, writes nothing, and names the command.
@@ -388,12 +381,10 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     assert!(!rig.bin.with_file_name("home").join(".claude").exists());
     rig.ok(None, &["skill", "--install"]);
 
-    // Again, with the skills in place: nothing to do.
-    let out = rig.ok(None, &["up"]);
-    assert_eq!(
-        out.trim(),
-        "nothing to do: the harness matches .osiris/config.toml"
-    );
+    // Again, with the skills in place: nothing changes.
+    let v: Value = serde_json::from_str(&rig.ok(None, &["--json", "up"])).unwrap();
+    assert_eq!(v["data"]["changed"], serde_json::json!([]), "{v}");
+    assert_eq!(v["data"]["skills_behind"], serde_json::json!([]), "{v}");
     assert_eq!(rig.events("run_started").len(), 3, "nothing started twice");
 
     // Each seat's output reads back as text.
@@ -445,40 +436,6 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
         assert!(v["data"]["line"].is_string(), "{line}");
     }
     assert!(out.contains("hello from rook"), "{out}");
-
-    // A seat in the log but removed from the file is reported, untouched.
-    rig.ok(None, &["seat", "resume", "heron"]);
-    rig.ok(Some("heron"), &["item", "add", "x"]);
-    rig.ok(Some("heron"), &["claim", "I-1"]);
-    rig.ok(
-        Some("heron"),
-        &[
-            "decision",
-            "raise",
-            "--about",
-            "I-1",
-            "--question",
-            "q",
-            "--option",
-            "a",
-            "--option",
-            "b",
-            "--recommend",
-            "0",
-            "--rationale",
-            "r",
-        ],
-    );
-    let config = rig.repo.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(&config, c.replace("[agents.heron]\nrole = \"lead\"\n", "")).unwrap();
-    let out = rig.ok(None, &["up", "wren"]);
-    assert!(
-        out.contains("in the log but not in the file, left alone: heron"),
-        "{out}"
-    );
-    fs::write(rig.repo.join(".osiris/stop-wren"), "").unwrap();
-    rig.until_seats(&["wren"], "wren stopped", |r| running(r).is_empty());
 }
 
 /// A main checkout left on the phase branch by the layout before D-43
@@ -527,10 +484,9 @@ impl Rig {
     }
 }
 
-/// A builder's worktree behind the phase branch is fast-forwarded by
-/// `ris up` only when that loses nothing: no claim, no commits of its
-/// own, nothing uncommitted. Otherwise it is left where it is and up
-/// says why.
+/// A builder's worktree behind the phase branch, idle and clean as git
+/// shows it, is fast-forwarded by `ris up`, and one with uncommitted
+/// changes is left where it is.
 #[test]
 fn up_brings_an_idle_worktree_up_to_the_phase_branch() {
     let rig = Rig::new("up-stale", WAITING_AGENT);
@@ -552,22 +508,12 @@ fn up_brings_an_idle_worktree_up_to_the_phase_branch() {
     let out = rig.ok(None, &["up", "rook"]);
     assert!(!out.contains("phase/P-1"), "{out}");
 
-    // Uncommitted changes: left alone.
+    // Uncommitted changes, as git shows them in its worktree: left alone.
+    // What else keeps a seat where it is, and the words for each, are
+    // `held_back`'s, tested beside it.
     let tip = rig.advance_phase();
     fs::write(wt.join("scratch"), "work\n").unwrap();
-    let out = rig.ok(None, &["up", "rook"]);
-    assert!(
-        out.contains("rook: 1 behind phase/P-1, left alone: its worktree has uncommitted changes"),
-        "{out}"
-    );
-    assert_ne!(head(), tip);
-    fs::remove_file(wt.join("scratch")).unwrap();
-
-    // A claimed item: left alone.
-    rig.ok(Some("heron"), &["item", "add", "x"]);
-    rig.ok(Some("rook"), &["claim", "I-1"]);
-    let out = rig.ok(None, &["up", "rook"]);
-    assert!(out.contains("left alone: it holds I-1"), "{out}");
+    rig.ok(None, &["up", "rook"]);
     assert_ne!(head(), tip);
 }
 
@@ -583,11 +529,7 @@ fn up_leaves_a_worktree_with_its_own_commits_alone() {
     git(&wt, &["commit", "-q", "-m", "mine"]);
     let own = git(&wt, &["rev-parse", "HEAD"]);
     rig.advance_phase();
-    let out = rig.ok(None, &["up", "rook"]);
-    assert!(
-        out.contains("rook: 1 behind phase/P-1, left alone: its branch holds commits of its own"),
-        "{out}"
-    );
+    rig.ok(None, &["up", "rook"]);
     assert_eq!(git(&wt, &["rev-parse", "HEAD"]), own);
 }
 
@@ -627,13 +569,13 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
     rig.git(&["update-ref", "refs/heads/phase/P-1", &tip]);
     rig.git(&["worktree", "remove", "--force", side.to_str().unwrap()]);
 
-    // Its agent is running: left alone.
+    // Its agent is running: left alone, as `rebase_held_back` says, the
+    // rules file named as git finds it changed.
     let out = rig.ok(None, &["up", "rook"]);
     assert!(
         out.contains("rook: 1 behind phase/P-1, which changed AGENTS.md"),
         "{out}"
     );
-    assert!(out.contains("left alone: its agent is running"), "{out}");
     assert_eq!(git(&wt, &["rev-parse", "HEAD"]), own);
 
     // Stopped: rebased, with its own commit on top of the phase branch.
@@ -769,14 +711,9 @@ fn a_supervisor_started_again_records_a_run_that_ended_without_it_and_starts_the
         0,
         "the kill recorded nothing"
     );
-    // With no supervisor, status says nothing will be started, and how
-    // to bring it back.
-    let status = rig.ok(None, &["status"]);
-    assert!(
-        status.contains("supervisor: not running, so no seat will be started or started again"),
-        "{status}"
-    );
-    assert!(status.contains("next: `ris up` brings it back"), "{status}");
+    // With no supervisor while a run is in the log, status reads it as
+    // gone and a seat as due, which `supervisor_line` says is left
+    // unstarted.
     let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
     assert_eq!(
         v["data"]["supervisor"],
@@ -828,9 +765,9 @@ fn up_twice_leaves_one_supervisor_and_only_it_starts_the_seats() {
     assert_eq!(v["data"]["supervisor"]["alive"], true);
 }
 
-/// The summary's opening line names `ris up` only when no seat is
-/// running, and a run whose process is gone does not count as one,
-/// though the log still has it as running until `ris up` clears it.
+/// A run whose process is gone does not count as running in `ris
+/// summary`, though the log still has it as running until `ris up`
+/// clears it.
 #[test]
 fn summary_says_when_no_seat_is_running() {
     let rig = Rig::new("up-summary", WAITING_AGENT);
@@ -839,18 +776,12 @@ fn summary_says_when_no_seat_is_running() {
         let v: Value = serde_json::from_slice(&r.ris(None, &["--json", "summary"]).stdout).unwrap();
         v["data"]["phase_state"].clone()
     };
-    let none = "no seat is running: start them with `ris up`";
-    let s = state(&rig);
-    assert!(s["line"].as_str().unwrap().ends_with(none), "{s}");
+    assert_eq!(state(&rig)["running"], serde_json::json!([]));
 
     rig.ok(None, &["up", "rook"]);
     rig.until("rook running", |r| {
         state(r)["running"] == serde_json::json!(["rook"])
     });
-    let s = state(&rig);
-    assert!(!s["line"].as_str().unwrap().contains(none), "{s}");
-    let text = rig.ok(None, &["summary"]);
-    assert!(!text.lines().next().unwrap().contains(none), "{text}");
 
     // The supervisor and its `ris seat start` killed outright: nothing
     // records the stop.
@@ -860,129 +791,26 @@ fn summary_says_when_no_seat_is_running() {
     rig.until("the gone run is not counted", |r| {
         state(r)["running"] == serde_json::json!([])
     });
-    let s = state(&rig);
-    assert!(s["line"].as_str().unwrap().ends_with(none), "{s}");
     assert_eq!(rig.events("run_stopped").len(), 0, "nothing was recorded");
-    // The seat's own line says it stopped and what starts it again,
-    // though the log still has it as running.
-    let text = rig.ok(None, &["summary"]);
-    assert!(
-        text.lines().any(|l| l.trim_start().starts_with("rook")
-            && l.contains("stopped: ended")
-            && l.ends_with("`ris up rook` starts it again")),
-        "{text}"
-    );
-    // And that, with the supervisor gone while a run is in the log,
-    // nothing will be started until `ris up`.
-    assert!(
-        text.contains("supervisor: not running, so no seat will be started or started again"),
-        "{text}"
-    );
-}
-
-/// `ris summary` shows the seats under its first line, one line each:
-/// running and on what, or why it stopped and the command that brings
-/// it back. `--json` carries the same as `seats`.
-#[test]
-fn summary_shows_each_seat_under_its_first_line() {
-    let rig = Rig::new("summary-seats", ENDING_AGENT);
-    rig.ok(None, &["item", "add", "something to do"]);
-    let seats = |r: &Rig| -> Value {
-        let out = r.ris(None, &["--json", "summary"]).stdout;
-        common::validate_output(&["summary"], &String::from_utf8(out.clone()).unwrap());
-        serde_json::from_slice::<Value>(&out).unwrap()["data"]["seats"].clone()
-    };
-    let seat = |v: &Value, name: &str| -> Value {
-        v.as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["seat"] == name)
-            .unwrap_or_else(|| panic!("{name} in {v}"))
-            .clone()
-    };
-    // The seats' lines: those between the first line and the header.
-    let lines = |r: &Rig| -> Vec<String> {
-        let text = r.ok(None, &["summary"]);
-        text.lines()
-            .skip(1)
-            .take_while(|l| !l.starts_with("P-1 open"))
-            .map(|l| l.trim().to_owned())
-            .collect()
-    };
-
-    // Before any run: every seat is there, not started, with its command.
-    let v = seats(&rig);
-    assert_eq!(v.as_array().unwrap().len(), 3, "{v}");
-    for name in ["heron", "rook", "wren"] {
-        let s = seat(&v, name);
-        assert_eq!(s["running"], false, "{s}");
-        assert_eq!(s["stopped"], Value::Null, "{s}");
-        assert_eq!(s["next"], format!("ris up {name}"), "{s}");
-    }
+    // The seat is read as stopped, its run having ended with no result,
+    // and given the command that starts it again, though the log still
+    // has it as running; and a seat is due with no supervisor to start
+    // it. The words for each are `summary_line`'s, `supervisor_line`'s
+    // and the summary's opening line's, tested beside them.
+    let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "summary"]).stdout).unwrap();
+    let rook = v["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "rook")
+        .unwrap()
+        .clone();
+    assert_eq!(rook["running"], false, "{rook}");
+    assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
+    assert_eq!(rook["next"], "ris up rook", "{rook}");
     assert_eq!(
-        lines(&rig),
-        [
-            "heron      not started, idle; `ris up heron`",
-            "rook       not started, idle; `ris up rook`",
-            "wren       not started, idle; `ris up wren`",
-        ]
-    );
-
-    // Each run ends its own way, heron's while it holds an item.
-    rig.ok(Some("heron"), &["claim", "I-1"]);
-    rig.ok(None, &["up"]);
-    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
-        seats(r)
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|s| s["running"] == false && !s["stopped"].is_null())
-    });
-    let v = seats(&rig);
-    assert_eq!(seat(&v, "heron")["claim"], "I-1");
-    // Its run finished normally with the item in hand: holding.
-    assert_eq!(seat(&v, "heron")["stopped"]["reason"], "holding");
-    assert_eq!(seat(&v, "heron")["claim_state"], "claimed");
-    assert_eq!(seat(&v, "rook")["stopped"]["reason"], "usage_limit");
-    assert_eq!(seat(&v, "rook")["next"], "ris up rook");
-    assert_eq!(
-        lines(&rig),
-        [
-            "heron      stopped: finished with an item in hand, on I-1; `ris up heron` starts it again to finish what it holds",
-            "rook       stopped: usage limit, resets 3:20am (UTC), idle; `ris up rook` once the limit resets",
-            "wren       stopped: ended, idle; `ris logs wren` shows how it ended, `ris up wren` starts it again",
-        ]
-    );
-}
-
-/// A running seat's line in `ris summary` says so and names the item it
-/// holds, and has no command to bring it back.
-#[test]
-fn summary_shows_a_running_seat_and_what_it_holds() {
-    let rig = Rig::new("summary-running", WAITING_AGENT);
-    rig.ok(None, &["item", "add", "something to do"]);
-    rig.ok(Some("rook"), &["claim", "I-1"]);
-    rig.ok(None, &["up", "rook"]);
-    let rook = |r: &Rig| -> Value {
-        let v: Value = serde_json::from_slice(&r.ris(None, &["--json", "summary"]).stdout).unwrap();
-        v["data"]["seats"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|s| s["seat"] == "rook")
-            .unwrap()
-            .clone()
-    };
-    rig.until("rook running", |r| rook(r)["running"] == true);
-    let s = rook(&rig);
-    assert_eq!(s["claim"], "I-1", "{s}");
-    assert_eq!(s["next"], Value::Null, "{s}");
-    assert_eq!(s["stopped"], Value::Null, "{s}");
-    let text = rig.ok(None, &["summary"]);
-    assert_eq!(
-        text.lines().nth(2).map(str::trim),
-        Some("rook       running, on I-1"),
-        "{text}"
+        v["data"]["supervisor"],
+        serde_json::json!({"alive": false, "due": true})
     );
 }
 
@@ -1078,8 +906,10 @@ const ENDING_AGENT: &str = "case \"$RIS_AGENT\" in\n\
     heron) echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing left\"}' ;;\n\
     esac\nexit 0\n";
 
-/// `ris status` says why a seat that is not running stopped, read from
-/// how its last run ended, and `--json` carries it.
+/// `ris status` and `ris summary` say why a seat that is not running
+/// stopped, read from the file its last run wrote. Which reason each
+/// ending, hold and pause gives is `status::stopped`'s, and the words
+/// for each `seat_lines`' and `summary_line`'s, tested beside them.
 #[test]
 fn status_says_why_each_stopped_seat_stopped() {
     let rig = Rig::new("stopped", ENDING_AGENT);
@@ -1128,111 +958,20 @@ fn status_says_why_each_stopped_seat_stopped() {
         stopped("wren"),
         serde_json::json!({"reason": "ended", "resets": null, "ready": [], "waits_on": []})
     );
-    let text = rig.ok(None, &["status"]);
-    let line = |name: &str| {
-        text.lines()
-            .find(|l| l.starts_with(name))
-            .unwrap_or_else(|| panic!("{name} in:\n{text}"))
-            .to_owned()
-    };
-    assert!(
-        line("rook").ends_with("stopped: usage limit, resets 3:20am (UTC)"),
-        "{text}"
-    );
-    assert!(
-        line("heron").ends_with("stopped: nothing left to claim"),
-        "{text}"
-    );
-    assert!(line("wren").ends_with("stopped: ended"), "{text}");
-
-    // Paused by the person, a seat whose run finished says so.
-    rig.ok(None, &["seat", "pause", "heron"]);
-    assert!(
-        rig.ok(None, &["status"])
-            .lines()
-            .any(|l| l.starts_with("heron") && l.ends_with("stopped: paused by the person")),
-    );
-}
-
-/// Every seat's run finishes normally holding nothing, as a seat's does
-/// when it takes what it was shown for an empty list.
-const FINISHING_AGENT: &str = "\
-    echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"nothing ready\"}'\nexit 0\n";
-
-/// A seat that stops holding nothing while the open phase has an item
-/// it could claim is said to have stopped with work ready, the items
-/// named and the command that starts it given, in `ris status` and `ris
-/// summary` and in their JSON. A seat whose role claims nothing, and
-/// every seat once nothing is ready, is said to have nothing left.
-#[test]
-fn a_seat_that_stops_with_work_ready_for_it_is_not_said_to_have_nothing_left() {
-    let rig = Rig::new("work-ready", FINISHING_AGENT);
-    rig.ok(None, &["item", "add", "the work"]);
-    rig.ok(None, &["up"]);
-    let json = |r: &Rig, command: &str| -> Value {
-        let out = r.ris(None, &["--json", command]).stdout;
-        let v: Value = serde_json::from_slice(&out).unwrap();
-        common::validate_output(&[command], &serde_json::to_string(&v).unwrap());
-        v
-    };
-    rig.until_seats(&SEATS, "every seat's run has ended", |r| {
-        json(r, "status")["data"]["seats"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|s| s["running"] == false && !s["stopped"].is_null())
-    });
-    let stopped = |command: &str, name: &str| {
-        json(&rig, command)["data"]["seats"]
+    // The summary carries the same stops.
+    let summary = rig.ris(None, &["--json", "summary"]).stdout;
+    let summary = String::from_utf8(summary).unwrap();
+    common::validate_output(&["summary"], &summary);
+    let summary: Value = serde_json::from_str(&summary).unwrap();
+    for name in SEATS {
+        let seat = summary["data"]["seats"]
             .as_array()
             .unwrap()
             .iter()
             .find(|s| s["seat"] == name)
-            .unwrap()["stopped"]
-            .clone()
-    };
-    let ready = serde_json::json!({"reason": "work_ready", "resets": null, "ready": ["I-1"], "waits_on": []});
-    let none =
-        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []});
-    for command in ["status", "summary"] {
-        assert_eq!(stopped(command, "heron"), ready, "{command}");
-        assert_eq!(stopped(command, "rook"), ready, "{command}");
-        // An auditor claims no item: the item is not its work.
-        assert_eq!(stopped(command, "wren"), none, "{command}");
-    }
-
-    let status = rig.ok(None, &["status"]);
-    let lines: Vec<&str> = status.lines().collect();
-    let at = lines
-        .iter()
-        .position(|l| l.starts_with("rook"))
-        .unwrap_or_else(|| panic!("rook in:\n{status}"));
-    assert!(
-        lines[at].ends_with("stopped: work ready for it: I-1"),
-        "{status}"
-    );
-    assert_eq!(
-        lines[at + 1].trim_start(),
-        "next: `ris logs rook` shows why it stopped, `ris up rook` starts it again",
-        "{status}"
-    );
-    let summary = rig.ok(None, &["summary"]);
-    assert!(
-        summary.lines().any(|l| l.trim_start()
-            == "rook       stopped: work ready for it: I-1, idle; \
-                `ris logs rook` shows why it stopped, `ris up rook` starts it again"),
-        "{summary}"
-    );
-
-    // Nothing ready: the same runs are read as having nothing left.
-    rig.ok(
-        None,
-        &["item", "retire", "I-1", "--reason", "not to be built"],
-    );
-    for command in ["status", "summary"] {
-        for seat in ["heron", "rook", "wren"] {
-            assert_eq!(stopped(command, seat), none, "{command} {seat}");
-        }
+            .unwrap()
+            .clone();
+        assert_eq!(seat["stopped"], stopped(name), "{name}");
     }
 }
 
@@ -1272,9 +1011,6 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
     assert_eq!(rook["activity"]["last"], "hello from rook", "{rook}");
     assert_eq!(rook["activity"]["stuck"], false, "{rook}");
     assert!(rook["activity"]["quiet_seconds"].is_u64(), "{rook}");
-    let text = rig.ok(None, &["status"]);
-    assert!(text.contains("ago: hello from rook"), "{text}");
-    assert!(!text.contains("possibly stuck"), "{text}");
 
     // With no quiet time allowed, a seat that has said nothing since is
     // marked.
@@ -1291,8 +1027,6 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
     rig.until("rook is marked stuck", |r| {
         seat(&status(r), "rook")["activity"]["stuck"] == true
     });
-    let text = rig.ok(None, &["status"]);
-    assert!(text.contains("possibly stuck: quiet"), "{text}");
 
     // Followed with no seat: one stream of every seat, which ends once
     // no seat is running. With --json, one envelope per line.
@@ -1366,10 +1100,9 @@ const TELLING_AGENT: &str = "\
 
 /// A seat's run can end in the middle of the rebase it does before `ris
 /// merge`, leaving its worktree on a detached head with a conflict. The
-/// worktree is still the seat's: status shows it with the rebase named,
-/// `ris worktree` says it is there and advises removing nothing, and up
-/// starts the seat in it, makes no other, and tells it the rebase is
-/// unfinished.
+/// worktree is still the seat's: status reads it with the rebase named,
+/// and up starts the seat in it, makes no other, and tells it the rebase
+/// is unfinished.
 #[test]
 fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     let rig = Rig::new("up-mid-rebase", TELLING_AGENT);
@@ -1408,13 +1141,7 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
         "git leaves the head detached"
     );
 
-    let text = rig.ok(None, &["status"]);
-    let line = text.lines().find(|l| l.starts_with("rook ")).unwrap();
-    assert!(
-        line.contains("[rebase of rook onto phase/P-1 unfinished]"),
-        "{text}"
-    );
-    assert!(!line.contains("no worktree"), "{text}");
+    // Status reads the rebase from git; its words are `checkout_said`'s.
     let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
     let rook = v["data"]["seats"]
         .as_array()
@@ -1428,13 +1155,9 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     assert_eq!(rook["rebase"]["branch"], "rook", "{rook}");
     assert_eq!(rook["rebase"]["onto"], "phase/P-1", "{rook}");
 
-    let again = rig.ris(None, &["worktree", "rook"]);
-    let said = String::from_utf8_lossy(&again.stderr);
-    assert!(!again.status.success());
-    assert!(said.contains("rook's worktree is already at"), "{said}");
-    assert!(!said.contains("git worktree remove"), "{said}");
-
-    // Up starts it there, and the run is told of the rebase.
+    // Up starts it there, making no other, and the run is told of the
+    // rebase. That the place is read as the seat's own worktree, and the
+    // words `ris worktree` then refuses with, are `taken_said`'s.
     fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
     let args = rig.repo.join(".osiris/args-rook");
     fs::remove_file(&args).unwrap();
@@ -1452,8 +1175,8 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
 }
 
 /// A path at a seat's place that is no worktree of the repository is
-/// refused, in words that advise removing no worktree; and a seat that
-/// cannot be started does not stop the others named with it.
+/// refused and left as it was; and a seat that cannot be started does
+/// not stop the others named with it.
 #[test]
 fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
     let rig = Rig::new("up-plain-dir", TELLING_AGENT);
@@ -1461,13 +1184,14 @@ fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
     fs::create_dir_all(&place).unwrap();
     fs::write(place.join("notes"), "someone's\n").unwrap();
 
+    // The place is read as no worktree of the repository; the words are
+    // `taken_said`'s.
     let out = rig.ok(None, &["up", "rook", "wren"]);
     assert!(
         out.contains("rook: failed to start: ")
             && out.contains("exists and is not a worktree of this repository"),
         "{out}"
     );
-    assert!(!out.contains("git worktree remove"), "{out}");
     rig.until("wren started", |r| {
         r.events("run_started")
             .iter()
@@ -1484,15 +1208,6 @@ fn up_refuses_a_plain_directory_at_a_seats_place_and_starts_the_others() {
         "someone's\n",
         "what is there is left as it was"
     );
-
-    let alone = rig.ris(None, &["worktree", "rook"]);
-    let said = String::from_utf8_lossy(&alone.stderr);
-    assert!(!alone.status.success());
-    assert!(
-        said.contains("exists and is not a worktree of this repository"),
-        "{said}"
-    );
-    assert!(!said.contains("git worktree remove"), "{said}");
 }
 
 /// rook brought up alone, its agent running, holding I-1, an item the
@@ -1508,37 +1223,30 @@ fn rook_running_with_an_item(name: &str) -> Rig {
     rig
 }
 
-/// rook's line in `ris status`.
-fn status_line(rig: &Rig, seat: &str) -> String {
-    let text = rig.ok(None, &["status"]);
-    text.lines()
-        .find(|l| l.starts_with(seat))
-        .unwrap_or_else(|| panic!("{seat} in:\n{text}"))
-        .to_owned()
+/// `seat` as `ris status --json` gives it. The words `ris status` says
+/// of each field are `seat_lines`', tested beside it.
+fn status_seat(rig: &Rig, seat: &str) -> Value {
+    let v: Value = serde_json::from_str(&rig.ok(None, &["--json", "status"])).unwrap();
+    v["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == seat)
+        .unwrap_or_else(|| panic!("{seat} in {v}"))
+        .clone()
 }
 
 /// `ris down --now` ends a running seat's agent at once, the run ending
 /// itself: the agent does not run to its end, its run's stop is recorded,
 /// its claim stays, and what it had not committed stays in its worktree.
+/// What `ris down` says of each seat is `down_said`'s, tested beside it.
 #[test]
 fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
     let rig = rook_running_with_an_item("down-now");
     let tree = rig.repo.with_file_name("repo-rook");
     fs::write(tree.join("wip.txt"), "not committed\n").unwrap();
-    assert!(
-        status_line(&rig, "rook").contains("running"),
-        "{}",
-        status_line(&rig, "rook")
-    );
 
-    let said = rig.ok(None, &["down", "--now", "rook"]);
-    assert!(
-        said.contains(
-            "rook: paused now; ris ends its agent; I-1 stays claimed, and what is not committed \
-             stays in its worktree"
-        ),
-        "{said}"
-    );
+    rig.ok(None, &["down", "--now", "rook"]);
     rig.until_seats(
         &["rook"],
         "rook's run to be ended and its stop recorded",
@@ -1552,12 +1260,11 @@ fn down_now_ends_a_running_agent_and_keeps_its_claim_and_its_changes() {
         tree.join("wip.txt").exists(),
         "what was not committed stays"
     );
-    let line = status_line(&rig, "rook");
-    assert!(
-        line.contains("holds I-1") && line.contains("uncommitted") && line.contains("paused"),
-        "{line}"
-    );
-    assert!(!line.contains("running"), "{line}");
+    let rook = status_seat(&rig, "rook");
+    assert_eq!(rook["claim"], "I-1", "{rook}");
+    assert_eq!(rook["uncommitted"], 1, "{rook}");
+    assert_eq!(rook["paused"], true, "{rook}");
+    assert_eq!(rook["running"], false, "{rook}");
 }
 
 /// Append `structures` to the log of the project in `repo` as a seat
@@ -1685,19 +1392,10 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
 #[test]
 fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
     let rig = rook_running_with_an_item("down-at-commit");
-    let said = rig.ok(None, &["down", "--at-commit", "rook"]);
-    assert!(
-        said.contains(
-            "rook: paused at its commit; it finishes and hands over I-1, which ris checks, and \
-             once they pass its merge waits for `ris up rook`"
-        ),
-        "{said}"
-    );
-    assert!(
-        status_line(&rig, "rook").contains("paused: finishing, stops at its commit"),
-        "{}",
-        status_line(&rig, "rook")
-    );
+    rig.ok(None, &["down", "--at-commit", "rook"]);
+    let rook = status_seat(&rig, "rook");
+    assert_eq!(rook["stop_at"], "commit", "{rook}");
+    assert_eq!(rook["running"], true, "{rook}");
 
     let tree = rig.repo.with_file_name("repo-rook");
     fs::write(tree.join("work.txt"), "the work\n").unwrap();
@@ -1714,22 +1412,13 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
         ],
     );
 
+    // The work `ris done` starts records the item done and is refused
+    // its merge; the words of both are `handed_said`'s and the refusal's
+    // (`merge_may_start`), tested beside them.
     let handed = common::worked(&tree, "rook", &["done", "I-1"]);
-    let out = String::from_utf8_lossy(&handed.stdout);
-    assert!(
-        out.contains("I-1 handed over at")
-            && out.contains("you are paused at your commit, so its merge waits for `ris up`"),
-        "{out}"
-    );
     let err = String::from_utf8_lossy(&handed.stderr);
     assert!(!handed.status.success(), "{err}");
-    assert!(
-        err.contains(
-            "refused: rook is paused by the person at its commit: the commit of I-1 is kept, and \
-             its merge waits for `ris up rook`"
-        ),
-        "{err}"
-    );
+    assert!(err.contains("its merge waits for `ris up rook`"), "{err}");
     let shown = rig.ok(None, &["show", "I-1"]);
     assert!(
         shown.starts_with("I-1 done "),
@@ -1752,12 +1441,13 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
 }
 
 /// `ris up --finish` starts a paused seat that holds an item to finish
-/// it, taking nothing new, and pauses it once its run stops; a seat that
-/// holds nothing is not started, and the command says so.
+/// it, and pauses it once its run stops; a seat that holds nothing is
+/// not started. That a seat finishing takes nothing new is the core's
+/// (`a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops`),
+/// and the words for each seat `finish_said`'s.
 #[test]
 fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
     let rig = rook_running_with_an_item("up-finish");
-    rig.ok(None, &["item", "add", "more work"]);
     rig.ok(None, &["down", "rook"]);
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
     rig.until_seats(&["rook"], "rook's run to stop", |r| {
@@ -1765,33 +1455,13 @@ fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
     });
     fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
 
-    let out = rig.ok(None, &["up", "--finish", "rook", "heron"]);
-    assert!(
-        out.contains(
-            "rook: brought up to finish I-1; it takes nothing new, and is paused once its run \
-             stops"
-        ),
-        "{out}"
-    );
-    assert!(
-        out.contains("heron: not started: it holds nothing to finish"),
-        "{out}"
-    );
-    assert!(!out.contains("rook: resumed"), "{out}");
+    rig.ok(None, &["up", "--finish", "rook", "heron"]);
     rig.until_seats(&["rook"], "rook's second run to start", |r| {
         r.events("run_started").len() == 2
     });
-    assert!(
-        status_line(&rig, "rook").contains("finishing: takes nothing new"),
-        "{}",
-        status_line(&rig, "rook")
-    );
-    let claim = rig.ris(Some("rook"), &["claim", "I-2"]);
-    assert!(
-        String::from_utf8_lossy(&claim.stderr).contains("paused by the person"),
-        "{}",
-        String::from_utf8_lossy(&claim.stderr)
-    );
+    let rook = status_seat(&rig, "rook");
+    assert_eq!(rook["finishing"], true, "{rook}");
+    assert_eq!(rook["paused"], false, "{rook}");
     assert!(
         rig.events("run_started")
             .iter()
@@ -1804,9 +1474,7 @@ fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
     rig.until_seats(&["rook"], "rook's second run to stop", |r| {
         r.events("run_stopped").len() == 2
     });
-    let line = status_line(&rig, "rook");
-    assert!(
-        line.contains("paused") && !line.contains("finishing"),
-        "{line}"
-    );
+    let rook = status_seat(&rig, "rook");
+    assert_eq!(rook["paused"], true, "{rook}");
+    assert_eq!(rook["finishing"], false, "{rook}");
 }

@@ -1,9 +1,10 @@
 //! Before any seat starts, `ris up` checks that the writing seats can
 //! run the project's checks: the build tool a check names may write its
 //! caches and reach its registry, and its program is on PATH. Phase
-//! open says the same, so the configuration is fixed first. A seat that
-//! finds a missing permission reports it with `ris seat fault`, which
-//! `ris status` shows until the seat's next run, not as a decision.
+//! open says the same, so the configuration is fixed first. What the
+//! check finds missing, and its words, are `ris::preflight`'s, tested
+//! beside it; a seat's report of a missing permission (`ris seat
+//! fault`), which stands until its next run, is `cmd::seat::fault`'s.
 
 use crate::common;
 use common::Run;
@@ -155,35 +156,6 @@ fn up_starts_no_seat_until_the_checks_can_run_and_a_fault_shows_in_status() {
     rig.config("write = [\"~/.cargo\"]\nnetwork = [\"*.crates.io\"]");
     rig.ok(None, &["up"]);
     rig.stopped(1);
-
-    // A seat reports a missing permission as a setup fault; the person
-    // may not, and it is no decision.
-    let reported = rig.ok(
-        Some("rook"),
-        &["seat", "fault", "the build cannot reach the mirror host"],
-    );
-    assert!(reported.contains("setup fault recorded"), "{reported}");
-    assert!(
-        !rig.ris(None, &["seat", "fault", "x"]).status.success(),
-        "an agent's only"
-    );
-    assert_eq!(
-        rig.seat()["faults"],
-        serde_json::json!(["the build cannot reach the mirror host"])
-    );
-    let text = rig.ok(None, &["status"]);
-    assert!(
-        text.contains("setup fault: the build cannot reach the mirror host"),
-        "{text}"
-    );
-    let inbox: serde_json::Value =
-        serde_json::from_str(&rig.ok(None, &["--json", "inbox"])).unwrap();
-    assert_eq!(inbox["data"]["decisions"], serde_json::json!([]));
-
-    // The next run clears it.
-    rig.ok(None, &["up"]);
-    rig.stopped(2);
-    assert_eq!(rig.seat()["faults"], serde_json::json!([]));
 
     // Turned off, a project whose build needs none of it is not held.
     rig.config("preflight = false");

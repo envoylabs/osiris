@@ -83,6 +83,33 @@ fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open(
     }
 }
 
+/// The work a stopped seat is said to have ready for it
+/// (`crate::status::claimable`): an item of the open phase is a lead's
+/// and a builder's to claim and never an auditor's, and once it is
+/// retired it is nobody's, so the same stop is read as having nothing
+/// left.
+#[test]
+fn an_open_item_is_claimable_by_a_writing_seat_until_it_is_retired() {
+    let mut p = project("claimable");
+    add_item(&mut p, "the work");
+    let l = p.load().unwrap();
+    for role in [Role::Lead, Role::Builder] {
+        assert_eq!(crate::status::claimable(&l, role), ["I-1"], "{role:?}");
+    }
+    assert!(crate::status::claimable(&l, Role::Auditor).is_empty());
+    let reason = p.text("reason", "not to be built").unwrap();
+    p.run(&Command::Retire {
+        items: vec![ItemId(1)],
+        reason,
+        actor: Actor::Person,
+    })
+    .unwrap();
+    let l = p.load().unwrap();
+    for role in [Role::Lead, Role::Builder, Role::Auditor] {
+        assert!(crate::status::claimable(&l, role).is_empty(), "{role:?}");
+    }
+}
+
 /// Where `seat`'s wait in `role` starts with the project as it is now.
 fn since_now(p: &Project, seat: &AgentName, role: Role) -> Since {
     since(&p.load().unwrap(), seat, role).unwrap()

@@ -26,42 +26,43 @@ struct Rig {
     bin: PathBuf,
 }
 
+/// The project every [`Rig`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "wait-for-work",
+    make: project,
+};
+
+/// A repository on `main` with one commit, a project in it with the
+/// builder rook on the stand-in agent and `wait_for_work` left unset, as
+/// a project gets it, and its phase open.
+fn project(repo: &std::path::Path) {
+    common::built::repository(repo, common::built::README, common::built::Init::Local);
+    fs::write(
+        repo.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n",
+    )
+    .unwrap();
+    common::built::person(repo, &["phase", "open", "waiting"]);
+}
+
 impl Rig {
     fn new(name: &str) -> Self {
         let base = std::env::temp_dir().join(format!("ris-wait-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let base = fs::canonicalize(&base).unwrap();
-        let repo = base.join("repo");
+        let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
-        fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         common::stand_in(&bin.join("fake-agent"), FINISHING_AGENT);
-        let rig = Self { repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
-        rig.ok(&["init", "--local"]);
-        fs::write(
-            rig.repo.join(".osiris/checks.toml"),
-            "[checks.ok]\ncommand = \"true\"\n",
-        )
-        .unwrap();
-        // wait_for_work is left unset: on is what a project gets.
-        fs::write(
-            rig.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-             [agents.rook]\nrole = \"builder\"\n",
-        )
-        .unwrap();
-        rig.ok(&["phase", "open", "waiting"]);
-        rig
-    }
-
-    fn git(&self, args: &[&str]) {
-        common::built::git(&self.repo, args);
+        Self { repo, bin }
     }
 
     fn ris(&self, args: &[&str]) -> Output {
@@ -153,19 +154,8 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
             "{command}"
         );
     }
-    let status = rig.ok(&["status"]);
-    assert!(
-        status.lines().any(|l| l.starts_with("rook")
-            && l.ends_with("idle  waiting for an item to claim, a decision to follow up or one sent back to write again")),
-        "{status}"
-    );
-    let summary = rig.ok(&["summary"]);
-    assert!(
-        summary.lines().any(|l| l.trim_start()
-            == "rook       waiting for an item to claim, a decision to follow up or one sent back to write again, idle; \
-                it starts again by itself, or `ris up rook` starts it now"),
-        "{summary}"
-    );
+    // The words for a wait are `stop_said`'s and `summary_line`'s, tested
+    // beside them.
 
     // An item in the phase is something for it: a second run starts.
     rig.ok(&["item", "add", "the work"]);

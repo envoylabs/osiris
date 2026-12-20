@@ -36,6 +36,33 @@ fn refused(result: Result<ris::render::Output, CliError>) -> String {
     }
 }
 
+/// `ris watch --from N --once` replays the log from event N, each a JSON
+/// line, and returns; a start beyond the log is refused, not waited on.
+/// That a running watcher sees what another process appends is the
+/// process test's (tests/watch.rs).
+#[test]
+fn a_watch_once_replays_from_where_it_is_asked_and_refuses_beyond_the_log() {
+    let p = own::project("watch-once");
+    open(&p, "watching");
+    add(&p, "one");
+    let out = super::watch(&p, false, Some(1), true, 20).unwrap();
+    let events: Vec<Value> = out
+        .text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(events[0]["seq"], 1);
+    assert_eq!(events[0]["structure"]["event"], "phase_opened");
+    assert_eq!(events.last().unwrap()["structure"]["event"], "item_added");
+    let later = super::watch(&p, false, Some(2), true, 20).unwrap();
+    assert_eq!(later.text.lines().count(), events.len() - 1);
+    let beyond = refused(super::watch(&p, false, Some(99), true, 20));
+    assert!(
+        beyond.starts_with("--from 99 is beyond the log's "),
+        "{beyond}"
+    );
+}
+
 #[test]
 fn closed_phases_export_verify_and_replay() {
     let p = own::project("export");

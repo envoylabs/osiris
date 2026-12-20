@@ -1382,6 +1382,43 @@ fn a_pause_says_how_far_the_seat_goes_and_a_resume_forgets_it() {
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
+/// A seat paused at its commit has its merge wait for `ris up`, and is
+/// told that its commit is kept; paused another way, or not paused, its
+/// merge may start.
+#[test]
+fn a_merge_waits_for_up_only_while_its_seat_is_paused_at_its_commit() {
+    let mut h = item_in(ItemStateKind::Claimed);
+    let heron = agent("heron");
+    assert_eq!(merge_may_start(&h.state, &heron, ItemId(1)), Ok(()));
+    let pause = |at| Command::Pause {
+        seats: vec![agent("heron")],
+        at,
+        actor: Actor::Person,
+    };
+    h.must(pause(StopAt::Commit));
+    let refused = merge_may_start(&h.state, &heron, ItemId(1)).unwrap_err();
+    assert_eq!(
+        refused,
+        Refusal::MergeWaitsForUp {
+            seat: heron.clone(),
+            item: ItemId(1)
+        }
+    );
+    assert_eq!(
+        refused.to_string(),
+        "refused: heron is paused by the person at its commit: the commit of I-1 is kept, and \
+         its merge waits for `ris up heron`"
+    );
+    for at in [StopAt::Claim, StopAt::Now] {
+        h.must(pause(at));
+        assert_eq!(
+            merge_may_start(&h.state, &heron, ItemId(1)),
+            Ok(()),
+            "{at:?}"
+        );
+    }
+}
+
 #[test]
 fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops() {
     let mut h = item_in(ItemStateKind::Claimed);

@@ -35,61 +35,66 @@ const AGENT: &str = "\
 /// The kind of the planted event: one no build of ris has.
 const KIND: &str = "a_kind_no_build_has";
 
+/// The configuration every [`Rig`] starts from: the seat rook, whose
+/// agent is the stand-in, and no `[install]`.
+const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n\
+    [runner]\nprogram = \"fake-agent\"\npreflight = false\nwait_for_work = false\n\
+    [agents.rook]\nrole = \"builder\"\n";
+
+/// The project every [`Rig`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "newer-log",
+    make: project,
+};
+
+/// A repository on `main` with one commit, a project in it with
+/// [`CONFIG`], a check that leaves a file, so a test can tell whether it
+/// ran, and its phase open.
+fn project(repo: &Path) {
+    common::built::repository(repo, common::built::README, common::built::Init::Local);
+    fs::write(
+        repo.join(".osiris/checks.toml"),
+        "[checks.ran]\ncommand = \"touch check-ran\"\n",
+    )
+    .unwrap();
+    fs::write(repo.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::person(repo, &["phase", "open", "newer"]);
+}
+
 struct Rig {
     repo: PathBuf,
     bin: PathBuf,
 }
 
 impl Rig {
-    /// A project with a phase open and the seat rook, whose agent is the
-    /// stand-in. With `installed`, `[install]` names the stand-in for
-    /// the installed program; without, there is no `[install]`.
+    /// A copy of [`PROJECT`]. With `installed`, `[install]` names the
+    /// stand-in for the installed program; without, there is none.
     fn new(name: &str, installed: bool) -> Self {
         let base = std::env::temp_dir().join(format!("ris-newer-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let base = fs::canonicalize(&base).unwrap();
-        let repo = base.join("repo");
+        let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
-        fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         for (file, body) in [("fake-agent", AGENT), ("installed-ris", INSTALLED)] {
             common::stand_in(&bin.join(file), body);
         }
-        let rig = Self { repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
-        rig.ok(&["init", "--local"]);
-        // The check leaves a file, so a test can tell whether it ran.
-        fs::write(
-            rig.repo.join(".osiris/checks.toml"),
-            "[checks.ran]\ncommand = \"touch check-ran\"\n",
-        )
-        .unwrap();
         // The install's own directory is the test's, so nothing of the
         // machine's is read; no item is merged, so nothing is built.
-        let install = if installed {
-            format!(
-                "[install]\nbuild = \"true\"\nartifact = \"ris\"\nto = \"{}\"\ndir = \"{}\"\n",
-                rig.bin.join("installed-ris").display(),
-                base.join("install").display()
+        if installed {
+            fs::write(
+                repo.join(".osiris/config.toml"),
+                format!(
+                    "{CONFIG}[install]\nbuild = \"true\"\nartifact = \"ris\"\nto = \"{}\"\n\
+                     dir = \"{}\"\n",
+                    bin.join("installed-ris").display(),
+                    base.join("install").display()
+                ),
             )
-        } else {
-            String::new()
-        };
-        fs::write(
-            rig.repo.join(".osiris/config.toml"),
-            format!(
-                "denylist = [\"example client\"]\ndocs_item = false\n\
-                 [runner]\nprogram = \"fake-agent\"\npreflight = false\nwait_for_work = false\n\
-                 [agents.rook]\nrole = \"builder\"\n{install}"
-            ),
-        )
-        .unwrap();
-        rig.ok(&["phase", "open", "newer"]);
-        rig
+            .unwrap();
+        }
+        Self { repo, bin }
     }
 
     fn git(&self, args: &[&str]) {
@@ -294,11 +299,11 @@ fn a_command_whose_events_were_appended_is_done_and_not_handed_over() {
     assert_eq!(rig.handed(), None, "{}", said(&out));
     assert_eq!(rig.stored("message_sent"), 1);
     assert_eq!(rig.stored(KIND), 1);
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "sent M-1 to rook\n");
+    // The words are `newer::appended_unread`'s, tested beside it.
     let text = String::from_utf8_lossy(&out.stderr);
     assert!(
-        text.contains(&format!("of a kind this ris does not know (`{KIND}`)"))
-            && text.contains("this command's events are in the log, and the state after them could not be read by this build"),
+        text.contains(&format!("(`{KIND}`)"))
+            && text.contains("this command's events are in the log"),
         "{text}"
     );
 }
@@ -311,18 +316,15 @@ fn a_command_that_cannot_be_handed_to_a_ris_that_knows_the_kind_says_so_plainly(
     let seq = rig.plant();
     let out = rig.ris(&["status"]);
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    // The words are `newer::after_unknown_kind`'s, tested beside it; the
+    // process shows the event's number, the kind, the branch taken, and
+    // that the store's own error does not reach the person.
     let text = said(&out);
     assert!(
-        text.contains(&format!(
-            "event {seq} of the log is of a kind this ris does not know (`{KIND}`): a newer ris wrote it, \
-             and this ris, which an older one handed the command to, does not know it either"
-        )),
+        text.contains(&format!("event {seq} of the log is of a kind")) && text.contains(KIND),
         "{text}"
     );
-    assert!(
-        text.contains("next: install a ris that knows it, and run `ris status` again"),
-        "{text}"
-    );
+    assert!(text.contains("does not know it either"), "{text}");
     assert!(!text.contains("store:"), "{text}");
     assert!(!text.contains("unknown variant"), "{text}");
 }
@@ -405,21 +407,12 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     assert_eq!(rig.stored("check_ran"), 1, "{text}");
     assert_eq!(rig.stored(KIND), 1, "{text}");
     assert_eq!(rig.stored("item_done"), 0, "{text}");
+    // What the work had recorded, as `newer::recorded` names each, and
+    // the words around them, `newer::after_unknown_kind`'s.
     assert!(
-        text.contains(&format!("of a kind this ris does not know (`{KIND}`)"))
-            && text.contains("this command had recorded check_started of first (event ")
+        text.contains("this command had recorded check_started of first (event ")
             && text.contains(", check_ran of first (event ")
-            && text.contains(
-                "and stops here: it is not handed to the installed ris, \
-                 which would run it from the start and record that again"
-            ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "next: install a ris that knows it, and run `ris done I-1` again with it \
-             to finish what this one had not recorded"
-        ),
+            && text.contains("run `ris done I-1` again"),
         "{text}"
     );
     assert!(!text.contains("store:"), "{text}");
@@ -546,14 +539,7 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
             && text.contains("item_done (event ")
             && text.contains("merge_asked (event ")
             && text.contains("merge_checked (event ")
-            && text.contains("it is not handed to the installed ris"),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "next: install a ris that knows it, and run `ris done I-1` again with it \
-             to finish what this one had not recorded"
-        ),
+            && text.contains("run `ris done I-1` again"),
         "{text}"
     );
     rig.unplant(seq);
