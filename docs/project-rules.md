@@ -73,7 +73,7 @@ different reasons, are not copies, and joining them weaves two jobs
 into one part, which the rule on simple code refuses. Where one fact
 has to be written in two places (a contract and the code that fills
 it, a skill and the commands it names), a check holds the two in
-agreement, as `crates/ris/tests/skills.rs` holds each skill to the
+agreement, as `crates/ris/src/tests/main.rs` holds each skill to the
 commands that exist.
 
 Values are immutable, always: a value is made once, by an expression,

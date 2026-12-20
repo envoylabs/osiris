@@ -345,11 +345,23 @@ pub fn inside(
     (functions, marks)
 }
 
-/// Fill in each changed file's `functions` and `marks`, from its text
-/// at the tip in `tree` and its diff in the document. Every file on the
-/// map of a language read inside is parsed, so that calls between
-/// functions are known across the repository.
-pub fn annotate(map: &mut crate::schema::Map, tree: &Tree, config: &crate::config::MapConfig) {
+/// `map` with each changed file's `functions` and `marks` filled in,
+/// from its text at the tip in `tree` and its diff in the document, and
+/// the call graph around them. Every file on the map of a language read
+/// inside is parsed, so that calls between functions are known across
+/// the repository.
+pub fn annotate(
+    map: crate::schema::Map,
+    tree: &Tree,
+    config: &crate::config::MapConfig,
+) -> crate::schema::Map {
+    let mut map = map;
+    fill_inside(&mut map, tree, config);
+    map
+}
+
+/// [`annotate`], in place.
+fn fill_inside(map: &mut crate::schema::Map, tree: &Tree, config: &crate::config::MapConfig) {
     let mut files: BTreeMap<String, (&'static str, crate::syntax::Parsed)> = BTreeMap::new();
     for node in map.nodes.iter().filter(|n| n.status != "deleted") {
         if let (Some(language), Some(text)) = (node.language, tree.get(&node.path))
@@ -1516,9 +1528,9 @@ fn build_in(
             );
         }
     }
-    annotate(&mut map, &tree, config);
-    map.colours = colours(dir, range, &map)?;
-    Ok(map)
+    let map = annotate(map, &tree, config);
+    let colours = colours(dir, range, &map)?;
+    Ok(crate::schema::Map { colours, ..map })
 }
 
 /// The colours of the code the page draws of `map`
@@ -2614,6 +2626,10 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/map_page.rs"]
 mod page_tests;
+
+#[cfg(test)]
+#[path = "tests/map_fixture.rs"]
+mod fixture_tests;
 
 #[cfg(test)]
 #[path = "tests/map_history.rs"]

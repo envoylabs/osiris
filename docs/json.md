@@ -671,8 +671,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   item added with a tag, a phase opening or closing, blockers that
   cleared) and on events written before it existed.
 
-`crates/ris/tests/json_contract.rs` pins the envelope and the top-level
-keys of the most-read commands' `data`.
+`crates/ris/src/tests/main.rs` pins the envelope, and with
+`crates/ris/src/render/tests/contract.rs` the top-level keys of the
+most-read commands' `data`.
 
 ## Metrics
 
@@ -793,7 +794,9 @@ compared, every command of the CLI must have a definition (all but
 data, prints one line saying the page is shown or why not, and ends
 with the window), and every
 command's real output, and every error kind a run can reach, is
-validated against the committed file (`crates/ris/tests/schema.rs`).
+validated against the committed file (`crates/ris/tests/schema.rs`;
+the data of the commands built from the log alone is validated on a
+log a test writes, in `crates/ris/src/render/tests/contract.rs`).
 
 The compatibility rule in schema terms. Within format 1:
 
@@ -1065,7 +1068,7 @@ or reshaped.
   language is not known has no entry, a line with nothing coloured has
   none, and the object is empty when `base` is null.
 
-`crates/ris/tests/map.rs` pins these keys.
+`crates/ris/src/tests/map_fixture.rs` pins these keys.
 
 ## The progress document
 

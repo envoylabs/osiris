@@ -229,3 +229,136 @@ fn a_name_is_found_and_an_unknown_one_is_not() {
     assert!(named("no-such-skill").is_none());
     assert_eq!(names(), SHIPPED.iter().map(|s| s.name).collect::<Vec<_>>());
 }
+
+/// The onboarding skill asks for the project's constraints, and where
+/// the answer goes, before any step that reads the project's code:
+/// the checks read its build files, and the next step reads the rest.
+#[test]
+fn onboarding_asks_for_constraints_before_reading_the_project() {
+    let text = named("osiris-onboard").expect("the onboarding skill").text;
+    let at = |what: &str| {
+        text.find(what)
+            .unwrap_or_else(|| panic!("the onboarding skill has no `{what}`"))
+    };
+    let asked = at("ask the person what\n   constraints the project works under");
+    let recorded = at("`## Constraints\n     on this project`");
+    assert!(asked < recorded);
+    for reads in ["## 2. Checks", "## 3. Read the project"] {
+        assert!(
+            recorded < at(reads),
+            "the constraints must come before `{reads}`"
+        );
+    }
+    assert!(text.contains("If agents may not work on the code, stop here"));
+}
+
+/// The approved constraints go into the source a rules file is rendered
+/// from, never into the rendered file, which its next render overwrites:
+/// the step that records them names the local source, and not the
+/// local rendered file, as the place they go.
+#[test]
+fn onboarding_records_constraints_in_the_rules_source_not_the_rendered_file() {
+    let text = named("osiris-onboard").expect("the onboarding skill").text;
+    let from = text.find("## Constraints").expect("the constraints step");
+    let to = from + text[from..].find("\n5. ").expect("the step after it");
+    let step = &text[from..to];
+    assert!(step.contains("`.osiris/project-rules.md`"), "{step}");
+    assert!(!step.contains(".osiris/OSIRIS.md"), "{step}");
+    assert!(step.contains("Never write the rendered file"), "{step}");
+}
+
+/// `command` with each placeholder (`<base>`, `<main line>`) put as one
+/// word.
+fn plain(command: &str) -> String {
+    command
+        .split('<')
+        .enumerate()
+        .map(|(n, part)| match n {
+            0 => part.to_owned(),
+            _ => format!("x{}", part.split_once('>').expect("a placeholder closes").1),
+        })
+        .collect()
+}
+
+/// What the hook that holds a seat to its role says of `command` for a
+/// seat of `role` in a project that adds nothing to the role's list.
+fn verdict(role: crate::config::Role, command: &str) -> crate::hook::Verdict {
+    let limits = crate::hook::Limits {
+        role,
+        allow: crate::adapter::claude::allowlist(
+            role,
+            &crate::config::ChecksConfig::default(),
+            &[],
+        ),
+        protected: Vec::new(),
+        closed: Vec::new(),
+    };
+    crate::hook::decide(
+        &limits,
+        &serde_json::json!({"tool_name": "Bash", "tool_input": {"command": plain(command)}}),
+    )
+}
+
+/// Every `ris` and `git` command a skill names is allowed to each role
+/// the skill is for, by the hook that holds a seat to its role.
+#[test]
+fn a_skill_names_only_commands_its_roles_may_run() {
+    for skill in SHIPPED {
+        assert!(!skill.roles.is_empty(), "{} is for no role", skill.name);
+        let named: Vec<String> = commands_named(skill.text, "ris")
+            .into_iter()
+            .chain(commands_named(skill.text, "git"))
+            .collect();
+        for command in &named {
+            for role in skill.roles {
+                assert_eq!(
+                    verdict(*role, command),
+                    crate::hook::Verdict::Allowed,
+                    "{} names `{command}`, which a {} seat may not run",
+                    skill.name,
+                    role.as_str()
+                );
+            }
+        }
+    }
+}
+
+/// The check above can fail: a command that writes history is refused
+/// to an auditor, and any git command to an advisor.
+#[test]
+fn the_check_of_a_skill_s_commands_refuses_what_a_role_may_not_run() {
+    use crate::config::Role;
+    use crate::hook::Verdict;
+    assert_eq!(plain("git diff <base>...<tip>"), "git diff x...x");
+    assert_eq!(
+        verdict(Role::Auditor, "git diff <base>...<tip>"),
+        Verdict::Allowed
+    );
+    assert_ne!(verdict(Role::Auditor, "git commit -m x"), Verdict::Allowed);
+    assert_ne!(
+        verdict(Role::Auditor, "git status --porcelain"),
+        Verdict::Allowed
+    );
+    assert_ne!(
+        verdict(Role::Advisor, "git log --oneline"),
+        Verdict::Allowed
+    );
+    assert_eq!(verdict(Role::Advisor, "ris show I-1"), Verdict::Allowed);
+}
+
+/// The three skills that read a change set are for every role that may
+/// read history with git, the auditor among them.
+#[test]
+fn the_three_reviews_are_for_writing_seats_and_auditors() {
+    use crate::config::Role;
+    for name in ["osiris-review", "osiris-simplify", "osiris-security"] {
+        let skill = named(name).expect(name);
+        for role in [Role::Lead, Role::Builder, Role::Auditor] {
+            assert!(skill.roles.contains(&role), "{name}: {}", role.as_str());
+        }
+        assert!(
+            !commands_named(skill.text, "git").is_empty(),
+            "{name} reads no change set"
+        );
+    }
+}

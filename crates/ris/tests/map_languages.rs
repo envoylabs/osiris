@@ -1,9 +1,9 @@
-//! `ris map` over a project that is not Rust: a small fixture in each
-//! of TypeScript, Go and Clojure, kept in `tests/fixtures/map`, is
-//! committed in two steps and mapped over the git range between them.
-//! Each file connects to the files it imports, the files that import it
-//! are counted, its test files are left off by the default patterns, and
-//! the range is read in any repository, a project or not.
+//! `ris map` over a git range of a project that is not Rust: the
+//! TypeScript fixture kept in `tests/fixtures/map` is committed in two
+//! steps and mapped over the range between them, which is read from git
+//! in any repository, a project or not. How the files of each language
+//! connect, and which are tests, is worked out from the fixtures' files
+//! as values in `crates/ris/src/tests/map_fixture.rs`.
 
 use crate::common;
 use common::Run;
@@ -74,185 +74,53 @@ fn repository(name: &str, language: &str, later: &[&str]) -> PathBuf {
     dir
 }
 
-fn edges(doc: &Value) -> Vec<(String, String, String)> {
-    doc["edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| {
-            (
-                e["from"].as_str().unwrap().to_owned(),
-                e["to"].as_str().unwrap().to_owned(),
-                e["kind"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
-}
-
-fn edge(from: &str, to: &str, kind: &str) -> (String, String, String) {
-    (from.to_owned(), to.to_owned(), kind.to_owned())
-}
-
-fn node<'a>(doc: &'a Value, path: &str) -> &'a Value {
-    doc["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|n| n["path"] == path)
-        .unwrap_or_else(|| panic!("no node {path} in {doc}"))
-}
-
-fn paths(doc: &Value) -> Vec<&str> {
-    doc["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| n["path"].as_str().unwrap())
-        .collect()
-}
-
-#[test]
-fn typescript_files_connect_through_their_imports() {
-    let dir = repository("ts", "typescript", &["src/net.ts"]);
-    let doc = map(&dir, "HEAD~1..HEAD");
-    assert_eq!(doc["phase"], Value::Null);
-    assert_eq!(doc["tip_ref"], "HEAD~1..HEAD");
-    assert_eq!(doc["base"], json!(git(&dir, &["rev-parse", "HEAD~1"])));
-    assert_eq!(doc["tip"], json!(git(&dir, &["rev-parse", "HEAD"])));
-    assert_eq!(
-        edges(&doc),
-        vec![
-            edge("src/index.ts", "src/store.ts", "import"),
-            edge("src/index.ts", "src/ui/index.tsx", "import"),
-            edge("src/index.ts", "src/wire.ts", "import"),
-            edge("src/net.ts", "src/wire.ts", "import"),
-            edge("src/store.ts", "src/wire.ts", "import"),
-        ]
-    );
-    assert_eq!(node(&doc, "src/wire.ts")["dependents"], 3);
-    assert_eq!(
-        node(&doc, "src/store.ts")["external"],
-        json!(["filesystem"])
-    );
-    let net = node(&doc, "src/net.ts");
-    assert_eq!(net["status"], "added");
-    assert_eq!(net["external"], json!(["network"]));
-    // The test beside the source is left off, and counted.
-    assert!(!paths(&doc).contains(&"src/store.test.ts"), "{doc}");
-    assert_eq!(doc["totals"]["tests"]["files"], 1);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn go_files_connect_to_the_packages_they_import() {
-    let dir = repository("go", "go", &["wire/wire.go", "cmd/tool/tool.go"]);
-    let doc = map(&dir, "HEAD~1..HEAD");
-    assert_eq!(
-        edges(&doc),
-        vec![
-            edge("cmd/tool/tool.go", "wire/wire.go", "import"),
-            edge("main.go", "store/cache.go", "import"),
-            edge("main.go", "store/store.go", "import"),
-        ]
-    );
-    assert_eq!(node(&doc, "wire/wire.go")["dependents"], 1);
-    assert_eq!(node(&doc, "wire/wire.go")["external"], json!(["network"]));
-    assert_eq!(
-        node(&doc, "store/store.go")["external"],
-        json!(["filesystem"])
-    );
-    assert!(!paths(&doc).contains(&"store/store_test.go"), "{doc}");
-    assert_eq!(doc["totals"]["tests"]["files"], 1);
-    assert_eq!(doc["totals"]["changed"], 2);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn clojure_namespaces_connect_through_their_requires() {
-    let dir = repository("clj", "clojure", &["src/shop/net.clj"]);
-    let doc = map(&dir, "HEAD~1..HEAD");
-    assert_eq!(
-        edges(&doc),
-        vec![
-            edge("src/shop/core.clj", "src/shop/store.clj", "require"),
-            edge("src/shop/core.clj", "src/shop/wire.cljc", "require"),
-            edge("src/shop/net.clj", "src/shop/wire.cljc", "require"),
-        ]
-    );
-    assert_eq!(node(&doc, "src/shop/wire.cljc")["dependents"], 2);
-    assert_eq!(
-        node(&doc, "src/shop/store.clj")["external"],
-        json!(["filesystem"])
-    );
-    assert_eq!(
-        node(&doc, "src/shop/net.clj")["external"],
-        json!(["network"])
-    );
-    // Clojure's tests live under test/, left off by default.
-    assert!(!paths(&doc).contains(&"test/shop/store_test.clj"), "{doc}");
-    assert_eq!(doc["totals"]["tests"]["files"], 1);
-    let _ = fs::remove_dir_all(&dir);
-}
-
 #[test]
 fn a_range_is_read_in_a_project_and_out_of_one() {
     let dir = repository("range", "typescript", &["src/net.ts"]);
-    // Out of a project: the text names the range, and `A...B` is the
-    // same here, where HEAD~1 is where the two met.
-    let text = ok(&dir, &["map", "HEAD~1..HEAD"]);
+    // Out of a project: the range's ends read from git, no phase, and
+    // the file the second commit added, with its lines.
+    let outside = map(&dir, "HEAD~1..HEAD");
+    assert_eq!(outside["phase"], Value::Null);
+    assert_eq!(outside["tip_ref"], "HEAD~1..HEAD");
+    assert_eq!(outside["base"], json!(git(&dir, &["rev-parse", "HEAD~1"])));
+    assert_eq!(outside["tip"], json!(git(&dir, &["rev-parse", "HEAD"])));
+    let net = outside["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["path"] == "src/net.ts")
+        .expect("the added file is a node");
+    assert_eq!(
+        (&net["status"], &net["added"]),
+        (&json!("added"), &json!(6))
+    );
+    // `A...B` is the same here, where HEAD~1 is where the two met, and
+    // `A..` reads to HEAD; the text names the range.
+    assert_eq!(map(&dir, "HEAD~1...HEAD")["nodes"], outside["nodes"]);
+    let text = ok(&dir, &["map", "HEAD~1.."]);
     assert!(
-        text.starts_with("HEAD~1..HEAD: 1 of 5 source file(s) changed (+6 -0)"),
+        text.starts_with("HEAD~1..: 1 of 5 source file(s) changed (+6 -0)"),
         "{text}"
     );
-    assert_eq!(
-        map(&dir, "HEAD~1...HEAD")["nodes"],
-        map(&dir, "HEAD~1..HEAD")["nodes"]
-    );
-    let list = ok(&dir, &["map", "HEAD~1..", "--list"]);
-    assert!(list.contains("src/net.ts (added)  [network]"), "{list}");
-    let page = dir.join("map.html");
-    ok(
-        &dir,
-        &["map", "HEAD~1..HEAD", "--html", page.to_str().unwrap()],
-    );
-    assert!(fs::read_to_string(&page).unwrap().contains("map-data"));
-    fs::remove_file(&page).unwrap();
+    assert!(text.contains("src/net.ts (added)  [network]"), "{text}");
 
-    // What is not a range or a commit is said to be so.
+    // What is not a commit is said to be so.
     let bad = anyone(&dir, &["map", "nowhere..HEAD"]);
     assert_eq!(bad.status.code(), Some(1), "{bad:?}");
     assert!(
         String::from_utf8_lossy(&bad.stderr).contains("`nowhere` is not a commit"),
         "{bad:?}"
     );
-    let bad = anyone(&dir, &["map", "banana"]);
-    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
-    assert!(
-        String::from_utf8_lossy(&bad.stderr).contains("neither a phase (P-n) nor a git range"),
-        "{bad:?}"
-    );
 
     // In a project, as the person: the same document, with no phase.
+    // The project is not committed, so the commits are those mapped
+    // above.
     let out = anyone(&dir, &["init", "--local"]);
     assert!(out.status.success(), "{out:?}");
     let inside = common::ris(&dir, "person", &["--json", "map", "HEAD~1..HEAD"]);
     assert!(inside.status.success(), "{inside:?}");
     let inside: Value = serde_json::from_slice(&inside.stdout).unwrap();
     assert_eq!(inside["data"]["phase"], Value::Null);
-    assert_eq!(inside["data"]["edges"], map_outside(&dir)["edges"]);
+    assert_eq!(inside["data"]["edges"], outside["edges"]);
     let _ = fs::remove_dir_all(&dir);
-}
-
-/// The range's document with the project hidden from `ris`: read from a
-/// copy of the repository without `.osiris`.
-fn map_outside(dir: &Path) -> Value {
-    let bare = dir.with_extension("bare");
-    let _ = fs::remove_dir_all(&bare);
-    git(
-        dir.parent().unwrap(),
-        &["clone", "-q", dir.to_str().unwrap(), bare.to_str().unwrap()],
-    );
-    let doc = map(&bare, "HEAD~1..HEAD");
-    let _ = fs::remove_dir_all(&bare);
-    doc
 }

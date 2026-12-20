@@ -59,6 +59,12 @@ pub const GIT_IDENTITY: [(&str, &str); 4] = [
 mod page_schema;
 use page_schema::errors;
 
+/// The commands whose data is validated on a log with no process, from
+/// the file the library's unit tests use too, so that both are stated
+/// once.
+#[path = "../../src/tests/built_from_a_log.rs"]
+pub(crate) mod built_from_a_log;
+
 /// The committed schema of the `--json` contract, with every object
 /// closed ([`page_schema::closed_schema`]), read once for the program.
 fn closed_schema() -> &'static Value {

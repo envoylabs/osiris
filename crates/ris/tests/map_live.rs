@@ -1,12 +1,13 @@
 //! The open phase's map kept current (`ris::map_live`), against a
 //! repository and a store the test makes: the follower's looks are made
-//! by the test, one at a time, and `ris` changes the work between them
-//! as the person and the seats would. No test waits, and none opens a
+//! by the test, one at a time, and the test changes the work between
+//! them as the person and the seats would, writing the log through the
+//! project as `ris` writes it and moving the phase's branch with git as
+//! a merge does. No `ris` process runs, no test waits, and none opens a
 //! window.
 
 use crate::common;
 use common::built::git;
-use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,17 +16,56 @@ use std::time::Duration;
 use ris::map_live::Follower;
 use ris::progress::Moment;
 use ris::project::Project;
+use ris_core::command::{Command as Step, Rework, Tag};
+use ris_core::ids::{Actor, AgentName, CommitHash, EvidenceId, Hash, ItemId};
+use ris_core::primitives::{MessageKind, RiskLevel};
 use serde_json::Value;
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
+/// Record `step` in the log of the project at `dir`, as the command
+/// that takes it would.
+fn record(dir: &Path, step: &Step) {
+    Project::open(dir)
+        .unwrap()
+        .run(step)
+        .unwrap_or_else(|e| panic!("{:?}: {e}", step.kind()));
+}
+
+/// `s` as the text of the project at `dir`.
+fn text(dir: &Path, s: &str) -> ris_core::text::Text {
+    Project::open(dir).unwrap().text("text", s).unwrap()
+}
+
+fn heron() -> AgentName {
+    AgentName("heron".to_owned())
+}
+
+/// The person's `ris item add <goal>`, in the open phase.
+fn add(dir: &Path, goal: &str) {
+    record(
+        dir,
+        &Step::ItemAdd {
+            goal: text(dir, goal),
+            checks: Vec::new(),
+            depends_on: Vec::new(),
+            tag: Tag::Open,
+            carries: Vec::new(),
+            reworks: Rework::Unstated,
+        },
     );
-    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The person's `ris phase open <goal>`: the phase in the log, and its
+/// branch from the main line.
+fn open_phase(dir: &Path, goal: &str) {
+    record(
+        dir,
+        &Step::PhaseOpen {
+            goal: text(dir, goal),
+            move_on: false,
+            branch: None,
+        },
+    );
+    git(dir, &["branch", "phase/P-1", "main"]);
 }
 
 /// A repository on `main` with a project in it, in a directory of the
@@ -40,12 +80,7 @@ fn setup(name: &str) -> PathBuf {
     fs::write(dir.join("lib.rs"), "pub fn base() {}\n").unwrap();
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, "person", &["init", "--local"]);
-    fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
-    )
-    .unwrap();
+    Project::init(&dir, true).unwrap();
     fs::write(
         dir.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
@@ -56,28 +91,50 @@ fn setup(name: &str) -> PathBuf {
 }
 
 /// Add an item, and merge one source file as its work onto the phase's
-/// branch, as the lead. The main checkout is left on `main`.
-fn merge_an_item(dir: &Path, item: &str, file: &str) {
-    ok(
-        dir,
-        "person",
-        &["item", "add", "some work", "--check", "ok"],
-    );
+/// branch, as the lead's hand-over does: the commit on the branch, then
+/// the item done and merged at it. The main checkout is left on `main`.
+fn merge_an_item(dir: &Path, item: u32, file: &str) {
+    add(dir, "some work");
     git(dir, &["switch", "-q", "phase/P-1"]);
-    ok(dir, "heron", &["claim", item]);
+    record(
+        dir,
+        &Step::Claim {
+            item: ItemId(item),
+            agent: heron(),
+        },
+    );
     fs::write(dir.join(file), "pub fn work() {}\n").unwrap();
     git(dir, &["add", "-A"]);
-    let trailers = format!("Item: {item}\nAgent: heron");
+    let trailers = format!("Item: I-{item}\nAgent: heron");
     git(dir, &["commit", "-q", "-m", "feat: work", "-m", &trailers]);
-    common::lands(dir, "heron", &["done", item]);
+    let commit = CommitHash(git(dir, &["rev-parse", "HEAD"]));
+    record(
+        dir,
+        &Step::Done {
+            item: ItemId(item),
+            by: heron(),
+            evidence: vec![EvidenceId(Hash::ZERO)],
+        },
+    );
+    record(
+        dir,
+        &Step::Merge {
+            item: ItemId(item),
+            commit,
+        },
+    );
     git(dir, &["switch", "-q", "main"]);
 }
 
 /// When the log recorded the merge of `item`.
 fn merge_recorded_at(dir: &Path, item: &str) -> Value {
-    ok(dir, "person", &["log"])
-        .lines()
-        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+    Project::open(dir)
+        .unwrap()
+        .load()
+        .unwrap()
+        .log
+        .iter()
+        .map(|e| serde_json::to_value(e).unwrap())
         .find(|e| e["structure"]["event"] == "item_merged" && e["structure"]["item"] == item)
         .unwrap_or_else(|| panic!("{item}'s merge is in the log"))["at"]
         .clone()
@@ -140,8 +197,8 @@ fn a_look_that_builds_nothing_still_says_the_document_was_looked_at() {
 #[test]
 fn a_changed_main_line_reaches_the_map_with_no_new_follower() {
     let dir = setup("main-line");
-    ok(&dir, "person", &["phase", "open", "the work"]);
-    merge_an_item(&dir, "I-1", "work.rs");
+    open_phase(&dir, "the work");
+    merge_an_item(&dir, 1, "work.rs");
     let mut follower = Follower::new(Project::open(&dir).unwrap());
     assert!(built(&mut follower));
     let before = latest(&follower);
@@ -188,7 +245,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
 
     // A phase opens: it is followed, at its branch's tip, which no merge
     // put there.
-    ok(&dir, "person", &["phase", "open", "the work"]);
+    open_phase(&dir, "the work");
     assert!(built(&mut follower));
     let opened = latest(&follower);
     assert_eq!(opened["open"], true);
@@ -201,7 +258,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     assert_eq!(opened["totals"]["changed"], 0);
 
     // A merge moves the document to the new tip and names its item.
-    merge_an_item(&dir, "I-1", "work.rs");
+    merge_an_item(&dir, 1, "work.rs");
     assert!(built(&mut follower));
     let merged = latest(&follower);
     let tip = git(&dir, &["rev-parse", "phase/P-1"]);
@@ -215,43 +272,38 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     // A claim and a message move the log and not the map: nothing is
     // built, and the document the page is handed is the same text.
     let before = follower.latest().get();
-    ok(
+    add(&dir, "more work");
+    record(
         &dir,
-        "person",
-        &["item", "add", "more work", "--check", "ok"],
+        &Step::Claim {
+            item: ItemId(2),
+            agent: heron(),
+        },
     );
-    ok(&dir, "heron", &["claim", "I-2"]);
     assert!(!built(&mut follower), "a claim does not rebuild the map");
-    ok(
+    record(
         &dir,
-        "person",
-        &[
-            "send",
-            "heron",
-            "--kind",
-            "question",
-            "--about",
-            "I-2",
-            "how is it going?",
-        ],
+        &Step::MessageSend {
+            from: Actor::Person,
+            to: heron(),
+            kind: MessageKind::Question,
+            about: Some(ItemId(2)),
+            body: text(&dir, "how is it going?"),
+        },
     );
     assert!(!built(&mut follower), "a message does not rebuild the map");
     assert_eq!(follower.latest().get(), before);
 
     // A recorded judgement rebuilds it with the tip unchanged, and the
     // map carries the judgement.
-    ok(
+    record(
         &dir,
-        "wren",
-        &[
-            "audit",
-            "--file",
-            "work.rs",
-            "--risk",
-            "high",
-            "--why",
-            "read it first",
-        ],
+        &Step::JudgeRisk {
+            by: AgentName("wren".to_owned()),
+            level: RiskLevel::High,
+            path: text(&dir, "work.rs"),
+            why: text(&dir, "read it first"),
+        },
     );
     assert!(built(&mut follower));
     let judged = latest(&follower);
@@ -267,11 +319,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     assert!(!built(&mut follower));
 
     // The phase closes: the document says none is open, and holds no map.
-    ok(
-        &dir,
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
+    record(&dir, &Step::PhaseClose);
     assert!(built(&mut follower));
     let closed = latest(&follower);
     assert_eq!(closed["open"], false);
@@ -281,7 +329,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
 #[test]
 fn a_failed_build_keeps_the_last_document_and_carries_the_error() {
     let dir = setup("failed");
-    ok(&dir, "person", &["phase", "open", "the work"]);
+    open_phase(&dir, "the work");
     let mut follower = Follower::new(Project::open(&dir).unwrap());
     assert!(built(&mut follower));
     let good = latest(&follower);

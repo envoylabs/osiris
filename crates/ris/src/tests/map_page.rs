@@ -97,7 +97,7 @@ fn map_with_changes(inside: bool) -> crate::schema::Map {
              +    std::net::TcpStream::connect(\"x\").unwrap();\n+}\n"
                 .to_owned(),
         );
-        annotate(&mut map, &tree, &config);
+        return annotate(map, &tree, &config);
     }
     map
 }

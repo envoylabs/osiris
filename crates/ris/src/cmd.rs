@@ -30,7 +30,7 @@ pub(crate) mod work;
 
 #[cfg(test)]
 #[path = "cmd/tests/own.rs"]
-mod own;
+pub(crate) mod own;
 
 use ris::project::CliError;
 use ris_core::ids::{Actor, AgentName, ItemId};

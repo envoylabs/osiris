@@ -1227,40 +1227,55 @@ fn installed_program() -> Option<PathBuf> {
 /// Print what a command gave, its output or its failure, and the exit
 /// code it ends with.
 fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
-    match ran {
-        Ok(out) => {
-            match (cli.json, out.stream) {
-                (true, true) => {
-                    for item in out.json.as_array().into_iter().flatten() {
-                        emit(&render::envelope(item).to_string());
-                    }
-                }
-                (true, false) => {
-                    emit(&serde_json::to_string_pretty(&render::envelope(&out.json)).unwrap())
-                }
-                (false, _) if out.text.is_empty() => {}
-                (false, _) => emit(&out.text),
+    let printed = printed(cli.json, &ran);
+    printed.stdout.iter().for_each(|line| emit(line));
+    if let Some(text) = printed.stderr {
+        // Colour the leading "refused:" when styling is on.
+        match text.strip_prefix("refused:") {
+            Some(rest) if ris::style::on() => {
+                eprintln!("{}{rest}", ris::style::failed("refused:"));
             }
-            0
-        }
-        Err(e) => {
-            if cli.json {
-                // Failures go to stdout too, so a client reads one
-                // stream; the exit status still says what kind it was.
-                emit(&serde_json::to_string_pretty(&error_envelope(&e)).unwrap());
-            } else {
-                let text = e.to_string();
-                // Colour the leading "refused:" when styling is on.
-                match text.strip_prefix("refused:") {
-                    Some(rest) if ris::style::on() => {
-                        eprintln!("{}{rest}", ris::style::failed("refused:"));
-                    }
-                    _ => eprintln!("{text}"),
-                }
-            }
-            exit_code(&e)
+            _ => eprintln!("{text}"),
         }
     }
+    ran.err().map_or(0, |e| exit_code(&e))
+}
+
+/// What a command's result puts on each stream: the lines printed on
+/// stdout, and the text printed on stderr where there is any.
+#[derive(Debug, PartialEq)]
+struct Printed {
+    stdout: Vec<String>,
+    stderr: Option<String>,
+}
+
+/// What `ran` prints, with `--json` where `json`: an output's text, or
+/// its data as one envelope, or a stream's as one envelope a line; a
+/// failure's text on stderr, or with `--json` its envelope on stdout,
+/// so a client reads one stream while the exit status still says what
+/// kind of failure it was.
+fn printed(json: bool, ran: &Result<Output, CliError>) -> Printed {
+    let stdout = match (ran, json) {
+        (Ok(out), true) if out.stream => out
+            .json
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| render::envelope(item).to_string())
+            .collect(),
+        (Ok(out), true) => {
+            vec![serde_json::to_string_pretty(&render::envelope(&out.json)).unwrap()]
+        }
+        (Ok(out), false) if out.text.is_empty() => Vec::new(),
+        (Ok(out), false) => vec![out.text.clone()],
+        (Err(e), true) => vec![serde_json::to_string_pretty(&error_envelope(e)).unwrap()],
+        (Err(_), false) => Vec::new(),
+    };
+    let stderr = match (ran, json) {
+        (Err(e), false) => Some(e.to_string()),
+        _ => None,
+    };
+    Printed { stdout, stderr }
 }
 
 /// The exit code of a command that failed with `e`: 2 where `ris`
@@ -1648,3 +1663,11 @@ fn person_action(p: &mut Project, actor: &Actor, action: &ActionCmd) -> Result<O
 #[cfg(test)]
 #[path = "tests/main.rs"]
 mod tests;
+
+/// The committed schema, from the file the library's unit tests use too,
+/// so that the commands' own functions' data is held to it here as
+/// well. The program's tests hold command data alone, not pages.
+#[cfg(test)]
+#[path = "tests/page_schema.rs"]
+#[allow(dead_code)]
+mod page_schema;

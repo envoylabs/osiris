@@ -1,6 +1,6 @@
 //! `ris export` against a real store (`cmd::own`): one JSONL file per
 //! closed phase, scanned first, and enough to verify and replay
-//! elsewhere.
+//! elsewhere. And `ris log`, the log as a stream.
 
 use std::fs;
 
@@ -8,8 +8,9 @@ use ris::project::{CliError, Project};
 use ris_core::command::Command;
 use ris_core::event::{Event, Structure, verify};
 use ris_core::state::State;
+use serde_json::Value;
 
-use super::export;
+use super::{export, log};
 use crate::cmd::own::{self, add, open, run};
 
 /// The events of the files `names` in `dir`, in order.
@@ -96,4 +97,24 @@ fn closed_phases_export_verify_and_replay() {
         "{why}"
     );
     assert!(!fresh.exists(), "nothing was written");
+}
+
+/// `ris log` is a stream of the log's events from the one asked for: with
+/// `--json` one envelope a line, each event's data; without, each event
+/// as a bare line of JSON.
+#[test]
+fn the_log_is_a_stream_of_its_events() {
+    let p = own::project("log-stream");
+    open(&p, "streams");
+    add(&p, "a task");
+    let out = log(&p, 1).unwrap();
+    assert!(out.stream, "one envelope a line");
+    let events = out.json.as_array().expect("the events");
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["structure"]["event"], "phase_opened");
+    assert_eq!(events[1]["structure"]["item"], "I-1");
+    let first: Value = serde_json::from_str(out.text.lines().next().unwrap()).unwrap();
+    assert_eq!(first["seq"], 1);
+    let later = log(&p, 2).unwrap();
+    assert_eq!(later.json.as_array().map(Vec::len), Some(1), "from seq 2");
 }

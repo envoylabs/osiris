@@ -75,4 +75,4 @@ command a skill names exists; every `ris` and `git` command a skill
 names is allowed to each role the skill is for, by the same list a
 seat of that role is started with; and a skill that names one of
 Claude Code's own tools, as its adapter lists them, fails
-(`crates/ris/tests/skills.rs`, `crates/ris/src/tests/skills.rs`).
+(`crates/ris/src/tests/main.rs`, `crates/ris/src/tests/skills.rs`).

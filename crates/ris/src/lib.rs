@@ -68,6 +68,10 @@ pub(crate) mod page_stand_in;
 pub(crate) mod page_schema;
 
 #[cfg(test)]
+#[path = "tests/built_from_a_log.rs"]
+pub(crate) mod built_from_a_log;
+
+#[cfg(test)]
 #[path = "tests/until.rs"]
 pub(crate) mod until;
 

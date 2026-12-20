@@ -46,3 +46,19 @@ fn a_seat_is_refused_the_window_on_the_work_as_any_window() {
         }
     }
 }
+
+/// A ris built without a window says so to the person, and how to build
+/// one; nothing is shown, so no window opens here.
+#[cfg(not(feature = "window"))]
+#[test]
+fn a_ris_built_without_a_window_says_so_and_how_to_build_one() {
+    let said = match window(&Actor::Person, Path::new("page.html")) {
+        Err(CliError::Other(why)) => why,
+        other => panic!(
+            "expected a refusal in words, got {:?}",
+            other.map(|o| o.text)
+        ),
+    };
+    assert!(said.contains("built without a window"), "{said}");
+    assert!(said.contains("--features window"), "{said}");
+}
