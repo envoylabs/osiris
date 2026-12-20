@@ -550,6 +550,9 @@ fn a_rebase_over_a_rules_file_waits_for_a_clean_worktree_and_a_stopped_agent() {
 #[test]
 fn a_seat_brings_nothing_up_or_down() {
     use ris_core::ids::{Actor, AgentName};
+    // Mutable by interface: `ris::project::Project::run` appends to the
+    // store through `&mut self`, so `up` and `down`, which write, take
+    // their project so.
     let mut p = crate::cmd::own::project("up-by-a-seat");
     let heron = Actor::Agent(AgentName("heron".to_owned()));
     let refused = |r: Result<ris::render::Output, CliError>| {

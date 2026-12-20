@@ -431,6 +431,9 @@ fn a_hand_over_already_made_keeps_its_own_arguments() {
 
 /// `ris seat <args>` as `agent` in `p`, parsed as the command line parses
 /// it and run as `ris` runs it: what it gives, and its words.
+// Mutable by interface: `ris::project::Project::run` appends to the
+// store through `&mut self`, so `crate::seat`, which writes, takes its
+// project so.
 fn seat_said(p: &mut ris::project::Project, agent: &str, args: &[&str]) -> Result<String, String> {
     use ris_core::ids::{Actor, AgentName};
     let cli = crate::Cli::try_parse_from(["ris", "seat"].iter().chain(args))

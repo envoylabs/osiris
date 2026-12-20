@@ -90,6 +90,9 @@ fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open(
 /// left.
 #[test]
 fn an_open_item_is_claimable_by_a_writing_seat_until_it_is_retired() {
+    // Mutable by interface: `crate::project::Project::run` appends to the
+    // store through `&mut self`, so the test that adds and retires an
+    // item takes its project so.
     let mut p = project("claimable");
     add_item(&mut p, "the work");
     let l = p.load().unwrap();
