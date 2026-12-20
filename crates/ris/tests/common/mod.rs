@@ -26,7 +26,7 @@ pub use first_run::first_run;
 #[allow(unused_imports)]
 pub use ris::{RIS, lands, program_command, ris, ris_command, work_after, worked};
 #[allow(unused_imports)]
-pub use run::{Run, describe, exited, finish, finish_within, stop};
+pub use run::{Run, Spawned, describe, exited, finish, finish_within, stop};
 #[allow(unused_imports)]
 pub use seat::{run_described, until_seats};
 #[allow(unused_imports)]

@@ -297,29 +297,23 @@ fn work_started_during_the_build_holds_the_install_back() {
     let first = commit(&dir, "first.txt", "I-1");
     common::lands(&dir, "heron", &["done", "I-1"]);
 
-    let child = common::ris_command(&dir, Some("person"))
-        .arg("report")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    // A build that never starts fails the wait; the child and the
-    // stand-in build in its group are stopped before the failure goes on,
-    // so no build is left polling and writing into `base`.
-    let build_started = std::panic::catch_unwind(|| {
-        common::until("the catch-up's build to start", || started.exists())
-    });
-    if let Err(failure) = build_started {
-        // Mutable by interface: `std::process::Child` is stopped through `&mut self`.
-        let mut child = child;
-        common::stop(&mut child);
-        std::panic::resume_unwind(failure);
-    }
+    // Held from the spawn: a failure before the child is waited for
+    // stops it and the stand-in build in its group, so no build is left
+    // polling and writing into `base`.
+    let child = common::Spawned::new(
+        common::ris_command(&dir, Some("person"))
+            .arg("report")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    common::until("the catch-up's build to start", || started.exists());
     let running = worker_running(&dir, "I-7");
     fs::write(&go, "").unwrap();
-    let out = common::finish(child, "ris report");
+    let out = child.finish("ris report");
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(
         stderr(&out).contains("waits for the checks or merge running for I-7"),

@@ -155,6 +155,41 @@ pub fn stop(child: &mut Child) {
     });
 }
 
+/// A child a test spawned, held from the spawn until [`Spawned::finish`]
+/// waits for it. Dropped before then, as when the test fails between
+/// the spawn and its wait, it stops the child and everything in its
+/// process group, so a failing test leaves nothing running.
+pub struct Spawned(Option<Child>);
+
+impl Spawned {
+    /// Hold `child`, which the test has just spawned.
+    pub fn new(child: Child) -> Self {
+        Spawned(Some(child))
+    }
+
+    /// Wait for the child as [`finish`] does, giving it up, so that the
+    /// guard has nothing left to stop.
+    // Mutable by interface: `Drop` refuses a move out of a type that
+    // implements it, so the child is taken out of its `Option`.
+    pub fn finish(mut self, what: &str) -> Output {
+        let child = self
+            .0
+            .take()
+            .expect("a guard holds its child until finished");
+        finish(child, what)
+    }
+}
+
+impl Drop for Spawned {
+    // Mutable by interface: `Drop::drop` is given `&mut self`, and a
+    // `std::process::Child` is stopped through `&mut self`.
+    fn drop(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            stop(child);
+        }
+    }
+}
+
 /// One of a child's output pipes, read on a thread of its own as the
 /// child runs, so a child that prints a lot does not stall on a full
 /// pipe, and what it printed so far can be shown when it hangs.

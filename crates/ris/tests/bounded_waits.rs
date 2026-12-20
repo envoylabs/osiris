@@ -43,6 +43,28 @@ fn never_ending(pids: &Path) -> Command {
     c
 }
 
+/// The ids of the never-ending stand-in and of its own child, once it
+/// has written both to `pids`.
+fn started(pids: &Path) -> Vec<i32> {
+    common::until("the stand-in has started its own child", || {
+        fs::read_to_string(pids).is_ok_and(|s| s.split_whitespace().count() == 2)
+    });
+    fs::read_to_string(pids)
+        .unwrap()
+        .split_whitespace()
+        .map(|p| p.parse().unwrap())
+        .collect()
+}
+
+/// Wait until each of the processes `ids` has ended.
+fn until_ended(ids: &[i32]) {
+    ids.iter().for_each(|pid| {
+        common::until(&format!("process {pid} of the stand-in to end"), || {
+            ended(*pid)
+        })
+    });
+}
+
 #[test]
 fn a_child_that_never_ends_fails_its_test_at_the_deadline_and_is_stopped() {
     let dir = scratch("never");
@@ -54,14 +76,7 @@ fn a_child_that_never_ends_fails_its_test_at_the_deadline_and_is_stopped() {
         .process_group(0)
         .spawn()
         .unwrap();
-    common::until("the stand-in has started its own child", || {
-        fs::read_to_string(&pids).is_ok_and(|s| s.split_whitespace().count() == 2)
-    });
-    let ids: Vec<i32> = fs::read_to_string(&pids)
-        .unwrap()
-        .split_whitespace()
-        .map(|p| p.parse().unwrap())
-        .collect();
+    let ids = started(&pids);
 
     // The bound is short so that the test is: what is checked is that
     // the wait ends at its bound, which `common::DEADLINE` only lengthens.
@@ -77,11 +92,28 @@ fn a_child_that_never_ends_fails_its_test_at_the_deadline_and_is_stopped() {
     assert!(said.contains("timed out"), "{said}");
     assert!(said.contains("the never-ending stand-in"), "{said}");
     assert!(said.contains("started"), "what it printed: {said}");
-    for pid in ids {
-        common::until(&format!("process {pid} of the stand-in to end"), || {
-            ended(pid)
-        });
-    }
+    until_ended(&ids);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A guard dropped with its child not yet finished stops the child and
+/// what the child started in its group.
+#[test]
+fn a_spawned_child_dropped_unfinished_is_stopped_with_its_group() {
+    let dir = scratch("dropped");
+    let pids = dir.join("pids");
+    let child = common::Spawned::new(
+        never_ending(&pids)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    let ids = started(&pids);
+    drop(child);
+    until_ended(&ids);
     let _ = fs::remove_dir_all(&dir);
 }
 
