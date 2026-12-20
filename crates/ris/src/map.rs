@@ -355,50 +355,96 @@ pub fn annotate(
     tree: &Tree,
     config: &crate::config::MapConfig,
 ) -> crate::schema::Map {
-    let mut map = map;
-    fill_inside(&mut map, tree, config);
-    map
+    let files: BTreeMap<String, (&'static str, crate::syntax::Parsed)> = map
+        .nodes
+        .iter()
+        .filter(|n| n.status != "deleted")
+        .filter_map(|node| {
+            let language = node.language?;
+            let parsed = crate::syntax::parse(language, &node.path, tree.get(&node.path)?)?;
+            Some((node.path.clone(), (language, parsed)))
+        })
+        .collect();
+    let graph = Graph::new(&files, &Locals::of(tree, &files), config);
+    let read: Vec<Option<Inside>> = map
+        .nodes
+        .iter()
+        .map(|node| read_inside(node, &files, &map.diffs, &graph, config))
+        .collect();
+    let changed: Vec<(String, crate::syntax::Function)> = read
+        .iter()
+        .flatten()
+        .flat_map(|r| r.changed.iter().cloned())
+        .collect();
+    let added: BTreeMap<String, BTreeSet<u64>> = map
+        .nodes
+        .iter()
+        .zip(&read)
+        .filter_map(|(node, r)| Some((node.path.clone(), r.as_ref()?.added.clone())))
+        .collect();
+    let call_graph = graph.around(&changed, tree, &added);
+    let nodes = map
+        .nodes
+        .into_iter()
+        .zip(read)
+        .map(|(node, r)| match r {
+            Some(r) => Node {
+                functions: Some(r.functions),
+                marks: Some(r.marks),
+                ..node
+            },
+            None => node,
+        })
+        .collect();
+    crate::schema::Map {
+        nodes,
+        call_graph,
+        ..map
+    }
 }
 
-/// [`annotate`], in place.
-fn fill_inside(map: &mut crate::schema::Map, tree: &Tree, config: &crate::config::MapConfig) {
-    let mut files: BTreeMap<String, (&'static str, crate::syntax::Parsed)> = BTreeMap::new();
-    for node in map.nodes.iter().filter(|n| n.status != "deleted") {
-        if let (Some(language), Some(text)) = (node.language, tree.get(&node.path))
-            && let Some(parsed) = crate::syntax::parse(language, &node.path, text)
-        {
-            files.insert(node.path.clone(), (language, parsed));
-        }
+/// What [`annotate`] reads inside one changed file: the functions it
+/// changed and its marks for the node, and for the call graph the
+/// changed functions as parsed and the lines it added.
+struct Inside {
+    functions: Vec<ChangedFunction>,
+    marks: Vec<Mark>,
+    changed: Vec<(String, crate::syntax::Function)>,
+    added: BTreeSet<u64>,
+}
+
+/// What the map reads inside `node`; `None` for a file unchanged or
+/// deleted, not parsed in `files`, or with no diff.
+fn read_inside(
+    node: &Node,
+    files: &BTreeMap<String, (&'static str, crate::syntax::Parsed)>,
+    diffs: &BTreeMap<String, String>,
+    graph: &Graph,
+    config: &crate::config::MapConfig,
+) -> Option<Inside> {
+    if matches!(node.status, "unchanged" | "deleted") {
+        return None;
     }
-    let graph = Graph::new(&files, &Locals::of(tree, &files), config);
-    let mut changed = Vec::new();
-    let mut added = BTreeMap::new();
-    for node in &mut map.nodes {
-        if matches!(node.status, "unchanged" | "deleted") {
-            continue;
-        }
-        let (Some((language, parsed)), Some(diff)) =
-            (files.get(&node.path), map.diffs.get(&node.path))
-        else {
-            continue;
-        };
-        let reach = |f: &crate::syntax::Function| graph.reach(&node.path, f);
-        let lines = changes(diff);
-        let (functions, marks) = inside(parsed, &lines, &config.effects_for(language), &reach);
-        for c in &functions {
-            if let Some(f) = parsed
+    let ((language, parsed), diff) = (files.get(&node.path)?, diffs.get(&node.path)?);
+    let reach = |f: &crate::syntax::Function| graph.reach(&node.path, f);
+    let lines = changes(diff);
+    let (functions, marks) = inside(parsed, &lines, &config.effects_for(language), &reach);
+    let changed = functions
+        .iter()
+        .filter_map(|c| {
+            parsed
                 .functions
                 .iter()
                 .find(|f| (f.name.as_str(), f.start, f.end) == (c.name.as_str(), c.start, c.end))
-            {
-                changed.push((node.path.clone(), f.clone()));
-            }
-        }
-        added.insert(node.path.clone(), lines.added);
-        node.functions = Some(functions);
-        node.marks = Some(marks);
-    }
-    map.call_graph = graph.around(&changed, tree, &added);
+                .map(|f| (node.path.clone(), f.clone()))
+        })
+        .collect();
+    Some(Inside {
+        functions,
+        marks,
+        changed,
+        added: lines.added,
+    })
 }
 
 /// What a repository holds that says whether a call's module is its
