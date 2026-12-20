@@ -523,20 +523,42 @@ fn send_back(by: Actor, why: &str) -> Command {
     }
 }
 
-/// D-1 written again with three options, the last recommended, and a
-/// point on each.
-fn rewrite(by: Actor) -> Command {
+/// The parts of D-1's new wording a test varies.
+struct Wording {
+    options: Vec<Text>,
+    recommended: usize,
+    pros: Vec<(usize, Text)>,
+    cons: Vec<(usize, Text)>,
+}
+
+/// Three options, the last recommended, and a point on each.
+fn good_wording() -> Wording {
+    Wording {
+        options: vec![t("a file"), t("sqlite"), t("both")],
+        recommended: 2,
+        pros: vec![(0, t("simple")), (2, t("safe"))],
+        cons: vec![(1, t("a dependency"))],
+    }
+}
+
+/// D-1 written again by `by` in `wording`.
+fn rewrite_as(by: Actor, wording: Wording) -> Command {
     Command::Rewrite {
         decision: DecisionId(1),
         by,
         question: t("Which store does ris keep its log in?"),
-        options: vec![t("a file"), t("sqlite"), t("both")],
-        recommended: 2,
+        options: wording.options,
+        recommended: wording.recommended,
         summary: t("where the log lives"),
-        pros: vec![(0, t("simple")), (2, t("safe"))],
-        cons: vec![(1, t("a dependency"))],
+        pros: wording.pros,
+        cons: wording.cons,
         why: t("both keeps a reader of either"),
     }
+}
+
+/// D-1 written again in the good wording.
+fn rewrite(by: Actor) -> Command {
+    rewrite_as(by, good_wording())
 }
 
 #[test]
@@ -656,28 +678,22 @@ fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
     let mut h = item_in(ItemStateKind::Blocked);
     let heron = Actor::Agent(agent("heron"));
     h.must(send_back(Actor::Person, "unclear"));
-    let with = |f: &dyn Fn(&mut Command)| {
-        let mut c = rewrite(heron.clone());
-        f(&mut c);
-        c
-    };
-    let one_option = with(&|c| {
-        if let Command::Rewrite {
-            options,
-            recommended,
-            ..
-        } = c
-        {
-            options.truncate(1);
-            *recommended = 0;
-        }
-    });
+    let one_option = rewrite_as(
+        heron.clone(),
+        Wording {
+            options: vec![t("a file")],
+            recommended: 0,
+            ..good_wording()
+        },
+    );
     assert_eq!(h.run(one_option), Err(Refusal::MalformedDecision));
-    let thin = with(&|c| {
-        if let Command::Rewrite { pros, .. } = c {
-            pros.truncate(1);
-        }
-    });
+    let thin = rewrite_as(
+        heron.clone(),
+        Wording {
+            pros: vec![(0, t("simple"))],
+            ..good_wording()
+        },
+    );
     assert_eq!(
         h.run(thin),
         Err(Refusal::ThinExplanation(DecisionId(1))),
@@ -685,11 +701,13 @@ fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
     );
     // A point is checked against the options written now, not those
     // it had.
-    let past = with(&|c| {
-        if let Command::Rewrite { cons, .. } = c {
-            cons.push((3, t("x")));
-        }
-    });
+    let past = rewrite_as(
+        heron.clone(),
+        Wording {
+            cons: vec![(1, t("a dependency")), (3, t("x"))],
+            ..good_wording()
+        },
+    );
     assert!(matches!(
         h.run(past),
         Err(Refusal::NoSuchOption {
