@@ -894,6 +894,7 @@ ris decide                             # each queued decision's case, then pick 
 ris map                                # the phase's change set drawn over the source files, as one page in a window or the browser
 ris eli5 D-3                           # one decision's full case
 ris decide D-3 --choose 1 --rationale "..."
+ris decision send-back D-3 "what is unclear"   # back to the seat that raised it, to be written again
 ris action done A-2 --note "what happened"
 ```
 
@@ -904,6 +905,17 @@ answers: on every screen `o` asks for your own answer as text and
 records it as `ris decide D-n --other "..."` does. Taking one returns the items it alone set
 aside to ready: a seat still running takes them, and `ris up` starts
 the seats that have stopped.
+
+A decision you cannot answer because it is unclear (its question names
+code you would have to read, or its options do not say what each would
+do) goes back to the seat that raised it: `ris decision send-back D-n
+"what is unclear"`. It leaves your queue, the item it set aside stays
+aside, and the seat finds it first in its `ris inbox` with your line; a
+seat waiting for work is started for it. The seat writes it again, the
+question, the options and the case together (`ris decision rewrite`),
+and it comes back to your queue under the same number. The wording it
+replaced stays in the log. Until then `ris summary` shows it as being
+written again and not as waiting on you, and `ris decide` refuses it.
 
 Your answer then has to become work, and `ris decide` says how it
 will. A decision about an item still in the work, answered by one of
@@ -1064,7 +1076,12 @@ line each, so you can see any that should have come to you.
 
 The auditor's queue is `ris audit`: the open phase's done and merged
 items it did not write and has not reviewed. Earlier phases' unreviewed
-items are not its work; `ris audit --all` shows them.
+items are not its work; `ris audit --all` shows them. A done item joins
+the queue only once its commit stands to be read: its seat has handed it
+over with `ris done` and its merge has not been refused since. Until
+then `ris audit` lists it as waiting for its commit, with the seat that
+is to hand it over, so the auditor does not read a commit its author is
+still changing.
 
 Beside its review of each item, an auditor does three reviews once in
 a phase, each over the phase's whole change set and each following a

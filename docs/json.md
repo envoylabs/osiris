@@ -547,6 +547,37 @@ is `plugins and MCP servers: not named in this tool's output`.
   it. An answer outside the options is recorded as one more
   option: `chosen` is its number, one past those offered, and `other`
   its text.
+- `ris decision send-back D-n "<what is unclear>"`, the person's only,
+  and `ris decision rewrite D-n`, its raiser's only, each give
+  `decision`. Send-back moves an open decision to the state
+  `sent_back`: it is out of `ris decide`'s `queue` and of
+  `open_decisions`, and the item it set aside stays set aside. Its
+  record then carries `sent_back`, with `by` and `why`, what the person
+  found unclear; the key is absent in any other state. Rewrite takes
+  `--question`, the `--option`s and `--recommend` as `ris decision
+  raise` does, and the case (`--summary`, `--pro`, `--con`, `--why`)
+  as `ris decision explain` does, the case required since the old one
+  answered the old wording, and moves it back to `open` under its
+  number. Send-back is
+  written as a `decision_sent_back` event (`decision`, `by`, its text
+  part carrying `why`); rewrite as a `decision_rewritten` event
+  (`decision`, `by`, `options`, `recommended`, its text part carrying
+  `question` and `option.0` and on), followed by the
+  `decision_explained` that gives it its case again. A decision's
+  wording is read from the latest of its `decision_raised` and
+  `decision_rewritten`, and the earlier wordings stay on their events.
+  `ris inbox` as a seat carries `sent_back`, the decisions it raised
+  that are sent back to it, in the order raised, each a decision
+  record; `phase_state` in `ris summary` carries `sent_back`, their
+  ids. The refusals: `{"send_back_is_for_the_person": "D-n"}`,
+  `{"send_back_needs_reason": "D-n"}` (an empty line),
+  `{"rewrite_is_for_the_raiser": "D-n"}`, `malformed_decision` (fewer
+  than two options, or a recommendation that is none of them),
+  `{"thin_explanation": "D-n"}` as for `ris decision explain`, and
+  `{"illegal_decision_transition": {"decision", "state", "command"}}`
+  for a send-back of a decision that is
+  not open, a rewrite of one that is not sent back, and `ris decide` or
+  `ris decision explain` of one that is sent back.
 - What follows from a taken substantive decision. A decision record
   carries `carried_by`, the items that carry it out, in id order, when
   there are any, and `follow_up` once it is taken: `state` (`queued`,
@@ -1212,6 +1243,11 @@ it.
   when none was), and `decision` and `explanation` as `ris eli5 --json`
   gives them. A text removed from the log reads `[text removed]`, as
   `ris show` prints it.
+- `sent_back` lists the decisions the person sent back to their raisers
+  as unclear and not yet written again, in the order raised, each as
+  `ris eli5 --json` gives it, its `decision` carrying `sent_back`. The
+  view shows each as sent back, with what the person found unclear,
+  and not as waiting on the person.
 - `phases` lists every phase the log has, the newest first, each as
   `ris report --json` gives its phase: `id`, `goal`, `state` and
   `branch`.
