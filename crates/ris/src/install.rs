@@ -129,39 +129,21 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// Whether an install replaces the installed program while work runs
-/// apart from its command ([`crate::work`]) in it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnderWork {
-    /// It replaces it: `ris install`, asked for by name.
-    Replace,
-    /// It leaves it in place: the catch-up before a person's command.
-    /// Asked right before the rename, since work can start while the
-    /// build runs, and a build takes minutes.
-    Wait,
-}
-
-/// What an install did with the built program.
+/// A built program copied beside the installed one, not yet renamed
+/// over it ([`stage`], then [`place`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Installed {
-    /// It replaced the installed program; the full hash of its commit.
-    Replaced(String),
-    /// It left the built program staged beside the installed one and
-    /// renamed nothing, since the work of these items started while it
-    /// built ([`UnderWork::Wait`]). Nothing is recorded as installed or
-    /// failed, so the next catch-up builds it again.
-    Waits(String, Vec<ItemId>),
+pub struct Staged {
+    /// The full hash of the commit it was built from.
+    pub full: String,
+    /// The copy beside the installed program.
+    path: PathBuf,
 }
 
-/// Build `commit` in the checkout and install the program, unless work
-/// runs right before the rename and `under` says to wait. The commit is
-/// resolved in `root`'s repository.
-pub fn install(
-    root: &Path,
-    cfg: &InstallConfig,
-    commit: &str,
-    under: UnderWork,
-) -> Result<Installed, CliError> {
+/// Build `commit`, resolved in `root`'s repository, in the checkout,
+/// and copy the program beside the installed one. Nothing installed is
+/// changed: [`place`] renames it over the installed program. Left
+/// staged, the next [`stage`] writes over it.
+pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, CliError> {
     let paths = cfg.paths(root);
     let full = run(
         root,
@@ -169,17 +151,18 @@ pub fn install(
         &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
     )
     .map_err(CliError::Other)?;
-    let attempt = || -> Result<Vec<ItemId>, String> {
+    let attempt = || -> Result<PathBuf, String> {
         // Untracked files go; ignored ones (the build cache) stay.
         crate::checkout::detached(root, &paths.src, &full)?;
         run(&paths.src, "sh", &["-c", &cfg.build])?;
         let artifact = paths.src.join(&cfg.artifact);
-        let to = &paths.to;
-        let parent = to
+        let parent = paths
+            .to
             .parent()
             .ok_or_else(|| "`to` has no directory".to_owned())?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let name = to
+        let name = paths
+            .to
             .file_name()
             .ok_or_else(|| "`to` names no file".to_owned())?
             .to_string_lossy();
@@ -191,33 +174,38 @@ pub fn install(
             fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
                 .map_err(|e| e.to_string())?;
         }
-        let running = match under {
-            UnderWork::Replace => Vec::new(),
-            UnderWork::Wait => running_items(root),
-        };
-        if running.is_empty() {
-            fs::rename(&staged, to).map_err(|e| format!("installing: {e}"))?;
-        }
-        Ok(running)
+        Ok(staged)
     };
-    match attempt() {
-        Ok(running) if running.is_empty() => {
-            fs::write(&paths.installed, format!("{full}\n"))?;
-            let _ = fs::remove_file(&paths.failed);
-            Ok(Installed::Replaced(full))
-        }
-        Ok(running) => Ok(Installed::Waits(full, running)),
-        Err(e) => {
-            if let Some(parent) = paths.failed.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::write(&paths.failed, format!("{full}\n"));
-            Err(CliError::Other(format!(
-                "could not install the build of {}: {e}\n  next: fix the build on the phase branch, then `ris install`",
-                short(&full)
-            )))
-        }
+    attempt()
+        .map(|path| Staged {
+            full: full.clone(),
+            path,
+        })
+        .map_err(|e| failed(&paths, &full, &e))
+}
+
+/// Rename the staged program over the installed one, and record its
+/// commit as installed; the full hash of the commit.
+pub fn place(root: &Path, cfg: &InstallConfig, staged: Staged) -> Result<String, CliError> {
+    let paths = cfg.paths(root);
+    fs::rename(&staged.path, &paths.to)
+        .map_err(|e| failed(&paths, &staged.full, &format!("installing: {e}")))?;
+    fs::write(&paths.installed, format!("{}\n", staged.full))?;
+    let _ = fs::remove_file(&paths.failed);
+    Ok(staged.full)
+}
+
+/// Record the build of `full` as failed, so it is not retried on every
+/// command, and the error that says so.
+fn failed(paths: &Paths, full: &str, e: &str) -> CliError {
+    if let Some(parent) = paths.failed.parent() {
+        let _ = fs::create_dir_all(parent);
     }
+    let _ = fs::write(&paths.failed, format!("{full}\n"));
+    CliError::Other(format!(
+        "could not install the build of {}: {e}\n  next: fix the build on the phase branch, then `ris install`",
+        short(full)
+    ))
 }
 
 /// What the catch-up before one of the person's commands did.
@@ -282,9 +270,15 @@ pub fn installed_under(running: &[ItemId]) -> Option<String> {
 
 /// Install the last good build when it is not what is installed, its
 /// build has not already failed, and no work runs apart from its
-/// command ([`waits`]), asked both before the build and right before
-/// the rename ([`UnderWork::Wait`]). `None` when there is nothing to do: no
-/// `[install]`, no merge yet, or already current.
+/// command ([`waits`]). That is asked before the build, and again after
+/// it, right before the rename, since work can start while the build
+/// runs and a build takes minutes; where work runs then, the built
+/// program is left staged and nothing is recorded, so the next catch-up
+/// builds it again. The second look does not close the window: a
+/// worker that starts between it and the rename runs in the program
+/// renamed over, since no lock is held across every start of a worker
+/// ([`crate::work`] locks each item's start apart). `None` when there
+/// is nothing to do: no `[install]`, no merge yet, or already current.
 pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<CaughtUp> {
     let (item, commit) = last_merged(log)?;
     let paths = cfg.paths(root);
@@ -304,15 +298,19 @@ pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<Caugh
     if let Some(line) = waits(item, &full, &running_items(root)) {
         return Some(CaughtUp::Waits(line));
     }
-    Some(match install(root, cfg, &full, UnderWork::Wait) {
-        Ok(Installed::Replaced(full)) => CaughtUp::Installed(format!(
+    let staged = match stage(root, cfg, &full) {
+        Ok(staged) => staged,
+        Err(e) => return Some(CaughtUp::Failed(format!("warning: {e}"))),
+    };
+    if let Some(line) = waits(item, &full, &running_items(root)) {
+        return Some(CaughtUp::Waits(line));
+    }
+    Some(match place(root, cfg, staged) {
+        Ok(full) => CaughtUp::Installed(format!(
             "installed ris from {} ({item}, the last merge) to {}",
             short(&full),
             cfg.to
         )),
-        Ok(Installed::Waits(full, running)) => CaughtUp::Waits(
-            waits(item, &full, &running).expect("an install waits only while work runs"),
-        ),
         Err(e) => CaughtUp::Failed(format!("warning: {e}")),
     })
 }

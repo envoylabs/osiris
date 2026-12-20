@@ -286,6 +286,7 @@ fn work_started_during_the_build_holds_the_install_back() {
     let probe = std::env::temp_dir().join(format!("ris-install-race-{}", std::process::id()));
     let _ = fs::remove_dir_all(&probe);
     fs::create_dir_all(&probe).unwrap();
+    let probe = fs::canonicalize(&probe).unwrap();
     let (started, go) = (probe.join("started"), probe.join("go"));
     let tries = common::DEADLINE.as_millis() / 50;
     let (dir, base) = setup_building(&format!(
@@ -304,7 +305,18 @@ fn work_started_during_the_build_holds_the_install_back() {
         .process_group(0)
         .spawn()
         .unwrap();
-    common::until("the catch-up's build to start", || started.exists());
+    // A build that never starts fails the wait; the child and the
+    // stand-in build in its group are stopped before the failure goes on,
+    // so no build is left polling and writing into `base`.
+    let build_started = std::panic::catch_unwind(|| {
+        common::until("the catch-up's build to start", || started.exists())
+    });
+    if let Err(failure) = build_started {
+        // Mutable by interface: `std::process::Child` is stopped through `&mut self`.
+        let mut child = child;
+        common::stop(&mut child);
+        std::panic::resume_unwind(failure);
+    }
     let running = worker_running(&dir, "I-7");
     fs::write(&go, "").unwrap();
     let out = common::finish(child, "ris report");

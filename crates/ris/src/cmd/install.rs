@@ -1,7 +1,7 @@
 //! The person's `ris` kept at the last merged build: `ris install`, and
 //! the catch-up before each of the person's commands (D-48).
 
-use ris::install::{CaughtUp, InstallConfig, Installed, UnderWork};
+use ris::install::{CaughtUp, InstallConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
@@ -30,10 +30,9 @@ pub(crate) fn install(p: &Project, actor: &Actor) -> Result<Output, CliError> {
                 .into(),
         ));
     };
-    let commit = match ris::install::install(&p.root, cfg, &commit, UnderWork::Replace)? {
-        Installed::Replaced(full) => full,
-        Installed::Waits(..) => unreachable!("an install asked for by name replaces under work"),
-    };
+    // Asked for by name, it replaces the program under running work.
+    let staged = ris::install::stage(&p.root, cfg, &commit)?;
+    let commit = ris::install::place(&p.root, cfg, staged)?;
     let installed = format!(
         "installed ris from {} ({item}, the last merge) to {}",
         ris::install::short(&commit),
