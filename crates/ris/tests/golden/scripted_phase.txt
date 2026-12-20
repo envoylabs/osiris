@@ -1002,7 +1002,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 18
+      "len": 19
     },
     "mechanical": [
       {
@@ -1423,7 +1423,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 59 events, head <hash>
+log: 67 events, head <hash>
 report: <hash> (if closed now)
 previous report: <hash>
 [exit 0]
@@ -1447,7 +1447,7 @@ the report, decisions taken and failed checks: `ris report`
 [exit 0]
 
 $ ris verify
-ok: 59 events, head <hash>
+ok: 67 events, head <hash>
 [exit 0]
 
 $ ris phase close --skip-reviews
@@ -1538,7 +1538,7 @@ failed checks:
   I-4 lint failed (E-<hash>)
 audited: 1 of 2 done or merged
 messages: 1
-log: 67 events, head <hash>
+log: 75 events, head <hash>
 report: <hash>
 previous report: <hash>
 closing merge: none needed; the phase's work is already on main
@@ -1619,7 +1619,7 @@ $ ris --json report
     ],
     "log": {
       "head": "<hash>",
-      "len": 67
+      "len": 75
     },
     "mechanical": [
       {

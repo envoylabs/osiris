@@ -9,7 +9,7 @@ use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, CheckId, CommitHash, EvidenceId, ItemId, PhaseId};
-use ris_core::primitives::ItemState;
+use ris_core::primitives::{CheckStage, ItemState};
 
 use super::agent_only;
 
@@ -266,7 +266,7 @@ pub(crate) fn done(
         lines,
         evidence: mut ids,
         failed,
-    } = run_checks(p, item, &names)?;
+    } = run_checks(p, item, &names, CheckStage::Done)?;
     let lines: Vec<String> = lines.into_iter().chain(left_for_after(&after)).collect();
     for file in evidence {
         ids.push(p.evidence.put_file(file)?);
@@ -371,10 +371,16 @@ struct CheckRuns {
     failed: Vec<(String, EvidenceId)>,
 }
 
-/// Run the named checks against `item`, recording each run in the log
-/// and returning the lines to print, the evidence ids, and the names
-/// and evidence of any that failed.
-fn run_checks(p: &mut Project, item: ItemId, names: &[String]) -> Result<CheckRuns, CliError> {
+/// Run the named checks against `item` as the checks of `stage`,
+/// recording in the log each check's start as it begins and its run as
+/// it ends, and returning the lines to print, the evidence ids, and the
+/// names and evidence of any that failed.
+fn run_checks(
+    p: &mut Project,
+    item: ItemId,
+    names: &[String],
+    stage: CheckStage,
+) -> Result<CheckRuns, CliError> {
     let mut lines = Vec::new();
     let mut ids = Vec::new();
     let mut failed = Vec::new();
@@ -385,6 +391,11 @@ fn run_checks(p: &mut Project, item: ItemId, names: &[String]) -> Result<CheckRu
             )));
         };
         let check = check.clone();
+        p.run(&Command::CheckStarted {
+            item,
+            check: CheckId(name.clone()),
+            stage,
+        })?;
         let outcome = checks::run_check(&p.work, name, &check, &p.evidence)?;
         p.run(&Command::CheckRan {
             item,
@@ -441,7 +452,7 @@ pub(super) fn vet_and_check(
     let (names, after) = p.checks.split(&every);
     let (again, not_again): (Vec<String>, Vec<String>) =
         names.into_iter().partition(|name| !passed.contains(name));
-    let CheckRuns { lines, failed, .. } = run_checks(p, item, &again)?;
+    let CheckRuns { lines, failed, .. } = run_checks(p, item, &again, CheckStage::Merge)?;
     if !failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,

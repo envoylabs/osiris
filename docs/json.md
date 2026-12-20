@@ -401,7 +401,20 @@ is `plugins and MCP servers: not named in this tool's output`.
   `ahead`, how many merges are ahead of it, the one being merged among
   them; `merging`, the item being merged now; `merging_seat`, the seat
   that merge is for; and `merging_seconds`, for how long that merge has
-  had its turn.
+  had its turn; and `check`, the check it is running now, or null
+  between checks and where it runs none: `check`, its name; `stage`,
+  `done` where it runs as one of the item's checks for `ris done` and
+  `merge` where it runs as one of every check its merge runs;
+  `seconds`, for how long it has run; `usual_seconds`, the median of
+  its passing runs of the same stage in the open phase, or null where
+  it has none; `usual_runs`, how many runs that is taken from, 0 where
+  it is null; `alongside`, the other seats whose work runs the same
+  check now, empty where none does; and `stuck`, true once it has run
+  longer than `[runner] check_stuck_multiple` times its usual time and
+  never where it has none. While a seat has such work, `ris status`
+  marks it possibly stuck from its checks' `stuck` and not from
+  `activity.stuck`, which still says only that its output has been
+  quiet. `ris summary` carries the same `work` for each of its `seats`.
 - The checks that run after merges (a check with `when =
   "after-merge"` in `.osiris/checks.toml`). `ris after-merge` runs each
   of them that has not run on the head of the open phase's work, and
@@ -426,8 +439,8 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris done`, as a seat runs it: `item`; `commit`, the commit handed
   over; and `started`, false where the item's work was running already.
   It returns at once; what the work records is in the log
-  (`item_handed_over`, then `check_ran`, `item_done` and the merge's
-  events).
+  (`item_handed_over`, then `check_started` and `check_ran` for each
+  check, `item_done` and the merge's events, its checks' among them).
 - `ris merge`: `item` and `commit` (as `merged at` says) where the merge
   has landed; else `item` and `started`, the merge put in the line, and
   false where it was running already. It returns at once.
@@ -705,6 +718,18 @@ record and nothing signals by it: `ris down --now` records a
 following the log, ends its own process group when it sees it. No
 process is stopped by a number read from the log or from a file under
 `.osiris/`.
+
+Each check run against an item records a `check_started` event as it
+begins, naming the `item`, the `check` and the `stage`: `done` where it
+runs as one of the item's checks for `ris done`, `merge` where it runs
+as one of every check a merge runs. Its `check_ran` follows when it
+ends. An item's checks run one at a time, so the check running against
+an item is the one whose `check_started` is the item's latest
+`check_started`, `check_ran` or `work_begun`; a start followed by a
+`work_begun` for the item, with no `check_ran` between, is of a worker
+that was cut off. A run's length is from its `check_started` to the
+`check_ran` of the same check that follows it; checks run before this
+event was introduced have none.
 
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by

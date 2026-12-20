@@ -456,6 +456,14 @@ pub enum Structure {
         pros: Vec<usize>,
         cons: Vec<usize>,
     },
+    /// A check began to run against an item, as one of the checks of
+    /// `ris done` or of a merge (`stage`). Its `check_ran` follows when
+    /// it ends; one with none after it is running, or was cut off.
+    CheckStarted {
+        item: ItemId,
+        check: CheckId,
+        stage: crate::primitives::CheckStage,
+    },
     CheckRan {
         item: ItemId,
         check: CheckId,

@@ -180,6 +180,11 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             recommended: 0,
             rationale: t(""),
         },
+        CommandKind::CheckStarted => Command::CheckStarted {
+            item,
+            check: CheckId("test".into()),
+            stage: crate::primitives::CheckStage::Done,
+        },
         CommandKind::CheckRan => Command::CheckRan {
             item,
             check: CheckId("test".into()),

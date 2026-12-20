@@ -144,7 +144,9 @@ pub fn recorded(event: &Event) -> String {
         .and_then(|v| v.get("event").and_then(|k| k.as_str()).map(str::to_owned))
         .unwrap_or_default();
     match &event.structure {
-        Structure::CheckRan { check, .. } => format!("{kind} of {check} (event {})", event.seq),
+        Structure::CheckRan { check, .. } | Structure::CheckStarted { check, .. } => {
+            format!("{kind} of {check} (event {})", event.seq)
+        }
         _ => format!("{kind} (event {})", event.seq),
     }
 }

@@ -262,6 +262,18 @@ impl StopAt {
     }
 }
 
+/// What a check runs as: one of the item's own checks, which `ris done`
+/// runs on the commit handed over, or one of every check a merge runs
+/// on the tree that would land. The work of `ris done` runs both, one
+/// after the other.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStage {
+    Done,
+    Merge,
+}
+
 /// The command whose work runs apart from it, in a worker: `ris done`
 /// runs an item's checks and then its merge, `ris merge` its merge.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

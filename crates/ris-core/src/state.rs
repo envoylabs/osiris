@@ -762,6 +762,9 @@ impl State {
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => {}
+            // A check's start is read from the log by what says which
+            // check is running; the state keeps the run once it ends.
+            Structure::CheckStarted { .. } => {}
             // A record for counting the person's steps; the configuration
             // it names is not in the state.
             Structure::ConfigChanged { .. } => {}

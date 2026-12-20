@@ -134,6 +134,7 @@ allow_read = ["Bash(rg *)"]            # optional: what this seat alone may read
 write = ["~/.cargo"]                   # more paths agents may write, e.g. a build cache
 network = ["*.crates.io"]              # hosts agents may reach, e.g. a registry
 quiet_after_seconds = 600              # ris status marks a seat quiet for longer possibly stuck
+check_stuck_multiple = 3               # or, while its handed-over checks run, one past 3 times its usual length
 preflight = true                       # ris up checks the seats can run the checks first
 person_setup = true                    # seats load your own setup for their tool (the default)
 wait_for_work = true                   # a seat with nothing left starts again once there is more (the default)
@@ -538,7 +539,18 @@ do, it says so.
 For each running seat, `ris status` shows what its agent last ran or
 said and how long ago its output last changed. A seat quiet for longer
 than `[runner] quiet_after_seconds` is marked possibly stuck; `ris logs
-<seat>` shows where it stopped. For a seat that has run and is not
+<seat>` shows where it stopped. While the work of a seat's `ris done`
+or `ris merge` runs, its agent waits on the command and says nothing,
+so the seat is not marked from its quiet. `ris status` names the check
+that work is running instead: for `ris done` or for the merge, how long
+it has run, how long it usually takes (the median of that check's
+passing runs of the same kind in the open phase, and how many runs that
+is), and the other seats running the same check at once, which slow
+each other. The seat is marked possibly stuck once that check has run
+longer than `[runner] check_stuck_multiple` times its usual length
+(3 unless set), and never where the check has no passing run in the
+phase to go by. The window `ris ui` opens says the same on the seat's
+row. For a seat that has run and is not
 running, it says why it stopped, beside the seat: nothing left to
 claim, work ready for it (its run finished holding nothing while the
 open phase has items it could claim, which it names, with `ris logs

@@ -253,6 +253,13 @@ pub enum Command {
         pushed_at: u64,
         source: PushSource,
     },
+    /// Record that a check began to run against an item, for `ris done`
+    /// or for a merge. Claimed or done, as `CheckRan`.
+    CheckStarted {
+        item: ItemId,
+        check: CheckId,
+        stage: crate::primitives::CheckStage,
+    },
     /// Record a check's run against an item. Any state but Merged.
     CheckRan {
         item: ItemId,
@@ -515,6 +522,7 @@ impl Command {
             Self::Explain { .. } => CommandKind::Explain,
             Self::SendBack { .. } => CommandKind::SendBack,
             Self::Rewrite { .. } => CommandKind::Rewrite,
+            Self::CheckStarted { .. } => CommandKind::CheckStarted,
             Self::CheckRan { .. } => CommandKind::CheckRan,
             Self::PhaseCheckRan { .. } => CommandKind::PhaseCheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
@@ -822,6 +830,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             chosen,
             rationale,
         } => decide(state, kind, *decision, by, chosen, rationale),
+
+        Command::CheckStarted { item, check, stage } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::CheckStarted {
+                item: *item,
+                check: check.clone(),
+                stage: *stage,
+            })])
+        }
 
         Command::CheckRan {
             item,

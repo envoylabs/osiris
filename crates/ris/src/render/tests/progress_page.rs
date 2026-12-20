@@ -96,10 +96,11 @@ fn first() -> Value {
              "activity": {"last": "Bash: cargo test", "quiet_seconds": 125, "stuck": false},
              "stopped": null, "attended": false, "next": null,
              "merge_line": {"ahead": 1, "merging": "I-9", "merging_seat": "kite",
-                            "merging_seconds": 240}},
+                            "merging_seconds": 240},
+             "work": []},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
              "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []},
-             "attended": false, "next": "ris up wren", "merge_line": null}
+             "attended": false, "next": "ris up wren", "merge_line": null, "work": []}
         ],
         "decisions": [
             {"id": "D-1", "class": "substantive", "by": seat("rook"), "about": "I-2",
@@ -179,9 +180,69 @@ fn work_ready() -> Value {
         "seat": "rook", "role": "builder", "running": false, "claim": null,
         "claim_state": null, "activity": null,
         "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"], "waits_on": []},
-        "attended": false, "next": "ris up rook", "merge_line": null
+        "attended": false, "next": "ris up rook", "merge_line": null, "work": []
     }));
     doc
+}
+
+/// The check `test` of `ris done` running for 25 minutes against I-3,
+/// usually 6 minutes over 4 runs, with kite running it too.
+fn running_test(stuck: bool) -> crate::schema::RunningCheck {
+    crate::schema::RunningCheck {
+        check: "test".into(),
+        stage: ris_core::primitives::CheckStage::Done,
+        seconds: 25 * 60,
+        usual_seconds: Some(6 * 60),
+        usual_runs: 4,
+        alongside: vec!["kite".into()],
+        stuck,
+    }
+}
+
+/// heron's handed-over work of I-3, at its checks, running `check`.
+fn heron_work(check: crate::schema::RunningCheck) -> crate::schema::SeatWork {
+    crate::schema::SeatWork {
+        item: ris_core::ids::ItemId(3),
+        command: "done".into(),
+        waited: true,
+        merge_lock: None,
+        stage: crate::schema::WorkStage::Checks,
+        merge_line: None,
+        check: Some(check),
+    }
+}
+
+/// `object` with `key` set to `value`.
+fn with(object: &Value, key: &str, value: Value) -> Value {
+    Value::Object(
+        object
+            .as_object()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .filter(|(k, _)| k != key)
+            .chain([(key.to_owned(), value)])
+            .collect(),
+    )
+}
+
+/// The first document with heron's quiet marked and its handed-over
+/// work running `check`, with no merge line.
+fn checking(check: crate::schema::RunningCheck) -> Value {
+    let doc = first();
+    let heron = with(
+        &with(
+            &with(&doc["seats"][0], "merge_line", Value::Null),
+            "work",
+            json!([heron_work(check)]),
+        ),
+        "activity",
+        json!({"last": "Bash: ris done I-3", "quiet_seconds": 1500, "stuck": true}),
+    );
+    let seats: Vec<Value> = std::iter::once(heron)
+        .chain(doc["seats"].as_array().unwrap().iter().skip(1).cloned())
+        .collect();
+    with(&doc, "seats", Value::Array(seats))
 }
 
 fn ids(state: &Value) -> Vec<String> {
@@ -213,7 +274,13 @@ fn the_test_documents_fit_the_schema() {
         "$defs": schema["$defs"],
     });
     let validator = jsonschema::validator_for(&def).expect("the schema compiles");
-    for doc in [first(), later(), between_phases(), work_ready()] {
+    for doc in [
+        first(),
+        later(),
+        between_phases(),
+        work_ready(),
+        checking(running_test(true)),
+    ] {
         let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
         assert!(errors.is_empty(), "{errors:?}");
     }
@@ -299,6 +366,30 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
         assert!(text.ends_with(line), "{text}");
     }
     assert_eq!(marked(&s, "events", "fresh"), [false; 3]);
+}
+
+/// A seat whose handed-over work runs a check names it on its row in the
+/// words of `ris status`, and is marked possibly stuck from the check and
+/// not from its quiet: not while the check is within its usual time,
+/// and as `ris status` says it once it is past it.
+#[test]
+fn a_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
+    let row = |check: crate::schema::RunningCheck| {
+        run(&checking(check)).state()["seats"][0]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let named = format!("I-3: {}", crate::status::check_said(&running_test(false)));
+    assert_eq!(
+        row(running_test(false)),
+        format!("heron lead running, on I-3last 25m ago: Bash: ris done I-3{named}")
+    );
+    let stuck = crate::status::stuck_said(None, &[heron_work(running_test(true))]).unwrap();
+    assert_eq!(
+        row(running_test(true)),
+        format!("heron lead running, on I-3; {stuck}last 25m ago: Bash: ris done I-3{named}")
+    );
 }
 
 /// The first document is drawn by the function every later one goes

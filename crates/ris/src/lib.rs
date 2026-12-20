@@ -4,6 +4,7 @@
 pub mod adapter;
 pub mod after_merge;
 pub mod backlog;
+pub mod check_clock;
 pub mod checkout;
 pub mod checks;
 pub mod colour;

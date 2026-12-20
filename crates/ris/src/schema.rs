@@ -456,6 +456,9 @@ pub struct SummarySeat {
     /// it waits for, as `ris status` gives it for the seat's work. Null
     /// where it has no merge waiting.
     pub merge_line: Option<SeatMergeLine>,
+    /// The work of `ris done` or `ris merge` its commands left running
+    /// apart from them, as `ris status` gives it; empty where none runs.
+    pub work: Vec<SeatWork>,
 }
 
 /// Where the open phase stands. Its items that are not superseded are
@@ -1429,6 +1432,32 @@ pub struct SeatWork {
     /// for the work of `ris done` while its checks run, for a merge whose
     /// turn it is, and for one that has not asked yet.
     pub merge_line: Option<SeatMergeLine>,
+    /// The check it is running now, as one of the checks of `ris done`
+    /// or of the merge; null between checks and where it runs none.
+    pub check: Option<RunningCheck>,
+}
+
+/// A check that the work of a seat's `ris done` or `ris merge` is
+/// running now (`crate::check_clock`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RunningCheck {
+    pub check: String,
+    /// Whether it runs as one of the item's checks for `ris done`
+    /// (`done`) or as one of every check its merge runs (`merge`).
+    pub stage: ris_core::primitives::CheckStage,
+    /// For how many seconds it has run.
+    pub seconds: u64,
+    /// How long it usually takes, in seconds: the median of its passing
+    /// runs of the same stage in the open phase; null where it has none.
+    pub usual_seconds: Option<u64>,
+    /// How many runs `usual_seconds` is taken from; 0 where it is null.
+    pub usual_runs: usize,
+    /// The other seats whose work runs the same check now, which slows
+    /// each of them; empty where none does.
+    pub alongside: Vec<String>,
+    /// It has run longer than `[runner] check_stuck_multiple` times its
+    /// usual time; false where it has no usual time.
+    pub stuck: bool,
 }
 
 /// What a merge that waits its turn in the line of merges waits for.

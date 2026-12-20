@@ -24,6 +24,8 @@ pub enum CommandKind {
     /// Raising a substantive decision: queued, the item is set aside.
     RaiseSubstantive,
     Decide,
+    /// Recording that a check began to run against an item.
+    CheckStarted,
     /// Recording a check's run against an item.
     CheckRan,
     /// Recording a run of a check that runs after merges, on the head of
@@ -121,6 +123,7 @@ impl CommandKind {
         Self::RaiseMechanical,
         Self::RaiseSubstantive,
         Self::Decide,
+        Self::CheckStarted,
         Self::CheckRan,
         Self::PhaseCheckRan,
         Self::MergeRefused,
@@ -230,6 +233,7 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         (S::Ready, C::Claim, Move::To(S::Claimed)),
         (S::Claimed, C::RaiseMechanical, Move::Stay),
         (S::Claimed, C::RaiseSubstantive, Move::To(S::Blocked)),
+        (S::Claimed, C::CheckStarted, Move::Stay),
         (S::Claimed, C::CheckRan, Move::Stay),
         (S::Claimed, C::Done, Move::To(S::Done)),
         // An item is handed over claimed, for its checks to run; or done,
@@ -244,6 +248,7 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         (S::Blocked, C::Decide, Move::To(S::Ready)),
         // Checks may run again on a done item (the merge runs them
         // all); its state does not change.
+        (S::Done, C::CheckStarted, Move::Stay),
         (S::Done, C::CheckRan, Move::Stay),
         // A merge records the commit it vetted and checked before it
         // puts it on the branch; the item is merged by the record of

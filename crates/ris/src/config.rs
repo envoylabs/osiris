@@ -258,6 +258,12 @@ pub struct RunnerConfig {
     /// before `ris status` marks it possibly stuck.
     #[serde(default = "default_quiet_after_seconds")]
     pub quiet_after_seconds: u64,
+    /// How many times its usual length a check that a seat's handed-over
+    /// work runs may run before `ris status` marks the seat possibly
+    /// stuck. While that work runs, the seat is not marked from its
+    /// output's quiet, since its agent waits on the command.
+    #[serde(default = "default_check_stuck_multiple")]
+    pub check_stuck_multiple: u64,
     /// Check, before `ris up` starts any seat, that the writing seats
     /// can run the project's checks: each check's program is on PATH,
     /// and the build tools it names may write their caches and reach
@@ -283,6 +289,10 @@ pub struct RunnerConfig {
 
 fn default_quiet_after_seconds() -> u64 {
     600
+}
+
+fn default_check_stuck_multiple() -> u64 {
+    3
 }
 
 /// The key of `[runner.allow]` whose entries every seat may use to read.
@@ -345,6 +355,7 @@ impl Default for RunnerConfig {
             network: Vec::new(),
             write: Vec::new(),
             quiet_after_seconds: default_quiet_after_seconds(),
+            check_stuck_multiple: default_check_stuck_multiple(),
             preflight: true,
             person_setup: None,
             wait_for_work: true,
@@ -778,7 +789,10 @@ merge_on_close = true
 worktrees = \"../{repo}-{seat}\"
 
 # How seats' agents are run. `ris status` marks a running seat possibly
-# stuck once its output has been quiet for quiet_after_seconds. Before
+# stuck once its output has been quiet for quiet_after_seconds; while
+# the checks or merge it handed over run, it is marked instead once the
+# check running has run check_stuck_multiple times its usual length, the
+# median of that check's passing runs in the open phase. Before
 # ris up starts any seat, preflight checks that the writing seats can
 # run the checks: each check's program is on PATH, and the build tools
 # it names may write their caches (write) and reach their registries
@@ -789,6 +803,7 @@ worktrees = \"../{repo}-{seat}\"
 # wait_for_work = false for one run per ris up.
 [runner]
 quiet_after_seconds = 600
+check_stuck_multiple = 3
 preflight = true
 wait_for_work = true
 

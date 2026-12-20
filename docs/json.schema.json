@@ -1180,6 +1180,14 @@
       ],
       "type": "object"
     },
+    "CheckStage": {
+      "description": "What a check runs as: one of the item's own checks, which `ris done`\nruns on the commit handed over, or one of every check a merge runs\non the tree that would land. The work of `ris done` runs both, one\nafter the other.",
+      "enum": [
+        "done",
+        "merge"
+      ],
+      "type": "string"
+    },
     "Checks": {
       "description": "`ris check`.",
       "properties": {
@@ -1229,6 +1237,11 @@
         {
           "const": "RaiseSubstantive",
           "description": "Raising a substantive decision: queued, the item is set aside.",
+          "type": "string"
+        },
+        {
+          "const": "CheckStarted",
+          "description": "Recording that a check began to run against an item.",
           "type": "string"
         },
         {
@@ -6393,6 +6406,60 @@
       ],
       "type": "object"
     },
+    "RunningCheck": {
+      "description": "A check that the work of a seat's `ris done` or `ris merge` is\nrunning now (`crate::check_clock`).",
+      "properties": {
+        "alongside": {
+          "description": "The other seats whose work runs the same check now, which slows\neach of them; empty where none does.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "check": {
+          "type": "string"
+        },
+        "seconds": {
+          "description": "For how many seconds it has run.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "$ref": "#/$defs/CheckStage",
+          "description": "Whether it runs as one of the item's checks for `ris done`\n(`done`) or as one of every check its merge runs (`merge`)."
+        },
+        "stuck": {
+          "description": "It has run longer than `[runner] check_stuck_multiple` times its\nusual time; false where it has no usual time.",
+          "type": "boolean"
+        },
+        "usual_runs": {
+          "description": "How many runs `usual_seconds` is taken from; 0 where it is null.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "usual_seconds": {
+          "description": "How long it usually takes, in seconds: the median of its passing\nruns of the same stage in the open phase; null where it has none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "check",
+        "stage",
+        "seconds",
+        "usual_seconds",
+        "usual_runs",
+        "alongside",
+        "stuck"
+      ],
+      "type": "object"
+    },
     "Salt": {
       "description": "An event's salt: 32 lowercase hex characters.",
       "pattern": "^[0-9a-f]{32}$",
@@ -6830,6 +6897,17 @@
     "SeatWork": {
       "description": "A piece of work running apart from the command that started it.",
       "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunningCheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The check it is running now, as one of the checks of `ris done`\nor of the merge; null between checks and where it runs none."
+        },
         "command": {
           "description": "The command whose work it is: `done` or `merge`.",
           "type": "string"
@@ -6874,7 +6952,8 @@
         "waited",
         "merge_lock",
         "stage",
-        "merge_line"
+        "merge_line",
+        "check"
       ],
       "type": "object"
     },
@@ -8800,6 +8879,32 @@
         },
         {
           "additionalProperties": false,
+          "description": "A check began to run against an item, as one of the checks of\n`ris done` or of a merge (`stage`). Its `check_ran` follows when\nit ends; one with none after it is running, or was cut off.",
+          "properties": {
+            "check": {
+              "$ref": "#/$defs/CheckId"
+            },
+            "event": {
+              "const": "check_started",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "stage": {
+              "$ref": "#/$defs/CheckStage"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "check",
+            "stage"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "check": {
               "$ref": "#/$defs/CheckId"
@@ -9058,6 +9163,13 @@
             }
           ],
           "description": "For a seat not running that has run: why it stopped, as\n`ris status` gives it. Null while it runs and before its first\nrun."
+        },
+        "work": {
+          "description": "The work of `ris done` or `ris merge` its commands left running\napart from them, as `ris status` gives it; empty where none runs.",
+          "items": {
+            "$ref": "#/$defs/SeatWork"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -9070,7 +9182,8 @@
         "stopped",
         "attended",
         "next",
-        "merge_line"
+        "merge_line",
+        "work"
       ],
       "type": "object"
     },

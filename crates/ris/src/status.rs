@@ -521,6 +521,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let work = crate::work::running(&p.root);
     let holder = crate::merge_lock::holder(&p.root);
     let line = crate::merge_line::line(&l.log);
+    let clock = clock_of(p, l, &work);
     let now_millis = crate::project::now_millis();
     let now = SystemTime::now();
     let quiet_after = p.config.runner.quiet_after_seconds;
@@ -619,20 +620,63 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
-                work: work_of(&work, holder.as_ref(), &line, now_millis, &l.state, name),
+                work: work_of(
+                    &work,
+                    holder.as_ref(),
+                    &line,
+                    &clock,
+                    now_millis,
+                    &l.state,
+                    name,
+                ),
             }
         })
         .collect()
 }
 
+/// The checks the running `work` is on, as the log in `l` has them, with
+/// the open phase's runs (none with no phase open) and the project's
+/// `[runner] check_stuck_multiple`.
+fn clock_of(p: &Project, l: &Loaded, work: &[crate::work::Running]) -> crate::check_clock::Clock {
+    let since = l.state.open_phase().map_or(u64::MAX, |phase| phase.at);
+    crate::check_clock::clock(&l.log, work, since, p.config.runner.check_stuck_multiple)
+}
+
+/// Why a seat's line marks it possibly stuck, in words; none where it
+/// does not. Where handed-over work of the seat runs, from the check it
+/// runs, since its agent then waits on the command and says nothing:
+/// once that check has run past its multiple of its usual time, and
+/// never with no usual time to go by. Where none runs, from its
+/// output's quiet, as `activity` has it.
+pub fn stuck_said(activity: Option<&Activity>, work: &[crate::schema::SeatWork]) -> Option<String> {
+    if work.is_empty() {
+        return activity
+            .filter(|a| a.stuck)
+            .map(|a| format!("possibly stuck: quiet {}", ago(a.quiet_seconds)));
+    }
+    work.iter()
+        .filter_map(|w| w.check.as_ref())
+        .find(|c| c.stuck)
+        .map(|c| {
+            format!(
+                "possibly stuck: check {} has run {}, usually {}",
+                c.check,
+                ago(c.seconds),
+                ago(c.usual_seconds.unwrap_or_default())
+            )
+        })
+}
+
 /// Of the work running apart from its command, `seat`'s, with where each
 /// merge stands with the merge lock that `holder` holds and in the
-/// `line` of merges at `now` (milliseconds since the Unix epoch), and
-/// where each item stands, `state` being the log's.
+/// `line` of merges at `now` (milliseconds since the Unix epoch), where
+/// each item stands, `state` being the log's, and the check each runs
+/// as `clock` has it.
 pub fn work_of(
     work: &[crate::work::Running],
     holder: Option<&crate::merge_lock::Holder>,
     line: &crate::merge_line::Line,
+    clock: &crate::check_clock::Clock,
     now: u64,
     state: &ris_core::state::State,
     seat: &str,
@@ -657,6 +701,7 @@ pub fn work_of(
                     }),
                 stage,
                 merge_line: merges.then(|| waits_in(line, w.item, now)).flatten(),
+                check: crate::check_clock::of_work(clock, seat, w.item, now),
             }
         })
         .collect()
@@ -1019,8 +1064,10 @@ pub fn in_hand_of(l: &Loaded, seat: &str) -> Option<(String, &'static str)> {
 
 /// Every seat as `ris summary` shows it: whether its agent is running,
 /// what it holds, and for one that is not running why it stopped and
-/// the command that brings it back. Read from the configuration, the
-/// log and the seats' run files, with no call to git.
+/// the command that brings it back, and the work its commands left
+/// running apart from them. Read from the configuration, the log, the
+/// seats' run files and the workers' records under `.osiris`, with no
+/// call to git.
 ///
 /// `alive` says whether a seat's run still has its process. A run
 /// whose process is gone stays in the log as running until `ris up`
@@ -1036,6 +1083,9 @@ pub fn summary_seats(
     let quiet_after = p.config.runner.quiet_after_seconds;
     let supervised = supervisor_alive(p);
     let line = crate::merge_line::line(&l.log);
+    let work = crate::work::running(&p.root);
+    let holder = crate::merge_lock::holder(&p.root);
+    let clock = clock_of(p, l, &work);
     let now_millis = crate::project::now_millis();
     p.config
         .agents
@@ -1063,6 +1113,15 @@ pub fn summary_seats(
                 merge_line: merge_waits(&p.root, &line, name, now_millis),
                 claim,
                 claim_state,
+                work: work_of(
+                    &work,
+                    holder.as_ref(),
+                    &line,
+                    &clock,
+                    now_millis,
+                    &l.state,
+                    name,
+                ),
             }
         })
         .collect()
@@ -1107,10 +1166,9 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
     let mut line = format!("{:<10} ", s.seat);
     if s.running {
         line.push_str(&format!("running, {doing}"));
-        if let Some(a) = s.activity.as_ref().filter(|a| a.stuck) {
+        if let Some(stuck) = stuck_said(s.activity.as_ref(), &s.work) {
             line.push_str(&format!(
-                "; possibly stuck: quiet {}, `ris logs {}` shows its output",
-                ago(a.quiet_seconds),
+                "; {stuck}, `ris logs {}` shows its output",
                 s.seat
             ));
         }
@@ -1212,6 +1270,40 @@ fn stage_said(w: &crate::schema::SeatWork) -> String {
     }
 }
 
+/// The check a seat's handed-over work runs, in words: which, for which
+/// command, for how long, how long it usually takes and from how many
+/// runs, and the other seats running the same check at once.
+pub fn check_said(c: &crate::schema::RunningCheck) -> String {
+    let usual = match c.usual_seconds {
+        Some(usual) => format!(
+            "usually {} (the median of {} passing run{})",
+            ago(usual),
+            c.usual_runs,
+            if c.usual_runs == 1 { "" } else { "s" }
+        ),
+        None => "no passing run in this phase to go by".to_owned(),
+    };
+    let alongside = if c.alongside.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; {} also run{} {} now, and they slow each other",
+            c.alongside.join(", "),
+            if c.alongside.len() == 1 { "s" } else { "" },
+            c.check
+        )
+    };
+    let of = match c.stage {
+        ris_core::primitives::CheckStage::Done => "of ris done",
+        ris_core::primitives::CheckStage::Merge => "of its merge",
+    };
+    format!(
+        "check {} {of} running for {}, {usual}{alongside}",
+        c.check,
+        ago(c.seconds)
+    )
+}
+
 /// What a seat's line says of the person's pause, where its pause is
 /// `stop_at` and it was brought up to `finishing`: a running seat under
 /// a pause is finishing, and says how far it goes.
@@ -1254,10 +1346,10 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     if let Some(st) = &s.stopped {
         line.push_str(&format!("  {}", stop_said(st, s.role)));
     }
+    if let Some(stuck) = stuck_said(s.activity.as_ref(), &s.work) {
+        line.push_str(&format!("  {stuck}"));
+    }
     if let Some(a) = &s.activity {
-        if a.stuck {
-            line.push_str(&format!("  possibly stuck: quiet {}", ago(a.quiet_seconds)));
-        }
         line.push_str(&format!(
             "\n{:<10} last {} ago: {}",
             "",
@@ -1279,6 +1371,9 @@ fn seat_lines(s: &Seat, place: &str) -> String {
             w.item,
             stage_said(w)
         ));
+        if let Some(c) = &w.check {
+            line.push_str(&format!("\n{:<10} {}", "", check_said(c)));
+        }
     }
     for f in &s.faults {
         line.push_str(&format!("\n{:<10} setup fault: {f}", ""));

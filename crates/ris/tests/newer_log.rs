@@ -404,8 +404,8 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
         ],
     );
     // A newer ris writes its event once the first check's run is
-    // recorded: the read before the second run's record meets it, in the
-    // work the hand-over started.
+    // recorded: the read before the second check's start is recorded
+    // meets it, in the work the hand-over started.
     rig.plant_after_next("check_ran");
     let out = common::worked(&tree, "rook", &["done", "I-1"]);
     let text = said(&out);
@@ -417,7 +417,8 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     assert_eq!(rig.stored("item_done"), 0, "{text}");
     assert!(
         text.contains(&format!("of a kind this ris does not know (`{KIND}`)"))
-            && text.contains("this command had recorded check_ran of first (event ")
+            && text.contains("this command had recorded check_started of first (event ")
+            && text.contains(", check_ran of first (event ")
             && text.contains(
                 "and stops here: it is not handed to the installed ris, \
                  which would run it from the start and record that again"
@@ -550,7 +551,8 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
     assert!(!out.status.success(), "{text}");
     assert_eq!(rig.handed(), None, "{text}");
     assert!(
-        text.contains("this command had recorded check_ran of ran (event ")
+        text.contains("this command had recorded check_started of ran (event ")
+            && text.contains(", check_ran of ran (event ")
             && text.contains("item_done (event ")
             && text.contains("merge_asked (event ")
             && text.contains("merge_checked (event ")
