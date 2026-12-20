@@ -74,9 +74,9 @@ impl Rig {
         Self { repo, bin }
     }
 
-    /// git in the repository ([`common::built::git`]).
+    /// git in the repository ([`git`]).
     fn git(&self, args: &[&str]) {
-        common::built::git(&self.repo, args);
+        git(&self.repo, args);
     }
 
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
