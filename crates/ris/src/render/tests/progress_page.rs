@@ -245,6 +245,30 @@ fn checking(check: crate::schema::RunningCheck) -> Value {
     with(&doc, "seats", Value::Array(seats))
 }
 
+/// `checking(check)` with heron's session ended after `ris done`, as the
+/// rules have a seat do: not running, no activity, stopped holding I-3
+/// done and not merged, while its handed-over work runs `check`.
+fn stopped_checking(check: crate::schema::RunningCheck) -> Value {
+    let doc = checking(check);
+    let heron = [
+        ("running", json!(false)),
+        ("activity", Value::Null),
+        ("claim_state", json!("done")),
+        (
+            "stopped",
+            json!({"reason": "holding", "resets": null, "ready": [], "waits_on": []}),
+        ),
+    ]
+    .into_iter()
+    .fold(doc["seats"][0].clone(), |seat, (key, value)| {
+        with(&seat, key, value)
+    });
+    let seats: Vec<Value> = std::iter::once(heron)
+        .chain(doc["seats"].as_array().unwrap().iter().skip(1).cloned())
+        .collect();
+    with(&doc, "seats", Value::Array(seats))
+}
+
 fn ids(state: &Value) -> Vec<String> {
     state["lines"]
         .as_array()
@@ -280,6 +304,7 @@ fn the_test_documents_fit_the_schema() {
         between_phases(),
         work_ready(),
         checking(running_test(true)),
+        stopped_checking(running_test(true)),
     ] {
         let errors: Vec<String> = validator.iter_errors(&doc).map(|e| e.to_string()).collect();
         assert!(errors.is_empty(), "{errors:?}");
@@ -390,6 +415,24 @@ fn a_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
         row(running_test(true)),
         format!("heron lead running, on I-3; {stuck}last 25m ago: Bash: ris done I-3{named}")
     );
+}
+
+/// A seat whose session has ended after `ris done`, the usual seat whose
+/// checks run, names the check on its row and is marked from it, as
+/// `ris status` does whatever the seat's running flag says.
+#[test]
+fn a_stopped_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check() {
+    let row = |check: crate::schema::RunningCheck| {
+        run(&stopped_checking(check)).state()["seats"][0]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let named = format!("I-3: {}", crate::status::check_said(&running_test(false)));
+    let held = "heron lead stopped: finished with an item in hand, on I-3 (done, not merged)";
+    assert_eq!(row(running_test(false)), format!("{held}{named}"));
+    let stuck = crate::status::stuck_said(None, &[heron_work(running_test(true))]).unwrap();
+    assert_eq!(row(running_test(true)), format!("{held}; {stuck}{named}"));
 }
 
 /// The first document is drawn by the function every later one goes

@@ -388,28 +388,30 @@
           ") is being merged, for " + ago(w.merging_seconds) + ", and " +
           (w.ahead === 1 ? "1 merge is" : w.ahead + " merges are") + " ahead of it";
       }
+      var a = seat.activity;
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
-        var a = seat.activity;
-        var stuck = stuckWords(a, seat.work);
-        if (stuck) { add(line, el("span", "stuck", "; " + stuck)); }
-        if (a) {
-          add(r, el("div", "row last", "last " + ago(a.quiet_seconds) + " ago: " +
-            (a.last || "(nothing said yet)")));
-        }
-        seat.work.forEach(function (w) {
-          if (w.check) { add(r, el("div", "row check", checkWords(w.item, w.check))); }
-        });
-        return;
-      }
-      if (seat.stopped && seat.stopped.reason === "waiting") {
+      } else if (seat.stopped && seat.stopped.reason === "waiting") {
         add(line, el("span", "quiet", "waiting for more, " + doing));
       } else if (seat.stopped) {
         add(line, el("span", "stopped", "stopped: " + stopWords(seat.stopped) + ", " + doing));
       } else {
         add(line, el("span", "quiet", (seat.attended ? "attended, " : "not started, ") + doing));
       }
-      if (seat.next) { add(line, el("span", "quiet", "; " + seat.next)); }
+      if (!seat.running && seat.next) { add(line, el("span", "quiet", "; " + seat.next)); }
+      // The check and the stuck words are drawn for every seat whose
+      // handed-over work runs, as `ris status` draws them
+      // (`crate::status::seat_lines`): a seat ends its session after
+      // `ris done`, so the usual seat whose checks run is not running.
+      var stuck = stuckWords(a, seat.work);
+      if (stuck) { add(line, el("span", "stuck", "; " + stuck)); }
+      if (seat.running && a) {
+        add(r, el("div", "row last", "last " + ago(a.quiet_seconds) + " ago: " +
+          (a.last || "(nothing said yet)")));
+      }
+      seat.work.forEach(function (w) {
+        if (w.check) { add(r, el("div", "row check", checkWords(w.item, w.check))); }
+      });
     });
     return s;
   };
