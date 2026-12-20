@@ -1098,6 +1098,35 @@ pub struct SkillEntry {
     pub description: String,
 }
 
+/// `ris tool`: the project's tools, or with a name what that tool
+/// printed. A tool that exits other than zero is an error, whose
+/// message holds what it printed.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Tools {
+    List {
+        tools: Vec<ToolEntry>,
+    },
+    Ran {
+        tool: String,
+        /// What it printed: its standard output, then its standard
+        /// error.
+        output: String,
+    },
+}
+
+/// A tool `.osiris/tools.toml` declares, as `ris tool` lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ToolEntry {
+    pub name: String,
+    /// What it is for, in one line.
+    pub about: String,
+    pub command: String,
+    /// Whether it only reads, so that an auditor and an advisor may run
+    /// it.
+    pub reads_only: bool,
+}
+
 /// `ris worktree`.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Worktree {
@@ -2025,6 +2054,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("eli5", g.subschema_for::<Case>()),
         ("decide", g.subschema_for::<Decide>()),
         ("check", g.subschema_for::<Checks>()),
+        ("tool", g.subschema_for::<Tools>()),
         ("done", g.subschema_for::<HandedOver>()),
         ("merge", g.subschema_for::<MergeAsked>()),
         ("inbox", g.subschema_for::<Inbox>()),

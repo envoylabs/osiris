@@ -523,6 +523,15 @@ is `plugins and MCP servers: not named in this tool's output`.
   `ris up` gives the same entries as `skills_behind`, for each tool
   found whose folder is missing a skill or holds one not as shipped,
   with `wrote` empty; it writes none.
+- `ris tool`: `tools`, the tools `.osiris/tools.toml` declares, each
+  `{"name", "about", "command", "reads_only"}`, by name; empty where
+  the project has no tools file. With a name, the tool run in the
+  caller's worktree: `tool`, its name, and `output`, what it printed,
+  its standard output then its standard error. A name the file does not
+  declare is the error `config`, whose message lists the names; a tool
+  that exits other than zero is the error `other`, whose message holds
+  what it printed; an auditor or an advisor that names a tool not
+  declared `reads_only` is the error `role_forbids`.
 - `ris decide` with no decision: `queue`, the open substantive
   decisions oldest first, whatever phase raised them, each entry the
   `data` that `ris eli5 D-n` gives (`decision`, and `explanation` or

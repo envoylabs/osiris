@@ -26,6 +26,7 @@ mod report;
 mod show;
 mod state_style;
 mod summary;
+pub mod tools;
 mod work;
 
 pub use backlog::backlog;

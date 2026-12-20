@@ -283,7 +283,10 @@ When you are blocked, raise one of three things and take another item:
   `ris status` shows it until your seat's next run. When what you
   cannot reach is what would check a fact (a documentation host, a
   tool), name the host or the tool and the fact that needed it, take
-  another item, and build nothing on the unchecked fact.
+  another item, and build nothing on the unchecked fact. A command
+  your allow list does not hold (an interpreter on a script, a timer)
+  is not a setup fault: run the project's tool for the job (see
+  Tools), and where it has none, ask for one with `ris item add`.
 - **An item**, for a fault in the harness or the code:
   `ris item add "what is wrong and what fixes it"`.
 - **A decision**, for a judgement, as under Decisions. When what you
@@ -480,6 +483,20 @@ said more simply, and the security review (`ris skill
 osiris-security`) for what a change exposes. A writing seat may run
 the simplify pass over its own change before `ris done`, and makes the
 changes it finds itself; nothing waits for it.
+
+## Tools
+
+A project may give its seats commands of its own, its tools, declared
+by the person in `.osiris/tools.toml`, for work a seat's allow list
+does not reach (timing a program, say). `ris tool` lists them with
+what each is for, and `ris tool <name> [arguments]` runs one in your
+worktree and prints what it printed. An auditor and an advisor run
+only a tool marked as reading only. Where you need a command your
+allow list refuses and no tool does the job, ask for one with `ris
+item add`, saying what it is to do; do not raise a setup fault for an
+interpreter, and do not run the command by another route. A tool's
+command is a program or a script kept in the repository, so a tool is
+built, reviewed and merged as any change is.
 
 ## Onboarding a project
 

@@ -245,3 +245,32 @@ beside its source, on a log the test writes:
 
 A process test starts several processes for each command it runs, so an
 assertion that a function test can hold is not made by a process test.
+
+## Tools
+
+This repository's tools, run with `ris tool <name>`, are declared in
+`.osiris/tools.toml`, which is the person's as the checks file is, and
+are kept under `tools/`:
+
+- `test-starts`: `bash tools/test-starts.sh`, which builds the test
+  programs with `cargo test --no-run` (its arguments go to cargo; with
+  none, `--workspace`) and times each program's first and second start,
+  one line for each. Reads only.
+
+The lines that declare it:
+
+```toml
+[tools.test-starts]
+command = "bash tools/test-starts.sh"
+about = "times each test program's first and second start; arguments go to cargo test --no-run"
+reads_only = true
+```
+
+It reads no process list. Whether a seat's sandbox shows one was not
+checked by running a command: a seat's allow list refuses `ps` and a
+script alike. The description of its sandbox that Claude Code gives a
+seat's session says (read 2026-12-20, on macOS): "a sandboxed command
+can look into and signal only the processes that it started itself, not
+those of an earlier command or of the user".
+`crates/ris/tests/test_starts.rs` runs the script against a stand-in
+for cargo.

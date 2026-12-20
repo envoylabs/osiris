@@ -125,7 +125,7 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 /// read, add an item, send a message, raise a substantive decision,
 /// explain it and write it again when the person sends it back, follow a
 /// taken decision up, as anyone who may add an item
-/// may, and record a phase's push. A mechanical decision is taken as it is raised, which is
+/// may, record a phase's push, and run a tool that only reads. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
     match command {
@@ -151,6 +151,9 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Log { .. }
         | Cmd::Watch { .. }
         | Cmd::Scan { .. }
+        // Which tools it may run is the tool's declaration's to say
+        // (`ris::tools::refused`), read as the command runs.
+        | Cmd::Tool { .. }
         | Cmd::Audit {
             item: None,
             file: None,
@@ -191,3 +194,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         _ => Some("change the harness"),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/role.rs"]
+mod tests;

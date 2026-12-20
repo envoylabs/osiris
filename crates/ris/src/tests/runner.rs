@@ -185,6 +185,7 @@ fn the_files_that_set_limits_are_denied_by_absolute_path() {
     for want in [
         "Edit(//r/.osiris/config.toml)",
         "Edit(//r/.osiris/checks.toml)",
+        "Edit(//r/.osiris/tools.toml)",
         "Edit(//r/.osiris/OSIRIS.md)",
         "Edit(//r-rook/CLAUDE.local.md)",
         "Edit(//r/.osiris/after-merge)",

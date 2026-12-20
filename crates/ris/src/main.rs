@@ -298,6 +298,18 @@ enum Cmd {
         /// Only these checks; all of them when none are named.
         names: Vec<String>,
     },
+    /// List the project's tools, declared in .osiris/tools.toml, or run
+    /// one by name in your worktree and print what it printed. An
+    /// auditor and an advisor run only a tool declared `reads_only`. Not
+    /// listed in help: the rules name it.
+    #[command(hide = true)]
+    Tool {
+        /// The tool to run; every tool is listed when none is named.
+        name: Option<String>,
+        /// Given to the tool as they are, each as one argument.
+        #[arg(requires = "name", trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Run the checks that run after merges (`when = "after-merge"`) on
     /// the head of the open phase's work, in a worktree of their own, and
     /// record each run: those not run there yet, and those whose run
@@ -1374,6 +1386,11 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             cmd::merge::merge(p, *item, commit.as_deref(), None)
         }
         Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::Tool { name: None, .. } => cmd::tool::list(p),
+        Cmd::Tool {
+            name: Some(name),
+            args,
+        } => cmd::tool::run(p, actor, name, args),
         Cmd::AfterMerge { unrun_only } => cmd::check::after_merge(
             p,
             actor,

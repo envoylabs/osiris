@@ -1,0 +1,118 @@
+//! A project's own tools: commands a seat runs by name with `ris tool
+//! <name> [arguments]`, declared in `.osiris/tools.toml` beside the
+//! checks.
+//!
+//! A seat's allow list holds `ris` and little else, so a command a seat
+//! needs (to time a test program, say) is refused to it, and allowing an
+//! interpreter on any script would let it run anything. A tool is the
+//! project's answer: a named command, kept in the repository as a
+//! program or a script so that it is reviewed and merged like any other
+//! change, which every seat may then run through `ris`. Nothing is built
+//! in: a project with no file has no tools.
+//!
+//! A tool runs in the caller's worktree, as a child of the `ris` the
+//! caller ran, so inside whatever sandbox the caller is in. A seat that
+//! never writes to the tree (an auditor, an advisor) runs only a tool
+//! whose declaration says it only reads ([`refused`]).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::Role;
+use crate::project::{CliError, DIR};
+
+/// The file that declares the tools, in `.osiris/`.
+pub const FILE: &str = "tools.toml";
+
+/// What `tools.toml` holds.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsConfig {
+    #[serde(default)]
+    pub tools: BTreeMap<String, ToolConfig>,
+}
+
+/// One tool: a shell command, a line saying what it is for, and whether
+/// it only reads.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ToolConfig {
+    /// Run with `sh -c` in the caller's worktree, the arguments given to
+    /// `ris tool` after it.
+    pub command: String,
+    /// What it is for, in one line, as `ris tool` lists it.
+    pub about: String,
+    /// That it changes nothing: only such a tool may be run by a seat
+    /// that never writes to the tree. Without the line, it may change
+    /// files.
+    #[serde(default)]
+    pub reads_only: bool,
+}
+
+impl ToolsConfig {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        toml::from_str(text).map_err(|e| format!("{FILE}: {e}"))
+    }
+
+    /// The tools of the project whose `.osiris/` is in `root`: none where
+    /// it has no tools file.
+    pub fn read(root: &Path) -> Result<Self, CliError> {
+        match std::fs::read_to_string(root.join(DIR).join(FILE)) {
+            Ok(text) => Self::parse(&text).map_err(CliError::Config),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The tool called `name`, or why there is none: the error names
+    /// every tool there is, so the caller can pick one.
+    pub fn named(&self, name: &str) -> Result<&ToolConfig, CliError> {
+        self.tools.get(name).ok_or_else(|| CliError::Next {
+            error: Box::new(CliError::Config(format!(
+                "refused: {DIR}/{FILE} declares no tool named {name}"
+            ))),
+            next: if self.tools.is_empty() {
+                "the project declares no tools; ask for one with `ris item add`".to_owned()
+            } else {
+                format!(
+                    "the tools are {}; `ris tool` lists them with what each is for",
+                    self.tools.keys().cloned().collect::<Vec<_>>().join(", ")
+                )
+            },
+        })
+    }
+}
+
+/// What a seat of `role` is refused when it asks for `tool`, as
+/// [`CliError::RoleForbids`] words it, or `None` when it may run it. A
+/// lead and a builder may run any tool, as the person may; an auditor
+/// and an advisor never write to the tree, so they run only a tool
+/// declared `reads_only`.
+pub fn refused(role: Role, tool: &ToolConfig) -> Option<&'static str> {
+    match role {
+        Role::Auditor | Role::Advisor if !tool.reads_only => Some(
+            "run a tool that may change files: only one declared `reads_only = true` in .osiris/tools.toml",
+        ),
+        _ => None,
+    }
+}
+
+/// The arguments of `sh` that run `tool` as `name` with `args`: the
+/// command with `"$@"` after it, so each argument reaches it as one
+/// word, whatever it holds, and is never read by the shell.
+pub fn sh_args(name: &str, tool: &ToolConfig, args: &[String]) -> Vec<String> {
+    [
+        "-c".to_owned(),
+        format!("{} \"$@\"", tool.command),
+        name.to_owned(),
+    ]
+    .into_iter()
+    .chain(args.iter().cloned())
+    .collect()
+}
+
+#[cfg(test)]
+#[path = "tests/tools.rs"]
+mod tests;

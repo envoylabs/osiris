@@ -387,6 +387,16 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     // Checks, done, merge: one commit in the main checkout.
     r.ok(None, &["check", "ok"]);
     r.fails(&r.repo, person, &["check", "bad"], "check_failed");
+    // The project's tools: listed, and one that only reads run by the
+    // auditor, whose role lets it through to the tool's declaration.
+    fs::write(
+        r.repo.join(".osiris/tools.toml"),
+        "[tools.say]\ncommand = \"printf '%s'\"\nabout = \"prints its argument\"\nreads_only = true\n",
+    )
+    .unwrap();
+    r.ok(wren, &["tool"]);
+    let said = r.ok(wren, &["tool", "say", "hello"]);
+    assert_eq!(said["output"], "hello", "{said}");
     r.ok(heron, &["claim", "I-4"]);
     // No commit carries I-4: there is nothing to hand over.
     r.fails(&r.repo, heron, &["done", "I-4"], "other");

@@ -366,6 +366,34 @@ failed) is cleared on the same commit. And the closing
 merge runs every check, these with the rest, so the main line receives
 only a tree on which every check passed.
 
+`.osiris/tools.toml` declares the project's tools: commands a seat runs
+by name through `ris`, for the work its allow list does not reach, such
+as timing a program. A seat's allow list holds `ris` and little more,
+and allowing it an interpreter on any script would let it run anything;
+a tool is one named command instead, which you declare. Each is a name,
+a `command`, a line `about` saying what it is for, and, for a tool that
+changes nothing, `reads_only = true`:
+
+```toml
+[tools.test-starts]
+command = "bash tools/test-starts.sh"
+about = "times each test program's first and second start; arguments go to cargo test --no-run"
+reads_only = true
+```
+
+`ris tool` lists them, and `ris tool <name> [arguments]` runs one in
+the caller's worktree, with the arguments after the command, each as one
+word the shell does not read, and prints what it printed; a tool that
+exits other than zero fails with what it printed. It runs as a child of
+the `ris` the seat ran, so inside the seat's sandbox. Every role may
+list the tools; a lead and a builder may run any, and an auditor and an
+advisor only one marked `reads_only`. Nothing is built in: a project
+with no tools file has no tools. Keep the command a program or a script
+in the repository, so that it is reviewed and merged like any other
+change. A seat may not write `.osiris/tools.toml`, as it may not write
+the checks file: a seat that could declare a tool could run anything
+as one. A seat that lacks a tool asks for one with `ris item add`.
+
 ## The four steps
 
 Once the harness is declared, the work runs in four steps, each yours:

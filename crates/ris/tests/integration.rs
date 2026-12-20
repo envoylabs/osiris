@@ -60,6 +60,7 @@ mod skills;
 mod stand_ins;
 mod status;
 mod test_layout;
+mod test_starts;
 mod three_seats;
 mod up;
 mod up_after_server_merge;

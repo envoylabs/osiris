@@ -9363,6 +9363,67 @@
       ],
       "type": "object"
     },
+    "ToolEntry": {
+      "description": "A tool `.osiris/tools.toml` declares, as `ris tool` lists it.",
+      "properties": {
+        "about": {
+          "description": "What it is for, in one line.",
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reads_only": {
+          "description": "Whether it only reads, so that an auditor and an advisor may run\nit.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "about",
+        "command",
+        "reads_only"
+      ],
+      "type": "object"
+    },
+    "Tools": {
+      "anyOf": [
+        {
+          "properties": {
+            "tools": {
+              "items": {
+                "$ref": "#/$defs/ToolEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "tools"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "output": {
+              "description": "What it printed: its standard output, then its standard\nerror.",
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "output"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "`ris tool`: the project's tools, or with a name what that tool\nprinted. A tool that exits other than zero is an error, whose\nmessage holds what it printed."
+    },
     "Totals": {
       "properties": {
         "failed_checks": {
@@ -9725,6 +9786,9 @@
     "data.supervise": {
       "$ref": "#/$defs/Supervised"
     },
+    "data.tool": {
+      "$ref": "#/$defs/Tools"
+    },
     "data.up": {
       "$ref": "#/$defs/Up"
     },
@@ -9902,6 +9966,9 @@
             },
             {
               "$ref": "#/$defs/data.check"
+            },
+            {
+              "$ref": "#/$defs/data.tool"
             },
             {
               "$ref": "#/$defs/data.done"
