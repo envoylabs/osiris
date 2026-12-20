@@ -24,7 +24,7 @@ use ris_core::primitives::{ItemState, StopAt};
 
 use crate::adapter::Adapter;
 use crate::config::Role;
-use crate::project::{Loaded, Project};
+use crate::project::{CliError, Loaded, Project};
 use crate::render::Output;
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -503,6 +503,26 @@ pub fn phase_branch(p: &Project, l: &Loaded) -> Option<String> {
         ],
     )?;
     Some(name)
+}
+
+/// The branch a merge from a worktree lands on: the phase's branch,
+/// or with none whatever the main checkout is on, which must then be a
+/// branch.
+pub fn landing_branch(p: &Project, l: &Loaded) -> Result<String, CliError> {
+    if let Some(phase) = phase_branch(p, l) {
+        return Ok(phase);
+    }
+    let here = crate::git::git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map_err(CliError::Other)?;
+    if here == "HEAD" {
+        return Err(CliError::Other(
+            "refused: the main checkout is on no branch, so there is none for the merge to land \
+             on\n  next: the person checks out there the branch merges land on, and the merge is \
+             asked for again"
+                .into(),
+        ));
+    }
+    Ok(here)
 }
 
 /// The worktree that has `branch` checked out, if any.

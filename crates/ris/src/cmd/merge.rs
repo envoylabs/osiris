@@ -466,7 +466,7 @@ fn merge_from_worktree(
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::BeforeChecks)?;
     let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load()?;
-    let phase = landing_branch(p, &l)?;
+    let phase = ris::status::landing_branch(p, &l)?;
     let old =
         git(&p.root, &["rev-parse", &format!("refs/heads/{phase}")]).map_err(CliError::Other)?;
     // What the rebase would meet is found before it starts, so a merge
@@ -655,25 +655,6 @@ pub(crate) fn merge_lock(
         seat: seat.to_owned(),
     };
     ris::merge_lock::take(&p.root, &me, |line| eprintln!("{line}"))
-}
-
-/// The branch a merge from a worktree lands on: the phase's branch,
-/// or with none whatever the main checkout is on, which must then be a
-/// branch.
-fn landing_branch(p: &Project, l: &Loaded) -> Result<String, CliError> {
-    if let Some(phase) = ris::status::phase_branch(p, l) {
-        return Ok(phase);
-    }
-    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
-    if here == "HEAD" {
-        return Err(CliError::Other(
-            "refused: the main checkout is on no branch, so there is none for the merge to land \
-             on\n  next: the person checks out there the branch merges land on, and the merge is \
-             asked for again"
-                .into(),
-        ));
-    }
-    Ok(here)
 }
 
 /// Whether a rebase of `item`'s branch onto `phase` is started, worked

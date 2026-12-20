@@ -374,13 +374,16 @@ a tool is one named command instead, which you declare. Each is a name,
 a `command`, a line `about` saying what it is for, and, for a tool that
 changes no file at all, `reads_only = true`. A tool that builds is not
 one: a build writes its target directory and runs the tree's build
-scripts. This repository's `test-starts` builds the test programs, so
-its declaration has no `reads_only` line:
+scripts. A tool whose command runs a file of the repository (a script)
+names it in `runs`, as a path from the repository's root. This
+repository's `test-starts` builds the test programs, so its declaration
+has no `reads_only` line, and it runs a script:
 
 ```toml
 [tools.test-starts]
 command = "bash tools/test-starts.sh"
 about = "times each test program's first and second start; arguments go to cargo test --no-run"
+runs = ["tools/test-starts.sh"]
 ```
 
 `ris tool` lists them, and `ris tool <name> [arguments]` runs one in
@@ -392,7 +395,13 @@ list the tools; a lead and a builder may run any, and an auditor and an
 advisor only one marked `reads_only`. Nothing is built in: a project
 with no tools file has no tools. Keep the command a program or a script
 in the repository, so that it is reviewed and merged like any other
-change. A seat may not write `.osiris/tools.toml`, as it may not write
+change. The command runs the worktree's copy of what it runs, so `ris`
+refuses a seat the tool while a file named in `runs` differs in its
+worktree, committed or not, from the branch merges land on (the
+phase's branch), naming the file: a change to a tool's script runs
+through `ris tool` once it has merged. `ris` does not read the command
+to find the files it runs, so a file `runs` does not name is not
+checked. You, running `ris tool` yourself, run the worktree's copy. A seat may not write `.osiris/tools.toml`, as it may not write
 the checks file: a seat that could declare a tool could run anything
 as one. A seat that lacks a tool asks for one with `ris item add`.
 

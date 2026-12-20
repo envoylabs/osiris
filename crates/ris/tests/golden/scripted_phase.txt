@@ -477,7 +477,10 @@ allow list refuses and no tool does the job, ask for one with `ris
 item add`, saying what it is to do; do not raise a setup fault for an
 interpreter, and do not run the command by another route. A tool's
 command is a program or a script kept in the repository, so a tool is
-built, reviewed and merged as any change is.
+built, reviewed and merged as any change is. `ris tool` refuses you a
+tool while your worktree holds a file it runs other than the branch
+merges land on does, naming the file: a change you make to a tool's
+script runs as the tool once it has merged.
 
 ## Onboarding a project
 

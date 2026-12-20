@@ -267,7 +267,15 @@ The lines that declare it:
 [tools.test-starts]
 command = "bash tools/test-starts.sh"
 about = "times each test program's first and second start; arguments go to cargo test --no-run"
+runs = ["tools/test-starts.sh"]
 ```
+
+The `runs` line names the script, so a seat is refused the tool while
+its worktree holds `tools/test-starts.sh` other than the phase branch
+does: a change to the script, committed or not, runs through `ris tool`
+once it has merged, and not before. Without the line, ris checks
+nothing, and a seat that changed the script in its worktree would run
+its own copy.
 
 It reads no process list. Whether a seat's sandbox shows one was not
 checked by running a command: a seat's allow list refuses `ps` and a

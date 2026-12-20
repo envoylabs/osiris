@@ -113,6 +113,59 @@ fn an_auditor_and_an_advisor_run_a_tool_that_only_reads_and_are_refused_one_that
     std::fs::remove_dir_all(&p.root).unwrap();
 }
 
+/// A tool that runs a script of the repository, and says so.
+const SCRIPTED: &str = "\
+[tools.script]
+command = \"sh tools/script.sh\"
+about = \"runs a script\"
+runs = [\"tools/script.sh\"]
+";
+
+#[test]
+fn a_seat_is_refused_a_tool_whose_script_its_worktree_holds_changed() {
+    let p = project("script", Some(SCRIPTED));
+    let git = |args: &[&str]| ris::git::git(&p.root, args).unwrap();
+    crate::cmd::own::git_repo(&p);
+    std::fs::write(p.root.join("README"), "a project\n").unwrap();
+    crate::cmd::own::commit(&p, &["README"], "start");
+    git(&["branch", "phase/P-1"]);
+    crate::cmd::own::open(&p, "tools");
+    let script = p.root.join("tools/script.sh");
+    let by = |actor: &Actor| {
+        run(&p, actor, "script", &[])
+            .map(|out| out.text)
+            .map_err(|e| e.to_string())
+    };
+    let refused = Err(
+        "refused: tool script runs tools/script.sh, which your worktree does not hold as phase/P-1 does\n  \
+         next: a change to a tool's files runs through `ris tool` once it has merged; \
+         to run the tool now, put each file back as phase/P-1 has it"
+            .to_owned(),
+    );
+    // Not yet on the phase's branch: refused, as missing there.
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "printf merged\n").unwrap();
+    assert_eq!(by(&seat("rook")), refused);
+    // Merged: it runs.
+    crate::cmd::own::commit(&p, &["tools/script.sh"], "the script");
+    git(&["branch", "-f", "phase/P-1", "HEAD"]);
+    assert_eq!(by(&seat("rook")), Ok("merged".to_owned()));
+    // Changed and not committed: refused, and the change is not run.
+    std::fs::write(&script, "printf changed\n").unwrap();
+    assert_eq!(by(&seat("rook")), refused);
+    // Committed on a branch of the seat's own and not merged: refused.
+    git(&["checkout", "-q", "-b", "rook"]);
+    crate::cmd::own::commit(&p, &["tools/script.sh"], "the change");
+    assert_eq!(by(&seat("rook")), refused);
+    // Removed from the worktree: refused.
+    std::fs::remove_file(&script).unwrap();
+    assert_eq!(by(&seat("rook")), refused);
+    // The person runs the worktree's copy, as they run anything.
+    std::fs::write(&script, "printf changed\n").unwrap();
+    assert_eq!(by(&Actor::Person), Ok("changed".to_owned()));
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
 #[test]
 fn the_list_names_each_tool_with_what_it_is_for_and_a_project_with_no_file_has_none() {
     let p = project("list", Some(TOOLS));

@@ -13,7 +13,11 @@
 //! A tool runs in the caller's worktree, as a child of the `ris` the
 //! caller ran, so inside whatever sandbox the caller is in. A seat that
 //! never writes to the tree (an auditor, an advisor) runs only a tool
-//! whose declaration says it only reads ([`refused`]).
+//! whose declaration says it only reads ([`refused`]). Since the command
+//! runs the worktree's copy of a script, a seat is refused a tool while
+//! a file its declaration says it runs differs there from the branch
+//! merges land on ([`differing`]): what a seat runs as a tool is what
+//! was reviewed and merged.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -51,6 +55,15 @@ pub struct ToolConfig {
     /// may change files.
     #[serde(default)]
     pub reads_only: bool,
+    /// The files of the repository the command runs (a script, say), as
+    /// paths from the repository's root. A seat may run the tool only
+    /// while each is in its worktree as it is on the branch merges land
+    /// on ([`differing`]), so a change to one runs through `ris tool`
+    /// once it is reviewed and merged, and not before. `ris` does not
+    /// read the command to find them: a file the command runs and this
+    /// line does not name is not checked.
+    #[serde(default)]
+    pub runs: Vec<String>,
 }
 
 impl ToolsConfig {
@@ -98,6 +111,42 @@ pub fn refused(role: Role, tool: &ToolConfig) -> Option<&'static str> {
             "run a tool that may change files: only one declared `reads_only = true` in .osiris/tools.toml",
         ),
         _ => None,
+    }
+}
+
+/// One file a tool runs, as git sees it on the branch merges land on and
+/// in the caller's worktree: the hash of its content in each, or `None`
+/// where it is not there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunFile {
+    pub path: String,
+    pub landed: Option<String>,
+    pub here: Option<String>,
+}
+
+/// The paths of `files` whose worktree copy is not the landed one: one
+/// changed, one missing on either side. A seat is refused the tool while
+/// any is left.
+pub fn differing(files: &[RunFile]) -> Vec<&str> {
+    files
+        .iter()
+        .filter(|f| f.landed.is_none() || f.here.is_none() || f.landed != f.here)
+        .map(|f| f.path.as_str())
+        .collect()
+}
+
+/// The refusal of tool `name` while `paths` differ from `base`, the
+/// branch merges land on, with what to do instead.
+pub fn differs_refusal(name: &str, base: &str, paths: &[&str]) -> CliError {
+    CliError::Next {
+        error: Box::new(CliError::Other(format!(
+            "refused: tool {name} runs {}, which your worktree does not hold as {base} does",
+            paths.join(", ")
+        ))),
+        next: format!(
+            "a change to a tool's files runs through `ris tool` once it has merged; \
+             to run the tool now, put each file back as {base} has it"
+        ),
     }
 }
 

@@ -30,7 +30,9 @@ pub(crate) fn list(p: &Project) -> Result<Output, CliError> {
 /// and print what it printed. A name the file does not declare is
 /// refused with the names it does; a seat whose role never writes to the
 /// tree is refused a tool not declared to only read
-/// (`ris::tools::refused`); a tool that exits other than zero fails,
+/// (`ris::tools::refused`); a seat is refused a tool while a file it
+/// `runs` differs in its worktree from the branch merges land on
+/// (`ris::tools::differing`); a tool that exits other than zero fails,
 /// with what it printed.
 pub(crate) fn run(
     p: &Project,
@@ -49,6 +51,14 @@ pub(crate) fn run(
             role,
             what,
         });
+    }
+    if matches!(actor, Actor::Agent(_)) && !tool.runs.is_empty() {
+        let base = ris::status::landing_branch(p, &p.load()?)?;
+        let files = run_files(p, &base, &tool.runs);
+        let differing = ris::tools::differing(&files);
+        if !differing.is_empty() {
+            return Err(ris::tools::differs_refusal(name, &base, &differing));
+        }
     }
     let (status, output) = ris::checks::run_sh(&p.work, &ris::tools::sh_args(name, tool, args))?;
     if !status.success() {
@@ -69,6 +79,28 @@ pub(crate) fn run(
             output,
         },
     ))
+}
+
+/// Each of the files a tool `runs`, as git sees it on `base` and in the
+/// caller's worktree. Where git cannot say, the file is taken as not
+/// there, so it is refused rather than run.
+fn run_files(p: &Project, base: &str, runs: &[String]) -> Vec<ris::tools::RunFile> {
+    runs.iter()
+        .map(|path| ris::tools::RunFile {
+            path: path.clone(),
+            landed: ris::git::git(
+                &p.work,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{base}:{path}"),
+                ],
+            )
+            .ok(),
+            here: ris::git::git(&p.work, &["hash-object", "--", path]).ok(),
+        })
+        .collect()
 }
 
 #[cfg(test)]

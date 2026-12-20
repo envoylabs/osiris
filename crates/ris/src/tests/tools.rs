@@ -5,6 +5,7 @@ fn tool(reads_only: bool) -> ToolConfig {
         command: "tools/x.sh".to_owned(),
         about: "does x".to_owned(),
         reads_only,
+        runs: Vec::new(),
     }
 }
 
@@ -12,7 +13,7 @@ fn tool(reads_only: bool) -> ToolConfig {
 fn a_tool_is_a_command_and_a_line_and_reads_only_only_when_it_says_so() {
     let tools = ToolsConfig::parse(
         "[tools.starts]\ncommand = \"tools/starts.sh\"\nabout = \"times starts\"\nreads_only = true\n\
-         [tools.fix]\ncommand = \"tools/fix.sh\"\nabout = \"rewrites\"\n",
+         [tools.fix]\ncommand = \"sh tools/fix.sh\"\nabout = \"rewrites\"\nruns = [\"tools/fix.sh\"]\n",
     )
     .unwrap();
     assert_eq!(
@@ -21,9 +22,29 @@ fn a_tool_is_a_command_and_a_line_and_reads_only_only_when_it_says_so() {
             command: "tools/starts.sh".to_owned(),
             about: "times starts".to_owned(),
             reads_only: true,
+            runs: Vec::new(),
         }
     );
     assert!(!tools.tools["fix"].reads_only);
+    assert_eq!(tools.tools["fix"].runs, ["tools/fix.sh"]);
+}
+
+#[test]
+fn a_file_a_tool_runs_differs_where_its_worktree_copy_is_not_the_landed_one() {
+    let file = |path: &str, landed: Option<&str>, here: Option<&str>| RunFile {
+        path: path.to_owned(),
+        landed: landed.map(str::to_owned),
+        here: here.map(str::to_owned),
+    };
+    let files = [
+        file("same", Some("a"), Some("a")),
+        file("changed", Some("a"), Some("b")),
+        file("new", None, Some("a")),
+        file("removed", Some("a"), None),
+        file("nowhere", None, None),
+    ];
+    assert_eq!(differing(&files), ["changed", "new", "removed", "nowhere"]);
+    assert!(differing(&files[..1]).is_empty());
 }
 
 #[test]
