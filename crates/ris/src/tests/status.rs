@@ -818,3 +818,57 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
     };
     assert_eq!(summary_line(&summary), "rook       running, on I-9");
 }
+
+/// A seat's line in `ris status` says where it works, or the command
+/// that gives it a worktree, its commits ahead of and behind the phase
+/// branch, and what it holds: an item done and not merged is said so.
+/// What git is read to say of each seat is the process test's
+/// (`tests/status.rs`).
+#[test]
+fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
+    let seat = |claim_state: &'static str, ahead: u32| Seat {
+        seat: "rook".into(),
+        role: Role::Builder,
+        worktree: None,
+        branch: Some("rook".into()),
+        rebase: None,
+        claim: Some("I-1".into()),
+        claim_state: Some(claim_state),
+        ahead: Some(ahead),
+        behind: Some(0),
+        uncommitted: Some(1),
+        paused: false,
+        stop_at: None,
+        finishing: false,
+        running: false,
+        activity: None,
+        faults: Vec::new(),
+        stopped: None,
+        last_run: None,
+        next: None,
+        runner: "claude".into(),
+        model: None,
+        runs_name_model: true,
+        reasoning: "medium".into(),
+        person_setup: true,
+        held_by: Vec::new(),
+        work: Vec::new(),
+    };
+    let first = |s: &Seat| {
+        seat_lines(s, "../proj-rook")
+            .lines()
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let claimed = first(&seat("claimed", 1));
+    assert!(
+        claimed.contains("+1 -0") && claimed.contains("holds I-1") && !claimed.contains("done"),
+        "{claimed}"
+    );
+    let done = first(&seat("done", 0));
+    assert!(done.contains("holds I-1 (done, not merged)"), "{done}");
+
+    assert_eq!(place(None, "kite"), "no worktree (ris worktree kite)");
+    assert_eq!(place(Some("../proj-rook".into()), "rook"), "../proj-rook");
+}

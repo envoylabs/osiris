@@ -63,6 +63,10 @@ pub mod work;
 pub(crate) mod page_stand_in;
 
 #[cfg(test)]
+#[path = "tests/page_schema.rs"]
+pub(crate) mod page_schema;
+
+#[cfg(test)]
 #[path = "tests/until.rs"]
 pub(crate) mod until;
 

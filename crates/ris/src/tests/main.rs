@@ -145,3 +145,15 @@ fn a_refusal_exits_with_2_a_failed_check_with_3_and_any_other_failure_with_1() {
         2
     );
 }
+
+/// `ris progress`, which `ris ui` replaced, is no command: what is typed
+/// is refused as a usage error, which exits with 2.
+#[test]
+fn the_command_the_window_replaced_is_gone() {
+    use clap::Parser;
+    let refused = super::Cli::try_parse_from(["ris", "progress"])
+        .err()
+        .expect("ris progress is refused");
+    assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    assert_eq!(refused.exit_code(), 2);
+}

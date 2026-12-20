@@ -1385,14 +1385,17 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     line
 }
 
+/// Where `seat` works, as its line in `ris status` names it: its
+/// worktree as `shown` gives it, or the command that makes one.
+fn place(shown: Option<String>, seat: &str) -> String {
+    shown.unwrap_or_else(|| format!("no worktree (ris worktree {seat})"))
+}
+
 pub fn render(p: &Project, l: &Loaded) -> Output {
     let seats = seats(p, l);
     let mut text = String::new();
     for s in &seats {
-        let place = match &s.worktree {
-            Some(w) => shown(p, w),
-            None => format!("no worktree (ris worktree {})", s.seat),
-        };
+        let place = place(s.worktree.as_deref().map(|w| shown(p, w)), &s.seat);
         text.push_str(&seat_lines(s, &place));
         text.push('\n');
     }

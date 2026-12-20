@@ -1309,6 +1309,30 @@ mod ready_tests;
 #[path = "tests/superseded.rs"]
 mod superseded_tests;
 
+#[cfg(test)]
+#[path = "tests/backlog_doc.rs"]
+mod backlog_tests;
+
+#[cfg(test)]
+#[path = "tests/decisions_doc.rs"]
+mod decisions_tests;
+
+#[cfg(test)]
+#[path = "tests/eli5.rs"]
+mod eli5_tests;
+
+#[cfg(test)]
+#[path = "tests/messages.rs"]
+mod messages_tests;
+
+#[cfg(test)]
+#[path = "tests/in_hand.rs"]
+mod in_hand_tests;
+
+#[cfg(test)]
+#[path = "tests/summary_views.rs"]
+mod summary_tests;
+
 pub fn spot_pick(pick: &crate::schema::SpotPick) -> String {
     let mut lines = vec![format!(
         "spot check {} at {}: {} place(s)",

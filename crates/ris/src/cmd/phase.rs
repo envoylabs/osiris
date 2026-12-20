@@ -38,15 +38,7 @@ pub(crate) fn open(
     // Refusals first, so a refused open creates no branch.
     let l = p.load()?;
     ris_core::apply(&l.state, &command)?;
-    if p.config.denylist.is_empty() && !p.config.confirm_empty_denylist {
-        return Err(CliError::Config(
-            "the denylist in .osiris/config.toml is empty; text is scanned as it is \
-             written and the log cannot be redacted, so fill it before work starts\n  \
-             next: add your name, the client's and product names, your home directory; \
-             or set confirm_empty_denylist = true if empty is deliberate"
-                .into(),
-        ));
-    }
+    refuse_empty_denylist(&p.config)?;
     if let Some(name) = given {
         refuse_branch_name(p, name)?;
     }
@@ -106,6 +98,23 @@ pub(crate) fn open(
             push_not_read: look.not_read,
         },
     ))
+}
+
+/// The refusal of `ris phase open` while the denylist in `config` is
+/// empty and not said to be empty on purpose: text is scanned as it is
+/// written and the log cannot be redacted, so it is filled first.
+fn refuse_empty_denylist(config: &ris::config::Config) -> Result<(), CliError> {
+    if config.denylist.is_empty() && !config.confirm_empty_denylist {
+        Err(CliError::Config(
+            "the denylist in .osiris/config.toml is empty; text is scanned as it is \
+             written and the log cannot be redacted, so fill it before work starts\n  \
+             next: add your name, the client's and product names, your home directory; \
+             or set confirm_empty_denylist = true if empty is deliberate"
+                .into(),
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 /// `ris phase pushed`: record by hand when a closed phase's work was

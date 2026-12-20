@@ -168,12 +168,6 @@ const KEPT: &[(&str, &str, &str, &str)] = &[
          output to show; no test waits on it",
     ),
     (
-        "crates/ris/tests/decisions.rs",
-        "decided_and_removed",
-        CLOCK,
-        "a time stamped on an event the test writes; nothing waits",
-    ),
-    (
         "crates/ris/tests/up.rs",
         "a_wait_ends_as_soon_as_its_condition_holds",
         CLOCK,

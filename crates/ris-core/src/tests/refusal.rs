@@ -28,3 +28,16 @@ fn a_seat_that_supersedes_is_told_that_only_the_person_does() {
         "refused: only the person supersedes I-1"
     );
 }
+
+/// A supersede that would close a cycle names the two items.
+#[test]
+fn a_replacement_that_cannot_replace_is_named_with_the_item() {
+    assert_eq!(
+        Refusal::NotAReplacement {
+            item: ItemId(1),
+            by: ItemId(3)
+        }
+        .to_string(),
+        "refused: I-3 cannot replace I-1"
+    );
+}

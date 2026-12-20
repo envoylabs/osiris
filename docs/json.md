@@ -1180,7 +1180,7 @@ moves and otherwise every 30 seconds.
 - `built_at`, `stale_after_seconds` and `look_error` are as the
   progress document's.
 
-`crates/ris/tests/backlog.rs` pins these keys.
+`crates/ris/src/render/tests/backlog_doc.rs` pins these keys.
 
 ## The decisions taken
 
@@ -1208,7 +1208,7 @@ it.
 - `built_at`, `stale_after_seconds` and `look_error` are as the
   progress document's.
 
-`crates/ris/tests/decisions.rs` pins these keys.
+`crates/ris/src/render/tests/decisions_doc.rs` pins these keys.
 
 ## The measurements
 

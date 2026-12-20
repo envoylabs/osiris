@@ -3,7 +3,7 @@
 //! through the core's commands, as the shell changes it.
 
 use ris::project::Project;
-use ris_core::command::Command;
+use ris_core::command::{Command, Tag};
 
 /// A new project in a directory of the test's own, named in its
 /// canonical form. `name` is the test's, and no other test's in this
@@ -24,4 +24,33 @@ pub(crate) fn run(p: &Project, command: &Command) {
         .expect("the project opens")
         .run(command)
         .expect("the command applies");
+}
+
+/// `ris phase open <goal>` in `p`.
+pub(crate) fn open(p: &Project, goal: &str) {
+    let goal = p.text("goal", goal).unwrap();
+    run(
+        p,
+        &Command::PhaseOpen {
+            goal,
+            move_on: false,
+            branch: None,
+        },
+    );
+}
+
+/// `ris item add <goal>` in `p`, in the open phase.
+pub(crate) fn add(p: &Project, goal: &str) {
+    let goal = p.text("goal", goal).unwrap();
+    run(
+        p,
+        &Command::ItemAdd {
+            goal,
+            checks: Vec::new(),
+            depends_on: Vec::new(),
+            tag: Tag::Open,
+            carries: Vec::new(),
+            reworks: ris_core::command::Rework::Unstated,
+        },
+    );
 }

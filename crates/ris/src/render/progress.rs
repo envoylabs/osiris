@@ -303,3 +303,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/progress_page.rs"]
 mod page_tests;
+
+#[cfg(test)]
+#[path = "tests/progress_doc.rs"]
+mod doc_tests;

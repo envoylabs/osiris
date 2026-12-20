@@ -207,3 +207,7 @@ pub(crate) fn export(p: &Project, dir: &Path) -> Result<Output, CliError> {
         },
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/log.rs"]
+mod tests;

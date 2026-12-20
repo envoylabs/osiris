@@ -904,6 +904,40 @@ fn only_the_person_supersedes_and_only_with_a_live_item() {
     );
 }
 
+/// A supersede that would make the replacement wait on itself is
+/// refused, so the graph never holds a cycle: directly (I-3 depends on
+/// I-1, which it would replace) and through another item (I-4 depends
+/// on I-3, which depends on I-1). A replacement outside the chain is
+/// accepted.
+#[test]
+fn a_supersede_that_closes_a_cycle_through_the_dependencies_is_refused() {
+    let depending = |goal: &str, on: u32| Command::ItemAdd {
+        tag: crate::command::Tag::Open,
+        goal: t(goal),
+        checks: vec![],
+        depends_on: vec![ItemId(on)],
+        carries: vec![],
+        reworks: Rework::Unstated,
+    };
+    let state = item_in(ItemStateKind::Ready)
+        .after(&depending("second", 1))
+        .expect("I-3 is added")
+        .after(&depending("third", 3))
+        .expect("I-4 is added")
+        .state;
+    for by in [3, 4] {
+        assert_eq!(
+            apply(&state, &supersede(ItemId(1), ItemId(by), Actor::Person)).err(),
+            Some(Refusal::NotAReplacement {
+                item: ItemId(1),
+                by: ItemId(by)
+            }),
+            "supersede I-1 by I-{by}"
+        );
+    }
+    assert!(apply(&state, &supersede(ItemId(1), ItemId(2), Actor::Person)).is_ok());
+}
+
 /// A superseded item is final: it is not claimed and not superseded
 /// again, and nothing is replaced by it.
 #[test]

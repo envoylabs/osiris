@@ -1,5 +1,8 @@
 //! `ris status`: each seat's worktree, branch, claim, divergence from the
-//! phase branch and uncommitted changes, from git and the log.
+//! phase branch and uncommitted changes, from git and the log. What git
+//! is read to say is shown here, once, on a repository with a seat's
+//! worktree in it; how a seat's line says it is the function's
+//! (`status::tests::a_seat_s_status_line_says_where_it_works_and_what_it_holds`).
 
 use std::fs;
 use std::path::Path;
@@ -102,11 +105,4 @@ fn status_shows_where_each_seat_is() {
         assert_eq!(s["worktree"], "main checkout", "{s}");
         assert_eq!(s["branch"], "main", "{s}");
     }
-
-    let text = ok(&main, "person", &["status"]);
-    assert!(text.contains("no worktree (ris worktree kite)"), "{text}");
-    assert!(
-        text.contains("+1 -0") && text.contains("holds I-1"),
-        "{text}"
-    );
 }

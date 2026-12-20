@@ -159,3 +159,7 @@ where
 fn hold_window(_: &Project, _: View) -> Result<Output, CliError> {
     unreachable!("a ris built without a window is refused one before it holds one")
 }
+
+#[cfg(test)]
+#[path = "tests/ui.rs"]
+mod tests;

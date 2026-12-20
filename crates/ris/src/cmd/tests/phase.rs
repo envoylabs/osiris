@@ -1,6 +1,30 @@
+use ris::config::Config;
 use ris::project::CliError;
 
-use super::{branch_to_merge, merged_line};
+use super::{branch_to_merge, merged_line, refuse_empty_denylist};
+
+/// The first phase is refused while the denylist is empty, as the
+/// template leaves it, and opens once it is filled or said to be empty
+/// on purpose.
+#[test]
+fn a_phase_is_not_opened_while_the_denylist_is_empty() {
+    let parsed = |text: &str| Config::parse(text).expect("the configuration parses");
+    match refuse_empty_denylist(&parsed(Config::TEMPLATE)) {
+        Err(CliError::Config(why)) => assert!(
+            why.starts_with("the denylist in .osiris/config.toml is empty")
+                && why.contains("or set confirm_empty_denylist = true"),
+            "{why}"
+        ),
+        other => panic!("expected the empty denylist to be refused, got {other:?}"),
+    }
+    let filled = Config::TEMPLATE.replace("denylist = []", "denylist = [\"example client\"]");
+    assert!(refuse_empty_denylist(&parsed(&filled)).is_ok());
+    let confirmed = Config::TEMPLATE.replace(
+        "denylist = []",
+        "denylist = []\nconfirm_empty_denylist = true",
+    );
+    assert!(refuse_empty_denylist(&parsed(&confirmed)).is_ok());
+}
 
 #[test]
 fn the_closing_merge_merges_the_phase_s_branch_or_what_the_main_checkout_is_on() {

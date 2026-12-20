@@ -328,3 +328,7 @@ pub(crate) fn decide(
         },
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/decision.rs"]
+mod tests;

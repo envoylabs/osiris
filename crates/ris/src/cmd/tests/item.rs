@@ -2,41 +2,11 @@
 //! back, against a real store (`cmd::own`). Who may run each, and on
 //! which items, is the core's and is tested there.
 
-use ris::project::Project;
-use ris_core::command::{Command, Tag};
+use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId};
 
 use super::{bring_in, claim, release, supersede};
-use crate::cmd::own::{self, run};
-
-/// `ris phase open <goal>` in `p`.
-fn open(p: &Project, goal: &str) {
-    let goal = p.text("goal", goal).unwrap();
-    run(
-        p,
-        &Command::PhaseOpen {
-            goal,
-            move_on: false,
-            branch: None,
-        },
-    );
-}
-
-/// `ris item add <goal>` in `p`, in the open phase.
-fn add(p: &Project, goal: &str) {
-    let goal = p.text("goal", goal).unwrap();
-    run(
-        p,
-        &Command::ItemAdd {
-            goal,
-            checks: Vec::new(),
-            depends_on: Vec::new(),
-            tag: Tag::Open,
-            carries: Vec::new(),
-            reworks: ris_core::command::Rework::Unstated,
-        },
-    );
-}
+use crate::cmd::own::{self, add, open, run};
 
 #[test]
 fn superseding_says_which_item_replaced_which() {
