@@ -2606,21 +2606,25 @@ fn closing_a_phase_clears_the_tag_of_what_has_not_merged() {
 /// phase, and the decision stays in the person's queue.
 #[test]
 fn a_phase_closes_holding_an_item_set_aside_on_an_open_decision() {
-    let mut h = item_in(ItemStateKind::Blocked);
-    h.must(Command::PhaseClose);
+    let closed = item_in(ItemStateKind::Blocked)
+        .after(&Command::PhaseClose)
+        .unwrap();
     assert!(matches!(
-        h.state.phases[&PhaseId(1)].state,
+        closed.state.phases[&PhaseId(1)].state,
         PhaseState::Closed { .. }
     ));
     assert_eq!(
-        h.state.items[&ItemId(1)].state,
+        closed.state.items[&ItemId(1)].state,
         ItemState::Blocked {
             on: vec![Blocker::Decision(DecisionId(1))]
         }
     );
-    assert_eq!(phases(&h, 1), (None, Some(PhaseId(1))));
-    assert_eq!(h.state.decisions[&DecisionId(1)].state, DecisionState::Open);
-    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+    assert_eq!(phases(&closed, 1), (None, Some(PhaseId(1))));
+    assert_eq!(
+        closed.state.decisions[&DecisionId(1)].state,
+        DecisionState::Open
+    );
+    assert_eq!(State::fold(&closed.log).unwrap(), closed.state);
 }
 
 #[test]
