@@ -85,23 +85,43 @@ impl Drop for Repos {
     }
 }
 
-/// A server holding one commit on `main`, the person's clone of it with
-/// a project at width one that leaves the closing merge to the server,
-/// and the clone that merges there.
+/// The repositories [`setup`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "server-merge",
+    make: project,
+};
+
+/// An empty bare repository, `server.git`, to stand for the server, and
+/// beside it the person's repository, `here`, with the library as its one
+/// commit on `main` and a project made in it by `ris init --local`.
+/// `here` has no remote yet: a remote is named by its path, which a copy
+/// does not share.
+fn project(base: &Path) {
+    common::built::git(base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
+    let here = base.join("here");
+    fs::create_dir_all(&here).unwrap();
+    common::built::git(&here, &["init", "-q", "-b", "main"]);
+    fs::write(here.join("lib.rs"), library("", "")).unwrap();
+    common::built::git(&here, &["add", "-A"]);
+    common::built::git(&here, &["commit", "-q", "-m", "base"]);
+    common::built::person(&here, &["init", "--local"]);
+}
+
+/// A server holding one commit on `main`, the person's repository with
+/// the server as its origin and a project at width one that leaves the
+/// closing merge to the server, and the clone that merges there.
 fn setup(name: &str) -> Repos {
     let base = std::env::temp_dir().join(format!("ris-server-merge-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    git(&base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
+    PROJECT.copy_to(&base);
     let here = base.join("here");
-    git(&base, &["clone", "-q", "server.git", "here"]);
-    git(&here, &["switch", "-q", "-c", "main"]);
-    fs::write(here.join("lib.rs"), library("", "")).unwrap();
-    git(&here, &["add", "-A"]);
-    git(&here, &["commit", "-q", "-m", "base"]);
+    let server = base.join("server.git");
+    git(
+        &here,
+        &["remote", "add", "origin", server.to_str().unwrap()],
+    );
     git(&here, &["push", "-q", "origin", "main"]);
     git(&base, &["clone", "-q", "server.git", "there"]);
-    ok(&here, "person", &["init", "--local"]);
     fs::write(
         here.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",

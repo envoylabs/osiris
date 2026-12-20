@@ -101,11 +101,56 @@ struct Merge {
     asked: Output,
 }
 
-/// A project with three builders, each in a worktree of its own with its
-/// item done and committed as one commit that adds a file named for the
-/// seat, and the directory the stand-in check is steered through, which
-/// is outside the repository so that nothing it writes is a change to a
-/// tree.
+/// The project [`Project::new`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "merge-line",
+    make: project,
+};
+
+/// A repository on `main` with one commit and a project in it with the
+/// builders [`SEATS`], a phase open, and an item of it for each seat,
+/// whose check is `ok`. Its checks file declares only `ok`: the check a
+/// merge is held on names a directory of the test's own, so each test
+/// writes the whole file.
+fn project(main: &Path) {
+    common::built::repository(main);
+    let config = main.join(".osiris/config.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config).unwrap().replace(
+            "denylist = []",
+            "denylist = [\"example client\"]\ndocs_item = false",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        main.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    SEATS.iter().for_each(|seat| {
+        common::built::person(main, &["seat", "add", seat, "--role", "builder"]);
+    });
+    common::built::person(main, &["phase", "open", "line"]);
+    SEATS.iter().for_each(|seat| {
+        common::built::person(
+            main,
+            &[
+                "item",
+                "add",
+                &format!("a task for {seat}"),
+                "--check",
+                "ok",
+            ],
+        );
+    });
+}
+
+/// A copy of [`PROJECT`] with three builders, each in a worktree of its
+/// own with its item done and committed as one commit that adds a file
+/// named for the seat, and the directory the stand-in check is steered
+/// through, which is outside the repository so that nothing it writes is
+/// a change to a tree.
 struct Project {
     base: PathBuf,
     main: PathBuf,
@@ -120,23 +165,8 @@ impl Project {
             .unwrap()
             .join(format!("ris-merge-line-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        let (main, steer) = (base.join("proj"), base.join("steer"));
-        fs::create_dir_all(&main).unwrap();
+        let (main, steer) = (PROJECT.copy_to(&base.join("proj")), base.join("steer"));
         fs::create_dir_all(&steer).unwrap();
-        git(&main, &["init", "-q", "-b", "main"]);
-        fs::write(main.join("README"), "base\n").unwrap();
-        git(&main, &["add", "-A"]);
-        git(&main, &["commit", "-q", "-m", "base"]);
-        ok(&main, "person", &["init", "--local"]);
-        let config = main.join(".osiris/config.toml");
-        fs::write(
-            &config,
-            fs::read_to_string(&config).unwrap().replace(
-                "denylist = []",
-                "denylist = [\"example client\"]\ndocs_item = false",
-            ),
-        )
-        .unwrap();
         // The stand-in runs in the worktree of the seat whose merge it
         // checks, and is steered by that worktree's name: it records its
         // run, goes on until the seat's file is there, and passes when
@@ -156,24 +186,9 @@ impl Project {
             ),
         )
         .unwrap();
-        SEATS.iter().for_each(|seat| {
-            ok(&main, "person", &["seat", "add", seat, "--role", "builder"]);
-        });
-        ok(&main, "person", &["phase", "open", "line"]);
         let p = Self { base, main, steer };
         SEATS.iter().zip(1..).for_each(|(seat, n)| {
             let item = format!("I-{n}");
-            ok(
-                &p.main,
-                "person",
-                &[
-                    "item",
-                    "add",
-                    &format!("a task for {seat}"),
-                    "--check",
-                    "ok",
-                ],
-            );
             ok(&p.main, "person", &["worktree", seat]);
             let tree = p.tree(seat);
             ok(&tree, seat, &["claim", &item]);

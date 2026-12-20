@@ -7,13 +7,17 @@ use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
+pub mod built;
 mod first_run;
+mod once;
 mod ris;
 mod run;
 mod seat;
 mod sources;
 mod stand_in;
 // As for dead code above: each test file uses its own part.
+#[allow(unused_imports)]
+pub use built::Build;
 #[allow(unused_imports)]
 pub use first_run::first_run;
 #[allow(unused_imports)]

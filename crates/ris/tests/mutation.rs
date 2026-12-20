@@ -218,7 +218,6 @@ const NOT_YET: &[&str] = &[
     "crates/ris/tests/audit_scope.rs",
     "crates/ris/tests/bounded_waits.rs",
     "crates/ris/tests/cold_start.rs",
-    "crates/ris/tests/common/first_run.rs",
     "crates/ris/tests/common/mod.rs",
     "crates/ris/tests/common/ris.rs",
     "crates/ris/tests/common/run.rs",

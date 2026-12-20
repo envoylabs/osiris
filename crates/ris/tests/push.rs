@@ -71,24 +71,44 @@ impl Drop for Repos {
     }
 }
 
-/// A remote holding one commit on `main`, and the person's clone of it,
-/// whose `main` tracks the remote's, with a project at width one whose
-/// configuration has `push` at its top.
+/// The repositories [`setup`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "push",
+    make: project,
+};
+
+/// An empty bare repository, `server.git`, to stand for the remote, and
+/// beside it the person's repository, `here`, with one commit on `main`
+/// and a project made in it by `ris init --local`. `here` has no remote
+/// yet: a remote is named by its path, which a copy does not share.
+fn project(base: &Path) {
+    common::built::git(base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
+    let here = base.join("here");
+    fs::create_dir_all(&here).unwrap();
+    common::built::git(&here, &["init", "-q", "-b", "main"]);
+    fs::write(here.join("lib.rs"), "pub fn base() {}\n").unwrap();
+    common::built::git(&here, &["add", "-A"]);
+    common::built::git(&here, &["commit", "-q", "-m", "base"]);
+    common::built::person(&here, &["init", "--local"]);
+}
+
+/// A remote holding one commit on `main`, and the person's repository
+/// with the remote as its origin, whose `main` tracks the remote's and
+/// was pushed there, with a project at width one whose configuration has
+/// `push` at its top.
 fn setup(name: &str, push: &str) -> Repos {
     let base = std::env::temp_dir().join(format!("ris-push-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
+    PROJECT.copy_to(&base);
     // Its canonical form, as the paths git and ris print are.
     let base = fs::canonicalize(&base).unwrap();
-    git(&base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
-    git(&base, &["clone", "-q", "server.git", "here"]);
     let here = base.join("here");
-    git(&here, &["switch", "-q", "-c", "main"]);
-    fs::write(here.join("lib.rs"), "pub fn base() {}\n").unwrap();
-    git(&here, &["add", "-A"]);
-    git(&here, &["commit", "-q", "-m", "base"]);
+    let server = base.join("server.git");
+    git(
+        &here,
+        &["remote", "add", "origin", server.to_str().unwrap()],
+    );
     git(&here, &["push", "-q", "-u", "origin", "main"]);
-    ok(&here, "person", &["init", "--local"]);
     fs::write(
         here.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",

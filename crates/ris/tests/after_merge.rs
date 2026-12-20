@@ -13,15 +13,37 @@ use crate::common;
 use common::Run;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
-/// A repository on `main` with a project in it at width one, its phase
-/// open and its branch checked out in the main checkout, where merges
-/// land. `checks` is its checks file; an auditor, wren, runs a stand-in
-/// agent that leaves a file saying it ran.
+/// The project every [`Rig`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "after-merge",
+    make: project,
+};
+
+/// A repository on `main` with a project in it at width one, a lead and
+/// an auditor whose runner is the stand-in agent, and its phase open with
+/// its branch checked out in the main checkout, where merges land. Its
+/// checks file is the one `ris init` writes: each test writes its own,
+/// which nothing before it reads.
+fn project(repo: &Path) {
+    common::built::repository(repo);
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\nwait_for_work = false\n\
+         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
+    )
+    .unwrap();
+    common::built::person(repo, &["phase", "open", "the work"]);
+    common::built::git(repo, &["switch", "-q", "phase/P-1"]);
+}
+
+/// A copy of [`PROJECT`] whose checks file is `checks`; an auditor,
+/// wren, runs a stand-in agent that leaves a file saying it ran.
 struct Rig {
     base: PathBuf,
     repo: PathBuf,
@@ -45,23 +67,9 @@ impl Rig {
             &bin.join("fake-agent"),
             ": > \"$RIS_ROOT/.osiris/ran-$RIS_AGENT\"\nexit 0\n",
         );
-        let rig = Self { base, repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
-        rig.ok("person", &["init", "--local"]);
-        fs::write(rig.repo.join(".osiris/checks.toml"), checks).unwrap();
-        fs::write(
-            rig.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [runner]\nprogram = \"fake-agent\"\nwait_for_work = false\n\
-             [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
-        )
-        .unwrap();
-        rig.ok("person", &["phase", "open", "the work"]);
-        rig.git(&["switch", "-q", "phase/P-1"]);
-        rig
+        PROJECT.copy_to(&repo);
+        fs::write(repo.join(".osiris/checks.toml"), checks).unwrap();
+        Self { base, repo, bin }
     }
 
     /// A file of the test's own, outside the repository, as a check's

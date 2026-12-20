@@ -10,7 +10,7 @@ use common::Run;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::mpsc;
 use std::time::Instant;
@@ -24,6 +24,36 @@ use serde_json::Value;
 
 /// The seats [`Rig::new`] declares.
 const SEATS: [&str; 3] = ["heron", "rook", "wren"];
+
+/// The project every [`Rig`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "up",
+    make: project,
+};
+
+/// A repository on `main` with one commit, a project in it with the
+/// seats [`SEATS`] and the stand-in agent as its runner, and its phase
+/// open.
+fn project(repo: &Path) {
+    common::built::repository(repo);
+    fs::write(
+        repo.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    // ris up starts each seat for one run: these tests read how a run
+    // ended, and the wait for more work that ris up otherwise asks for
+    // is tested in wait_for_work.rs.
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n[runner]\nprogram = \"fake-agent\"\n\
+         wait_for_work = false\n\
+         [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n\
+         [agents.wren]\nrole = \"auditor\"\n",
+    )
+    .unwrap();
+    common::built::person(repo, &["phase", "open", "up"]);
+}
 
 struct Rig {
     repo: PathBuf,
@@ -39,30 +69,8 @@ impl Rig {
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         common::stand_in(&bin.join("fake-agent"), agent_script);
-        let rig = Self { repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
-        rig.ok(None, &["init", "--local"]);
-        fs::write(
-            rig.repo.join(".osiris/checks.toml"),
-            "[checks.ok]\ncommand = \"true\"\n",
-        )
-        .unwrap();
-        // ris up starts each seat for one run: these tests read how a
-        // run ended, and the wait for more work that ris up otherwise
-        // asks for is tested in wait_for_work.rs.
-        fs::write(
-            rig.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n[runner]\nprogram = \"fake-agent\"\n\
-             wait_for_work = false\n\
-             [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n\
-             [agents.wren]\nrole = \"auditor\"\n",
-        )
-        .unwrap();
-        rig.ok(None, &["phase", "open", "up"]);
-        rig
+        PROJECT.copy_to(&repo);
+        Self { repo, bin }
     }
 
     fn git(&self, args: &[&str]) {

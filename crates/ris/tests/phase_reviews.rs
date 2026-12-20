@@ -51,33 +51,45 @@ fn data(dir: &Path, agent: &str, args: &[&str]) -> Value {
     serde_json::from_str::<Value>(&out).unwrap()["data"].clone()
 }
 
-/// A repository on `main` with a project in it whose one check is
-/// `check`, a lead and an auditor, and P-1 open with its branch checked
-/// out here, so the person commits and merges its items.
-fn setup(name: &str, check: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-reviews-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
+/// The project every test here starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "phase-reviews",
+    make: project,
+};
+
+/// A repository on `main` holding a small crate, with a project in it
+/// with a lead and an auditor, and P-1 open with its branch checked out,
+/// so the person commits and merges its items. Its checks file is the one
+/// `ris init` writes: each test writes its own, which nothing before it
+/// reads.
+fn project(dir: &Path) {
+    common::built::git(dir, &["init", "-q", "-b", "main"]);
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("Cargo.toml"), "[package]\nname = \"fixture\"\n").unwrap();
     fs::write(dir.join("src/lib.rs"), "pub fn base() {}\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, "person", &["init", "--local"]);
-    fs::write(
-        dir.join(".osiris/checks.toml"),
-        format!("[checks.ok]\ncommand = \"{check}\"\n"),
-    )
-    .unwrap();
+    common::built::git(dir, &["add", "-A"]);
+    common::built::git(dir, &["commit", "-q", "-m", "base"]);
+    common::built::person(dir, &["init", "--local"]);
     fs::write(
         dir.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
          [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
     )
     .unwrap();
-    ok(&dir, "person", &["phase", "open", "review it"]);
-    git(&dir, &["switch", "-q", "phase/P-1"]);
+    common::built::person(dir, &["phase", "open", "review it"]);
+    common::built::git(dir, &["switch", "-q", "phase/P-1"]);
+}
+
+/// A copy of [`PROJECT`] whose one check is `check`.
+fn setup(name: &str, check: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ris-reviews-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    PROJECT.copy_to(&dir);
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        format!("[checks.ok]\ncommand = \"{check}\"\n"),
+    )
+    .unwrap();
     dir
 }
 

@@ -15,6 +15,7 @@ mod after_merge;
 mod audit_scope;
 mod backlog;
 mod bounded_waits;
+mod built;
 mod cold_start;
 mod decide;
 mod decisions;

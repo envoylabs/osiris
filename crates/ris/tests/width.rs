@@ -34,31 +34,43 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// A repository with a phase open, `checks` as its checks file, and
-/// one worktree per agent on its own branch from the phase branch,
-/// outside the main tree. The main checkout stays on the main line: the
-/// phase branch is checked out nowhere (D-43).
+/// The project [`setup`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "width",
+    make: project,
+};
+
+/// The configuration of the projects here, before their seats.
+const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n";
+
+/// A repository on `main` with one commit, a project made in it by `ris
+/// init` with [`CONFIG`] and no seat, and a phase open. Its checks file
+/// is the one `ris init` writes; the phase's opening reads neither that
+/// nor the seats, so a test writes both after it.
+fn project(main: &Path) {
+    common::built::git(main, &["init", "-q", "-b", "main"]);
+    fs::write(main.join("README"), "base\n").unwrap();
+    common::built::git(main, &["add", "-A"]);
+    common::built::git(main, &["commit", "-q", "-m", "base"]);
+    common::built::person(main, &["init"]);
+    fs::write(main.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::person(main, &["phase", "open", "width test"]);
+}
+
+/// A copy of [`PROJECT`] with `checks` as its checks file, a builder
+/// for each of `agents`, and one worktree per agent on its own branch
+/// from the phase branch, outside the main tree. The main checkout stays
+/// on the main line: the phase branch is checked out nowhere (D-43).
 fn setup(name: &str, checks: &str, agents: &[&str]) -> (PathBuf, Vec<PathBuf>) {
     let base = std::env::temp_dir().join(format!("ris-width-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    let main = base.join("main");
-    fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q", "-b", "main"]);
-    fs::write(main.join("README"), "base\n").unwrap();
-    git(&main, &["add", "-A"]);
-    git(&main, &["commit", "-q", "-m", "base"]);
-    ok(&main, "person", &["init"]);
+    let main = PROJECT.copy_to(&base.join("main"));
     fs::write(main.join(".osiris/checks.toml"), checks).unwrap();
     let seats: String = agents
         .iter()
         .map(|a| format!("[agents.{a}]\nrole = \"builder\"\n"))
         .collect();
-    fs::write(
-        main.join(".osiris/config.toml"),
-        format!("denylist = [\"example client\"]\ndocs_item = false\n{seats}"),
-    )
-    .unwrap();
-    ok(&main, "person", &["phase", "open", "width test"]);
+    fs::write(main.join(".osiris/config.toml"), format!("{CONFIG}{seats}")).unwrap();
     let trees = agents
         .iter()
         .map(|a| {
