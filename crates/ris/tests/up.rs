@@ -6,7 +6,7 @@
 
 use crate::common;
 use common::Run;
-use common::built::git;
+use common::built::{git, git_command};
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -334,14 +334,10 @@ fn up_puts_a_worktree_where_the_configuration_says() {
         .unwrap();
     assert_eq!(rook["worktree"], ".seats/rook", "{rook}");
 
-    let porcelain = Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(&rig.repo)
-        .run();
+    let porcelain = git(&rig.repo, &["status", "--porcelain"]);
     assert!(
-        porcelain.stdout.is_empty(),
-        "the main checkout stays clean: {}",
-        String::from_utf8_lossy(&porcelain.stdout)
+        porcelain.is_empty(),
+        "the main checkout stays clean: {porcelain}"
     );
 
     // A template every seat would share is refused before anything runs.
@@ -485,14 +481,6 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     rig.until_seats(&["wren"], "wren stopped", |r| running(r).is_empty());
 }
 
-fn head_branch(dir: &std::path::Path) -> String {
-    let out = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(dir)
-        .run();
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
 /// A main checkout left on the phase branch by the layout before D-43
 /// goes back to the main line at `ris up`, so seats' merges can move the
 /// phase branch by a ref update; one with uncommitted changes is left
@@ -504,13 +492,19 @@ fn up_takes_the_main_checkout_off_the_phase_branch() {
     fs::write(rig.repo.join("README"), "changed\n").unwrap();
     let out = rig.ok(None, &["up", "wren"]);
     assert!(out.contains("left on phase/P-1"), "{out}");
-    assert_eq!(head_branch(&rig.repo), "phase/P-1");
+    assert_eq!(
+        git(&rig.repo, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "phase/P-1"
+    );
     rig.stop_all();
 
     rig.git(&["checkout", "-q", "--", "README"]);
     let out = rig.ok(None, &["up", "wren"]);
     assert!(out.contains("main checkout: on main"), "{out}");
-    assert_eq!(head_branch(&rig.repo), "main");
+    assert_eq!(
+        git(&rig.repo, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main"
+    );
 }
 
 impl Rig {
@@ -552,7 +546,7 @@ fn up_brings_an_idle_worktree_up_to_the_phase_branch() {
         "{out}"
     );
     assert_eq!(head(), tip);
-    assert_eq!(head_branch(&wt), "rook");
+    assert_eq!(git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]), "rook");
 
     // Up to date: nothing said about it.
     let out = rig.ok(None, &["up", "rook"]);
@@ -654,7 +648,7 @@ fn up_rebases_a_seat_over_a_rules_file_change() {
     );
     assert_eq!(git(&wt, &["rev-parse", "HEAD^"]), tip);
     assert_eq!(git(&wt, &["log", "-1", "--format=%s"]), "mine");
-    assert_eq!(head_branch(&wt), "rook");
+    assert_eq!(git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]), "rook");
     assert_eq!(fs::read_to_string(wt.join("AGENTS.md")).unwrap(), "rules\n");
     assert_eq!(fs::read_to_string(wt.join("mine")).unwrap(), "work\n");
 }
@@ -715,7 +709,7 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
     // The worktree is on the phase branch, still on the seat's branch,
     // and the commit is kept.
     assert_eq!(git(&wt, &["rev-parse", "HEAD"]), tip);
-    assert_eq!(head_branch(&wt), "rook");
+    assert_eq!(git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]), "rook");
     assert_eq!(git(&wt, &["rev-parse", &kept]), own);
     assert_eq!(fs::read_to_string(wt.join("AGENTS.md")).unwrap(), "rules\n");
 
@@ -732,10 +726,7 @@ fn up_hands_a_conflicting_rebase_over_a_rules_file_change_back_to_the_seat() {
 
     // What it is told works: the cherry-pick stops on the conflict in
     // the seat's own file, not in a rules file.
-    let pick = Command::new("git")
-        .current_dir(&wt)
-        .args(["cherry-pick", &range])
-        .run();
+    let pick = git_command(&wt).args(["cherry-pick", &range]).run();
     assert!(!pick.status.success());
     let unmerged = git(&wt, &["diff", "--name-only", "--diff-filter=U"]);
     assert_eq!(unmerged, "shared");
@@ -1413,7 +1404,11 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
         .args(["rebase", "phase/P-1"])
         .run();
     assert!(!rebase.status.success(), "the rebase stops on the conflict");
-    assert_eq!(head_branch(&wt), "HEAD", "git leaves the head detached");
+    assert_eq!(
+        git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "HEAD",
+        "git leaves the head detached"
+    );
 
     let text = rig.ok(None, &["status"]);
     let line = text.lines().find(|l| l.starts_with("rook ")).unwrap();

@@ -14,7 +14,7 @@ use common::Run;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use serde_json::Value;
 
@@ -454,12 +454,15 @@ fn a_checkout_whose_git_names_another_directory_is_refused_before_git_runs_there
     // hook that leaves a file when git checks a commit out with it, and
     // the checkout's .git pointed at it.
     let other = rig.base.join("other");
-    let cloned = Command::new("git")
-        .args(["clone", "-q"])
-        .arg(&rig.repo)
-        .arg(&other)
-        .run();
-    assert!(cloned.status.success(), "{cloned:?}");
+    common::built::git(
+        &rig.base,
+        &[
+            "clone",
+            "-q",
+            rig.repo.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
     let hook_ran = rig.file("hook-ran");
     common::stand_in(
         &other.join(".git/hooks/post-checkout"),

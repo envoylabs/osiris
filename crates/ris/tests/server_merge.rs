@@ -9,12 +9,11 @@
 //! and pulls, as the person does.
 
 use crate::common;
-use common::built::git;
+use common::built::{git, git_command};
 use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
 
@@ -343,9 +342,8 @@ fn a_rebase_on_the_server_closes_the_phase_on_the_commits_it_made() {
     git(&r.there, &["push", "-q", "origin", "main"]);
     pull(&r);
     assert!(
-        !Command::new("git")
+        !git_command(&r.here)
             .args(["merge-base", "--is-ancestor", &tip, "main"])
-            .current_dir(&r.here)
             .run()
             .status
             .success(),

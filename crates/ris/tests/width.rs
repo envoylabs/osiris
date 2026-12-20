@@ -2,12 +2,11 @@
 
 use crate::common;
 use common::built::git;
-use common::{Run, ris};
+use common::ris;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -119,14 +118,6 @@ fn commit(dir: &Path, item: &str, agent: &str) {
     );
 }
 
-fn head(dir: &Path) -> String {
-    let out = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(dir)
-        .run();
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
 /// The falsifier for the plan's "later merges cannot undo earlier
 /// ones": two items that each pass alone but fail together. The second
 /// merge runs the checks on the combined tree and is refused, and the
@@ -163,16 +154,16 @@ fn a_merge_that_breaks_the_combined_tree_is_refused() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        rev(&main, "phase/P-1"),
-        head(h),
+        git(&main, &["rev-parse", "phase/P-1"]),
+        git(h, &["rev-parse", "HEAD"]),
         "the phase branch moved to heron's commit"
     );
     // It moved by a ref update: the main checkout is still on the main
     // line with its files untouched, so a builder that cannot write
     // the main checkout can merge.
-    assert_eq!(branch(&main), "main");
+    assert_eq!(git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     assert!(!main.join("a.flag").exists());
-    let after_first = rev(&main, "phase/P-1");
+    let after_first = git(&main, &["rev-parse", "phase/P-1"]);
 
     let out = common::worked(w, "wren", &["done", "I-2"]);
     assert_eq!(
@@ -182,7 +173,7 @@ fn a_merge_that_breaks_the_combined_tree_is_refused() {
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("check flags FAILED"));
     assert_eq!(
-        rev(&main, "phase/P-1"),
+        git(&main, &["rev-parse", "phase/P-1"]),
         after_first,
         "the phase branch did not move"
     );
@@ -218,8 +209,8 @@ fn a_conflicting_merge_is_refused_and_a_clean_one_goes_through() {
     }
 
     common::lands(h, "heron", &["done", "I-1"]);
-    let after_first = rev(&main, "phase/P-1");
-    let wren_before = head(w);
+    let after_first = git(&main, &["rev-parse", "phase/P-1"]);
+    let wren_before = git(w, &["rev-parse", "HEAD"]);
     let out = common::worked(w, "wren", &["done", "I-2"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("conflicts with work merged"));
@@ -227,17 +218,21 @@ fn a_conflicting_merge_is_refused_and_a_clean_one_goes_through() {
     let report: serde_json::Value = serde_json::from_str(&report).unwrap();
     assert_eq!(report["data"]["refused_merges"]["conflict"], 1);
     assert_eq!(
-        rev(&main, "phase/P-1"),
+        git(&main, &["rev-parse", "phase/P-1"]),
         after_first,
         "the phase branch did not move"
     );
-    assert_eq!(head(w), wren_before, "the failed rebase was undone");
+    assert_eq!(
+        git(w, &["rev-parse", "HEAD"]),
+        wren_before,
+        "the failed rebase was undone"
+    );
 
     // A change that touches nothing merged before it goes through, on
     // top of heron's.
     common::lands(k, "kite", &["done", "I-3"]);
-    assert_eq!(show(&main, "phase/P-1:README"), "heron's line\n");
-    assert_eq!(show(&main, "phase/P-1:NEW"), "kite's file\n");
+    assert_eq!(git(&main, &["show", "phase/P-1:README"]), "heron's line");
+    assert_eq!(git(&main, &["show", "phase/P-1:NEW"]), "kite's file");
 }
 
 /// A hand-over's checks run in the seat's worktree, so they say
@@ -265,7 +260,7 @@ fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
     commit(h, "I-1", "heron");
     fs::write(h.join("value.txt"), "good\n").unwrap();
     fs::write(h.join("stray.txt"), "untracked\n").unwrap();
-    let before = rev(&main, "phase/P-1");
+    let before = git(&main, &["rev-parse", "phase/P-1"]);
 
     let out = ris(h, "heron", &["done", "I-1"]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -275,7 +270,11 @@ fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
         "{err}"
     );
     assert!(!err.contains("check good"), "no check ran: {err}");
-    assert_eq!(rev(&main, "phase/P-1"), before, "the phase branch moved");
+    assert_eq!(
+        git(&main, &["rev-parse", "phase/P-1"]),
+        before,
+        "the phase branch moved"
+    );
 
     // With the worktree holding the commit alone, the check runs on it
     // and fails.
@@ -285,7 +284,11 @@ fn a_merge_from_a_worktree_that_holds_more_than_the_commit_is_refused() {
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(3), "{err}");
     assert!(err.contains("check good FAILED"), "{err}");
-    assert_eq!(rev(&main, "phase/P-1"), before, "the phase branch moved");
+    assert_eq!(
+        git(&main, &["rev-parse", "phase/P-1"]),
+        before,
+        "the phase branch moved"
+    );
 }
 
 /// A worktree that changes while the checks run did not have them run
@@ -305,7 +308,7 @@ fn a_merge_whose_worktree_changes_under_the_checks_is_refused() {
     ok(h, "heron", &["claim", "I-1"]);
     fs::write(h.join("a"), "a\n").unwrap();
     commit(h, "I-1", "heron");
-    let before = rev(&main, "phase/P-1");
+    let before = git(&main, &["rev-parse", "phase/P-1"]);
 
     let out = common::worked(h, "heron", &["done", "I-1"]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -314,17 +317,13 @@ fn a_merge_whose_worktree_changes_under_the_checks_is_refused() {
         err.contains("your worktree changed while I-1's checks ran (runs.txt)"),
         "{err}"
     );
-    assert_eq!(rev(&main, "phase/P-1"), before, "the phase branch moved");
+    assert_eq!(
+        git(&main, &["rev-parse", "phase/P-1"]),
+        before,
+        "the phase branch moved"
+    );
     let report = ok(&main, "person", &["report"]);
     assert!(report.contains("I-1   done"), "{report}");
-}
-
-fn porcelain_of(dir: &Path) -> String {
-    let out = Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(dir)
-        .run();
-    String::from_utf8(out.stdout).unwrap()
 }
 
 /// A seat's sandbox refuses writes to a rules file, so a seat whose
@@ -356,10 +355,10 @@ fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched(
     common::lands(w, "wren", &["done", "I-2"]);
     land(h, "I-3", "heron", "AGENTS.md", "rules, second\n");
     common::lands(h, "heron", &["done", "I-3"]);
-    let phase = rev(&main, "phase/P-1");
+    let phase = git(&main, &["rev-parse", "phase/P-1"]);
 
     land(w, "I-4", "wren", "TWO", "two\n");
-    let before = head(w);
+    let before = git(w, &["rev-parse", "HEAD"]);
     let rules = w.join("AGENTS.md");
     let perms = |mode| fs::set_permissions(&rules, fs::Permissions::from_mode(mode)).unwrap();
     perms(0o444);
@@ -369,20 +368,39 @@ fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched(
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("phase/P-1 changed AGENTS.md"), "{err}");
     assert!(err.contains("`ris up wren`"), "{err}");
-    assert_eq!(head(w), before, "the branch did not move");
-    assert_eq!(branch(w), "wren", "no rebase was left in progress");
-    assert_eq!(porcelain_of(w), "", "the worktree is untouched");
+    assert_eq!(
+        git(w, &["rev-parse", "HEAD"]),
+        before,
+        "the branch did not move"
+    );
+    assert_eq!(
+        git(w, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "wren",
+        "no rebase was left in progress"
+    );
+    assert_eq!(
+        git(w, &["status", "--porcelain"]),
+        "",
+        "the worktree is untouched"
+    );
     assert_eq!(
         fs::read_to_string(&rules).unwrap(),
         "rules, first\n",
         "the rules file was not written"
     );
-    assert_eq!(rev(&main, "phase/P-1"), phase, "the phase branch stayed");
+    assert_eq!(
+        git(&main, &["rev-parse", "phase/P-1"]),
+        phase,
+        "the phase branch stayed"
+    );
 
     // Where the file can be written, the same hand-over goes through.
     common::lands(w, "wren", &["done", "I-4"]);
-    assert_eq!(show(&main, "phase/P-1:AGENTS.md"), "rules, second\n");
-    assert_eq!(show(&main, "phase/P-1:TWO"), "two\n");
+    assert_eq!(
+        git(&main, &["show", "phase/P-1:AGENTS.md"]),
+        "rules, second"
+    );
+    assert_eq!(git(&main, &["show", "phase/P-1:TWO"]), "two");
 }
 
 /// Two merges submitted at the same moment land in one order: the
@@ -411,42 +429,14 @@ fn simultaneous_merges_are_serialised() {
     let (a, b) = (a.join().unwrap(), b.join().unwrap());
     assert!(a.status.success(), "{}", String::from_utf8_lossy(&a.stderr));
     assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
-    assert_eq!(show(&main, "phase/P-1:one"), "1\n");
-    assert_eq!(show(&main, "phase/P-1:two"), "2\n");
-    let log = Command::new("git")
-        .args(["log", "--format=%s", "-3", "phase/P-1"])
-        .current_dir(&main)
-        .run();
-    let subjects = String::from_utf8(log.stdout).unwrap();
+    assert_eq!(git(&main, &["show", "phase/P-1:one"]), "1");
+    assert_eq!(git(&main, &["show", "phase/P-1:two"]), "2");
+    let subjects = git(&main, &["log", "--format=%s", "-3", "phase/P-1"]);
     assert_eq!(
         subjects.lines().count(),
         3,
         "base plus one commit per item: {subjects}"
     );
-}
-
-fn rev(dir: &Path, what: &str) -> String {
-    let out = Command::new("git")
-        .args(["rev-parse", what])
-        .current_dir(dir)
-        .run();
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-fn show(dir: &Path, what: &str) -> String {
-    let out = Command::new("git")
-        .args(["show", what])
-        .current_dir(dir)
-        .run();
-    String::from_utf8(out.stdout).unwrap()
-}
-
-fn branch(dir: &Path) -> String {
-    let out = Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(dir)
-        .run();
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
 /// Closing a phase merges its branch into the main line with a real
@@ -460,7 +450,7 @@ fn closing_a_phase_merges_its_branch_into_the_main_line() {
     fs::write(h.join("a"), "a\n").unwrap();
     commit(h, "I-1", "heron");
     common::lands(h, "heron", &["done", "I-1"]);
-    let phase_tip = rev(&main, "phase/P-1");
+    let phase_tip = git(&main, &["rev-parse", "phase/P-1"]);
 
     let out = ok(
         &main,
@@ -469,9 +459,9 @@ fn closing_a_phase_merges_its_branch_into_the_main_line() {
     );
     assert!(out.contains("closing merge: phase/P-1 into main"), "{out}");
     assert!(out.contains("phase/P-1 deleted"), "{out}");
-    assert_eq!(branch(&main), "main");
+    assert_eq!(git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     assert_eq!(
-        rev(&main, "HEAD^2"),
+        git(&main, &["rev-parse", "HEAD^2"]),
         phase_tip,
         "a merge commit whose second parent is the phase tip"
     );
@@ -503,7 +493,7 @@ fn a_closing_merge_that_fails_the_checks_changes_nothing() {
     fs::write(main.join("b.flag"), "b\n").unwrap();
     git(&main, &["add", "b.flag"]);
     git(&main, &["commit", "-q", "-m", "elsewhere"]);
-    let main_before = rev(&main, "main");
+    let main_before = git(&main, &["rev-parse", "main"]);
 
     let r = ris(
         &main,
@@ -517,11 +507,15 @@ fn a_closing_merge_that_fails_the_checks_changes_nothing() {
         "{err}"
     );
     assert_eq!(
-        rev(&main, "main"),
+        git(&main, &["rev-parse", "main"]),
         main_before,
         "the main line did not move"
     );
-    assert_eq!(branch(&main), "main", "the main checkout is still on main");
+    assert_eq!(
+        git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main",
+        "the main checkout is still on main"
+    );
     let report = ok(&main, "person", &["report"]);
     assert!(report.starts_with("P-1 open"), "{report}");
 }
@@ -533,19 +527,23 @@ fn a_closing_merge_that_fails_the_checks_changes_nothing() {
 fn phase_branches_follow_the_phase_and_can_be_turned_off() {
     let (main, _) = setup("branches", "[checks.ok]\ncommand = \"true\"\n", &[]);
     assert!(
-        !rev(&main, "phase/P-1").is_empty(),
+        !git(&main, &["rev-parse", "phase/P-1"]).is_empty(),
         "setup's phase open created the branch"
     );
-    assert_eq!(branch(&main), "main", "and left the main checkout alone");
+    assert_eq!(
+        git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        "main",
+        "and left the main checkout alone"
+    );
     ok(
         &main,
         "person",
         &["phase", "close", "--unreviewed", "--skip-reviews"],
     );
-    assert_eq!(branch(&main), "main");
+    assert_eq!(git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     let out = ok(&main, "person", &["phase", "open", "second"]);
     assert!(out.contains("on branch phase/P-2"), "{out}");
-    assert_eq!(branch(&main), "main");
+    assert_eq!(git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     ok(
         &main,
         "person",
@@ -557,21 +555,13 @@ fn phase_branches_follow_the_phase_and_can_be_turned_off() {
     fs::write(&config, format!("phase_branches = false\n{c}")).unwrap();
     let out = ok(&main, "person", &["phase", "open", "third"]);
     assert!(!out.contains("branch"), "{out}");
-    assert_eq!(branch(&main), "main");
+    assert_eq!(git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     let out = ok(
         &main,
         "person",
         &["phase", "close", "--unreviewed", "--skip-reviews"],
     );
     assert!(out.contains("already on main"), "{out}");
-}
-
-fn porcelain(dir: &Path) -> String {
-    let out = Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(dir)
-        .run();
-    String::from_utf8(out.stdout).unwrap()
 }
 
 /// The falsifier for "no residue": after `ris init --local` and a
@@ -589,7 +579,7 @@ fn a_local_setup_leaves_nothing_for_git_to_see() {
 
     ok(&repo, "person", &["init", "--local"]);
     assert_eq!(
-        porcelain(&repo),
+        git(&repo, &["status", "--porcelain"]),
         "",
         "init --local changes nothing git can see"
     );
@@ -608,13 +598,17 @@ fn a_local_setup_leaves_nothing_for_git_to_see() {
     let out = ok(&repo, "person", &["worktree", "heron"]);
     let wt = base.join("client-heron");
     assert!(out.contains("client-heron"), "{out}");
-    assert_eq!(porcelain(&wt), "", "the worktree is clean too");
+    assert_eq!(
+        git(&wt, &["status", "--porcelain"]),
+        "",
+        "the worktree is clean too"
+    );
     let import = fs::read_to_string(wt.join("CLAUDE.local.md")).unwrap();
     assert!(
         import.starts_with('@') && import.trim_end().ends_with(".osiris/OSIRIS.md"),
         "{import}"
     );
-    assert_eq!(porcelain(&repo), "");
+    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
     // The worktree finds the shared store.
     ok(&wt, "heron", &["ready"]);
 }
@@ -644,7 +638,7 @@ fn trailers_and_the_closing_merge_can_be_left_to_the_git_server() {
     );
     let out = common::lands(h, "heron", &["done", "I-1"]);
     assert!(!out.contains("trailer"), "{out}");
-    let main_before = rev(&main, "main");
+    let main_before = git(&main, &["rev-parse", "main"]);
     let out = ris(
         &main,
         "person",
@@ -654,9 +648,13 @@ fn trailers_and_the_closing_merge_can_be_left_to_the_git_server() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("leaves the merge to the git server"), "{err}");
     assert!(err.contains("next: push phase/P-1"), "{err}");
-    assert_eq!(rev(&main, "main"), main_before, "main did not move");
-    assert_eq!(branch(&main), "main");
-    let tip = rev(&main, "phase/P-1");
+    assert_eq!(
+        git(&main, &["rev-parse", "main"]),
+        main_before,
+        "main did not move"
+    );
+    assert_eq!(git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    let tip = git(&main, &["rev-parse", "phase/P-1"]);
     assert!(!tip.is_empty(), "the phase branch is kept");
     assert!(ok(&main, "person", &["report"]).starts_with("P-1 open"));
 
@@ -673,6 +671,10 @@ fn trailers_and_the_closing_merge_can_be_left_to_the_git_server() {
         "{out}"
     );
     assert!(out.contains("; phase/P-1 deleted"), "{out}");
-    assert_eq!(rev(&main, "main"), tip, "the close moved nothing");
+    assert_eq!(
+        git(&main, &["rev-parse", "main"]),
+        tip,
+        "the close moved nothing"
+    );
     assert!(ok(&main, "person", &["report"]).starts_with("P-1 closed"));
 }
