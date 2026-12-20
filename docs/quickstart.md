@@ -816,9 +816,17 @@ In a project that builds `ris` itself, `[install]` in the configuration
 keeps your `ris` at the last build that passed every check. A merge
 records its commit; your next command (or `ris install`) builds that
 commit in a checkout outside the repository and installs it where `to`
-says, so you never run a seat's work in progress. A build that fails is
-reported once and leaves the last good program in place; `ris install`
-tries it again. A phase is closed by that build and no older one: when
+says, so you never run a seat's work in progress. While the checks or
+the merge of a seat's `ris done` or `ris merge` run (they run in the
+installed program, apart from the command that asked for them), your
+commands install nothing: each says in one line that a newer build
+waits, naming the items whose work runs, and your first command after
+that work ends installs it. `ris install` installs at once whatever
+runs, and names the work that goes on in the build that started it. A
+build that fails is reported once and leaves the last good program in
+place; `ris install` tries it again. A phase is closed by that build
+and no older one: a close while the build waits for running work is
+refused, and when
 `ris phase close` is itself the command that installs it, the close is
 refused with nothing touched and asks to be run again, since the
 closing merge carries what `ris` renders (the rules file). For the

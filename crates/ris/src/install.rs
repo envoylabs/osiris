@@ -6,7 +6,8 @@
 //! the seat's worktree, so it only records. The person's own `ris`,
 //! which runs outside any sandbox, builds that commit and installs it:
 //! on `ris install`, and on any other command of the person's once a
-//! merge has moved the last good build on.
+//! merge has moved the last good build on and no work runs apart from
+//! its command in the installed program ([`waits`]).
 //!
 //! The build runs in a detached checkout of the commit kept outside the
 //! repository, so a seat's work in progress never reaches it: tracked
@@ -19,6 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::ItemId;
 use serde::{Deserialize, Serialize};
@@ -182,13 +184,69 @@ pub fn install(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<String,
     }
 }
 
-/// Install the last good build when it is not what is installed and
-/// its build has not already failed. `None` when there is nothing to
-/// do: no `[install]`, no merge yet, or already current. Otherwise
-/// `Ok` with a line saying what was installed, which also says that
-/// the program now running is older than the one installed, or `Err`
-/// with a warning that the build failed.
-pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<Result<String, String>> {
+/// What the catch-up before one of the person's commands did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaughtUp {
+    /// The last good build was installed; the line says so, which also
+    /// says that the program now running is older than the one
+    /// installed.
+    Installed(String),
+    /// Its build failed; a warning.
+    Failed(String),
+    /// It was not installed, since work runs apart from its command
+    /// ([`crate::work`]) in the installed program; the line says so.
+    Waits(String),
+}
+
+/// The items whose `ris done` or `ris merge` runs apart from its
+/// command in the project at `root`, each once, in order.
+pub fn running_items(root: &Path) -> Vec<ItemId> {
+    crate::work::running(root)
+        .into_iter()
+        .map(|r| r.item)
+        .dedup()
+        .collect()
+}
+
+/// The items `running` names, as a line shows them.
+fn items_line(running: &[ItemId]) -> String {
+    running.iter().map(ItemId::to_string).join(", ")
+}
+
+/// The line a catch-up prints in place of installing the build of
+/// `full`, the commit of `item`'s merge, while the checks or the merge
+/// of the items `running` run: the installed program is not replaced
+/// under them, since a command of the older build that meets an event
+/// of the newer one is cut off part way. `None` when nothing runs, and
+/// the build is installed.
+pub fn waits(item: ItemId, full: &str, running: &[ItemId]) -> Option<String> {
+    (!running.is_empty()).then(|| {
+        format!(
+            "a newer ris, the build of {} ({item}, the last merge), waits for the checks or merge running for {}; \
+             the person's first command after they end installs it, or `ris install` does now",
+            short(full),
+            items_line(running)
+        )
+    })
+}
+
+/// The line `ris install` adds where it installs while the checks or
+/// the merge of the items `running` run: they go on in the build that
+/// started them. `None` when nothing runs.
+pub fn installed_under(running: &[ItemId]) -> Option<String> {
+    (!running.is_empty()).then(|| {
+        format!(
+            "the checks or merge running for {} go on in the build that started them",
+            items_line(running)
+        )
+    })
+}
+
+/// Install the last good build when it is not what is installed, its
+/// build has not already failed, and no work runs apart from its
+/// command ([`waits`]). `None` when there is nothing to do: no
+/// `[install]`, no merge yet, or already current.
+pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<CaughtUp> {
     let (item, commit) = last_merged(log)?;
     let paths = cfg.paths(root);
     let full = run(
@@ -202,13 +260,16 @@ pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<Resul
     {
         return None;
     }
+    if let Some(line) = waits(item, &full, &running_items(root)) {
+        return Some(CaughtUp::Waits(line));
+    }
     Some(match install(root, cfg, &full) {
-        Ok(_) => Ok(format!(
+        Ok(_) => CaughtUp::Installed(format!(
             "installed ris from {} ({item}, the last merge) to {}",
             short(&full),
             cfg.to
         )),
-        Err(e) => Err(format!("warning: {e}")),
+        Err(e) => CaughtUp::Failed(format!("warning: {e}")),
     })
 }
 
@@ -227,3 +288,7 @@ pub fn is_installed(root: &Path, cfg: &InstallConfig, exe: Option<&Path>) -> Opt
 pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]
 }
+
+#[cfg(test)]
+#[path = "tests/install.rs"]
+mod tests;

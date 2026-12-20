@@ -190,6 +190,86 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// The work of `ris done` on `item` made to stand as its worker running,
+/// for as long as the returned file is open: its `out` file locked
+/// exclusively, as a worker's own descriptor holds it. The lock is held
+/// by this process and probed by the person's `ris`, another one.
+fn worker_running(dir: &Path, item: &str) -> fs::File {
+    let work = dir.join(".osiris/work").join(format!("{item}.done"));
+    fs::create_dir_all(&work).unwrap();
+    let out = fs::File::create(work.join("out")).unwrap();
+    out.lock().unwrap();
+    out
+}
+
+/// While a seat's checks or merge run apart from its command, the
+/// person's commands leave the installed program as it is, since that
+/// work runs in it, and say so, naming the items; the first command
+/// once the work has ended installs the build. A close is refused while
+/// the build waits. `ris install`, asked for by name, installs whether
+/// or not work runs, and says what runs.
+#[test]
+fn the_persons_ris_waits_for_running_work_before_installing() {
+    let (dir, base) = setup();
+    ok(&dir, "heron", &["claim", "I-1"]);
+    let first = commit(&dir, "first.txt", "I-1");
+    common::lands(&dir, "heron", &["done", "I-1"]);
+
+    let running = worker_running(&dir, "I-7");
+    let out = ok(&dir, "person", &["inbox"]);
+    assert!(
+        stderr(&out).contains("waits for the checks or merge running for I-7"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(
+        installed(&base),
+        None,
+        "nothing installed under running work"
+    );
+    let close = ris(&dir, "person", &["phase", "close"]);
+    assert!(!close.status.success());
+    assert!(
+        stderr(&close).contains("waits for the work running"),
+        "{}",
+        stderr(&close)
+    );
+
+    // Asked for by name, the install is made, and says what runs.
+    let out = ok(&dir, "person", &["install"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("running for I-7 go on"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(installed(&base).as_deref(), Some(first.as_str()));
+
+    // A later merge's build waits in the same way, until the work ends.
+    ok(&dir, "heron", &["claim", "I-2"]);
+    let second = commit(&dir, "second.txt", "I-2");
+    common::lands(&dir, "heron", &["done", "I-2"]);
+    ok(&dir, "person", &["report"]);
+    assert_eq!(installed(&base).as_deref(), Some(first.as_str()));
+    fs::write(dir.join(".osiris/work/I-7.done/exit"), "0").unwrap();
+    drop(running);
+    let out = ok(&dir, "person", &["report"]);
+    assert!(
+        stderr(&out).contains("installed ris from") && stderr(&out).contains("I-2"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(installed(&base).as_deref(), Some(second.as_str()));
+
+    // With nothing running, `ris install` says nothing of running work.
+    let out = ok(&dir, "person", &["install"]);
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("go on"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[test]
 fn the_persons_ris_is_the_last_merged_build_and_never_work_in_progress() {
     let (dir, base) = setup();

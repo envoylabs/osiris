@@ -1,7 +1,7 @@
 //! The person's `ris` kept at the last merged build: `ris install`, and
 //! the catch-up before each of the person's commands (D-48).
 
-use ris::install::InstallConfig;
+use ris::install::{CaughtUp, InstallConfig};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
@@ -31,12 +31,17 @@ pub(crate) fn install(p: &Project, actor: &Actor) -> Result<Output, CliError> {
         ));
     };
     let commit = ris::install::install(&p.root, cfg, &commit)?;
+    let installed = format!(
+        "installed ris from {} ({item}, the last merge) to {}",
+        ris::install::short(&commit),
+        cfg.to
+    );
+    let text = match ris::install::installed_under(&ris::install::running_items(&p.root)) {
+        Some(line) => format!("{installed}\n{line}"),
+        None => installed,
+    };
     Ok(Output::of(
-        format!(
-            "installed ris from {} ({item}, the last merge) to {}",
-            ris::install::short(&commit),
-            cfg.to
-        ),
+        text,
         &schema::Installed {
             item,
             commit: commit.clone(),
@@ -52,7 +57,7 @@ pub(crate) fn install(p: &Project, actor: &Actor) -> Result<Output, CliError> {
 pub(crate) fn catch_up(p: &Project, cfg: &InstallConfig, closing: bool) -> Result<(), CliError> {
     let l = p.load()?;
     match ris::install::catch_up(&p.root, cfg, &l.log) {
-        Some(Ok(line)) => {
+        Some(CaughtUp::Installed(line)) => {
             eprintln!("{line}");
             // The program running is older than the one just
             // installed. A close commits to the main line (the
@@ -70,7 +75,20 @@ pub(crate) fn catch_up(p: &Project, cfg: &InstallConfig, closing: bool) -> Resul
                 ));
             }
         }
-        Some(Err(warning)) => eprintln!("{warning}"),
+        Some(CaughtUp::Failed(warning)) => eprintln!("{warning}"),
+        Some(CaughtUp::Waits(line)) => {
+            eprintln!("{line}");
+            // The installed build is not the last merge's, and a close
+            // is made by that build.
+            if closing {
+                return Err(CliError::Other(
+                    "refused: the installed ris is older than the last merge, whose build waits for the work running; \
+                     the phase is closed by that build, since the closing merge carries what ris itself renders\n  \
+                     next: run `ris phase close` again once the work ends, or `ris install` first"
+                        .into(),
+                ));
+            }
+        }
         None => {}
     }
     // The installed build being current says nothing about the
