@@ -84,7 +84,13 @@ fn trailers_are_read_from_message_lines() {
     assert_eq!(item_trailers(msg), vec![Ok(ItemId(7))]);
     assert!(require_trailer(msg, ItemId(7), "abcdef123456").is_ok());
     assert!(require_trailer(msg, ItemId(8), "abcdef123456").is_err());
-    assert!(require_trailer("no trailer\n", ItemId(7), "abc").is_err());
+    // A hand-over whose head carries no item, as before the item is
+    // committed, is refused naming the trailer to add.
+    let none = require_trailer("no trailer\n", ItemId(7), "abc").unwrap_err();
+    assert_eq!(
+        none.to_string(),
+        "commit abc has no `Item:` trailer\n  next: amend or recommit with `Item: I-7` as a trailer"
+    );
     assert!(require_trailer("Item: I-1\nItem: I-2\n", ItemId(1), "abc").is_err());
     assert!(require_trailer("Item: seven\n", ItemId(7), "abc").is_err());
 }

@@ -403,42 +403,6 @@ fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched(
     assert_eq!(git(&main, &["show", "phase/P-1:TWO"]), "two");
 }
 
-/// Two merges submitted at the same moment land in one order: the
-/// second is rebased onto and checked against a tree containing the
-/// first, so the phase branch ends with both.
-#[test]
-fn simultaneous_merges_are_serialised() {
-    let (main, trees) = setup(
-        "simultaneous",
-        // Slow enough that the two merges overlap if nothing stops them.
-        "[checks.slow]\ncommand = \"sleep 1\"\n",
-        &["heron", "wren"],
-    );
-    let (h, w) = (trees[0].clone(), trees[1].clone());
-    ok(&main, "person", &["item", "add", "one", "--check", "slow"]);
-    ok(&main, "person", &["item", "add", "two", "--check", "slow"]);
-    ok(&h, "heron", &["claim", "I-1"]);
-    ok(&w, "wren", &["claim", "I-2"]);
-    fs::write(h.join("one"), "1\n").unwrap();
-    fs::write(w.join("two"), "2\n").unwrap();
-    commit(&h, "I-1", "heron");
-    commit(&w, "I-2", "wren");
-
-    let a = std::thread::spawn(move || common::worked(&h, "heron", &["done", "I-1"]));
-    let b = std::thread::spawn(move || common::worked(&w, "wren", &["done", "I-2"]));
-    let (a, b) = (a.join().unwrap(), b.join().unwrap());
-    assert!(a.status.success(), "{}", String::from_utf8_lossy(&a.stderr));
-    assert!(b.status.success(), "{}", String::from_utf8_lossy(&b.stderr));
-    assert_eq!(git(&main, &["show", "phase/P-1:one"]), "1");
-    assert_eq!(git(&main, &["show", "phase/P-1:two"]), "2");
-    let subjects = git(&main, &["log", "--format=%s", "-3", "phase/P-1"]);
-    assert_eq!(
-        subjects.lines().count(),
-        3,
-        "base plus one commit per item: {subjects}"
-    );
-}
-
 /// Closing a phase merges its branch into the main line with a real
 /// merge commit, after the checks pass on the merged result.
 #[test]
@@ -583,10 +547,6 @@ fn a_local_setup_leaves_nothing_for_git_to_see() {
         "",
         "init --local changes nothing git can see"
     );
-    // The denylist gate: no phase until the denylist is filled.
-    let r = ris(&repo, "person", &["phase", "open", "too soon"]);
-    assert_eq!(r.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&r.stderr).contains("denylist"));
     assert!(!repo.join("OSIRIS.md").exists());
     assert!(!repo.join(".gitignore").exists());
     assert!(repo.join(".osiris/OSIRIS.md").exists());

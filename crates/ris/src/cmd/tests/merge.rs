@@ -4,9 +4,12 @@ use ris_core::ids::{CommitHash, ItemId};
 use ris_core::store::StoreError;
 
 use super::{
-    RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, one_commit_beyond,
-    refuse_rebase, still_at, with_next,
+    CountedFrom, RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, merged_since,
+    one_commit_beyond, one_commit_from, refuse_rebase, still_at, with_next,
 };
+use crate::cmd::own::{self, run};
+use ris_core::command::Command;
+use ris_core::ids::AgentName;
 
 fn checked(item: ItemId, commit: &str) -> Structure {
     Structure::MergeChecked {
@@ -162,6 +165,89 @@ fn an_item_merges_as_exactly_one_commit_beyond_the_phase_branch() {
         "{why}"
     );
     assert!(why.contains("`git reset --soft phase/P-3`"), "{why}");
+}
+
+#[test]
+fn at_width_one_an_item_is_one_commit_from_the_last_merge_or_the_phase_start() {
+    let item = ItemId(2);
+    let last = |count| CountedFrom::LastMerge {
+        commit: "0123456789abcdef".into(),
+        count,
+    };
+    let start = |count| CountedFrom::PhaseStart {
+        main_line: "main".into(),
+        count,
+    };
+    assert_eq!(refusal(one_commit_from(item, &last(1))), None);
+    assert_eq!(refusal(one_commit_from(item, &start(1))), None);
+    assert_eq!(
+        refusal(one_commit_from(item, &start(2))).unwrap(),
+        "refused: 2 commits since where the phase left main; I-2 merges as one commit\n  \
+         next: squash them (`git reset --soft` to that commit, then commit once with the \
+         trailers)"
+    );
+    let why = refusal(one_commit_from(item, &last(2))).unwrap();
+    assert!(
+        why.starts_with("refused: 2 commits since the last merge (01234567); I-2 merges"),
+        "{why}"
+    );
+    assert_eq!(
+        refusal(one_commit_from(item, &last(0))).unwrap(),
+        "nothing to merge: no commit for I-2 beyond the last merge (01234567)\n  \
+         next: commit the item first"
+    );
+}
+
+/// A merge recorded before the phase opened is not counted from; one
+/// recorded since is, though its item was added in an earlier phase and
+/// carried over.
+#[test]
+fn the_merges_counted_from_are_those_recorded_since_the_phase_opened() {
+    let p = own::project("merge-merged-since");
+    let heron = || AgentName("heron".to_owned());
+    let land = |n: u32, commit: &str| {
+        let item = ItemId(n);
+        run(
+            &p,
+            &Command::Claim {
+                item,
+                agent: heron(),
+            },
+        );
+        let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
+        run(
+            &p,
+            &Command::Done {
+                item,
+                by: heron(),
+                evidence: vec![evidence],
+            },
+        );
+        run(
+            &p,
+            &Command::Merge {
+                item,
+                commit: CommitHash(commit.to_owned()),
+            },
+        );
+    };
+    own::open(&p, "the first phase");
+    own::add(&p, "merged in the first");
+    own::add(&p, "carried over");
+    land(1, "aaa");
+    run(&p, &Command::PhaseClose);
+    own::open(&p, "the second phase");
+    run(
+        &p,
+        &Command::BringIn {
+            item: ItemId(2),
+            actor: ris_core::ids::Actor::Person,
+        },
+    );
+    land(2, "bbb");
+    let l = p.load().unwrap();
+    let opened = l.state.open_phase().unwrap().at;
+    assert_eq!(merged_since(&l.log, opened), ["bbb"]);
 }
 
 #[test]

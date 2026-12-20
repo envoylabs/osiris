@@ -296,22 +296,14 @@ fn require_one_commit(p: &Project, l: &Loaded, item: ItemId, commit: &str) -> Re
     };
     let is_ancestor =
         |base: &str| git(&p.work, &["merge-base", "--is-ancestor", base, commit]).is_ok();
-    // The nearest merge recorded since the phase opened that the commit
-    // builds on, whichever phase the merged item was added in: items
-    // carry over from phase to phase.
-    let merged = l
-        .log
-        .iter()
-        .filter(|e| e.seq > phase.at)
-        .filter_map(|e| match &e.structure {
-            Structure::ItemMerged { commit: c, .. } => Some(c.0.clone()),
-            _ => None,
-        })
+    // The nearest merge that the commit builds on.
+    let merged = merged_since(&l.log, phase.at)
+        .into_iter()
         .filter(|c| c != commit && is_ancestor(c))
-        .filter_map(|c| count(&c).map(|n| (n, c)))
+        .filter_map(|c| count(&c).map(|count| (count, c)))
         .min();
-    let (n, base) = match merged {
-        Some((n, c)) => (n, format!("the last merge ({})", &c[..c.len().min(8)])),
+    let from = match merged {
+        Some((count, commit)) => CountedFrom::LastMerge { commit, count },
         None => {
             // On the main line itself there is no fork point to count from.
             let branch = git(&p.work, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
@@ -321,13 +313,56 @@ fn require_one_commit(p: &Project, l: &Loaded, item: ItemId, commit: &str) -> Re
             let Ok(fork) = git(&p.work, &["merge-base", &p.config.main_line, commit]) else {
                 return Ok(());
             };
-            match count(&fork) {
-                Some(n) => (n, format!("where the phase left {}", p.config.main_line)),
-                None => return Ok(()),
+            let Some(count) = count(&fork) else {
+                return Ok(());
+            };
+            CountedFrom::PhaseStart {
+                main_line: p.config.main_line.clone(),
+                count,
             }
         }
     };
-    match n {
+    one_commit_from(item, &from)
+}
+
+/// The commits the log records as merged since the phase opened at
+/// `opened`, whichever phase the merged item was added in: items carry
+/// over from phase to phase, and a carried-over item's merge counts as
+/// this phase's.
+fn merged_since(log: &[ris_core::event::Event], opened: u64) -> Vec<String> {
+    log.iter()
+        .filter(|e| e.seq > opened)
+        .filter_map(|e| match &e.structure {
+            Structure::ItemMerged { commit, .. } => Some(commit.0.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where an item's one commit is counted from at width one, with how
+/// many commits the item's commit is beyond it.
+enum CountedFrom {
+    /// The nearest merge recorded in the phase that the commit builds on.
+    LastMerge { commit: String, count: u32 },
+    /// Where the phase branch left the main line, before the phase's
+    /// first merge.
+    PhaseStart { main_line: String, count: u32 },
+}
+
+/// An item merges as one commit beyond where `from` counts: exactly one
+/// goes ahead, none is nothing to merge, more are refused, each naming
+/// where they were counted from.
+fn one_commit_from(item: ItemId, from: &CountedFrom) -> Result<(), CliError> {
+    let (count, base) = match from {
+        CountedFrom::LastMerge { commit, count } => (
+            *count,
+            format!("the last merge ({})", &commit[..commit.len().min(8)]),
+        ),
+        CountedFrom::PhaseStart { main_line, count } => {
+            (*count, format!("where the phase left {main_line}"))
+        }
+    };
+    match count {
         1 => Ok(()),
         0 => Err(CliError::Other(format!(
             "nothing to merge: no commit for {item} beyond {base}\n  next: commit the item first"

@@ -227,7 +227,6 @@ const NOT_YET: &[&str] = &[
     "crates/ris/tests/install.rs",
     "crates/ris/tests/map_live.rs",
     "crates/ris/tests/newer_log.rs",
-    "crates/ris/tests/one_commit.rs",
     "crates/ris/tests/one_runner.rs",
     "crates/ris/tests/phase_branch.rs",
     "crates/ris/tests/phase_reviews.rs",
@@ -245,7 +244,6 @@ const NOT_YET: &[&str] = &[
     "crates/ris/tests/up_after_server_merge.rs",
     "crates/ris/tests/wait_for_work.rs",
     "crates/ris/tests/watch.rs",
-    "crates/ris/tests/work_apart.rs",
 ];
 
 /// A place where the code mutates, or holds what can be mutated.

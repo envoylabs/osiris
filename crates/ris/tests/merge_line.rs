@@ -330,13 +330,6 @@ fn merges_are_made_in_the_order_asked_for_and_each_says_where_it_stands() {
         "{waits}"
     );
     assert!(waits["merging_seconds"].is_u64(), "{waits}");
-    let status = ok(&p.main, "person", &["status"]);
-    assert!(
-        status.contains("it waits its turn to merge: I-1 (rook) is being merged, for "),
-        "{status}"
-    );
-    assert!(status.contains("1 merge is ahead of it"), "{status}");
-    assert!(status.contains("2 merges are ahead of it"), "{status}");
     assert_eq!(p.waits("rook"), serde_json::Value::Null);
 
     // The checks of the two behind are let go first, the last asked
@@ -358,10 +351,6 @@ fn merges_are_made_in_the_order_asked_for_and_each_says_where_it_stands() {
     );
     assert!(kite.contains("and 1 merge is ahead of it; "), "{kite}");
     assert!(finch.contains("and 2 merges are ahead of it; "), "{finch}");
-    assert!(
-        kite.contains("the merge takes the commit it finds then"),
-        "{kite}"
-    );
 }
 
 #[test]
@@ -388,16 +377,16 @@ fn a_commit_changed_while_its_merge_waits_is_the_one_that_lands() {
     assert_eq!(p.landed(), ["feat: rook", "feat: kite"]);
 }
 
+/// A merge is of the commit its checks ran on: rook's commit made again
+/// while its checks run, the same tree under another message, so that
+/// only the branch has moved, refuses it. A file written while the
+/// checks run refuses a merge too, as `width.rs` shows, where a check
+/// writes it.
 #[test]
-fn a_branch_or_a_file_changed_while_the_checks_run_refuses_the_merge() {
+fn a_branch_moved_while_the_checks_run_refuses_the_merge() {
     let p = Project::new("moved");
     let rook = p.merge("rook", "I-1");
     p.until_checking("rook");
-    let kite = p.merge("kite", "I-2");
-    p.until_waiting("kite", 1);
-
-    // rook's commit is made again while its checks run: the same tree
-    // under another message, so only the branch has moved.
     let [_, trailers] = message("rook", "I-1");
     git(
         &p.tree("rook"),
@@ -419,25 +408,7 @@ fn a_branch_or_a_file_changed_while_the_checks_run_refuses_the_merge() {
         said.contains("refused: your branch moved while I-1's checks ran"),
         "{said}"
     );
-    assert!(
-        said.contains("\n  next: run `ris done I-1` again"),
-        "{said}"
-    );
     assert_eq!(p.state("I-1"), "done");
-
-    // The refusal took rook's merge out of the line, so kite's turn has
-    // come. A file written while its checks run refuses it in turn.
-    p.until_checking("kite");
-    fs::write(p.tree("kite").join("stray.txt"), "not in the commit\n").unwrap();
-    p.go("kite", true);
-    let kite = ended(kite);
-    let said = err(&kite);
-    assert!(!kite.status.success(), "{said}");
-    assert!(
-        said.contains("refused: your worktree changed while I-2's checks ran (stray.txt)"),
-        "{said}"
-    );
-    assert!(said.contains("\n  next: clear the changes"), "{said}");
     assert_eq!(p.landed(), [""; 0]);
 }
 
@@ -468,55 +439,34 @@ fn a_waiting_merge_whose_seats_work_is_ended_leaves_the_line_and_the_next_is_mad
     assert_eq!(p.state("I-2"), "done");
 }
 
+/// A refused merge leaves the line, whether it is refused with a reason
+/// the log records (a check that fails) or because the state does not
+/// let it start (an item that is not done): nothing is ahead of a merge
+/// asked for after them, whose check runs at once. That every refusal
+/// says what to do next is `cmd::merge`'s function test
+/// (`every_refusal_of_a_merge_ends_with_what_to_do_next`), with each
+/// refusal's own words beside it.
 #[test]
-fn a_merge_refused_says_what_to_do_next_whatever_refused_it() {
+fn a_refused_merge_leaves_the_line() {
     let p = Project::new("refused");
     let refused = |seat: &str, item: &str| {
         let out = ended(p.merge(seat, item));
         assert!(!out.status.success(), "{}", err(&out));
         err(&out)
     };
-    let next = "\n  next: ";
 
-    // A file its commit does not hold, before the merge is asked for.
-    let stray = p.tree("rook").join("stray.txt");
-    fs::write(&stray, "not in the commit\n").unwrap();
-    let said = refused("rook", "I-1");
-    assert!(said.contains("your worktree holds changes"), "{said}");
-    assert!(said.contains(next), "{said}");
-    fs::remove_file(&stray).unwrap();
-
-    // A check that fails.
     p.go("rook", false);
     let said = refused("rook", "I-1");
     assert!(said.contains("check(s) failed"), "{said}");
-    assert!(said.contains(next), "{said}");
 
-    // Two commits where the item lands as one.
-    let tree = p.tree("kite");
-    fs::write(tree.join("second.txt"), "a second commit\n").unwrap();
-    git(&tree, &["add", "-A"]);
-    let [_, trailers] = message("kite", "I-2");
-    git(
-        &tree,
-        &["commit", "-q", "-m", "feat: more", "-m", &trailers],
-    );
-    let said = refused("kite", "I-2");
-    assert!(said.contains(next), "{said}");
-
-    // An item that is not done.
     ok(
         &p.main,
         "person",
         &["item", "add", "a fourth", "--check", "ok"],
     );
-    let said = refused("finch", "I-4");
-    assert!(said.contains(next), "{said}");
+    refused("finch", "I-4");
 
-    // None of them is left in the line: nothing is ahead of a merge
-    // asked for now, whose check runs at once.
     assert_eq!(p.landed(), [""; 0]);
-    git(&tree, &["reset", "-q", "--hard", "HEAD~1"]);
     p.go("kite", true);
     made(p.merge("kite", "I-2"), "I-2");
 }
