@@ -189,10 +189,11 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
     let _ = fs::remove_dir_all(&base);
 }
 
-/// The work of `ris done` on `item` made to stand as its worker running,
-/// for as long as the returned file is open: its `out` file locked
-/// exclusively, as a worker's own descriptor holds it. The lock is held
-/// by this process and probed by the person's `ris`, another one.
+/// The work of `ris done` on `item` made to stand as its worker running:
+/// its `out` file locked exclusively, as a worker's own descriptor holds
+/// it. The lock is held by this process and probed by the person's `ris`,
+/// another one. A test ends the work with [`ris::lock::let_go`], not by
+/// dropping the returned file: the lock can outlive the close.
 fn worker_running(dir: &Path, item: &str) -> fs::File {
     let work = dir.join(".osiris/work").join(format!("{item}.done"));
     fs::create_dir_all(&work).unwrap();

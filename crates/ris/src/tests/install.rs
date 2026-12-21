@@ -21,8 +21,9 @@ fn item(n: u64) -> ItemId {
 }
 
 /// The work of `kind` on `item` made to stand as its worker running: its
-/// `out` file locked as a worker's own descriptor holds it, for as long
-/// as the returned file is open.
+/// `out` file locked as a worker's own descriptor holds it. A test ends
+/// the work with [`crate::lock::let_go`], not by dropping the returned
+/// file: the lock can outlive the close.
 fn worker(root: &std::path::Path, of: ItemId, kind: Kind) -> File {
     let dir = work::dir(root, of, kind);
     fs::create_dir_all(&dir).unwrap();
