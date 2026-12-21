@@ -1155,9 +1155,15 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
     assert_eq!(rook["rebase"]["branch"], "rook", "{rook}");
     assert_eq!(rook["rebase"]["onto"], "phase/P-1", "{rook}");
 
+    // The place is read as the seat's own worktree, so `ris worktree`
+    // makes no other; the words it refuses with are `taken_said`'s.
+    let again = rig.ris(None, &["worktree", "rook"]);
+    assert!(!again.status.success(), "no second worktree is made");
+    let said = String::from_utf8_lossy(&again.stderr);
+    assert!(said.contains("rook's worktree is already at"), "{said}");
+
     // Up starts it there, making no other, and the run is told of the
-    // rebase. That the place is read as the seat's own worktree, and the
-    // words `ris worktree` then refuses with, are `taken_said`'s.
+    // rebase.
     fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
     let args = rig.repo.join(".osiris/args-rook");
     fs::remove_file(&args).unwrap();

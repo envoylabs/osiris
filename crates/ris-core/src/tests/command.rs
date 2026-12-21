@@ -2122,6 +2122,18 @@ fn an_item_naming_a_finding_about_merged_work_says_whether_it_reworks_it() {
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
+/// The first spot-check pick of P-1, of one place.
+fn first_spot_pick() -> Command {
+    Command::SpotPick {
+        by: agent("wren"),
+        phase: PhaseId(1),
+        previous: None,
+        tip: CommitHash("abc".into()),
+        places: t("1. a place"),
+        count: 1,
+    }
+}
+
 /// A spot finding at place 1 of the pick `pick`, saying `goal`, about
 /// `about`.
 fn spot_finding(pick: u64, about: Option<ItemId>, goal: &str) -> Command {
@@ -2142,14 +2154,7 @@ fn a_spot_finding_citing_a_finding_about_merged_work_reworks_only_what_it_is_abo
     // item add keeps cannot refuse it: it reworks the item --about names
     // where that has merged, and otherwise nothing.
     let mut h = findings_sent();
-    h.must(Command::SpotPick {
-        by: agent("wren"),
-        phase: PhaseId(1),
-        previous: None,
-        tip: CommitHash("abc".into()),
-        places: t("1. a place"),
-        count: 1,
-    });
+    h.must(first_spot_pick());
     let pick = h.log.last().unwrap().seq;
     for (about, reworks) in [
         (None, None),
@@ -2679,6 +2684,20 @@ fn messages_go_to_another_agent() {
     h.must(send(Actor::Agent(agent("wren")), "heron"));
     h.must(send(Actor::Person, "heron"));
     assert_eq!(h.state.messages.len(), 2);
+}
+
+#[test]
+fn a_spot_check_is_recorded_only_once_its_places_are_picked() {
+    let review = Command::RecordReview {
+        by: agent("wren"),
+        kind: ReviewKind::SpotCheck,
+        tip: None,
+        raised: vec![],
+    };
+    let h = with_phase_and_item();
+    assert_eq!(h.after(&review).err(), Some(Refusal::SpotPickChanged));
+    let picked = h.after(&first_spot_pick()).ok().unwrap();
+    assert_eq!(picked.after(&review).err(), None);
 }
 
 #[test]
