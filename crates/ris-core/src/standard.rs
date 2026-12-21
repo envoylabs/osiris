@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{DecisionId, ItemId};
+use crate::ids::{DecisionId, ItemId, named_in};
 
 /// The skill that says how a decision is written, as `ris skill` names
 /// it.
@@ -233,13 +233,7 @@ fn sentences(question: &str) -> usize {
 /// Whether `text` holds an item's id or a decision's, written as `ris`
 /// prints it.
 fn holds_id(text: &str) -> bool {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .any(|run| {
-            run.parse::<ItemId>().is_ok_and(|id| id.to_string() == run)
-                || run
-                    .parse::<DecisionId>()
-                    .is_ok_and(|id| id.to_string() == run)
-        })
+    named_in::<ItemId>(text).next().is_some() || named_in::<DecisionId>(text).next().is_some()
 }
 
 /// The words of `text`: what white space parts, without the quotes and
