@@ -85,29 +85,37 @@ pub(crate) fn run(
 }
 
 /// The branch a seat of `role` is held to for the files a tool `runs`. A
-/// seat that never writes to the tree has no worktree, and runs in a
-/// checkout it cannot bring forward: it is held to the branch checked
-/// out where it runs. Any other seat is held to the branch merges land
+/// seat that never writes to the tree has no worktree, and is held to
+/// the branch the main checkout is on, whose content was merged and
+/// which the seat cannot bring forward: wherever it runs, in the main
+/// checkout or in another seat's worktree, it runs no copy that differs
+/// from that branch's. Any other seat is held to the branch merges land
 /// on.
 fn held(p: &Project, role: Option<Role>) -> Result<Held, CliError> {
     if role.is_some_and(|r| !r.writes()) {
-        ris::git::git(&p.work, &["rev-parse", "--abbrev-ref", "HEAD"])
-            .map(Held::CheckedOut)
-            .map_err(CliError::Other)
+        let branch = ris::git::git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .map_err(CliError::Other)?;
+        Ok(if super::git::same_dir(&p.work, &p.root) {
+            Held::CheckedOut(branch)
+        } else {
+            Held::Elsewhere(branch)
+        })
     } else {
         ris::status::landing_branch(p, &p.load()?).map(Held::Landing)
     }
 }
 
 /// Each of the files a tool `runs`, as git sees it on `base` and in the
-/// caller's worktree. Where git cannot say, the file is taken as not
-/// there, so it is refused rather than run.
+/// caller's worktree. `base` is read in the main checkout, so that a
+/// `HEAD` given for a main checkout on no branch is that checkout's and
+/// not the caller's worktree's. Where git cannot say, the file is taken
+/// as not there, so it is refused rather than run.
 fn run_files(p: &Project, base: &str, runs: &[String]) -> Vec<ris::tools::RunFile> {
     runs.iter()
         .map(|path| ris::tools::RunFile {
             path: path.clone(),
             landed: ris::git::git(
-                &p.work,
+                &p.root,
                 &[
                     "rev-parse",
                     "--verify",

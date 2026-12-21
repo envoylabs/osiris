@@ -488,7 +488,7 @@ built, reviewed and merged as any change is. `ris tool` refuses you a
 tool while your worktree holds a file it runs other than the branch
 merges land on does, naming the file: a change you make to a tool's
 script runs as the tool once it has merged. An auditor or an advisor,
-with no worktree, is held to the branch checked out where it runs: it
+with no worktree, is held to the branch the main checkout is on: it
 runs a tool's script as that branch has it, so as it was before the
 open phase where the phase changed it, and a script the phase added
 runs for it once the phase has closed.

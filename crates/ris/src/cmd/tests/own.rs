@@ -67,12 +67,13 @@ pub(crate) fn git_repo(p: &Project) {
 #[path = "../../tests/git_identity.rs"]
 mod identity;
 
-/// Commit `files` in `p`'s repository with `message`, by the tests'
-/// fixed identity, which the command names, so that nothing depends on
-/// the machine's git configuration: the commit's full hash.
+/// Commit `files` in `p`'s worktree, which is its main checkout unless
+/// the test opened it in another, with `message`, by the tests' fixed
+/// identity, which the command names, so that nothing depends on the
+/// machine's git configuration: the commit's full hash.
 pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {
     let git = |args: &[&str]| {
-        ris::git::git(&p.root, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+        ris::git::git(&p.work, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
     };
     git(&[&["add", "--"][..], files].concat());
     let (name, email) = (

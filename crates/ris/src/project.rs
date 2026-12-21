@@ -484,11 +484,8 @@ impl Project {
     /// shares one store). Checks run in `start`'s own worktree.
     pub fn find(start: &Path) -> Result<Self, CliError> {
         let root = Self::locate(start).ok_or_else(|| CliError::NotAProject(start.to_path_buf()))?;
-        let mut p = Self::open(&root)?;
-        if let Some(work) = git_path(start, &["rev-parse", "--show-toplevel"]) {
-            p.work = work;
-        }
-        Ok(p)
+        let work = git_path(start, &["rev-parse", "--show-toplevel"]);
+        Self::open_in(&root, work.as_deref().unwrap_or(&root))
     }
 
     fn locate(start: &Path) -> Option<PathBuf> {
@@ -555,6 +552,12 @@ impl Project {
     /// The project whose `.osiris/` is in `root`, read from there
     /// alone: unlike [`Project::find`], `RIS_ROOT` plays no part.
     pub fn open(root: &Path) -> Result<Self, CliError> {
+        Self::open_in(root, root)
+    }
+
+    /// The project whose `.osiris/` is in `root`, as [`Project::open`]
+    /// reads it, for a caller whose worktree is `work`.
+    pub fn open_in(root: &Path, work: &Path) -> Result<Self, CliError> {
         let dir = root.join(DIR);
         let (config, checks) = ConfigText::read(root)?.parse()?;
         let policy = config.policy();
@@ -562,7 +565,7 @@ impl Project {
         let store = SqliteStore::open(&dir.join("store.sqlite"))?;
         Ok(Self {
             root: root.to_path_buf(),
-            work: root.to_path_buf(),
+            work: work.to_path_buf(),
             config,
             checks,
             policy,

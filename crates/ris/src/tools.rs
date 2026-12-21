@@ -17,7 +17,9 @@
 //! runs the worktree's copy of a script, a seat is refused a tool while
 //! a file its declaration says it runs differs there from the branch the
 //! seat is held to ([`Held`], [`differing`]): what a seat runs as a tool
-//! is what was reviewed and merged.
+//! is what was reviewed and merged. The branch is never one a seat's own
+//! commit moves without a merge: the branch merges land on, or the one
+//! the main checkout is on.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -122,20 +124,25 @@ pub enum Held {
     /// branch merges land on, so a change it has made and not merged is
     /// not run.
     Landing(String),
-    /// A seat that never writes to the tree, and so runs in a checkout
-    /// that is not its own (the main checkout, which is the person's):
-    /// the branch checked out there, or `HEAD` where it is on none. That
-    /// checkout stays behind the branch merges land on until the phase
-    /// closes, and the seat cannot bring it forward, so it is held to
-    /// what is committed where it runs, which was merged too.
+    /// A seat that never writes to the tree, run in the main checkout
+    /// (which is the person's): the branch checked out there, or `HEAD`
+    /// where it is on none. That checkout stays behind the branch merges
+    /// land on until the phase closes, and the seat cannot bring it
+    /// forward, so it is held to what is committed there, which was
+    /// merged too.
     CheckedOut(String),
+    /// A seat that never writes to the tree, run in a worktree other
+    /// than the main checkout: the branch the main checkout is on, as
+    /// for [`Held::CheckedOut`], and not the one that worktree is on,
+    /// which may hold a commit that has not merged.
+    Elsewhere(String),
 }
 
 impl Held {
     /// The branch, as git names it.
     pub fn branch(&self) -> &str {
         match self {
-            Self::Landing(branch) | Self::CheckedOut(branch) => branch,
+            Self::Landing(branch) | Self::CheckedOut(branch) | Self::Elsewhere(branch) => branch,
         }
     }
 }
@@ -164,7 +171,8 @@ pub fn differing(files: &[RunFile]) -> Vec<&str> {
 /// The refusal of tool `name` while `paths` differ from the branch the
 /// seat is held to, with what the seat does instead: a seat with a
 /// worktree puts the files back, and one that never writes to the tree
-/// goes on without the tool.
+/// goes on without the tool, or, in a worktree other than the main
+/// checkout, runs it in the main checkout.
 pub fn differs_refusal(name: &str, held: &Held, paths: &[&str]) -> CliError {
     let paths = paths.join(", ");
     let (error, next) = match held {
@@ -187,6 +195,16 @@ pub fn differs_refusal(name: &str, held: &Held, paths: &[&str]) -> CliError {
                  person's; the tool runs for you once each file is there as {base} has it, and \
                  a file the open phase added is there once the phase has closed"
             ),
+        ),
+        Held::Elsewhere(base) => (
+            format!(
+                "refused: tool {name} runs {paths}, which the worktree you run in does not hold \
+                 as {base}, the branch the main checkout is on, has it committed"
+            ),
+            "run the tool in the main checkout, or go on without it: you never write to \
+             the tree, and a change to a tool's files is not run for you before it has \
+             merged and the main checkout holds it"
+                .to_owned(),
         ),
     };
     CliError::Next {

@@ -228,6 +228,61 @@ fn a_seat_with_no_worktree_runs_a_script_as_the_checkout_it_runs_in_has_it_commi
 }
 
 #[test]
+fn a_seat_with_no_worktree_is_refused_a_script_committed_and_not_merged_in_the_worktree_it_runs_in()
+{
+    let p = project("elsewhere", Some(LOOKS));
+    let git = |args: &[&str]| ris::git::git(&p.root, args).unwrap();
+    crate::cmd::own::git_repo(&p);
+    let script = "tools/look.sh";
+    std::fs::create_dir_all(p.root.join("tools")).unwrap();
+    std::fs::write(p.root.join(script), "printf main\n").unwrap();
+    crate::cmd::own::commit(&p, &[script], "the script");
+    git(&["branch", "phase/P-1"]);
+    crate::cmd::own::open(&p, "tools");
+    // A builder's worktree, on a branch of the builder's own.
+    let worktree = crate::cmd::own::dir("tool-elsewhere-rook");
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "rook",
+        worktree.to_str().unwrap(),
+    ]);
+    let there = Project::open_in(&p.root, &worktree).unwrap();
+    let by = |p: &Project, name: &str| {
+        run(p, &seat(name), "look", &[])
+            .map(|out| out.text)
+            .map_err(|e| e.to_string())
+    };
+    // The worktree holds the script as the main checkout's branch does:
+    // an auditor and an advisor run it there.
+    for reader in ["wren", "owl"] {
+        assert_eq!(by(&there, reader), Ok("main".to_owned()), "{reader}");
+    }
+    // The builder commits a change on its branch, and it has not merged.
+    // The worktree holds the script as its own branch has it committed,
+    // and a seat that never writes is still refused it there.
+    std::fs::write(worktree.join(script), "printf unmerged\n").unwrap();
+    crate::cmd::own::commit(&there, &[script], "the change");
+    let refused = Err(
+        "refused: tool look runs tools/look.sh, which the worktree you run in does not hold \
+         as main, the branch the main checkout is on, has it committed\n  \
+         next: run the tool in the main checkout, or go on without it: you never write to \
+         the tree, and a change to a tool's files is not run for you before it has \
+         merged and the main checkout holds it"
+            .to_owned(),
+    );
+    for reader in ["wren", "owl"] {
+        assert_eq!(by(&there, reader), refused, "{reader}");
+        // In the main checkout the same seat runs the merged copy.
+        assert_eq!(by(&p, reader), Ok("main".to_owned()), "{reader}");
+    }
+    std::fs::remove_dir_all(&worktree).unwrap();
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+#[test]
 fn the_list_names_each_tool_with_what_it_is_for_and_a_project_with_no_file_has_none() {
     let p = project("list", Some(TOOLS));
     let out = list(&p).unwrap();
