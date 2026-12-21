@@ -21,7 +21,7 @@ use crate::page_schema::validate_data;
 use crate::project::Loaded;
 use crate::written::{
     add, after, agent, claim, decide, depending, done, loaded_with, never_run, open, raise,
-    raise_action, retire_all, reworking, seat, supersede,
+    raise_action, retire_all, reworking, seat, send_back, supersede,
 };
 
 /// The seats of a project made with the template.
@@ -531,6 +531,44 @@ fn summary_shows_the_open_phase_and_counts_the_rest() {
     ] {
         assert!(text.contains(section), "{section} in:\n{text}");
     }
+}
+
+/// A decision sent back to its raiser still holds the item it set
+/// aside: the graph of every phase draws the link, and the open phase's
+/// summary counts the decision among what it leaves out, apart from the
+/// open ones.
+#[test]
+fn a_decision_sent_back_keeps_its_link_and_is_counted_where_it_is_not_shown() {
+    let l = after(
+        carried_over(),
+        [send_back(1, "which question?"), open("second")],
+    );
+    let all = summary_of(&l, TEMPLATE_SEATS, true);
+    assert_eq!(
+        all.json["graph"]["edges"],
+        json!([{ "from": "D-1", "to": "I-2", "kind": "blocks" }])
+    );
+    assert!(
+        all.text
+            .contains("D-1  sent_back  an old question\n└── I-2  blocked"),
+        "{}",
+        all.text
+    );
+    assert_eq!(all.json["carried_over"]["sent_back"], 0);
+
+    let phase = summary_of(&l, TEMPLATE_SEATS, false);
+    assert!(
+        phase.text.contains(
+            "2 item(s), 1 decision(s) sent back and 0 open decision(s) outside the open phase \
+             are not shown"
+        ),
+        "{}",
+        phase.text
+    );
+    assert_eq!(
+        phase.json["carried_over"],
+        json!({ "items": 2, "decisions": 0, "sent_back": 1 })
+    );
 }
 
 /// The picture keeps a merged item of the phase, with its state, and

@@ -761,18 +761,30 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
     s
 }
 
-/// A mechanical decision in one line, for the report.
+/// Where a decision stands, in a few words: what was chosen, once it is
+/// taken, and otherwise its state.
+fn decision_standing(l: &Loaded, d: &Decision) -> String {
+    match &d.state {
+        DecisionState::Open => "open".to_owned(),
+        DecisionState::SentBack { .. } => format!("sent back to {} to be written again", d.by),
+        DecisionState::Taken { chosen, at, .. } if *chosen >= d.options => {
+            l.text(*at, "other").to_owned()
+        }
+        DecisionState::Taken { chosen, .. } => {
+            l.text(d.worded, &format!("option.{chosen}")).to_owned()
+        }
+        DecisionState::Superseded(by) => format!("superseded by {by}"),
+    }
+}
+
+/// A decision in one line, for the report's mechanical decisions and an
+/// item's list of those about it.
 fn decision_line(l: &Loaded, d: &Decision) -> String {
-    let chosen = match &d.state {
-        DecisionState::Taken { chosen, at, .. } if *chosen >= d.options => l.text(*at, "other"),
-        DecisionState::Taken { chosen, .. } => l.text(d.worded, &format!("option.{chosen}")),
-        _ => "open",
-    };
     format!(
         "{:<5} {}  → {}  ({}{})",
         d.id.to_string(),
         l.text(d.worded, "question"),
-        chosen,
+        decision_standing(l, d),
         d.by,
         d.about.map(|i| format!(", {i}")).unwrap_or_default()
     )

@@ -237,8 +237,8 @@ pub fn summary(
     let (rdy_text, rdy) = ready_in(l, scope);
     let graph = crate::graph::Graph::of_scope(l, scope);
     // Unsettled work left out: items not merged, superseded or retired
-    // and open decisions that are outside the scope and not drawn in
-    // the graph.
+    // and decisions open or sent back that are outside the scope and not
+    // drawn in the graph.
     let carried_items = l
         .state
         .items
@@ -254,11 +254,11 @@ pub fn summary(
                 )
         })
         .count();
-    let carried_decisions = l
+    let (carried_open, carried_sent_back): (Vec<&Decision>, Vec<&Decision>) = l
         .state
-        .open_decisions()
+        .pending_decisions()
         .filter(|d| !scope.decision(l, d) && !graph.nodes.contains(&Node::Decision(d.id)))
-        .count();
+        .partition(|d| matches!(d.state, DecisionState::Open));
     // With no phase open, what the next one starts with: the items
     // tagged for it, which the text lists and the count below leaves
     // out.
@@ -266,11 +266,16 @@ pub fn summary(
     let listed = next
         .as_ref()
         .map_or(0, |(_, items)| if all { 0 } else { items.len() });
-    let carried = if carried_items - listed + carried_decisions > 0 {
+    let carried = if carried_items - listed + carried_open.len() + carried_sent_back.len() > 0 {
+        let sent_back = match carried_sent_back.len() {
+            0 => String::new(),
+            n => format!(", {n} decision(s) sent back"),
+        };
         format!(
-            "{} item(s) and {carried_decisions} open decision(s) outside {} are not shown\n  \
+            "{} item(s){sent_back} and {} open decision(s) outside {} are not shown\n  \
              next: `ris summary --all` shows them; the person tags one for a phase with `ris item phase <item> <P-n>`\n",
             carried_items - listed,
+            carried_open.len(),
             if next.is_some() {
                 "the next phase"
             } else {
@@ -386,7 +391,8 @@ pub fn summary(
             next_phase: next.map(|(phase, items)| next_phase_json(l, phase, &items)),
             carried_over: schema::CarriedOver {
                 items: carried_items,
-                decisions: carried_decisions,
+                decisions: carried_open.len(),
+                sent_back: carried_sent_back.len(),
             },
             checks,
         },

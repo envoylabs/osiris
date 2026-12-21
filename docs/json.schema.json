@@ -996,6 +996,7 @@
     "CarriedOver": {
       "properties": {
         "decisions": {
+          "description": "Open decisions; those sent back are in `sent_back`.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -1004,11 +1005,18 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "sent_back": {
+          "description": "Decisions sent back to their raisers to be written again.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
         "items",
-        "decisions"
+        "decisions",
+        "sent_back"
       ],
       "type": "object"
     },

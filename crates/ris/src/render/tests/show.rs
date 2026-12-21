@@ -136,6 +136,38 @@ fn an_item_shows_its_checks_or_none() {
     }
 }
 
+/// An item set aside on a decision lists it as open, and once the person
+/// sent it back, as sent back to its raiser.
+#[test]
+fn an_item_lists_a_decision_sent_back_as_that_and_not_as_open() {
+    let raised = written::loaded([
+        written::open("decisions"),
+        written::add("the store", ris_core::command::Tag::Open),
+        written::claim(1, "heron"),
+        written::raise(
+            written::agent("heron"),
+            Some(1),
+            ris_core::primitives::DecisionClass::Substantive,
+            "which way",
+            &["a", "b"],
+        ),
+    ]);
+    let open = shown(&raised, "I-1").text;
+    assert!(
+        open.contains("which way  → open  (agent heron, I-1)"),
+        "{open}"
+    );
+
+    let sent_back = written::after(raised, [written::send_back(1, "which ways?")]);
+    let text = shown(&sent_back, "I-1").text;
+    assert!(
+        text.contains(
+            "which way  → sent back to agent heron to be written again  (agent heron, I-1)"
+        ),
+        "{text}"
+    );
+}
+
 /// The item a person action blocks shows it as what it is set aside on;
 /// the action shows its check while open, and once done its note.
 #[test]

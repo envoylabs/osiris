@@ -210,6 +210,16 @@ pub(crate) fn explain(decision: u32, by: Actor) -> Command {
     }
 }
 
+/// The person's `ris decision send-back D-<decision>`, with what is
+/// `unclear`.
+pub(crate) fn send_back(decision: u32, unclear: &str) -> Command {
+    Command::SendBack {
+        decision: DecisionId(decision),
+        by: Actor::Person,
+        why: text(unclear),
+    }
+}
+
 /// `ris decision read D-<decision>` by the seat `by`: passed where
 /// `fails` is empty, and otherwise `--fails` each of them with a
 /// finding.

@@ -569,7 +569,10 @@ pub struct NextPhase {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct CarriedOver {
     pub items: usize,
+    /// Open decisions; those sent back are in `sent_back`.
     pub decisions: usize,
+    /// Decisions sent back to their raisers to be written again.
+    pub sent_back: usize,
 }
 
 /// `ris show <id>`: the record the id names.

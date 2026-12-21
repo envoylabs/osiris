@@ -100,10 +100,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   default these cover the open phase alone. The `graph` is then the
   phase's picture, which is all the text output draws: every item of
   the phase in whatever state, each unmerged item of an earlier phase
-  that one of them waits on, and the open decisions and actions
-  attached to any of those, whatever phase raised them; `unlinked`
+  that one of them waits on, and the decisions, open or sent back to
+  be written again, and open actions attached to any of those, whatever
+  phase raised them; `unlinked`
   counts the nodes with no edge, which are listed all the same.
-  `carried_over` counts the unmerged `items` and open `decisions`
+  `carried_over` counts the unmerged `items`, the open `decisions` and
+  the decisions `sent_back` to be written again
   outside the open phase that are left out. `supervisor` is where the
   process that starts the seats stands: `alive`, and `due` (a seat is
   running, brought up by `ris up` and not started yet, or waiting for
@@ -151,8 +153,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   command that brings a seat that is not running back; `null` while
   it runs and for an attended seat). `all` says whether `--all` was
   given, in which case nothing is left out and the `graph` is the work
-  in motion in every phase: open decisions, open actions and unmerged
-  items, where only nodes with an edge are listed.
+  in motion in every phase: decisions open or sent back to be written
+  again, open actions and unmerged items, where only nodes with an edge are listed.
 - `ris phase review`: `phase`, `tip` (the commit at the head of the
   phase's work that was reviewed; `null` when the project is not in
   git), `taken` (decisions taken during the review's walk of the

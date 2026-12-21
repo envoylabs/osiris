@@ -9,7 +9,8 @@
 //! phase raised them. Every node is drawn, linked or not. With `--all`
 //! it is the work in motion in every phase: open decisions, open person
 //! actions and unmerged items, where a node with no edge is counted,
-//! not drawn.
+//! not drawn. In both, a decision sent back to be written again is
+//! drawn as an open one is, with its own state: it still holds its item.
 //!
 //! Edges point from what must happen first to what waits on it or is
 //! shaped by it:
@@ -120,7 +121,7 @@ impl Graph {
             phase_nodes(l, scope)
         } else {
             let mut nodes = BTreeSet::new();
-            nodes.extend(s.open_decisions().map(|d| Node::Decision(d.id)));
+            nodes.extend(s.pending_decisions().map(|d| Node::Decision(d.id)));
             nodes.extend(
                 s.actions
                     .values()

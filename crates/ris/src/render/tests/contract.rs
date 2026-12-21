@@ -21,7 +21,7 @@ use crate::page_schema::validate_data;
 use crate::project::Loaded;
 use crate::written::{
     add, after, agent, claim, depending, done, loaded, never_run, open, raise, retire, seat,
-    supersede, text,
+    send_back, supersede, text,
 };
 
 /// The seats of the project the log is written for, none of which has
@@ -173,11 +173,7 @@ fn every_view() -> Vec<Data> {
                 &["one", "two"],
             ),
             explain(2),
-            Command::SendBack {
-                decision: DecisionId(2),
-                by: Actor::Person,
-                why: text("What is an engine here?"),
-            },
+            send_back(2, "What is an engine here?"),
         ],
     );
     let heron_inbox = inbox_of(&sent_back, &heron);

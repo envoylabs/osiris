@@ -508,6 +508,12 @@ impl State {
             .filter(|d| matches!(d.state, DecisionState::Open))
     }
 
+    /// Decisions that wait on someone, open or sent back to be written
+    /// again ([`DecisionState::is_pending`]), in the order raised.
+    pub fn pending_decisions(&self) -> impl Iterator<Item = &Decision> {
+        self.decisions.values().filter(|d| d.state.is_pending())
+    }
+
     /// Decisions the person sent back to `by`, their raiser, that are
     /// not yet written again, in the order raised.
     pub fn sent_back_to<'a>(&'a self, by: &'a Actor) -> impl Iterator<Item = &'a Decision> {
