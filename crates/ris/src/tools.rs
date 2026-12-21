@@ -15,9 +15,9 @@
 //! never writes to the tree (an auditor, an advisor) runs only a tool
 //! whose declaration says it only reads ([`refused`]). Since the command
 //! runs the worktree's copy of a script, a seat is refused a tool while
-//! a file its declaration says it runs differs there from the branch
-//! merges land on ([`differing`]): what a seat runs as a tool is what
-//! was reviewed and merged.
+//! a file its declaration says it runs differs there from the branch the
+//! seat is held to ([`Held`], [`differing`]): what a seat runs as a tool
+//! is what was reviewed and merged.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -57,9 +57,9 @@ pub struct ToolConfig {
     pub reads_only: bool,
     /// The files of the repository the command runs (a script, say), as
     /// paths from the repository's root. A seat may run the tool only
-    /// while each is in its worktree as it is on the branch merges land
-    /// on ([`differing`]), so a change to one runs through `ris tool`
-    /// once it is reviewed and merged, and not before. `ris` does not
+    /// while each is in its worktree as it is on the branch the seat is
+    /// held to ([`Held`], [`differing`]), so a change to one runs through
+    /// `ris tool` once it is reviewed and merged, and not before. `ris` does not
     /// read the command to find them: a file the command runs and this
     /// line does not name is not checked.
     #[serde(default)]
@@ -114,9 +114,35 @@ pub fn refused(role: Role, tool: &ToolConfig) -> Option<&'static str> {
     }
 }
 
-/// One file a tool runs, as git sees it on the branch merges land on and
-/// in the caller's worktree: the hash of its content in each, or `None`
-/// where it is not there.
+/// The branch whose committed copy of a tool's files a seat's own copy
+/// is held to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// A seat that writes to the tree, in a worktree of its own: the
+    /// branch merges land on, so a change it has made and not merged is
+    /// not run.
+    Landing(String),
+    /// A seat that never writes to the tree, and so runs in a checkout
+    /// that is not its own (the main checkout, which is the person's):
+    /// the branch checked out there, or `HEAD` where it is on none. That
+    /// checkout stays behind the branch merges land on until the phase
+    /// closes, and the seat cannot bring it forward, so it is held to
+    /// what is committed where it runs, which was merged too.
+    CheckedOut(String),
+}
+
+impl Held {
+    /// The branch, as git names it.
+    pub fn branch(&self) -> &str {
+        match self {
+            Self::Landing(branch) | Self::CheckedOut(branch) => branch,
+        }
+    }
+}
+
+/// One file a tool runs, as git sees it on the branch the caller is held
+/// to and in the caller's worktree: the hash of its content in each, or
+/// `None` where it is not there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunFile {
     pub path: String,
@@ -135,18 +161,37 @@ pub fn differing(files: &[RunFile]) -> Vec<&str> {
         .collect()
 }
 
-/// The refusal of tool `name` while `paths` differ from `base`, the
-/// branch merges land on, with what to do instead.
-pub fn differs_refusal(name: &str, base: &str, paths: &[&str]) -> CliError {
-    CliError::Next {
-        error: Box::new(CliError::Other(format!(
-            "refused: tool {name} runs {}, which your worktree does not hold as {base} does",
-            paths.join(", ")
-        ))),
-        next: format!(
-            "a change to a tool's files runs through `ris tool` once it has merged; \
-             to run the tool now, put each file back as {base} has it"
+/// The refusal of tool `name` while `paths` differ from the branch the
+/// seat is held to, with what the seat does instead: a seat with a
+/// worktree puts the files back, and one that never writes to the tree
+/// goes on without the tool.
+pub fn differs_refusal(name: &str, held: &Held, paths: &[&str]) -> CliError {
+    let paths = paths.join(", ");
+    let (error, next) = match held {
+        Held::Landing(base) => (
+            format!(
+                "refused: tool {name} runs {paths}, which your worktree does not hold as {base} does"
+            ),
+            format!(
+                "a change to a tool's files runs through `ris tool` once it has merged; \
+                 to run the tool now, put each file back as {base} has it"
+            ),
         ),
+        Held::CheckedOut(base) => (
+            format!(
+                "refused: tool {name} runs {paths}, which the checkout you run in does not hold \
+                 as {base} has it committed"
+            ),
+            format!(
+                "go on without the tool: you never write to the tree, and that checkout is the \
+                 person's; the tool runs for you once each file is there as {base} has it, and \
+                 a file the open phase added is there once the phase has closed"
+            ),
+        ),
+    };
+    CliError::Next {
+        error: Box::new(CliError::Other(error)),
+        next,
     }
 }
 

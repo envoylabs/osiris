@@ -1,10 +1,11 @@
 //! `ris tool`: the project's own tools (`ris::tools`), listed, or one
 //! run by name in the caller's worktree.
 
+use ris::config::Role;
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
-use ris::tools::ToolsConfig;
+use ris::tools::{Held, ToolsConfig};
 use ris_core::ids::Actor;
 
 /// `ris tool`: each tool `.osiris/tools.toml` declares, with what it is
@@ -31,9 +32,9 @@ pub(crate) fn list(p: &Project) -> Result<Output, CliError> {
 /// refused with the names it does; a seat whose role never writes to the
 /// tree is refused a tool not declared to only read
 /// (`ris::tools::refused`); a seat is refused a tool while a file it
-/// `runs` differs in its worktree from the branch merges land on
-/// (`ris::tools::differing`); a tool that exits other than zero fails,
-/// with what it printed.
+/// `runs` differs in its worktree from the branch the seat is held to
+/// ([`held`], `ris::tools::differing`); a tool that exits other than
+/// zero fails, with what it printed.
 pub(crate) fn run(
     p: &Project,
     actor: &Actor,
@@ -42,22 +43,24 @@ pub(crate) fn run(
 ) -> Result<Output, CliError> {
     let tools = ToolsConfig::read(&p.root)?;
     let tool = tools.named(name)?;
-    if let Actor::Agent(seat) = actor
-        && let Some(role) = p.config.agents.get(&seat.0).map(|a| a.role)
-        && let Some(what) = ris::tools::refused(role, tool)
-    {
-        return Err(CliError::RoleForbids {
-            seat: seat.0.clone(),
-            role,
-            what,
-        });
-    }
-    if matches!(actor, Actor::Agent(_)) && !tool.runs.is_empty() {
-        let base = ris::status::landing_branch(p, &p.load()?)?;
-        let files = run_files(p, &base, &tool.runs);
-        let differing = ris::tools::differing(&files);
-        if !differing.is_empty() {
-            return Err(ris::tools::differs_refusal(name, &base, &differing));
+    if let Actor::Agent(seat) = actor {
+        let role = p.config.agents.get(&seat.0).map(|a| a.role);
+        if let Some(role) = role
+            && let Some(what) = ris::tools::refused(role, tool)
+        {
+            return Err(CliError::RoleForbids {
+                seat: seat.0.clone(),
+                role,
+                what,
+            });
+        }
+        if !tool.runs.is_empty() {
+            let held = held(p, role)?;
+            let files = run_files(p, held.branch(), &tool.runs);
+            let differing = ris::tools::differing(&files);
+            if !differing.is_empty() {
+                return Err(ris::tools::differs_refusal(name, &held, &differing));
+            }
         }
     }
     let (status, output) = ris::checks::run_sh(&p.work, &ris::tools::sh_args(name, tool, args))?;
@@ -79,6 +82,21 @@ pub(crate) fn run(
             output,
         },
     ))
+}
+
+/// The branch a seat of `role` is held to for the files a tool `runs`. A
+/// seat that never writes to the tree has no worktree, and runs in a
+/// checkout it cannot bring forward: it is held to the branch checked
+/// out where it runs. Any other seat is held to the branch merges land
+/// on.
+fn held(p: &Project, role: Option<Role>) -> Result<Held, CliError> {
+    if role.is_some_and(|r| !r.writes()) {
+        ris::git::git(&p.work, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .map(Held::CheckedOut)
+            .map_err(CliError::Other)
+    } else {
+        ris::status::landing_branch(p, &p.load()?).map(Held::Landing)
+    }
 }
 
 /// Each of the files a tool `runs`, as git sees it on `base` and in the

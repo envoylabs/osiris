@@ -399,7 +399,16 @@ change. The command runs the worktree's copy of what it runs, so `ris`
 refuses a seat the tool while a file named in `runs` differs in its
 worktree, committed or not, from the branch merges land on (the
 phase's branch), naming the file: a change to a tool's script runs
-through `ris tool` once it has merged. `ris` does not read the command
+through `ris tool` once it has merged. An auditor and an advisor have
+no worktree: they run in the main checkout, which stays on the main
+line until the phase closes, and cannot bring it forward. So `ris`
+holds such a seat to the branch checked out where it runs, and not to
+the phase's branch: it runs a script as that branch has it committed,
+which is the copy from before the open phase where the phase changed
+it, and is refused the tool only while the file there is changed and
+not committed, or missing, as a script the open phase added is until
+the phase closes. The refusal tells it to go on without the tool, since
+it cannot change the file. `ris` does not read the command
 to find the files it runs, so a file `runs` does not name is not
 checked. You, running `ris tool` yourself, run the worktree's copy. A seat may not write `.osiris/tools.toml`, as it may not write
 the checks file: a seat that could declare a tool could run anything

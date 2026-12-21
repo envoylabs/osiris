@@ -166,6 +166,67 @@ fn a_seat_is_refused_a_tool_whose_script_its_worktree_holds_changed() {
     std::fs::remove_dir_all(&p.root).unwrap();
 }
 
+/// A tool that only reads, and runs a script of the repository.
+const LOOKS: &str = "\
+[tools.look]
+command = \"sh tools/look.sh\"
+about = \"runs a script that only reads\"
+reads_only = true
+runs = [\"tools/look.sh\"]
+";
+
+#[test]
+fn a_seat_with_no_worktree_runs_a_script_as_the_checkout_it_runs_in_has_it_committed() {
+    let p = project("reader", Some(LOOKS));
+    let git = |args: &[&str]| ris::git::git(&p.root, args).unwrap();
+    crate::cmd::own::git_repo(&p);
+    let script = p.root.join("tools/look.sh");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "printf main\n").unwrap();
+    crate::cmd::own::commit(&p, &["tools/look.sh"], "the script");
+    git(&["branch", "phase/P-1"]);
+    crate::cmd::own::open(&p, "tools");
+    // The phase changes the script, and the main checkout stays behind
+    // the phase's branch, as it does until the phase closes.
+    git(&["checkout", "-q", "-b", "rook"]);
+    std::fs::write(&script, "printf phase\n").unwrap();
+    crate::cmd::own::commit(&p, &["tools/look.sh"], "the change");
+    git(&["branch", "-f", "phase/P-1", "HEAD"]);
+    git(&["checkout", "-q", "main"]);
+    let by = |name: &str| {
+        run(&p, &seat(name), "look", &[])
+            .map(|out| out.text)
+            .map_err(|e| e.to_string())
+    };
+    // An auditor and an advisor run the copy committed where they run.
+    for reader in ["wren", "owl"] {
+        assert_eq!(by(reader), Ok("main".to_owned()), "{reader}");
+    }
+    // A seat that writes is held to the phase's branch, there as in a
+    // worktree of its own.
+    let builder = by("rook").unwrap_err();
+    assert!(
+        builder.contains("which your worktree does not hold as phase/P-1 does"),
+        "{builder}"
+    );
+    // Changed there and not committed, or missing there (as a script the
+    // phase added is until the close): refused, with a next step for a
+    // seat that cannot write.
+    let refused = Err(
+        "refused: tool look runs tools/look.sh, which the checkout you run in does not hold \
+         as main has it committed\n  \
+         next: go on without the tool: you never write to the tree, and that checkout is the \
+         person's; the tool runs for you once each file is there as main has it, and \
+         a file the open phase added is there once the phase has closed"
+            .to_owned(),
+    );
+    std::fs::write(&script, "printf changed\n").unwrap();
+    assert_eq!(by("wren"), refused);
+    std::fs::remove_file(&script).unwrap();
+    assert_eq!(by("owl"), refused);
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
 #[test]
 fn the_list_names_each_tool_with_what_it_is_for_and_a_project_with_no_file_has_none() {
     let p = project("list", Some(TOOLS));
