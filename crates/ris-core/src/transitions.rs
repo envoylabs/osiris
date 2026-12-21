@@ -63,6 +63,12 @@ pub enum CommandKind {
     /// The raiser writing a decision sent back to it again: its
     /// question, its options and its case.
     Rewrite,
+    /// An auditor recording its reading of an open decision against the
+    /// points of the standard that only a reader checks.
+    ReadDecision,
+    /// Recording that a substantive decision was refused as a seat
+    /// raised it, for how it was written.
+    RaiseRefused,
     /// The person replacing an item that has not been started with
     /// another.
     Supersede,
@@ -141,6 +147,8 @@ impl CommandKind {
         Self::Explain,
         Self::SendBack,
         Self::Rewrite,
+        Self::ReadDecision,
+        Self::RaiseRefused,
         Self::Supersede,
         Self::Retire,
         Self::BringIn,
@@ -323,6 +331,10 @@ pub const DECISION: &[(DecisionStateKind, CommandKind, Move<DecisionStateKind>)]
         // again, which puts it back in the queue.
         (S::Open, C::SendBack, Move::To(S::SentBack)),
         (S::SentBack, C::Rewrite, Move::To(S::Open)),
+        // An auditor reads a decision while it is in the person's queue,
+        // and again when its case is replaced; reading changes nothing
+        // of it.
+        (S::Open, C::ReadDecision, Move::Stay),
         // Taken and Superseded: nothing. A new decision supersedes.
     ]
 };

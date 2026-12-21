@@ -78,6 +78,22 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
             "record a review of the phase: an auditor does, once for each kind",
         );
     }
+    // So is the reading of a decision written for the person: the seats
+    // that write decisions do not grade them.
+    if let (
+        Cmd::Decision {
+            action: DecisionCmd::Read(_),
+        },
+        Some(role),
+    ) = (command, role_of(&name.0))
+        && role != Role::Auditor
+    {
+        return refuse(
+            &name.0,
+            role,
+            "record the reading of a decision: an auditor does, as it reads the phase's queue",
+        );
+    }
     // Tagging an item for a phase is planning: the person's, and the
     // advisor's beside them.
     if let (

@@ -196,13 +196,24 @@ fn the_rules_send_a_seat_to_the_skill_on_writing_a_decision() {
     }
     let auditor = section("An auditor's seat\n");
     for part in [
-        "against the skill on writing one (`ris skill osiris-decide`)",
-        "An auditor reads the open phase's queued decisions as it reads its items",
-        "Where a question or an option cannot be answered without reading the code, it sends the seat that raised the decision a finding",
+        "in the skill on writing one (`ris skill osiris-decide`)",
+        "An auditor reads each queued decision another seat wrote for the person, once it has its case, as it reads its items",
+        "against the points of the checklist that only a reader checks",
+        "ris decision read D-4 --fails answered-alone --fails one-thing",
+        "A failed reading goes to the seat that raised the decision as a finding about the decision's item",
     ] {
         assert!(
             auditor.contains(part),
             "an auditor's rules do not say: {part}"
+        );
+    }
+    // The rules name each point an auditor may fail a decision on, as
+    // the command takes it.
+    for point in ris_core::standard::ReaderPoint::ALL {
+        let named = format!("`{}`", point.name());
+        assert!(
+            auditor.contains(&named),
+            "an auditor's rules do not name {named}"
         );
     }
 }

@@ -353,16 +353,36 @@ a higher risk for the files it changed (`ris audit --file <path>
 merge, it adds an item for it (`ris item add "..."`). A later run that
 passes takes the failure off the list.
 
-An auditor reads the open phase's queued decisions as it reads its
-items, each as the person will (`ris eli5 D-n`), against the skill on
-writing one (`ris skill osiris-decide`). Where a question or an option cannot be
-answered without reading the code, it sends the seat that raised the
-decision a finding about the decision's item. A queued decision's
-question and options are written again only once the person sends it
-back (`ris decision rewrite`), so until then what the person reads
-there stays as it was raised. That seat attaches the case
-again (`ris decision explain`, which replaces the case), and the case
-opens by restating the question and each option in plain words.
+An auditor reads each queued decision another seat wrote for the
+person, once it has its case, as it reads its items: `ris audit` lists
+those to read. It reads each as the person will (`ris eli5 D-n`),
+against the points of the checklist that only a reader checks, in the
+skill on writing one (`ris skill osiris-decide`), and records the
+reading:
+
+```
+ris decision read D-4                          # it passes every point
+ris decision read D-4 --fails answered-alone --fails one-thing \
+  --finding "what its raiser is to change"     # the points it fails
+```
+
+The points are named `facts-checked`, `answered-alone`, `options-seen`,
+`commands-named`, `summary-walks` and `one-thing`, in the order the
+checklist gives them. A failed reading goes to the seat that raised the
+decision as a finding about the decision's item, with the points and
+the auditor's words: no `ris send` is needed beside it. A queued
+decision's question and options are written again only once the person
+sends it back (`ris decision rewrite`), so until then what the person
+reads there stays as it was raised. That seat attaches the case again
+(`ris decision explain`, which replaces the case), and the case opens
+by restating the question and each option in plain words. `ris audit`
+then lists the decision to read again. `ris metrics` counts, for a
+phase and by the seat that raised them, the decisions raised, those
+that passed their first reading, those whose case was replaced and
+those `ris` refused as they were raised; `ris phase review` gives the
+person the same in one line, and lists the queued decisions not read
+and those failed, before they start on the queue. The aim is that no
+decision reaches the person that an auditor failed.
 
 What an auditor looks for in the code is in three skills osiris ships,
 each a procedure over a change set: the review (`ris skill

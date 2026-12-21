@@ -536,6 +536,7 @@ fn phase_of_items(
         items_added,
         decisions_raised,
         decisions_taken,
+        decisions_written: crate::standard::by_seat(&l.log, &during),
         steps: counts
             .steps
             .into_iter()
@@ -547,6 +548,14 @@ fn phase_of_items(
             .map(|(k, n)| (name(&k), n))
             .collect(),
     }
+}
+
+/// How the substantive decisions seats raised while `phase` was open
+/// were written, every seat's together: the sum of what the phase's
+/// measurements give by seat.
+pub fn decisions_written(l: &Loaded, phase: PhaseId) -> DecisionsWritten {
+    let during: Vec<&Event> = during(&l.log, phase).collect();
+    crate::standard::total(crate::standard::by_seat(&l.log, &during).values())
 }
 
 /// The events written while `phase` was open: from each of its

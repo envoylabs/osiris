@@ -628,6 +628,12 @@ pub struct AuditQueue {
     /// over refused. Each joins `queue` once its seat hands it over
     /// again. Empty with none, and for the person.
     pub awaiting_commit: Vec<AwaitingCommit>,
+    /// The queued decisions the seat has to read against the checklist
+    /// of the skill on writing a decision: those another seat wrote for
+    /// the person that have their case and that no auditor has read as
+    /// they stand, oldest first, whatever phase raised them. Empty with
+    /// none, and for the person.
+    pub decisions_to_read: Vec<UnreadDecision>,
 }
 
 /// A done item that waits for its commit, and the seat that holds it.
@@ -919,6 +925,44 @@ pub enum OnTip {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct DecisionRef {
     pub decision: DecisionId,
+}
+
+/// `ris decision read`: an auditor's reading of a queued decision,
+/// recorded.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct DecisionRead {
+    pub decision: DecisionId,
+    /// The auditor that read it.
+    pub by: AgentName,
+    /// The points it fails, of those only a reader checks; empty where
+    /// it passed.
+    pub failed: Vec<ris_core::standard::ReaderPoint>,
+    /// The finding sent to its raiser; absent where it passed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<MessageId>,
+}
+
+/// A queued decision whose reading by an auditor, as it stands, failed.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FailedReading {
+    pub decision: DecisionId,
+    /// The seat that raised it.
+    pub raised_by: AgentName,
+    /// The auditor that read it.
+    pub read_by: AgentName,
+    pub failed: Vec<ris_core::standard::ReaderPoint>,
+}
+
+/// A queued decision an auditor has to read, or has not read as it
+/// stands.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct UnreadDecision {
+    pub decision: DecisionId,
+    /// The seat that raised it.
+    pub raised_by: AgentName,
+    /// Whether it has a case to read; one with none is read once its
+    /// raiser attaches it.
+    pub explained: bool,
 }
 
 /// `ris decision follow-ups`: the taken substantive decisions with no
@@ -1347,6 +1391,16 @@ pub struct PhaseReviewed {
     /// Where each check that runs after merges stands on the head of the
     /// phase's work; empty with no such check.
     pub after_merge: Vec<AfterMergeCheck>,
+    /// How the substantive decisions seats raised while the phase was
+    /// open were written, every seat's together; `ris metrics` gives
+    /// them by seat.
+    pub decisions_written: metrics::DecisionsWritten,
+    /// The decisions that were in the queue as the review began that no
+    /// auditor had read as they stood, oldest first.
+    pub decisions_unread: Vec<UnreadDecision>,
+    /// Those in the queue as the review began whose reading had failed,
+    /// oldest first.
+    pub decisions_failed: Vec<FailedReading>,
 }
 
 /// `ris phase close`.
@@ -2047,6 +2101,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("decision explain", g.subschema_for::<DecisionRef>()),
         ("decision send-back", g.subschema_for::<DecisionRef>()),
         ("decision rewrite", g.subschema_for::<DecisionRef>()),
+        ("decision read", g.subschema_for::<DecisionRead>()),
         ("decision follow-ups", g.subschema_for::<FollowUps>()),
         ("decision follow", g.subschema_for::<FollowUpRef>()),
         ("decision unfollow", g.subschema_for::<FollowUpRef>()),

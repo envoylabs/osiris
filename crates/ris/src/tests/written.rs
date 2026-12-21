@@ -196,6 +196,38 @@ pub(crate) fn raise(
     }
 }
 
+/// `ris decision explain D-<decision>` by `by`, for a decision of two
+/// options: a summary that says what happens today, a point for the
+/// first option and one against the second.
+pub(crate) fn explain(decision: u32, by: Actor) -> Command {
+    Command::Explain {
+        decision: DecisionId(decision),
+        by,
+        summary: text("Today the merge waits; the question is whether it goes on"),
+        pros: vec![(0, text("nothing changes for the person"))],
+        cons: vec![(1, text("a merge may land unseen"))],
+        why: text("the first is what the person knows"),
+    }
+}
+
+/// `ris decision read D-<decision>` by the seat `by`: passed where
+/// `fails` is empty, and otherwise `--fails` each of them with a
+/// finding.
+pub(crate) fn read(decision: u32, by: &str, fails: &[ris_core::standard::ReaderPoint]) -> Command {
+    Command::ReadDecision {
+        decision: DecisionId(decision),
+        by: seat(by),
+        verdict: if fails.is_empty() {
+            ris_core::command::Verdict::Passed
+        } else {
+            ris_core::command::Verdict::Failed {
+                points: fails.to_vec(),
+                finding: text("say which option is what happens now"),
+            }
+        },
+    }
+}
+
 /// The person's `ris decide D-<decision> --choose <option>`, with
 /// `rationale`.
 pub(crate) fn decide(decision: u32, option: usize, rationale: &str) -> Command {

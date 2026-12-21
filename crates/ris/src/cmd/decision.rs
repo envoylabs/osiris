@@ -1,17 +1,21 @@
 //! Decisions: `ris decision raise`, `explain` and `rewrite`, `ris
 //! eli5`, and the person's `ris decide` and `ris decision send-back`.
 
+use itertools::Itertools;
 use ris::project::{CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
-use ris_core::command::{Choice, Command};
+use ris_core::Refusal;
+use ris_core::command::{Choice, Command, Verdict};
+use ris_core::event::Structure;
 use ris_core::ids::{Actor, DecisionId, ItemId};
 use ris_core::primitives::{DecisionClass, FollowUp};
+use ris_core::standard::{Fault, ReaderPoint};
 use ris_core::text::Text;
 
-use super::id_list;
+use super::{agent_only, id_list};
 use crate::{
-    DecisionCase, DecisionExplain, DecisionFollowed, DecisionRaise, DecisionRewrite,
+    DecisionCase, DecisionExplain, DecisionFollowed, DecisionRaise, DecisionRead, DecisionRewrite,
     DecisionWording,
 };
 
@@ -168,7 +172,7 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
     }
     let (question, options) = wording(p, &d.wording)?;
     let rationale = p.text("rationale", &d.rationale)?;
-    let (l, _) = p.run(&Command::DecisionRaise {
+    let raised = p.run(&Command::DecisionRaise {
         by: actor.clone(),
         about: d.about,
         class,
@@ -176,7 +180,13 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
         options,
         recommended: d.wording.recommend,
         rationale,
-    })?;
+    });
+    let (l, _) = match raised {
+        Err(CliError::Refused(Refusal::NotAsADecisionIsWritten { faults })) => {
+            return Err(refused_as_written(p, actor, faults));
+        }
+        raised => raised?,
+    };
     let id = *l.state.decisions.keys().last().expect("just raised");
     let text = match class {
         DecisionClass::Mechanical => format!("{id} taken: option {}", d.wording.recommend),
@@ -188,6 +198,72 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
         ),
     };
     Ok(Output::of(text, &schema::DecisionRef { decision: id }))
+}
+
+/// The refusal of a decision `actor` raised, for the `faults` in how it
+/// is written, once the log records that it was refused: the record is
+/// what `ris metrics` counts. Where the record cannot be written, that
+/// failure is the error.
+fn refused_as_written(p: &mut Project, actor: &Actor, faults: Vec<Fault>) -> CliError {
+    let recorded = p.run(&Command::RaiseRefused {
+        by: actor.clone(),
+        points: faults.iter().map(|fault| fault.point).unique().collect(),
+    });
+    match recorded {
+        Ok(_) => CliError::Refused(Refusal::NotAsADecisionIsWritten { faults }),
+        Err(e) => e,
+    }
+}
+
+/// `ris decision read`: an auditor records its reading of a queued
+/// decision, passed or with the points it fails; a failed one goes to
+/// the decision's raiser as a finding.
+pub(crate) fn read(p: &mut Project, actor: &Actor, r: &DecisionRead) -> Result<Output, CliError> {
+    let by = agent_only(actor)?;
+    let verdict = match &r.finding {
+        Some(finding) => Verdict::Failed {
+            points: r.fails.clone(),
+            finding: p.text("body", &finding_body(r.decision, &r.fails, finding))?,
+        },
+        None => Verdict::Passed,
+    };
+    let (l, events) = p.run(&Command::ReadDecision {
+        decision: r.decision,
+        by: by.clone(),
+        verdict,
+    })?;
+    let sent = events.iter().find_map(|e| match &e.structure {
+        Structure::MessageSent { message, to, .. } => Some((*message, to.clone())),
+        _ => None,
+    });
+    let left = ris::standard::to_read_by(&l, &by).len();
+    Ok(Output::of(
+        render::decision_read(r.decision, &by, sent.as_ref(), left),
+        &schema::DecisionRead {
+            decision: r.decision,
+            by,
+            failed: r.fails.clone(),
+            finding: sent.map(|(message, _)| message),
+        },
+    ))
+}
+
+/// What a failed reading of `decision` sends its raiser: the points it
+/// fails, as the skill's checklist states them, then the auditor's
+/// `finding`, then what the raiser does next.
+fn finding_body(decision: DecisionId, fails: &[ReaderPoint], finding: &str) -> String {
+    let points = fails
+        .iter()
+        .map(|point| format!("- {}", point.said()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "{decision}, as the person will read it, fails the checklist of `ris skill {}`:\n\
+         {points}\n{finding}\n\
+         next: attach its case again with `ris decision explain {decision}`, opening with the \
+         question and each option restated in plain words; it is read again then",
+        ris_core::standard::SKILL
+    )
 }
 
 /// `ris decision follow-ups`: the queue of taken decisions nothing is

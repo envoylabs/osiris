@@ -128,3 +128,24 @@ fn every_point_is_said_in_its_own_words() {
         assert!(!said[..n].contains(words), "{words} is said twice");
     }
 }
+
+#[test]
+fn a_reader_s_point_is_taken_by_its_name_and_recorded_under_it() {
+    for point in ReaderPoint::ALL {
+        assert_eq!(point.name().parse::<ReaderPoint>(), Ok(*point));
+        // The record names it as the command does, with `_` for `-`.
+        assert_eq!(
+            serde_json::to_value(point).unwrap(),
+            serde_json::Value::String(point.name().replace('-', "_"))
+        );
+    }
+}
+
+#[test]
+fn a_word_that_names_no_reader_s_point_is_refused_with_every_name_and_what_it_says() {
+    let refusal = "plain".parse::<ReaderPoint>().unwrap_err();
+    for point in ReaderPoint::ALL {
+        let line = format!("  {}: {}", point.name(), point.said());
+        assert!(refusal.contains(&line), "{refusal}");
+    }
+}

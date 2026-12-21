@@ -832,6 +832,7 @@ impl State {
                     state: DecisionState::Open,
                     explained: None,
                     follow_up: FollowUp::Unrecorded,
+                    read: None,
                 };
                 self.decision_raised(raised);
             }
@@ -849,6 +850,19 @@ impl State {
                         cons: cons.clone(),
                     });
             }
+            Structure::DecisionRead {
+                decision,
+                by,
+                failed,
+            } => {
+                self.decision_mut(seq, *decision)?.read = Some(crate::primitives::Reading {
+                    at: seq,
+                    by: by.clone(),
+                    failed: failed.clone(),
+                });
+            }
+            // A refusal raised nothing: it is in the log to be counted.
+            Structure::DecisionRefused { .. } => {}
             Structure::DecisionTaken {
                 decision,
                 by,

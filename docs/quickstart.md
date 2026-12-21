@@ -946,6 +946,22 @@ and it comes back to your queue under the same number. The wording it
 replaced stays in the log. Until then `ris summary` shows it as being
 written again and not as waiting on you, and `ris decide` refuses it.
 
+How well the queue is written is measured. An auditor reads each
+decision a seat wrote for you, once it has its case, against the
+points of the skill on writing one that only a reader can check, and
+records the reading (`ris decision read D-n`, with `--fails <point>
+--finding "..."` for the points it fails); a failed one goes to the
+seat that raised it, which attaches the case again, and the auditor
+reads it again. `ris phase review` opens with the phase's figures in
+one line, before it walks the queue: the decisions seats raised, those
+that passed the auditor's reading at the first attempt, those whose
+case was replaced, and those `ris` refused as they were raised. Under
+it are the queued decisions no auditor has read as they stand and
+those an auditor failed, so you know which to read with more care.
+`ris metrics P-n` gives the same figures by the seat that raised the
+decisions, under `decisions written`. The aim is that no decision
+reaches you that the auditor failed.
+
 Your answer then has to become work, and `ris decide` says how it
 will. A decision about an item still in the work, answered by one of
 its offered options, is carried out by that item, and `ris decide`

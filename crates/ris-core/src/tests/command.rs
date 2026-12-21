@@ -1,7 +1,6 @@
 use super::*;
 use crate::ids::PhaseId;
 use crate::primitives::PhaseState;
-use crate::standard::Point;
 use crate::text::Policy;
 use crate::transitions::PhaseStateKind;
 
@@ -257,6 +256,8 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::Explain
         | CommandKind::SendBack
         | CommandKind::Rewrite
+        | CommandKind::ReadDecision
+        | CommandKind::RaiseRefused
         | CommandKind::PhaseOpen
         | CommandKind::PhaseClose
         | CommandKind::PhaseReview
@@ -3304,4 +3305,163 @@ fn a_decision_written_again_is_held_to_how_one_is_written() {
             ]
         })
     );
+}
+
+/// heron's case for D-1, of two options, as the standard has it.
+fn case_of_d1() -> Command {
+    Command::Explain {
+        decision: DecisionId(1),
+        by: Actor::Agent(agent("heron")),
+        summary: t("Today ris takes a; the question is which way"),
+        pros: vec![(0, t("simple"))],
+        cons: vec![(1, t("slow"))],
+        why: t("a is cheaper to reverse"),
+    }
+}
+
+/// `by`'s reading of D-1: passed with no point, failed with any.
+fn reading(by: &str, fails: &[ReaderPoint]) -> Command {
+    Command::ReadDecision {
+        decision: DecisionId(1),
+        by: agent(by),
+        verdict: if fails.is_empty() {
+            Verdict::Passed
+        } else {
+            Verdict::Failed {
+                points: fails.to_vec(),
+                finding: t("say which option is what happens now"),
+            }
+        },
+    }
+}
+
+#[test]
+fn an_auditor_s_reading_of_a_decision_is_of_the_case_it_has() {
+    // D-1 is heron's substantive decision on I-1, with no case yet.
+    let h = item_in(ItemStateKind::Blocked);
+    assert_eq!(
+        h.after(&reading("wren", &[])).map(|_| ()),
+        Err(Refusal::NoCaseToRead(DecisionId(1)))
+    );
+    let explained = h.after(&case_of_d1()).unwrap();
+    assert_eq!(explained.state.decisions[&DecisionId(1)].reading(), None);
+    assert_eq!(
+        explained.after(&reading("heron", &[])).map(|_| ()),
+        Err(Refusal::ReadOwnDecision(DecisionId(1)))
+    );
+
+    let passed = explained.after(&reading("wren", &[])).unwrap();
+    let read = passed.state.decisions[&DecisionId(1)].reading().unwrap();
+    assert_eq!((&read.by, &read.failed), (&agent("wren"), &Vec::new()));
+    assert_eq!(passed.state.messages.len(), explained.state.messages.len());
+
+    // A case attached after the reading is not the one that was read,
+    // and it is read again.
+    let replaced = passed.after(&case_of_d1()).unwrap();
+    assert_eq!(replaced.state.decisions[&DecisionId(1)].reading(), None);
+    let again = replaced
+        .after(&reading("wren", &[ReaderPoint::OneThing]))
+        .unwrap();
+    assert_eq!(
+        again.state.decisions[&DecisionId(1)]
+            .reading()
+            .map(|read| read.failed.clone()),
+        Some(vec![ReaderPoint::OneThing])
+    );
+    assert_eq!(State::fold(&again.log).unwrap(), again.state);
+}
+
+#[test]
+fn a_failed_reading_goes_to_the_raiser_as_a_finding_about_the_decision_s_item() {
+    let explained = item_in(ItemStateKind::Blocked)
+        .after(&case_of_d1())
+        .unwrap();
+    let failed = explained
+        .after(&reading("wren", &[ReaderPoint::OptionsSeen]))
+        .unwrap();
+    let sent = failed.state.messages.last().unwrap();
+    assert_eq!(
+        (&sent.from, &sent.to, sent.kind, sent.about),
+        (
+            &Actor::Agent(agent("wren")),
+            &agent("heron"),
+            MessageKind::Finding,
+            Some(ItemId(1))
+        )
+    );
+    assert_eq!(
+        failed.state.messages.len(),
+        explained.state.messages.len() + 1
+    );
+    // A reading that fails names what it fails.
+    let pointless = Command::ReadDecision {
+        decision: DecisionId(1),
+        by: agent("wren"),
+        verdict: Verdict::Failed {
+            points: Vec::new(),
+            finding: t("unclear"),
+        },
+    };
+    assert_eq!(
+        explained.after(&pointless).map(|_| ()),
+        Err(Refusal::FailedReadingNamesNoPoint(DecisionId(1)))
+    );
+}
+
+#[test]
+fn a_reading_is_of_an_open_decision_a_seat_wrote() {
+    let explained = item_in(ItemStateKind::Blocked)
+        .after(&case_of_d1())
+        .unwrap();
+    // Taken, it is no longer in the person's queue to be read.
+    let taken = explained
+        .after(&Command::Decide {
+            decision: DecisionId(1),
+            by: Actor::Person,
+            chosen: Choice::Option(0),
+            rationale: t("the first"),
+        })
+        .unwrap();
+    assert!(matches!(
+        taken.after(&reading("wren", &[])).map(|_| ()),
+        Err(Refusal::IllegalDecisionTransition { .. })
+    ));
+    // The person's own is held to no standard: D-2 is theirs.
+    let own = explained
+        .after(&Command::DecisionRaise {
+            by: Actor::Person,
+            about: None,
+            class: DecisionClass::Substantive,
+            question: t("Which way?"),
+            options: vec![t("a"), t("b")],
+            recommended: 0,
+            rationale: t(""),
+        })
+        .unwrap();
+    assert_eq!(
+        own.after(&Command::ReadDecision {
+            decision: DecisionId(2),
+            by: agent("wren"),
+            verdict: Verdict::Passed,
+        })
+        .map(|_| ()),
+        Err(Refusal::ReadIsOfASeatsDecision(DecisionId(2)))
+    );
+}
+
+#[test]
+fn a_refused_raise_is_recorded_and_raises_nothing() {
+    let h = item_in(ItemStateKind::Claimed);
+    let refused = h
+        .after(&Command::RaiseRefused {
+            by: Actor::Agent(agent("heron")),
+            points: vec![Point::NoId, Point::NoPath],
+        })
+        .unwrap();
+    assert!(matches!(
+        refused.log.last().unwrap().structure,
+        Structure::DecisionRefused { ref points, .. } if *points == [Point::NoId, Point::NoPath]
+    ));
+    assert_eq!(refused.state.decisions, h.state.decisions);
+    assert_eq!(State::fold(&refused.log).unwrap(), refused.state);
 }

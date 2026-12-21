@@ -75,6 +75,28 @@ pub fn run(
     if walk {
         writeln!(out, "{state}\n")?;
     }
+    // How the queue is written, before the person starts on it.
+    let decisions_written = crate::render::metrics::decisions_written(&l, phase);
+    let decisions_unread: Vec<schema::UnreadDecision> = crate::standard::unread(&l)
+        .into_iter()
+        .map(crate::render::unread_json)
+        .collect();
+    let decisions_failed: Vec<schema::FailedReading> = crate::standard::failed(&l)
+        .into_iter()
+        .map(crate::render::failed_json)
+        .collect();
+    if walk {
+        writeln!(
+            out,
+            "{}\n",
+            crate::render::decisions_written(
+                phase,
+                &decisions_written,
+                &decisions_unread,
+                &decisions_failed
+            )
+        )?;
+    }
     // The decisions, as `ris decide` walks them.
     let before = crate::decide::queue(&l);
     if walk && !before.is_empty() {
@@ -162,6 +184,9 @@ pub fn run(
             reviews,
             raised,
             after_merge,
+            decisions_written,
+            decisions_unread,
+            decisions_failed,
         },
     ))
 }

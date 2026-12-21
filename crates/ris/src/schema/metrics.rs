@@ -100,8 +100,30 @@ pub struct PhaseMetrics {
     pub items_added: Vec<ItemId>,
     pub decisions_raised: usize,
     pub decisions_taken: BTreeMap<String, usize>,
+    /// How the substantive decisions seats raised for the person while
+    /// the phase was open were written, by the seat that raised them; a
+    /// seat that raised none and was refused none is absent.
+    pub decisions_written: BTreeMap<AgentName, DecisionsWritten>,
     pub steps: BTreeMap<String, u64>,
     pub answers: BTreeMap<String, u64>,
+}
+
+/// How the substantive decisions seats raised for the person were
+/// written: counts of one seat's in a phase, or of every seat's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct DecisionsWritten {
+    /// The substantive decisions raised.
+    pub raised: usize,
+    /// Those of them whose first reading by an auditor, against the
+    /// points of the standard only a reader checks, passed.
+    pub passed_first_reading: usize,
+    /// Those of them whose case was attached again after it was first
+    /// attached.
+    pub case_replaced: usize,
+    /// The substantive decisions `ris` refused as they were raised, for
+    /// the points of the standard a program checks. None of them was
+    /// raised, so none is among `raised`.
+    pub refused_at_raising: usize,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

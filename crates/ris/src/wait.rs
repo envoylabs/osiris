@@ -34,7 +34,8 @@ pub fn waits_after(reason: &str, phase_open: bool) -> bool {
 pub fn waits_for(role: Role) -> &'static str {
     match role {
         Role::Auditor => {
-            "an item to review, a review of the phase to do or a decision sent back to write again"
+            "an item to review, a decision to read, a review of the phase to do or a decision \
+             sent back to write again"
         }
         Role::Advisor => "a decision to follow up or one sent back to write again",
         Role::Lead | Role::Builder => {
@@ -51,8 +52,9 @@ pub fn waits_for(role: Role) -> &'static str {
 /// items `ris ready` lists for it, then the taken decisions no seat is
 /// following up; for an advisor those decisions; for an auditor the
 /// open phase's done and merged items it did not write and has not
-/// reviewed, then the kinds of review the phase has none recorded for
-/// once every item of it has merged, as `ris audit` lists them.
+/// reviewed, then the queued decisions it has to read, then the kinds
+/// of review the phase has none recorded for once every item of it has
+/// merged, as `ris audit` lists them.
 pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
     let follow_ups = || {
         l.state
@@ -73,6 +75,7 @@ pub fn queue(l: &Loaded, seat: &AgentName, role: Role) -> Vec<String> {
         Role::Advisor => follow_ups(),
         Role::Auditor => to_review(l, seat)
             .into_iter()
+            .chain(to_read(l, seat))
             .chain(reviews_due(l))
             .collect(),
     };
@@ -110,6 +113,15 @@ fn to_review(l: &Loaded, seat: &AgentName) -> Vec<String> {
         .filter(|i| l.state.awaits_review_by(i, seat))
         .map(|i| i.id.to_string())
         .chain(l.spot_check_due.map(|phase| phase.to_string()))
+        .collect()
+}
+
+/// The queued decisions `seat`, an auditor, has to read, by id
+/// (`crate::standard::to_read_by`).
+fn to_read(l: &Loaded, seat: &AgentName) -> Vec<String> {
+    crate::standard::to_read_by(l, seat)
+        .into_iter()
+        .map(|(d, _)| d.id.to_string())
         .collect()
 }
 

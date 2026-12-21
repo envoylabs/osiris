@@ -27,6 +27,68 @@ fn a_seat_does_not_record_a_phases_push() {
     assert!(forbidden_by_role(&p, &Actor::Person, &command).is_ok());
 }
 
+/// The reading of a decision is an auditor's to record: a seat that
+/// writes decisions is refused by its role, with or without a point
+/// failed, and a point is named by its name.
+#[test]
+fn only_an_auditor_records_the_reading_of_a_decision() {
+    let p = own::project("role-read");
+    let passed = crate::Cli::try_parse_from(["ris", "decision", "read", "D-1"])
+        .unwrap()
+        .command;
+    let failed = crate::Cli::try_parse_from([
+        "ris",
+        "decision",
+        "read",
+        "D-1",
+        "--fails",
+        "one-thing",
+        "--fails",
+        "answered-alone",
+        "--finding",
+        "it asks two things",
+    ])
+    .unwrap()
+    .command;
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let wren = Actor::Agent(AgentName("wren".to_owned()));
+    for command in [&passed, &failed] {
+        let forbidden = forbidden_by_role(&p, &heron, command)
+            .expect_err("a lead does not grade a decision")
+            .to_string();
+        assert!(
+            forbidden.contains("record the reading of a decision: an auditor does"),
+            "{forbidden}"
+        );
+        assert!(forbidden_by_role(&p, &wren, command).is_ok());
+    }
+    // A point failed comes with the finding, and the finding with a
+    // point; a word that names no point is refused with the names.
+    for typed in [
+        &["ris", "decision", "read", "D-1", "--fails", "one-thing"][..],
+        &["ris", "decision", "read", "D-1", "--finding", "unclear"][..],
+    ] {
+        assert!(crate::Cli::try_parse_from(typed).is_err(), "{typed:?}");
+    }
+    let unnamed = crate::Cli::try_parse_from([
+        "ris",
+        "decision",
+        "read",
+        "D-1",
+        "--fails",
+        "plain",
+        "--finding",
+        "unclear",
+    ])
+    .err()
+    .expect("no point is named plain")
+    .to_string();
+    assert!(
+        unnamed.contains("one-thing: It asks one thing."),
+        "{unnamed}"
+    );
+}
+
 /// An advisor's role lets `ris tool` through, listed or run by name:
 /// which tool it may run is the tool's declaration's to say, read as the
 /// command runs (`ris::tools::refused`, tested in `cmd/tests/tool.rs`).

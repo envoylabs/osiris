@@ -39,7 +39,7 @@ pub use work::{Firsts, work_page};
 
 use std::collections::BTreeMap;
 
-use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::ids::{Actor, AgentName, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::{
     Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
     ItemState, Message, PhaseState,
@@ -1217,6 +1217,15 @@ pub fn audit_queue(
         .into_iter()
         .map(|line| format!("\n{line}"))
         .collect::<String>();
+    // The queued decisions an auditor has still to read are its work
+    // too, whatever phase raised them.
+    let to_read: Vec<schema::UnreadDecision> = match actor {
+        Actor::Agent(me) => crate::standard::to_read_by(l, me)
+            .into_iter()
+            .map(unread_json)
+            .collect(),
+        Actor::Person => Vec::new(),
+    };
     let nothing = queue.is_empty() && reviews.is_empty();
     let listed = if nothing {
         "nothing to review".to_owned()
@@ -1246,14 +1255,15 @@ pub fn audit_queue(
     } else {
         format!("spot check due for {phase}: ris audit --spot-check")
     });
-    // The items that wait for their commit follow what is listed, and a
-    // spot check due comes last; where nothing is to review and a spot
-    // check is due, "nothing to review" is left out, since the spot
-    // check is.
-    let head = (!nothing || spot.is_none()).then_some(listed);
+    // The items that wait for their commit follow what is listed, then
+    // the decisions to read, and a spot check due comes last; where no
+    // item or review is listed and a decision is to read or a spot
+    // check is due, "nothing to review" is left out, since they are.
+    let head = (!nothing || (spot.is_none() && to_read.is_empty())).then_some(listed);
     let listed = head
         .into_iter()
         .chain(awaiting.iter().map(awaiting_line))
+        .chain(to_read.iter().map(to_read_line))
         .chain(spot)
         .collect::<Vec<_>>()
         .join("\n");
@@ -1280,8 +1290,107 @@ pub fn audit_queue(
             reviews_due: reviews,
             after_merge_failed: failed,
             awaiting_commit: awaiting,
+            decisions_to_read: to_read,
         }),
     )
+}
+
+/// A queued decision no auditor has read as it stands, and the seat
+/// that raised it, as the JSON gives it.
+pub fn unread_json((d, raiser): (&Decision, &AgentName)) -> schema::UnreadDecision {
+    schema::UnreadDecision {
+        decision: d.id,
+        raised_by: raiser.clone(),
+        explained: d.explained.is_some(),
+    }
+}
+
+/// A queued decision whose reading as it stands failed, with the seat
+/// that raised it, as the JSON gives it.
+pub fn failed_json(
+    (d, raiser, read): (&Decision, &AgentName, &ris_core::primitives::Reading),
+) -> schema::FailedReading {
+    schema::FailedReading {
+        decision: d.id,
+        raised_by: raiser.clone(),
+        read_by: read.by.clone(),
+        failed: read.failed.clone(),
+    }
+}
+
+/// What `ris phase review` says of how the decisions are written,
+/// before the person starts on the queue: the figures of `phase` in one
+/// line, then each queued decision no auditor has read as it stands,
+/// and each whose reading failed with the points it fails.
+pub fn decisions_written(
+    phase: PhaseId,
+    figures: &schema::metrics::DecisionsWritten,
+    unread: &[schema::UnreadDecision],
+    failed: &[schema::FailedReading],
+) -> String {
+    let head = format!(
+        "decisions written in {phase}: {}",
+        crate::standard::line(figures)
+    );
+    let unread = unread.iter().map(|d| {
+        let why = if d.explained {
+            "not read by an auditor as it stands"
+        } else {
+            "not read by an auditor: it has no case yet"
+        };
+        format!("  {} (raised by {}): {why}", d.decision, d.raised_by)
+    });
+    let failed = failed.iter().map(|d| {
+        let points = d
+            .failed
+            .iter()
+            .map(|point| point.said())
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "  {} (raised by {}): failed by {}: {points}",
+            d.decision, d.raised_by, d.read_by
+        )
+    });
+    std::iter::once(head)
+        .chain(unread)
+        .chain(failed)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The line `ris audit` gives a queued decision the seat has to read.
+fn to_read_line(d: &schema::UnreadDecision) -> String {
+    format!(
+        "{id} to read, raised by {}: ris eli5 {id}, against the checklist of ris skill {}; \
+         then ris decision read {id}, with --fails <point> --finding \"...\" for each point it fails",
+        d.raised_by,
+        ris_core::standard::SKILL,
+        id = d.decision
+    )
+}
+
+/// What `ris decision read` says: the reading of `decision` by `by`
+/// recorded, the finding `sent` to its raiser where it failed, and how
+/// many decisions are `left` for the seat to read.
+pub fn decision_read(
+    decision: DecisionId,
+    by: &AgentName,
+    sent: Option<&(ris_core::ids::MessageId, AgentName)>,
+    left: usize,
+) -> String {
+    let outcome = match sent {
+        Some((message, raiser)) => format!(
+            "failed; {message} sent to {raiser} as a finding, and it is read again once its \
+             case is replaced"
+        ),
+        None => "passed".to_owned(),
+    };
+    let next = match left {
+        0 => "no decision is left to read".to_owned(),
+        n => format!("{n} decision(s) left to read: `ris audit` lists them"),
+    };
+    format!("{decision} read by {by}: {outcome}\n  next: {next}")
 }
 
 /// The line `ris audit` gives a done item that waits for its commit:

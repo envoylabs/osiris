@@ -578,6 +578,44 @@ is `plugins and MCP servers: not named in this tool's output`.
   for a send-back of a decision that is
   not open, a rewrite of one that is not sent back, and `ris decide` or
   `ris decision explain` of one that is sent back.
+- `ris decision read D-n`, an auditor's only, records its reading of an
+  open decision another seat raised, with its case, against the points
+  of the standard that only a reader checks. It gives `decision`, `by`,
+  `failed` (the points it fails, from `--fails`; empty where it passed)
+  and, where it failed, `finding`, the id of the message sent to the
+  decision's raiser, a `finding` about the item the decision is about,
+  whose body gives the points, the text of `--finding` and what to do
+  next. A point is typed with `-` and recorded with `_`:
+  `facts_checked`, `answered_alone`, `options_seen`, `commands_named`,
+  `summary_walks`, `one_thing`. It is written as a `decision_read`
+  event (`decision`, `by`, `failed`), with the `message_sent` beside it
+  where it failed. A reading is of the case the decision had: once a
+  `decision_explained` follows it, the decision is unread again. The
+  refusals: `{"read_is_of_a_seats_decision": "D-n"}` (the person raised
+  it), `{"read_own_decision": "D-n"}`, `{"no_case_to_read": "D-n"}`,
+  `{"failed_reading_names_no_point": "D-n"}`, and
+  `illegal_decision_transition` for a decision that is not open.
+  `ris audit` as a seat carries `decisions_to_read`, the open decisions
+  it has to read, oldest first, each with `decision`, `raised_by` and
+  `explained`.
+- How decisions are written, counted. A substantive decision `ris`
+  refuses as a seat raises it, with `not_as_a_decision_is_written`,
+  is written as a `decision_refused` event (`by`, and `points`, each
+  point it failed once); nothing else of it is kept. `ris metrics P-n`
+  carries `decisions_written`, an object by the seat that raised, each
+  with `raised` (the substantive decisions the seat raised while the
+  phase was open), `passed_first_reading` (those whose first
+  `decision_read` passed), `case_replaced` (those with more than one
+  `decision_explained`) and `refused_at_raising` (the seat's
+  `decision_refused` events in the phase); a seat with none of any is
+  absent. `ris phase review` carries `decisions_written`, the same four
+  counts for every seat together; `decisions_unread`, the open
+  substantive decisions seats raised that no auditor has read as they
+  stand, each with `decision`, `raised_by` and `explained` (false where
+  it has no case yet); and `decisions_failed`, those whose reading as
+  they stand failed, each with `decision`, `raised_by`, `read_by` and
+  `failed`. The two lists are of the queue as the review began,
+  whatever phase raised each decision.
 - What follows from a taken substantive decision. A decision record
   carries `carried_by`, the items that carry it out, in id order, when
   there are any, and `follow_up` once it is taken: `state` (`queued`,

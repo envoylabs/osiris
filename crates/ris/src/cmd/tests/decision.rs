@@ -371,3 +371,220 @@ fn a_point_names_its_option_by_number() {
         }
     }
 }
+
+/// heron's `ris decision raise --substantive` about no item, with
+/// `question` and two plain options.
+// Mutable by interface: `ris_core::store::Store::append` takes the
+// store through `&mut self`, so a command that writes takes its
+// project so.
+fn raise_typed(p: &mut Project, question: &str) -> Result<Output, CliError> {
+    super::raise(
+        p,
+        &heron(),
+        &crate::DecisionRaise {
+            wording: crate::DecisionWording {
+                question: question.to_owned(),
+                options: vec!["It waits".to_owned(), "It goes on".to_owned()],
+                recommend: 0,
+            },
+            about: None,
+            substantive: true,
+            rationale: String::new(),
+        },
+    )
+}
+
+/// The refusals of a raise the log records, each as its seat and the
+/// points it was refused for.
+fn refusals_recorded(p: &Project) -> Vec<(Actor, Vec<ris_core::standard::Point>)> {
+    p.load()
+        .unwrap()
+        .log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            ris_core::event::Structure::DecisionRefused { by, points } => {
+                Some((by.clone(), points.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A substantive decision refused for how it is written is refused as
+/// before, and the log then holds the refusal, with each point once, for
+/// `ris metrics` to count; one raised as the standard has it leaves no
+/// such record.
+#[test]
+fn a_raise_refused_for_how_it_is_written_is_recorded_and_still_refused() {
+    use ris_core::standard::Point;
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = own::project("decision-refused");
+    open(&p, "measure");
+    // Two ids in the question are one point, failed twice over.
+    match raise_typed(&mut p, "Does I-7 wait for D-3, as claim_state has it?") {
+        Err(CliError::Refused(ris_core::Refusal::NotAsADecisionIsWritten { faults })) => {
+            assert_eq!(
+                faults.iter().map(|f| f.point).collect::<Vec<_>>(),
+                [Point::NoId, Point::NoCodeName]
+            );
+        }
+        Err(other) => panic!("expected the refusal for how it is written, got {other:?}"),
+        Ok(out) => panic!("expected a refusal, got {}", out.text),
+    }
+    assert_eq!(
+        refusals_recorded(&p),
+        [(heron(), vec![Point::NoId, Point::NoCodeName])]
+    );
+    assert!(p.load().unwrap().state.decisions.is_empty());
+
+    raise_typed(&mut p, "Does the merge wait for the person?").unwrap();
+    assert_eq!(refusals_recorded(&p).len(), 1);
+    let measured = ris::render::metrics::phase(&p.load().unwrap(), ris_core::ids::PhaseId(1)).json;
+    assert_eq!(
+        measured["decisions_written"]["heron"],
+        serde_json::json!({
+            "raised": 1,
+            "passed_first_reading": 0,
+            "case_replaced": 0,
+            "refused_at_raising": 1
+        })
+    );
+}
+
+/// wren's `ris decision read D-1`, failing each of `fails` with
+/// `finding` where one is given.
+// Mutable by interface: `ris_core::store::Store::append` takes the
+// store through `&mut self`, so a command that writes takes its
+// project so.
+fn read_typed(
+    p: &mut Project,
+    fails: &[ris_core::standard::ReaderPoint],
+    finding: Option<&str>,
+) -> Result<Output, CliError> {
+    super::read(
+        p,
+        &Actor::Agent(AgentName("wren".to_owned())),
+        &crate::DecisionRead {
+            decision: DecisionId(1),
+            fails: fails.to_vec(),
+            finding: finding.map(str::to_owned),
+        },
+    )
+}
+
+/// `ris decision read` records a reading and says what is left to read;
+/// a failed one sends the raiser a finding that states the points
+/// failed, the auditor's words and what to do next, and the decision is
+/// read again once its case is replaced.
+#[test]
+fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
+    use ris_core::standard::ReaderPoint;
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = own::project("decision-read");
+    open(&p, "measure");
+    raise_typed(&mut p, "Does the merge wait for the person?").unwrap();
+    let case = Command::Explain {
+        decision: DecisionId(1),
+        by: heron(),
+        summary: p.text("summary", "Today the merge waits").unwrap(),
+        pros: vec![(0, p.text("option.0.pro", "nothing changes").unwrap())],
+        cons: vec![(1, p.text("option.1.con", "a merge lands unseen").unwrap())],
+        why: p.text("why", "It is what the person knows").unwrap(),
+    };
+    run(&p, &case);
+
+    let failed = read_typed(
+        &mut p,
+        &[ReaderPoint::OneThing],
+        Some("it asks about the merge and about the review"),
+    )
+    .unwrap();
+    assert_eq!(
+        failed.text,
+        "D-1 read by wren: failed; M-1 sent to heron as a finding, and it is read again once \
+         its case is replaced\n  next: no decision is left to read"
+    );
+    assert_eq!(
+        failed.json,
+        serde_json::json!({
+            "decision": "D-1", "by": "wren", "failed": ["one_thing"], "finding": "M-1"
+        })
+    );
+    let l = p.load().unwrap();
+    assert_eq!(
+        l.log_text(l.state.messages[0].at, "body"),
+        Some(
+            "D-1, as the person will read it, fails the checklist of `ris skill \
+             osiris-decide`:\n- It asks one thing.\nit asks about the merge and about the \
+             review\nnext: attach its case again with `ris decision explain D-1`, opening with \
+             the question and each option restated in plain words; it is read again then"
+        )
+    );
+
+    // The person's review, as JSON, lists it as failed and gives the
+    // phase's figures.
+    // Mutable by interface: `std::io::Write` writes through `&mut self`,
+    // and the review writes as it goes to one.
+    let mut nowhere = Vec::new();
+    let reviewed = ris::review::run(&mut p, &Actor::Person, "", false, &mut nowhere)
+        .unwrap()
+        .json;
+    assert_eq!(
+        reviewed["decisions_failed"],
+        serde_json::json!([{
+            "decision": "D-1", "raised_by": "heron", "read_by": "wren", "failed": ["one_thing"]
+        }])
+    );
+    assert_eq!(reviewed["decisions_unread"], serde_json::json!([]));
+    assert_eq!(
+        reviewed["decisions_written"],
+        serde_json::json!({
+            "raised": 1,
+            "passed_first_reading": 0,
+            "case_replaced": 0,
+            "refused_at_raising": 0
+        })
+    );
+
+    // Its case replaced, it is wren's to read again, and passes.
+    run(&p, &case);
+    assert_eq!(
+        ris::standard::to_read_by(&p.load().unwrap(), &AgentName("wren".to_owned())).len(),
+        1
+    );
+    let passed = read_typed(&mut p, &[], None).unwrap();
+    assert_eq!(
+        passed.text,
+        "D-1 read by wren: passed\n  next: no decision is left to read"
+    );
+    assert_eq!(
+        passed.json,
+        serde_json::json!({"decision": "D-1", "by": "wren", "failed": []})
+    );
+
+    // The review the person walks gives the figures in one line after
+    // the phase's state and before the queue, which is empty here once
+    // the decision is taken.
+    run(
+        &p,
+        &Command::Decide {
+            decision: DecisionId(1),
+            by: Actor::Person,
+            chosen: ris_core::command::Choice::Option(0),
+            rationale: p.text("rationale", "as it is").unwrap(),
+        },
+    );
+    // Mutable by interface: `std::io::Write` writes through `&mut self`,
+    // and the review writes as it goes to one.
+    let mut screen = Vec::new();
+    ris::review::run(&mut p, &Actor::Person, "the state", true, &mut screen).unwrap();
+    assert_eq!(
+        String::from_utf8(screen).unwrap(),
+        "the state\n\ndecisions written in P-1: 1 raised by seats, 0 passed the auditor's \
+         reading at the first attempt, 1 had the case replaced, 0 refused by ris at raising\n\n"
+    );
+}

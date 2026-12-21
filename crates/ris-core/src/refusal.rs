@@ -97,6 +97,16 @@ pub enum Refusal {
     SendBackNeedsReason(DecisionId),
     /// Only the decision's raiser writes it again.
     RewriteIsForTheRaiser(DecisionId),
+    /// An auditor reads a decision a seat wrote for the person; this
+    /// one the person raised.
+    ReadIsOfASeatsDecision(DecisionId),
+    /// A seat does not read a decision it raised itself.
+    ReadOwnDecision(DecisionId),
+    /// A decision is read with its case; this one has none yet.
+    NoCaseToRead(DecisionId),
+    /// A reading that fails a decision names the points it fails; this
+    /// named none.
+    FailedReadingNamesNoPoint(DecisionId),
     /// Replacing an item is the person's to do.
     SupersedeIsForThePerson(ItemId),
     /// The seat is paused: it takes nothing new until resumed.
@@ -303,6 +313,19 @@ impl Refusal {
             Self::RewriteIsForTheRaiser(d) => {
                 format!("leave it to its raiser: `ris show {d}` names them")
             }
+            Self::ReadIsOfASeatsDecision(_) => {
+                "leave it: what the person writes for themselves is held to no standard".into()
+            }
+            Self::ReadOwnDecision(_) => {
+                "another auditor reads it; take the next decision in `ris audit`".into()
+            }
+            Self::NoCaseToRead(d) => {
+                format!("read it once its raiser has attached the case: `ris show {d}` names them")
+            }
+            Self::FailedReadingNamesNoPoint(d) => format!(
+                "name each point it fails: `ris decision read {d} --fails <point> --finding \
+                 \"<what to change>\"`"
+            ),
             Self::SeatPaused(seat) => {
                 format!("stop here: the person resumes the seat with `ris seat resume {seat}`")
             }
@@ -499,6 +522,22 @@ impl fmt::Display for Refusal {
             }
             Self::RewriteIsForTheRaiser(d) => {
                 write!(f, "refused: only {d}'s raiser writes it again")
+            }
+            Self::ReadIsOfASeatsDecision(d) => {
+                write!(f, "refused: {d} is the person's own, and is not read")
+            }
+            Self::ReadOwnDecision(d) => {
+                write!(
+                    f,
+                    "refused: {d} is your own; an auditor reads others' decisions"
+                )
+            }
+            Self::NoCaseToRead(d) => write!(f, "refused: {d} has no case to read yet"),
+            Self::FailedReadingNamesNoPoint(d) => {
+                write!(
+                    f,
+                    "refused: the reading fails {d} and names no point it fails"
+                )
             }
             Self::SeatPaused(seat) => write!(f, "refused: {seat} is paused by the person"),
             Self::MergeWaitsForUp { seat, item } => write!(

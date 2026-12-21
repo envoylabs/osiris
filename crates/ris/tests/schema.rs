@@ -271,6 +271,20 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "Speed matters here",
         ],
     );
+    // Read by the auditor, who fails it on one point of the checklist.
+    let read = r.ok(
+        wren,
+        &[
+            "decision",
+            "read",
+            "D-2",
+            "--fails",
+            "answered-alone",
+            "--finding",
+            "say what an engine is",
+        ],
+    );
+    assert_eq!(read["decision"], "D-2", "{read}");
     // Sent back as unclear, and written again.
     r.ok(
         None,

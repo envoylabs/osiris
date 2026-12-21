@@ -383,6 +383,21 @@ fn the_decide_skill_s_checklist_holds_every_point_ris_refuses_on() {
     }
 }
 
+/// The checklist states each point only a reader checks in the words
+/// an auditor's failed reading gives the raiser, as an entry of a list.
+#[test]
+fn the_decide_skill_s_checklist_holds_every_point_an_auditor_reads_against() {
+    let said = decide()
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for point in ris_core::standard::ReaderPoint::ALL {
+        let entry = format!("- {} ", point.said());
+        assert!(said.contains(&entry), "the checklist lacks: {entry}");
+    }
+}
+
 /// A decision as the skill writes an example: a fenced block of lines
 /// that each begin with what they hold.
 struct Example {

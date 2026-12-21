@@ -17,7 +17,7 @@ use crate::primitives::{
     WorkKind,
 };
 use crate::refusal::Refusal;
-use crate::standard::{self, Fault};
+use crate::standard::{self, Fault, Point, ReaderPoint};
 use crate::state::State;
 use crate::text::Text;
 use crate::transitions::{
@@ -211,6 +211,24 @@ pub enum Command {
         pros: Vec<(usize, Text)>,
         cons: Vec<(usize, Text)>,
         why: Text,
+    },
+    /// An auditor's reading of an open decision another seat wrote for
+    /// the person, with its case, against the points of the standard
+    /// that only a reader checks. A failed reading is sent to the
+    /// decision's raiser as a finding, about the item the decision is
+    /// about.
+    ReadDecision {
+        decision: DecisionId,
+        by: AgentName,
+        verdict: Verdict,
+    },
+    /// Record that a substantive decision `by` raised was refused for
+    /// the `points` of the standard a program checks. The shell gives
+    /// this after the refusal of a [`Command::DecisionRaise`], with the
+    /// points of that refusal.
+    RaiseRefused {
+        by: Actor,
+        points: Vec<Point>,
     },
     MergeRefused {
         item: ItemId,
@@ -522,6 +540,8 @@ impl Command {
             Self::Decide { .. } => CommandKind::Decide,
             Self::Explain { .. } => CommandKind::Explain,
             Self::SendBack { .. } => CommandKind::SendBack,
+            Self::ReadDecision { .. } => CommandKind::ReadDecision,
+            Self::RaiseRefused { .. } => CommandKind::RaiseRefused,
             Self::Rewrite { .. } => CommandKind::Rewrite,
             Self::CheckStarted { .. } => CommandKind::CheckStarted,
             Self::CheckRan { .. } => CommandKind::CheckRan,
@@ -573,6 +593,18 @@ impl Command {
 pub enum Choice {
     Option(usize),
     Other(Text),
+}
+
+/// What an auditor's reading of a decision found: that it passes every
+/// point only a reader checks, or the points it fails, with the finding
+/// that goes to its raiser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Passed,
+    Failed {
+        points: Vec<ReaderPoint>,
+        finding: Text,
+    },
 }
 
 /// One event's worth of outcome, before it is sealed into the chain.
@@ -796,6 +828,17 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         ),
 
         Command::SendBack { decision, by, why } => send_back(state, kind, *decision, by, why),
+
+        Command::ReadDecision {
+            decision,
+            by,
+            verdict,
+        } => read_decision(state, kind, *decision, by, verdict),
+
+        Command::RaiseRefused { by, points } => Ok(vec![Effect::new(Structure::DecisionRefused {
+            by: by.clone(),
+            points: points.clone(),
+        })]),
 
         Command::Rewrite {
             decision,
@@ -1648,6 +1691,58 @@ fn send_back(
         })
         .with("why", why),
     ])
+}
+
+/// An auditor's reading of an open decision is recorded, and a failed
+/// one goes to the decision's raiser as a finding. What is read is a
+/// decision another seat wrote for the person, with its case: the
+/// person's own is held to no standard, and one with no case is not yet
+/// what the person will read.
+fn read_decision(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &AgentName,
+    verdict: &Verdict,
+) -> Result<Vec<Effect>, Refusal> {
+    if state.paused.contains(by) {
+        return Err(Refusal::SeatPaused(by.clone()));
+    }
+    decision_move(state, decision, kind)?;
+    let d = &state.decisions[&decision];
+    let Actor::Agent(raiser) = &d.by else {
+        return Err(Refusal::ReadIsOfASeatsDecision(decision));
+    };
+    if raiser == by {
+        return Err(Refusal::ReadOwnDecision(decision));
+    }
+    if d.explained.is_none() {
+        return Err(Refusal::NoCaseToRead(decision));
+    }
+    let read = |failed: &[ReaderPoint]| {
+        Effect::new(Structure::DecisionRead {
+            decision,
+            by: by.clone(),
+            failed: failed.to_vec(),
+        })
+    };
+    match verdict {
+        Verdict::Passed => Ok(vec![read(&[])]),
+        Verdict::Failed { points, .. } if points.is_empty() => {
+            Err(Refusal::FailedReadingNamesNoPoint(decision))
+        }
+        Verdict::Failed { points, finding } => Ok(vec![
+            read(points),
+            Effect::new(Structure::MessageSent {
+                message: state.next_message_id(),
+                from: Actor::Agent(by.clone()),
+                to: raiser.clone(),
+                kind: MessageKind::Finding,
+                about: d.about,
+            })
+            .with("body", finding),
+        ]),
+    }
 }
 
 /// The raiser writes a decision sent back to it again, wording and case

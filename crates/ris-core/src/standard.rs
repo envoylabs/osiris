@@ -21,7 +21,7 @@ pub const SKILL: &str = "osiris-decide";
 
 /// One point of the standard that a program checks.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Point {
     OneSentence,
@@ -56,6 +56,91 @@ impl Point {
             Self::Today => "the summary of the case says what happens today, in that word",
             Self::EveryOption => "every option has a point for it or a point against it",
         }
+    }
+}
+
+/// One point of the standard that only a reader checks: what a decision
+/// can pass a program on and still fail the person on. An auditor reads
+/// each queued decision against these and records the ones it fails.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReaderPoint {
+    FactsChecked,
+    AnsweredAlone,
+    OptionsSeen,
+    CommandsNamed,
+    SummaryWalks,
+    OneThing,
+}
+
+impl ReaderPoint {
+    pub const ALL: &[ReaderPoint] = &[
+        Self::FactsChecked,
+        Self::AnsweredAlone,
+        Self::OptionsSeen,
+        Self::CommandsNamed,
+        Self::SummaryWalks,
+        Self::OneThing,
+    ];
+
+    /// The point's name, as a command takes it and as a record gives it
+    /// with `_` for `-`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::FactsChecked => "facts-checked",
+            Self::AnsweredAlone => "answered-alone",
+            Self::OptionsSeen => "options-seen",
+            Self::CommandsNamed => "commands-named",
+            Self::SummaryWalks => "summary-walks",
+            Self::OneThing => "one-thing",
+        }
+    }
+
+    /// The point, as the skill's checklist states it.
+    pub fn said(self) -> &'static str {
+        match self {
+            Self::FactsChecked => "Every fact in the case was checked, and the case says where.",
+            Self::AnsweredAlone => {
+                "The question can be answered by someone who has read nothing else."
+            }
+            Self::OptionsSeen => {
+                "Each option says what the person will see happen, and which one is what \
+                 happens today."
+            }
+            Self::CommandsNamed => {
+                "Every command and flag an option adds or changes is named as typed, and no \
+                 word like form, mechanism or shape stands for it."
+            }
+            Self::SummaryWalks => {
+                "The summary opens with what happened and what is asked, and walks through \
+                 today and then each option from what is typed."
+            }
+            Self::OneThing => "It asks one thing.",
+        }
+    }
+}
+
+impl std::str::FromStr for ReaderPoint {
+    type Err = String;
+
+    /// The point `name` names; the refusal of any other word lists each
+    /// name with what it says.
+    fn from_str(name: &str) -> Result<Self, String> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|point| point.name() == name)
+            .ok_or_else(|| {
+                let each = Self::ALL
+                    .iter()
+                    .map(|point| format!("  {}: {}", point.name(), point.said()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!(
+                    "no point of the checklist is named so; the points a reader checks:\n{each}"
+                )
+            })
     }
 }
 

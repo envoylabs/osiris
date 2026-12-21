@@ -190,6 +190,32 @@ pub struct Decision {
     /// What follows from it once taken.
     #[serde(default)]
     pub follow_up: FollowUp,
+    /// The latest reading of it by an auditor, of whichever case it then
+    /// had; [`Decision::reading`] gives it where it is of the case the
+    /// decision has now.
+    #[serde(default)]
+    pub read: Option<Reading>,
+}
+
+impl Decision {
+    /// The auditor's reading of the decision as it stands: the latest,
+    /// where it was made after the case the decision has now was
+    /// attached. `None` where no auditor has read it as it stands,
+    /// which is so of one with no case.
+    pub fn reading(&self) -> Option<&Reading> {
+        let case = self.explained.as_ref()?;
+        self.read.as_ref().filter(|read| read.at > case.at)
+    }
+}
+
+/// An auditor's reading of a decision against the points of the
+/// standard that only a reader checks: the event that recorded it, who
+/// read, and the points the decision failed, none where it passed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reading {
+    pub at: u64,
+    pub by: AgentName,
+    pub failed: Vec<crate::standard::ReaderPoint>,
 }
 
 /// What follows from a taken substantive decision: the items that carry

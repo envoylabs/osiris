@@ -896,6 +896,12 @@ enum DecisionCmd {
     /// them. It keeps its number and is back in the person's queue; the
     /// earlier wording stays in the log. Its raiser's only.
     Rewrite(DecisionRewrite),
+    /// Record your reading of a queued decision, with its case, against
+    /// the points of `ris skill osiris-decide` that only a reader
+    /// checks: passed, or with --fails the points it fails, which go to
+    /// its raiser as a finding. An auditor's; again once its raiser has
+    /// replaced the case.
+    Read(DecisionRead),
     /// The follow-up queue: substantive decisions taken with nothing
     /// recorded as following from them, oldest first, each with its
     /// question, its answer and who is following it up.
@@ -924,6 +930,21 @@ struct DecisionFollowed {
     /// Nothing is to be queued for it: why, in one line.
     #[arg(long, conflicts_with = "items")]
     none: Option<String>,
+}
+
+#[derive(Args)]
+struct DecisionRead {
+    decision: DecisionId,
+    /// A point the decision fails, by its name, as in `--fails
+    /// one-thing`; a word that names no point is refused with every
+    /// name and what it says. Repeatable. With none, the decision
+    /// passed.
+    #[arg(long = "fails", value_name = "POINT", requires = "finding")]
+    fails: Vec<ris_core::standard::ReaderPoint>,
+    /// What its raiser is to change, in your words: sent to them with
+    /// the points it fails.
+    #[arg(long, requires = "fails")]
+    finding: Option<String>,
 }
 
 #[derive(Args)]
@@ -1380,6 +1401,7 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
                 cmd::decision::send_back(p, actor, *decision, unclear)
             }
             DecisionCmd::Rewrite(r) => cmd::decision::rewrite(p, actor, r),
+            DecisionCmd::Read(r) => cmd::decision::read(p, actor, r),
             DecisionCmd::FollowUps => cmd::decision::follow_ups(p),
             DecisionCmd::Follow { decision } => cmd::decision::follow(p, actor, *decision),
             DecisionCmd::Unfollow { decision } => cmd::decision::unfollow(p, actor, *decision),
