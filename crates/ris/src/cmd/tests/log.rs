@@ -156,6 +156,51 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
     assert_eq!(p.load().unwrap().log.len(), before, "nothing written");
 }
 
+/// A file whose second item the core would refuse, as its goal names a
+/// finding about merged work and does not say whether it corrects it,
+/// is refused by the dry run and by the import, and neither writes the
+/// item before it. Once the item says which, the file is imported whole.
+#[test]
+fn a_backlog_the_core_would_refuse_part_way_is_refused_with_nothing_written() {
+    use ris_core::ids::{Actor, AgentName, ItemId};
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = own::project("import-refused-by-the-core");
+    open(&p, "import");
+    add(&p, "the merged work");
+    own::merged(&p, 1, "commit-of-1");
+    run(
+        &p,
+        &Command::MessageSend {
+            from: Actor::Agent(AgentName("wren".to_owned())),
+            to: AgentName("heron".to_owned()),
+            kind: ris_core::primitives::MessageKind::Finding,
+            about: Some(ItemId(1)),
+            body: p.text("body", "a fault in the merged work").unwrap(),
+        },
+    );
+    let before = p.load().unwrap().log.len();
+    let file = p.root.join("backlog.toml");
+    let source = "[[item]]\ngoal = \"first\"\n\n[[item]]\ngoal = \"Fix what M-1 found\"\n";
+    fs::write(&file, source).unwrap();
+    for dry_run in [true, false] {
+        let why = refused(import(&mut p, &Actor::Person, &file, dry_run));
+        assert!(
+            why.starts_with("refused: nothing was imported; 1 problem(s):\n  item 2: ")
+                && why.contains("`no_rework = true`"),
+            "{why}"
+        );
+        assert_eq!(p.load().unwrap().log.len(), before, "nothing written");
+    }
+
+    fs::write(&file, format!("{source}reworks = \"I-1\"\n")).unwrap();
+    let done = import(&mut p, &Actor::Person, &file, false).unwrap();
+    assert_eq!(done.text, "imported items I-2 to I-3 and decisions none");
+    let l = p.load().unwrap();
+    assert_eq!(l.state.items[&ItemId(3)].reworks, Some(ItemId(1)));
+}
+
 #[test]
 fn closed_phases_export_verify_and_replay() {
     let p = own::project("export");

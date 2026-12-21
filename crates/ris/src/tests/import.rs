@@ -4,14 +4,15 @@
 //! only by the person, is `cmd::log::import`'s, tested in
 //! `cmd/tests/log.rs`.
 
-use ris_core::command::{Choice, Command};
+use ris_core::command::{Choice, Command, Rework, Tag};
 use ris_core::ids::{Actor, CheckId, DecisionId, ItemId};
+use ris_core::primitives::MessageKind;
 use ris_core::text::Policy;
 
 use super::{Plan, Recorded, plan};
 use crate::config::ChecksConfig;
 use crate::project::Loaded;
-use crate::written::{after, loaded, open};
+use crate::written::{add, after, agent, claim, done, loaded, merge, open, retire, seat, text};
 
 /// A file of two items, the second depending on the first by its key,
 /// and three decisions: one taken by an option, one taken by an answer
@@ -238,4 +239,100 @@ rationale = "open"
     assert!(says("decision 1", "needs `recommend`"), "{found:?}");
     assert!(says("decision 2", "not both"), "{found:?}");
     assert!(says("decision 3", "recommend 2"), "{found:?}");
+}
+
+/// A log whose I-1 has merged and has a finding about it, M-1, and whose
+/// I-2 is retired.
+fn merged_with_a_finding_and_a_retired_item() -> Loaded {
+    loaded([
+        open("import"),
+        add("the merged work", Tag::Open),
+        add("the work given up", Tag::Open),
+        claim(1, "heron"),
+        done(1, "heron"),
+        merge(1),
+        Command::MessageSend {
+            from: agent("wren"),
+            to: seat("heron"),
+            kind: MessageKind::Finding,
+            about: Some(ItemId(1)),
+            body: text("a fault in the merged work"),
+        },
+        retire(2, "given up"),
+    ])
+}
+
+/// What each item a plan adds says of the merged work it corrects.
+fn reworks_of(p: &Plan) -> Vec<Rework> {
+    p.commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::ItemAdd { reworks, .. } => Some(*reworks),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the core would refuse when the file is written is a problem of
+/// the file, found by the plan: an item whose goal names a finding about
+/// merged work says whether it corrects that work, by a key of the file
+/// the problem names, and is planned once it says either. The item
+/// before it in the file is planned with it or not at all.
+#[test]
+fn an_item_naming_a_finding_about_merged_work_says_whether_it_corrects_it() {
+    let l = merged_with_a_finding_and_a_retired_item();
+    let file = |said: &str| {
+        format!("[[item]]\ngoal = \"first\"\n\n[[item]]\ngoal = \"Fix what M-1 found\"\n{said}")
+    };
+    let found = problems(&file(""), &l);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("item 2: ")
+            && found[0].contains("M-1, a finding about I-1")
+            && found[0].contains("`reworks = \"I-1\"`")
+            && found[0].contains("`no_rework = true`")
+            && !found[0].contains("--"),
+        "{found:?}"
+    );
+    let planned_as = |said: &str| {
+        reworks_of(&planned(&file(said), &l).unwrap_or_else(|problems| panic!("{problems:?}")))
+    };
+    assert_eq!(
+        planned_as("reworks = \"I-1\"\n"),
+        [Rework::Unstated, Rework::Of(ItemId(1))]
+    );
+    assert_eq!(
+        planned_as("no_rework = true\n"),
+        [Rework::Unstated, Rework::Disclaimed]
+    );
+}
+
+/// The two keys are held to what they can say: one or the other, an item
+/// that exists, and, by the core, one that has merged. So is a
+/// dependency on a retired item, which the core refuses.
+#[test]
+fn the_rework_keys_and_a_retired_dependency_are_refused_by_the_plan() {
+    let l = merged_with_a_finding_and_a_retired_item();
+    let problem_of = |keys: &str| {
+        let found = problems(&format!("[[item]]\ngoal = \"work\"\n{keys}"), &l);
+        assert_eq!(found.len(), 1, "{found:?}");
+        found[0].clone()
+    };
+    let both = problem_of("reworks = \"I-1\"\nno_rework = true\n");
+    assert!(both.starts_with("item 1: give `reworks` or"), "{both}");
+    let unknown = problem_of("reworks = \"I-9\"\n");
+    assert!(
+        unknown.contains("`I-9`, which is not an existing"),
+        "{unknown}"
+    );
+    let unmerged = problem_of("reworks = \"I-2\"\n");
+    assert!(
+        unmerged.contains("I-2 has not merged") && unmerged.ends_with("leave out `reworks`"),
+        "{unmerged}"
+    );
+    let retired = problem_of("depends = [\"I-2\"]\n");
+    assert!(
+        retired.contains("I-2 is retired") && retired.ends_with("leave I-2 out of `depends`"),
+        "{retired}"
+    );
 }

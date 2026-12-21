@@ -129,6 +129,10 @@ checks = ["test"]             # optional: absent means every check in
                               # .osiris/checks.toml; [] means none
                               # (done on attached evidence)
 depends = ["other-key"]       # earlier keys in this file
+reworks = "I-2"               # optional: the merged item whose work it
+                              # corrects
+no_rework = true              # optional: its goal names a finding (M-n)
+                              # about merged work and it corrects none
 
 [[decision]]
 question = "The question as it was decided"

@@ -235,12 +235,19 @@ impl std::error::Error for FoldError {}
 impl State {
     /// The state after every event in `log`, from empty.
     pub fn fold(log: &[Event]) -> Result<Self, FoldError> {
-        let mut state = Self::default();
-        for e in log {
-            state.apply_event(e)?;
-        }
+        let state = Self::default().after(log)?;
         debug_assert_eq!(state.check_index(), Ok(()));
         Ok(state)
+    }
+
+    /// This state with each of `events` folded after it, in order: the
+    /// state a command leaves, from the state it was applied to and the
+    /// events it sealed.
+    pub fn after(mut self, events: &[Event]) -> Result<Self, FoldError> {
+        for e in events {
+            self.apply_event(e)?;
+        }
+        Ok(self)
     }
 
     /// The latest review of `kind` recorded for `phase`, if one was.
