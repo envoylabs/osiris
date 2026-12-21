@@ -67,10 +67,12 @@ fn the_work_running_is_each_item_once_and_never_work_that_ended() {
     assert_eq!(running_items(&root), Vec::<ItemId>::new());
     let _done = worker(&root, item(3), Kind::Done);
     let _merge = worker(&root, item(3), Kind::Merge);
-    let _other = worker(&root, item(12), Kind::Done);
+    let other = worker(&root, item(12), Kind::Done);
     ended(&root, item(5), Kind::Done);
     assert_eq!(running_items(&root), vec![item(3), item(12)]);
-    drop(_other);
+    // Unlocked and not only closed, since the lock is looked at at once
+    // (`crate::lock::let_go` says why).
+    crate::lock::let_go(other).unwrap();
     assert_eq!(running_items(&root), vec![item(3)]);
     let _ = fs::remove_dir_all(&root);
 }

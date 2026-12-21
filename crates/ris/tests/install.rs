@@ -250,7 +250,7 @@ fn the_persons_ris_waits_for_running_work_before_installing() {
     ok(&dir, "person", &["report"]);
     assert_eq!(installed(&base).as_deref(), Some(first.as_str()));
     fs::write(dir.join(".osiris/work/I-7.done/exit"), "0").unwrap();
-    drop(running);
+    ris::lock::let_go(running).unwrap();
     let out = ok(&dir, "person", &["report"]);
     assert!(
         stderr(&out).contains("installed ris from") && stderr(&out).contains("I-2"),
@@ -326,7 +326,7 @@ fn work_started_during_the_build_holds_the_install_back() {
     );
 
     fs::write(dir.join(".osiris/work/I-7.done/exit"), "0").unwrap();
-    drop(running);
+    ris::lock::let_go(running).unwrap();
     let out = ok(&dir, "person", &["report"]);
     assert!(
         stderr(&out).contains("installed ris from"),

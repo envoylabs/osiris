@@ -545,7 +545,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     lock.lock().unwrap();
     let ended = r.ok(None, &["supervise"]);
     assert_eq!(ended["ended"], "another supervisor is alive", "{ended}");
-    drop(lock);
+    ris::lock::let_go(lock).unwrap();
     // No check of this project runs after merges: nothing is run.
     let ran = r.ok(None, &["after-merge"]);
     assert_eq!(ran["runs"], serde_json::json!([]), "{ran}");
