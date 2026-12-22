@@ -41,6 +41,8 @@ fn scratch(name: &str) -> PathBuf {
 
 #[test]
 fn two_copies_do_not_see_each_others_writes_and_the_project_is_built_once() {
+    // An earlier run given the same process id left its count here.
+    let _ = fs::remove_dir_all(builds());
     let base = scratch("copies");
     let (a, b) = std::thread::scope(|s| {
         let a = s.spawn(|| PROJECT.copy_to(&base.join("a")));
