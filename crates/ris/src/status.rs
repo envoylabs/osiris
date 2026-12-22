@@ -906,28 +906,66 @@ pub struct Supervisor {
     /// up and not started yet, waits for more work, or has checks or a
     /// merge running.
     pub due: bool,
+    /// The seats the supervisor starts that neither run nor are paused
+    /// and have something in their queue, in the configuration's order:
+    /// work that waits for a seat to be started, which `ris up` starts.
+    pub queued: Vec<Queued>,
+}
+
+/// A seat with something in its queue and no run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct Queued {
+    pub seat: String,
+    /// What is in its queue, by id or review kind, as
+    /// `crate::wait::queue` lists it.
+    pub queue: Vec<String>,
 }
 
 /// Where the project's supervisor stands, with the log as `l` holds it.
 pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
+    let seats = supervised(p);
     let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
     let busy = |s: &crate::supervise::Seat| working(p, &s.name.0);
     Supervisor {
         alive: supervisor_alive(p),
-        due: crate::supervise::due(l, &supervised(p), &waiting, &busy),
+        due: crate::supervise::due(l, &seats, &waiting, &busy),
+        queued: queued(l, &seats),
     }
 }
 
+/// Each of `seats` that neither runs nor is paused, with what its queue
+/// holds, where that is anything.
+pub fn queued(l: &Loaded, seats: &[crate::supervise::Seat]) -> Vec<Queued> {
+    seats
+        .iter()
+        .filter(|s| crate::supervise::idle(l, &s.name))
+        .map(|s| Queued {
+            seat: s.name.0.clone(),
+            queue: crate::wait::queue(l, &s.name, s.role),
+        })
+        .filter(|q| !q.queue.is_empty())
+        .collect()
+}
+
 /// What is said of the supervisor: that it is running; or, where it is
-/// not while a seat is due to run, that nothing will be started and the
+/// not while a seat has something in its queue, that nothing will be
+/// started, what waits, and the command that starts it; where it is not
+/// while a seat is due to run, that nothing will be started and the
 /// command that brings it back; or that it is not running.
 pub fn supervisor_line(s: &Supervisor) -> String {
-    match (s.alive, s.due) {
-        (true, _) => "supervisor: running; it starts the seats".to_owned(),
-        (false, true) => "supervisor: not running, so no seat will be started or started again\n  \
-                          next: `ris up` brings it back"
-            .to_owned(),
-        (false, false) => "supervisor: not running; `ris up` starts it".to_owned(),
+    const UNSTARTED: &str = "supervisor: not running, so no seat will be started or started again";
+    match (s.alive, s.due, s.queued.as_slice()) {
+        (true, _, _) => "supervisor: running; it starts the seats".to_owned(),
+        (false, _, [_, ..]) => {
+            let waits: String = s
+                .queued
+                .iter()
+                .map(|q| format!("\n  {} has in its queue: {}", q.seat, q.queue.join(", ")))
+                .collect();
+            format!("{UNSTARTED}{waits}\n  next: `ris up` brings it back, and it starts them")
+        }
+        (false, true, []) => format!("{UNSTARTED}\n  next: `ris up` brings it back"),
+        (false, false, []) => "supervisor: not running; `ris up` starts it".to_owned(),
     }
 }
 

@@ -5181,6 +5181,26 @@
       ],
       "type": "string"
     },
+    "Queued": {
+      "description": "A seat with something in its queue and no run.",
+      "properties": {
+        "queue": {
+          "description": "What is in its queue, by id or review kind, as\n`crate::wait::queue` lists it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "seat": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seat",
+        "queue"
+      ],
+      "type": "object"
+    },
     "RaisedByReview": {
       "description": "An item a review of the phase added for what it found.",
       "properties": {
@@ -9552,11 +9572,19 @@
         "due": {
           "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, waits for more work, or has checks or a\nmerge running.",
           "type": "boolean"
+        },
+        "queued": {
+          "description": "The seats the supervisor starts that neither run nor are paused\nand have something in their queue, in the configuration's order:\nwork that waits for a seat to be started, which `ris up` starts.",
+          "items": {
+            "$ref": "#/$defs/Queued"
+          },
+          "type": "array"
         }
       },
       "required": [
         "alive",
-        "due"
+        "due",
+        "queued"
       ],
       "type": "object"
     },

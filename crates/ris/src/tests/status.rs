@@ -1013,7 +1013,13 @@ fn only_a_stopped_seat_ris_up_starts_is_given_the_command_that_starts_it() {
 /// not running with nothing due.
 #[test]
 fn the_supervisor_s_line_says_whether_a_seat_due_is_left_unstarted() {
-    let line = |alive, due| supervisor_line(&Supervisor { alive, due });
+    let line = |alive, due| {
+        supervisor_line(&Supervisor {
+            alive,
+            due,
+            queued: Vec::new(),
+        })
+    };
     assert_eq!(line(true, true), "supervisor: running; it starts the seats");
     assert_eq!(
         line(true, false),
@@ -1028,4 +1034,34 @@ fn the_supervisor_s_line_says_whether_a_seat_due_is_left_unstarted() {
         line(false, false),
         "supervisor: not running; `ris up` starts it"
     );
+}
+
+/// With no supervisor, each seat that has something in its queue is
+/// named with what waits, due or not; with one, the line is as ever.
+#[test]
+fn the_supervisor_s_line_names_what_waits_in_a_seat_s_queue() {
+    let queued = vec![
+        Queued {
+            seat: "wren".to_owned(),
+            queue: vec!["code".to_owned(), "security".to_owned()],
+        },
+        Queued {
+            seat: "rook".to_owned(),
+            queue: vec!["I-3".to_owned()],
+        },
+    ];
+    let line = |alive, due| {
+        supervisor_line(&Supervisor {
+            alive,
+            due,
+            queued: queued.clone(),
+        })
+    };
+    let unstarted = "supervisor: not running, so no seat will be started or started again\n  \
+                     wren has in its queue: code, security\n  \
+                     rook has in its queue: I-3\n  \
+                     next: `ris up` brings it back, and it starts them";
+    assert_eq!(line(false, true), unstarted);
+    assert_eq!(line(false, false), unstarted);
+    assert_eq!(line(true, true), "supervisor: running; it starts the seats");
 }

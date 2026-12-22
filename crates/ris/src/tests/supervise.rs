@@ -822,6 +822,97 @@ fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
     assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Told));
 }
 
+/// The plan after `happened`, with rook's run stopped for `stopped`, its
+/// checks or merge `working` or not, and the process of a merge in the
+/// line `merging` or not.
+fn plan_handed(
+    p: &Project,
+    happened: Happened,
+    stopped: &'static str,
+    working: bool,
+    merging: bool,
+) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            alive: &|_| false,
+            working: &|_| working,
+            stopped: &|_, _| Some(stopped),
+            merging: &|_| merging,
+            after_merge: AfterMerge::NONE,
+        },
+    )
+}
+
+/// The supervisor stays while a hand-over's work is open, its seat
+/// stopped: while the item's checks run, and while its merge waits in
+/// the line or is made; it ends once that work has ended and nothing new
+/// is in a queue. The seat's run ended as one that waits for nothing
+/// (`ended`), so that only the work keeps it.
+#[test]
+fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
+    let p = handed_over("ends-after-work", 0);
+    for happened in [Happened::Log, Happened::Time] {
+        let checks_run = plan_handed(&p, happened, "ended", true, false);
+        assert!(!checks_run.end, "{happened:?}: {checks_run:?}");
+        assert_eq!(checks_run.look_again, Some(RUN_LOOK), "{happened:?}");
+    }
+    finish(&p);
+    run(
+        &p,
+        &Command::MergeAsked {
+            item: ItemId(1),
+            seat: name("rook"),
+        },
+    )
+    .unwrap();
+    for happened in [Happened::Log, Happened::Time] {
+        // Seen by the line alone, whether or not the seat's work is read
+        // as running.
+        let in_line = plan_handed(&p, happened, "ended", false, true);
+        assert!(!in_line.end, "{happened:?}: {in_line:?}");
+        assert!(in_line.acts.is_empty(), "{happened:?}: {in_line:?}");
+    }
+    run(
+        &p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+    assert!(!plan_handed(&p, Happened::Log, "ended", true, false).end);
+    let ended = plan_handed(&p, Happened::Log, "ended", false, false);
+    assert!(ended.acts.is_empty() && ended.end, "{ended:?}");
+    // A seat that stopped as one that waits keeps it, its queue empty.
+    assert!(!plan_handed(&p, Happened::Log, "holding", false, false).end);
+}
+
+/// The seats with something in their queue and no run: a builder with an
+/// item ready, and not while it runs or is paused.
+#[test]
+fn a_seat_with_no_run_is_queued_with_what_its_queue_holds() {
+    let p = project("queued");
+    let queued = |p: &Project| crate::status::queued(&p.load().unwrap(), &rook());
+    assert_eq!(queued(&p), vec![]);
+    add_item(&p, "the work");
+    let rook_has = vec![crate::status::Queued {
+        seat: "rook".to_owned(),
+        queue: vec!["I-1".to_owned()],
+    }];
+    assert_eq!(queued(&p), rook_has);
+    run_start(&p, "rook");
+    assert_eq!(queued(&p), vec![], "it runs");
+    run_stop(&p, "rook");
+    assert_eq!(queued(&p), rook_has);
+    person(&p, pause, "rook");
+    assert_eq!(queued(&p), vec![], "it is paused");
+}
+
 #[test]
 fn the_look_after_work_that_ran_applies_every_rule() {
     let p = handed_over("look-again", 0);

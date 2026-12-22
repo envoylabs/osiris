@@ -324,6 +324,7 @@ pub(crate) fn never_run(l: &Loaded, seats: &[(&str, Role)]) -> Reads {
         supervisor: Supervisor {
             alive: false,
             due: false,
+            queued: Vec::new(),
         },
         after_merge: Vec::new(),
     }

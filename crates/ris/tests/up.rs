@@ -715,10 +715,8 @@ fn a_supervisor_started_again_records_a_run_that_ended_without_it_and_starts_the
     // gone and a seat as due, which `supervisor_line` says is left
     // unstarted.
     let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
-    assert_eq!(
-        v["data"]["supervisor"],
-        serde_json::json!({"alive": false, "due": true})
-    );
+    assert_eq!(v["data"]["supervisor"]["alive"], false);
+    assert_eq!(v["data"]["supervisor"]["due"], true);
 
     // Up starts a supervisor again, which records the run's stop and
     // starts the seat it was brought up.
@@ -808,10 +806,8 @@ fn summary_says_when_no_seat_is_running() {
     assert_eq!(rook["running"], false, "{rook}");
     assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
     assert_eq!(rook["next"], "ris up rook", "{rook}");
-    assert_eq!(
-        v["data"]["supervisor"],
-        serde_json::json!({"alive": false, "due": true})
-    );
+    assert_eq!(v["data"]["supervisor"]["alive"], false);
+    assert_eq!(v["data"]["supervisor"]["due"], true);
 }
 
 /// A run whose agent tool cannot be run is reported as stopped, with
