@@ -1,6 +1,55 @@
 use super::*;
 use crate::config::{Config, SpotCheckConfig};
 
+/// Where the spot check stands, as `ris summary`, `ris status` and `ris
+/// phase review` all give it: off in the configuration, missing, or done
+/// by a seat with the places its picks drew and the items it found.
+#[test]
+fn the_spot_check_stands_off_missing_or_done_with_its_places() {
+    use crate::written::{after, loaded_with, open, seat, text};
+    use ris_core::command::Command;
+    use ris_core::ids::CommitHash;
+    use ris_core::primitives::ReviewKind;
+    let p1 = PhaseId(1);
+    let off = loaded_with(SpotScope::Off, [open("the work")]);
+    assert_eq!(standing(&off, p1), Standing::Off);
+    assert_eq!(
+        standing(&off, p1).line(),
+        "spot check: off in configuration"
+    );
+
+    let on = loaded_with(SpotScope::Codebase, [open("the work")]);
+    assert_eq!(standing(&on, p1), Standing::Missing);
+    let tip = CommitHash("c1".to_owned());
+    let done = after(
+        on,
+        [
+            Command::SpotPick {
+                by: seat("wren"),
+                phase: p1,
+                previous: None,
+                tip: tip.clone(),
+                places: text("1. src/lib.rs: base\n2. src/lib.rs: more"),
+                count: 2,
+            },
+            Command::RecordReview {
+                by: seat("wren"),
+                kind: ReviewKind::SpotCheck,
+                tip: Some(tip),
+                raised: Vec::new(),
+            },
+        ],
+    );
+    assert_eq!(
+        standing(&done, p1),
+        Standing::Done {
+            seat: "wren".to_owned(),
+            places: 2,
+            items: 0
+        }
+    );
+}
+
 #[test]
 fn a_seed_repeats_the_pick_and_a_later_pick_excludes_previous_functions() {
     let tree = BTreeMap::from([

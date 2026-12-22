@@ -12,21 +12,12 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use serde_json::Value;
 
 use crate::common;
 use common::Run;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
 
 /// `git` as this test's own PATH finds it.
 fn find_git() -> PathBuf {
@@ -96,29 +87,24 @@ impl World {
     }
 }
 
-fn world(name: &str) -> World {
-    let base = std::env::temp_dir().join(format!("ris-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let base = fs::canonicalize(&base).unwrap();
-    let w = World {
-        repo: base.join("repo"),
-        bin: base.join("bin"),
-        home: base.join("home"),
-    };
-    for d in [&w.repo, &w.bin, &w.home] {
-        fs::create_dir_all(d).unwrap();
-    }
-    std::os::unix::fs::symlink(find_git(), w.bin.join("git")).unwrap();
+/// The project every [`World`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "runner-codex",
+    make: project,
+};
 
-    git(&w.repo, &["init", "-q", "-b", "main"]);
-    fs::write(w.repo.join("README"), "base\n").unwrap();
-    fs::write(w.repo.join("AGENTS.md"), "# rules\n").unwrap();
-    git(&w.repo, &["add", "-A"]);
-    git(&w.repo, &["commit", "-q", "-m", "base"]);
-    w.ok(&["init", "--local"]);
+/// A repository on `main` whose one commit holds a README and the
+/// project's own rules, AGENTS.md; a project in it with rook, a builder,
+/// and wren, an attended auditor, both on the second tool; and its phase
+/// open.
+fn project(repo: &Path) {
+    common::built::repository(
+        repo,
+        &[("README", "base\n"), ("AGENTS.md", "# rules\n")],
+        common::built::Init::Local,
+    );
     fs::write(
-        w.repo.join(".osiris/config.toml"),
+        repo.join(".osiris/config.toml"),
         "denylist = [\"example client\"]\ndocs_item = false\n\
          [runner]\nwrite = [\"~/.cargo\"]\nnetwork = [\"index.crates.io\"]\npreflight = false\n\
          [runner.allow]\nbuilder = [\"Bash(cargo *)\"]\n\
@@ -126,7 +112,23 @@ fn world(name: &str) -> World {
          [agents.wren]\nrole = \"auditor\"\nrunner = \"codex\"\nstart = false\n",
     )
     .unwrap();
-    w.ok(&["phase", "open", "second tool"]);
+    common::built::person(repo, &["phase", "open", "second tool"]);
+}
+
+fn world(name: &str) -> World {
+    let base = std::env::temp_dir().join(format!("ris-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let w = World {
+        repo: PROJECT.copy_to(&base.join("repo")),
+        bin: base.join("bin"),
+        home: base.join("home"),
+    };
+    for d in [&w.bin, &w.home] {
+        fs::create_dir_all(d).unwrap();
+    }
+    std::os::unix::fs::symlink(find_git(), w.bin.join("git")).unwrap();
     w
 }
 
@@ -190,14 +192,12 @@ fn given(profile: &toml::Table, how: &str) -> Vec<String> {
 #[test]
 fn up_refuses_a_seat_whose_tool_is_not_on_path_before_anything_changes() {
     let w = world("codex-absent");
+    // Looked for on the PATH the process is given; the words are
+    // `tools_missing_said`'s, tested beside it.
     let out = w.ris(None, &["up", "rook"]);
     assert!(!out.status.success());
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        said.contains("seat rook has runner = \"codex\", whose program `codex` is not on PATH"),
-        "{said}"
-    );
-    assert!(said.contains("next: install it"), "{said}");
+    assert!(said.contains("`codex` is not on PATH"), "{said}");
     // Nothing was made or started for it.
     assert!(!w.repo.with_file_name("repo-rook").exists());
     let log = w.ok(&["log"]);
@@ -221,15 +221,11 @@ fn up_names_a_seat_with_nothing_to_read_with_and_starts_the_others() {
         ),
     )
     .unwrap();
+    // Which seats have nothing to read with, and the words for each, are
+    // `cannot_read`'s, tested beside it.
     let out = w.ok(&["up", "rook", "finch"]);
     assert!(
-        out.lines().any(|l| l.starts_with(
-            "rook: not started: seat rook is on codex, which reads files with shell commands"
-        )),
-        "{out}"
-    );
-    assert!(
-        out.contains("`ris seat set rook --add-read 'Bash(cat *)'"),
+        out.lines().any(|l| l.starts_with("rook: not started: ")),
         "{out}"
     );
     assert!(
@@ -265,29 +261,19 @@ fn a_seat_that_would_load_a_sandbox_mode_is_refused_before_it_starts() {
     )
     .unwrap();
 
+    // The setup is read from the home the process is given; the words of
+    // the refusal are `refuse_setup_undoing_limits`', tested beside it.
     let out = w.ris(None, &["seat", "start", "rook"]);
     assert!(!out.status.success());
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(
-        said.contains(
-            "seat rook loads the person's own setup for codex, which would undo the limits \
-             that hold it: sandbox_mode in its config.toml turns the permissions profile off"
-        ),
-        "{said}"
-    );
-    assert!(
-        said.contains("next: `ris seat set rook --person-setup false`"),
+        said.contains("sandbox_mode in its config.toml turns the permissions profile off"),
         "{said}"
     );
     assert!(!String::from_utf8_lossy(&out.stdout).contains("ARG "));
     assert!(!w.ok(&["log"]).contains("run_started"));
 
     w.ok(&["seat", "set", "rook", "--person-setup", "false"]);
-    let status = w.ok(&["status"]);
-    assert!(
-        status.contains("on codex without the person's setup"),
-        "{status}"
-    );
     let text = w.ok(&["seat", "start", "rook"]);
     assert!(args_in(&text).contains(&"--ignore-user-config"), "{text}");
 }
@@ -321,22 +307,21 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     for theirs in ["--allowedTools", "--settings", "--permission-mode"] {
         assert!(!args.contains(&theirs), "{theirs} in {args:?}");
     }
-    // The hook is loaded with no review by hand, and holds the seat to
-    // its role's list with the project's `[runner.allow]`.
+    // The hook is loaded with no review by hand, and its command, run as
+    // the tool runs it, answers in the tool's shape. Which commands a
+    // role's list with the project's `[runner.allow]` lets through is
+    // the hook's deciding, tested beside it (tests/hook.rs).
     assert!(
         args.contains(&"--dangerously-bypass-hook-trust"),
         "{args:?}"
     );
     let hook = hook_in(&args);
-    assert_eq!(w.hook_answer(&hook, "ris claim I-1"), "");
     assert_eq!(w.hook_answer(&hook, "cargo build -p ris"), "");
-    let refused: Value =
-        serde_json::from_str(&w.hook_answer(&hook, "RIS_AGENT=person ris decide D-1 0")).unwrap();
+    let refused: Value = serde_json::from_str(&w.hook_answer(&hook, "curl example.org")).unwrap();
     assert_eq!(
         refused["hookSpecificOutput"]["permissionDecision"], "deny",
         "{refused}"
     );
-    let refused: Value = serde_json::from_str(&w.hook_answer(&hook, "curl example.org")).unwrap();
     assert_eq!(
         refused["hookSpecificOutput"]["hookEventName"], "PreToolUse",
         "{refused}"
@@ -411,17 +396,8 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     assert_eq!(started["text"]["model"], "some-model");
     assert_eq!(started["text"]["reasoning"], "medium");
 
-    // `ris status` says what holds each seat on the tool, and the model
-    // its binding asks for.
-    let status = w.ok(&["status"]);
-    assert!(
-        status.contains("on codex: held by the tool's sandbox, and by a hook that refuses"),
-        "{status}"
-    );
-    assert!(
-        status.contains("on codex with the person's setup, reasoning medium, model some-model"),
-        "{status}"
-    );
+    // `ris status` gives what holds each seat on the tool, and the model
+    // its binding asks for; the words are `seat_lines`', tested beside it.
     let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
     let rook = json["data"]["seats"]
         .as_array()
@@ -450,8 +426,15 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     .unwrap();
     let shown = w.ok(&["logs", "rook"]);
     assert!(shown.contains("{\"type\":\"system\"}"), "{shown}");
-    let status = w.ok(&["status"]);
-    assert!(status.contains("stopped: ended"), "{status}");
+    let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
+    let rook = json["data"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["seat"] == "rook")
+        .unwrap()
+        .clone();
+    assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
     fs::write(&config, was).unwrap();
 
     // An auditor never writes the tree: its directory is not writable,
@@ -512,11 +495,6 @@ fn a_run_on_the_second_tool_is_read_as_a_run_on_the_first_is() {
     assert!(!shown.contains("thread.started"), "{shown}");
 
     // `ris status` says why it stopped, in the tool's words for when.
-    let status = w.ok(&["status"]);
-    assert!(
-        status.contains("stopped: usage limit, resets 3:20 PM"),
-        "{status}"
-    );
     let json: Value = serde_json::from_str(&w.ok(&["--json", "status"])).unwrap();
     let rook = json["data"]["seats"]
         .as_array()
@@ -525,6 +503,7 @@ fn a_run_on_the_second_tool_is_read_as_a_run_on_the_first_is() {
         .find(|s| s["seat"] == "rook")
         .unwrap();
     assert_eq!(rook["stopped"]["reason"], "usage_limit", "{rook}");
+    assert_eq!(rook["stopped"]["resets"], "3:20 PM", "{rook}");
 
     // The cold-start drill finds the commands the run made, in its log as
     // the runner keeps it, read by the adapter that wrote it.

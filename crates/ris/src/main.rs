@@ -298,6 +298,18 @@ enum Cmd {
         /// Only these checks; all of them when none are named.
         names: Vec<String>,
     },
+    /// List the project's tools, declared in .osiris/tools.toml, or run
+    /// one by name in your worktree and print what it printed. An
+    /// auditor and an advisor run only a tool declared `reads_only`. Not
+    /// listed in help: the rules name it.
+    #[command(hide = true)]
+    Tool {
+        /// The tool to run; every tool is listed when none is named.
+        name: Option<String>,
+        /// Given to the tool as they are, each as one argument.
+        #[arg(requires = "name", trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Run the checks that run after merges (`when = "after-merge"`) on
     /// the head of the open phase's work, in a worktree of their own, and
     /// record each run: those not run there yet, and those whose run
@@ -846,9 +858,14 @@ struct ItemAdd {
     /// The merged item whose work this one corrects: for an item raised
     /// to fix merged work, from a finding or found in old code (`ris
     /// item changed` names the item that last changed a line). It holds
-    /// nothing back.
+    /// nothing back. An item whose goal names a finding about an item
+    /// that has merged is refused without this or --no-rework.
     #[arg(long)]
     reworks: Option<ItemId>,
+    /// The goal names a finding about an item that has merged, and this
+    /// item does not correct that item's work.
+    #[arg(long, conflicts_with = "reworks")]
+    no_rework: bool,
     /// The phase to tag it for: the open one, a later one by its
     /// number (the person's and the advisor's to name), or `none` for
     /// the backlog. Without this, the open phase; none when no phase
@@ -864,6 +881,27 @@ enum DecisionCmd {
     /// is about, pros and cons per option, and why the recommendation
     /// holds. Its raiser or the person; again to replace it.
     Explain(DecisionExplain),
+    /// Send an open decision back to the seat that raised it, as
+    /// unclear, with a line saying what is unclear: it leaves your
+    /// queue, the item it set aside stays aside, and its raiser writes
+    /// it again (`ris decision rewrite`). The person's.
+    SendBack {
+        decision: DecisionId,
+        /// What is unclear, in your words.
+        unclear: String,
+    },
+    /// Write a decision the person sent back to you again, in its
+    /// place: its question, its options and recommendation, and its
+    /// case, as `ris decision raise` and `ris decision explain` take
+    /// them. It keeps its number and is back in the person's queue; the
+    /// earlier wording stays in the log. Its raiser's only.
+    Rewrite(DecisionRewrite),
+    /// Record your reading of a queued decision, with its case, against
+    /// the points of `ris skill osiris-decide` that only a reader
+    /// checks: passed, or with --fails the points it fails, which go to
+    /// its raiser as a finding. An auditor's; again once its raiser has
+    /// replaced the case.
+    Read(DecisionRead),
     /// The follow-up queue: substantive decisions taken with nothing
     /// recorded as following from them, oldest first, each with its
     /// question, its answer and who is following it up.
@@ -895,8 +933,54 @@ struct DecisionFollowed {
 }
 
 #[derive(Args)]
+struct DecisionRead {
+    decision: DecisionId,
+    /// A point the decision fails, by its name, as in `--fails
+    /// one-thing`; a word that names no point is refused with every
+    /// name and what it says. Repeatable. With none, the decision
+    /// passed.
+    #[arg(long = "fails", value_name = "POINT", requires = "finding")]
+    fails: Vec<ris_core::standard::ReaderPoint>,
+    /// What its raiser is to change, in your words: sent to them with
+    /// the points it fails.
+    #[arg(long, requires = "fails")]
+    finding: Option<String>,
+}
+
+#[derive(Args)]
 struct DecisionExplain {
     decision: DecisionId,
+    #[command(flatten)]
+    case: DecisionCase,
+}
+
+#[derive(Args)]
+struct DecisionRewrite {
+    decision: DecisionId,
+    #[command(flatten)]
+    wording: DecisionWording,
+    #[command(flatten)]
+    case: DecisionCase,
+}
+
+/// A decision's question, options and recommendation, as `ris decision
+/// raise` and `ris decision rewrite` take them.
+#[derive(Args)]
+struct DecisionWording {
+    #[arg(long)]
+    question: String,
+    /// An option. Give at least two.
+    #[arg(long = "option", required = true)]
+    options: Vec<String>,
+    /// The recommended option's number.
+    #[arg(long, default_value_t = 0)]
+    recommend: usize,
+}
+
+/// A decision's case, as `ris decision explain` and `ris decision
+/// rewrite` take it.
+#[derive(Args)]
+struct DecisionCase {
     /// What is being decided and what it touches, in plain words.
     #[arg(long)]
     summary: String,
@@ -913,14 +997,8 @@ struct DecisionExplain {
 
 #[derive(Args)]
 struct DecisionRaise {
-    #[arg(long)]
-    question: String,
-    /// An option. Give at least two.
-    #[arg(long = "option", required = true)]
-    options: Vec<String>,
-    /// The recommended option's number.
-    #[arg(long, default_value_t = 0)]
-    recommend: usize,
+    #[command(flatten)]
+    wording: DecisionWording,
     /// The item this is about.
     #[arg(long)]
     about: Option<ItemId>,
@@ -1170,68 +1248,99 @@ fn installed_program() -> Option<PathBuf> {
 /// Print what a command gave, its output or its failure, and the exit
 /// code it ends with.
 fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
-    match ran {
-        Ok(out) => {
-            match (cli.json, out.stream) {
-                (true, true) => {
-                    for item in out.json.as_array().into_iter().flatten() {
-                        emit(&render::envelope(item).to_string());
-                    }
-                }
-                (true, false) => {
-                    emit(&serde_json::to_string_pretty(&render::envelope(&out.json)).unwrap())
-                }
-                (false, _) if out.text.is_empty() => {}
-                (false, _) => emit(&out.text),
+    let printed = printed(cli.json, &ran);
+    printed.stdout.iter().for_each(|line| emit(line));
+    if let Some(text) = printed.stderr {
+        // Colour the leading "refused:" when styling is on.
+        match text.strip_prefix("refused:") {
+            Some(rest) if ris::style::on() => {
+                eprintln!("{}{rest}", ris::style::failed("refused:"));
             }
-            0
+            _ => eprintln!("{text}"),
         }
-        Err(e) => {
-            if cli.json {
-                // Failures go to stdout too, so a client reads one
-                // stream; the exit status still says what kind it was.
-                emit(&serde_json::to_string_pretty(&error_envelope(&e)).unwrap());
-            } else {
-                let text = e.to_string();
-                // Colour the leading "refused:" when styling is on.
-                match text.strip_prefix("refused:") {
-                    Some(rest) if ris::style::on() => {
-                        eprintln!("{}{rest}", ris::style::failed("refused:"));
-                    }
-                    _ => eprintln!("{text}"),
-                }
-            }
-            match e.cause() {
-                CliError::Refused(_)
-                | CliError::Leak { .. }
-                | CliError::RoleForbids { .. }
-                | CliError::NoActor(_) => 2,
-                CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
-                _ => 1,
-            }
+    }
+    ran.err().map_or(0, |e| exit_code(&e))
+}
+
+/// What a command's result puts on each stream: the lines printed on
+/// stdout, and the text printed on stderr where there is any.
+#[derive(Debug, PartialEq)]
+struct Printed {
+    stdout: Vec<String>,
+    stderr: Option<String>,
+}
+
+/// What `ran` prints, with `--json` where `json`: an output's text, or
+/// its data as one envelope, or a stream's as one envelope a line; a
+/// failure's text on stderr, or with `--json` its envelope on stdout,
+/// so a client reads one stream while the exit status still says what
+/// kind of failure it was.
+fn printed(json: bool, ran: &Result<Output, CliError>) -> Printed {
+    let stdout = match (ran, json) {
+        (Ok(out), true) if out.stream => out
+            .json
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| render::envelope(item).to_string())
+            .collect(),
+        (Ok(out), true) => {
+            vec![serde_json::to_string_pretty(&render::envelope(&out.json)).unwrap()]
         }
+        (Ok(out), false) if out.text.is_empty() => Vec::new(),
+        (Ok(out), false) => vec![out.text.clone()],
+        (Err(e), true) => vec![serde_json::to_string_pretty(&error_envelope(e)).unwrap()],
+        (Err(_), false) => Vec::new(),
+    };
+    let stderr = match (ran, json) {
+        (Err(e), false) => Some(e.to_string()),
+        _ => None,
+    };
+    Printed { stdout, stderr }
+}
+
+/// The exit code of a command that failed with `e`: 2 where `ris`
+/// refused it, 3 where a check failed, and 1 for any other failure.
+fn exit_code(e: &CliError) -> u8 {
+    match e.cause() {
+        CliError::Refused(_)
+        | CliError::Leak { .. }
+        | CliError::RoleForbids { .. }
+        | CliError::NoActor(_) => 2,
+        CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
+        _ => 1,
     }
 }
 
-/// The dispatch: find the project and who is asking, refuse what the
-/// seat's role rules out, and call the function named for the command.
+/// The dispatch: find the project and who is asking, from the working
+/// directory and the environment, and run the command as them.
 fn run(cli: &Cli) -> Result<Output, CliError> {
     let cwd = std::env::current_dir()?;
     if let Some(out) = run_anywhere(&cli.command, &cwd) {
         return out;
     }
-    let mut p = Project::find(&cwd)?;
+    let p = Project::find(&cwd)?;
     let actor = p.actor()?;
-    cmd::role::forbidden_by_role(&p, &actor, &cli.command)?;
+    run_as(cli, p, &actor)
+}
+
+/// The command `cli` run by `actor` in `p`: refuse what the seat's role
+/// rules out before anything else, and call the function named for the
+/// command.
+// Mutable by interface: `ris::project::Project::run` appends to the
+// store through `&mut self`, and the commands dispatched here take the
+// project so.
+fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> {
+    cmd::role::forbidden_by_role(&p, actor, &cli.command)?;
     if let Cmd::Window { file } = &cli.command {
-        return cmd::map::window(&actor, file);
+        return cmd::map::window(actor, file);
     }
     if let Cmd::Ui { view, hold: true } = &cli.command {
-        return cmd::ui::hold(&p, &actor, window_view(view));
+        return cmd::ui::hold(&p, actor, window_view(view));
     }
     // D-48: the person's ris catches up with the last merge before it
     // does anything else. A seat's never does: it runs in a sandbox.
-    if actor == Actor::Person
+    if *actor == Actor::Person
         && !matches!(cli.command, Cmd::Install)
         && let Some(cfg) = &p.config.install
     {
@@ -1243,7 +1352,7 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         );
         cmd::install::catch_up(&p, cfg, closing)?;
     }
-    let (p, actor, json) = (&mut p, &actor, cli.json);
+    let (p, json) = (&mut p, cli.json);
 
     match &cli.command {
         Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),
@@ -1288,6 +1397,11 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
             DecisionCmd::Raise(d) => cmd::decision::raise(p, actor, d),
+            DecisionCmd::SendBack { decision, unclear } => {
+                cmd::decision::send_back(p, actor, *decision, unclear)
+            }
+            DecisionCmd::Rewrite(r) => cmd::decision::rewrite(p, actor, r),
+            DecisionCmd::Read(r) => cmd::decision::read(p, actor, r),
             DecisionCmd::FollowUps => cmd::decision::follow_ups(p),
             DecisionCmd::Follow { decision } => cmd::decision::follow(p, actor, *decision),
             DecisionCmd::Unfollow { decision } => cmd::decision::unfollow(p, actor, *decision),
@@ -1319,6 +1433,11 @@ fn run(cli: &Cli) -> Result<Output, CliError> {
             cmd::merge::merge(p, *item, commit.as_deref(), None)
         }
         Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::Tool { name: None, .. } => cmd::tool::list(p),
+        Cmd::Tool {
+            name: Some(name),
+            args,
+        } => cmd::tool::run(p, actor, name, args),
         Cmd::AfterMerge { unrun_only } => cmd::check::after_merge(
             p,
             actor,
@@ -1576,3 +1695,11 @@ fn person_action(p: &mut Project, actor: &Actor, action: &ActionCmd) -> Result<O
 #[cfg(test)]
 #[path = "tests/main.rs"]
 mod tests;
+
+/// The committed schema, from the file the library's unit tests use too,
+/// so that the commands' own functions' data is held to it here as
+/// well. The program's tests hold command data alone, not pages.
+#[cfg(test)]
+#[path = "tests/page_schema.rs"]
+#[allow(dead_code)]
+mod page_schema;

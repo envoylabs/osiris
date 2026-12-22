@@ -25,7 +25,7 @@ function __decisionsFilter(name, value) {
 }
 
 // What a reader of the view sees, as JSON: the line at the top, the
-// filters (what each is set to and the values it offers) and the count
+// decisions sent back, a line each, the filters (what each is set to and the values it offers) and the count
 // of what they list, the list's headings and rows, which row is picked
 // and which has the focus, and the decision shown, a line of text for
 // each of its parts.
@@ -42,6 +42,9 @@ function __decisionsState() {
   });
   return JSON.stringify({
     line: document.getElementById("decisions-line").textContent,
+    sent_back: document.getElementById("decisions-sent-back").childNodes.map(function (c) {
+      return c.textContent;
+    }),
     built: built.textContent,
     failed: built.classList.contains("failed"),
     filters: filters,

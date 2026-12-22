@@ -1107,9 +1107,7 @@ fn the_window_is_ris_run_again_and_stays() {
 #[cfg(unix)]
 #[test]
 fn a_window_is_waited_for_until_it_shows_the_page_and_no_longer() {
-    let dir = std::env::temp_dir().join(format!("ris-map-window-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::dir("map-window");
     let file = dir.join(PAGE_FILE);
     let window = |script: &str| Opener {
         program: "sh".to_owned(),
@@ -1272,9 +1270,7 @@ fn empty_map() -> crate::schema::Map {
 #[cfg(unix)]
 #[test]
 fn the_page_is_written_to_its_file_and_opened_and_a_failure_to_open_is_said_not_raised() {
-    let dir = std::env::temp_dir().join(format!("ris-map-open-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::dir("map-open");
     let file = dir.join(PAGE_FILE);
     let show = |opener: &Opener| {
         output(

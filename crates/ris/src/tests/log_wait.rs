@@ -12,10 +12,7 @@ use super::*;
 /// A project in a directory of the test's own, named in its canonical
 /// form. Not a git repository: the wait asks nothing of git.
 fn project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-log-wait-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("log-wait-{name}"));
     Project::init(&dir, false).unwrap();
     dir
 }
@@ -30,7 +27,7 @@ fn add_item(root: &Path) {
         depends_on: Vec::new(),
         tag: Tag::None,
         carries: Vec::new(),
-        reworks: None,
+        reworks: ris_core::command::Rework::Unstated,
     })
     .unwrap();
 }

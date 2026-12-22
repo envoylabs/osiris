@@ -112,6 +112,22 @@ fn with_no_mark_ris_agent_says_who_is_acting() {
     }
 }
 
+/// Unset, the refusal names RIS_AGENT, the person's way to act and the
+/// configuration's seats, so whoever lost the variable can set it.
+#[test]
+fn an_unset_ris_agent_is_refused_naming_the_person_and_the_seats() {
+    let root = Path::new("project");
+    let refused = actor_from(None, Some(root), None, root, &two_seats()).unwrap_err();
+    let CliError::NoActor(seats) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(seats, &["rook", "wren"]);
+    let said = refused.to_string();
+    for words in ["RIS_AGENT is not set", "RIS_AGENT=person", "rook", "wren"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+}
+
 /// A run is of one project: in another, which a seat's run reaches by
 /// leaving RIS_ROOT out or naming that project in it (as every test
 /// that starts ris in its own scratch project does), RIS_AGENT says
@@ -129,12 +145,13 @@ fn a_mark_counts_only_in_the_project_its_run_was_started_in() {
     }
 }
 
-/// The rules say how a decision put to the person is written: its
+/// The rules send a seat to the skill on how a decision put to the
+/// person is written, and the skill, not the rules, states it: its
 /// question, its options, one thing to a decision, a merged change put
-/// by itself, how its case opens, and one decision written both ways;
-/// and an auditor's rules hold its read of the queued decisions.
+/// by itself and how its case opens. An auditor's rules hold its read
+/// of the queued decisions against the same skill.
 #[test]
-fn the_rules_say_how_a_decision_for_the_person_is_written() {
+fn the_rules_send_a_seat_to_the_skill_on_writing_a_decision() {
     let section = |name: &str| {
         RULES
             .split("\n## ")
@@ -146,30 +163,57 @@ fn the_rules_say_how_a_decision_for_the_person_is_written() {
     };
     let decisions = section("Decisions\n");
     for part in [
-        "The question says in one sentence what the person is asked to choose",
-        "in the words the person would use for it",
-        "It names no key, function, file, event or part of an item; those go in the case, with file and line",
-        "Each option says in one sentence what happens if it is chosen, from the person's side",
-        "says so where it is what happens today",
-        "names the command or the flag as the person would type it",
-        "No general word stands in for the thing itself",
-        "A decision asks one thing: two questions are two decisions",
-        "A change that is already merged and needed the person's say is put as that, by itself",
-        "The case opens with what happened and what is asked, in the same plain words, before any detail",
-        "starting from what the person types",
-        "One decision, written both ways. Not this",
-        "But this, and what to build next as a decision of its own",
+        "write each so that they can take it from what `ris eli5` prints and nothing else",
+        "How that is done is the skill osiris-decide",
+        "read it (`ris skill osiris-decide`) before you raise a substantive decision, attach its case or write one again",
+        "`ris` refuses a decision a seat writes for the person that fails a point of the checklist a program can check",
     ] {
         assert!(decisions.contains(part), "the rules do not say: {part}");
     }
+    // The standard itself is stated once, in the skill, and not here.
+    let skill = crate::skills::named(ris_core::standard::SKILL)
+        .expect("the skill is shipped")
+        .text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for part in [
+        "One sentence that says what the person is asked to choose",
+        "in the words the person would use for it",
+        "It names no key, function, file, event, id, or part of an item",
+        "One sentence that says what happens if it is chosen, from the person's side",
+        "It says so where it is what happens today",
+        "names the command or the flag as the person would type it",
+        "No general word stands in for the thing itself",
+        "Where you find two questions, they are two decisions",
+        "A change that is already merged and needed the person's say is put as that, by itself",
+        "What happened and what is asked, in the plain words of the question, before any detail",
+        "starting from what the person or a seat types",
+        "Check each one where it is recorded",
+    ] {
+        assert!(skill.contains(part), "the skill does not say: {part}");
+        assert!(!decisions.contains(part), "the rules say it too: {part}");
+    }
     let auditor = section("An auditor's seat\n");
     for part in [
-        "An auditor reads the open phase's queued decisions as it reads its items",
-        "Where a question or an option cannot be answered without reading the code, it sends the seat that raised the decision a finding",
+        "in the skill on writing one (`ris skill osiris-decide`)",
+        "An auditor reads each queued decision another seat wrote for the person, once it has its case, as it reads its items",
+        "against the points of the checklist that only a reader checks",
+        "ris decision read D-4 --fails answered-alone --fails one-thing",
+        "A failed reading goes to the seat that raised the decision as a finding about the decision's item",
     ] {
         assert!(
             auditor.contains(part),
             "an auditor's rules do not say: {part}"
+        );
+    }
+    // The rules name each point an auditor may fail a decision on, as
+    // the command takes it.
+    for point in ris_core::standard::ReaderPoint::ALL {
+        let named = format!("`{}`", point.name());
+        assert!(
+            auditor.contains(&named),
+            "an auditor's rules do not name {named}"
         );
     }
 }

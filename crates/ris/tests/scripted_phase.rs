@@ -98,18 +98,10 @@ impl Sandbox {
     /// Stage everything and commit it (empty commits allowed) with
     /// `trailer` as the last message line.
     fn commit(&self, subject: &str, trailer: &str) {
-        let added = Command::new("git")
-            .args(["add", "-A"])
-            .current_dir(&self.dir)
-            .run()
-            .status;
-        assert!(added.success());
-        let status = Command::new("git")
-            .args([
-                "-c",
-                "user.name=ris",
-                "-c",
-                "user.email=ris@localhost",
+        common::built::git(&self.dir, &["add", "-A"]);
+        common::built::git(
+            &self.dir,
+            &[
                 "commit",
                 "-q",
                 "--allow-empty",
@@ -117,11 +109,8 @@ impl Sandbox {
                 subject,
                 "-m",
                 trailer,
-            ])
-            .current_dir(&self.dir)
-            .run()
-            .status;
-        assert!(status.success());
+            ],
+        );
     }
 
     fn ok(&mut self, agent: Option<&str>, args: &[&str]) -> Run {

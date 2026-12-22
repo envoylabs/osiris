@@ -171,9 +171,13 @@ pub struct Decision {
     pub class: DecisionClass,
     /// Who raised it.
     pub by: Actor,
-    /// The event that raised it; its text part holds `question` and
-    /// `option.0` to `option.{options - 1}`.
+    /// The event that raised it.
     pub at: u64,
+    /// The event whose text part holds its wording, `question` and
+    /// `option.0` to `option.{options - 1}`: the one that raised it, or
+    /// the latest that wrote it again after the person sent it back.
+    /// The earlier wordings stay in the log.
+    pub worded: u64,
     pub options: usize,
     /// Index into the options.
     pub recommended: usize,
@@ -186,6 +190,32 @@ pub struct Decision {
     /// What follows from it once taken.
     #[serde(default)]
     pub follow_up: FollowUp,
+    /// The latest reading of it by an auditor, of whichever case it then
+    /// had; [`Decision::reading`] gives it where it is of the case the
+    /// decision has now.
+    #[serde(default)]
+    pub read: Option<Reading>,
+}
+
+impl Decision {
+    /// The auditor's reading of the decision as it stands: the latest,
+    /// where it was made after the case the decision has now was
+    /// attached. `None` where no auditor has read it as it stands,
+    /// which is so of one with no case.
+    pub fn reading(&self) -> Option<&Reading> {
+        let case = self.explained.as_ref()?;
+        self.read.as_ref().filter(|read| read.at > case.at)
+    }
+}
+
+/// An auditor's reading of a decision against the points of the
+/// standard that only a reader checks: the event that recorded it, who
+/// read, and the points the decision failed, none where it passed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reading {
+    pub at: u64,
+    pub by: AgentName,
+    pub failed: Vec<crate::standard::ReaderPoint>,
 }
 
 /// What follows from a taken substantive decision: the items that carry
@@ -256,6 +286,18 @@ impl StopAt {
     pub fn is_claim(&self) -> bool {
         *self == Self::Claim
     }
+}
+
+/// What a check runs as: one of the item's own checks, which `ris done`
+/// runs on the commit handed over, or one of every check a merge runs
+/// on the tree that would land. The work of `ris done` runs both, one
+/// after the other.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStage {
+    Done,
+    Merge,
 }
 
 /// The command whose work runs apart from it, in a worker: `ris done`
@@ -348,8 +390,35 @@ pub enum DecisionState {
         /// The event that took it; its text part holds `rationale`.
         at: u64,
     },
+    /// The person sent it back to its raiser as unclear, to be written
+    /// again: it is out of the person's queue until it is, and the item
+    /// it set aside stays set aside.
+    SentBack {
+        by: Actor,
+        /// The event that sent it back; its text part holds `why`, what
+        /// the person found unclear.
+        at: u64,
+    },
     /// Replaced by a later decision; never edited in place.
     Superseded(DecisionId),
+}
+
+impl DecisionState {
+    /// The state's name, as refusals, the JSON and the graph give it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::SentBack { .. } => "sent_back",
+            Self::Taken { .. } => "taken",
+            Self::Superseded(_) => "superseded",
+        }
+    }
+
+    /// Whether it waits on someone: on the person, open, or on its
+    /// raiser, sent back to be written again.
+    pub fn is_pending(&self) -> bool {
+        matches!(self, Self::Open | Self::SentBack { .. })
+    }
 }
 
 /// A check: a command and its pass condition, declared per project.

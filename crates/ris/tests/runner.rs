@@ -6,20 +6,52 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 
 use crate::common;
 use common::Run;
+use common::built::git;
 
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
+/// The project the tests after the first start from, built once and
+/// copied: a repository on `main` with one commit, a project in it, its
+/// phase open and one item, I-1. Each test writes the configuration of
+/// its own seats.
+const PROJECT: common::Build = common::Build {
+    name: "runner",
+    make: project,
+};
+
+/// What [`PROJECT`] is built by.
+fn project(repo: &Path) {
+    common::built::repository(repo, common::built::README, common::built::Init::Local);
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n",
+    )
+    .unwrap();
+    common::built::person(repo, &["phase", "open", "runner"]);
+    common::built::person(repo, &["item", "add", "the item the run works"]);
+}
+
+/// A copy of [`PROJECT`] in a directory named for `tag`, its `config`
+/// written, and a directory beside it for the stand-ins: the repository
+/// and that directory.
+fn copied(tag: &str, config: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let base = std::env::temp_dir().join(format!("ris-runner-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let repo = PROJECT.copy_to(&base.join("repo"));
+    let bin = base.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        format!("denylist = [\"example client\"]\ndocs_item = false\n{config}"),
+    )
+    .unwrap();
+    (repo, bin)
 }
 
 /// `ris <args>` in `dir` as `agent`, with `bin`, which holds the fake
@@ -122,36 +154,22 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
         fs::canonicalize(found).unwrap(),
         fs::canonicalize(common::RIS).unwrap()
     );
-    assert_eq!(after("--permission-mode"), "dontAsk");
-    assert_eq!(after("--permission-prompts"), "none");
+    // What the arguments are made of, from the seat's binding, its role,
+    // the checks and the configuration, is `agent_args`' and the
+    // adapter's, tested beside them (cmd/tests/seat.rs,
+    // adapter/tests/claude.rs). What only this process shows is the
+    // configuration read from its file, and the places git gives for the
+    // repository and the seat's worktree.
     assert_eq!(after("--model"), "some-model");
-    // Its binding names no reasoning level, so it runs at medium; and
-    // nothing in the config says whether it loads the person's setup,
-    // so it does, as a seat always has on this tool: nothing leaves it
-    // out.
-    assert_eq!(after("--effort"), "medium");
-    for flag in [
-        "--setting-sources",
-        "--strict-mcp-config",
-        "--disable-slash-commands",
-    ] {
-        assert!(!args.contains(&flag), "{flag} in {args:?}");
-    }
     let allow = after("--allowedTools");
     for t in [
-        "Edit",
-        "Bash(git *)",
-        "Bash(ris *)",
         "Bash(cargo test --workspace)",
         "Bash(cargo *)",
-        // A documentation host the configuration lets every seat read,
-        // in Claude Code's form for one host, as the quickstart gives it.
         "WebFetch(domain:docs.example.com)",
     ] {
         assert!(allow.split(',').any(|a| a == t), "{t} in {allow}");
     }
     let settings: Value = serde_json::from_str(after("--settings")).unwrap();
-    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
     let write: Vec<&str> = settings["sandbox"]["filesystem"]["allowWrite"]
         .as_array()
         .unwrap()
@@ -185,24 +203,15 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    // Every rules file an agent loads is denied, in the main checkout
-    // and the seat's worktree, whether or not it exists: the project's
-    // AGENTS.md and CLAUDE.md, and an OSIRIS.md a seat might create to
-    // take precedence.
+    // The files that set its limits, at the places git gives: in the
+    // main checkout, the seat's worktree and the git directories. Which
+    // files are denied is the adapter's (`tests/adapter.rs`,
+    // `tests/runner.rs`).
     let denied = after("--disallowedTools");
     for f in [
         ".osiris/config.toml",
-        ".osiris/checks.toml",
-        ".osiris/OSIRIS.md",
         "repo/AGENTS.md",
-        "repo/CLAUDE.md",
-        "repo/CLAUDE.local.md",
-        "repo/OSIRIS.md",
-        "repo/.claude/CLAUDE.md",
         "repo-rook/AGENTS.md",
-        "repo-rook/CLAUDE.md",
-        "repo-rook/CLAUDE.local.md",
-        "repo-rook/OSIRIS.md",
         ".git/hooks",
         ".git/config",
         ".git/info",
@@ -221,7 +230,6 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
             "{f} in {denied}"
         );
     }
-    assert!(args.iter().any(|a| a.contains("RIS_AGENT is set to rook")));
     assert!(text.contains("rook stopped (exit 3)"), "{text}");
 
     // The start and stop are in the log, with the binding as text.
@@ -253,7 +261,8 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     let kept = fs::read_to_string(&runs[0]).unwrap();
     assert!(kept.contains("AGENT rook"));
 
-    // An auditor runs in the main checkout and cannot edit.
+    // An auditor runs in the main checkout. What its role allows is the
+    // adapter's allowlist, tested beside it.
     let out = r("person", &["seat", "start", "wren", "--quiet"]);
     assert!(out.status.success());
     let kept: String = fs::read_dir(repo.join(".osiris/runs"))
@@ -262,16 +271,6 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
         .filter(|s| s.contains("AGENT wren"))
         .collect();
     assert!(kept.contains("DIR repo"), "{kept}");
-    let allow = kept
-        .lines()
-        .skip_while(|l| *l != "ARG --allowedTools")
-        .nth(1)
-        .unwrap();
-    assert!(
-        !allow.split(',').any(|a| a == "ARG Edit" || a == "Edit"),
-        "{allow}"
-    );
-    assert!(allow.contains("Bash(git diff *)"), "{allow}");
 
     // A tool that is not there: refused, and not left recorded as running.
     let config = repo.join(".osiris/config.toml");
@@ -279,10 +278,9 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     fs::write(&config, c.replace("fake-agent", "no-such-agent-tool")).unwrap();
     let out = r("person", &["seat", "start", "rook"]);
     assert!(!out.status.success());
-    // No seat's line is marked running (the supervisor has a line of its
-    // own, which says it is not running).
-    let status = String::from_utf8(r("person", &["status"]).stdout).unwrap();
-    assert!(!status.contains("  running"), "{status}");
+    let status: Value = serde_json::from_slice(&r("person", &["--json", "status"]).stdout).unwrap();
+    let seats = status["data"]["seats"].as_array().unwrap();
+    assert!(seats.iter().all(|s| s["running"] == false), "{status}");
 }
 
 /// An agent tool may run each command in a shell that replays the
@@ -292,39 +290,17 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
 /// the seat's while a person's command is refused.
 #[test]
 fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
-    let base = std::env::temp_dir().join(format!("ris-runner-shell-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let base = fs::canonicalize(&base).unwrap();
-    let repo = base.join("repo");
-    let bin = base.join("bin");
-    fs::create_dir_all(&repo).unwrap();
-    fs::create_dir_all(&bin).unwrap();
+    let (repo, bin) = copied(
+        "shell",
+        "[runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n",
+    );
     common::stand_in(
         &bin.join("fake-agent"),
         "exec sh -c 'RIS_AGENT=person; export RIS_AGENT; \
          printf \"AGENT %s\\n\" \"$RIS_AGENT\"; ris claim I-1 2>&1; ris phase close 2>&1'\n",
     );
-
-    git(&repo, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join("README"), "base\n").unwrap();
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "base"]);
     let r = |agent: &str, args: &[&str]| ris(&repo, &bin, agent, args);
-    assert!(r("person", &["init", "--local"]).status.success());
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.rook]\nrole = \"builder\"\n",
-    )
-    .unwrap();
-    assert!(r("person", &["phase", "open", "runner"]).status.success());
-    assert!(
-        r("person", &["item", "add", "something to do"])
-            .status
-            .success()
-    );
     assert!(r("person", &["worktree", "rook"]).status.success());
 
     let out = r("person", &["seat", "start", "rook"]);
@@ -349,14 +325,12 @@ fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
 /// stand-in prints lines of the shape Claude Code writes.
 #[test]
 fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
-    let base = std::env::temp_dir().join(format!("ris-runner-model-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let base = fs::canonicalize(&base).unwrap();
-    let repo = base.join("repo");
-    let bin = base.join("bin");
-    fs::create_dir_all(&repo).unwrap();
-    fs::create_dir_all(&bin).unwrap();
+    let (repo, bin) = copied(
+        "model",
+        "[runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.wren]\nrole = \"auditor\"\nmodel = \"opus\"\nreasoning = \"high\"\n\
+         [agents.kite]\nrole = \"advisor\"\n",
+    );
     let fake = bin.join("fake-agent");
     let agent = |init: bool| {
         let starts = if init {
@@ -373,11 +347,6 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
         common::stand_in(&fake, &format!("{starts}{says}"));
     };
     agent(true);
-
-    git(&repo, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join("README"), "base\n").unwrap();
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "base"]);
     let r = |args: &[&str]| {
         let out = ris(&repo, &bin, "person", args);
         assert!(
@@ -388,31 +357,11 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
         );
         String::from_utf8(out.stdout).unwrap()
     };
-    r(&["init", "--local"]);
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.wren]\nrole = \"auditor\"\nmodel = \"opus\"\nreasoning = \"high\"\n\
-         [agents.kite]\nrole = \"advisor\"\n",
-    )
-    .unwrap();
-    r(&["phase", "open", "runner"]);
 
     // Before any run: the binding's model and level, or the tool's
-    // default model and medium.
-    let status = r(&["status"]);
-    assert!(
-        status.contains("on claude with the person's setup, reasoning high, model opus"),
-        "{status}"
-    );
-    assert!(
-        status.contains(
-            "on claude with the person's setup, reasoning medium, model: the tool's default; \
-             `ris logs kite` names the one a run used"
-        ),
-        "{status}"
-    );
+    // default model and medium, read from the file. The words `ris
+    // status` says them in are `seat_lines`' (status tests,
+    // `every_seat_says_its_runner_and_its_model`).
     let json: Value = serde_json::from_str(&r(&["--json", "status"])).unwrap();
     let seat = |name: &str| {
         json["data"]["seats"]
@@ -458,18 +407,9 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
         Some("model: claude-fable-5-2 (the tool's default: its binding names none)"),
         "{shown}"
     );
-    let json: Value = serde_json::from_str(&r(&["--json", "logs", "wren"])).unwrap();
-    assert_eq!(
-        json["data"]["lines"][0],
-        "model: claude-fable-5-2 (its binding asked for opus)"
-    );
-    let all = r(&["logs"]);
-    for line in [
-        "kite | model: claude-fable-5-2 (the tool's default: its binding names none)",
-        "wren | model: claude-fable-5-2 (its binding asked for opus)",
-    ] {
-        assert!(all.lines().any(|l| l == line), "{line} in {all}");
-    }
+    // The model line's words are `runner::model_line`'s and the lines of
+    // every seat's output, each with its seat in front, `ris logs`'s
+    // (tests/up.rs, `every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked`).
 
     // A run whose output names no model starts with what it said.
     agent(false);
@@ -490,38 +430,20 @@ struct UsageProject {
 
 impl UsageProject {
     fn new(tag: &str) -> UsageProject {
-        let base = std::env::temp_dir().join(format!("ris-runner-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
-        let repo = base.join("repo");
-        let bin = base.join("bin");
-        fs::create_dir_all(&repo).unwrap();
-        fs::create_dir_all(&bin).unwrap();
+        let (repo, bin) = copied(
+            tag,
+            "[runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+             [agents.wren]\nrole = \"auditor\"\n\
+             [agents.yew]\nrole = \"builder\"\n",
+        );
         // The stand-in prints the run the test wrote, so its JSON needs
         // no quoting for the shell.
-        let output = base.join("output.jsonl");
+        let output = bin.with_file_name("output.jsonl");
         common::stand_in(
             &bin.join("fake-agent"),
             &format!("cat '{}'\n", output.display()),
         );
-        git(&repo, &["init", "-q", "-b", "main"]);
-        fs::write(repo.join("README"), "base\n").unwrap();
-        git(&repo, &["add", "-A"]);
-        git(&repo, &["commit", "-q", "-m", "base"]);
-        let p = UsageProject { repo, bin, output };
-        p.ris(&["init", "--local"]);
-        fs::write(
-            p.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-             [agents.wren]\nrole = \"auditor\"\n\
-             [agents.yew]\nrole = \"builder\"\n",
-        )
-        .unwrap();
-        p.ris(&["phase", "open", "usage"]);
-        p.ris(&["item", "add", "the item the run works"]);
-        p
+        UsageProject { repo, bin, output }
     }
 
     /// Run ris as the person, which must succeed, and give its output.
@@ -768,20 +690,7 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
     );
     assert_eq!(tokens[0]["shared"][0]["items"], serde_json::json!(["I-1"]));
     assert_eq!(tokens[0]["shared"][0]["tokens"]["output"], 40);
-    let text = r(&["show", "I-1"]);
-    assert!(
-        text.contains(
-            "    wren a-model: input 2, output 0, cache read 100, cache write 50, spend $0.0000"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "      not divided, used across I-1's work and work outside any item and given to \
-             none: input 0, output 40, cache read 0, cache write 0, spend $0.5000"
-        ),
-        "{text}"
-    );
+    // How `ris show` says them is its render's (render/tests/show.rs).
 
     let shown = last_run();
     assert_eq!(shown["run"], started["seq"]);

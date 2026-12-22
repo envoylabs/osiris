@@ -345,6 +345,34 @@
     }
   };
 
+  // Why a seat is possibly stuck, as `ris status` says it
+  // (`crate::status::stuck_said`): from the check its handed-over work
+  // runs where any such work runs, and from its quiet where none does.
+  var stuckWords = function (a, work) {
+    if (work.length === 0) {
+      return a && a.stuck ? "possibly stuck: quiet " + ago(a.quiet_seconds) : null;
+    }
+    var c = work.map(function (w) { return w.check; })
+      .filter(function (c) { return c && c.stuck; })[0];
+    return c ? "possibly stuck: check " + c.check + " has run " + ago(c.seconds) +
+      ", usually " + ago(c.usual_seconds) : null;
+  };
+
+  // The check a seat's handed-over work runs, as `ris status` says it
+  // (`crate::status::check_said`).
+  var checkWords = function (item, c) {
+    var usual = c.usual_seconds === null
+      ? "no passing run in this phase to go by"
+      : "usually " + ago(c.usual_seconds) + " (the median of " + c.usual_runs +
+        " passing run" + (c.usual_runs === 1 ? "" : "s") + ")";
+    var alongside = c.alongside.length === 0 ? "" :
+      "; " + c.alongside.join(", ") + " also run" + (c.alongside.length === 1 ? "s " : " ") +
+      c.check + " now, and they slow each other";
+    var of = c.stage === "done" ? "of ris done" : "of its merge";
+    return item + ": check " + c.check + " " + of + " running for " + ago(c.seconds) + ", " +
+      usual + alongside;
+  };
+
   var seatsSection = function (doc) {
     var s = section("seats", "seats");
     doc.seats.forEach(function (seat) {
@@ -360,26 +388,30 @@
           ") is being merged, for " + ago(w.merging_seconds) + ", and " +
           (w.ahead === 1 ? "1 merge is" : w.ahead + " merges are") + " ahead of it";
       }
+      var a = seat.activity;
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
-        var a = seat.activity;
-        if (a && a.stuck) {
-          add(line, el("span", "stuck", "; possibly stuck: quiet " + ago(a.quiet_seconds)));
-        }
-        if (a) {
-          add(r, el("div", "row last", "last " + ago(a.quiet_seconds) + " ago: " +
-            (a.last || "(nothing said yet)")));
-        }
-        return;
-      }
-      if (seat.stopped && seat.stopped.reason === "waiting") {
+      } else if (seat.stopped && seat.stopped.reason === "waiting") {
         add(line, el("span", "quiet", "waiting for more, " + doing));
       } else if (seat.stopped) {
         add(line, el("span", "stopped", "stopped: " + stopWords(seat.stopped) + ", " + doing));
       } else {
         add(line, el("span", "quiet", (seat.attended ? "attended, " : "not started, ") + doing));
       }
-      if (seat.next) { add(line, el("span", "quiet", "; " + seat.next)); }
+      if (!seat.running && seat.next) { add(line, el("span", "quiet", "; " + seat.next)); }
+      // The check and the stuck words are drawn for every seat whose
+      // handed-over work runs, as `ris status` draws them
+      // (`crate::status::seat_lines`): a seat ends its session after
+      // `ris done`, so the usual seat whose checks run is not running.
+      var stuck = stuckWords(a, seat.work);
+      if (stuck) { add(line, el("span", "stuck", "; " + stuck)); }
+      if (seat.running && a) {
+        add(r, el("div", "row last", "last " + ago(a.quiet_seconds) + " ago: " +
+          (a.last || "(nothing said yet)")));
+      }
+      seat.work.forEach(function (w) {
+        if (w.check) { add(r, el("div", "row check", checkWords(w.item, w.check))); }
+      });
     });
     return s;
   };

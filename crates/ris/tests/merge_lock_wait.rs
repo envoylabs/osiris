@@ -6,21 +6,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::common;
-use common::{Run, ris};
-
-/// git with an identity of the test's own, so that nothing depends on
-/// the machine's git configuration.
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
+use common::built::git;
+use common::ris;
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -33,24 +22,17 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// A repository of the test's own, in its canonical form, with two
-/// builders, so that a merge is made from a worktree under the merge
-/// lock, a phase open, and rook's item `I-1` committed in
-/// rook's worktree; returns the base to remove, the main checkout and
-/// rook's worktree.
-fn project() -> (PathBuf, PathBuf, PathBuf) {
-    let base = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("ris-merge-lock-wait-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    let main = base.join("proj");
-    fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q", "-b", "main"]);
-    fs::write(main.join("README"), "base\n").unwrap();
-    git(&main, &["add", "-A"]);
-    git(&main, &["commit", "-q", "-m", "base"]);
-    ok(&main, "person", &["init", "--local"]);
+/// The project [`project`] copies, built once.
+const PROJECT: common::Build = common::Build {
+    name: "merge-lock-wait",
+    make: build,
+};
+
+/// A repository on `main` with a project in it, two builders, so that a
+/// merge is made from a worktree under the merge lock, and a phase open
+/// with one item.
+fn build(main: &Path) {
+    common::built::repository(main, common::built::README, common::built::Init::Local);
     let config = main.join(".osiris/config.toml");
     fs::write(
         &config,
@@ -65,11 +47,23 @@ fn project() -> (PathBuf, PathBuf, PathBuf) {
         "[checks.ok]\ncommand = \"true\"\n",
     )
     .unwrap();
-    for seat in ["rook", "kite"] {
-        ok(&main, "person", &["seat", "add", seat, "--role", "builder"]);
-    }
-    ok(&main, "person", &["phase", "open", "lock"]);
-    ok(&main, "person", &["item", "add", "a task"]);
+    ["rook", "kite"].iter().for_each(|seat| {
+        common::built::person(main, &["seat", "add", seat, "--role", "builder"]);
+    });
+    common::built::person(main, &["phase", "open", "lock"]);
+    common::built::person(main, &["item", "add", "a task"]);
+}
+
+/// A copy of [`PROJECT`] in a directory of the test's own, in its
+/// canonical form, and rook's item `I-1` committed in rook's worktree;
+/// returns the base to remove, the main checkout and rook's worktree.
+fn project() -> (PathBuf, PathBuf, PathBuf) {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("ris-merge-lock-wait-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let main = PROJECT.copy_to(&base.join("proj"));
     ok(&main, "person", &["worktree", "rook"]);
     let rook = base.join("proj-rook");
     ok(&rook, "rook", &["claim", "I-1"]);

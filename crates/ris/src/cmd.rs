@@ -22,10 +22,15 @@ pub(crate) mod seat;
 pub(crate) mod setup;
 pub(crate) mod skill;
 pub(crate) mod supervise;
+pub(crate) mod tool;
 pub(crate) mod ui;
 pub(crate) mod up;
 pub(crate) mod view;
 pub(crate) mod work;
+
+#[cfg(test)]
+#[path = "cmd/tests/own.rs"]
+pub(crate) mod own;
 
 use ris::project::CliError;
 use ris_core::ids::{Actor, AgentName, ItemId};

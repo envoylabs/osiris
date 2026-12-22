@@ -49,6 +49,19 @@ pub(crate) fn show(name: &str) -> Result<Output, CliError> {
 /// program is on PATH, and for each found what is missing from its
 /// user skills folder or differs; without `--check`, those are written.
 pub(crate) fn install(p: &Project, actor: &Actor, check: bool) -> Result<Output, CliError> {
+    let path = std::env::var("PATH").ok();
+    install_in(p, actor, check, &home()?, path.as_deref())
+}
+
+/// [`install`], for the agent tools whose programs are on `path` and the
+/// skills folders under `home`.
+fn install_in(
+    p: &Project,
+    actor: &Actor,
+    check: bool,
+    home: &Path,
+    path: Option<&str>,
+) -> Result<Output, CliError> {
     if !check && *actor != Actor::Person {
         return Err(CliError::Other(
             "refused: only the person installs skills into an agent tool's folder\n  \
@@ -56,16 +69,14 @@ pub(crate) fn install(p: &Project, actor: &Actor, check: bool) -> Result<Output,
                 .into(),
         ));
     }
-    let home = home()?;
-    let path = std::env::var("PATH").ok();
-    let tools = skills::check(&home, &p.config.runner, path.as_deref())?;
+    let tools = skills::check(home, &p.config.runner, path)?;
     let done: Vec<Done> = tools
         .iter()
         .map(|t| {
             if check || !t.found {
                 Done::nothing(t)
             } else {
-                write_skills(&home, t)
+                write_skills(home, t)
             }
         })
         .collect();
@@ -213,3 +224,7 @@ fn text(skill: &Skill) -> Output {
         },
     )
 }
+
+#[cfg(test)]
+#[path = "tests/skill.rs"]
+mod tests;

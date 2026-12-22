@@ -120,7 +120,8 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 
 /// The files that set an agent's limits, which it must never write:
 /// the configuration (its allowlist, sandbox and denylist), the
-/// checks, and every rules file an agent tool loads
+/// checks, the tools (`crate::tools`: a seat that wrote them could run
+/// any command as one), and every rules file an agent tool loads
 /// (`crate::adapter::rules_files`), in the main checkout,
 /// in the seat's own directory and inside `.osiris/`, whether or not it
 /// exists, so a seat can neither edit the rules in force nor create a
@@ -136,6 +137,7 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![
         osiris.join("config.toml"),
         osiris.join("checks.toml"),
+        osiris.join(crate::tools::FILE),
         osiris.join(crate::project::RULES_FILE),
         rules.to_path_buf(),
         crate::status::after_merge_dir(root),

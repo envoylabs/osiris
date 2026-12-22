@@ -2,7 +2,7 @@
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
 2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
-2026-12-02, 2026-12-15, 2026-12-18 and 2026-12-19.
+2026-12-02, 2026-12-15, 2026-12-18, 2026-12-19 and 2026-12-20.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -473,7 +473,12 @@ Sketch, as built (`crates/ris-core/src/primitives.rs`,
 
 ```rust
 enum DecisionClass { Mechanical, Substantive }   // substantive = expensive to reverse
-enum DecisionState { Open, Taken { by: Actor, chosen: usize, at: u64 }, Superseded(DecisionId) }
+enum DecisionState {
+    Open,
+    Taken { by: Actor, chosen: usize, at: u64 },
+    SentBack { by: Actor, at: u64 },          // the person found it unclear; its raiser writes it again
+    Superseded(DecisionId),
+}
 
 enum ItemState {
     Ready,
@@ -511,11 +516,16 @@ enum Structure {                              // an event's structural part
     SeatPaused { seat }, SeatResumed { seat }, SeatUp { seat },
     DecisionRaised { decision, class, by, about, options, recommended },
     DecisionTaken { decision, by, chosen },
+    DecisionSentBack { decision, by },        // back to its raiser as unclear, with why
+    DecisionRewritten { decision, by, options, recommended }, // written again, with its case again
     ItemCarries { item, decisions },          // an item names the decisions it carries out
     FollowUpQueued { decision },              // taken, with nothing in the work carrying it
     FollowUpTaken { decision, by }, FollowUpReturned { decision, by },
     FollowedUp { decision, by, items },       // the items that carry it, or none, with why
     DecisionExplained { decision, by, pros, cons },
+    DecisionRead { decision, by, failed },    // an auditor's reading of it with its case; no point failed is a pass
+    DecisionRefused { by, points },           // a substantive decision refused as raised, for how it was written
+    CheckStarted { item, check, stage },      // of ris done or of a merge; its CheckRan follows
     CheckRan { item, check, passed, evidence },
     MergeChecked { item, commit },            // a merge passed the commit, before the branch moves
     MessageSent { message, from, to, kind, about },

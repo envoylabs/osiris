@@ -7,7 +7,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, PhaseId};
+use crate::ids::{ActionId, Actor, AgentName, DecisionId, ItemId, MessageId, PhaseId};
+use crate::standard::{self, Fault};
 use crate::text::Category;
 use crate::transitions::CommandKind;
 
@@ -84,6 +85,28 @@ pub enum Refusal {
     /// An explanation needs a summary, a reason for the recommendation,
     /// and at least one pro or con for every option.
     ThinExplanation(DecisionId),
+    /// A decision a seat writes for the person fails points of the
+    /// standard that a program checks ([`crate::standard`]).
+    NotAsADecisionIsWritten {
+        faults: Vec<Fault>,
+    },
+    /// Sending a decision back as unclear is the person's to do.
+    SendBackIsForThePerson(DecisionId),
+    /// A decision is sent back with a line saying what is unclear; this
+    /// gave none.
+    SendBackNeedsReason(DecisionId),
+    /// Only the decision's raiser writes it again.
+    RewriteIsForTheRaiser(DecisionId),
+    /// An auditor reads a decision a seat wrote for the person; this
+    /// one the person raised.
+    ReadIsOfASeatsDecision(DecisionId),
+    /// A seat does not read a decision it raised itself.
+    ReadOwnDecision(DecisionId),
+    /// A decision is read with its case; this one has none yet.
+    NoCaseToRead(DecisionId),
+    /// A reading that fails a decision names the points it fails; this
+    /// named none.
+    FailedReadingNamesNoPoint(DecisionId),
     /// Replacing an item is the person's to do.
     SupersedeIsForThePerson(ItemId),
     /// The seat is paused: it takes nothing new until resumed.
@@ -168,6 +191,13 @@ pub enum Refusal {
     /// merged: a fault in work not yet merged is a finding for its
     /// author.
     ReworksUnmerged(ItemId),
+    /// A new item's goal names `message`, a finding about `item`, which
+    /// has merged, and the item says neither that it corrects that work
+    /// nor that it does not.
+    FindingNotReworked {
+        message: MessageId,
+        item: ItemId,
+    },
     /// Only a taken substantive decision has a follow-up; this one is
     /// open, or mechanical.
     NoFollowUp(DecisionId),
@@ -227,9 +257,20 @@ impl Refusal {
                 ("merged", _) => "it has merged; further work is a new item".into(),
                 _ => "see its state in `ris report`".into(),
             },
-            Self::IllegalDecisionTransition { state, .. } => {
-                format!("a decision in state {state} is settled; raise a new one to supersede it")
-            }
+            Self::IllegalDecisionTransition {
+                decision, state, ..
+            } => match *state {
+                "sent_back" => format!(
+                    "it is sent back to its raiser to be written again; it is back in the \
+                     person's queue once written: `ris show {decision}`"
+                ),
+                "open" => {
+                    format!("it is in the person's queue and not sent back; `ris show {decision}`")
+                }
+                _ => format!(
+                    "a decision in state {state} is settled; raise a new one to supersede it"
+                ),
+            },
             Self::DependenciesOpen { waiting_on, .. } => format!(
                 "wait for {} to merge, or take another item from `ris ready`",
                 join(waiting_on)
@@ -258,6 +299,33 @@ impl Refusal {
             Self::ThinExplanation(_) => {
                 "give --summary, --why, and a --pro or --con for every option".into()
             }
+            Self::NotAsADecisionIsWritten { .. } => format!(
+                "write it as `ris skill {}` says, and give the command again",
+                standard::SKILL
+            ),
+            Self::SendBackIsForThePerson(d) => format!(
+                "the person sends a decision back; a seat that finds {d} unclear sends its \
+                 raiser a finding about its item"
+            ),
+            Self::SendBackNeedsReason(d) => {
+                format!("say what is unclear: `ris decision send-back {d} \"<what is unclear>\"`")
+            }
+            Self::RewriteIsForTheRaiser(d) => {
+                format!("leave it to its raiser: `ris show {d}` names them")
+            }
+            Self::ReadIsOfASeatsDecision(_) => {
+                "leave it: what the person writes for themselves is held to no standard".into()
+            }
+            Self::ReadOwnDecision(_) => {
+                "another auditor reads it; take the next decision in `ris audit`".into()
+            }
+            Self::NoCaseToRead(d) => {
+                format!("read it once its raiser has attached the case: `ris show {d}` names them")
+            }
+            Self::FailedReadingNamesNoPoint(d) => format!(
+                "name each point it fails: `ris decision read {d} --fails <point> --finding \
+                 \"<what to change>\"`"
+            ),
             Self::SeatPaused(seat) => {
                 format!("stop here: the person resumes the seat with `ris seat resume {seat}`")
             }
@@ -322,6 +390,10 @@ impl Refusal {
             Self::ReworksUnmerged(item) => format!(
                 "send the fault to {item}'s author as a finding (`ris send <author> --kind \
                  finding --about {item} \"...\"`), or leave out --reworks"
+            ),
+            Self::FindingNotReworked { message, item } => format!(
+                "give `--reworks {item}` where the item corrects {item}'s work, or \
+                 `--no-rework` where it names {message} and does not"
             ),
             Self::DependsOnRetired(item) => {
                 format!(
@@ -430,6 +502,43 @@ impl fmt::Display for Refusal {
                 f,
                 "refused: {d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
             ),
+            Self::NotAsADecisionIsWritten { faults } => write!(
+                f,
+                "refused: the decision is not written as one put to the person is: {}",
+                faults
+                    .iter()
+                    .map(|fault| format!("{}: {}", fault.field, fault.point.said()))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+            Self::SendBackIsForThePerson(d) => {
+                write!(f, "refused: only the person sends {d} back")
+            }
+            Self::SendBackNeedsReason(d) => {
+                write!(
+                    f,
+                    "refused: {d} is sent back with no line saying what is unclear"
+                )
+            }
+            Self::RewriteIsForTheRaiser(d) => {
+                write!(f, "refused: only {d}'s raiser writes it again")
+            }
+            Self::ReadIsOfASeatsDecision(d) => {
+                write!(f, "refused: {d} is the person's own, and is not read")
+            }
+            Self::ReadOwnDecision(d) => {
+                write!(
+                    f,
+                    "refused: {d} is your own; an auditor reads others' decisions"
+                )
+            }
+            Self::NoCaseToRead(d) => write!(f, "refused: {d} has no case to read yet"),
+            Self::FailedReadingNamesNoPoint(d) => {
+                write!(
+                    f,
+                    "refused: the reading fails {d} and names no point it fails"
+                )
+            }
             Self::SeatPaused(seat) => write!(f, "refused: {seat} is paused by the person"),
             Self::MergeWaitsForUp { seat, item } => write!(
                 f,
@@ -515,6 +624,11 @@ impl fmt::Display for Refusal {
                 f,
                 "refused: {item} has not merged, so there is no merged work of it to correct"
             ),
+            Self::FindingNotReworked { message, item } => write!(
+                f,
+                "refused: the goal names {message}, a finding about {item}, which has merged, \
+                 and does not say whether the item corrects {item}'s work"
+            ),
             Self::NoFollowUp(d) => {
                 write!(
                     f,
@@ -542,3 +656,7 @@ impl fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+#[cfg(test)]
+#[path = "tests/refusal.rs"]
+mod tests;

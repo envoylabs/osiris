@@ -40,6 +40,7 @@ use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, MessageKind, Process, ReviewKind, RiskLevel, RunUsage,
     StopAt, WorkKind,
 };
+use crate::standard::{Point, ReaderPoint};
 use crate::text::Text;
 
 /// The event format version. Events are versioned from the first
@@ -395,6 +396,23 @@ pub enum Structure {
         by: Actor,
         chosen: usize,
     },
+    /// The person sent an open decision back to its raiser as unclear.
+    /// The text part carries `why`, what they found unclear.
+    DecisionSentBack {
+        decision: DecisionId,
+        by: Actor,
+    },
+    /// The raiser wrote a decision sent back to it again: the text part
+    /// carries `question` and `option.0` and on, for the count given
+    /// here, as `DecisionRaised`'s does. Written with the
+    /// `DecisionExplained` that gives it its case again. The wording it
+    /// replaces stays on the events that carried it.
+    DecisionRewritten {
+        decision: DecisionId,
+        by: Actor,
+        options: usize,
+        recommended: usize,
+    },
     /// An item carries out decisions, named when it was added. Written
     /// with its `ItemAdded`.
     ItemCarries {
@@ -438,6 +456,32 @@ pub enum Structure {
         by: Actor,
         pros: Vec<usize>,
         cons: Vec<usize>,
+    },
+    /// An auditor read an open decision, as worded and with the case it
+    /// then had, against the points of the standard that only a reader
+    /// checks. `failed` is the points it fails; with none, it passed.
+    /// The finding for a failed one is the `MessageSent` written with
+    /// this. A case attached after it is not read by it.
+    DecisionRead {
+        decision: DecisionId,
+        by: AgentName,
+        failed: Vec<ReaderPoint>,
+    },
+    /// `ris` refused a substantive decision as `by` raised it, for the
+    /// points of the standard a program checks that it failed. Nothing
+    /// was raised: this records only that the refusal happened and the
+    /// `points` it was for, each once, so that it can be counted.
+    DecisionRefused {
+        by: Actor,
+        points: Vec<Point>,
+    },
+    /// A check began to run against an item, as one of the checks of
+    /// `ris done` or of a merge (`stage`). Its `check_ran` follows when
+    /// it ends; one with none after it is running, or was cut off.
+    CheckStarted {
+        item: ItemId,
+        check: CheckId,
+        stage: crate::primitives::CheckStage,
     },
     CheckRan {
         item: ItemId,

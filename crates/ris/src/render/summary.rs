@@ -2,7 +2,7 @@
 //! in a line.
 
 use ris_core::ids::{Actor, AgentName, DecisionId};
-use ris_core::primitives::{DecisionClass, ItemState};
+use ris_core::primitives::{Decision, DecisionClass, DecisionState, ItemState};
 
 use super::report::report_in;
 use super::{
@@ -60,6 +60,12 @@ pub fn phase_state(
         .open_decisions()
         .filter(|d| d.class == DecisionClass::Substantive && scope.decision(l, d))
         .map(|d| d.id)
+        .collect();
+    let sent_back: Vec<&Decision> = l
+        .state
+        .decisions
+        .values()
+        .filter(|d| matches!(d.state, DecisionState::SentBack { .. }) && scope.decision(l, d))
         .collect();
     let faults: Vec<AgentName> = l
         .state
@@ -132,6 +138,17 @@ pub fn phase_state(
             open_decisions.len()
         ));
     }
+    if !sent_back.is_empty() {
+        parts.push(format!(
+            "{} decision(s) you sent back are being written again, and do not wait on you ({})",
+            sent_back.len(),
+            sent_back
+                .iter()
+                .map(|d| format!("{} with {}", d.id, d.by))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     // With no seat running, the line ends by saying so and how to start
     // them, which says who takes the follow-ups up as well.
     let idle = items > 0 && !ready_to_close && running.is_empty();
@@ -164,6 +181,7 @@ pub fn phase_state(
         set_aside,
         not_started,
         open_decisions,
+        sent_back: sent_back.iter().map(|d| d.id).collect(),
         follow_ups,
         faults,
         running: running.to_vec(),
@@ -219,8 +237,8 @@ pub fn summary(
     let (rdy_text, rdy) = ready_in(l, scope);
     let graph = crate::graph::Graph::of_scope(l, scope);
     // Unsettled work left out: items not merged, superseded or retired
-    // and open decisions that are outside the scope and not drawn in
-    // the graph.
+    // and decisions open or sent back that are outside the scope and not
+    // drawn in the graph.
     let carried_items = l
         .state
         .items
@@ -236,11 +254,11 @@ pub fn summary(
                 )
         })
         .count();
-    let carried_decisions = l
+    let (carried_open, carried_sent_back): (Vec<&Decision>, Vec<&Decision>) = l
         .state
-        .open_decisions()
+        .pending_decisions()
         .filter(|d| !scope.decision(l, d) && !graph.nodes.contains(&Node::Decision(d.id)))
-        .count();
+        .partition(|d| matches!(d.state, DecisionState::Open));
     // With no phase open, what the next one starts with: the items
     // tagged for it, which the text lists and the count below leaves
     // out.
@@ -248,11 +266,16 @@ pub fn summary(
     let listed = next
         .as_ref()
         .map_or(0, |(_, items)| if all { 0 } else { items.len() });
-    let carried = if carried_items - listed + carried_decisions > 0 {
+    let carried = if carried_items - listed + carried_open.len() + carried_sent_back.len() > 0 {
+        let sent_back = match carried_sent_back.len() {
+            0 => String::new(),
+            n => format!(", {n} decision(s) sent back"),
+        };
         format!(
-            "{} item(s) and {carried_decisions} open decision(s) outside {} are not shown\n  \
+            "{} item(s){sent_back} and {} open decision(s) outside {} are not shown\n  \
              next: `ris summary --all` shows them; the person tags one for a phase with `ris item phase <item> <P-n>`\n",
             carried_items - listed,
+            carried_open.len(),
             if next.is_some() {
                 "the next phase"
             } else {
@@ -368,7 +391,8 @@ pub fn summary(
             next_phase: next.map(|(phase, items)| next_phase_json(l, phase, &items)),
             carried_over: schema::CarriedOver {
                 items: carried_items,
-                decisions: carried_decisions,
+                decisions: carried_open.len(),
+                sent_back: carried_sent_back.len(),
             },
             checks,
         },

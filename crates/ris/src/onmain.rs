@@ -130,6 +130,8 @@ fn patch_id(dir: &Path, from: &str, to: &str) -> Option<String> {
     if diff.is_empty() {
         return None;
     }
+    // Mutable by interface: `std::process::Child` gives up the pipe to
+    // its stdin only through `&mut self` (`child.stdin.take()`).
     let mut child = Command::new("git")
         .args(["patch-id", "--stable"])
         .current_dir(dir)
@@ -171,38 +173,66 @@ pub fn find(dir: &Path, main: &str, branch: &str, merged: &[String]) -> Result<F
 }
 
 /// The branch's tip is an ancestor of the main line: a merge commit
-/// brought it in, or the main line was moved forward to it.
+/// brought it in, or the main line was moved forward to it. Reads git,
+/// and [`reached`] decides.
 fn reachable(dir: &Path, tip: &str, head: &str, merged: &[String]) -> Found {
-    // The oldest commit on the main line's own history (its first
-    // parents) that holds the tip: the merge that brought it in, or the
-    // tip itself when the main line runs through it.
     let chain = lines(dir, &["rev-list", "--first-parent", head]).unwrap_or_default();
-    let mut holder = head.to_owned();
-    for c in chain {
-        if !is_ancestor(dir, tip, &c) {
-            break;
-        }
-        holder = c;
-    }
-    if holder != tip {
-        return Found::At(OnMain {
-            first: holder.clone(),
-            last: holder,
+    let holders = chain.into_iter().map(|c| {
+        let holds = is_ancestor(dir, tip, &c);
+        (c, holds)
+    });
+    let first_merged = || {
+        merged
+            .iter()
+            .find(|c| is_ancestor(dir, c, tip))
+            .map(|first| commit(dir, first).unwrap_or_else(|_| first.clone()))
+    };
+    reached(tip, head, holders, first_merged)
+}
+
+/// How a branch whose tip `tip` the main line, at `head`, holds reached
+/// it. `holders` is the main line's own history (its first parents),
+/// newest first, each commit with whether it holds the tip; it is read
+/// only as far as the first that does not. `first_merged` gives the
+/// first of the phase's merged commits on the branch, in full, asked
+/// only where the main line runs through the tip itself.
+///
+/// The oldest commit of that history that holds the tip (`head` where
+/// none is read to) is the merge that brought it in, or the tip itself
+/// when the main line was moved forward to it: then the phase's work
+/// starts at its first merged commit, and with none there is no work to
+/// find.
+pub fn reached(
+    tip: &str,
+    head: &str,
+    holders: impl IntoIterator<Item = (String, bool)>,
+    first_merged: impl FnOnce() -> Option<String>,
+) -> Found {
+    let holder = holders
+        .into_iter()
+        .take_while(|(_, holds)| *holds)
+        .last()
+        .map_or_else(|| head.to_owned(), |(c, _)| c);
+    match holder {
+        merge if merge != tip => Found::At(OnMain {
+            first: merge.clone(),
+            last: merge,
             how: How::Merge,
-        });
-    }
-    match merged.iter().find(|c| is_ancestor(dir, c, tip)) {
-        Some(first) => Found::At(OnMain {
-            first: commit(dir, first).unwrap_or_else(|_| first.clone()),
-            last: tip.to_owned(),
-            how: How::FastForward,
         }),
-        None => Found::NoWork,
+        _ => match first_merged() {
+            Some(first) => Found::At(OnMain {
+                first,
+                last: tip.to_owned(),
+                how: How::FastForward,
+            }),
+            None => Found::NoWork,
+        },
     }
 }
 
 /// Every commit of the branch that the main line lacks has a commit
-/// there making the same change: the first and last of those.
+/// there making the same change: the first and last of those. Reads
+/// git, and [`rebased_from`] decides.
 fn rebased(dir: &Path, head: &str, tip: &str) -> Result<Option<OnMain>, String> {
     let both = format!("{head}...{tip}");
     let marked = |side: &str| {
@@ -211,27 +241,35 @@ fn rebased(dir: &Path, head: &str, tip: &str) -> Result<Option<OnMain>, String> 
             &["rev-list", side, "--cherry-mark", "--no-merges", &both],
         )
     };
-    let ours = marked("--right-only")?;
+    Ok(rebased_from(
+        &marked("--right-only")?,
+        &marked("--left-only")?,
+    ))
+}
+
+/// A rebase, from `git rev-list --cherry-mark` of each side, newest
+/// first: `ours`, the branch's commits the main line lacks, and
+/// `theirs`, the main line's the branch lacks, each marked `=` where the
+/// other side has a commit making the same change. A rebase where every
+/// one of ours is so marked: from the oldest of theirs so marked to the
+/// newest.
+pub fn rebased_from(ours: &[String], theirs: &[String]) -> Option<OnMain> {
     if ours.is_empty() || !ours.iter().all(|l| l.starts_with('=')) {
-        return Ok(None);
+        return None;
     }
-    // Newest first, as rev-list gives them.
-    let theirs: Vec<String> = marked("--left-only")?
-        .into_iter()
-        .filter_map(|l| l.strip_prefix('=').map(str::to_owned))
-        .collect();
-    Ok(match (theirs.last(), theirs.first()) {
+    let same: Vec<&str> = theirs.iter().filter_map(|l| l.strip_prefix('=')).collect();
+    match (same.last(), same.first()) {
         (Some(first), Some(last)) => Some(OnMain {
-            first: first.clone(),
-            last: last.clone(),
+            first: (*first).to_owned(),
+            last: (*last).to_owned(),
             how: How::Rebase,
         }),
         _ => None,
-    })
+    }
 }
 
 /// One commit on the main line since the branch left it makes the
-/// whole change the branch makes.
+/// whole change the branch makes. Reads git, and [`squash_of`] decides.
 fn squashed(dir: &Path, fork: &str, head: &str, tip: &str) -> Result<Option<OnMain>, String> {
     let Some(want) = patch_id(dir, fork, tip) else {
         return Ok(None);
@@ -245,34 +283,59 @@ fn squashed(dir: &Path, fork: &str, head: &str, tip: &str) -> Result<Option<OnMa
             &format!("{fork}..{head}"),
         ],
     )?;
-    Ok(since
+    let changes = since.into_iter().map(|c| {
+        let id = patch_id(dir, &format!("{c}^"), &c);
+        (c, id)
+    });
+    Ok(squash_of(&want, changes))
+}
+
+/// A squash: the first of `since`, the main line's commits since the
+/// branch left it, newest first, each with the patch id of its change,
+/// whose change is `want`, the branch's whole change. Read only as far
+/// as that commit.
+pub fn squash_of(
+    want: &str,
+    since: impl IntoIterator<Item = (String, Option<String>)>,
+) -> Option<OnMain> {
+    since
         .into_iter()
-        .find(|c| patch_id(dir, &format!("{c}^"), c).as_deref() == Some(want.as_str()))
-        .map(|c| OnMain {
+        .find(|(_, id)| id.as_deref() == Some(want))
+        .map(|(c, _)| OnMain {
             first: c.clone(),
             last: c,
             how: How::Squash,
-        }))
+        })
 }
 
 /// The commit the person names as carrying the phase's work, which
-/// must be on the main line.
+/// must be on the main line. Reads git, and [`named_of`] decides.
 pub fn named(dir: &Path, main: &str, name: &str) -> Result<OnMain, String> {
     // A name that starts with a dash would be read as an option.
-    let found = if name.starts_with('-') {
-        Err(String::new())
-    } else {
-        commit(dir, name)
-    };
-    let Ok(at) = found else {
-        return Err(format!("`{name}` names no commit in this repository"));
-    };
-    if !is_ancestor(dir, &at, &format!("refs/heads/{main}")) {
-        return Err(format!("{} is not on the main line {main}", short(&at)));
-    }
-    Ok(OnMain {
-        first: at.clone(),
-        last: at,
-        how: How::Named,
-    })
+    let at = (!name.starts_with('-'))
+        .then(|| commit(dir, name).ok())
+        .flatten();
+    let on_main = at
+        .as_deref()
+        .is_some_and(|at| is_ancestor(dir, at, &format!("refs/heads/{main}")));
+    named_of(name, main, at.as_deref(), on_main)
 }
+
+/// The work at the commit the person named `name`: `at`, the commit it
+/// names in full, where it names one, and `on_main`, whether the main
+/// line `main` holds it.
+pub fn named_of(name: &str, main: &str, at: Option<&str>, on_main: bool) -> Result<OnMain, String> {
+    match at {
+        None => Err(format!("`{name}` names no commit in this repository")),
+        Some(at) if !on_main => Err(format!("{} is not on the main line {main}", short(at))),
+        Some(at) => Ok(OnMain {
+            first: at.to_owned(),
+            last: at.to_owned(),
+            how: How::Named,
+        }),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/onmain.rs"]
+mod tests;

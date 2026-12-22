@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use itertools::Itertools;
+
 use ris::config::{AgentConfig, Role, RunnerConfig};
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
@@ -623,21 +625,17 @@ fn bring_up_to_phase(p: &mut Project, l: &ris::project::Loaded, named: &[String]
         // their changes there as other commits, so these are ancestors
         // of nothing and hold nothing that can be lost. The seat is
         // moved to the phase's branch, where a fast-forward cannot go.
+        let keeps = |past_settled| Keeps {
+            ahead: s.ahead.unwrap_or(1),
+            claim: s.claim.as_deref(),
+            uncommitted: s.uncommitted.unwrap_or(1),
+            running: s.running,
+            past_settled,
+        };
         if s.ahead.unwrap_or(1) > 0
             && let Some((count, phases)) = only_settled(dir, &phase, &settled)
         {
-            let held = if let Some(item) = &s.claim {
-                Some(format!("it holds {item}"))
-            } else if s.uncommitted.unwrap_or(1) > 0 {
-                Some("its worktree has uncommitted changes".to_owned())
-            } else if s.running {
-                Some(format!(
-                    "its agent is running\n  next: `ris up {seat}` once it has stopped"
-                ))
-            } else {
-                None
-            };
-            lines.push(match held {
+            lines.push(match held_back(seat, &keeps(true)) {
                 Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
                 None => match git(dir, &["checkout", "--quiet", "-B", seat, &phase]) {
                     Ok(_) => format!(
@@ -663,16 +661,7 @@ fn bring_up_to_phase(p: &mut Project, l: &ris::project::Loaded, named: &[String]
             lines.push(rebase_over_rules(p, dir, &s, &phase, behind, &rules));
             continue;
         }
-        let held = if s.ahead.unwrap_or(1) > 0 {
-            Some("its branch holds commits of its own".to_owned())
-        } else if let Some(item) = &s.claim {
-            Some(format!("it holds {item}"))
-        } else if s.uncommitted.unwrap_or(1) > 0 {
-            Some("its worktree has uncommitted changes".to_owned())
-        } else {
-            None
-        };
-        let line = match held {
+        let line = match held_back(seat, &keeps(false)) {
             Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
             None => match git(dir, &["merge", "--quiet", "--ff-only", &phase]) {
                 Ok(_) => format!("{seat}: brought up to {phase} ({behind} commits)"),
@@ -685,6 +674,44 @@ fn bring_up_to_phase(p: &mut Project, l: &ris::project::Loaded, named: &[String]
         lines.push(line);
     }
     lines
+}
+
+/// What a seat behind the phase branch holds that a move could lose or
+/// pull from under it, as `ris status` reads it.
+struct Keeps<'a> {
+    /// Commits on its branch not on the phase branch.
+    ahead: u32,
+    /// The item it has in hand.
+    claim: Option<&'a str>,
+    /// Files with uncommitted changes in its worktree.
+    uncommitted: u32,
+    /// Its agent is running.
+    running: bool,
+    /// The move is to the phase branch past commits of its own that are
+    /// all settled (`settled_of`), which checks its worktree out afresh;
+    /// otherwise it is a fast-forward.
+    past_settled: bool,
+}
+
+/// Why `seat`, behind the phase branch, is left where it is, the first
+/// that holds; `None` where it is moved. A fast-forward is kept from by
+/// commits of its own, an item in hand or uncommitted changes; a move
+/// past settled commits, whose commits of its own are what it moves
+/// past, by an item in hand, uncommitted changes or its agent running.
+fn held_back(seat: &str, k: &Keeps) -> Option<String> {
+    if !k.past_settled && k.ahead > 0 {
+        Some("its branch holds commits of its own".to_owned())
+    } else if let Some(item) = k.claim {
+        Some(format!("it holds {item}"))
+    } else if k.uncommitted > 0 {
+        Some("its worktree has uncommitted changes".to_owned())
+    } else if k.past_settled && k.running {
+        Some(format!(
+            "its agent is running\n  next: `ris up {seat}` once it has stopped"
+        ))
+    } else {
+        None
+    }
 }
 
 /// The commit of every item merged in a phase whose work the log
@@ -719,15 +746,23 @@ fn only_settled(
     settled: &BTreeMap<String, PhaseId>,
 ) -> Option<(usize, String)> {
     let own = git(dir, &["rev-list", &format!("{phase}..HEAD")]).ok()?;
-    let mut phases = std::collections::BTreeSet::new();
-    let mut count = 0;
-    for commit in own.lines().filter(|c| !c.is_empty()) {
-        phases.insert(*settled.get(commit)?);
-        count += 1;
-    }
-    (count > 0).then(|| {
-        let phases: Vec<String> = phases.iter().map(PhaseId::to_string).collect();
-        (count, phases.join(", "))
+    settled_of(own.lines().filter(|c| !c.is_empty()), settled)
+}
+
+/// Whether `own`, the commits a seat's branch holds beyond the phase's,
+/// are all in `settled`: how many, and the phases they are of, each
+/// once, in order. `None` when there are none, or one is not settled.
+fn settled_of<'a>(
+    own: impl IntoIterator<Item = &'a str>,
+    settled: &BTreeMap<String, PhaseId>,
+) -> Option<(usize, String)> {
+    let phases: Vec<PhaseId> = own
+        .into_iter()
+        .map(|commit| settled.get(commit).copied())
+        .collect::<Option<_>>()?;
+    (!phases.is_empty()).then(|| {
+        let named = phases.iter().sorted().dedup().join(", ");
+        (phases.len(), named)
     })
 }
 
@@ -763,15 +798,8 @@ fn rebase_over_rules(
              rebase over; left alone: {why}"
         )
     };
-    if s.uncommitted.unwrap_or(1) > 0 {
-        return left(format!(
-            "its worktree has uncommitted changes\n  next: commit or clear them, then `ris up {seat}`"
-        ));
-    }
-    if s.running {
-        return left(format!(
-            "its agent is running\n  next: `ris up {seat}` once it has stopped"
-        ));
+    if let Some(why) = rebase_held_back(seat, s.uncommitted.unwrap_or(1), s.running) {
+        return left(why);
     }
     if let RebaseOutlook::Conflict(files) = rebase_outlook(dir, phase) {
         // A conflict in a rules file is one the seat cannot resolve
@@ -802,6 +830,24 @@ fn rebase_over_rules(
                 e.lines().next().unwrap_or("no reason given")
             ))
         }
+    }
+}
+
+/// Why `seat`'s rebase over a rules-file change is not begun, with what
+/// to do next; `None` where nothing is in the way. Uncommitted changes
+/// (`uncommitted` files) would be lost or caught in it, and an agent
+/// running in the worktree would have its files moved under it.
+fn rebase_held_back(seat: &str, uncommitted: u32, running: bool) -> Option<String> {
+    if uncommitted > 0 {
+        Some(format!(
+            "its worktree has uncommitted changes\n  next: commit or clear them, then `ris up {seat}`"
+        ))
+    } else if running {
+        Some(format!(
+            "its agent is running\n  next: `ris up {seat}` once it has stopped"
+        ))
+    } else {
+        None
     }
 }
 

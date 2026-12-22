@@ -45,6 +45,26 @@ fn a_check_runs_after_merges_only_where_its_when_line_says_so() {
     assert!(ChecksConfig::parse("[checks.x]\ncommand = \"true\"\nwhen = \"later\"\n").is_err());
 }
 
+/// An item that names no checks is held to every declared check; one
+/// that names some is held to those; one that names none at all is held
+/// to no check.
+#[test]
+fn an_item_naming_no_checks_is_held_to_every_declared_check() {
+    let k = ChecksConfig::parse(
+        "[checks.build]\ncommand = \"true\"\n\n[checks.test]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    let ids = |names: &[&str]| -> Vec<ris_core::ids::CheckId> {
+        names
+            .iter()
+            .map(|n| ris_core::ids::CheckId((*n).to_owned()))
+            .collect()
+    };
+    assert_eq!(k.for_item(None), ids(&["build", "test"]));
+    assert_eq!(k.for_item(Some(&["test".to_owned()])), ids(&["test"]));
+    assert_eq!(k.for_item(Some(&[])), ids(&[]));
+}
+
 #[test]
 fn a_denylist_filled_in_the_template_takes_effect() {
     let c =
@@ -129,6 +149,29 @@ fn a_seat_is_appended_with_comments_kept_and_bad_names_refused() {
         Config::with_seat(&with_denylist, "examplename", &on_claude(Role::Lead), &[]).is_err(),
         "denylisted"
     );
+}
+
+/// `person` is RIS_AGENT's name for the person and is no seat's: `ris
+/// seat add` refuses it, and so does reading a configuration that names
+/// it by hand, which every command does first.
+#[test]
+fn no_seat_is_called_person_by_command_or_by_hand() {
+    let added =
+        Config::with_seat(Config::TEMPLATE, "person", &on_claude(Role::Builder), &[]).unwrap_err();
+    assert!(added.to_string().contains("cannot be a seat"), "{added}");
+    let by_hand = format!("{}\n[agents.person]\nrole = \"lead\"\n", Config::TEMPLATE);
+    let read = Config::parse(&by_hand).unwrap_err();
+    assert!(read.to_string().contains("cannot be a seat"), "{read}");
+}
+
+/// A seat added with a role, an advisor's as a lead's, is read back with
+/// that role.
+#[test]
+fn a_seat_added_with_a_role_is_read_back_with_it() {
+    for &role in Role::ALL {
+        let out = Config::with_seat(Config::TEMPLATE, "kite", &on_claude(role), &[]).unwrap();
+        assert_eq!(Config::parse(&out).unwrap().agents["kite"].role, role);
+    }
 }
 
 /// Every seat added names its runner, the first one included, and its

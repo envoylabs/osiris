@@ -109,3 +109,7 @@ pub(crate) fn summary_with(
         ris::status::reads(p, &l),
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/view.rs"]
+mod tests;

@@ -64,3 +64,37 @@ fn a_long_start_is_cut_at_the_limit() {
     let exact = "x".repeat(GOAL_START);
     assert_eq!(goal_start(&exact), exact);
 }
+
+/// Of a log with more events than the document carries, it holds the
+/// newest [`PROGRESS_EVENTS`], the newest first: here the log's last
+/// claim, with only its release after it.
+#[test]
+fn the_document_carries_only_the_latest_events() {
+    use crate::written::{add, loaded, open, seat};
+    use ris_core::command::{Command, Tag};
+
+    let turn = |_| {
+        [
+            Command::Claim {
+                item: ItemId(1),
+                agent: seat("heron"),
+            },
+            Command::Release {
+                item: ItemId(1),
+                by: Actor::Agent(seat("heron")),
+            },
+        ]
+    };
+    let l = loaded(
+        [
+            open("many claims"),
+            add("claimed again and again", Tag::Open),
+        ]
+        .into_iter()
+        .chain((0..PROGRESS_EVENTS + 2).flat_map(turn)),
+    );
+    let doc = progress(&l, &[], Vec::new(), false, &[], 0);
+    assert_eq!(doc.events.len(), PROGRESS_EVENTS);
+    let newest = serde_json::to_value(&doc.events[0]).unwrap();
+    assert_eq!(newest["seq"].as_u64(), Some(l.log.len() as u64 - 1));
+}

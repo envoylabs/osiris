@@ -16,10 +16,7 @@ use super::*;
 /// A project in a directory of the test's own, named in its canonical
 /// form. Not a git repository: nothing here asks git.
 fn project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-follower-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("follower-{name}"));
     Project::init(&dir, false).unwrap();
     dir
 }

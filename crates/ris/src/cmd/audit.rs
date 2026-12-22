@@ -5,7 +5,7 @@ use ris::project::{CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::Command;
-use ris_core::ids::{Actor, ItemId};
+use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::{ReviewKind, RiskLevel};
 
 use super::agent_only;
@@ -208,6 +208,23 @@ pub(crate) fn review(
     ))
 }
 
+/// A judgement is of a change, so its file must be one the open phase
+/// `open` changed and its `map` shows; the refusal says so without
+/// repeating the path that was typed.
+fn changed_on_map(map: &schema::Map, open: PhaseId, path: &str) -> Result<(), CliError> {
+    if map
+        .nodes
+        .iter()
+        .any(|n| n.path == *path && n.status != "unchanged")
+    {
+        return Ok(());
+    }
+    Err(CliError::Other(format!(
+        "{open} has no changed file on the map at that path\n  \
+         next: `ris map` lists the changed files; give the path as it is written there"
+    )))
+}
+
 /// `ris audit --file <path> --risk <level> --why <reason>`: record the
 /// seat's judgement of a file the open phase changed, for the map.
 pub(crate) fn risk(
@@ -231,20 +248,8 @@ pub(crate) fn risk(
         .open_phase()
         .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
         .id;
-    // The judgement is of a change, so the file must be one the
-    // open phase changed and the map shows.
     let range = ris::map::range(p, &l, Some(open))?;
-    let map = ris::map::survey(p, &l, &range)?;
-    if !map
-        .nodes
-        .iter()
-        .any(|n| n.path == *path && n.status != "unchanged")
-    {
-        return Err(CliError::Other(format!(
-            "{open} has no changed file on the map at that path\n  \
-             next: `ris map` lists the changed files; give the path as it is written there"
-        )));
-    }
+    changed_on_map(&ris::map::survey(p, &l, &range)?, open, path)?;
     p.run(&Command::JudgeRisk {
         by: by.clone(),
         level,
@@ -262,3 +267,7 @@ pub(crate) fn risk(
         }),
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/audit.rs"]
+mod tests;

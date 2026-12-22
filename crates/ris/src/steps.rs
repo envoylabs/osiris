@@ -38,7 +38,7 @@ pub enum StepKind {
     /// names, and none for pausing seats that stay paused across a
     /// phase's close or for resuming them after it), releasing an item a
     /// seat holds, changing a seat's binding or an allow list, marking a
-    /// person action done.
+    /// person action done, sending a decision back as unclear.
     Unsticking,
 }
 
@@ -87,7 +87,8 @@ pub fn step(event: &Structure, started_before: bool) -> Option<StepKind> {
         Structure::SeatPaused { .. }
         | Structure::SeatResumed { .. }
         | Structure::ConfigChanged { .. }
-        | Structure::ActionDone { .. } => StepKind::Unsticking,
+        | Structure::ActionDone { .. }
+        | Structure::DecisionSentBack { .. } => StepKind::Unsticking,
         Structure::ItemReady { by, .. } if person(by) => StepKind::Unsticking,
         _ => return None,
     })
@@ -230,7 +231,15 @@ pub fn count(log: &[Event]) -> BTreeMap<PhaseId, Counts> {
             open = Some(*phase);
             started.clear();
         }
+        // What a decision offers is what it was raised with, or written
+        // with again after the person sent it back.
         if let Structure::DecisionRaised {
+            decision,
+            options,
+            recommended,
+            ..
+        }
+        | Structure::DecisionRewritten {
             decision,
             options,
             recommended,

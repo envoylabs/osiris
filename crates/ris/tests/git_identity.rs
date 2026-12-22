@@ -1,30 +1,17 @@
 //! A machine with no git identity configured, as on a CI runner: the
-//! closing merge, a commit ris makes itself, is refused as a missing
-//! identity, with the commands that set one, and never reported as a
-//! conflict with the main line. The phase stays open and the main line
-//! does not move.
+//! closing merge, a commit ris makes itself, is refused as git finding
+//! no identity, never as a conflict with the main line. The phase stays
+//! open and the main line does not move, and with an identity the same
+//! close goes through. What the refusal says is `cmd::git`'s function
+//! test, and its `--json` envelope is the program's.
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
+use std::process::Output;
 
 /// `ris` as the person with git's identity off: no global or system
 /// config, nothing in the environment, and `user.useConfigOnly` so git
@@ -59,15 +46,17 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-fn setup() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-git-identity-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    fs::write(dir.join("README"), "base\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, "person", &["init", "--local"]);
+/// The project [`setup`] copies, built once.
+const PROJECT: common::Build = common::Build {
+    name: "git-identity",
+    make: project,
+};
+
+/// A repository on `main` with a project in it, the lead `heron`, and
+/// the phase open with one item whose check is `ok`. The main checkout
+/// is on the phase branch, at width one.
+fn project(dir: &Path) {
+    common::built::repository(dir, common::built::README, common::built::Init::Local);
     fs::write(
         dir.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
@@ -78,15 +67,20 @@ fn setup() -> PathBuf {
         "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
     )
     .unwrap();
-    dir
+    common::built::person(dir, &["phase", "open", "identity"]);
+    git(dir, &["switch", "-q", "phase/P-1"]);
+    common::built::person(dir, &["item", "add", "first", "--check", "ok"]);
+}
+
+fn setup() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ris-git-identity-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    PROJECT.copy_to(&dir)
 }
 
 #[test]
 fn a_close_with_no_git_identity_is_refused_as_that() {
     let dir = setup();
-    ok(&dir, "person", &["phase", "open", "identity"]);
-    git(&dir, &["switch", "-q", "phase/P-1"]);
-    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
     ok(&dir, "heron", &["claim", "I-1"]);
     fs::write(dir.join("a.txt"), "a\n").unwrap();
     git(&dir, &["add", "-A"]);
@@ -111,29 +105,7 @@ fn a_close_with_no_git_identity_is_refused_as_that() {
         err.contains("refused: git has no identity to commit with here"),
         "{err}"
     );
-    assert!(
-        err.contains("the closing merge of phase/P-1 into main"),
-        "{err}"
-    );
-    assert!(err.contains("git config user.name"), "{err}");
-    assert!(err.contains("git config user.email"), "{err}");
     assert!(!err.contains("conflict"), "{err}");
-
-    // The same in the --json envelope: the message and the next step.
-    let out = ris_without_identity(
-        &dir,
-        &["--json", "phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(v["ok"], false, "{v}");
-    let message = v["error"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("git has no identity to commit with here"),
-        "{v}"
-    );
-    assert!(!message.contains("conflict"), "{v}");
-    let next = v["error"]["next"].as_str().unwrap();
-    assert!(next.contains("git config user.email"), "{v}");
 
     // Nothing moved: the main line is where it was and the phase is open.
     assert_eq!(git(&dir, &["rev-parse", "main"]), main_before);

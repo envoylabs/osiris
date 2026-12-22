@@ -1,30 +1,19 @@
-//! `ris map`: the phase's change set as a graph document over the
-//! source files of a small fixture repository, the page that embeds
-//! it, and the same map of the phase once it is closed.
+//! `ris map` reads a phase's change set from git: the range of the open
+//! phase's branch and of a closed phase's closing merge, each file's
+//! status and line counts, its diff and the colours of its lines, over a
+//! small fixture repository. What the document makes of what was read
+//! (the nodes, the edges, each file's risk, its functions and marked
+//! lines), its text, its list and its page are worked out from values in
+//! `crates/ris/src/tests/map_fixture.rs`, on the same fixture.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -37,10 +26,10 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// `ris --json <args>`'s data, as the person.
 fn data(dir: &Path, args: &[&str]) -> Value {
-    let mut a = vec!["--json"];
-    a.extend_from_slice(args);
-    let v: Value = serde_json::from_str(&ok(dir, "person", &a)).unwrap();
+    let all = [&["--json"][..], args].concat();
+    let v: Value = serde_json::from_str(&ok(dir, "person", &all)).unwrap();
     v["data"].clone()
 }
 
@@ -81,6 +70,7 @@ fn setup(name: &str) -> PathBuf {
     git(&dir, &["add", "-A"]);
     git(&dir, &["commit", "-q", "-m", "base"]);
     ok(&dir, "person", &["init", "--local"]);
+    // A check that passes, for the closing merge.
     fs::write(
         dir.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
@@ -150,8 +140,17 @@ fn keys(v: &Value) -> Vec<&str> {
     v.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
+/// The document a page embeds, from the file the library's tests use
+/// too, so that both are stated once.
+#[path = "../src/tests/map_embedded.rs"]
+mod map_embedded;
+use map_embedded::embedded;
+
+/// What git is read to say of the open phase before its work and after
+/// it, of an auditor's judgement of a file it changed, and of the closed
+/// phase, read from its closing merge.
 #[test]
-fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
+fn the_map_of_a_phase_is_read_from_git_while_it_is_open_and_once_it_is_closed() {
     let dir = setup("document");
     ok(&dir, "person", &["phase", "open", "send frames"]);
     let main = git(&dir, &["rev-parse", "main"]);
@@ -170,55 +169,6 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
     let tip = git(&dir, &["rev-parse", "phase/P-1"]);
     let doc = data(&dir, &["map"]);
 
-    // The document's keys and a node's, pinned: within a format they
-    // are added to, never removed or renamed.
-    assert_eq!(
-        keys(&doc),
-        [
-            "base",
-            "call_graph",
-            "colours",
-            "diffs",
-            "edges",
-            "nodes",
-            "phase",
-            "ranked",
-            "tip",
-            "tip_ref",
-            "totals"
-        ]
-    );
-    assert_eq!(
-        keys(&doc["nodes"][0]),
-        [
-            "added",
-            "contract",
-            "dependents",
-            "external",
-            "functions",
-            "language",
-            "marks",
-            "path",
-            "removed",
-            "risk",
-            "status",
-            "weight"
-        ]
-    );
-    assert_eq!(
-        keys(&node(&doc, "src/wire.rs")["risk"]),
-        ["computed", "judged", "level"]
-    );
-    assert_eq!(keys(&doc["edges"][0]), ["from", "kind", "to"]);
-    assert_eq!(
-        keys(&doc["totals"]),
-        ["added", "changed", "files", "outside", "removed", "tests"]
-    );
-    assert_eq!(
-        keys(&doc["totals"]["tests"]),
-        ["added", "changed", "files", "removed"]
-    );
-
     // The phase branch against where it left the main line, read from
     // git: the checkout is on main and has none of the work.
     assert_eq!(doc["phase"], "P-1");
@@ -227,27 +177,8 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
     assert_eq!(doc["tip_ref"], "phase/P-1");
     assert!(!dir.join("src/net.rs").exists());
 
-    // Nodes: the source files and the contract, by path. The README
-    // and the manifest are neither; the deleted file is still shown.
-    // The test files are source but tests, and are not nodes though
-    // the phase changed them.
-    let paths: Vec<&str> = doc["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| n["path"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        paths,
-        [
-            "docs/wire.md",
-            "src/lib.rs",
-            "src/net.rs",
-            "src/old.rs",
-            "src/store.rs",
-            "src/wire.rs"
-        ]
-    );
+    // Each file's status and counts as git gives them; the test files
+    // are counted, and named nowhere.
     let line = |path: &str| {
         let n = node(&doc, path);
         (
@@ -263,93 +194,15 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
     assert_eq!(line("src/store.rs"), ("unchanged".to_owned(), 0, 0));
     assert_eq!(line("docs/wire.md"), ("modified".to_owned(), 1, 0));
     assert_eq!(
-        doc["totals"],
-        json!({
-            "files": 6, "changed": 5, "added": 9, "removed": 3, "outside": 3,
-            // tests/wire.rs +1, tests/net.rs added with 4 lines.
-            "tests": { "files": 2, "changed": 2, "added": 5, "removed": 0 }
-        })
-    );
-
-    // Outside: found from what a file imports, or named as a contract.
-    assert_eq!(
-        node(&doc, "src/store.rs")["external"],
-        json!(["filesystem"])
-    );
-    assert_eq!(node(&doc, "src/net.rs")["external"], json!(["network"]));
-    assert_eq!(node(&doc, "src/wire.rs")["external"], json!([]));
-    let contract = node(&doc, "docs/wire.md");
-    assert_eq!(contract["contract"], true);
-    assert!(contract["language"].is_null(), "{contract}");
-    assert_eq!(node(&doc, "src/wire.rs")["language"], "rust");
-    assert_eq!(node(&doc, "src/wire.rs")["contract"], false);
-
-    // Weight grows with the diff and with being outside.
-    let weight = |path: &str| node(&doc, path)["weight"].as_f64().unwrap();
-    assert_eq!(weight("src/store.rs"), 3.0, "unchanged, and outside");
-    assert!(weight("src/wire.rs") > 1.0 && weight("src/wire.rs") < weight("src/net.rs"));
-    assert!(weight("src/net.rs") > weight("src/store.rs"));
-
-    // Risk: computed from the signals for each changed file, and null
-    // for a file the phase left alone. The contract is medium for
-    // being one; the rest have at most one mild signal, and are low.
-    assert_eq!(node(&doc, "src/wire.rs")["dependents"], 3);
-    assert_eq!(
-        node(&doc, "docs/wire.md")["risk"],
-        json!({
-            "level": "medium",
-            "computed": {
-                "level": "medium",
-                "signals": [{ "signal": "contract", "reason": "a contract or format" }]
-            },
-            "judged": null
-        })
-    );
-    assert_eq!(
-        node(&doc, "src/net.rs")["risk"]["computed"],
-        json!({
-            "level": "low",
-            "signals": [{ "signal": "outside", "reason": "touches the outside: network" }]
-        })
-    );
-    assert_eq!(
-        node(&doc, "src/wire.rs")["risk"]["computed"],
-        json!({
-            "level": "low",
-            "signals": [{ "signal": "dependents", "reason": "3 other files depend on it" }]
-        })
-    );
-    assert_eq!(node(&doc, "src/old.rs")["risk"]["level"], "low");
-    assert!(node(&doc, "src/store.rs")["risk"].is_null());
-
-    // Edges: mod lines and use lines, from the file that names the
-    // other. The deleted file has none.
-    let edges: Vec<(&str, &str, &str)> = doc["edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|e| {
-            (
-                e["from"].as_str().unwrap(),
-                e["kind"].as_str().unwrap(),
-                e["to"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        edges,
-        [
-            ("src/lib.rs", "mod", "src/net.rs"),
-            ("src/lib.rs", "mod", "src/store.rs"),
-            ("src/lib.rs", "mod", "src/wire.rs"),
-            ("src/net.rs", "use", "src/wire.rs"),
-            ("src/store.rs", "use", "src/wire.rs"),
-        ]
+        doc["totals"]["tests"],
+        json!({ "files": 2, "changed": 2, "added": 5, "removed": 0 })
     );
     assert!(
         !doc.to_string().contains("tests/"),
         "no node, edge or diff names a test file: {doc}"
     );
+    // The tip's text is read: a changed file's functions are found in it.
+    assert_eq!(node(&doc, "src/net.rs")["functions"][0]["name"], "send");
 
     // Diffs: each changed node's unified diff between base and tip, by
     // path. An unchanged file has none, and neither has a file that is
@@ -434,357 +287,31 @@ fn the_map_is_the_source_files_with_the_phase_diff_and_how_they_connect() {
         assert_eq!(count('-'), n["removed"].as_u64().unwrap(), "{path}");
     }
 
-    // In text: the totals, then the changed files with their numbers.
-    let text = ok(&dir, "person", &["map"]);
-    assert!(
-        text.starts_with("P-1: 5 of 6 source file(s) changed (+9 -3), 3 touch the outside"),
-        "{text}"
-    );
-    assert!(
-        text.contains("\n2 test file(s) left off the map: 2 changed (+5 -0)\n"),
-        "{text}"
-    );
-    assert!(!text.contains("tests/"), "{text}");
-    assert!(text.contains("src/net.rs (added)  [network]"), "{text}");
-    assert!(text.contains("docs/wire.md  [contract]"), "{text}");
-    // Each with its level, the highest first.
-    let listed: Vec<&str> = text
-        .lines()
-        .filter_map(|l| l.strip_prefix("  "))
-        .filter_map(|l| l.split_whitespace().next())
-        .filter(|w| ["low", "medium", "high"].contains(w))
-        .collect();
-    assert_eq!(listed, ["medium", "low", "low", "low", "low"], "{text}");
-    assert!(!text.contains("src/store.rs"), "unchanged: {text}");
-    assert!(text.contains("`ris map --html map.html`"), "{text}");
-
-    // A seat reads the same map from its own place.
-    let seat: Value = serde_json::from_str(&ok(&dir, "heron", &["--json", "map"])).unwrap();
-    assert_eq!(seat["data"], doc);
-
-    // Only the person's `ris map` at a terminal writes the page to its
-    // fixed file and opens it. Here the output is captured, and a seat
-    // is not the person: each gets the text form, and nothing is
-    // written or opened.
-    let seat_text = ok(&dir, "heron", &["map"]);
-    assert_eq!(seat_text, text, "the same text form");
-    assert!(!text.contains("opened it in the browser"), "{text}");
-    assert!(
-        !dir.join(".osiris/map.html").exists(),
-        "no page was written"
-    );
-}
-
-#[test]
-fn an_auditor_s_judgement_of_a_file_stands_on_the_map_over_the_computed_level() {
-    let dir = setup("risk");
-    ok(&dir, "person", &["phase", "open", "send frames"]);
-    work(&dir);
-    let refused = |agent: &str, args: &[&str], want: &str| {
-        let out = ris(&dir, agent, args);
-        let err = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(!out.status.success(), "ris {}: accepted", args.join(" "));
-        assert!(err.contains(want), "{want} in {err}");
-        err
-    };
-    let audit = |path: &'static str, level: &'static str, why: &'static str| {
-        ["audit", "--file", path, "--risk", level, "--why", why]
-    };
-    let judge = audit("src/net.rs", "high", "opens a socket with no timeout");
-    // A judgement is a file, a level and a reason, and is not a review
-    // of an item.
-    refused("wren", &["audit", "--file", "src/net.rs"], "--risk");
-    refused("wren", &["audit", "--risk", "high"], "--file");
-    refused("wren", &[&judge[..], &["--all"]].concat(), "cannot be used");
-
-    // Only an auditor records one: not a seat that writes the change,
-    // and not the person, whose reading the map is for.
-    refused(
-        "heron",
-        &judge,
-        "heron is a lead, and a lead does not record a risk judgement",
-    );
-    refused("person", &judge, "this command is an agent's");
-    // Only of a file the phase changed and the map shows; the refusal
-    // does not repeat what was typed.
-    for path in [
-        "src/store.rs",
-        "README.md",
-        "tests/net.rs",
-        "src/nowhere.rs",
-    ] {
-        let err = refused(
-            "wren",
-            &audit(path, "high", "why"),
-            "P-1 has no changed file on the map at that path",
-        );
-        assert!(!err.contains(path), "{err}");
-    }
-    assert!(
-        node(&data(&dir, &["map"]), "src/net.rs")["risk"]["judged"].is_null(),
-        "nothing refused was recorded"
-    );
-
-    let said = ok(&dir, "wren", &judge);
-    assert!(said.contains("src/net.rs judged high by wren"), "{said}");
-    let doc = data(&dir, &["map"]);
-    assert_eq!(
-        node(&doc, "src/net.rs")["risk"],
-        json!({
-            "level": "high",
-            "computed": {
-                "level": "low",
-                "signals": [{ "signal": "outside", "reason": "touches the outside: network" }]
-            },
-            "judged": {
-                "level": "high",
-                "why": "opens a socket with no timeout",
-                "seat": "wren"
-            }
-        })
-    );
-    // No other file's level moved.
-    assert!(node(&doc, "src/wire.rs")["risk"]["judged"].is_null());
-    assert_eq!(node(&doc, "docs/wire.md")["risk"]["level"], "medium");
-
-    // In text it leads the list, with who judged it and why.
-    let text = ok(&dir, "person", &["map"]);
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[2].starts_with("  high "), "{text}");
-    assert!(lines[2].contains("src/net.rs (added)"), "{text}");
-    assert_eq!(
-        lines[3].trim(),
-        "judged high by wren: opens a socket with no timeout (computed: low)",
-        "{text}"
-    );
-
-    // Recorded again, the later one stands, and a judgement may lower
-    // a level as well as raise it.
-    ok(
+    // An auditor's judgement is of a file the phase changed, as git
+    // says: one it left alone is refused, and the refusal does not
+    // repeat the path. A file it changed is judged, and the map
+    // carries the judgement.
+    let refused = ris(
         &dir,
         "wren",
-        &audit("src/net.rs", "medium", "the caller sets a deadline"),
+        &[
+            "audit",
+            "--file",
+            "src/store.rs",
+            "--risk",
+            "high",
+            "--why",
+            "why",
+        ],
     );
-    ok(
-        &dir,
-        "wren",
-        &audit("docs/wire.md", "low", "a sentence, no change of format"),
-    );
-    let doc = data(&dir, &["map"]);
-    let net = &node(&doc, "src/net.rs")["risk"];
-    assert_eq!(net["level"], "medium");
-    assert_eq!(net["judged"]["why"], "the caller sets a deadline");
-    let wire = &node(&doc, "docs/wire.md")["risk"];
-    assert_eq!(
-        (&wire["level"], &wire["computed"]["level"]),
-        (&json!("low"), &json!("medium"))
-    );
-
-    // The page carries it, being the same document.
-    let page = dir.join(".osiris/map.html");
-    ok(&dir, "person", &["map", "--html", page.to_str().unwrap()]);
-    let html = fs::read_to_string(&page).unwrap();
-    assert!(html.contains("the caller sets a deadline"), "embedded");
-
-    // The closed phase's map keeps its judgements, and with no phase
-    // open there is no change set to judge.
-    ok(
-        &dir,
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    assert_eq!(data(&dir, &["map"])["nodes"], doc["nodes"]);
-    refused("wren", &judge, "no phase is open");
-}
-
-/// Inside a changed file of a language the map reads, its changed
-/// functions and the lines that touch the outside, by the shipped
-/// patterns and the project's own; any other language stays at file
-/// level.
-#[test]
-fn a_changed_file_s_functions_and_marked_lines_are_on_the_map() {
-    let dir = setup("functions");
-    let config = dir.join(".osiris/config.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config).unwrap() + "\n[map.effects.rust]\ndatabase = [\"crate::db\"]\n",
-    )
-    .unwrap();
-    ok(&dir, "person", &["phase", "open", "inside files"]);
-    git(&dir, &["switch", "-q", "phase/P-1"]);
-    write(
-        &dir,
-        "src/store.rs",
-        "use std::fs;\n\nuse crate::wire::Frame;\n\npub fn save(_: Frame) {\n    \
-         let _ = fs::read(\"frames\");\n    fs::write(\"frames\", b\"\").unwrap();\n}\n\n\
-         pub fn wipe() {\n    std::process::Command::new(\"rm\").status().unwrap();\n    \
-         crate::db::put();\n}\n\npub fn tidy() {\n    wipe();\n}\n",
-    );
-    write(
-        &dir,
-        "cmd/fetch.go",
-        "package main\n\nimport \"net/http\"\n\nfunc fetch() {\n\thttp.Get(\"x\")\n}\n",
-    );
-    write(
-        &dir,
-        "src/app/core.clj",
-        "(ns app.core\n  (:require [clojure.java.io :as io]))\n\n(defn load [p]\n  (slurp (io/file p)))\n",
-    );
-    write(
-        &dir,
-        "tools/x.py",
-        "import os\n\ndef f():\n    os.remove(\"x\")\n",
-    );
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "feat: inside files"]);
-    git(&dir, &["switch", "-q", "main"]);
-
-    let doc = data(&dir, &["map"]);
-    let store = node(&doc, "src/store.rs");
-    let functions: Vec<(&str, u64, u64)> = store["functions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| {
-            (
-                f["name"].as_str().unwrap(),
-                f["start"].as_u64().unwrap(),
-                f["end"].as_u64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        functions,
-        [("save", 5, 8), ("wipe", 10, 13), ("tidy", 15, 17)],
-        "{store}"
-    );
-    // One step from an effect: tidy calls wipe, which is direct, and
-    // wipe is fed by nothing.
-    assert_eq!(
-        store["functions"][2]["steps"],
-        json!([{"direction": "triggers", "path": "src/store.rs", "function": "wipe",
-                "effects": ["database", "process"], "wide": false}])
-    );
-    assert_eq!(store["functions"][2]["wide"], false);
-    assert_eq!(
-        store["functions"][2]["calls"],
-        json!([{"path": "src/store.rs", "function": "wipe"}])
-    );
-    assert_eq!(store["functions"][1]["steps"], json!([]));
-    // The call graph around the changed functions: each in full, with
-    // its own lines, the changed ones and its effect sites.
-    let graph = doc["call_graph"]["functions"].as_array().unwrap();
-    let in_graph = |id: &str| {
-        graph
-            .iter()
-            .find(|f| f["id"] == id)
-            .unwrap_or_else(|| panic!("{id} in {graph:?}"))
-    };
-    let wipe = in_graph("src/store.rs:10");
-    assert_eq!(wipe["name"], "wipe");
-    assert_eq!(
-        wipe["lines"][1],
-        "    std::process::Command::new(\"rm\").status().unwrap();"
-    );
-    assert_eq!(wipe["changed"], json!([10, 11, 12, 13]));
-    assert_eq!(
-        wipe["sites"],
-        json!([{"line": 11, "kind": "process"}, {"line": 12, "kind": "database"}])
-    );
-    assert_eq!(wipe["callers"], json!(["src/store.rs:15"]));
-    assert_eq!(
-        in_graph("src/store.rs:15")["calls"],
-        json!(["src/store.rs:10"])
-    );
-    assert_eq!(
-        store["functions"][2]["risk"]["signals"][0]["signal"],
-        "reach"
-    );
-    assert_eq!(
-        store["functions"][1]["effects"],
-        json!(["database", "process"])
-    );
-    assert_eq!(store["functions"][1]["direct"], true);
-    assert_eq!(
-        store["marks"],
-        json!([
-            // Unchanged, but in a function the phase changed.
-            {"line": 6, "kind": "filesystem", "function": "save", "risk": "low"},
-            {"line": 7, "kind": "filesystem", "function": "save", "risk": "low"},
-            {"line": 11, "kind": "process", "function": "wipe", "risk": "low"},
-            // The project's own pattern.
-            {"line": 12, "kind": "database", "function": "wipe", "risk": "low"}
-        ])
-    );
-    // The file's own risk is as it was.
-    assert_eq!(store["risk"]["computed"]["signals"][0]["signal"], "outside");
-    assert_eq!(
-        node(&doc, "cmd/fetch.go")["marks"],
-        json!([{"line": 6, "kind": "network", "function": "fetch", "risk": "low"}])
-    );
-    assert_eq!(
-        node(&doc, "src/app/core.clj")["marks"],
-        json!([{"line": 5, "kind": "filesystem", "function": "load", "risk": "low"}])
-    );
-    // Python stays at file level; an unchanged file has nothing inside.
-    assert!(node(&doc, "tools/x.py")["functions"].is_null());
-    assert!(node(&doc, "tools/x.py")["marks"].is_null());
-    assert!(node(&doc, "src/wire.rs")["functions"].is_null());
-
-    // The list shows a file's marked lines under its reasons, and
-    // under them the count of its functions one step from an effect.
-    let text = ok(&dir, "person", &["map", "--list"]);
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "{err}");
     assert!(
-        text.contains(
-            "\n         line 12: database in wipe (low)\n         1 one step from an effect\n"
-        ),
-        "{text}"
+        err.contains("P-1 has no changed file on the map at that path"),
+        "{err}"
     );
-    assert!(!text.contains("tidy triggers"), "{text}");
-    assert!(
-        text.contains("\n         line 6: network in fetch (low)\n"),
-        "{text}"
-    );
-    assert!(
-        text.contains("\n  next: `ris map --list --steps` names each one step from an effect\n"),
-        "{text}"
-    );
-    // `--steps` names each, in place of the count.
-    let text = ok(&dir, "person", &["map", "--list", "--steps"]);
-    assert!(
-        text.contains(
-            "\n         line 12: database in wipe (low)\n         \
-             tidy triggers database, process via wipe (src/store.rs)\n"
-        ),
-        "{text}"
-    );
-    assert!(!text.contains("one step from an effect"), "{text}");
-    // It is the list's flag: alone it is refused.
-    let alone = ris(&dir, "person", &["map", "--steps"]);
-    assert!(!alone.status.success());
-    assert!(
-        String::from_utf8_lossy(&alone.stderr).contains("--list"),
-        "{alone:?}"
-    );
-    // The page carries them, being the same document.
-    let page = dir.join("map.html");
-    ok(&dir, "person", &["map", "--html", page.to_str().unwrap()]);
-    assert!(
-        fs::read_to_string(&page)
-            .unwrap()
-            .contains("\"function\":\"wipe\"")
-    );
-}
-
-/// `ris map --list`: the changed files ranked by risk, highest first,
-/// each with its numbers and reasons, in the document's `ranked` order,
-/// from the same document `--json` gives; it opens nothing.
-#[test]
-fn the_list_ranks_the_changed_files_by_risk_with_their_reasons() {
-    let dir = setup("list");
-    ok(&dir, "person", &["phase", "open", "send frames"]);
-    work(&dir);
-    ok(
+    assert!(!err.contains("src/store.rs"), "{err}");
+    let said = ok(
         &dir,
         "wren",
         &[
@@ -797,105 +324,56 @@ fn the_list_ranks_the_changed_files_by_risk_with_their_reasons() {
             "opens a socket with no timeout",
         ],
     );
-    let doc = data(&dir, &["map"]);
-
-    // `ranked` is every changed node, once, the highest level first.
-    let ranked: Vec<&str> = doc["ranked"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p.as_str().unwrap())
-        .collect();
-    let mut changed: Vec<&str> = doc["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|n| n["status"] != "unchanged")
-        .map(|n| n["path"].as_str().unwrap())
-        .collect();
-    let mut sorted = ranked.clone();
-    sorted.sort();
-    changed.sort();
-    assert_eq!(sorted, changed, "{doc}");
-    let rank = |p: &str| match node(&doc, p)["risk"]["level"].as_str() {
-        Some("high") => 2,
-        Some("medium") => 1,
-        _ => 0,
-    };
-    assert!(
-        ranked.windows(2).all(|w| rank(w[0]) >= rank(w[1])),
-        "{ranked:?}"
-    );
-    assert_eq!(ranked[..2], ["src/net.rs", "docs/wire.md"]);
-
-    // The text: the totals, then a row a file in that order, each
-    // followed by its reasons.
-    let text = ok(&dir, "person", &["map", "--list"]);
-    assert!(
-        text.starts_with("P-1: 5 of 6 source file(s) changed"),
-        "{text}"
-    );
-    assert!(
-        text.contains("\n2 test file(s) left off the map: 2 changed (+5 -0)\n"),
-        "{text}"
-    );
-    assert!(!text.contains("tests/"), "{text}");
-    let rows: Vec<&str> = text
-        .lines()
-        .filter(|l| l.starts_with("  ") && !l.starts_with("   ") && !l.starts_with("  next:"))
-        .collect();
-    let paths: Vec<&str> = rows
-        .iter()
-        .map(|r| {
-            ranked
-                .iter()
-                .copied()
-                .find(|p| r.contains(&format!(" {p}")))
-                .unwrap_or_else(|| panic!("a ranked path in {r}"))
-        })
-        .collect();
-    assert_eq!(paths, ranked, "{text}");
-    assert!(rows[0].starts_with("  high "), "{text}");
-    assert!(rows[0].contains("+"), "{text}");
-    let lines: Vec<&str> = text.lines().collect();
-    let at = lines.iter().position(|l| *l == rows[0]).unwrap();
+    assert!(said.contains("src/net.rs judged high by wren"), "{said}");
+    let judged = data(&dir, &["map"]);
     assert_eq!(
-        lines[at + 1].trim(),
-        "judged high by wren: opens a socket with no timeout"
+        node(&judged, "src/net.rs")["risk"]["judged"]["why"],
+        "opens a socket with no timeout"
     );
-    assert_eq!(
-        lines[at + 2].trim(),
-        "computed low: touches the outside: network"
+
+    // The page goes to the file `ris map` with no flags puts it in,
+    // which git ignores, so the checkout stays clean for the close; it
+    // embeds the document whole.
+    let page = dir.join(".osiris/map.html");
+    ok(&dir, "person", &["map", "--html", page.to_str().unwrap()]);
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "", "ignored");
+    assert_eq!(embedded(&fs::read_to_string(&page).unwrap()), judged);
+
+    // Closing names the command, and the closed phase's map is read
+    // from its closing merge: the same files with the same numbers,
+    // the judgement kept.
+    let closed = ok(
+        &dir,
+        "person",
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
     );
     assert!(
-        text.contains("computed medium: a contract or format"),
-        "{text}"
+        closed.contains(
+            "P-1's change set stays readable: `ris map P-1`, or `ris map P-1 --html <file>`"
+        ),
+        "{closed}"
     );
-    // A file with no signal still says so.
-    assert!(text.contains("computed low: no signal counts"), "{text}");
+    assert!(
+        git(&dir, &["branch", "--list", "phase/P-1"]).is_empty(),
+        "the phase branch is gone"
+    );
+    let after = data(&dir, &["map"]);
+    assert_eq!(after["phase"], "P-1");
+    assert_eq!(after["tip_ref"], "the closing merge of P-1 on main");
+    assert_eq!(after["tip"], json!(git(&dir, &["rev-parse", "main"])));
+    assert_eq!(after["base"], judged["base"]);
+    assert_eq!(after["nodes"], judged["nodes"]);
+    assert_eq!(after["edges"], judged["edges"]);
+    assert_eq!(after["diffs"], judged["diffs"]);
+    assert_eq!(data(&dir, &["map", "P-1"]), after);
 
-    // With --json it is the same document as `ris map`.
-    assert_eq!(data(&dir, &["map", "--list"]), doc);
-    // It writes and opens nothing, and is not a page of its own.
-    assert!(!dir.join(".osiris/map.html").exists());
-    let out = ris(&dir, "person", &["map", "--list", "--html", "x.html"]);
-    assert!(!out.status.success());
-    assert!(!dir.join("x.html").exists());
-
-    // The default text follows the same order.
-    let plain = ok(&dir, "person", &["map"]);
-    let order: Vec<&str> = plain
-        .lines()
-        .filter(|l| l.starts_with("  ") && !l.starts_with("   ") && !l.starts_with("  next:"))
-        .map(|r| {
-            ranked
-                .iter()
-                .copied()
-                .find(|p| r.contains(&format!(" {p}")))
-                .unwrap()
-        })
-        .collect();
-    assert_eq!(order, ranked, "{plain}");
+    // A phase that does not exist is said to be so.
+    let none = ris(&dir, "person", &["map", "P-7"]);
+    assert_eq!(none.status.code(), Some(1), "{none:?}");
+    assert!(
+        String::from_utf8_lossy(&none.stderr).contains("no phase P-7"),
+        "{none:?}"
+    );
 }
 
 #[test]
@@ -948,98 +426,5 @@ fn a_binary_file_s_diff_is_one_line_and_bytes_that_are_not_utf8_are_replaced() {
     assert!(
         diff.ends_with("@@ -0,0 +1,2 @@\n+// caf\u{FFFD}\n+pub fn f() {}\n"),
         "{diff}"
-    );
-
-    // The page embeds the same document, replaced byte and all.
-    let page = dir.join(".osiris/map.html");
-    ok(&dir, "person", &["map", "--html", page.to_str().unwrap()]);
-    let html = fs::read_to_string(&page).unwrap();
-    let open = "<script id=\"map-data\" type=\"application/json\">";
-    let start = html.find(open).expect("the data element") + open.len();
-    let end = start + html[start..].find("</script>").unwrap();
-    let embedded: Value = serde_json::from_str(&html[start..end]).unwrap();
-    assert_eq!(embedded, doc);
-}
-
-#[test]
-fn the_page_embeds_the_document_and_a_closed_phase_keeps_its_map() {
-    let dir = setup("page");
-    ok(&dir, "person", &["phase", "open", "send frames"]);
-    work(&dir);
-    let doc = data(&dir, &["map"]);
-
-    // One self-contained page: the document whole, d3 inlined, and
-    // nothing fetched.
-    let page = dir.join(".osiris/map.html");
-    let out = ok(&dir, "person", &["map", "--html", page.to_str().unwrap()]);
-    assert!(out.contains("wrote "), "{out}");
-    // That file is where `ris map` with no flags puts the page, and git
-    // ignores it: the checkout stays clean for the close below.
-    assert_eq!(git(&dir, &["status", "--porcelain"]), "", "ignored");
-    let html = fs::read_to_string(&page).unwrap();
-    let open = "<script id=\"map-data\" type=\"application/json\">";
-    let start = html.find(open).expect("the data element") + open.len();
-    let end = start + html[start..].find("</script>").unwrap();
-    let embedded: Value = serde_json::from_str(&html[start..end]).unwrap();
-    assert_eq!(embedded, doc);
-    // The diffs are in the embedded document, so the pane that shows
-    // one draws it from the page alone.
-    assert!(
-        embedded["diffs"]["src/wire.rs"]
-            .as_str()
-            .is_some_and(|d| d.contains("\n-// one\n+// two\n")),
-        "{embedded}"
-    );
-    assert!(html.contains("<aside id=\"pane\""), "the diff pane");
-    assert!(html.contains("doc.diffs"), "the pane reads the document");
-    assert!(html.contains("forceSimulation"), "d3 is inlined");
-    assert!(html.contains("d3js.org v7"), "the vendored build's banner");
-    // No element that loads anything: every script is inline, and
-    // there is no stylesheet link, image, frame or import.
-    assert_eq!(
-        html.matches("<script").count(),
-        3,
-        "data, d3, the page's own"
-    );
-    for fetched in ["<script src", "<link", "<img", "<iframe", "@import"] {
-        assert!(
-            !html.contains(fetched),
-            "the page fetches nothing: {fetched}"
-        );
-    }
-
-    // Closing names the command, and the closed phase's map is read
-    // from its closing merge: the same files with the same numbers.
-    let closed = ok(
-        &dir,
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    assert!(
-        closed.contains(
-            "P-1's change set stays readable: `ris map P-1`, or `ris map P-1 --html <file>`"
-        ),
-        "{closed}"
-    );
-    assert!(
-        git(&dir, &["branch", "--list", "phase/P-1"]).is_empty(),
-        "the phase branch is gone"
-    );
-    let after = data(&dir, &["map"]);
-    assert_eq!(after["phase"], "P-1");
-    assert_eq!(after["tip_ref"], "the closing merge of P-1 on main");
-    assert_eq!(after["tip"], json!(git(&dir, &["rev-parse", "main"])));
-    assert_eq!(after["base"], doc["base"]);
-    assert_eq!(after["nodes"], doc["nodes"]);
-    assert_eq!(after["edges"], doc["edges"]);
-    assert_eq!(after["diffs"], doc["diffs"]);
-    assert_eq!(data(&dir, &["map", "P-1"]), after);
-
-    // A phase that does not exist is said to be so.
-    let none = ris(&dir, "person", &["map", "P-7"]);
-    assert_eq!(none.status.code(), Some(1), "{none:?}");
-    assert!(
-        String::from_utf8_lossy(&none.stderr).contains("no phase P-7"),
-        "{none:?}"
     );
 }

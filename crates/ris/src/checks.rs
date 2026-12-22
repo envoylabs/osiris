@@ -71,14 +71,25 @@ pub fn evidence_header(
 /// Run `check` in `dir` without recording anything: whether it passed,
 /// and its combined output.
 pub fn run_check_quietly(dir: &Path, check: &CheckConfig) -> Result<(bool, String), CliError> {
+    let (status, text) = run_sh(dir, &["-c".to_owned(), check.command.clone()])?;
+    Ok((status.success(), text))
+}
+
+/// Run `sh` with `args` in `dir`, with no input, recording nothing: how
+/// it exited, and what it printed, its standard output and then its
+/// standard error.
+pub fn run_sh(dir: &Path, args: &[String]) -> Result<(std::process::ExitStatus, String), CliError> {
     let out = Command::new("sh")
-        .arg("-c")
-        .arg(&check.command)
+        .args(args)
         .current_dir(dir)
+        .stdin(std::process::Stdio::null())
         .output()?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    Ok((out.status.success(), text))
+    let text = [
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    ]
+    .concat();
+    Ok((out.status, text))
 }
 
 /// How a command run under a time limit ended.

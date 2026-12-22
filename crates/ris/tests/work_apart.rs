@@ -12,20 +12,12 @@
 //! waits a fixed time.
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -48,24 +40,64 @@ struct Project {
     steer: PathBuf,
 }
 
+/// The checks a project here declares as it is built: the item's check
+/// must be declared when the item is added. Each test writes the checks
+/// file it runs with over it.
+const DECLARED: &str = "[checks.ok]\ncommand = \"true\"\n\n[checks.slow]\ncommand = \"true\"\n\n\
+                        [checks.dies]\ncommand = \"true\"\n";
+
+/// A repository on `main` with a project in it at width one, the lead
+/// `heron`, and the phase open with one item, `I-1`, whose one check is
+/// `check`; the main checkout is on the phase branch.
+fn build(dir: &Path, check: &str) {
+    common::built::repository(dir, common::built::README, common::built::Init::Local);
+    fs::write(dir.join(".osiris/checks.toml"), DECLARED).unwrap();
+    fs::write(
+        dir.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
+    )
+    .unwrap();
+    common::built::person(dir, &["phase", "open", "work apart"]);
+    git(dir, &["switch", "-q", "phase/P-1"]);
+    common::built::person(dir, &["item", "add", "first", "--check", check]);
+}
+
+/// The project whose item's check is the stand-in, `slow`.
+const SLOW: common::Build = common::Build {
+    name: "work-apart-slow",
+    make: |dir| build(dir, "slow"),
+};
+
+/// The project whose item's check is `ok`, which passes at once.
+const OK: common::Build = common::Build {
+    name: "work-apart-ok",
+    make: |dir| build(dir, "ok"),
+};
+
+/// The project whose item's check is `dies`, which kills its worker.
+const DIES: common::Build = common::Build {
+    name: "work-apart-dies",
+    make: |dir| build(dir, "dies"),
+};
+
 impl Project {
+    /// A copy of the project whose item's check is `item_check`, `slow`,
+    /// `ok` or `dies`, with I-1 claimed by heron.
     fn new(name: &str, item_check: &str) -> Self {
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let built = match item_check {
+            "slow" => &SLOW,
+            "ok" => &OK,
+            "dies" => &DIES,
+            other => panic!("no project here has an item whose check is {other}"),
+        };
         // Canonical, as the stand-in's command and the project name it.
         let base = std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(format!("ris-work-apart-{name}-{}-{n}", std::process::id()));
+            .join(format!("ris-work-apart-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        let (dir, steer) = (base.join("repo"), base.join("steer"));
-        fs::create_dir_all(&dir).unwrap();
+        let (dir, steer) = (built.copy_to(&base.join("repo")), base.join("steer"));
         fs::create_dir_all(&steer).unwrap();
-        git(&dir, &["init", "-q", "-b", "main"]);
-        fs::write(dir.join("README"), "base\n").unwrap();
-        git(&dir, &["add", "-A"]);
-        git(&dir, &["commit", "-q", "-m", "base"]);
-        ok(&dir, "person", &["init", "--local"]);
         // The stand-in records its run and its process, then goes on
         // until `go` is there, and passes when it says `pass`.
         let s = steer.display();
@@ -95,18 +127,6 @@ impl Project {
             ),
         )
         .unwrap();
-        fs::write(
-            dir.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
-        )
-        .unwrap();
-        ok(&dir, "person", &["phase", "open", "work apart"]);
-        git(&dir, &["switch", "-q", "phase/P-1"]);
-        ok(
-            &dir,
-            "person",
-            &["item", "add", "first", "--check", item_check],
-        );
         ok(&dir, "heron", &["claim", "I-1"]);
         Self { base, dir, steer }
     }
@@ -163,6 +183,8 @@ impl Drop for Project {
     /// it is let go first. The project is removed once no worker runs,
     /// so nothing is taken from under one; a test that failed leaves it
     /// to be looked at, and does not wait in a panic.
+    // Mutable by interface: `std::ops::Drop` hands `drop` a mutable
+    // reference to the value.
     fn drop(&mut self) {
         let _ = fs::write(self.steer.join("go"), "fail");
         if std::thread::panicking() {
@@ -233,23 +255,18 @@ fn done_not_merged(p: &Project) {
     assert_eq!(p.state(), "done");
 }
 
-/// `ris done` with no commit carrying the item is refused. With one, it
-/// hands the item over and returns while its check still runs; the
-/// check's outcome is recorded once it ends, and the merge that follows
-/// does not run the item's check again on the tree it passed on. `ris
-/// done` again while the work runs starts no second copy, and `ris
-/// status` shows the work and where it stands.
+/// `ris done` hands the item over and returns while its check still
+/// runs; the check's outcome is recorded once it ends, and the merge
+/// that follows does not run the item's check again on the tree it
+/// passed on. `ris done` again while the work runs starts no second
+/// copy, and `ris status` shows the work and where it stands. What `ris
+/// done` says either time, and its refusal of a head that carries no
+/// item, are function tests (`cmd::work`, `checks`).
 #[test]
 fn done_hands_over_and_returns_before_its_check_has_ended() {
     let p = Project::new("handed", "slow");
-    let none = ris(&p.dir, "heron", &["done", "I-1"]);
-    let err = String::from_utf8_lossy(&none.stderr);
-    assert!(!none.status.success(), "no commit to hand over: {err}");
-    assert!(err.contains("Item:"), "{err}");
-
     commit(&p, "a.txt");
-    let said = ok(&p.dir, "heron", &["done", "I-1"]);
-    assert!(said.contains("I-1 handed over at "), "{said}");
+    ok(&p.dir, "heron", &["done", "I-1"]);
     p.until_runs(1);
     let work = p.work("I-1.done");
     assert!(
@@ -264,8 +281,9 @@ fn done_hands_over_and_returns_before_its_check_has_ended() {
     assert_eq!(running["command"], "done", "{status}");
     assert_eq!(running["stage"], "checks", "{status}");
 
-    let again = ok(&p.dir, "heron", &["done", "I-1"]);
-    assert!(again.contains("its work is running already"), "{again}");
+    let again = ris(&p.dir, "heron", &["--json", "done", "I-1"]);
+    let again: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(again["data"]["started"], false, "{again}");
     p.go(true);
     until_ended(&work);
     assert_eq!(p.state(), "merged");
@@ -300,29 +318,32 @@ fn a_failed_check_is_first_in_the_inbox_and_a_fix_hands_over_again() {
     // The fix changes the one commit, and is handed over again.
     git(&p.dir, &["commit", "-q", "--amend", "--no-edit"]);
     p.go(true);
-    let again = ok(&p.dir, "heron", &["done", "I-1"]);
-    assert!(again.contains("ris runs its checks on it"), "{again}");
+    ok(&p.dir, "heron", &["done", "I-1"]);
     until_ended(&work);
     assert_eq!(p.state(), "merged");
     assert_eq!(p.runs().len(), 2, "one run for each hand-over");
 }
 
 /// `ris merge` of a done item returns while its merge's checks still
-/// run; the merge lands when they end, and run again once it has, the
-/// command says where.
+/// run; the merge lands when they end, and run again once it has, it
+/// starts nothing. What `ris merge` says each time is `cmd::work`'s
+/// function test.
 #[test]
-fn merge_returns_before_the_merge_has_landed_and_run_again_says_where() {
+fn merge_returns_before_the_merge_has_landed_and_run_again_starts_nothing() {
     let p = Project::new("merge", "ok");
     done_not_merged(&p);
-    let said = ok(&p.dir, "person", &["merge", "I-1"]);
-    assert!(said.contains("I-1: its merge is in the line"), "{said}");
+    ok(&p.dir, "person", &["merge", "I-1"]);
     p.until_runs(1);
     assert_eq!(p.state(), "done", "it has not landed yet");
     p.go(true);
     until_ended(&p.work("I-1.merge"));
     assert_eq!(p.state(), "merged");
-    let again = ok(&p.dir, "person", &["merge", "I-1"]);
-    assert!(again.starts_with("I-1 merged at "), "{again}");
+    let again = ris(&p.dir, "person", &["--json", "merge", "I-1"]);
+    let again: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert!(
+        again["data"]["commit"].is_string(),
+        "the merge recorded: {again}"
+    );
     assert_eq!(p.runs().len(), 1, "the merge landed once and ran no more");
 }
 

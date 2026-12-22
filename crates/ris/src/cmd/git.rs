@@ -54,13 +54,19 @@ pub(crate) fn require_git_identity(dir: &Path, what: &str) -> Result<(), CliErro
 /// Why git cannot commit in `dir` for `what`, with the commands that
 /// set an identity, or `None` when it can.
 pub(crate) fn git_identity_missing(dir: &Path, what: &str) -> Option<String> {
-    git(dir, &["var", "GIT_COMMITTER_IDENT"]).err().map(|_| {
-        format!(
-            "git has no identity to commit with here, and {what} makes a commit\n  \
-             next: `git config user.name \"<your name>\"` and `git config user.email \"<your address>\"` \
-             (add --global to set them for every repository)"
-        )
-    })
+    git(dir, &["var", "GIT_COMMITTER_IDENT"])
+        .err()
+        .map(|_| no_identity(what))
+}
+
+/// What is said where git has no identity and `what` makes a commit:
+/// what is missing, and the commands that set it.
+fn no_identity(what: &str) -> String {
+    format!(
+        "git has no identity to commit with here, and {what} makes a commit\n  \
+         next: `git config user.name \"<your name>\"` and `git config user.email \"<your address>\"` \
+         (add --global to set them for every repository)"
+    )
 }
 
 /// Whether two paths name one directory, however each is written.
@@ -70,3 +76,7 @@ pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
         _ => a == b,
     }
 }
+
+#[cfg(test)]
+#[path = "tests/git.rs"]
+mod tests;

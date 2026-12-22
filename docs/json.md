@@ -76,7 +76,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   merged work, in the order added. `ris item add --reworks I-n` writes
   the link as `reworks` on its `item_added` event, left out of the
   event when absent, and is refused with `{"reworks_unmerged": "I-n"}`
-  for an item that has not merged.
+  for an item that has not merged. `ris item add` whose goal names a
+  message that is a finding about an item that has merged, with neither
+  `--reworks` nor `--no-rework`, is refused with
+  `{"finding_not_reworked": {"message": "M-n", "item": "I-n"}}`;
+  `--no-rework` writes no link.
 - `ris item changed <path>:<line>`: `path`, `line`, `commit`, the
   commit `git blame` gives for the line in the current checkout (null
   where it is not committed yet), and `item`, the item the log records
@@ -96,10 +100,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   default these cover the open phase alone. The `graph` is then the
   phase's picture, which is all the text output draws: every item of
   the phase in whatever state, each unmerged item of an earlier phase
-  that one of them waits on, and the open decisions and actions
-  attached to any of those, whatever phase raised them; `unlinked`
+  that one of them waits on, and the decisions, open or sent back to
+  be written again, and open actions attached to any of those, whatever
+  phase raised them; `unlinked`
   counts the nodes with no edge, which are listed all the same.
-  `carried_over` counts the unmerged `items` and open `decisions`
+  `carried_over` counts the unmerged `items`, the open `decisions` and
+  the decisions `sent_back` to be written again
   outside the open phase that are left out. `supervisor` is where the
   process that starts the seats stands: `alive`, and `due` (a seat is
   running, brought up by `ris up` and not started yet, or waiting for
@@ -147,8 +153,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   command that brings a seat that is not running back; `null` while
   it runs and for an attended seat). `all` says whether `--all` was
   given, in which case nothing is left out and the `graph` is the work
-  in motion in every phase: open decisions, open actions and unmerged
-  items, where only nodes with an edge are listed.
+  in motion in every phase: decisions open or sent back to be written
+  again, open actions and unmerged items, where only nodes with an edge are listed.
 - `ris phase review`: `phase`, `tip` (the commit at the head of the
   phase's work that was reviewed; `null` when the project is not in
   git), `taken` (decisions taken during the review's walk of the
@@ -239,8 +245,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   merged, superseded or retired, and not named in the same command,
   waits on it (directly, or through an item it replaced), and
   `{"depends_on_retired": "I-n"}` for `ris item add --depends` naming a
-  retired item, and `{"reworks_unmerged": "I-n"}` for `ris item add
-  --reworks` naming an item that has not merged.
+  retired item, `{"reworks_unmerged": "I-n"}` for `ris item add
+  --reworks` naming an item that has not merged, and
+  `{"finding_not_reworked": {"message", "item"}}` for `ris item add`
+  naming a finding about merged work with neither `--reworks` nor
+  `--no-rework`.
 - `ris inbox` as the person: `decisions` waiting, `actions` for the
   person, and `checks`.
 - `ris inbox` as a seat: `holding`, the items it has in hand: those it
@@ -279,7 +288,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   `reviews_due`, the kinds of review of the whole phase an auditor has
   still to do: those the open phase has none recorded for, once every
   item of the phase has merged, and empty before then, for the person
-  and with `--all`. With an
+  and with `--all`. For an agent, a done item is in `queue` only once
+  a commit of it stands to be read: its seat has handed it over (`ris
+  done`) and its merge has not been refused since. Until then it is in
+  `awaiting_commit`, each with its `item` and `seat`, the seat that is
+  to hand it over; empty with none, and for the person. With an
   item, the review recorded: `item` and `by`. With `--review
   <code|simplify|security>`, an auditor's review of that kind over the
   open phase's change set, recorded: `phase`, `kind`, `seat`, `tip`
@@ -390,7 +403,20 @@ is `plugins and MCP servers: not named in this tool's output`.
   `ahead`, how many merges are ahead of it, the one being merged among
   them; `merging`, the item being merged now; `merging_seat`, the seat
   that merge is for; and `merging_seconds`, for how long that merge has
-  had its turn.
+  had its turn; and `check`, the check it is running now, or null
+  between checks and where it runs none: `check`, its name; `stage`,
+  `done` where it runs as one of the item's checks for `ris done` and
+  `merge` where it runs as one of every check its merge runs;
+  `seconds`, for how long it has run; `usual_seconds`, the median of
+  its passing runs of the same stage in the open phase, or null where
+  it has none; `usual_runs`, how many runs that is taken from, 0 where
+  it is null; `alongside`, the other seats whose work runs the same
+  check now, empty where none does; and `stuck`, true once it has run
+  longer than `[runner] check_stuck_multiple` times its usual time and
+  never where it has none. While a seat has such work, `ris status`
+  marks it possibly stuck from its checks' `stuck` and not from
+  `activity.stuck`, which still says only that its output has been
+  quiet. `ris summary` carries the same `work` for each of its `seats`.
 - The checks that run after merges (a check with `when =
   "after-merge"` in `.osiris/checks.toml`). `ris after-merge` runs each
   of them that has not run on the head of the open phase's work, and
@@ -415,8 +441,8 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris done`, as a seat runs it: `item`; `commit`, the commit handed
   over; and `started`, false where the item's work was running already.
   It returns at once; what the work records is in the log
-  (`item_handed_over`, then `check_ran`, `item_done` and the merge's
-  events).
+  (`item_handed_over`, then `check_started` and `check_ran` for each
+  check, `item_done` and the merge's events, its checks' among them).
 - `ris merge`: `item` and `commit` (as `merged at` says) where the merge
   has landed; else `item` and `started`, the merge put in the line, and
   false where it was running already. It returns at once.
@@ -499,6 +525,15 @@ is `plugins and MCP servers: not named in this tool's output`.
   `ris up` gives the same entries as `skills_behind`, for each tool
   found whose folder is missing a skill or holds one not as shipped,
   with `wrote` empty; it writes none.
+- `ris tool`: `tools`, the tools `.osiris/tools.toml` declares, each
+  `{"name", "about", "command", "reads_only"}`, by name; empty where
+  the project has no tools file. With a name, the tool run in the
+  caller's worktree: `tool`, its name, and `output`, what it printed,
+  its standard output then its standard error. A name the file does not
+  declare is the error `config`, whose message lists the names; a tool
+  that exits other than zero is the error `other`, whose message holds
+  what it printed; an auditor or an advisor that names a tool not
+  declared `reads_only` is the error `role_forbids`.
 - `ris decide` with no decision: `queue`, the open substantive
   decisions oldest first, whatever phase raised them, each entry the
   `data` that `ris eli5 D-n` gives (`decision`, and `explanation` or
@@ -514,6 +549,75 @@ is `plugins and MCP servers: not named in this tool's output`.
   it. An answer outside the options is recorded as one more
   option: `chosen` is its number, one past those offered, and `other`
   its text.
+- `ris decision send-back D-n "<what is unclear>"`, the person's only,
+  and `ris decision rewrite D-n`, its raiser's only, each give
+  `decision`. Send-back moves an open decision to the state
+  `sent_back`: it is out of `ris decide`'s `queue` and of
+  `open_decisions`, and the item it set aside stays set aside. Its
+  record then carries `sent_back`, with `by` and `why`, what the person
+  found unclear; the key is absent in any other state. Rewrite takes
+  `--question`, the `--option`s and `--recommend` as `ris decision
+  raise` does, and the case (`--summary`, `--pro`, `--con`, `--why`)
+  as `ris decision explain` does, the case required since the old one
+  answered the old wording, and moves it back to `open` under its
+  number. Send-back is
+  written as a `decision_sent_back` event (`decision`, `by`, its text
+  part carrying `why`); rewrite as a `decision_rewritten` event
+  (`decision`, `by`, `options`, `recommended`, its text part carrying
+  `question` and `option.0` and on), followed by the
+  `decision_explained` that gives it its case again. A decision's
+  wording is read from the latest of its `decision_raised` and
+  `decision_rewritten`, and the earlier wordings stay on their events.
+  `ris inbox` as a seat carries `sent_back`, the decisions it raised
+  that are sent back to it, in the order raised, each a decision
+  record; `phase_state` in `ris summary` carries `sent_back`, their
+  ids. The refusals: `{"send_back_is_for_the_person": "D-n"}`,
+  `{"send_back_needs_reason": "D-n"}` (an empty line),
+  `{"rewrite_is_for_the_raiser": "D-n"}`, `malformed_decision` (fewer
+  than two options, or a recommendation that is none of them),
+  `{"thin_explanation": "D-n"}` as for `ris decision explain`, and
+  `{"illegal_decision_transition": {"decision", "state", "command"}}`
+  for a send-back of a decision that is
+  not open, a rewrite of one that is not sent back, and `ris decide` or
+  `ris decision explain` of one that is sent back.
+- `ris decision read D-n`, an auditor's only, records its reading of an
+  open decision another seat raised, with its case, against the points
+  of the standard that only a reader checks. It gives `decision`, `by`,
+  `failed` (the points it fails, from `--fails`; empty where it passed)
+  and, where it failed, `finding`, the id of the message sent to the
+  decision's raiser, a `finding` about the item the decision is about,
+  whose body gives the points, the text of `--finding` and what to do
+  next. A point is typed with `-` and recorded with `_`:
+  `facts_checked`, `answered_alone`, `options_seen`, `commands_named`,
+  `summary_walks`, `one_thing`. It is written as a `decision_read`
+  event (`decision`, `by`, `failed`), with the `message_sent` beside it
+  where it failed. A reading is of the case the decision had: once a
+  `decision_explained` follows it, the decision is unread again. The
+  refusals: `{"read_is_of_a_seats_decision": "D-n"}` (the person raised
+  it), `{"read_own_decision": "D-n"}`, `{"no_case_to_read": "D-n"}`,
+  `{"failed_reading_names_no_point": "D-n"}`, and
+  `illegal_decision_transition` for a decision that is not open.
+  `ris audit` as a seat carries `decisions_to_read`, the open decisions
+  it has to read, oldest first, each with `decision`, `raised_by` and
+  `explained`.
+- How decisions are written, counted. A substantive decision `ris`
+  refuses as a seat raises it, with `not_as_a_decision_is_written`,
+  is written as a `decision_refused` event (`by`, and `points`, each
+  point it failed once); nothing else of it is kept. `ris metrics P-n`
+  carries `decisions_written`, an object by the seat that raised, each
+  with `raised` (the substantive decisions the seat raised while the
+  phase was open), `passed_first_reading` (those whose first
+  `decision_read` passed), `case_replaced` (those with more than one
+  `decision_explained`) and `refused_at_raising` (the seat's
+  `decision_refused` events in the phase); a seat with none of any is
+  absent. `ris phase review` carries `decisions_written`, the same four
+  counts for every seat together; `decisions_unread`, the open
+  substantive decisions seats raised that no auditor has read as they
+  stand, each with `decision`, `raised_by` and `explained` (false where
+  it has no case yet); and `decisions_failed`, those whose reading as
+  they stand failed, each with `decision`, `raised_by`, `read_by` and
+  `failed`. The two lists are of the queue as the review began,
+  whatever phase raised each decision.
 - What follows from a taken substantive decision. A decision record
   carries `carried_by`, the items that carry it out, in id order, when
   there are any, and `follow_up` once it is taken: `state` (`queued`,
@@ -638,8 +742,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   item added with a tag, a phase opening or closing, blockers that
   cleared) and on events written before it existed.
 
-`crates/ris/tests/json_contract.rs` pins the envelope and the top-level
-keys of the most-read commands' `data`.
+`crates/ris/src/tests/main.rs` pins the envelope, and with
+`crates/ris/src/render/tests/contract.rs` the top-level keys of the
+most-read commands' `data`.
 
 ## Metrics
 
@@ -695,6 +800,18 @@ following the log, ends its own process group when it sees it. No
 process is stopped by a number read from the log or from a file under
 `.osiris/`.
 
+Each check run against an item records a `check_started` event as it
+begins, naming the `item`, the `check` and the `stage`: `done` where it
+runs as one of the item's checks for `ris done`, `merge` where it runs
+as one of every check a merge runs. Its `check_ran` follows when it
+ends. An item's checks run one at a time, so the check running against
+an item is the one whose `check_started` is the item's latest
+`check_started`, `check_ran` or `work_begun`; a start followed by a
+`work_begun` for the item, with no `check_ran` between, is of a worker
+that was cut off. A run's length is from its `check_started` to the
+`check_ran` of the same check that follows it; checks run before this
+event was introduced have none.
+
 `ris metrics P-n --json` gives that phase's item totals, run IDs and
 count, largest and median turns and largest-prompt sizes, and usage by
 seat and model. It lists items added during the phase and counts decisions
@@ -748,7 +865,9 @@ compared, every command of the CLI must have a definition (all but
 data, prints one line saying the page is shown or why not, and ends
 with the window), and every
 command's real output, and every error kind a run can reach, is
-validated against the committed file (`crates/ris/tests/schema.rs`).
+validated against the committed file (`crates/ris/tests/schema.rs`;
+the data of the commands built from the log alone is validated on a
+log a test writes, in `crates/ris/src/render/tests/contract.rs`).
 
 The compatibility rule in schema terms. Within format 1:
 
@@ -1020,7 +1139,7 @@ or reshaped.
   language is not known has no entry, a line with nothing coloured has
   none, and the object is empty when `base` is null.
 
-`crates/ris/tests/map.rs` pins these keys.
+`crates/ris/src/tests/map_fixture.rs` pins these keys.
 
 ## The progress document
 
@@ -1144,7 +1263,7 @@ moves and otherwise every 30 seconds.
 - `built_at`, `stale_after_seconds` and `look_error` are as the
   progress document's.
 
-`crates/ris/tests/backlog.rs` pins these keys.
+`crates/ris/src/render/tests/backlog_doc.rs` pins these keys.
 
 ## The decisions taken
 
@@ -1164,6 +1283,11 @@ it.
   when none was), and `decision` and `explanation` as `ris eli5 --json`
   gives them. A text removed from the log reads `[text removed]`, as
   `ris show` prints it.
+- `sent_back` lists the decisions the person sent back to their raisers
+  as unclear and not yet written again, in the order raised, each as
+  `ris eli5 --json` gives it, its `decision` carrying `sent_back`. The
+  view shows each as sent back, with what the person found unclear,
+  and not as waiting on the person.
 - `phases` lists every phase the log has, the newest first, each as
   `ris report --json` gives its phase: `id`, `goal`, `state` and
   `branch`.
@@ -1172,7 +1296,7 @@ it.
 - `built_at`, `stale_after_seconds` and `look_error` are as the
   progress document's.
 
-`crates/ris/tests/decisions.rs` pins these keys.
+`crates/ris/src/render/tests/decisions_doc.rs` pins these keys.
 
 ## The measurements
 

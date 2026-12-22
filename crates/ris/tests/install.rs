@@ -5,21 +5,13 @@
 //! A failed build leaves the last good program in place.
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
+use std::process::{Output, Stdio};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> Output {
     let out = ris(dir, agent, args);
@@ -55,6 +47,34 @@ fn setup() -> (PathBuf, PathBuf) {
     setup_building("git rev-parse HEAD > out/ris")
 }
 
+/// The configuration every project here starts from: the lead heron,
+/// and no `[install]`, which each test adds with paths of its own.
+const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n\
+    [agents.heron]\nrole = \"lead\"\n";
+
+/// The project every test starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "install",
+    make: project,
+};
+
+/// A repository on `main` with one commit, a project in it at width one
+/// with [`CONFIG`], its phase open with the main checkout on the phase
+/// branch, and two items, I-1 and I-2.
+fn project(dir: &Path) {
+    common::built::repository(dir, common::built::README, common::built::Init::Local);
+    fs::write(
+        dir.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::person(dir, &["phase", "open", "install the last good build"]);
+    git(dir, &["switch", "-q", "phase/P-1"]);
+    common::built::person(dir, &["item", "add", "first", "--check", "ok"]);
+    common::built::person(dir, &["item", "add", "second", "--check", "ok"]);
+}
+
 /// The same project, whose build makes `out/ris` with `make`, a shell
 /// command.
 fn setup_building(make: &str) -> (PathBuf, PathBuf) {
@@ -62,18 +82,7 @@ fn setup_building(make: &str) -> (PathBuf, PathBuf) {
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let base = std::env::temp_dir().join(format!("ris-install-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    let dir = base.join("proj");
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    fs::write(dir.join("README"), "base\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, "person", &["init", "--local"]);
-    fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
-    )
-    .unwrap();
+    let dir = PROJECT.copy_to(&base.join("proj"));
     // Paths outside the repository, assembled at runtime: absolute
     // paths are never written into the tree.
     let to = base.join("bin").join("ris");
@@ -81,27 +90,17 @@ fn setup_building(make: &str) -> (PathBuf, PathBuf) {
     fs::write(
         dir.join(".osiris/config.toml"),
         format!(
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [install]\n\
+            "{CONFIG}[install]\n\
              build = {command:?}\n\
              artifact = \"out/ris\"\n\
              to = {to:?}\n\
-             dir = {build:?}\n\
-             [agents.heron]\nrole = \"lead\"\n",
+             dir = {build:?}\n",
             command = format!("test ! -e broken && mkdir -p out && {make}"),
             to = to.to_string_lossy(),
             build = build.to_string_lossy(),
         ),
     )
     .unwrap();
-    ok(
-        &dir,
-        "person",
-        &["phase", "open", "install the last good build"],
-    );
-    git(&dir, &["switch", "-q", "phase/P-1"]);
-    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
-    ok(&dir, "person", &["item", "add", "second", "--check", "ok"]);
     (dir, base)
 }
 
@@ -190,32 +189,167 @@ fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// The work of `ris done` on `item` made to stand as its worker running:
+/// its `out` file locked exclusively, as a worker's own descriptor holds
+/// it. The lock is held by this process and probed by the person's `ris`,
+/// another one. A test ends the work with [`ris::lock::let_go`], not by
+/// dropping the returned file: the lock can outlive the close.
+fn worker_running(dir: &Path, item: &str) -> fs::File {
+    let work = dir.join(".osiris/work").join(format!("{item}.done"));
+    fs::create_dir_all(&work).unwrap();
+    let out = fs::File::create(work.join("out")).unwrap();
+    out.lock().unwrap();
+    out
+}
+
+/// While a seat's checks or merge run apart from its command, the
+/// person's commands leave the installed program as it is, since that
+/// work runs in it, and say so, naming the items; the first command
+/// once the work has ended installs the build. A close is refused while
+/// the build waits. `ris install`, asked for by name, installs whether
+/// or not work runs, and says what runs.
+#[test]
+fn the_persons_ris_waits_for_running_work_before_installing() {
+    let (dir, base) = setup();
+    ok(&dir, "heron", &["claim", "I-1"]);
+    let first = commit(&dir, "first.txt", "I-1");
+    common::lands(&dir, "heron", &["done", "I-1"]);
+
+    let running = worker_running(&dir, "I-7");
+    let out = ok(&dir, "person", &["inbox"]);
+    assert!(
+        stderr(&out).contains("waits for the checks or merge running for I-7"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(
+        installed(&base),
+        None,
+        "nothing installed under running work"
+    );
+    let close = ris(&dir, "person", &["phase", "close"]);
+    assert!(!close.status.success());
+    assert!(
+        stderr(&close).contains("waits for the work running"),
+        "{}",
+        stderr(&close)
+    );
+
+    // Asked for by name, the install is made, and says what runs.
+    let out = ok(&dir, "person", &["install"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("running for I-7 go on"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(installed(&base).as_deref(), Some(first.as_str()));
+
+    // A later merge's build waits in the same way, until the work ends.
+    ok(&dir, "heron", &["claim", "I-2"]);
+    let second = commit(&dir, "second.txt", "I-2");
+    common::lands(&dir, "heron", &["done", "I-2"]);
+    ok(&dir, "person", &["report"]);
+    assert_eq!(installed(&base).as_deref(), Some(first.as_str()));
+    fs::write(dir.join(".osiris/work/I-7.done/exit"), "0").unwrap();
+    ris::lock::let_go(running).unwrap();
+    let out = ok(&dir, "person", &["report"]);
+    assert!(
+        stderr(&out).contains("installed ris from") && stderr(&out).contains("I-2"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(installed(&base).as_deref(), Some(second.as_str()));
+
+    // With nothing running, `ris install` says nothing of running work.
+    let out = ok(&dir, "person", &["install"]);
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("go on"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// Work that starts while the catch-up builds holds the rename back as
+/// work running before the build does: the build here waits for a file
+/// the test writes only once it holds a worker's lock, so the work
+/// starts after the catch-up's first look and before its rename. The
+/// command renames nothing and says the build waits; once the work's
+/// exit is recorded the next command installs it.
+#[test]
+fn work_started_during_the_build_holds_the_install_back() {
+    // Outside the repository, assembled at runtime: `started` says the
+    // build has begun, `go` lets it finish. The build's own wait is
+    // bounded by the tests' deadline, so a test that fails first leaves
+    // no build polling.
+    let probe = std::env::temp_dir().join(format!("ris-install-race-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&probe);
+    fs::create_dir_all(&probe).unwrap();
+    let probe = fs::canonicalize(&probe).unwrap();
+    let (started, go) = (probe.join("started"), probe.join("go"));
+    let tries = common::DEADLINE.as_millis() / 50;
+    let (dir, base) = setup_building(&format!(
+        "touch {started:?} && n=0 && while [ ! -e {go:?} ] && [ $n -lt {tries} ]; do sleep 0.05; n=$((n+1)); done \
+         && git rev-parse HEAD > out/ris"
+    ));
+    ok(&dir, "heron", &["claim", "I-1"]);
+    let first = commit(&dir, "first.txt", "I-1");
+    common::lands(&dir, "heron", &["done", "I-1"]);
+
+    // Held from the spawn: a failure before the child is waited for
+    // stops it and the stand-in build in its group, so no build is left
+    // polling and writing into `base`.
+    let child = common::Spawned::new(
+        common::ris_command(&dir, Some("person"))
+            .arg("report")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap(),
+    );
+    common::until("the catch-up's build to start", || started.exists());
+    let running = worker_running(&dir, "I-7");
+    fs::write(&go, "").unwrap();
+    let out = child.finish("ris report");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("waits for the checks or merge running for I-7"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(installed(&base), None, "nothing renamed under the work");
+    assert!(
+        !base.join("build").join("installed").exists()
+            && !base.join("build").join("failed").exists(),
+        "the build is recorded neither installed nor failed"
+    );
+
+    fs::write(dir.join(".osiris/work/I-7.done/exit"), "0").unwrap();
+    ris::lock::let_go(running).unwrap();
+    let out = ok(&dir, "person", &["report"]);
+    assert!(
+        stderr(&out).contains("installed ris from"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(installed(&base).as_deref(), Some(first.as_str()));
+    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&probe);
+}
+
 #[test]
 fn the_persons_ris_is_the_last_merged_build_and_never_work_in_progress() {
     let (dir, base) = setup();
 
-    // Nothing merged: nothing to install, and nothing is.
-    let out = ris(&dir, "person", &["install"]);
-    assert!(!out.status.success());
-    assert!(
-        stderr(&out).contains("no item has been merged yet"),
-        "{}",
-        stderr(&out)
-    );
-    assert_eq!(installed(&base), None);
-
-    // A seat merges: it records the commit and installs nothing.
+    // A seat merges: it records the commit and installs nothing. What
+    // `ris install` refuses before it builds (a seat, nothing merged) is
+    // its function's, tested beside it.
     ok(&dir, "heron", &["claim", "I-1"]);
     let first = commit(&dir, "first.txt", "I-1");
     common::lands(&dir, "heron", &["done", "I-1"]);
     assert_eq!(installed(&base), None, "a seat's ris never installs");
-    let refused = ris(&dir, "heron", &["install"]);
-    assert!(!refused.status.success());
-    assert!(
-        stderr(&refused).contains("the person's"),
-        "{}",
-        stderr(&refused)
-    );
 
     // The person's next command, whatever it is, installs that build.
     let out = ok(&dir, "person", &["inbox"]);

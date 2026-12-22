@@ -4,7 +4,7 @@
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
-use ris_core::command::{Command, Tag};
+use ris_core::command::{Command, Rework, Tag};
 use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::ItemState;
 
@@ -41,7 +41,11 @@ pub(crate) fn add(p: &mut Project, actor: &Actor, a: &ItemAdd) -> Result<Output,
         }),
         depends_on: a.depends_on.clone(),
         carries: a.carries.clone(),
-        reworks: a.reworks,
+        reworks: match (a.reworks, a.no_rework) {
+            (Some(item), _) => Rework::Of(item),
+            (None, true) => Rework::Disclaimed,
+            (None, false) => Rework::Unstated,
+        },
     })?;
     let id = *l.state.items.keys().last().expect("just added");
     let phase = l.state.items[&id].phase;
@@ -173,15 +177,19 @@ pub(crate) fn bring_in(p: &mut Project, actor: &Actor, item: ItemId) -> Result<O
 /// `ris item changed <path>:<line>`: the item that last changed a line,
 /// from the commit `git blame` gives for it in the current checkout.
 pub(crate) fn changed(p: &Project, at: &str) -> Result<Output, CliError> {
+    changed_in(p, &std::env::current_dir()?, at)
+}
+
+/// [`changed`], with `git blame` run in the checkout `here`.
+fn changed_in(p: &Project, here: &std::path::Path, at: &str) -> Result<Output, CliError> {
     let (path, line) = file_line(at)?;
-    let here = std::env::current_dir()?;
     let range = format!("{line},{line}");
-    let blame = git(&here, &["blame", "--porcelain", "-L", &range, "--", path])
+    let blame = git(here, &["blame", "--porcelain", "-L", &range, "--", path])
         .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
     let commit = blamed_commit(&blame);
     let trailer = match commit {
         Some(c) => git(
-            &here,
+            here,
             &["log", "-1", "--format=%(trailers:key=Item,valueonly)", c],
         )
         .ok(),
@@ -297,3 +305,7 @@ pub(crate) fn release(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Ou
         &schema::ItemRef { item },
     ))
 }
+
+#[cfg(test)]
+#[path = "tests/item.rs"]
+mod tests;

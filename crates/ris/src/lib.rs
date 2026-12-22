@@ -4,6 +4,7 @@
 pub mod adapter;
 pub mod after_merge;
 pub mod backlog;
+pub mod check_clock;
 pub mod checkout;
 pub mod checks;
 pub mod colour;
@@ -46,11 +47,13 @@ pub mod schema;
 pub mod shell;
 pub mod skills;
 pub mod spot;
+pub mod standard;
 pub mod status;
 pub mod steps;
 pub mod style;
 pub mod supervise;
 pub mod syntax;
+pub mod tools;
 pub mod ui;
 pub mod wait;
 pub mod wake;
@@ -62,5 +65,21 @@ pub mod work;
 pub(crate) mod page_stand_in;
 
 #[cfg(test)]
+#[path = "tests/page_schema.rs"]
+pub(crate) mod page_schema;
+
+#[cfg(test)]
+#[path = "tests/built_from_a_log.rs"]
+pub(crate) mod built_from_a_log;
+
+#[cfg(test)]
 #[path = "tests/until.rs"]
 pub(crate) mod until;
+
+#[cfg(test)]
+#[path = "tests/written.rs"]
+pub(crate) mod written;
+
+#[cfg(test)]
+#[path = "tests/scratch.rs"]
+pub(crate) mod scratch;

@@ -1,6 +1,13 @@
 use std::collections::BTreeSet;
 
 use clap::CommandFactory;
+use ris::project::CliError;
+use ris::render::Output;
+use ris_core::ids::{Actor, AgentName, ItemId};
+use serde_json::{Value, json};
+
+use super::{Printed, printed};
+use crate::cmd::own;
 
 /// Every command a person or an agent can run, as its subcommand
 /// path: `ready`, `phase open`.
@@ -102,4 +109,653 @@ fn the_schema_has_the_data_of_every_command_and_of_no_other() {
         .map(|(name, _)| name.to_owned())
         .collect();
     assert_eq!(described, commands);
+}
+
+/// A command `ris` refuses ends with 2, whether the core refused it,
+/// the seat's role did, nobody said who was acting, or the scan found
+/// something; a failed check ends it with 3 and any other failure with
+/// 1. A next step said after an error leaves its code as it was.
+#[test]
+fn a_refusal_exits_with_2_a_failed_check_with_3_and_any_other_failure_with_1() {
+    use ris::project::CliError;
+    let refused = || CliError::Refused(ris_core::Refusal::NoOpenPhase);
+    assert_eq!(super::exit_code(&refused()), 2);
+    assert_eq!(super::exit_code(&CliError::NoActor(Vec::new())), 2);
+    assert_eq!(
+        super::exit_code(&CliError::RoleForbids {
+            seat: "wren".to_owned(),
+            role: ris::config::Role::Auditor,
+            what: "claims an item",
+        }),
+        2
+    );
+    assert_eq!(
+        super::exit_code(&CliError::Leak {
+            what: "working tree".to_owned(),
+            hits: Vec::new(),
+        }),
+        2
+    );
+    assert_eq!(
+        super::exit_code(&CliError::CheckFailed { lines: Vec::new() }),
+        3
+    );
+    assert_eq!(
+        super::exit_code(&CliError::UnknownAgent("nobody".to_owned())),
+        1
+    );
+    assert_eq!(super::exit_code(&CliError::Other("x".to_owned())), 1);
+    assert_eq!(
+        super::exit_code(&CliError::Next {
+            error: Box::new(refused()),
+            next: String::new(),
+        }),
+        2
+    );
+}
+
+/// The command `args` parse to.
+pub(crate) fn parsed(args: &[&str]) -> super::Cmd {
+    use clap::Parser;
+    super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied()))
+        .unwrap_or_else(|e| panic!("{args:?}: {e}"))
+        .command
+}
+
+/// An answer to `ris decide` needs a decision to answer: `--choose`
+/// with none named is a usage error. Named, the rationale may be left
+/// out, and is then empty.
+#[test]
+fn an_answer_to_decide_needs_a_decision_and_its_rationale_is_optional() {
+    use clap::Parser;
+    let orphan = super::Cli::try_parse_from(["ris", "decide", "--choose", "0"])
+        .err()
+        .expect("an answer with no decision is refused");
+    assert_eq!(
+        orphan.kind(),
+        clap::error::ErrorKind::MissingRequiredArgument
+    );
+    match parsed(&["decide", "D-1", "--choose", "0"]) {
+        super::Cmd::Decide {
+            decision,
+            choose,
+            rationale,
+            ..
+        } => {
+            assert_eq!(decision, Some(ris_core::ids::DecisionId(1)));
+            assert_eq!(choose, Some(0));
+            assert_eq!(rationale, "");
+        }
+        _ => panic!("ris decide parses to Decide"),
+    }
+}
+
+/// `ris item add` takes `--no-checks` or `--check`, not both: the two
+/// together are a usage error.
+#[test]
+fn an_item_has_no_checks_or_named_ones_not_both() {
+    use clap::Parser;
+    let both = super::Cli::try_parse_from([
+        "ris",
+        "item",
+        "add",
+        "both",
+        "--no-checks",
+        "--check",
+        "test",
+    ])
+    .err()
+    .expect("--no-checks with --check is refused");
+    assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
+    match parsed(&["item", "add", "none", "--no-checks"]) {
+        super::Cmd::Item {
+            action: super::ItemCmd::Add(a),
+        } => assert!(a.no_checks && a.checks.is_empty()),
+        _ => panic!("ris item add parses to Add"),
+    }
+}
+
+/// `ris audit --help` says what a finding's pick and place are.
+#[test]
+fn audit_help_says_what_the_pick_and_the_place_of_a_finding_are() {
+    let help = super::command()
+        .find_subcommand_mut("audit")
+        .expect("ris audit is a command")
+        .render_help()
+        .to_string();
+    let line = |flag: &str| {
+        help.lines()
+            .find(|l| l.trim_start().starts_with(flag))
+            .unwrap_or_else(|| panic!("no {flag} in:\n{help}"))
+            .to_owned()
+    };
+    assert!(
+        line("--pick").contains("The spot check's pick number"),
+        "{help}"
+    );
+    assert!(
+        line("--place").contains("The one-based number of the place"),
+        "{help}"
+    );
+}
+
+/// `ris audit --all` names a queue, not a review: it does not go with
+/// an item.
+#[test]
+fn audit_all_does_not_go_with_an_item() {
+    use clap::Parser;
+    assert!(super::Cli::try_parse_from(["ris", "audit", "I-2", "--all"]).is_err());
+    assert!(matches!(
+        parsed(&["audit", "--all"]),
+        super::Cmd::Audit { all: true, .. }
+    ));
+}
+
+/// A phase's tag is a phase or `none`: any other word is a usage error.
+#[test]
+fn a_phase_tag_is_a_phase_or_none() {
+    use clap::Parser;
+    let refused = super::Cli::try_parse_from(["ris", "item", "phase", "I-3", "soon"])
+        .err()
+        .expect("a tag that is no phase is refused");
+    assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
+    assert!(matches!(
+        parsed(&["item", "phase", "I-3", "none"]),
+        super::Cmd::Item {
+            action: super::ItemCmd::Phase { .. }
+        }
+    ));
+}
+
+/// A person action's items and the action itself may be named in lower
+/// case and with no hyphen.
+#[test]
+fn a_person_action_and_its_items_are_named_in_any_case() {
+    use ris_core::ids::{ActionId, ItemId};
+    match parsed(&[
+        "action",
+        "raise",
+        "add a builder seat",
+        "--done-when",
+        "ris status lists it",
+        "--blocks",
+        "I-1",
+        "--informs",
+        "i2",
+    ]) {
+        super::Cmd::Action {
+            action: super::ActionCmd::Raise {
+                blocks, informs, ..
+            },
+        } => {
+            assert_eq!(blocks, [ItemId(1)]);
+            assert_eq!(informs, [ItemId(2)]);
+        }
+        _ => panic!("ris action raise parses to Raise"),
+    }
+    match parsed(&["action", "done", "a1", "--note", "rook added"]) {
+        super::Cmd::Action {
+            action: super::ActionCmd::Done { action, .. },
+        } => assert_eq!(action, ActionId(1)),
+        _ => panic!("ris action done parses to Done"),
+    }
+}
+
+/// `ris init` runs with no project and so with nobody said to be
+/// acting; a command on a project, reading or writing, is not run
+/// before the project is found and who is acting is known.
+#[test]
+fn init_needs_no_actor_and_a_command_on_a_project_does() {
+    let dir = crate::cmd::own::dir("main-init");
+    let ran = super::run_anywhere(&parsed(&["init"]), &dir).expect("init runs anywhere");
+    assert!(ran.is_ok(), "{:?}", ran.err());
+    assert!(dir.join(".osiris/config.toml").is_file());
+    for args in [
+        &["phase", "open", "x"][..],
+        &["ready"],
+        &["decide", "D-1", "--choose", "0"],
+    ] {
+        assert!(
+            super::run_anywhere(&parsed(args), &dir).is_none(),
+            "ris {}",
+            args.join(" ")
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Under `--json` a failure for want of a seat is its envelope on
+/// stdout, of kind `no_actor`, and nothing on stderr; otherwise its
+/// text on stderr.
+#[test]
+fn a_failure_under_json_is_its_envelope_on_stdout() {
+    use ris::project::CliError;
+    let unset = || Err(CliError::NoActor(vec!["heron".to_owned()]));
+    let said = printed(true, &unset());
+    assert_eq!(said.stderr, None);
+    let v = envelope(&said);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["error"]["kind"], "no_actor");
+    let text = CliError::NoActor(vec!["heron".to_owned()]).to_string();
+    assert_eq!(printed(false, &unset()).stderr, Some(text));
+}
+
+/// A role's refusal under `--json` names the seat and its role.
+#[test]
+fn a_role_refusal_s_envelope_names_the_seat_and_its_role() {
+    let refused = ris::project::CliError::RoleForbids {
+        seat: "kite".to_owned(),
+        role: ris::config::Role::Advisor,
+        what: "claim items",
+    };
+    let v = super::error_envelope(&refused);
+    assert_eq!(v["error"]["kind"], "role_forbids");
+    assert_eq!(v["error"]["seat"], "kite");
+    assert_eq!(v["error"]["role"], "advisor");
+}
+
+/// `ris progress`, which `ris ui` replaced, is no command: what is typed
+/// is refused as a usage error, which exits with 2.
+#[test]
+fn the_command_the_window_replaced_is_gone() {
+    use clap::Parser;
+    let refused = super::Cli::try_parse_from(["ris", "progress"])
+        .err()
+        .expect("ris progress is refused");
+    assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidSubcommand);
+    assert_eq!(refused.exit_code(), 2);
+}
+
+/// `ris window` holds the map page's window for `ris map`, which runs
+/// it; nobody types it, so the root help does not list it.
+#[test]
+fn the_window_command_is_not_listed_in_help() {
+    let window = super::Cli::command()
+        .find_subcommand(ris::map::WINDOW_COMMAND)
+        .map(clap::Command::is_hide_set);
+    assert_eq!(window, Some(true), "a hidden command of the program");
+    let help = super::command().render_help().to_string();
+    assert!(help.contains("map"), "{help}");
+    assert!(
+        !help
+            .lines()
+            .any(|l| l.trim_start().starts_with(ris::map::WINDOW_COMMAND)),
+        "{help}"
+    );
+}
+
+/// Every `ris <command>` a skill names is a command of the program, so
+/// the skills cannot drift from it unnoticed. A named command is read as
+/// its first word.
+#[test]
+fn every_ris_command_in_a_skill_exists() {
+    let program = super::Cli::command();
+    let words: Vec<(&str, String)> = ris::skills::SHIPPED
+        .iter()
+        .flat_map(|skill| {
+            let named = ris::skills::commands_named(skill.text, "ris");
+            assert!(!named.is_empty(), "{} names no ris command", skill.name);
+            named.into_iter().map(move |command| {
+                let word: String = command["ris ".len()..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+                    .collect();
+                (skill.name, word)
+            })
+        })
+        .filter(|(_, word)| !word.is_empty() && !word.starts_with('-'))
+        .collect();
+    for (skill, word) in &words {
+        assert!(
+            program.find_subcommand(word).is_some(),
+            "{skill} names `ris {word}`, which is not a command"
+        );
+    }
+    assert!(
+        words.len() >= 5,
+        "only {} commands found; is the skill there?",
+        words.len()
+    );
+    assert!(
+        program.find_subcommand("no-such-command").is_none(),
+        "the check can fail"
+    );
+}
+
+/// Listing and printing the skills run anywhere, before a project is
+/// looked for or who is acting is read, so every role and the person may
+/// read them; the install reads the project's configuration for each
+/// tool's program, so it needs a project, as the quickstart says.
+#[test]
+fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
+    let dir = crate::cmd::own::dir("main-skills");
+    let skill = |name: Option<&str>, install: bool, check: bool| super::Cmd::Skill {
+        name: name.map(str::to_owned),
+        install,
+        check,
+    };
+    let first = ris::skills::SHIPPED[0];
+    let listed = super::run_anywhere(&skill(None, false, false), &dir)
+        .expect("the list runs anywhere")
+        .unwrap();
+    assert!(listed.text.contains(first.name), "{}", listed.text);
+    let printed = super::run_anywhere(&skill(Some(first.name), false, false), &dir)
+        .expect("a skill is printed anywhere")
+        .unwrap();
+    assert_eq!(printed.text, first.text.trim_end());
+    // A command not run anywhere is run in the project `run` finds.
+    for install in [skill(None, true, true), skill(None, true, false)] {
+        assert!(
+            super::run_anywhere(&install, &dir).is_none(),
+            "the install runs in a project"
+        );
+    }
+    let quickstart = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/quickstart.md"
+    ))
+    .unwrap();
+    let flat = quickstart.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("Unlike listing and printing, it runs in a project"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What `ris map` is given is held by the command line: `--steps` is the
+/// list's flag, the list is not a page of its own, and what is neither a
+/// phase nor a git range is refused, as a usage error is, with 2.
+#[test]
+fn the_map_s_flags_and_target_are_held_by_the_command_line() {
+    use clap::Parser;
+    let refused = |args: &[&str]| {
+        super::Cli::try_parse_from(["ris"].iter().chain(args))
+            .err()
+            .unwrap_or_else(|| panic!("ris {} is refused", args.join(" ")))
+    };
+    assert!(refused(&["map", "--steps"]).to_string().contains("--list"));
+    assert_eq!(
+        refused(&["map", "--list", "--html", "x.html"]).kind(),
+        clap::error::ErrorKind::ArgumentConflict
+    );
+    let banana = refused(&["map", "banana"]);
+    assert_eq!(banana.exit_code(), 2);
+    assert!(
+        banana
+            .to_string()
+            .contains("neither a phase (P-n) nor a git range"),
+        "{banana}"
+    );
+    assert!(super::Cli::try_parse_from(["ris", "map", "--list", "--steps"]).is_ok());
+}
+
+/// The one line `printed` puts on stdout, read as JSON.
+fn envelope(p: &Printed) -> Value {
+    match p.stdout.as_slice() {
+        [one] => serde_json::from_str(one).expect("the line is JSON"),
+        lines => panic!("one line on stdout, got {lines:?}"),
+    }
+}
+
+/// The top-level keys of a JSON object, in order.
+fn keys(v: &Value) -> Vec<&str> {
+    v.as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// Without `--json` a command's text goes to stdout and a failure's to
+/// stderr alone: `ris map` reads the first line of `ris window`'s
+/// stdout for whether its page is shown, and a refusal leaves none.
+#[test]
+fn without_json_a_failure_prints_on_stderr_alone() {
+    let seat = Actor::Agent(AgentName("rook".to_owned()));
+    let refused = crate::cmd::map::window(&seat, std::path::Path::new("page.html"));
+    let said = printed(false, &refused);
+    assert_eq!(said.stdout, Vec::<String>::new());
+    let text = said.stderr.expect("the refusal is printed");
+    assert!(text.contains("a seat never opens one"), "{text}");
+    assert!(text.contains("next: `ris map --list`"), "{text}");
+    assert_eq!(
+        printed(false, &Ok(Output::of("done", &"data".to_owned()))),
+        Printed {
+            stdout: vec!["done".to_owned()],
+            stderr: None,
+        }
+    );
+    assert_eq!(
+        printed(false, &Ok(Output::of("", &"data".to_owned()))).stdout,
+        Vec::<String>::new(),
+        "an output with no text prints no line"
+    );
+}
+
+/// With `--json` every outcome is one envelope on stdout carrying the
+/// format number, and nothing goes to stderr: a success holds `data`, a
+/// failure `error` with its kind and message, and `ok` says which, as
+/// the exit status does.
+#[test]
+fn with_json_every_outcome_is_one_envelope_on_stdout() {
+    let ok = printed(true, &Ok(Output::of("done", &"data".to_owned())));
+    assert_eq!(ok.stderr, None);
+    let v = envelope(&ok);
+    assert_eq!(keys(&v), ["data", "format", "ok"], "{v}");
+    assert_eq!(v["format"], 1, "{v}");
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(v["data"], "data", "{v}");
+    let failures = [
+        CliError::RoleForbids {
+            seat: "wren".to_owned(),
+            role: ris::config::Role::Auditor,
+            what: "claims an item",
+        },
+        CliError::Refused(ris_core::Refusal::UnknownItem(ItemId(9))),
+        CliError::Other("no such id".to_owned()),
+    ];
+    for e in failures {
+        let said = printed(true, &Err(e));
+        assert_eq!(said.stderr, None);
+        let v = envelope(&said);
+        assert_eq!(keys(&v), ["error", "format", "ok"], "{v}");
+        assert_eq!(v["format"], 1, "{v}");
+        assert_eq!(v["ok"], false, "{v}");
+        assert!(v["error"]["kind"].is_string(), "{v}");
+        assert!(v["error"]["message"].is_string(), "{v}");
+    }
+}
+
+/// A stream prints one envelope a line, one for each of its items.
+#[test]
+fn with_json_a_stream_prints_one_envelope_a_line() {
+    let said = printed(true, &Ok(Output::stream("a\nb\nc", &[1, 2, 3])));
+    let lines: Vec<Value> = said
+        .stdout
+        .iter()
+        .map(|l| serde_json::from_str(l).expect("each line is JSON"))
+        .collect();
+    assert_eq!(
+        lines,
+        [1, 2, 3].map(|n| json!({ "format": 1, "ok": true, "data": n }))
+    );
+    assert_eq!(
+        printed(false, &Ok(Output::stream("a\nb\nc", &[1, 2, 3]))).stdout,
+        ["a\nb\nc"],
+        "without --json a stream is its text"
+    );
+}
+
+/// The error a failure's envelope carries: its kind, and what a client
+/// acts on for each kind, with the exit status unchanged.
+#[test]
+fn a_failure_s_envelope_names_its_kind_and_what_a_client_acts_on() {
+    let p = own::project("main-error-kinds");
+    let wren = Actor::Agent(AgentName("wren".to_owned()));
+    let forbidden =
+        crate::cmd::role::forbidden_by_role(&p, &wren, &super::Cmd::Claim { item: ItemId(1) })
+            .expect_err("an auditor is refused a claim");
+    assert_eq!(super::exit_code(&forbidden), 2);
+    let error = envelope(&printed(true, &Err(forbidden)))["error"].clone();
+    assert_eq!(error["kind"], "role_forbids", "{error}");
+    assert_eq!(error["seat"], "wren", "{error}");
+
+    let unknown = CliError::Refused(ris_core::Refusal::UnknownItem(ItemId(9)));
+    assert_eq!(super::exit_code(&unknown), 2);
+    let error = envelope(&printed(true, &Err(unknown)))["error"].clone();
+    assert_eq!(error["kind"], "refused", "{error}");
+    assert_eq!(
+        error["refusal"],
+        json!({ "unknown_item": "I-9" }),
+        "{error}"
+    );
+    assert!(error["next"].is_string(), "{error}");
+
+    let other = crate::cmd::view::show(&p, &Actor::Person, "banana")
+        .err()
+        .expect("no record is named banana");
+    assert_eq!(super::exit_code(&other), 1);
+    let error = envelope(&printed(true, &Err(other)))["error"].clone();
+    assert_eq!(error["kind"], "other", "{error}");
+}
+
+/// A leak names the file, the line and the category, never the text.
+/// The canary is assembled at runtime: the exit scan has no exceptions.
+#[test]
+fn a_leak_s_envelope_names_the_place_and_never_the_text() {
+    let p = own::project("main-leak");
+    std::fs::write(
+        p.root.join("notes.md"),
+        format!("see {}\n", ["/Us", "ers/someone/x"].concat()),
+    )
+    .unwrap();
+    let hits = ris::exits::scan_files(&p.work, &["notes.md".to_owned()], &p.policy).unwrap();
+    let leak = CliError::Leak {
+        what: "the working tree".into(),
+        hits,
+    };
+    assert_eq!(super::exit_code(&leak), 2);
+    let v = envelope(&printed(true, &Err(leak)));
+    assert_eq!(v["error"]["kind"], "leak", "{v}");
+    assert_eq!(v["error"]["hits"][0]["file"], "notes.md", "{v}");
+    assert_eq!(v["error"]["hits"][0]["line"], 1, "{v}");
+    assert!(!v.to_string().contains("someone"), "{v}");
+}
+
+/// The top-level keys of `ris status` and `ris verify`'s data, pinned so
+/// that changing them is a deliberate format change. The other commands'
+/// are pinned on the log in `render/tests/contract.rs`.
+#[test]
+fn the_data_keys_of_status_and_verify_are_pinned() {
+    let p = own::project("main-pinned");
+    own::open(&p, "contract");
+    own::add(&p, "a task");
+    let status = ris::status::render(&p, &p.load().unwrap()).json;
+    assert_eq!(
+        keys(&status),
+        [
+            "after_merge",
+            "follow_ups",
+            "reviews",
+            "seats",
+            "spot_check",
+            "supervisor"
+        ],
+        "{status}"
+    );
+    let verified = crate::cmd::log::verify(&p).unwrap().json;
+    assert_eq!(
+        keys(&verified),
+        ["head", "len", "missing_text"],
+        "{verified}"
+    );
+}
+
+/// The dispatch asks the role before anything runs: each command an
+/// advisor is refused leaves the log as it was. That the log's length
+/// shows a write is held by one of them, the decide, which the person
+/// then gives and which is written; the test does not say of the others
+/// that the person, or any seat, would be let through.
+#[test]
+fn a_command_refused_to_an_advisor_writes_nothing() {
+    let p = own::seated(
+        &own::project("main-advisor-writes-nothing"),
+        "[agents.heron]\nrole = \"lead\"\n[agents.owl]\nrole = \"advisor\"\n",
+    );
+    own::open(&p, "a phase");
+    own::add(&p, "an item");
+    own::add(&p, "the item that would take its place");
+    let length = || p.read_from(0).unwrap().len();
+    let as_ = |actor: &Actor, args: &[&str]| {
+        let cli =
+            <crate::Cli as clap::Parser>::try_parse_from([&["ris"][..], args].concat()).unwrap();
+        super::run_as(&cli, ris::project::Project::open(&p.root).unwrap(), actor)
+    };
+    // An open decision about I-1, which the person could take, so that a
+    // decide refused to the advisor is a write held back. A substantive
+    // decision is raised about an item a seat holds.
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    as_(&heron, &["claim", "I-1"]).expect("heron claims I-1");
+    as_(
+        &heron,
+        &[
+            "decision",
+            "raise",
+            "--substantive",
+            "--about",
+            "I-1",
+            "--question",
+            "Does the item keep its name?",
+            "--option",
+            "It keeps it",
+            "--option",
+            "It is renamed",
+            "--recommend",
+            "0",
+        ],
+    )
+    .expect("heron raises D-1");
+    let owl = Actor::Agent(AgentName("owl".to_owned()));
+    let before = length();
+    // `up`, `check` and `worktree` are left out: they act outside the log,
+    // starting seats, running checks and making a worktree, so the log's
+    // length cannot show them refused.
+    for args in [
+        &["claim", "I-1"][..],
+        &["done", "I-1"],
+        &["merge", "I-1"],
+        &["release", "I-1"],
+        &["audit", "I-1"],
+        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+        &[
+            "decision",
+            "raise",
+            "--about",
+            "I-1",
+            "--question",
+            "q",
+            "--option",
+            "a",
+            "--option",
+            "b",
+        ],
+        &["phase", "close", "--unreviewed", "--skip-reviews"],
+        &["item", "supersede", "I-1", "--by", "I-2"],
+        &["action", "raise", "x", "--done-when", "y"],
+    ] {
+        let refused = as_(&owl, args);
+        assert!(
+            matches!(refused, Err(CliError::RoleForbids { .. })),
+            "ris {}: {:?}",
+            args.join(" "),
+            refused.map(|out| out.text)
+        );
+        assert_eq!(length(), before, "ris {} wrote to the log", args.join(" "));
+    }
+    // A command the dispatch lets through is written, so the length read
+    // above would show a write.
+    as_(
+        &Actor::Person,
+        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+    )
+    .expect("the person takes D-1");
+    assert!(length() > before, "the person's decide wrote nothing");
 }

@@ -7,7 +7,8 @@
 
 use crate::event::{Event, Salt, Structure, TextPart};
 use crate::ids::{
-    ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId, PhaseId,
+    ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
+    MessageId, PhaseId, named_in,
 };
 use crate::primitives::ActionState;
 use crate::primitives::{
@@ -16,6 +17,7 @@ use crate::primitives::{
     WorkKind,
 };
 use crate::refusal::Refusal;
+use crate::standard::{self, Fault, Point, ReaderPoint};
 use crate::state::State;
 use crate::text::Text;
 use crate::transitions::{
@@ -64,6 +66,28 @@ pub enum ModelName {
     LeftOut,
 }
 
+/// What a new item says of the merged work it corrects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rework {
+    /// Nothing: refused where its goal names a finding about an item
+    /// that has merged.
+    Unstated,
+    /// It corrects this item's merged work; the item must have merged.
+    Of(ItemId),
+    /// It names a finding about merged work and corrects none of it.
+    Disclaimed,
+}
+
+impl Rework {
+    /// The item whose merged work it corrects, where it names one.
+    pub fn item(self) -> Option<ItemId> {
+        match self {
+            Self::Of(item) => Some(item),
+            Self::Unstated | Self::Disclaimed => None,
+        }
+    }
+}
+
 /// What an actor asks for. Every free-text field is a [`Text`], so it
 /// has already passed the confidentiality scan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,9 +132,8 @@ pub enum Command {
         tag: Tag,
         /// The decisions the item carries out; each must exist.
         carries: Vec<DecisionId>,
-        /// The item whose merged work this one corrects; it must have
-        /// merged.
-        reworks: Option<ItemId>,
+        /// What the item says of the merged work it corrects.
+        reworks: Rework,
     },
     /// Take a queued decision's follow-up, so no one else queues work
     /// for it while it is held. A paused seat is refused.
@@ -168,6 +191,45 @@ pub enum Command {
         cons: Vec<(usize, Text)>,
         why: Text,
     },
+    /// The person sending an open decision back to its raiser as
+    /// unclear, with `why`, what they found unclear.
+    SendBack {
+        decision: DecisionId,
+        by: Actor,
+        why: Text,
+    },
+    /// The raiser writing a decision sent back to it again: its
+    /// question, its options and recommendation, and its case, which
+    /// takes the same fields as [`Command::Explain`]'s.
+    Rewrite {
+        decision: DecisionId,
+        by: Actor,
+        question: Text,
+        options: Vec<Text>,
+        recommended: usize,
+        summary: Text,
+        pros: Vec<(usize, Text)>,
+        cons: Vec<(usize, Text)>,
+        why: Text,
+    },
+    /// An auditor's reading of an open decision another seat wrote for
+    /// the person, with its case, against the points of the standard
+    /// that only a reader checks. A failed reading is sent to the
+    /// decision's raiser as a finding, about the item the decision is
+    /// about.
+    ReadDecision {
+        decision: DecisionId,
+        by: AgentName,
+        verdict: Verdict,
+    },
+    /// Record that a substantive decision `by` raised was refused for
+    /// the `points` of the standard a program checks. The shell gives
+    /// this after the refusal of a [`Command::DecisionRaise`], with the
+    /// points of that refusal.
+    RaiseRefused {
+        by: Actor,
+        points: Vec<Point>,
+    },
     MergeRefused {
         item: ItemId,
         reason: crate::primitives::MergeReason,
@@ -209,6 +271,13 @@ pub enum Command {
         phase: PhaseId,
         pushed_at: u64,
         source: PushSource,
+    },
+    /// Record that a check began to run against an item, for `ris done`
+    /// or for a merge. Claimed or done, as `CheckRan`.
+    CheckStarted {
+        item: ItemId,
+        check: CheckId,
+        stage: crate::primitives::CheckStage,
     },
     /// Record a check's run against an item. Any state but Merged.
     CheckRan {
@@ -470,6 +539,11 @@ impl Command {
             } => CommandKind::RaiseSubstantive,
             Self::Decide { .. } => CommandKind::Decide,
             Self::Explain { .. } => CommandKind::Explain,
+            Self::SendBack { .. } => CommandKind::SendBack,
+            Self::ReadDecision { .. } => CommandKind::ReadDecision,
+            Self::RaiseRefused { .. } => CommandKind::RaiseRefused,
+            Self::Rewrite { .. } => CommandKind::Rewrite,
+            Self::CheckStarted { .. } => CommandKind::CheckStarted,
             Self::CheckRan { .. } => CommandKind::CheckRan,
             Self::PhaseCheckRan { .. } => CommandKind::PhaseCheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
@@ -521,6 +595,18 @@ pub enum Choice {
     Other(Text),
 }
 
+/// What an auditor's reading of a decision found: that it passes every
+/// point only a reader checks, or the points it fails, with the finding
+/// that goes to its raiser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Passed,
+    Failed {
+        points: Vec<ReaderPoint>,
+        finding: Text,
+    },
+}
+
 /// One event's worth of outcome, before it is sealed into the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Effect {
@@ -569,16 +655,9 @@ fn item_state_name(k: ItemStateKind) -> &'static str {
 fn decision_state_kind(s: &DecisionState) -> DecisionStateKind {
     match s {
         DecisionState::Open => DecisionStateKind::Open,
+        DecisionState::SentBack { .. } => DecisionStateKind::SentBack,
         DecisionState::Taken { .. } => DecisionStateKind::Taken,
         DecisionState::Superseded(_) => DecisionStateKind::Superseded,
-    }
-}
-
-fn decision_state_name(k: DecisionStateKind) -> &'static str {
-    match k {
-        DecisionStateKind::Open => "open",
-        DecisionStateKind::Taken => "taken",
-        DecisionStateKind::Superseded => "superseded",
     }
 }
 
@@ -610,7 +689,7 @@ fn decision_move(
     transitions::lookup(transitions::DECISION, kind, command).ok_or(
         Refusal::IllegalDecisionTransition {
             decision,
-            state: decision_state_name(kind),
+            state: d.state.name(),
             command,
         },
     )
@@ -748,12 +827,62 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             },
         ),
 
+        Command::SendBack { decision, by, why } => send_back(state, kind, *decision, by, why),
+
+        Command::ReadDecision {
+            decision,
+            by,
+            verdict,
+        } => read_decision(state, kind, *decision, by, verdict),
+
+        Command::RaiseRefused { by, points } => Ok(vec![Effect::new(Structure::DecisionRefused {
+            by: by.clone(),
+            points: points.clone(),
+        })]),
+
+        Command::Rewrite {
+            decision,
+            by,
+            question,
+            options,
+            recommended,
+            summary,
+            pros,
+            cons,
+            why,
+        } => rewrite(
+            state,
+            kind,
+            *decision,
+            by,
+            Wording {
+                question,
+                options,
+                recommended: *recommended,
+            },
+            Case {
+                summary,
+                pros,
+                cons,
+                why,
+            },
+        ),
+
         Command::Decide {
             decision,
             by,
             chosen,
             rationale,
         } => decide(state, kind, *decision, by, chosen, rationale),
+
+        Command::CheckStarted { item, check, stage } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::CheckStarted {
+                item: *item,
+                check: check.clone(),
+                stage: *stage,
+            })])
+        }
 
         Command::CheckRan {
             item,
@@ -970,12 +1099,17 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             } else {
                 Tag::None
             };
+            // A spot finding reworks the item --about names where that item
+            // has merged, and nothing else: a finding its text cites is
+            // what it was read against, not work it corrects, and ris audit
+            // has no --reworks or --no-rework to say otherwise.
             let links = Links {
                 checks,
                 depends_on: &[],
                 carries: &[],
                 reworks: about
-                    .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. })),
+                    .filter(|id| matches!(state.items[id].state, ItemState::Merged { .. }))
+                    .map_or(Rework::Disclaimed, Rework::Of),
             };
             let finding = Effect::new(Structure::SpotFinding {
                 phase: *phase,
@@ -1204,7 +1338,7 @@ struct Links<'a> {
     checks: &'a [CheckId],
     depends_on: &'a [ItemId],
     carries: &'a [DecisionId],
-    reworks: Option<ItemId>,
+    reworks: Rework,
 }
 
 fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<Effect>, Refusal> {
@@ -1233,11 +1367,16 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
             return Err(Refusal::DependsOnRetired(*d));
         }
     }
-    if let Some(r) = reworks {
+    if let Some(r) = reworks.item() {
         let reworked = state.items.get(&r).ok_or(Refusal::UnknownItem(r))?;
         if !matches!(reworked.state, ItemState::Merged { .. }) {
             return Err(Refusal::ReworksUnmerged(r));
         }
+    }
+    if reworks == Rework::Unstated
+        && let Some((message, item)) = finding_about_merged(state, goal)
+    {
+        return Err(Refusal::FindingNotReworked { message, item });
     }
     let item = state.next_item_id();
     // Added where the log stands, in the open phase or in none, which is
@@ -1249,7 +1388,7 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
             phase: open,
             checks: checks.to_vec(),
             depends_on: depends_on.to_vec(),
-            reworks,
+            reworks: reworks.item(),
         })
         .with("goal", goal),
     ];
@@ -1267,6 +1406,19 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         effects.push(Effect::new(Structure::ItemCarries { item, decisions }));
     }
     Ok(effects)
+}
+
+/// The first message `goal` names that is a finding about an item that
+/// has merged, with that item. It goes by the ids the goal names and
+/// what the log holds for each, and by none of the goal's other words.
+fn finding_about_merged(state: &State, goal: &Text) -> Option<(MessageId, ItemId)> {
+    named_in::<MessageId>(goal.as_str()).find_map(|id| {
+        let message = state.messages.iter().find(|m| m.id == id)?;
+        let about = message
+            .about
+            .filter(|_| message.kind == MessageKind::Finding)?;
+        matches!(state.items.get(&about)?.state, ItemState::Merged { .. }).then_some((id, about))
+    })
 }
 
 /// `by` hands `item` over at `commit`: only the seat that holds it, as
@@ -1371,6 +1523,9 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
     if r.options.len() < 2 || r.recommended >= r.options.len() {
         return Err(Refusal::MalformedDecision);
     }
+    if r.class == DecisionClass::Substantive {
+        written_for_the_person(r.by, wording_faults(r.question, r.options))?;
+    }
     if let Some(item) = r.about {
         item_move(state, item, kind)?;
         require_claimant(state, item, r.by)?;
@@ -1410,6 +1565,23 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
     Ok(effects)
 }
 
+/// The points of the standard that a question and its options fail.
+fn wording_faults(question: &Text, options: &[Text]) -> Vec<Fault> {
+    let options: Vec<&str> = options.iter().map(Text::as_str).collect();
+    standard::wording(question.as_str(), &options)
+}
+
+/// A decision `by` writes for the person is refused where it has
+/// `faults`. The person's own is not held to the standard: nobody else
+/// has to read it.
+fn written_for_the_person(by: &Actor, faults: Vec<Fault>) -> Result<(), Refusal> {
+    if *by == Actor::Person || faults.is_empty() {
+        Ok(())
+    } else {
+        Err(Refusal::NotAsADecisionIsWritten { faults })
+    }
+}
+
 /// The case for a decision: the text fields of [`Command::Explain`].
 struct Case<'a> {
     summary: &'a Text,
@@ -1430,25 +1602,54 @@ fn explain(
     if *by != Actor::Person && *by != d.by {
         return Err(Refusal::NotTheRaiser(decision));
     }
-    for (n, _) in case.pros.iter().chain(case.cons) {
-        if *n >= d.options {
-            return Err(Refusal::NoSuchOption {
-                decision,
-                chosen: *n,
-                options: d.options,
-            });
-        }
+    Ok(vec![case_effect(decision, by, d.options, &case)?])
+}
+
+/// The `DecisionExplained` that gives `decision`, with `options`
+/// options, the case `case`; refused where a point names no option, or
+/// the case is thin.
+fn case_effect(
+    decision: DecisionId,
+    by: &Actor,
+    options: usize,
+    case: &Case,
+) -> Result<Effect, Refusal> {
+    if let Some((n, _)) = case
+        .pros
+        .iter()
+        .chain(case.cons)
+        .find(|(n, _)| *n >= options)
+    {
+        return Err(Refusal::NoSuchOption {
+            decision,
+            chosen: *n,
+            options,
+        });
     }
     let count = |list: &[(usize, Text)], n: usize| list.iter().filter(|(o, _)| *o == n).count();
-    let pro_counts: Vec<usize> = (0..d.options).map(|n| count(case.pros, n)).collect();
-    let con_counts: Vec<usize> = (0..d.options).map(|n| count(case.cons, n)).collect();
-    let thin = case.summary.as_str().trim().is_empty()
-        || case.why.as_str().trim().is_empty()
-        || (0..d.options).any(|n| pro_counts[n] + con_counts[n] == 0);
-    if thin {
+    let pro_counts: Vec<usize> = (0..options).map(|n| count(case.pros, n)).collect();
+    let con_counts: Vec<usize> = (0..options).map(|n| count(case.cons, n)).collect();
+    let points: Vec<usize> = (0..options)
+        .map(|n| pro_counts[n] + con_counts[n])
+        .collect();
+    let empty = case.summary.as_str().trim().is_empty() || case.why.as_str().trim().is_empty();
+    if !empty {
+        written_for_the_person(by, standard::case(case.summary.as_str(), &points))?;
+    }
+    if empty || standard::unpointed(&points).next().is_some() {
         return Err(Refusal::ThinExplanation(decision));
     }
-    let mut effect = Effect::new(Structure::DecisionExplained {
+    let points = [("pro", case.pros), ("con", case.cons)]
+        .into_iter()
+        .flat_map(|(label, list)| {
+            (0..options).flat_map(move |n| {
+                list.iter()
+                    .filter(move |(o, _)| *o == n)
+                    .enumerate()
+                    .map(move |(k, (_, text))| (format!("option.{n}.{label}.{k}"), text))
+            })
+        });
+    let explained = Effect::new(Structure::DecisionExplained {
         decision,
         by: by.clone(),
         pros: pro_counts,
@@ -1456,14 +1657,125 @@ fn explain(
     })
     .with("summary", case.summary)
     .with("why", case.why);
-    for (label, list) in [("pro", case.pros), ("con", case.cons)] {
-        for n in 0..d.options {
-            for (k, (_, text)) in list.iter().filter(|(o, _)| *o == n).enumerate() {
-                effect = effect.with(&format!("option.{n}.{label}.{k}"), text);
-            }
-        }
+    Ok(points.fold(explained, |e, (field, text)| e.with(&field, text)))
+}
+
+/// `decision`'s wording as written again: the fields of
+/// [`Command::Rewrite`] that [`Command::DecisionRaise`] also takes.
+struct Wording<'a> {
+    question: &'a Text,
+    options: &'a [Text],
+    recommended: usize,
+}
+
+/// The person sends an open decision back to its raiser, saying what is
+/// unclear. It leaves their queue; the item it set aside stays aside.
+fn send_back(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+    why: &Text,
+) -> Result<Vec<Effect>, Refusal> {
+    decision_move(state, decision, kind)?;
+    if *by != Actor::Person {
+        return Err(Refusal::SendBackIsForThePerson(decision));
     }
-    Ok(vec![effect])
+    if why.as_str().trim().is_empty() {
+        return Err(Refusal::SendBackNeedsReason(decision));
+    }
+    Ok(vec![
+        Effect::new(Structure::DecisionSentBack {
+            decision,
+            by: by.clone(),
+        })
+        .with("why", why),
+    ])
+}
+
+/// An auditor's reading of an open decision is recorded, and a failed
+/// one goes to the decision's raiser as a finding. What is read is a
+/// decision another seat wrote for the person, with its case: the
+/// person's own is held to no standard, and one with no case is not yet
+/// what the person will read.
+fn read_decision(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &AgentName,
+    verdict: &Verdict,
+) -> Result<Vec<Effect>, Refusal> {
+    if state.paused.contains(by) {
+        return Err(Refusal::SeatPaused(by.clone()));
+    }
+    decision_move(state, decision, kind)?;
+    let d = &state.decisions[&decision];
+    let Actor::Agent(raiser) = &d.by else {
+        return Err(Refusal::ReadIsOfASeatsDecision(decision));
+    };
+    if raiser == by {
+        return Err(Refusal::ReadOwnDecision(decision));
+    }
+    if d.explained.is_none() {
+        return Err(Refusal::NoCaseToRead(decision));
+    }
+    let read = |failed: &[ReaderPoint]| {
+        Effect::new(Structure::DecisionRead {
+            decision,
+            by: by.clone(),
+            failed: failed.to_vec(),
+        })
+    };
+    match verdict {
+        Verdict::Passed => Ok(vec![read(&[])]),
+        Verdict::Failed { points, .. } if points.is_empty() => {
+            Err(Refusal::FailedReadingNamesNoPoint(decision))
+        }
+        Verdict::Failed { points, finding } => Ok(vec![
+            read(points),
+            Effect::new(Structure::MessageSent {
+                message: state.next_message_id(),
+                from: Actor::Agent(by.clone()),
+                to: raiser.clone(),
+                kind: MessageKind::Finding,
+                about: d.about,
+            })
+            .with("body", finding),
+        ]),
+    }
+}
+
+/// The raiser writes a decision sent back to it again, wording and case
+/// together, and it is back in the person's queue under its number.
+fn rewrite(
+    state: &State,
+    kind: CommandKind,
+    decision: DecisionId,
+    by: &Actor,
+    wording: Wording,
+    case: Case,
+) -> Result<Vec<Effect>, Refusal> {
+    decision_move(state, decision, kind)?;
+    if *by != state.decisions[&decision].by {
+        return Err(Refusal::RewriteIsForTheRaiser(decision));
+    }
+    let options = wording.options.len();
+    if options < 2 || wording.recommended >= options {
+        return Err(Refusal::MalformedDecision);
+    }
+    written_for_the_person(by, wording_faults(wording.question, wording.options))?;
+    let explained = case_effect(decision, by, options, &case)?;
+    let rewritten = wording.options.iter().enumerate().fold(
+        Effect::new(Structure::DecisionRewritten {
+            decision,
+            by: by.clone(),
+            options,
+            recommended: wording.recommended,
+        })
+        .with("question", wording.question),
+        |e, (n, o)| e.with(&format!("option.{n}"), o),
+    );
+    Ok(vec![rewritten, explained])
 }
 
 fn decide(

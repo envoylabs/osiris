@@ -3,7 +3,7 @@
 //! JSON line.
 
 use crate::common;
-use common::{Run, ris, ris_command};
+use common::{ris, ris_command};
 
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -45,14 +45,9 @@ fn a_watcher_sees_what_another_process_appends() {
     .unwrap();
     ok(&dir, &["phase", "open", "watching"]);
 
-    // Replaying from the start returns what is there and exits.
-    let out = ok(&dir, &["watch", "--from", "1", "--once"]);
-    let first: serde_json::Value =
-        serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().next().unwrap()).unwrap();
-    assert_eq!(first["seq"], 1);
-    assert_eq!(first["structure"]["event"], "phase_opened", "{first}");
-
-    // A running watcher sees only what comes after it started.
+    // A running watcher sees only what comes after it started. A replay
+    // with `--once`, and a start beyond the log, are `cmd::log::watch`'s,
+    // tested beside it.
     let mut child = ris_command(&dir, Some("person"))
         .args(["watch", "--interval-ms", "20"])
         .stdout(Stdio::piped())
@@ -111,10 +106,4 @@ fn a_watcher_sees_what_another_process_appends() {
             .collect::<Vec<_>>(),
         "only the new events, in order"
     );
-
-    // Asking to start beyond the log is an error, not a silent wait.
-    let r = ris_command(&dir, Some("person"))
-        .args(["watch", "--from", "99", "--once"])
-        .run();
-    assert!(!r.status.success());
 }

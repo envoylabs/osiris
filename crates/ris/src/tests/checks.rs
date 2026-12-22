@@ -30,9 +30,7 @@ fn a_kill_that_is_refused_is_reported_with_the_group_and_the_reason() {
 /// writes it.
 #[test]
 fn a_command_stopped_at_its_limit_takes_what_it_started_with_it() {
-    let dir = std::env::temp_dir().join(format!("ris-checks-group-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::dir("checks-group");
     let limit = std::time::Duration::from_millis(200);
     match run_limited(&dir, "(sleep 1; touch late) & wait", limit).unwrap() {
         Limited::TimedOut { kill_fault } => assert_eq!(kill_fault, None),
@@ -51,7 +49,7 @@ fn a_command_stopped_at_its_limit_takes_what_it_started_with_it() {
 
 #[test]
 fn a_command_stopped_at_its_limit_reports_no_fault_when_the_kill_works() {
-    let dir = std::env::temp_dir();
+    let dir = crate::scratch::dir("checks-kill");
     let limit = std::time::Duration::from_millis(200);
     match run_limited(&dir, "sleep 30", limit).unwrap() {
         Limited::TimedOut { kill_fault } => assert_eq!(kill_fault, None),
@@ -84,7 +82,13 @@ fn trailers_are_read_from_message_lines() {
     assert_eq!(item_trailers(msg), vec![Ok(ItemId(7))]);
     assert!(require_trailer(msg, ItemId(7), "abcdef123456").is_ok());
     assert!(require_trailer(msg, ItemId(8), "abcdef123456").is_err());
-    assert!(require_trailer("no trailer\n", ItemId(7), "abc").is_err());
+    // A hand-over whose head carries no item, as before the item is
+    // committed, is refused naming the trailer to add.
+    let none = require_trailer("no trailer\n", ItemId(7), "abc").unwrap_err();
+    assert_eq!(
+        none.to_string(),
+        "commit abc has no `Item:` trailer\n  next: amend or recommit with `Item: I-7` as a trailer"
+    );
     assert!(require_trailer("Item: I-1\nItem: I-2\n", ItemId(1), "abc").is_err());
     assert!(require_trailer("Item: seven\n", ItemId(7), "abc").is_err());
 }
@@ -108,10 +112,7 @@ fn a_checks_evidence_says_how_long_it_ran() {
 
 #[test]
 fn a_check_records_its_output_as_evidence() {
-    let dir = std::env::temp_dir().join(format!("ris-checks-test-{}", std::process::id()));
-    // Process ids are reused; start from an empty directory.
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::dir("checks-test");
     let store = EvidenceStore::open(dir.join("evidence")).unwrap();
     let ok = run_check(
         &dir,

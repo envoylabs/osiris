@@ -1,0 +1,32 @@
+# A backlog for `ris import`, read by the tests of the import's plan
+# (`tests/import.rs`) and of the command (`cmd/tests/log.rs`): two
+# items, the second depending on the first by its key, and three
+# decisions, one taken by an option, one taken by an answer outside its
+# options, and one open with a recommendation.
+
+[[item]]
+key = "store"
+goal = "A store"
+checks = ["test"]
+
+[[item]]
+goal = "A cli over the store"
+depends = ["store"]
+
+[[decision]]
+question = "Which engine?"
+options = ["sqlite", "rocksdb"]
+answer = 0
+rationale = "No install"
+
+[[decision]]
+question = "Daemon now?"
+options = ["yes", "no"]
+other = "later, with leases"
+rationale = "Fewer moving parts"
+
+[[decision]]
+question = "Which runner first?"
+options = ["runner-a", "runner-b"]
+recommend = 1
+rationale = "Open in the plan; runner-b has the simpler adapter"

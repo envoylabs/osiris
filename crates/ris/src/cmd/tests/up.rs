@@ -8,9 +8,66 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::StopAt;
 
 use super::{
-    Doing, Outcome, Start, ToolMissing, cannot_read, down_said, finish_said, held_lines, said,
-    seats_named, stop_at, tools_missing, tools_missing_said, works_in_a_worktree,
+    Doing, Keeps, Outcome, Start, ToolMissing, cannot_read, down_said, finish_said, held_back,
+    held_lines, rebase_held_back, said, seats_named, settled_commits, settled_of, stop_at,
+    tools_missing, tools_missing_said, works_in_a_worktree,
 };
+
+/// A seat's branch is moved past a server's squash or rebase only where
+/// every commit of its own is a merged item of a phase whose work is on
+/// the main line: how many, and those phases, each once.
+#[test]
+fn a_seat_holding_only_settled_commits_is_moved_and_one_with_its_own_is_not() {
+    use ris_core::ids::PhaseId;
+    let settled: BTreeMap<String, PhaseId> = [
+        ("a1".to_owned(), PhaseId(1)),
+        ("a2".to_owned(), PhaseId(1)),
+        ("b1".to_owned(), PhaseId(2)),
+    ]
+    .into();
+    assert_eq!(settled_of(["a1"], &settled), Some((1, "P-1".to_owned())));
+    assert_eq!(
+        settled_of(["b1", "a2", "a1"], &settled),
+        Some((3, "P-1, P-2".to_owned()))
+    );
+    // A commit of its own, merged nowhere: moving it would lose it.
+    assert_eq!(settled_of(["mine", "a1"], &settled), None);
+    // Nothing of its own: nothing to move past.
+    assert_eq!(settled_of([], &settled), None);
+}
+
+/// The settled commits are those of the items merged in a phase that
+/// closed on a merge made elsewhere, whichever way the server made it;
+/// a phase whose closing merge was made here, or one still open, has
+/// none.
+#[test]
+fn the_settled_commits_are_the_merged_items_of_phases_whose_work_is_on_the_main_line() {
+    use crate::cmd::own;
+    use ris_core::command::Command;
+    use ris_core::ids::{CommitHash, PhaseId};
+    let p = own::project("settled-commits");
+    let phase = |goal: &str, item: u32, commit: &str| {
+        own::open(&p, goal);
+        own::add(&p, goal);
+        own::merged(&p, item, commit);
+    };
+    // P-1 closes on the server's squash, P-2 on its own closing merge,
+    // and P-3 is open.
+    phase("first", 1, "c1");
+    own::run(
+        &p,
+        &Command::PhaseCloseMerged {
+            first: CommitHash("s1".to_owned()),
+            last: CommitHash("s1".to_owned()),
+        },
+    );
+    phase("second", 2, "c2");
+    own::run(&p, &Command::PhaseClose);
+    phase("third", 3, "c3");
+
+    let settled = settled_commits(&p.load().unwrap());
+    assert_eq!(settled, BTreeMap::from([("c1".to_owned(), PhaseId(1))]));
+}
 
 /// What a seat is doing: its agent `running` or not, with `hand` in
 /// hand and `work` running apart from its commands.
@@ -101,6 +158,12 @@ fn ris_down_says_for_each_seat_what_it_is_doing_and_how_far_it_goes() {
             doing(true, Some((3, false)), &[(Kind::Done, 3)]),
             "heron: paused now; ris ends its agent and `ris done I-3`; I-3 stays claimed, and \
              what is not committed stays in its worktree",
+        ),
+        (
+            StopAt::Now,
+            doing(false, Some((3, false)), &[(Kind::Done, 3)]),
+            "heron: paused now; ris ends `ris done I-3`; I-3 stays claimed, and what is not \
+             committed stays in its worktree",
         ),
         (
             StopAt::Now,
@@ -325,9 +388,7 @@ fn a_seat_whose_tool_is_looked_for_and_not_found_is_refused() {
     let runner = RunnerConfig::default();
     let all = ["heron".to_owned(), "rook".to_owned()];
     // A directory this test makes, holding nothing: no program is in it.
-    let empty = std::env::temp_dir().join(format!("ris-up-no-tool-{}", std::process::id()));
-    std::fs::create_dir_all(&empty).unwrap();
-    let empty = std::fs::canonicalize(&empty).unwrap();
+    let empty = crate::cmd::own::dir("up-no-tool");
     let path = empty.to_str().unwrap();
 
     let absent = tools_missing(&agents, &runner, &all, Some(path));
@@ -398,4 +459,89 @@ fn up_says_what_holds_a_started_seat_on_the_second_tool() {
     }
     assert_eq!(lines.len(), 2 + held.len() + 1, "{lines:?}");
     assert_eq!(lines.last().unwrap(), &starts[2].line);
+}
+
+/// A seat behind the phase branch is fast-forwarded only with no commit
+/// of its own, nothing in hand and nothing uncommitted, whether or not
+/// its agent runs; moved past settled commits of its own only with
+/// nothing in hand, nothing uncommitted and its agent stopped. The first
+/// that holds is said.
+#[test]
+fn a_seat_behind_is_left_alone_for_the_first_thing_a_move_could_lose() {
+    let keeps = |ahead, claim, uncommitted, running, past_settled| Keeps {
+        ahead,
+        claim,
+        uncommitted,
+        running,
+        past_settled,
+    };
+    let why = |k: Keeps| held_back("rook", &k);
+    // A fast-forward.
+    assert_eq!(why(keeps(0, None, 0, true, false)), None);
+    assert_eq!(
+        why(keeps(1, Some("I-1"), 1, false, false)).as_deref(),
+        Some("its branch holds commits of its own")
+    );
+    assert_eq!(
+        why(keeps(0, Some("I-1"), 1, false, false)).as_deref(),
+        Some("it holds I-1")
+    );
+    assert_eq!(
+        why(keeps(0, None, 1, false, false)).as_deref(),
+        Some("its worktree has uncommitted changes")
+    );
+    // Past settled commits: those are its own commits, and the move is
+    // not made under a running agent.
+    assert_eq!(why(keeps(2, None, 0, false, true)), None);
+    assert_eq!(
+        why(keeps(2, Some("I-1"), 1, true, true)).as_deref(),
+        Some("it holds I-1")
+    );
+    assert_eq!(
+        why(keeps(2, None, 1, true, true)).as_deref(),
+        Some("its worktree has uncommitted changes")
+    );
+    assert_eq!(
+        why(keeps(2, None, 0, true, true)).as_deref(),
+        Some("its agent is running\n  next: `ris up rook` once it has stopped")
+    );
+}
+
+/// The rebase over a rules-file change is not begun over uncommitted
+/// changes, nor under a running agent, and each says what to do next.
+#[test]
+fn a_rebase_over_a_rules_file_waits_for_a_clean_worktree_and_a_stopped_agent() {
+    assert_eq!(rebase_held_back("rook", 0, false), None);
+    assert_eq!(
+        rebase_held_back("rook", 2, true).as_deref(),
+        Some(
+            "its worktree has uncommitted changes\n  next: commit or clear them, then `ris up rook`"
+        )
+    );
+    assert_eq!(
+        rebase_held_back("rook", 0, true).as_deref(),
+        Some("its agent is running\n  next: `ris up rook` once it has stopped")
+    );
+}
+
+/// A seat cannot bring the harness up or down: both are refused before
+/// anything is looked at or changed.
+#[test]
+fn a_seat_brings_nothing_up_or_down() {
+    use ris_core::ids::{Actor, AgentName};
+    // Mutable by interface: `ris::project::Project::run` appends to the
+    // store through `&mut self`, so `up` and `down`, which write, take
+    // their project so.
+    let mut p = crate::cmd::own::project("up-by-a-seat");
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let refused = |r: Result<ris::render::Output, CliError>| {
+        matches!(
+            r,
+            Err(CliError::Refused(
+                ris_core::Refusal::SeatControlIsForThePerson
+            ))
+        )
+    };
+    assert!(refused(super::up(&mut p, &heron, &[], false)));
+    assert!(refused(super::down(&mut p, &heron, &[], StopAt::Claim)));
 }

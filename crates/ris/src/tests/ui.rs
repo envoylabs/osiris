@@ -5,10 +5,7 @@ use super::*;
 /// A lock file's path in a directory of the test's own, named in its
 /// canonical form, with no file there yet.
 fn lock_in(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-ui-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap().join("inner/ui.lock")
+    crate::scratch::dir(&format!("ui-{name}")).join("inner/ui.lock")
 }
 
 #[test]

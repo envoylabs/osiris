@@ -63,7 +63,7 @@ fn scripted(store: &mut SqliteStore) {
             checks: vec![CheckId("test".into())],
             depends_on: vec![],
             carries: vec![],
-            reworks: None,
+            reworks: ris_core::command::Rework::Unstated,
         },
         &mut s,
     )
@@ -141,7 +141,7 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                 checks: vec![],
                 depends_on: vec![],
                 carries: vec![],
-                reworks: None,
+                reworks: ris_core::command::Rework::Unstated,
             },
             &mut s,
         )
@@ -539,7 +539,7 @@ fn append_path_has_headroom() {
                 checks: vec![CheckId("test".into())],
                 depends_on: vec![],
                 carries: vec![],
-                reworks: None,
+                reworks: ris_core::command::Rework::Unstated,
             }
         };
         let events = seal(&state, apply(&state, &c).unwrap(), NOW, &mut salt);

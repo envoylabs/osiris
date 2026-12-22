@@ -5,9 +5,12 @@
 
 use std::sync::OnceLock;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
+pub mod built;
+mod caught;
 mod first_run;
+mod once;
 mod ris;
 mod run;
 mod seat;
@@ -15,11 +18,15 @@ mod sources;
 mod stand_in;
 // As for dead code above: each test file uses its own part.
 #[allow(unused_imports)]
+pub use built::Build;
+#[allow(unused_imports)]
+pub use caught::panic_text;
+#[allow(unused_imports)]
 pub use first_run::first_run;
 #[allow(unused_imports)]
 pub use ris::{RIS, lands, program_command, ris, ris_command, work_after, worked};
 #[allow(unused_imports)]
-pub use run::{Run, describe, exited, finish, finish_within, stop};
+pub use run::{Run, Spawned, describe, exited, finish, finish_within, stop};
 #[allow(unused_imports)]
 pub use seat::{run_described, until_seats};
 #[allow(unused_imports)]
@@ -38,45 +45,36 @@ pub(crate) use until::{DEADLINE, found_within, settled_within, until, until_some
 /// commits (the closing merge, the rebase inside `ris merge`), and a
 /// machine with no identity configured, such as a CI runner, would
 /// otherwise refuse them. The environment is used rather than a config
-/// file so the test's repository stays as a real one would be.
+/// file so the test's repository stays as a real one would be. The name
+/// and the address are from the file the program's own tests use too,
+/// so that both are stated once.
 pub const GIT_IDENTITY: [(&str, &str); 4] = [
-    ("GIT_AUTHOR_NAME", "ris"),
-    ("GIT_AUTHOR_EMAIL", "ris@localhost"),
-    ("GIT_COMMITTER_NAME", "ris"),
-    ("GIT_COMMITTER_EMAIL", "ris@localhost"),
+    ("GIT_AUTHOR_NAME", identity::NAME),
+    ("GIT_AUTHOR_EMAIL", identity::EMAIL),
+    ("GIT_COMMITTER_NAME", identity::NAME),
+    ("GIT_COMMITTER_EMAIL", identity::EMAIL),
 ];
 
+#[path = "../../src/tests/git_identity.rs"]
+mod identity;
+
+/// The committed schema and its closing, from the file the library's
+/// unit tests use too, so that both are stated once.
+#[path = "../../src/tests/page_schema.rs"]
+mod page_schema;
+use page_schema::errors;
+
+/// The commands whose data is validated on a log with no process, from
+/// the file the library's unit tests use too, so that both are stated
+/// once.
+#[path = "../../src/tests/built_from_a_log.rs"]
+pub(crate) mod built_from_a_log;
+
 /// The committed schema of the `--json` contract, with every object
-/// closed. The schema leaves objects open, so that a client holding an
-/// older copy accepts a newer `ris` of the same format; here the copy
-/// is this build's own, so a key the schema does not name is a key
-/// some output has and no type declares, and validation fails on it.
+/// closed ([`page_schema::closed_schema`]), read once for the program.
 fn closed_schema() -> &'static Value {
     static SCHEMA: OnceLock<Value> = OnceLock::new();
-    SCHEMA.get_or_init(|| {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/json.schema.json");
-        let text = std::fs::read_to_string(path).expect("the committed schema");
-        let mut schema: Value = serde_json::from_str(&text).expect("the schema is JSON");
-        close(&mut schema);
-        schema
-    })
-}
-
-/// Give every object schema with named properties and no word on
-/// others `additionalProperties: false`.
-fn close(v: &mut Value) {
-    match v {
-        Value::Object(map) => {
-            if map.get("properties").is_some_and(Value::is_object)
-                && !map.contains_key("additionalProperties")
-            {
-                map.insert("additionalProperties".to_owned(), json!(false));
-            }
-            map.values_mut().for_each(close);
-        }
-        Value::Array(items) => items.iter_mut().for_each(close),
-        _ => {}
-    }
+    SCHEMA.get_or_init(page_schema::closed_schema)
 }
 
 /// The command a list of arguments runs, as the schema names it: the
@@ -98,14 +96,6 @@ pub fn command_of(args: &[&str]) -> Option<String> {
     }
 }
 
-fn errors(schema: &Value, instance: &Value) -> Vec<String> {
-    let validator = jsonschema::validator_for(schema).expect("the schema compiles");
-    validator
-        .iter_errors(instance)
-        .map(|e| format!("at {}: {e}", e.instance_path()))
-        .collect()
-}
-
 /// Check one envelope that `ris --json <args>` printed against the
 /// schema: the envelope against the document, and a success's `data`
 /// against the data of the command the arguments name. Panics, naming
@@ -124,12 +114,11 @@ pub fn validate(args: &[&str], envelope: &Value) {
     }
     let command = command_of(args)
         .unwrap_or_else(|| panic!("ris {}: no command of the schema", args.join(" ")));
-    let data = json!({
-        "$schema": schema["$schema"],
-        "$ref": format!("#/$defs/data.{}", command.replace(' ', "_")),
-        "$defs": schema["$defs"],
-    });
-    let said = errors(&data, &envelope["data"]);
+    let said = page_schema::misfits(
+        schema,
+        &format!("data.{}", command.replace(' ', "_")),
+        &envelope["data"],
+    );
     assert!(
         said.is_empty(),
         "ris {}: data is not data.{command} of the schema:\n  {}\n{:#}",
@@ -158,16 +147,5 @@ pub fn validate_output(args: &[&str], stdout: &str) {
 /// schema, with every object closed. Panics, naming what does not fit,
 /// when it does not.
 pub fn validate_page(page: &str, document: &Value) {
-    let schema = closed_schema();
-    let def = json!({
-        "$schema": schema["$schema"],
-        "$ref": format!("#/$defs/page.{page}"),
-        "$defs": schema["$defs"],
-    });
-    let said = errors(&def, document);
-    assert!(
-        said.is_empty(),
-        "not page.{page} of the schema:\n  {}\n{document:#}",
-        said.join("\n  ")
-    );
+    page_schema::validate_page_in(closed_schema(), page, document)
 }

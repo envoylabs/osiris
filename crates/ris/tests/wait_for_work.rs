@@ -12,7 +12,7 @@ use common::Run;
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 
@@ -26,47 +26,43 @@ struct Rig {
     bin: PathBuf,
 }
 
+/// The project every [`Rig`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "wait-for-work",
+    make: project,
+};
+
+/// A repository on `main` with one commit, a project in it with the
+/// builder rook on the stand-in agent and `wait_for_work` left unset, as
+/// a project gets it, and its phase open.
+fn project(repo: &std::path::Path) {
+    common::built::repository(repo, common::built::README, common::built::Init::Local);
+    fs::write(
+        repo.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n",
+    )
+    .unwrap();
+    common::built::person(repo, &["phase", "open", "waiting"]);
+}
+
 impl Rig {
     fn new(name: &str) -> Self {
         let base = std::env::temp_dir().join(format!("ris-wait-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let base = fs::canonicalize(&base).unwrap();
-        let repo = base.join("repo");
+        let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
-        fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         common::stand_in(&bin.join("fake-agent"), FINISHING_AGENT);
-        let rig = Self { repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
-        rig.ok(&["init", "--local"]);
-        fs::write(
-            rig.repo.join(".osiris/checks.toml"),
-            "[checks.ok]\ncommand = \"true\"\n",
-        )
-        .unwrap();
-        // wait_for_work is left unset: on is what a project gets.
-        fs::write(
-            rig.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-             [agents.rook]\nrole = \"builder\"\n",
-        )
-        .unwrap();
-        rig.ok(&["phase", "open", "waiting"]);
-        rig
-    }
-
-    fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
+        Self { repo, bin }
     }
 
     fn ris(&self, args: &[&str]) -> Output {
@@ -158,19 +154,8 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
             "{command}"
         );
     }
-    let status = rig.ok(&["status"]);
-    assert!(
-        status.lines().any(|l| l.starts_with("rook")
-            && l.ends_with("idle  waiting for an item to claim or a decision to follow up")),
-        "{status}"
-    );
-    let summary = rig.ok(&["summary"]);
-    assert!(
-        summary.lines().any(|l| l.trim_start()
-            == "rook       waiting for an item to claim or a decision to follow up, idle; \
-                it starts again by itself, or `ris up rook` starts it now"),
-        "{summary}"
-    );
+    // The words for a wait are `stop_said`'s and `summary_line`'s, tested
+    // beside them.
 
     // An item in the phase is something for it: a second run starts.
     rig.ok(&["item", "add", "the work"]);
@@ -218,14 +203,7 @@ fn a_seat_waiting_with_a_done_item_is_started_at_once_by_up() {
     );
     rig.ok(&["down", "--at-commit", "rook"]);
     fs::write(tree.join("work.txt"), "work\n").unwrap();
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&tree)
-            .run();
-        assert!(out.status.success(), "git {}", args.join(" "));
-    };
+    let git = |args: &[&str]| common::built::git(&tree, args);
     git(&["add", "-A"]);
     git(&[
         "commit",

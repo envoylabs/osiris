@@ -4,9 +4,12 @@ use ris_core::ids::{CommitHash, ItemId};
 use ris_core::store::StoreError;
 
 use super::{
-    RebaseOutlook, Seen, holds_only_the_commit, merge_left_unrecorded, one_commit_beyond,
-    refuse_rebase, still_at, with_next,
+    CountedFrom, RebaseOutlook, Seen, full_hash, holds_only_the_commit, merge_left_unrecorded,
+    merged_since, one_commit_beyond, one_commit_from, refuse_rebase, still_at, with_next,
 };
+use crate::cmd::own::{self, run};
+use ris_core::command::Command;
+use ris_core::ids::AgentName;
 
 fn checked(item: ItemId, commit: &str) -> Structure {
     Structure::MergeChecked {
@@ -165,6 +168,63 @@ fn an_item_merges_as_exactly_one_commit_beyond_the_phase_branch() {
 }
 
 #[test]
+fn at_width_one_an_item_is_one_commit_from_the_last_merge_or_the_phase_start() {
+    let item = ItemId(2);
+    let last = |count| CountedFrom::LastMerge {
+        commit: "0123456789abcdef".into(),
+        count,
+    };
+    let start = |count| CountedFrom::PhaseStart {
+        main_line: "main".into(),
+        count,
+    };
+    assert_eq!(refusal(one_commit_from(item, &last(1))), None);
+    assert_eq!(refusal(one_commit_from(item, &start(1))), None);
+    assert_eq!(
+        refusal(one_commit_from(item, &start(2))).unwrap(),
+        "refused: 2 commits since where the phase left main; I-2 merges as one commit\n  \
+         next: squash them (`git reset --soft` to that commit, then commit once with the \
+         trailers)"
+    );
+    let why = refusal(one_commit_from(item, &last(2))).unwrap();
+    assert!(
+        why.starts_with("refused: 2 commits since the last merge (01234567); I-2 merges"),
+        "{why}"
+    );
+    assert_eq!(
+        refusal(one_commit_from(item, &last(0))).unwrap(),
+        "nothing to merge: no commit for I-2 beyond the last merge (01234567)\n  \
+         next: commit the item first"
+    );
+}
+
+/// A merge recorded before the phase opened is not counted from; one
+/// recorded since is, though its item was added in an earlier phase and
+/// carried over.
+#[test]
+fn the_merges_counted_from_are_those_recorded_since_the_phase_opened() {
+    let p = own::project("merge-merged-since");
+    let land = |n: u32, commit: &str| own::merged(&p, n, commit);
+    own::open(&p, "the first phase");
+    own::add(&p, "merged in the first");
+    own::add(&p, "carried over");
+    land(1, "aaa");
+    run(&p, &Command::PhaseClose);
+    own::open(&p, "the second phase");
+    run(
+        &p,
+        &Command::BringIn {
+            item: ItemId(2),
+            actor: ris_core::ids::Actor::Person,
+        },
+    );
+    land(2, "bbb");
+    let l = p.load().unwrap();
+    let opened = l.state.open_phase().unwrap().at;
+    assert_eq!(merged_since(&l.log, opened), ["bbb"]);
+}
+
+#[test]
 fn a_merge_is_of_the_commit_its_checks_ran_on() {
     let item = ItemId(7);
     assert_eq!(refusal(still_at(item, "abc123", "abc123")), None);
@@ -225,4 +285,69 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
         }),
     );
     assert!(matches!(newer, CliError::Store(_)), "{newer}");
+}
+
+/// `--commit` given a short hash or a ref is recorded at the commit's
+/// full hash, as git blame names it; a name that is no commit is
+/// refused.
+#[test]
+fn a_commit_given_by_any_name_is_its_full_hash() {
+    let p = crate::cmd::own::project("merge-full-hash");
+    crate::cmd::own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "base line\n").unwrap();
+    let full = crate::cmd::own::commit(&p, &["notes.txt"], "base");
+    assert_eq!(full_hash(&p, &full[..7]).unwrap(), full);
+    assert_eq!(full_hash(&p, "HEAD").unwrap(), full);
+    let why = refusal(full_hash(&p, "no-such-ref").map(|_| ())).unwrap();
+    assert!(why.contains("no-such-ref names no commit"), "{why}");
+}
+
+/// A merge from the main checkout given `--commit` a short hash records
+/// the item merged at the commit's full hash, so that a lookup by the
+/// hash git blame gives finds it.
+#[test]
+fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
+    let p = own::project("merge-recorded-full");
+    own::git_repo(&p);
+    // No checks: what is shown is what the merge records, not a check.
+    std::fs::write(p.root.join(".osiris/checks.toml"), "").unwrap();
+    let p = ris::project::Project::open(&p.root).unwrap();
+    own::open(&p, "a phase");
+    own::add(&p, "a note");
+    let item = ItemId(1);
+    let heron = || AgentName("heron".to_owned());
+    run(
+        &p,
+        &Command::Claim {
+            item,
+            agent: heron(),
+        },
+    );
+    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
+    run(
+        &p,
+        &Command::Done {
+            item,
+            by: heron(),
+            evidence: vec![evidence],
+        },
+    );
+    std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
+    let full = own::commit(&p, &["notes.txt"], "a note\n\nItem: I-1\nAgent: heron");
+
+    // Mutable by interface: `super::merge` takes the project as
+    // `ris::project::Project::run` does, to append to the store.
+    let mut opened = ris::project::Project::open(&p.root).unwrap();
+    super::merge(&mut opened, item, Some(&full[..7]), None).expect("the merge lands");
+    let recorded: Vec<String> = p
+        .load()
+        .unwrap()
+        .log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::ItemMerged { commit, .. } => Some(commit.0.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(recorded, [full]);
 }

@@ -1,0 +1,250 @@
+//! The words of a refusal and the step it names next: what `ris` prints
+//! when a command is refused. Which command is refused with which
+//! refusal is tested where the command is applied (`command.rs`).
+
+use super::*;
+
+/// A claim of an item with no phase says where the item is, and its
+/// next step names the command by which the person brings it in.
+#[test]
+fn a_claim_outside_the_open_phase_names_the_command_that_brings_the_item_in() {
+    let refusal = Refusal::NotInOpenPhase {
+        item: ItemId(1),
+        phase: None,
+    };
+    assert_eq!(
+        refusal.to_string(),
+        "refused: I-1 has no phase, so is not in the open one"
+    );
+    let next = refusal.next_step();
+    assert!(next.contains("`ris item bring-in I-1`"), "{next}");
+}
+
+/// The refusals of a phase's tag say where the item is, or why the tag
+/// cannot be given: an item already tagged so, a phase that is closed,
+/// and a seat moving an item into or out of the open phase.
+#[test]
+fn a_tag_refused_says_where_the_item_is_or_who_gives_it() {
+    let said = |r: Refusal| r.to_string();
+    assert_eq!(
+        said(Refusal::NotInOpenPhase {
+            item: ItemId(3),
+            phase: Some(PhaseId(2)),
+        }),
+        "refused: I-3 is in P-2, not the open phase"
+    );
+    assert_eq!(
+        said(Refusal::AlreadyTagged {
+            item: ItemId(1),
+            phase: None,
+        }),
+        "refused: I-1 already has no phase"
+    );
+    assert_eq!(
+        said(Refusal::AlreadyTagged {
+            item: ItemId(1),
+            phase: Some(PhaseId(2)),
+        }),
+        "refused: I-1 is already tagged for P-2"
+    );
+    assert_eq!(
+        said(Refusal::PhaseIsClosed(PhaseId(1))),
+        "refused: P-1 is closed and takes no more items"
+    );
+    let scope = Refusal::ScopeIsForThePerson(ItemId(1));
+    assert_eq!(
+        scope.to_string(),
+        "refused: only the person moves I-1 into or out of the open phase"
+    );
+    assert!(
+        scope
+            .next_step()
+            .contains("`ris item phase I-1 <P-n|none>`"),
+        "{}",
+        scope.next_step()
+    );
+}
+
+/// A seat that supersedes an item is told that the person does.
+#[test]
+fn a_seat_that_supersedes_is_told_that_only_the_person_does() {
+    assert_eq!(
+        Refusal::SupersedeIsForThePerson(ItemId(1)).to_string(),
+        "refused: only the person supersedes I-1"
+    );
+}
+
+/// A supersede that would close a cycle names the two items.
+#[test]
+fn a_replacement_that_cannot_replace_is_named_with_the_item() {
+    assert_eq!(
+        Refusal::NotAReplacement {
+            item: ItemId(1),
+            by: ItemId(3)
+        }
+        .to_string(),
+        "refused: I-3 cannot replace I-1"
+    );
+}
+
+/// A paused seat's claim says who paused it, and its next step names
+/// the command by which the person resumes it.
+#[test]
+fn a_paused_seat_is_told_who_paused_it_and_how_it_is_resumed() {
+    let refusal = Refusal::SeatPaused(AgentName("heron".to_owned()));
+    assert_eq!(
+        refusal.to_string(),
+        "refused: heron is paused by the person"
+    );
+    let next = refusal.next_step();
+    assert!(next.contains("`ris seat resume heron`"), "{next}");
+}
+
+/// A seat that retires items is told that only the person does, and a
+/// retirement with no reason is told to give one.
+#[test]
+fn a_retirement_by_a_seat_or_with_no_reason_is_told_what_it_lacks() {
+    assert_eq!(
+        Refusal::RetireIsForThePerson.to_string(),
+        "refused: only the person retires items"
+    );
+    let refusal = Refusal::RetireNeedsReason;
+    assert_eq!(refusal.to_string(), "refused: a retirement needs a reason");
+    assert!(refusal.next_step().contains("--reason"));
+}
+
+/// An item that others left in the work wait on names them, and its next
+/// step is to retire them with it.
+#[test]
+fn an_item_waited_on_names_what_waits_on_it() {
+    let refusal = Refusal::RetireWaitedOn {
+        item: ItemId(1),
+        waiting: vec![ItemId(2)],
+    };
+    assert_eq!(refusal.to_string(), "refused: I-2 waits on I-1");
+    let next = refusal.next_step();
+    assert!(
+        next.contains("retire I-2 in the same command as I-1"),
+        "{next}"
+    );
+}
+
+/// A new item that would depend on a retired one is told that it is
+/// retired.
+#[test]
+fn a_dependency_on_a_retired_item_says_it_is_retired() {
+    let refusal = Refusal::DependsOnRetired(ItemId(1));
+    assert_eq!(
+        refusal.to_string(),
+        "refused: I-1 is retired and will never merge"
+    );
+    assert!(refusal.next_step().contains("`ris show I-1`"));
+}
+
+/// An item that would rework work not merged is told so, and sent to
+/// the author with a finding.
+#[test]
+fn reworking_unmerged_work_names_the_finding_to_send_instead() {
+    let refusal = Refusal::ReworksUnmerged(ItemId(1));
+    assert!(
+        refusal
+            .to_string()
+            .starts_with("refused: I-1 has not merged"),
+        "{refusal}"
+    );
+    let next = refusal.next_step();
+    assert!(next.contains("--kind finding --about I-1"), "{next}");
+}
+
+/// A command an item's state does not accept names the item and the
+/// state it is in.
+#[test]
+fn a_command_an_item_s_state_refuses_names_the_state() {
+    let refusal = Refusal::IllegalItemTransition {
+        item: ItemId(3),
+        state: "claimed",
+        command: CommandKind::Retire,
+    };
+    assert!(
+        refusal.to_string().starts_with("refused: I-3 is claimed"),
+        "{refusal}"
+    );
+}
+
+/// A seat that does or raises a person action is told that it is the
+/// person's; raising one, it is told to raise an item or a decision.
+#[test]
+fn a_seat_that_does_or_raises_a_person_action_is_told_it_is_the_person_s() {
+    assert_eq!(
+        Refusal::ActionIsForThePerson(ActionId(1)).to_string(),
+        "refused: only the person does A-1"
+    );
+    let refusal = Refusal::RaiseActionIsForThePerson;
+    assert_eq!(
+        refusal.to_string(),
+        "refused: only the person raises a person action"
+    );
+    let next = refusal.next_step();
+    assert!(
+        next.contains("`ris item add`") && next.contains("`ris decision raise`"),
+        "{next}"
+    );
+}
+
+/// A seat that takes a substantive decision is told the person takes it
+/// at review, with `ris decide`; no check-in is named, since none is
+/// held while the phase runs.
+#[test]
+fn a_seat_that_takes_a_substantive_decision_is_told_the_person_takes_it_at_review() {
+    let refusal = Refusal::SubstantiveIsForThePerson(DecisionId(1));
+    let next = refusal.next_step();
+    assert!(next.contains("at review, with `ris decide`"), "{next}");
+    let said = format!("{refusal}\n{next}");
+    assert!(!said.contains("check-in"), "{said}");
+}
+
+/// A seat that takes a follow-up another holds is told who holds it,
+/// and its next step sends it to another in the queue.
+#[test]
+fn a_follow_up_another_seat_holds_names_its_holder() {
+    let refusal = Refusal::FollowUpHeld {
+        decision: DecisionId(2),
+        holder: Actor::Agent(AgentName("heron".to_owned())),
+    };
+    assert_eq!(
+        refusal.to_string(),
+        "refused: agent heron holds D-2's follow-up"
+    );
+    let next = refusal.next_step();
+    assert!(next.contains("`ris decision follow-ups`"), "{next}");
+}
+
+/// A decision that fails the standard is refused with each point it
+/// fails, in the standard's own words beside the field that fails it,
+/// and the next step names the skill.
+#[test]
+fn a_decision_below_the_standard_is_told_each_point_and_the_skill() {
+    let fault = |field: &str, point| Fault {
+        field: field.to_owned(),
+        point,
+    };
+    let refusal = Refusal::NotAsADecisionIsWritten {
+        faults: vec![
+            fault("question", standard::Point::OneSentence),
+            fault("option.1", standard::Point::NoId),
+        ],
+    };
+    assert_eq!(
+        refusal.to_string(),
+        format!(
+            "refused: the decision is not written as one put to the person is: \
+             question: {}; option.1: {}",
+            standard::Point::OneSentence.said(),
+            standard::Point::NoId.said()
+        )
+    );
+    assert_eq!(
+        refusal.next_step(),
+        "write it as `ris skill osiris-decide` says, and give the command again"
+    );
+}

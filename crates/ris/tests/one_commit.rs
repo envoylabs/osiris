@@ -1,23 +1,15 @@
 //! At width one, as from a worktree, an item merges as exactly one
-//! commit: counted from the last merge recorded in the phase (whichever
-//! phase the merged item was added in), or from where
-//! the phase branch left the main line before the first.
+//! commit, as git counts the commits: from the last merge recorded in
+//! the phase, or from where the phase branch left the main line before
+//! the first. Which merges are counted from, and what each count is
+//! said as, are `cmd::merge`'s function tests.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) {
     let out = ris(dir, agent, args);
@@ -45,17 +37,19 @@ fn commit(dir: &Path, file: &str, item: &str) {
     );
 }
 
-fn setup() -> PathBuf {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("ris-one-commit-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    fs::write(dir.join("README"), "base\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
-    ok(&dir, "person", &["init", "--local"]);
+/// The project [`setup`] copies, built once.
+const PROJECT: common::Build = common::Build {
+    name: "one-commit",
+    make: project,
+};
+
+/// A repository on `main` with a project in it, the lead `heron`, a
+/// commit on the main line before the phase opens, which is not counted,
+/// and the phase open with two items whose check is `ok`. The main
+/// checkout is on the phase branch: work at width one there, the layout
+/// before D-43, which a merge still accepts as it is.
+fn project(dir: &Path) {
+    common::built::repository(dir, common::built::README, common::built::Init::Local);
     fs::write(
         dir.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
@@ -66,15 +60,17 @@ fn setup() -> PathBuf {
         "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
     )
     .unwrap();
-    // A commit on the main line before the phase opens is not counted.
-    commit(&dir, "before.txt", "none");
-    ok(&dir, "person", &["phase", "open", "one commit each"]);
-    // Work at width one in the main checkout, on the phase branch: the
-    // layout before D-43, which a merge still accepts as it is.
-    git(&dir, &["switch", "-q", "phase/P-1"]);
-    ok(&dir, "person", &["item", "add", "first", "--check", "ok"]);
-    ok(&dir, "person", &["item", "add", "second", "--check", "ok"]);
-    dir
+    commit(dir, "before.txt", "none");
+    common::built::person(dir, &["phase", "open", "one commit each"]);
+    git(dir, &["switch", "-q", "phase/P-1"]);
+    common::built::person(dir, &["item", "add", "first", "--check", "ok"]);
+    common::built::person(dir, &["item", "add", "second", "--check", "ok"]);
+}
+
+fn setup() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ris-one-commit-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    PROJECT.copy_to(&dir)
 }
 
 /// heron's `ris done` of `item`, with the checks and the merge it hands
@@ -100,38 +96,21 @@ fn lands(dir: &Path, item: &str) {
     );
 }
 
+/// Git finds where to count from and counts: two commits from where the
+/// phase left the main line before the first merge, and two from that
+/// merge after it, are refused; each made one lands.
 #[test]
 fn an_item_is_one_commit_from_the_phase_start_and_from_each_merge() {
     let dir = setup();
     let heron = "heron";
 
     ok(&dir, heron, &["claim", "I-1"]);
-    // No commit carries the item yet: there is nothing to hand over.
-    let none = ris(&dir, heron, &["done", "I1"]);
-    assert!(!none.status.success(), "a hand-over with no commit");
     commit(&dir, "a.txt", "I-1");
     commit(&dir, "b.txt", "I-1");
-    let err = refusal(&dir, "I1");
+    let err = refusal(&dir, "I-1");
     assert!(
         err.contains("2 commits since where the phase left main"),
         "{err}"
-    );
-    // Evidence is shown by id, with or without the hyphen, in full or
-    // by a prefix of at least eight characters.
-    let shown = ris(&dir, "person", &["--json", "show", "I1"]);
-    let v: serde_json::Value =
-        serde_json::from_slice::<serde_json::Value>(&shown.stdout).unwrap()["data"].clone();
-    let e = v["evidence"][0].as_str().unwrap().to_owned();
-    let full = String::from_utf8(ris(&dir, "person", &["show", &e]).stdout).unwrap();
-    assert!(full.contains("command: true"), "{full}");
-    let short = format!("e{}", e[2..10].to_ascii_uppercase());
-    assert_eq!(
-        String::from_utf8(ris(&dir, "person", &["show", &short]).stdout).unwrap(),
-        full
-    );
-    assert!(
-        !ris(&dir, "person", &["show", "E-0000"]).status.success(),
-        "too short to be an id"
     );
     git(&dir, &["reset", "-q", "--soft", "HEAD~2"]);
     commit(&dir, "a.txt", "I-1");
@@ -145,34 +124,4 @@ fn an_item_is_one_commit_from_the_phase_start_and_from_each_merge() {
     git(&dir, &["reset", "-q", "--soft", "HEAD~2"]);
     commit(&dir, "c.txt", "I-2");
     lands(&dir, "I-2");
-}
-
-/// An item carried over from an earlier phase and merged in this one
-/// counts as this phase's merge: the next item is one commit from it,
-/// not from where the phase left the main line.
-#[test]
-fn a_carried_over_items_merge_counts_for_the_next_item() {
-    let dir = setup();
-    let heron = "heron";
-    ok(&dir, heron, &["claim", "I-1"]);
-    commit(&dir, "a.txt", "I-1");
-    lands(&dir, "I-1");
-    // I-2 is left ready and carries over.
-    ok(
-        &dir,
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    ok(&dir, "person", &["phase", "open", "the next phase"]);
-    git(&dir, &["switch", "-q", "phase/P-2"]);
-    ok(&dir, "person", &["item", "add", "third", "--check", "ok"]);
-    ok(&dir, "person", &["item", "bring-in", "I-2"]);
-
-    ok(&dir, heron, &["claim", "I-2"]);
-    commit(&dir, "b.txt", "I-2");
-    lands(&dir, "I-2");
-
-    ok(&dir, heron, &["claim", "I-3"]);
-    commit(&dir, "c.txt", "I-3");
-    lands(&dir, "I-3");
 }

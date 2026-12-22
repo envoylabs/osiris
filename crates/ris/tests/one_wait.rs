@@ -135,13 +135,6 @@ const KEPT: &[(&str, &str, &str, &str)] = &[
         "a deadline of 300 ms given to the wait under test, whose length is what is checked",
     ),
     (
-        "crates/ris/tests/action.rs",
-        "a_check_that_runs_past_its_limit_does_not_pass_and_is_stopped",
-        SLEEP,
-        "proves an absence, that nothing a killed check started writes once its time \
-         has passed; the length is what is checked, and no condition can be waited for",
-    ),
-    (
         "crates/ris/tests/bounded_waits.rs",
         "a_child_that_never_ends_fails_its_test_at_the_deadline_and_is_stopped",
         CLOCK,
@@ -166,12 +159,6 @@ const KEPT: &[(&str, &str, &str, &str)] = &[
         LENGTH,
         "READ_REST, how long a test that has already failed gathers a hung child's \
          output to show; no test waits on it",
-    ),
-    (
-        "crates/ris/tests/decisions.rs",
-        "decided_and_removed",
-        CLOCK,
-        "a time stamped on an event the test writes; nothing waits",
     ),
     (
         "crates/ris/tests/up.rs",

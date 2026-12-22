@@ -1,7 +1,210 @@
-use ris_core::ids::{ItemId, PhaseId};
+use ris_core::command::{Command, Tag};
+use ris_core::ids::{CommitHash, ItemId, PhaseId};
 use ris_core::primitives::ReviewKind;
 
 use super::*;
+use crate::config::SpotScope;
+use crate::written::{add, after, claim, done, loaded_with, open, seat};
+
+/// heron claims I-<item> and its hand-over lands at the commit `at`.
+fn merged(item: u32, at: &str) -> [Command; 3] {
+    [
+        claim(item, "heron"),
+        done(item, "heron"),
+        Command::Merge {
+            item: ItemId(item),
+            commit: CommitHash(at.to_owned()),
+        },
+    ]
+}
+
+/// wren records a review of `kind` at `tip`, naming the items it raised.
+fn recorded(kind: ReviewKind, tip: &str, raised: &[u32]) -> Command {
+    Command::RecordReview {
+        by: seat("wren"),
+        kind,
+        tip: Some(CommitHash(tip.to_owned())),
+        raised: raised.iter().copied().map(ItemId).collect(),
+    }
+}
+
+/// P-1 open with `items` items, the first merged at c1, in a project
+/// whose spot check has `scope`.
+fn phase_with(scope: SpotScope, items: u32) -> Loaded {
+    loaded_with(
+        scope,
+        std::iter::once(open("review it"))
+            .chain((1..=items).map(|n| add(&format!("item {n}"), Tag::Open)))
+            .chain(merged(1, "c1")),
+    )
+}
+
+const P1: PhaseId = PhaseId(1);
+
+#[test]
+fn a_close_is_refused_while_a_kind_is_missing_and_goes_without_only_those_skipped() {
+    let auditors = ["wren"];
+    let close = |l: &Loaded, skip: &[ReviewKind], skip_spot: bool| {
+        for_close(l, P1, skip, skip_spot, &auditors)
+    };
+    let l = phase_with(SpotScope::Codebase, 1);
+
+    // None recorded: the refusal names the three and the spot check,
+    // each with its flag, and the auditor that does them.
+    let why = close(&l, &[], false).unwrap_err();
+    assert!(
+        why.starts_with(
+            "refused: P-1 has had no code review, no simplify pass, no security review, \
+             no spot check"
+        ),
+        "{why}"
+    );
+    assert!(why.contains("`ris up wren` starts the auditor"), "{why}");
+    assert!(
+        why.contains(
+            "`ris phase close --skip-code-review --skip-simplify --skip-security-review \
+             --skip-spot-check`"
+        ),
+        "{why}"
+    );
+
+    // With two done, only the simplify pass and the spot check remain.
+    let l = after(
+        l,
+        [
+            recorded(ReviewKind::Code, "c1", &[]),
+            recorded(ReviewKind::Security, "c1", &[]),
+        ],
+    );
+    let why = close(&l, &[], false).unwrap_err();
+    assert!(
+        why.contains("P-1 has had no simplify pass, no spot check"),
+        "{why}"
+    );
+    assert!(
+        why.contains("`ris phase close --skip-simplify --skip-spot-check`"),
+        "{why}"
+    );
+    assert!(!why.contains("--skip-code-review"), "{why}");
+
+    // A flag for another kind does not stand in for the one missing, and
+    // skipping simplify still asks for the spot check.
+    assert!(close(&l, &[ReviewKind::Security], false).is_err());
+    let why = close(&l, &[ReviewKind::Simplify], false).unwrap_err();
+    assert!(why.contains("P-1 has had no spot check"), "{why}");
+
+    // Skipping both goes without exactly the two missing: a kind that was
+    // done and is skipped as well is not gone without.
+    assert_eq!(
+        close(&l, &[ReviewKind::Simplify, ReviewKind::Security], true),
+        Ok(vec![ReviewKind::Simplify, ReviewKind::SpotCheck])
+    );
+    // --skip-reviews with nothing recorded goes without all four.
+    assert_eq!(
+        close(&phase_with(SpotScope::Codebase, 1), &ReviewKind::ALL, true),
+        Ok(vec![
+            ReviewKind::Code,
+            ReviewKind::Simplify,
+            ReviewKind::Security,
+            ReviewKind::SpotCheck
+        ])
+    );
+}
+
+#[test]
+fn with_the_three_recorded_and_the_spot_check_off_a_close_goes_without_none() {
+    let l = after(
+        phase_with(SpotScope::Off, 1),
+        ReviewKind::ALL.map(|kind| recorded(kind, "c1", &[])),
+    );
+    assert_eq!(for_close(&l, P1, &[], false, &[]), Ok(Vec::new()));
+}
+
+#[test]
+fn a_review_stays_when_items_merge_after_it_and_says_how_many_did() {
+    let l = after(
+        phase_with(SpotScope::Off, 2),
+        std::iter::once(recorded(ReviewKind::Code, "c1", &[])).chain(merged(2, "c2")),
+    );
+    let standing = standing(&l, P1);
+    assert_eq!(standing[0].kind, ReviewKind::Code);
+    assert!(standing[0].done);
+    assert_eq!(standing[0].seat.as_deref(), Some("wren"));
+    assert_eq!(standing[0].tip.as_deref(), Some("c1"));
+    assert_eq!(standing[0].merged_since, Some(1));
+    assert_eq!(standing[0].skill, "osiris-review");
+    assert!(!standing[1].done);
+    assert_eq!(standing[1].merged_since, None);
+    assert_eq!(
+        line(&standing),
+        "reviews: code review: done by wren at c1; 1 item(s) merged since; \
+         simplify pass: not done; security review: not done"
+    );
+
+    // Recorded again, the later stands beside the earlier and is the one
+    // read.
+    let again = after(l, [recorded(ReviewKind::Code, "c2", &[])]);
+    let code = &standing_of_kind(&again, ReviewKind::Code);
+    assert_eq!(code.tip.as_deref(), Some("c2"));
+    assert_eq!(code.merged_since, Some(0));
+}
+
+fn standing_of_kind(l: &Loaded, kind: ReviewKind) -> schema::KindReview {
+    standing(l, P1)
+        .into_iter()
+        .find(|r| r.kind == kind)
+        .expect("each kind stands")
+}
+
+#[test]
+fn the_kinds_are_due_once_every_item_has_merged_and_an_item_they_raised_asks_for_none_again() {
+    // One of two items merged: none is due yet.
+    let l = phase_with(SpotScope::Off, 2);
+    assert!(due(&l).is_empty());
+
+    // Both merged, the code review done: the other two are due.
+    let l = after(
+        l,
+        std::iter::once(recorded(ReviewKind::Code, "c1", &[])).chain(merged(2, "c2")),
+    );
+    assert_eq!(due(&l), vec![ReviewKind::Simplify, ReviewKind::Security]);
+
+    // The simplify pass raises I-3, and is recorded naming it; the item
+    // merges after its kind was recorded and asks for no kind again.
+    let l = after(
+        l,
+        [
+            add("simpler", Tag::Open),
+            recorded(ReviewKind::Simplify, "c2", &[3]),
+            recorded(ReviewKind::Security, "c2", &[]),
+        ]
+        .into_iter()
+        .chain(merged(3, "c3")),
+    );
+    assert!(due(&l).is_empty());
+    let raised = raised(&l, P1);
+    assert_eq!(raised.len(), 1);
+    assert_eq!(raised[0].item, ItemId(3));
+    assert_eq!(raised[0].kinds, vec![ReviewKind::Simplify]);
+    assert_eq!(raised[0].state, "merged");
+    assert_eq!(raised[0].phase, Some(P1));
+    assert_eq!(
+        raised_lines(&raised),
+        vec!["I-3 merged, in P-1: raised by the simplify pass"]
+    );
+    let merged_since: Vec<_> = standing(&l, P1)
+        .iter()
+        .map(|r| (r.kind, r.merged_since))
+        .collect();
+    assert_eq!(
+        merged_since,
+        vec![
+            (ReviewKind::Code, Some(2)),
+            (ReviewKind::Simplify, Some(1)),
+            (ReviewKind::Security, Some(1)),
+        ]
+    );
+}
 
 fn standing_of(
     kind: ReviewKind,
@@ -63,6 +266,10 @@ fn every_kind_has_its_own_skill_word_and_flag() {
             skill(kind)
         );
     }
+    // The spot check follows none: its row holds words `ris skill`
+    // refuses, as docs/json.md says.
+    assert_eq!(skill(ReviewKind::SpotCheck), "spot check");
+    assert!(crate::skills::named(skill(ReviewKind::SpotCheck)).is_none());
 }
 
 #[test]

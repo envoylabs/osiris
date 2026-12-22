@@ -12,32 +12,16 @@
 //! no test waits a fixed time.
 
 use crate::common;
-use common::{Run, ris};
+use common::built::git;
+use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// The builders, in the order of their items: `rook` holds `I-1`, `kite`
 /// `I-2` and `finch` `I-3`.
 const SEATS: [&str; 3] = ["rook", "kite", "finch"];
-
-/// git with an identity of the test's own, so that nothing depends on
-/// the machine's git configuration.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -101,11 +85,56 @@ struct Merge {
     asked: Output,
 }
 
-/// A project with three builders, each in a worktree of its own with its
-/// item done and committed as one commit that adds a file named for the
-/// seat, and the directory the stand-in check is steered through, which
-/// is outside the repository so that nothing it writes is a change to a
-/// tree.
+/// The project [`Project::new`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "merge-line",
+    make: project,
+};
+
+/// A repository on `main` with one commit and a project in it with the
+/// builders [`SEATS`], a phase open, and an item of it for each seat,
+/// whose check is `ok`. Its checks file declares only `ok`: the check a
+/// merge is held on names a directory of the test's own, so each test
+/// writes the whole file.
+fn project(main: &Path) {
+    common::built::repository(main, common::built::README, common::built::Init::Local);
+    let config = main.join(".osiris/config.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config).unwrap().replace(
+            "denylist = []",
+            "denylist = [\"example client\"]\ndocs_item = false",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        main.join(".osiris/checks.toml"),
+        "[checks.ok]\ncommand = \"true\"\n",
+    )
+    .unwrap();
+    SEATS.iter().for_each(|seat| {
+        common::built::person(main, &["seat", "add", seat, "--role", "builder"]);
+    });
+    common::built::person(main, &["phase", "open", "line"]);
+    SEATS.iter().for_each(|seat| {
+        common::built::person(
+            main,
+            &[
+                "item",
+                "add",
+                &format!("a task for {seat}"),
+                "--check",
+                "ok",
+            ],
+        );
+    });
+}
+
+/// A copy of [`PROJECT`] with three builders, each in a worktree of its
+/// own with its item done and committed as one commit that adds a file
+/// named for the seat, and the directory the stand-in check is steered
+/// through, which is outside the repository so that nothing it writes is
+/// a change to a tree.
 struct Project {
     base: PathBuf,
     main: PathBuf,
@@ -120,23 +149,8 @@ impl Project {
             .unwrap()
             .join(format!("ris-merge-line-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
-        let (main, steer) = (base.join("proj"), base.join("steer"));
-        fs::create_dir_all(&main).unwrap();
+        let (main, steer) = (PROJECT.copy_to(&base.join("proj")), base.join("steer"));
         fs::create_dir_all(&steer).unwrap();
-        git(&main, &["init", "-q", "-b", "main"]);
-        fs::write(main.join("README"), "base\n").unwrap();
-        git(&main, &["add", "-A"]);
-        git(&main, &["commit", "-q", "-m", "base"]);
-        ok(&main, "person", &["init", "--local"]);
-        let config = main.join(".osiris/config.toml");
-        fs::write(
-            &config,
-            fs::read_to_string(&config).unwrap().replace(
-                "denylist = []",
-                "denylist = [\"example client\"]\ndocs_item = false",
-            ),
-        )
-        .unwrap();
         // The stand-in runs in the worktree of the seat whose merge it
         // checks, and is steered by that worktree's name: it records its
         // run, goes on until the seat's file is there, and passes when
@@ -156,24 +170,9 @@ impl Project {
             ),
         )
         .unwrap();
-        SEATS.iter().for_each(|seat| {
-            ok(&main, "person", &["seat", "add", seat, "--role", "builder"]);
-        });
-        ok(&main, "person", &["phase", "open", "line"]);
         let p = Self { base, main, steer };
         SEATS.iter().zip(1..).for_each(|(seat, n)| {
             let item = format!("I-{n}");
-            ok(
-                &p.main,
-                "person",
-                &[
-                    "item",
-                    "add",
-                    &format!("a task for {seat}"),
-                    "--check",
-                    "ok",
-                ],
-            );
             ok(&p.main, "person", &["worktree", seat]);
             let tree = p.tree(seat);
             ok(&tree, seat, &["claim", &item]);
@@ -331,13 +330,6 @@ fn merges_are_made_in_the_order_asked_for_and_each_says_where_it_stands() {
         "{waits}"
     );
     assert!(waits["merging_seconds"].is_u64(), "{waits}");
-    let status = ok(&p.main, "person", &["status"]);
-    assert!(
-        status.contains("it waits its turn to merge: I-1 (rook) is being merged, for "),
-        "{status}"
-    );
-    assert!(status.contains("1 merge is ahead of it"), "{status}");
-    assert!(status.contains("2 merges are ahead of it"), "{status}");
     assert_eq!(p.waits("rook"), serde_json::Value::Null);
 
     // The checks of the two behind are let go first, the last asked
@@ -359,10 +351,6 @@ fn merges_are_made_in_the_order_asked_for_and_each_says_where_it_stands() {
     );
     assert!(kite.contains("and 1 merge is ahead of it; "), "{kite}");
     assert!(finch.contains("and 2 merges are ahead of it; "), "{finch}");
-    assert!(
-        kite.contains("the merge takes the commit it finds then"),
-        "{kite}"
-    );
 }
 
 #[test]
@@ -384,21 +372,21 @@ fn a_commit_changed_while_its_merge_waits_is_the_one_that_lands() {
     made(kite, "I-2");
     assert_eq!(
         git(&p.main, &["show", "phase/P-1:later.txt"]),
-        "added while the merge waited\n"
+        "added while the merge waited"
     );
     assert_eq!(p.landed(), ["feat: rook", "feat: kite"]);
 }
 
+/// A merge is of the commit its checks ran on: rook's commit made again
+/// while its checks run, the same tree under another message, so that
+/// only the branch has moved, refuses it. A file written while the
+/// checks run refuses a merge too, as `width.rs` shows, where a check
+/// writes it.
 #[test]
-fn a_branch_or_a_file_changed_while_the_checks_run_refuses_the_merge() {
+fn a_branch_moved_while_the_checks_run_refuses_the_merge() {
     let p = Project::new("moved");
     let rook = p.merge("rook", "I-1");
     p.until_checking("rook");
-    let kite = p.merge("kite", "I-2");
-    p.until_waiting("kite", 1);
-
-    // rook's commit is made again while its checks run: the same tree
-    // under another message, so only the branch has moved.
     let [_, trailers] = message("rook", "I-1");
     git(
         &p.tree("rook"),
@@ -420,25 +408,7 @@ fn a_branch_or_a_file_changed_while_the_checks_run_refuses_the_merge() {
         said.contains("refused: your branch moved while I-1's checks ran"),
         "{said}"
     );
-    assert!(
-        said.contains("\n  next: run `ris done I-1` again"),
-        "{said}"
-    );
     assert_eq!(p.state("I-1"), "done");
-
-    // The refusal took rook's merge out of the line, so kite's turn has
-    // come. A file written while its checks run refuses it in turn.
-    p.until_checking("kite");
-    fs::write(p.tree("kite").join("stray.txt"), "not in the commit\n").unwrap();
-    p.go("kite", true);
-    let kite = ended(kite);
-    let said = err(&kite);
-    assert!(!kite.status.success(), "{said}");
-    assert!(
-        said.contains("refused: your worktree changed while I-2's checks ran (stray.txt)"),
-        "{said}"
-    );
-    assert!(said.contains("\n  next: clear the changes"), "{said}");
     assert_eq!(p.landed(), [""; 0]);
 }
 
@@ -469,55 +439,34 @@ fn a_waiting_merge_whose_seats_work_is_ended_leaves_the_line_and_the_next_is_mad
     assert_eq!(p.state("I-2"), "done");
 }
 
+/// A refused merge leaves the line, whether it is refused with a reason
+/// the log records (a check that fails) or because the state does not
+/// let it start (an item that is not done): nothing is ahead of a merge
+/// asked for after them, whose check runs at once. That every refusal
+/// says what to do next is `cmd::merge`'s function test
+/// (`every_refusal_of_a_merge_ends_with_what_to_do_next`), with each
+/// refusal's own words beside it.
 #[test]
-fn a_merge_refused_says_what_to_do_next_whatever_refused_it() {
+fn a_refused_merge_leaves_the_line() {
     let p = Project::new("refused");
     let refused = |seat: &str, item: &str| {
         let out = ended(p.merge(seat, item));
         assert!(!out.status.success(), "{}", err(&out));
         err(&out)
     };
-    let next = "\n  next: ";
 
-    // A file its commit does not hold, before the merge is asked for.
-    let stray = p.tree("rook").join("stray.txt");
-    fs::write(&stray, "not in the commit\n").unwrap();
-    let said = refused("rook", "I-1");
-    assert!(said.contains("your worktree holds changes"), "{said}");
-    assert!(said.contains(next), "{said}");
-    fs::remove_file(&stray).unwrap();
-
-    // A check that fails.
     p.go("rook", false);
     let said = refused("rook", "I-1");
     assert!(said.contains("check(s) failed"), "{said}");
-    assert!(said.contains(next), "{said}");
 
-    // Two commits where the item lands as one.
-    let tree = p.tree("kite");
-    fs::write(tree.join("second.txt"), "a second commit\n").unwrap();
-    git(&tree, &["add", "-A"]);
-    let [_, trailers] = message("kite", "I-2");
-    git(
-        &tree,
-        &["commit", "-q", "-m", "feat: more", "-m", &trailers],
-    );
-    let said = refused("kite", "I-2");
-    assert!(said.contains(next), "{said}");
-
-    // An item that is not done.
     ok(
         &p.main,
         "person",
         &["item", "add", "a fourth", "--check", "ok"],
     );
-    let said = refused("finch", "I-4");
-    assert!(said.contains(next), "{said}");
+    refused("finch", "I-4");
 
-    // None of them is left in the line: nothing is ahead of a merge
-    // asked for now, whose check runs at once.
     assert_eq!(p.landed(), [""; 0]);
-    git(&tree, &["reset", "-q", "--hard", "HEAD~1"]);
     p.go("kite", true);
     made(p.merge("kite", "I-2"), "I-2");
 }

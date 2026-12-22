@@ -7,14 +7,13 @@
 //! its own deadline unless the program has run once already; [`first_run`]
 //! makes that run, under a bound of its own, before the test's command.
 
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::Run;
+use super::once::Keyed;
+use super::{Run, panic_text};
 
 /// How the first run of one program ended: how long it took, or why it
 /// failed. Kept so that every caller sees the same outcome.
@@ -30,16 +29,8 @@ type Outcome = Result<Duration, String>;
 /// binary's standard error past the tests' capture of their output, so
 /// the check's evidence holds it whether or not a test fails.
 pub fn first_run(program: &Path, args: &[&str], bound: Duration) -> Outcome {
-    // The cells live as long as the binary; the map only finds them.
-    static RUNS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<OnceLock<Outcome>>>>> = OnceLock::new();
-    let cell = RUNS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .entry(program.to_path_buf())
-        .or_default()
-        .clone();
-    cell.get_or_init(|| {
+    static RUNS: Keyed<PathBuf, Outcome> = Keyed::new();
+    RUNS.get(&program.to_path_buf(), || {
         let outcome = run_once(program, args, bound);
         let said = match &outcome {
             Ok(took) => format!("first run of {}: {took:?}", program.display()),
@@ -50,7 +41,6 @@ pub fn first_run(program: &Path, args: &[&str], bound: Duration) -> Outcome {
         let _ = writeln!(std::io::stderr(), "{said}");
         outcome
     })
-    .clone()
 }
 
 /// Run `program` with `args` to its end within `bound`: how long it
@@ -66,13 +56,7 @@ fn run_once(program: &Path, args: &[&str], bound: Duration) -> Outcome {
             .current_dir(std::env::temp_dir())
             .run_within(bound)
     });
-    let out = ran.map_err(|panic| {
-        panic
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-            .unwrap_or_else(|| "it panicked".to_owned())
-    })?;
+    let out = ran.map_err(panic_text)?;
     if out.status.success() {
         Ok(start.elapsed())
     } else {

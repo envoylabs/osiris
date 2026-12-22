@@ -7,30 +7,23 @@
 //! A bare repository stands in for the server, and a second clone of it
 //! for whatever merges there. `ris` reaches neither: the test pushes
 //! and pulls, as the person does.
+//!
+//! What is here is git's: each way a server merges is read from the
+//! repository once, a merge not recognised once, and the map of a closed
+//! phase from the commits recorded once. Which kind of merge a set of
+//! commits is, given what git said, is `ris::onmain`'s, tested in
+//! `src/tests/onmain.rs`; the words of the close and its refusals are
+//! tested on their functions in `src/cmd/tests/phase.rs`, and the
+//! review's line naming the branch to push in `src/tests/review.rs`.
 
 use crate::common;
+use common::built::{git, git_command};
 use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::{Value, json};
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -44,8 +37,9 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
 }
 
 fn data(dir: &Path, args: &[&str]) -> Value {
-    let mut a = vec!["--json"];
-    a.extend_from_slice(args);
+    let a: Vec<&str> = std::iter::once("--json")
+        .chain(args.iter().copied())
+        .collect();
     let v: Value = serde_json::from_str(&ok(dir, "person", &a)).unwrap();
     v["data"].clone()
 }
@@ -61,12 +55,10 @@ fn refused(dir: &Path, args: &[&str]) -> String {
 /// change to the first and one to the last are far enough apart to
 /// merge with no conflict.
 fn library(first: &str, last: &str) -> String {
-    let mut text = format!("pub fn one() {{{first}}}\n");
-    for n in 2..12 {
-        text.push_str(&format!("pub fn f{n}() {{}}\n"));
-    }
-    text.push_str(&format!("pub fn twelve() {{{last}}}\n"));
-    text
+    std::iter::once(format!("pub fn one() {{{first}}}\n"))
+        .chain((2..12).map(|n| format!("pub fn f{n}() {{}}\n")))
+        .chain(std::iter::once(format!("pub fn twelve() {{{last}}}\n")))
+        .collect()
 }
 
 /// The three repositories of a test.
@@ -80,28 +72,50 @@ struct Repos {
 }
 
 impl Drop for Repos {
+    // Mutable by interface: `std::ops::Drop` hands its implementer
+    // `&mut self`; nothing of the repositories is changed.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }
 }
 
-/// A server holding one commit on `main`, the person's clone of it with
-/// a project at width one that leaves the closing merge to the server,
-/// and the clone that merges there.
+/// The repositories [`setup`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "server-merge",
+    make: project,
+};
+
+/// An empty bare repository, `server.git`, to stand for the server, and
+/// beside it the person's repository, `here`, with the library as its one
+/// commit on `main` and a project made in it by `ris init --local`.
+/// `here` has no remote yet: a remote is named by its path, which a copy
+/// does not share.
+fn project(base: &Path) {
+    git(base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
+    let here = base.join("here");
+    fs::create_dir_all(&here).unwrap();
+    common::built::repository(
+        &here,
+        &[("lib.rs", &library("", ""))],
+        common::built::Init::Local,
+    );
+}
+
+/// A server holding one commit on `main`, the person's repository with
+/// the server as its origin and a project at width one that leaves the
+/// closing merge to the server, and the clone that merges there.
 fn setup(name: &str) -> Repos {
     let base = std::env::temp_dir().join(format!("ris-server-merge-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    git(&base, &["init", "-q", "--bare", "-b", "main", "server.git"]);
+    PROJECT.copy_to(&base);
     let here = base.join("here");
-    git(&base, &["clone", "-q", "server.git", "here"]);
-    git(&here, &["switch", "-q", "-c", "main"]);
-    fs::write(here.join("lib.rs"), library("", "")).unwrap();
-    git(&here, &["add", "-A"]);
-    git(&here, &["commit", "-q", "-m", "base"]);
+    let server = base.join("server.git");
+    git(
+        &here,
+        &["remote", "add", "origin", server.to_str().unwrap()],
+    );
     git(&here, &["push", "-q", "origin", "main"]);
     git(&base, &["clone", "-q", "server.git", "there"]);
-    ok(&here, "person", &["init", "--local"]);
     fs::write(
         here.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
@@ -197,28 +211,15 @@ fn mapped(r: &Repos, base: &str, tip: &str) {
     assert_eq!(data(&r.here, &["report"])["phase"]["state"], "closed");
 }
 
-/// The close before the server has merged: refused, with the branch to
-/// push and what to do, and the phase still open to take a fix.
+/// The close before the server has merged the work in a form the close
+/// recognises: refused, and the phase still open to take a fix, with its
+/// branch as it was.
 fn refused_until_merged(r: &Repos) {
     let err = refused(
         &r.here,
         &["phase", "close", "--unreviewed", "--skip-reviews"],
     );
-    assert!(
-        err.contains("phase/P-1's work is not on main in this repository, so P-1 stays open"),
-        "{err}"
-    );
-    assert!(
-        err.contains(
-            "next: push phase/P-1, have it merged into main on the server, pull main, \
-             then `ris phase close` again"
-        ),
-        "{err}"
-    );
-    assert!(
-        err.contains("`ris phase close --merged-at <commit>`"),
-        "{err}"
-    );
+    assert!(err.contains("phase/P-1's work is not on main"), "{err}");
     assert_eq!(data(&r.here, &["report"])["phase"]["state"], "open");
     assert!(
         git(&r.here, &["branch", "--list", "phase/P-1"]).contains("phase/P-1"),
@@ -231,13 +232,8 @@ fn a_merge_commit_on_the_server_closes_the_phase_whatever_its_title() {
     let r = setup("merge");
     let tip = worked(&r);
 
-    // The review names the branch to push; it pushes nothing.
-    let review = ok(&r.here, "person", &["phase", "review"]);
-    assert!(
-        review.contains("next: push phase/P-1, have it merged into main on the git server"),
-        "{review}"
-    );
-    refused_until_merged(&r);
+    // The person's review at the branch's tip, as git reads it.
+    ok(&r.here, "person", &["phase", "review"]);
 
     // The server's merge, titled as a server titles one.
     moved_on(&r);
@@ -263,10 +259,7 @@ fn a_merge_commit_on_the_server_closes_the_phase_whatever_its_title() {
     // no flag.
     let closed = ok(&r.here, "person", &["phase", "close", "--skip-reviews"]);
     assert!(
-        closed.contains(&format!(
-            "closing merge: made elsewhere; P-1's work is on main by the merge {}; phase/P-1 deleted",
-            &merge[..12]
-        )),
+        closed.contains(&format!("by the merge {}; phase/P-1 deleted", &merge[..12])),
         "{closed}"
     );
     assert!(
@@ -281,7 +274,6 @@ fn a_fast_forward_on_the_server_closes_the_phase_from_its_first_commit() {
     let r = setup("forward");
     let before = git(&r.here, &["rev-parse", "main"]);
     let tip = worked(&r);
-    refused_until_merged(&r);
 
     git(&r.there, &["fetch", "-q", "origin"]);
     git(&r.there, &["merge", "-q", "--ff-only", "origin/phase/P-1"]);
@@ -300,13 +292,12 @@ fn a_fast_forward_on_the_server_closes_the_phase_from_its_first_commit() {
     );
     assert!(
         closed.contains(&format!(
-            "P-1's work is on main fast-forwarded, from {} to {}; phase/P-1 deleted",
+            "fast-forwarded, from {} to {}; phase/P-1 deleted",
             &first[..12],
             &tip[..12]
         )),
         "{closed}"
     );
-    mapped(&r, &before, &tip);
 }
 
 #[test]
@@ -314,17 +305,10 @@ fn a_rebase_on_the_server_closes_the_phase_on_the_commits_it_made() {
     let r = setup("rebase");
     let tip = worked(&r);
 
-    // The review rule is as it was: not reviewed, the close is refused
-    // for that, merged or not.
-    let err = refused(&r.here, &["phase", "close", "--skip-reviews"]);
-    assert!(err.contains("P-1 has not been reviewed"), "{err}");
-    refused_until_merged(&r);
-
     // The server's main line has moved, so the branch's commits are
     // made again on top of it, as other commits.
     moved_on(&r);
     git(&r.there, &["fetch", "-q", "origin"]);
-    let before = git(&r.there, &["rev-parse", "main"]);
     git(
         &r.there,
         &["switch", "-q", "-c", "landing", "origin/phase/P-1"],
@@ -337,9 +321,8 @@ fn a_rebase_on_the_server_closes_the_phase_on_the_commits_it_made() {
     git(&r.there, &["push", "-q", "origin", "main"]);
     pull(&r);
     assert!(
-        !Command::new("git")
+        !git_command(&r.here)
             .args(["merge-base", "--is-ancestor", &tip, "main"])
-            .current_dir(&r.here)
             .run()
             .status
             .success(),
@@ -353,26 +336,23 @@ fn a_rebase_on_the_server_closes_the_phase_on_the_commits_it_made() {
     );
     assert!(
         closed.contains(&format!(
-            "P-1's work is on main rebased, from {} to {}; phase/P-1 deleted",
+            "rebased, from {} to {}; phase/P-1 deleted",
             &first[..12],
             &last[..12]
         )),
         "{closed}"
     );
-    mapped(&r, &before, &last);
 }
 
 #[test]
 fn a_squash_on_the_server_closes_the_phase_on_the_one_commit() {
     let r = setup("squash");
     worked(&r);
-    refused_until_merged(&r);
 
     // The main line has moved in the file the phase changed, elsewhere
     // in it: the one commit still makes the phase's change.
     moved_on(&r);
     git(&r.there, &["fetch", "-q", "origin"]);
-    let before = git(&r.there, &["rev-parse", "main"]);
     git(&r.there, &["merge", "-q", "--squash", "origin/phase/P-1"]);
     git(&r.there, &["commit", "-q", "-m", "The work (#7)"]);
     let squash = git(&r.there, &["rev-parse", "main"]);
@@ -391,12 +371,11 @@ fn a_squash_on_the_server_closes_the_phase_on_the_one_commit() {
     );
     assert!(
         closed.contains(&format!(
-            "P-1's work is on main squashed into {}; phase/P-1 deleted",
+            "squashed into {}; phase/P-1 deleted",
             &squash[..12]
         )),
         "{closed}"
     );
-    mapped(&r, &before, &squash);
 }
 
 #[test]
@@ -407,7 +386,6 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
     // A squash the server had to resolve: its commit makes the phase's
     // change and more.
     git(&r.there, &["fetch", "-q", "origin"]);
-    let before = git(&r.there, &["rev-parse", "main"]);
     git(&r.there, &["merge", "-q", "--squash", "origin/phase/P-1"]);
     fs::write(
         r.there.join("work.rs"),
@@ -451,7 +429,6 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
         ],
     );
     assert!(err.contains("`no-such` names no commit"), "{err}");
-    assert_eq!(data(&r.here, &["report"])["phase"]["state"], "open");
 
     // Named, it closes there.
     let closed = ok(
@@ -468,64 +445,9 @@ fn a_merge_the_close_cannot_recognise_is_named_by_the_person() {
     );
     assert!(
         closed.contains(&format!(
-            "P-1's work is on main at {}, as named; phase/P-1 deleted",
+            "at {}, as named; phase/P-1 deleted",
             &squash[..12]
         )),
         "{closed}"
     );
-    assert_eq!(
-        git(&r.here, &["branch", "--format=%(refname:short)"]),
-        "main"
-    );
-    let map = data(&r.here, &["map", "P-1"]);
-    assert_eq!(map["tip"], json!(squash), "{map}");
-    assert_eq!(map["base"], json!(before), "{map}");
-    assert_eq!(map["totals"]["changed"], 2, "{map}");
-}
-
-#[test]
-fn a_commit_is_named_only_where_the_merge_is_made_elsewhere() {
-    let r = setup("here");
-    // The closing merge made here, as the default has it.
-    let config = r.here.join(".osiris/config.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)
-            .unwrap()
-            .replace("merge_on_close = false\n", ""),
-    )
-    .unwrap();
-    worked(&r);
-    let main = git(&r.here, &["rev-parse", "main"]);
-    let err = refused(
-        &r.here,
-        &[
-            "phase",
-            "close",
-            "--unreviewed",
-            "--skip-reviews",
-            "--merged-at",
-            &main,
-        ],
-    );
-    assert!(
-        err.contains("this project's closing merge is made here"),
-        "{err}"
-    );
-    assert_eq!(data(&r.here, &["report"])["phase"]["state"], "open");
-
-    // And made here it is found as it was: by its title, with no
-    // commits recorded.
-    let closed = ok(
-        &r.here,
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    assert!(
-        closed.contains("closing merge: phase/P-1 into main at "),
-        "{closed}"
-    );
-    let map = data(&r.here, &["map", "P-1"]);
-    assert_eq!(map["tip_ref"], "the closing merge of P-1 on main", "{map}");
-    assert_eq!(map["totals"]["changed"], 2, "{map}");
 }

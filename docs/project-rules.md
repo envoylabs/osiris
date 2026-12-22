@@ -73,7 +73,7 @@ different reasons, are not copies, and joining them weaves two jobs
 into one part, which the rule on simple code refuses. Where one fact
 has to be written in two places (a contract and the code that fills
 it, a skill and the commands it names), a check holds the two in
-agreement, as `crates/ris/tests/skills.rs` holds each skill to the
+agreement, as `crates/ris/src/tests/main.rs` holds each skill to the
 commands that exist.
 
 Values are immutable, always: a value is made once, by an expression,
@@ -144,6 +144,24 @@ command line as well as the core (`PLAN.md`, Architecture):
   the map does and fails when a function there has an effect or calls
   one that has.
 
+What `ris` decides, refuses or counts is worked out from the log and
+the store, by ids and the events recorded for them: what kind a message
+is, what state an item is in, what an item links to. It is looked up,
+never guessed from the words of a text: not from how an item's goal
+begins, nor from what a message says it is. Where the log does not hold
+the fact a check needs, the fix is to record it, as a flag on the
+command or a key on the event, and not to infer it from the text. An
+id named in a text, read out of it and then looked up in the log, is a
+recorded fact, and `ris` may decide by it: what the log holds for that
+id decides, not the words around it. What is refused is judging a
+thing by those other words, such as how a goal begins or what a message
+calls itself. For example, an add that refuses an item naming a finding
+about a merged item with no reworks link goes by the kind the message
+was sent with and the state the log holds for the item it is about;
+matching goals that begin with "Fix" would be a guess, wrong both ways.
+The one exception is the scan for secrets, whose job is to read text
+for what it is.
+
 ## Checks
 
 The standing checks, declared in `.osiris/checks.toml` and run by
@@ -202,3 +220,68 @@ declared there with a `mod` line, and takes the shared helpers with
 declared. One file's tests run with
 `cargo test -p ris --test integration <file>::`. No crate has doc tests,
 since a doc test is a test in a source file.
+
+A test runs `ris` as a process only for what only a process can show: a
+process started, ended or killed; a lock held between processes; a file
+watched; and what a command prints as a whole, once, which
+`crates/ris/tests/scripted_phase.rs` holds for the commands of a phase.
+What a command decides, and what it prints of the state it leaves, is
+tested on the function that decides or prints it, in the test module
+beside its source, on a log the test writes:
+
+- whether the core applies a command or refuses it, and with which
+  refusal, in `crates/ris-core/src/tests/command.rs`; the words of a
+  refusal in `crates/ris-core/src/tests/refusal.rs`;
+- what a view prints (`ris ready`, `ris show`, `ris report`, the brief
+  of a claim, the progress document), by calling its function under
+  `crates/ris/src/render/` on a log made with
+  `crates/ris/src/tests/written.rs`, which writes a log through the
+  core and loads it with no store and no process;
+- what a command's own function gives back, by calling it on a project
+  made with `crates/ris/src/cmd/tests/own.rs`, against a real store in
+  a directory of the test's own;
+- the exit code of a failed command, on `exit_code` in
+  `crates/ris/src/main.rs`.
+
+A process test starts several processes for each command it runs, so an
+assertion that a function test can hold is not made by a process test.
+
+## Tools
+
+This repository's tools, run with `ris tool <name>`, are declared in
+`.osiris/tools.toml`, which is the person's as the checks file is, and
+are kept under `tools/`:
+
+- `test-starts`: `bash tools/test-starts.sh`, which builds the test
+  programs with `cargo test --no-run` (its arguments go to cargo; with
+  none, `--workspace`) and times each program's first and second start,
+  one line for each. It is not declared `reads_only`: the build writes
+  `target/` (and `Cargo.lock` where it is stale) and compiles and runs
+  the tree's build scripts, so only a lead or a builder runs it, in its
+  own worktree, and an auditor or an advisor, which has no worktree and
+  would build in the checkout it runs from, is refused it.
+
+The lines that declare it:
+
+```toml
+[tools.test-starts]
+command = "bash tools/test-starts.sh"
+about = "times each test program's first and second start; arguments go to cargo test --no-run"
+runs = ["tools/test-starts.sh"]
+```
+
+The `runs` line names the script, so a seat is refused the tool while
+its worktree holds `tools/test-starts.sh` other than the phase branch
+does: a change to the script, committed or not, runs through `ris tool`
+once it has merged, and not before. Without the line, ris checks
+nothing, and a seat that changed the script in its worktree would run
+its own copy.
+
+It reads no process list. Whether a seat's sandbox shows one was not
+checked by running a command: a seat's allow list refuses `ps` and a
+script alike. The description of its sandbox that Claude Code gives a
+seat's session says (read 2026-12-20, on macOS): "a sandboxed command
+can look into and signal only the processes that it started itself, not
+those of an earlier command or of the user".
+`crates/ris/tests/test_starts.rs` runs the script against a stand-in
+for cargo.

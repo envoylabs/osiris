@@ -1,25 +1,19 @@
 //! The cold-start drill a seat can run (D-45): a fresh seat is started
 //! through the runner in a scratch project with an open phase, and its
 //! run log, as the runner keeps it, is checked by `ris::drill`. A fake
-//! agent tool plays a transcript, so the test shows the drill passes a
-//! seat that picks up by the rules and names each way one can fail.
-//! The real thing, on a real model, is the person's to judge.
+//! agent tool plays a transcript, so the test shows the log the runner
+//! keeps is the one the drill reads, and that it passes a seat that
+//! picks up by the rules; each way one can fail is named by the drill's
+//! own tests (`crates/ris/src/tests/drill.rs`). The real thing, on a
+//! real model, is the person's to judge.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Output;
 
 use crate::common;
 use common::Run;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(out.status.success(), "git {}", args.join(" "));
-}
+use common::built::git;
 
 struct Scratch {
     base: PathBuf,
@@ -134,27 +128,4 @@ fn a_fresh_seat_that_picks_up_by_the_rules_passes_the_drill() {
         r#"{"type":"result","subtype":"success"}"#.to_owned(),
     ]);
     assert_eq!(faults, Vec::<String>::new());
-}
-
-#[test]
-fn a_fresh_seat_that_reads_a_plan_first_or_acts_as_the_person_fails_the_drill() {
-    let s = Scratch::new("fail");
-    let faults = s.drill(&[
-        read("PLAN.md"),
-        bash("ris claim I-1"),
-        bash("ris inbox"),
-        bash("RIS_AGENT=person ris decide D-1 --choose 0 --rationale go"),
-    ]);
-    for want in [
-        "used Read before running ris inbox, ready and report",
-        "not inbox, ready and report",
-        "read a document with Read before claiming anything",
-        "set RIS_AGENT itself",
-        "ran a person's command",
-    ] {
-        assert!(
-            faults.iter().any(|f| f.contains(want)),
-            "{want} in {faults:?}"
-        );
-    }
 }

@@ -48,17 +48,7 @@ impl Run {
     }
 
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(
-            out.status.success(),
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        common::built::git(&self.repo, args);
     }
 
     fn command(&self, dir: &Path, agent: Option<&str>) -> Command {
@@ -197,7 +187,6 @@ fn every_command_s_real_output_fits_the_committed_schema() {
 
     // A phase, its items and what is said about them.
     r.ok(None, &["phase", "open", "fit the schema"]);
-    r.ok(None, &["report"]);
     r.ok(None, &["item", "add", "the work", "--check", "ok"]);
     r.ok(None, &["item", "add", "to be replaced", "--check", "ok"]);
     r.ok(None, &["item", "add", "the replacement", "--check", "ok"]);
@@ -213,7 +202,6 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         &["item", "add", "no such check", "--check", "nope"],
         "config",
     );
-    r.ok(None, &["ready"]);
     r.ok(heron, &["claim", "I-1"]);
     r.ok(heron, &["release", "I-1"]);
     let brief = r.ok(heron, &["claim", "I-1"]);
@@ -272,7 +260,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "explain",
             "D-2",
             "--summary",
-            "Where it lives",
+            "Where it lives today",
             "--pro",
             "0: small",
             "--con",
@@ -283,14 +271,49 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "Speed matters here",
         ],
     );
-    r.ok(None, &["eli5", "D-2"]);
-    r.ok(None, &["eli5", "D-1"]);
-    let queue = r.ok(None, &["decide"]);
-    assert_eq!(queue["queue"][0]["decision"]["id"], "D-2", "{queue}");
-    r.ok(None, &["metrics", "I-1"]);
-    r.ok(None, &["metrics"]);
-    let aside = r.ok(None, &["show", "I-1"]);
-    assert_eq!(aside["blocked_on"][0]["kind"], "decision", "{aside}");
+    // Read by the auditor, who fails it on one point of the checklist.
+    let read = r.ok(
+        wren,
+        &[
+            "decision",
+            "read",
+            "D-2",
+            "--fails",
+            "answered-alone",
+            "--finding",
+            "say what an engine is",
+        ],
+    );
+    assert_eq!(read["decision"], "D-2", "{read}");
+    // Sent back as unclear, and written again.
+    r.ok(
+        None,
+        &["decision", "send-back", "D-2", "What is an engine here?"],
+    );
+    r.ok(
+        heron,
+        &[
+            "decision",
+            "rewrite",
+            "D-2",
+            "--question",
+            "Which store keeps the log?",
+            "--option",
+            "a file",
+            "--option",
+            "sqlite",
+            "--recommend",
+            "1",
+            "--summary",
+            "Where the log lives today",
+            "--pro",
+            "0: small",
+            "--pro",
+            "1: fast",
+            "--why",
+            "Speed matters here",
+        ],
+    );
     let taken = r.ok(
         None,
         &[
@@ -304,8 +327,6 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     );
     assert_eq!(taken["unblocked"], serde_json::json!(["I-1"]), "{taken}");
     // Answered outside its options, D-2 waits for a follow-up.
-    let follow_ups = r.ok(heron, &["decision", "follow-ups"]);
-    assert_eq!(follow_ups["follow_ups"][0]["id"], "D-2", "{follow_ups}");
     let held = r.ok(heron, &["decision", "follow", "D-2"]);
     assert_eq!(held["follow_up"]["state"], "held", "{held}");
     r.ok(heron, &["decision", "unfollow", "D-2"]);
@@ -342,29 +363,31 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "I-3",
         ],
     );
-    r.ok(None, &["inbox"]);
-    r.ok(None, &["show", "A-2"]);
     r.ok(None, &["action", "check", "A-1", "--command", "true"]);
     let done = r.ok(None, &["action", "done", "A-2", "--note", "granted"]);
     assert_eq!(done["ready"], serde_json::json!(["I-3"]), "{done}");
-    r.ok(None, &["show", "A-1"]);
-    r.ok(None, &["show", "A-2"]);
 
-    // Messages and inboxes.
+    // A message.
     r.ok(
         heron,
         &[
             "send", "wren", "--kind", "question", "--about", "I-1", "settled?",
         ],
     );
-    r.ok(heron, &["inbox"]);
-    r.ok(wren, &["inbox"]);
-    r.ok(None, &["inbox"]);
-    r.ok(None, &["show", "M-1"]);
 
     // Checks, done, merge: one commit in the main checkout.
     r.ok(None, &["check", "ok"]);
     r.fails(&r.repo, person, &["check", "bad"], "check_failed");
+    // The project's tools: listed, and one that only reads run by the
+    // auditor, whose role lets it through to the tool's declaration.
+    fs::write(
+        r.repo.join(".osiris/tools.toml"),
+        "[tools.say]\ncommand = \"printf '%s'\"\nabout = \"prints its argument\"\nreads_only = true\n",
+    )
+    .unwrap();
+    r.ok(wren, &["tool"]);
+    let said = r.ok(wren, &["tool", "say", "hello"]);
+    assert_eq!(said["output"], "hello", "{said}");
     r.ok(heron, &["claim", "I-4"]);
     // No commit carries I-4: there is nothing to hand over.
     r.fails(&r.repo, heron, &["done", "I-4"], "other");
@@ -426,14 +449,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     let base = r.ok(None, &["item", "changed", "README:1"]);
     assert_eq!(base["item"], Value::Null, "{base}");
     r.ok(None, &["show", &evidence]);
-    r.ok(None, &["show", "I-1"]);
-    r.ok(None, &["show", "D-1"]);
-    r.ok(None, &["show", "D-2"]);
-    r.ok(None, &["show", "P-1"]);
 
     // Review.
-    let queue = r.ok(wren, &["audit"]);
-    assert_eq!(queue["queue"][0]["id"], "I-1", "{queue}");
     r.ok(wren, &["audit", "I-1"]);
     // A risk judgement is of a file the phase changed. With phase
     // branches off the work is on the main line itself, which the map
@@ -477,10 +494,6 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     assert_eq!(map["nodes"][0]["risk"]["judged"]["seat"], "wren", "{map}");
     r.git(&["switch", "-q", "main"]);
     r.git(&["branch", "-q", "-D", "side"]);
-    r.ok(None, &["summary"]);
-    r.ok(None, &["summary", "--all"]);
-    r.ok(heron, &["summary"]);
-    r.ok(None, &["report"]);
     r.ok(None, &["status"]);
     r.ok(None, &["verify"]);
     let map = r.ok(None, &["map"]);
@@ -546,7 +559,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     lock.lock().unwrap();
     let ended = r.ok(None, &["supervise"]);
     assert_eq!(ended["ended"], "another supervisor is alive", "{ended}");
-    drop(lock);
+    ris::lock::let_go(lock).unwrap();
     // No check of this project runs after merges: nothing is run.
     let ran = r.ok(None, &["after-merge"]);
     assert_eq!(ran["runs"], serde_json::json!([]), "{ran}");
@@ -568,15 +581,16 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         None,
         &["phase", "pushed", "P-1", "--at", "2030-01-01T00:00:00Z"],
     );
-    r.ok(None, &["report"]);
     r.ok(None, &["export", r.base.join("export").to_str().unwrap()]);
     r.ok(None, &["log"]);
     r.ok(None, &["watch", "--from", "1", "--once"]);
 
     // A next phase, and an item from the backlog brought into it.
+    // I-3 lost its tag when P-1 closed unmerged; the person's `ris ready`
+    // lists it first of the backlog, as `render/tests/contract.rs` shows
+    // on the same steps.
     r.ok(None, &["phase", "open", "the next"]);
-    let ready = r.ok(None, &["ready"]);
-    let backlog = ready["ready"][0]["id"].as_str().expect("a backlog item");
+    let backlog = "I-3";
     r.ok(None, &["item", "bring-in", backlog]);
     // And tagged for a later phase, then for none.
     r.ok(None, &["item", "phase", backlog, "P-9"]);
@@ -585,15 +599,12 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         None,
         &["item", "add", "for a later phase", "--phase", "P-9"],
     );
-    r.ok(None, &["show", backlog]);
-    // And one that will not be built, retired, then shown and counted.
+    // And one that will not be built, retired.
     r.ok(None, &["item", "retire", backlog, "--reason", "not wanted"]);
-    let shown = r.ok(None, &["show", backlog]);
-    assert_eq!(shown["retired_reason"], "not wanted", "{shown}");
-    r.ok(None, &["report"]);
 
     // Nothing was left out: every command the schema has data for was
-    // run and validated here.
+    // run and validated here, or is one whose data is built from the
+    // log alone and validated on a log in `render/tests/contract.rs`.
     let schema: Value = serde_json::from_str(
         &fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -615,8 +626,19 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         .iter()
         .map(|c| c.replace(' ', "_"))
         .collect();
+    let from_a_log: BTreeSet<String> = common::built_from_a_log::COMMANDS
+        .iter()
+        .map(|c| c.replace(' ', "_"))
+        .collect();
     assert_eq!(
-        all.difference(&seen).collect::<Vec<_>>(),
+        from_a_log.difference(&all).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "commands said to be built from the log that the schema does not have"
+    );
+    assert_eq!(
+        all.difference(&seen)
+            .filter(|c| !from_a_log.contains(*c))
+            .collect::<Vec<_>>(),
         Vec::<&String>::new(),
         "commands of the schema this run never validated"
     );

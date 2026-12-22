@@ -134,6 +134,7 @@ allow_read = ["Bash(rg *)"]            # optional: what this seat alone may read
 write = ["~/.cargo"]                   # more paths agents may write, e.g. a build cache
 network = ["*.crates.io"]              # hosts agents may reach, e.g. a registry
 quiet_after_seconds = 600              # ris status marks a seat quiet for longer possibly stuck
+check_stuck_multiple = 3               # or, while its handed-over checks run, one past 3 times its usual length
 preflight = true                       # ris up checks the seats can run the checks first
 person_setup = true                    # seats load your own setup for their tool (the default)
 wait_for_work = true                   # a seat with nothing left starts again once there is more (the default)
@@ -365,6 +366,58 @@ failed) is cleared on the same commit. And the closing
 merge runs every check, these with the rest, so the main line receives
 only a tree on which every check passed.
 
+`.osiris/tools.toml` declares the project's tools: commands a seat runs
+by name through `ris`, for the work its allow list does not reach, such
+as timing a program. A seat's allow list holds `ris` and little more,
+and allowing it an interpreter on any script would let it run anything;
+a tool is one named command instead, which you declare. Each is a name,
+a `command`, a line `about` saying what it is for, and, for a tool that
+changes no file at all, `reads_only = true`. A tool that builds is not
+one: a build writes its target directory and runs the tree's build
+scripts. A tool whose command runs a file of the repository (a script)
+names it in `runs`, as a path from the repository's root. This
+repository's `test-starts` builds the test programs, so its declaration
+has no `reads_only` line, and it runs a script:
+
+```toml
+[tools.test-starts]
+command = "bash tools/test-starts.sh"
+about = "times each test program's first and second start; arguments go to cargo test --no-run"
+runs = ["tools/test-starts.sh"]
+```
+
+`ris tool` lists them, and `ris tool <name> [arguments]` runs one in
+the caller's worktree, with the arguments after the command, each as one
+word the shell does not read, and prints what it printed; a tool that
+exits other than zero fails with what it printed. It runs as a child of
+the `ris` the seat ran, so inside the seat's sandbox. Every role may
+list the tools; a lead and a builder may run any, and an auditor and an
+advisor only one marked `reads_only`. Nothing is built in: a project
+with no tools file has no tools. Keep the command a program or a script
+in the repository, so that it is reviewed and merged like any other
+change. The command runs the worktree's copy of what it runs, so `ris`
+refuses a seat the tool while a file named in `runs` differs in its
+worktree, committed or not, from the branch merges land on (the
+phase's branch), naming the file: a change to a tool's script runs
+through `ris tool` once it has merged. An auditor and an advisor have
+no worktree: they run in the main checkout, which stays on the main
+line until the phase closes, and cannot bring it forward. So `ris`
+holds such a seat to the branch the main checkout is on, and not to
+the phase's branch: it runs a script as that branch has it committed,
+which is the copy from before the open phase where the phase changed
+it, and is refused the tool only while the file there is changed and
+not committed, or missing, as a script the open phase added is until
+the phase closes. The refusal tells it to go on without the tool, since
+it cannot change the file. Run in another seat's worktree, such a seat
+is held to the same branch, the main checkout's, and not to the one
+that worktree is on: a script committed there and not merged is
+refused it, and the refusal tells it to run the tool in the main
+checkout. `ris` does not read the command
+to find the files it runs, so a file `runs` does not name is not
+checked. You, running `ris tool` yourself, run the worktree's copy. A seat may not write `.osiris/tools.toml`, as it may not write
+the checks file: a seat that could declare a tool could run anything
+as one. A seat that lacks a tool asks for one with `ris item add`.
+
 ## The four steps
 
 Once the harness is declared, the work runs in four steps, each yours:
@@ -482,6 +535,24 @@ either follows them on any agent tool. They are what an auditor looks
 for in the code; a writing seat may run the simplify pass over its own
 change before `ris done`.
 
+One skill is about what reaches you. A seat writes a decision it puts
+to you as `ris skill osiris-decide` says: it checks the facts first,
+asks one thing in one sentence, says for each option what you will see
+happen, and opens the case with what is asked and what happens today.
+`ris` holds a seat to the part of that a program can check. A
+substantive decision is refused as it is raised (`ris decision raise
+--substantive`), and as it is written again (`ris decision rewrite`),
+where its question is more than one sentence or has more than one
+question mark, or where the question or an option holds the id of an
+item or a decision, the path of a file, or a name from the code (a
+word joined with an underscore, or one holding `::` or `()`). A case
+is refused as it is attached (`ris decision explain`) where its
+summary does not say what happens today, in that word, or an option
+has no point for or against. The refusal names each point failed with
+the field that fails it, and the skill. A decision you raise yourself
+and a mechanical decision are not held to it, and nor is a decision
+loaded by `ris import`.
+
 Seats work only the open phase's items. An item's phase is a tag: the
 open phase, a later one by its number, or none, which is the backlog.
 An item added while a phase is open is that phase's unless `--phase`
@@ -538,7 +609,18 @@ do, it says so.
 For each running seat, `ris status` shows what its agent last ran or
 said and how long ago its output last changed. A seat quiet for longer
 than `[runner] quiet_after_seconds` is marked possibly stuck; `ris logs
-<seat>` shows where it stopped. For a seat that has run and is not
+<seat>` shows where it stopped. While the work of a seat's `ris done`
+or `ris merge` runs, its agent waits on the command and says nothing,
+so the seat is not marked from its quiet. `ris status` names the check
+that work is running instead: for `ris done` or for the merge, how long
+it has run, how long it usually takes (the median of that check's
+passing runs of the same kind in the open phase, and how many runs that
+is), and the other seats running the same check at once, which slow
+each other. The seat is marked possibly stuck once that check has run
+longer than `[runner] check_stuck_multiple` times its usual length
+(3 unless set), and never where the check has no passing run in the
+phase to go by. The window `ris ui` opens says the same on the seat's
+row. For a seat that has run and is not
 running, it says why it stopped, beside the seat: nothing left to
 claim, work ready for it (its run finished holding nothing while the
 open phase has items it could claim, which it names, with `ris logs
@@ -804,9 +886,19 @@ In a project that builds `ris` itself, `[install]` in the configuration
 keeps your `ris` at the last build that passed every check. A merge
 records its commit; your next command (or `ris install`) builds that
 commit in a checkout outside the repository and installs it where `to`
-says, so you never run a seat's work in progress. A build that fails is
-reported once and leaves the last good program in place; `ris install`
-tries it again. A phase is closed by that build and no older one: when
+says, so you never run a seat's work in progress. While the checks or
+the merge of a seat's `ris done` or `ris merge` run (they run in the
+installed program, apart from the command that asked for them), your
+commands install nothing: each says in one line that a newer build
+waits, naming the items whose work runs, and your first command after
+that work ends installs it. Work that starts while the build runs holds
+it back in the same way: running work is looked for again right before
+the new program replaces the old one, and the build is left unused. `ris install` installs at once whatever
+runs, and names the work that goes on in the build that started it. A
+build that fails is reported once and leaves the last good program in
+place; `ris install` tries it again. A phase is closed by that build
+and no older one: a close while the build waits for running work is
+refused, and when
 `ris phase close` is itself the command that installs it, the close is
 refused with nothing touched and asks to be run again, since the
 closing merge carries what `ris` renders (the rules file). For the
@@ -844,6 +936,7 @@ ris decide                             # each queued decision's case, then pick 
 ris map                                # the phase's change set drawn over the source files, as one page in a window or the browser
 ris eli5 D-3                           # one decision's full case
 ris decide D-3 --choose 1 --rationale "..."
+ris decision send-back D-3 "what is unclear"   # back to the seat that raised it, to be written again
 ris action done A-2 --note "what happened"
 ```
 
@@ -854,6 +947,33 @@ answers: on every screen `o` asks for your own answer as text and
 records it as `ris decide D-n --other "..."` does. Taking one returns the items it alone set
 aside to ready: a seat still running takes them, and `ris up` starts
 the seats that have stopped.
+
+A decision you cannot answer because it is unclear (its question names
+code you would have to read, or its options do not say what each would
+do) goes back to the seat that raised it: `ris decision send-back D-n
+"what is unclear"`. It leaves your queue, the item it set aside stays
+aside, and the seat finds it first in its `ris inbox` with your line; a
+seat waiting for work is started for it. The seat writes it again, the
+question, the options and the case together (`ris decision rewrite`),
+and it comes back to your queue under the same number. The wording it
+replaced stays in the log. Until then `ris summary` shows it as being
+written again and not as waiting on you, and `ris decide` refuses it.
+
+How well the queue is written is measured. An auditor reads each
+decision a seat wrote for you, once it has its case, against the
+points of the skill on writing one that only a reader can check, and
+records the reading (`ris decision read D-n`, with `--fails <point>
+--finding "..."` for the points it fails); a failed one goes to the
+seat that raised it, which attaches the case again, and the auditor
+reads it again. `ris phase review` opens with the phase's figures in
+one line, before it walks the queue: the decisions seats raised, those
+that passed the auditor's reading at the first attempt, those whose
+case was replaced, and those `ris` refused as they were raised. Under
+it are the queued decisions no auditor has read as they stand and
+those an auditor failed, so you know which to read with more care.
+`ris metrics P-n` gives the same figures by the seat that raised the
+decisions, under `decisions written`. The aim is that no decision
+reaches you that the auditor failed.
 
 Your answer then has to become work, and `ris decide` says how it
 will. A decision about an item still in the work, answered by one of
@@ -1014,7 +1134,12 @@ line each, so you can see any that should have come to you.
 
 The auditor's queue is `ris audit`: the open phase's done and merged
 items it did not write and has not reviewed. Earlier phases' unreviewed
-items are not its work; `ris audit --all` shows them.
+items are not its work; `ris audit --all` shows them. A done item joins
+the queue only once its commit stands to be read: its seat has handed it
+over with `ris done` and its merge has not been refused since. Until
+then `ris audit` lists it as waiting for its commit, with the seat that
+is to hand it over, so the auditor does not read a commit its author is
+still changing.
 
 Beside its review of each item, an auditor does three reviews once in
 a phase, each over the phase's whole change set and each following a
@@ -1151,3 +1276,18 @@ and `ris show I-7` lists the items that rework it. To find which item
 a line came from, `ris item changed <path>:<line>` names the item that
 last changed it: the item merged at the commit `git blame` gives for
 the line, or the merged item that commit's `Item:` trailer names.
+
+`ris item add` holds the link to what the log records. Where the goal
+names a message (`M-n`, written so) that was sent with `--kind
+finding` about an item that has merged, and the command gives neither
+`--reworks` nor `--no-rework`, the add is refused, naming the finding
+and the item it is about. Give `--reworks` with that item where the new
+item corrects its work, and `--no-rework` where the new item names the
+finding and does not (a test of what the finding saw, say), which adds
+it with no link. Only the ids the goal names are read, and what the log
+holds for each; the rest of the goal's words are not. So an item that
+corrects merged work and names no finding is not caught: its link is
+the seat's to give. A spot check's finding (`ris audit --pick N --place
+N --finding "..."`) is not refused for the findings its text names: it
+reworks the item `--about` names where that item has merged, and
+otherwise is added with no link.

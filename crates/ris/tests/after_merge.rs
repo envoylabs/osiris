@@ -8,20 +8,51 @@
 //! no such line runs every check at `ris done` and `ris merge`, as
 //! before. The checks are stand-ins the tests write, each leaving a line
 //! in a file of the test's own when it runs.
+//!
+//! What is here is a process's: the checks run in a worktree of their
+//! own on the commit git gives as the head of the phase's work, the
+//! supervisor that starts them and the auditor, and the worktree made
+//! again or refused. What is read of a run is its data. Which check runs
+//! next, what a failure names and what the close and the auditor are told
+//! are tested on their functions in `src/tests/after_merge.rs`; a seat's
+//! refusal, a run with no check after merges and the line a hand-over
+//! gives in `src/cmd/tests/check.rs`.
 
 use crate::common;
 use common::Run;
 
 use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
 
 use serde_json::Value;
 
-/// A repository on `main` with a project in it at width one, its phase
-/// open and its branch checked out in the main checkout, where merges
-/// land. `checks` is its checks file; an auditor, wren, runs a stand-in
-/// agent that leaves a file saying it ran.
+/// The project every [`Rig`] starts from, built once and copied.
+const PROJECT: common::Build = common::Build {
+    name: "after-merge",
+    make: project,
+};
+
+/// A repository on `main` with a project in it at width one, a lead and
+/// an auditor whose runner is the stand-in agent, and its phase open with
+/// its branch checked out in the main checkout, where merges land. Its
+/// checks file is the one `ris init` writes: each test writes its own,
+/// which nothing before it reads.
+fn project(repo: &Path) {
+    common::built::repository(repo, common::built::README, common::built::Init::Local);
+    fs::write(
+        repo.join(".osiris/config.toml"),
+        "denylist = [\"example client\"]\ndocs_item = false\n\
+         [runner]\nprogram = \"fake-agent\"\nwait_for_work = false\n\
+         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
+    )
+    .unwrap();
+    common::built::person(repo, &["phase", "open", "the work"]);
+    common::built::git(repo, &["switch", "-q", "phase/P-1"]);
+}
+
+/// A copy of [`PROJECT`] whose checks file is `checks`; an auditor,
+/// wren, runs a stand-in agent that leaves a file saying it ran.
 struct Rig {
     base: PathBuf,
     repo: PathBuf,
@@ -45,23 +76,9 @@ impl Rig {
             &bin.join("fake-agent"),
             ": > \"$RIS_ROOT/.osiris/ran-$RIS_AGENT\"\nexit 0\n",
         );
-        let rig = Self { base, repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
-        rig.ok("person", &["init", "--local"]);
-        fs::write(rig.repo.join(".osiris/checks.toml"), checks).unwrap();
-        fs::write(
-            rig.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [runner]\nprogram = \"fake-agent\"\nwait_for_work = false\n\
-             [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
-        )
-        .unwrap();
-        rig.ok("person", &["phase", "open", "the work"]);
-        rig.git(&["switch", "-q", "phase/P-1"]);
-        rig
+        PROJECT.copy_to(&repo);
+        fs::write(repo.join(".osiris/checks.toml"), checks).unwrap();
+        Self { base, repo, bin }
     }
 
     /// A file of the test's own, outside the repository, as a check's
@@ -76,19 +93,9 @@ impl Rig {
         fs::read_to_string(self.file(name)).map_or(0, |s| s.lines().count())
     }
 
+    /// git in the repository ([`common::built::git`]).
     fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-            .args(args)
-            .current_dir(&self.repo)
-            .run();
-        assert!(
-            out.status.success(),
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        common::built::git(&self.repo, args)
     }
 
     /// The PATH `ris` runs with: the stand-in agent's directory first.
@@ -119,6 +126,21 @@ impl Rig {
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// The person's `ris after-merge`, as data: the runs it made, each
+    /// with whether it passed, and whether its worktree was made again.
+    fn after_merge(&self) -> Value {
+        let out: Value =
+            serde_json::from_str(&self.ok("person", &["--json", "after-merge"])).unwrap();
+        out["data"].clone()
+    }
+
+    /// Whether every run of [`Rig::after_merge`]'s data passed, there
+    /// being at least one.
+    fn passed(ran: &Value) -> bool {
+        let runs = ran["runs"].as_array().expect("the runs");
+        !runs.is_empty() && runs.iter().all(|r| r["passed"] == true)
     }
 
     fn refused(&self, args: &[&str]) -> String {
@@ -231,9 +253,8 @@ fn ris_runs_the_slow_check_after_merges_once_on_the_newest_head() {
     )
     .unwrap();
 
-    // The merge runs ok alone, and says what it leaves for after.
-    let (merged, first) = rig.merge("one.rs", "pub fn one() {}\n");
-    assert!(merged.contains("left for after the merge: e2e"), "{merged}");
+    // The merge runs ok alone, and leaves e2e for after.
+    let (_, first) = rig.merge("one.rs", "pub fn one() {}\n");
     assert_eq!(rig.runs_of("e2e-runs"), 0, "e2e ran inside the merge");
 
     // The supervisor runs it on the head; two merges land while it runs.
@@ -248,13 +269,8 @@ fn ris_runs_the_slow_check_after_merges_once_on_the_newest_head() {
     let (said, newest) = supervisor;
     // One run on the first head, and one on the newest: the two merges
     // during the first share the second.
-    assert_eq!(rig.ran_on("e2e"), [first.clone(), newest.clone()], "{said}");
+    assert_eq!(rig.ran_on("e2e"), [first, newest], "{said}");
     assert_eq!(rig.runs_of("e2e-runs"), 2, "{said}");
-    let status = rig.ok("person", &["status"]);
-    assert!(
-        status.contains(&format!("after merges: e2e passed on {}", &newest[..12])),
-        "{status}"
-    );
 }
 
 #[test]
@@ -267,26 +283,17 @@ fn a_failure_names_its_merges_starts_the_auditor_and_holds_the_close() {
 
     rig.merge("broken", "x\n");
     let (_, bad) = rig.merge("three.rs", "pub fn three() {}\n");
-    let ran = rig.ok("person", &["after-merge"]);
-    assert!(ran.contains("e2e FAILED on"), "{ran}");
+    rig.ok("person", &["after-merge"]);
     let failed = rig.events("phase_check_ran").last().unwrap().clone();
     assert_eq!(failed["commit"], bad.as_str());
     assert_eq!(failed["passed"], false);
     assert_eq!(failed["since"], serde_json::json!(["I-2", "I-3"]));
 
-    // The close waits for it, saying where it last passed and what to run.
+    // The close reads the failure on the head of the phase's work.
     let why = rig.refused(&["phase", "close", "--unreviewed", "--skip-reviews"]);
     assert!(why.contains("has not passed e2e"), "{why}");
-    assert!(
-        why.contains(&format!("it last passed on {}", &first[..12])),
-        "{why}"
-    );
-    assert!(why.contains("`ris after-merge`"), "{why}");
 
-    // The auditor is started for it, once, and told of it in its queue.
-    let audit = rig.ok("wren", &["audit"]);
-    assert!(audit.contains("after merges: e2e FAILED on"), "{audit}");
-    assert!(audit.contains("with I-2, I-3"), "{audit}");
+    // The auditor is started for it, once.
     let said = rig.supervise_until_it_ends();
     assert!(
         rig.repo.join(".osiris/ran-wren").exists(),
@@ -299,13 +306,9 @@ fn a_failure_names_its_merges_starts_the_auditor_and_holds_the_close() {
     rig.ok("person", &["after-merge"]);
     assert_eq!(rig.ran_on("e2e").last(), Some(&fixed));
     rig.git(&["switch", "-q", "main"]);
-    let closed = rig.ok(
+    rig.ok(
         "person",
         &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
-    assert!(
-        closed.contains("closing merge: phase/P-1 into main"),
-        "{closed}"
     );
 }
 
@@ -321,32 +324,26 @@ fn a_checkout_without_the_mark_ris_writes_is_made_again_and_one_with_it_kept() {
     };
     let mark = checkout.join(".ris-made-fresh");
     rig.merge(".gitignore", "target/\n");
-    let first = rig.ok("person", &["after-merge"]);
-    assert!(first.contains("e2e passed on"), "{first}");
-    assert!(!first.contains("made again"), "{first}");
+    let first = rig.after_merge();
+    assert!(Rig::passed(&first), "{first}");
+    assert_eq!(first["remade"], false, "{first}");
     assert!(mark.exists(), "{first}");
 
     // A checkout with no mark, as one made before seats were denied it.
     fs::remove_file(&mark).unwrap();
     plant();
     rig.merge("one.rs", "pub fn one() {}\n");
-    let remade = rig.ok("person", &["after-merge"]);
-    assert!(
-        remade.contains(
-            "after merges: .osiris/after-merge had no mark that ris made it, \
-             so it was removed and made again"
-        ),
-        "{remade}"
-    );
-    assert!(remade.contains("e2e passed on"), "{remade}");
+    let remade = rig.after_merge();
+    assert_eq!(remade["remade"], true, "{remade}");
+    assert!(Rig::passed(&remade), "{remade}");
     assert!(!checkout.join("target/planted").exists(), "{remade}");
 
     // A checkout with the mark is kept, its build cache with it.
     plant();
     rig.merge("two.rs", "pub fn two() {}\n");
-    let kept = rig.ok("person", &["after-merge"]);
-    assert!(!kept.contains("made again"), "{kept}");
-    assert!(kept.contains("e2e FAILED on"), "{kept}");
+    let kept = rig.after_merge();
+    assert_eq!(kept["remade"], false, "{kept}");
+    assert!(!Rig::passed(&kept), "{kept}");
 }
 
 #[test]
@@ -361,14 +358,9 @@ fn a_failure_not_of_the_code_is_cleared_by_running_it_again_on_the_same_commit()
     )
     .unwrap();
     let (_, head) = rig.merge("one.rs", "pub fn one() {}\n");
-    let failed = rig.ok("person", &["after-merge"]);
-    assert!(failed.contains("e2e FAILED on"), "{failed}");
+    assert!(!Rig::passed(&rig.after_merge()));
     rig.git(&["switch", "-q", "main"]);
-    let why = rig.refused(&["phase", "close", "--unreviewed", "--skip-reviews"]);
-    assert!(
-        why.contains("a failed one again on the same commit"),
-        "{why}"
-    );
+    rig.refused(&["phase", "close", "--unreviewed", "--skip-reviews"]);
 
     // The supervisor does not run the failure again with nothing changed.
     let said = rig.supervise_until_it_ends();
@@ -376,8 +368,7 @@ fn a_failure_not_of_the_code_is_cleared_by_running_it_again_on_the_same_commit()
 
     // The person's run takes it again on the same commit; it passes, and
     // the phase closes.
-    let passed = rig.ok("person", &["after-merge"]);
-    assert!(passed.contains("e2e passed on"), "{passed}");
+    assert!(Rig::passed(&rig.after_merge()));
     assert_eq!(rig.ran_on("e2e"), [head.clone(), head]);
     rig.ok(
         "person",
@@ -395,8 +386,7 @@ fn the_supervisors_run_takes_a_check_with_no_run_and_leaves_one_that_failed() {
     let file = rig.repo.join(".osiris/checks.toml");
     fs::write(&file, &e2e).unwrap();
     let (_, head) = rig.merge("one.rs", "pub fn one() {}\n");
-    let failed = rig.ok("person", &["after-merge"]);
-    assert!(failed.contains("e2e FAILED on"), "{failed}");
+    assert!(!Rig::passed(&rig.after_merge()));
     fs::write(
         &file,
         format!("{e2e}\n[checks.late]\ncommand = \"true\"\nwhen = \"after-merge\"\n"),
@@ -413,8 +403,7 @@ fn the_supervisors_run_takes_a_check_with_no_run_and_leaves_one_that_failed() {
     assert_eq!(rig.ran_on("e2e"), std::slice::from_ref(&head), "{said}");
 
     // The person's run takes the failed one again.
-    let passed = rig.ok("person", &["after-merge"]);
-    assert!(passed.contains("e2e passed on"), "{passed}");
+    assert!(Rig::passed(&rig.after_merge()));
     assert_eq!(rig.ran_on("e2e"), [head.clone(), head]);
 }
 
@@ -429,18 +418,8 @@ fn a_checks_file_with_no_when_line_runs_every_check_at_the_merge() {
         ),
     )
     .unwrap();
-    let (merged, _) = rig.merge("one.rs", "pub fn one() {}\n");
-    assert!(!merged.contains("left for after"), "{merged}");
+    rig.merge("one.rs", "pub fn one() {}\n");
     assert_eq!(rig.runs_of("slow-runs"), 1, "slow did not run at the merge");
-    let ran = rig.ok("person", &["after-merge"]);
-    assert!(ran.contains("nothing run"), "{ran}");
-    assert!(rig.events("phase_check_ran").is_empty());
-    // And nothing is waited for at the close.
-    rig.git(&["switch", "-q", "main"]);
-    rig.ok(
-        "person",
-        &["phase", "close", "--unreviewed", "--skip-reviews"],
-    );
 }
 
 #[test]
@@ -456,12 +435,15 @@ fn a_checkout_whose_git_names_another_directory_is_refused_before_git_runs_there
     // hook that leaves a file when git checks a commit out with it, and
     // the checkout's .git pointed at it.
     let other = rig.base.join("other");
-    let cloned = Command::new("git")
-        .args(["clone", "-q"])
-        .arg(&rig.repo)
-        .arg(&other)
-        .run();
-    assert!(cloned.status.success(), "{cloned:?}");
+    common::built::git(
+        &rig.base,
+        &[
+            "clone",
+            "-q",
+            rig.repo.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
     let hook_ran = rig.file("hook-ran");
     common::stand_in(
         &other.join(".git/hooks/post-checkout"),
@@ -474,8 +456,7 @@ fn a_checkout_whose_git_names_another_directory_is_refused_before_git_runs_there
     .unwrap();
 
     // The run fails, saying why, and git never ran with the other's.
-    let ran = rig.ok("person", &["after-merge"]);
-    assert!(ran.contains("e2e FAILED on"), "{ran}");
+    assert!(!Rig::passed(&rig.after_merge()));
     let failed = rig.events("phase_check_ran").last().unwrap().clone();
     let evidence = rig.ok("person", &["show", failed["evidence"].as_str().unwrap()]);
     assert!(evidence.contains("refused to run git in"), "{evidence}");
@@ -495,31 +476,17 @@ fn a_checkout_whose_git_names_another_directory_is_refused_before_git_runs_there
         rig.base.join("elsewhere/.git").display().to_string(),
     )
     .unwrap();
-    let ran = rig.ok("person", &["after-merge"]);
-    assert!(ran.contains("e2e FAILED on"), "{ran}");
+    assert!(!Rig::passed(&rig.after_merge()));
     let failed = rig.events("phase_check_ran").last().unwrap().clone();
     let evidence = rig.ok("person", &["show", failed["evidence"].as_str().unwrap()]);
     assert!(evidence.contains("names another worktree"), "{evidence}");
 
     // Its own link back, the run passes.
     fs::write(entry.join("gitdir"), back).unwrap();
-    let ran = rig.ok("person", &["after-merge"]);
-    assert!(ran.contains("e2e passed on"), "{ran}");
+    assert!(Rig::passed(&rig.after_merge()));
 }
 
 /// The worktree entry a `.git` file's text names.
 fn gitdir_entry(dot_git: &str) -> PathBuf {
     PathBuf::from(dot_git.trim().strip_prefix("gitdir:").unwrap().trim())
-}
-
-#[test]
-fn a_seat_may_not_run_the_checks_after_merges() {
-    let rig = Rig::new("seat", &checks("true"));
-    let out = rig.ris("heron", &["after-merge"]);
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("run by ris, with no agent"),
-        "{out:?}"
-    );
-    assert!(rig.events("phase_check_ran").is_empty());
 }

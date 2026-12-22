@@ -3,23 +3,29 @@
 //! the shell would change it. No check runs and no git is read: the
 //! commits are names the test gives.
 
-use std::path::PathBuf;
-
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{AgentName, CheckId, EvidenceId, Hash, ItemId};
 
 use super::*;
 use crate::project::Project;
-use crate::render::after_merge::{line, refusal};
+use crate::render::after_merge::{line, ran as ran_said, refusal};
+
+/// A run whose worktree had no mark that ris made it says that it was
+/// removed and made again, before where each check stands; one that
+/// found the mark says nothing of it.
+#[test]
+fn a_run_says_where_its_worktree_had_no_mark_and_was_made_again() {
+    assert_eq!(
+        ran_said(true, &[]),
+        "after merges: .osiris/after-merge had no mark that ris made it, so it was removed and made again"
+    );
+    assert_eq!(ran_said(false, &[]), "");
+}
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open.
 fn project(name: &str) -> Project {
-    let dir: PathBuf =
-        std::env::temp_dir().join(format!("ris-after-merge-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("after-merge-{name}"));
     let p = Project::init(&dir, false).unwrap();
     let goal = p.text("goal", "the phase").unwrap();
     run(
@@ -58,7 +64,7 @@ fn merged(p: &Project, made: &str) -> ItemId {
             depends_on: Vec::new(),
             tag: Tag::Open,
             carries: Vec::new(),
-            reworks: None,
+            reworks: ris_core::command::Rework::Unstated,
         },
     );
     let item = *p.load().unwrap().state.items.keys().last().unwrap();
@@ -255,6 +261,10 @@ fn the_close_is_refused_until_the_check_passes_on_the_tip() {
     assert!(why.contains("has not passed e2e"), "{why}");
     assert!(why.contains("it last passed on c1"), "{why}");
     assert!(why.contains(COMMAND), "{why}");
+    assert!(
+        why.contains("a failed one again on the same commit"),
+        "{why}"
+    );
     merged(&p, "c3");
     ran(&p, "e2e", "c3", true);
     let l = p.load().unwrap();

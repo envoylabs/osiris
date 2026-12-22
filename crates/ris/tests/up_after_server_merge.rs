@@ -6,6 +6,13 @@
 //! the seat holds nothing that can be lost and is moved; a commit that
 //! no such phase carries still leaves it alone. A fake agent program on
 //! PATH stands in for the agent tool.
+//!
+//! What is here is git's: the seat's own commits read from its branch,
+//! and the move of its worktree. A squash and a rebase on the server
+//! leave the seat's branch the same to read, so one stands for both.
+//! Which commits are settled, from the log, and whether a seat holding
+//! some is moved, given its own commits as plain values, are tested in
+//! `src/cmd/tests/up.rs`.
 
 use crate::common;
 use common::Run;
@@ -151,12 +158,11 @@ impl Rig {
     /// Close the first phase, whose work is on the main line by now,
     /// and open the next.
     fn next_phase(&self) {
-        let closed = self.ok(
+        self.ok(
             &self.repo,
             "person",
             &["phase", "close", "--unreviewed", "--skip-reviews"],
         );
-        assert!(closed.contains("closing merge: made elsewhere"), "{closed}");
         self.ok(&self.repo, "person", &["phase", "open", "the next"]);
     }
 
@@ -166,6 +172,8 @@ impl Rig {
 }
 
 impl Drop for Rig {
+    // Mutable by interface: `std::ops::Drop` hands its implementer
+    // `&mut self`; nothing of the rig is changed.
     fn drop(&mut self) {
         // No agent outlives its test.
         for seat in ["heron", "rook"] {
@@ -177,14 +185,7 @@ impl Drop for Rig {
 
 /// The seat moved: on its own branch still, at the next phase's
 /// branch, with the main line's files and its own work, as merged.
-fn moved(rig: &Rig, out: &str, own: &str) {
-    assert!(
-        out.contains(
-            "rook: moved to phase/P-2: the 1 commit(s) of its own are merged items of P-1, \
-             whose work is on main, so nothing is lost"
-        ),
-        "{out}"
-    );
+fn moved(rig: &Rig, own: &str) {
     assert_ne!(rig.head(), own);
     assert_eq!(rig.head(), rig.git(&rig.repo, &["rev-parse", "phase/P-2"]));
     assert_eq!(
@@ -219,24 +220,8 @@ fn a_seat_is_brought_to_the_next_phase_after_a_squash() {
         "the seat's commit is no ancestor of the next phase's branch"
     );
 
-    let out = rig.ok(&rig.repo, "person", &["up", "rook"]);
-    moved(&rig, &out, &own);
-}
-
-#[test]
-fn a_seat_is_brought_to_the_next_phase_after_a_rebase() {
-    let rig = Rig::new("rebase");
-    let own = rig.rook_merges("I-1", "a");
-    rig.stop_rook();
-    // The server's rebase: the phase's commit made again on a main
-    // line that has moved, as another commit.
-    rig.main_moves_on();
-    rig.git(&rig.repo, &["cherry-pick", "phase/P-1"]);
-    assert_ne!(rig.git(&rig.repo, &["rev-parse", "main"]), own);
-    rig.next_phase();
-
-    let out = rig.ok(&rig.repo, "person", &["up", "rook"]);
-    moved(&rig, &out, &own);
+    rig.ok(&rig.repo, "person", &["up", "rook"]);
+    moved(&rig, &own);
 }
 
 #[test]
@@ -255,12 +240,7 @@ fn a_seat_with_a_commit_no_closed_phase_carries_is_left_alone() {
     rig.git(&rig.rook, &["commit", "-q", "-m", "mine"]);
     let own = rig.head();
 
-    let out = rig.ok(&rig.repo, "person", &["up", "rook"]);
-    assert!(
-        out.contains("behind phase/P-2, left alone: its branch holds commits of its own"),
-        "{out}"
-    );
-    assert!(!out.contains("rook: moved"), "{out}");
+    rig.ok(&rig.repo, "person", &["up", "rook"]);
     assert_eq!(rig.head(), own);
     assert_eq!(fs::read_to_string(rig.rook.join("mine")).unwrap(), "mine\n");
 }

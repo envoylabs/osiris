@@ -4,8 +4,6 @@
 //! a run's process is alive, why a run stopped) the test answers. No
 //! process runs and nothing waits.
 
-use std::path::PathBuf;
-
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, AgentName, CommitHash, DecisionId, ItemId};
 use ris_core::primitives::StopAt;
@@ -17,11 +15,7 @@ use crate::project::Project;
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open. Not a git repository: nothing here asks git.
 fn project(name: &str) -> Project {
-    let dir: PathBuf =
-        std::env::temp_dir().join(format!("ris-supervise-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("supervise-{name}"));
     let p = Project::init(&dir, false).unwrap();
     let goal = p.text("goal", "the phase").unwrap();
     run(
@@ -65,7 +59,7 @@ fn add_item(p: &Project, goal: &str) {
             depends_on: Vec::new(),
             tag: Tag::Open,
             carries: Vec::new(),
-            reworks: None,
+            reworks: ris_core::command::Rework::Unstated,
         },
     )
     .unwrap();
@@ -1080,8 +1074,8 @@ fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
     );
     assert_eq!(
         crate::status::stop_said(&shown, Role::Builder),
-        "waiting for an item to claim or a decision to follow up, or a refusal of I-1's merge, \
-         or a message about I-1 or to rook"
+        "waiting for an item to claim, a decision to follow up or one sent back to write again, \
+         or a refusal of I-1's merge, or a message about I-1 or to rook"
     );
 }
 

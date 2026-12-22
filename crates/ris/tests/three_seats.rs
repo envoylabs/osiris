@@ -1,34 +1,21 @@
-//! The three-seat drill: a lead and a builder, each in its own
-//! worktree, and an auditor reading the main checkout, working at once
-//! through ris on one shared store. Claims overlap, a substantive
-//! decision sets the builder's item aside until the person takes it, a
-//! dependency waits for its merge, the lead's and the builder's merges
-//! race on two threads, the auditor reviews and sends a finding, and
-//! every seat is refused outside its role: the auditor writing, an
-//! agent taking a substantive decision, auditing its own work or
-//! recording a person action done. The phase ends with every item
-//! merged and reviewed and the chain verified.
+//! A lead and a builder, each in its own worktree, beside an auditor
+//! reading the main checkout, hand their items over at once on one
+//! shared store: the two merges race on two threads for the one phase
+//! branch and meet at the merge lock, a lock between processes, which
+//! only processes can show. Each lands, or the one that loses is
+//! refused cleanly and lands when handed over again; the chain then
+//! verifies and every file is on the phase branch, with the main
+//! checkout untouched. What each seat's role allows, and the decisions,
+//! actions and reviews of a phase, are tested on the functions that
+//! decide them (`cmd/tests/role.rs`, `ris-core`'s `tests/command.rs`).
 
 use crate::common;
+use common::built::git;
 use common::{Run, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
-        .args(["-c", "user.name=ris", "-c", "user.email=ris@localhost"])
-        .args(args)
-        .current_dir(dir)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
     let out = ris(dir, agent, args);
@@ -40,19 +27,6 @@ fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8(out.stdout).unwrap()
-}
-
-/// Refused with exit 2, the code for a refusal or a role's limit.
-fn refused(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert_eq!(
-        out.status.code(),
-        Some(2),
-        "{agent}: ris {} should be refused: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stdout)
-    );
-    String::from_utf8(out.stderr).unwrap()
 }
 
 fn commit(dir: &Path, file: &str, item: &str, agent: &str) {
@@ -72,7 +46,7 @@ fn commit(dir: &Path, file: &str, item: &str, agent: &str) {
 }
 
 #[test]
-fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
+fn a_lead_and_a_builder_merge_at_once_and_both_land() {
     let base = std::env::temp_dir().join(format!("ris-three-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let main: PathBuf = base.join("repo");
@@ -98,104 +72,23 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
     ok(&main, "person", &["phase", "open", "three seats"]);
     ok(&main, "person", &["item", "add", "the store"]);
     ok(&main, "person", &["item", "add", "the cli"]);
-    ok(
-        &main,
-        "person",
-        &["item", "add", "the report", "--depends", "I-1"],
-    );
     // Each writing seat works in its own worktree, the lead included;
     // the main checkout stays on the main line and the auditor reads.
     ok(&main, "person", &["worktree", "heron"]);
     ok(&main, "person", &["worktree", "rook"]);
     let rook = base.join("repo-rook");
-    let heron_dir = base.join("repo-heron");
-    let (heron, wren) = (heron_dir.as_path(), main.as_path());
-
-    // Lead and builder hold items at once, in their own places.
-    ok(heron, "heron", &["claim", "I-1"]);
-    let brief = ok(&rook, "rook", &["claim", "I-2"]);
-    assert!(brief.contains("you are builder"), "{brief}");
-    let status = ok(&main, "person", &["status"]);
-    assert!(
-        status.contains("holds I-1") && status.contains("holds I-2"),
-        "{status}"
-    );
-
-    // The auditor never writes.
-    for args in [&["claim", "I-3"][..], &["done", "I-1"], &["merge", "I-1"]] {
-        refused(wren, "wren", args);
-    }
-
-    // The builder meets something expensive to reverse: it is queued,
-    // its item set aside, and the dependent item still waits on I-1.
-    ok(
-        &rook,
-        "rook",
-        &[
-            "decision",
-            "raise",
-            "--substantive",
-            "--about",
-            "I-2",
-            "--question",
-            "Which wire format?",
-            "--option",
-            "json",
-            "--option",
-            "binary",
-            "--recommend",
-            "0",
-        ],
-    );
-    refused(&rook, "rook", &["claim", "I-3"]);
-    refused(
-        &rook,
-        "rook",
-        &["decide", "D-1", "--choose", "0", "--rationale", "mine"],
-    );
-    assert!(ok(&main, "person", &["summary"]).contains("D-1  open  Which wire format?"));
-    ok(
-        &main,
-        "person",
-        &[
-            "decide",
-            "D-1",
-            "--choose",
-            "0",
-            "--rationale",
-            "readable first",
-        ],
-    );
+    let heron = base.join("repo-heron");
+    ok(&heron, "heron", &["claim", "I-1"]);
     ok(&rook, "rook", &["claim", "I-2"]);
-
-    // Only the person records a person action done; an agent is
-    // refused, and the action stays open.
-    ok(
-        &main,
-        "person",
-        &[
-            "action",
-            "raise",
-            "add a fourth seat",
-            "--done-when",
-            "ris status lists it",
-            "--informs",
-            "I-2",
-        ],
-    );
-    for (dir, agent) in [(heron, "heron"), (rook.as_path(), "rook"), (wren, "wren")] {
-        refused(dir, agent, &["action", "done", "A-1", "--note", "done"]);
-    }
-    assert!(ok(&main, "person", &["show", "A-1"]).contains("open"));
 
     // Lead and builder finish together, and their merges race on two
     // threads for the one phase branch: each hands its item over, and
     // the two hand-overs' merges meet at the lock. Each lands, or the
     // one that loses is refused cleanly and lands when handed over again.
-    commit(heron, "store.txt", "I-1", "heron");
+    commit(&heron, "store.txt", "I-1", "heron");
     commit(&rook, "cli.txt", "I-2", "rook");
     let race: Vec<(PathBuf, &str, &str)> = vec![
-        (heron.to_path_buf(), "heron", "I-1"),
+        (heron.clone(), "heron", "I-1"),
         (rook.clone(), "rook", "I-2"),
     ];
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(race.len()));
@@ -229,46 +122,14 @@ fn a_lead_a_builder_and_an_auditor_finish_a_phase_together() {
             common::lands(dir, agent, &["done", item]);
         }
     }
-    // An agent never audits its own work, lead or builder.
-    refused(heron, "heron", &["audit", "I-1"]);
-    refused(&rook, "rook", &["audit", "I-2"]);
 
-    // The auditor reviews both, and sends the builder a finding.
-    let queue = ok(wren, "wren", &["audit"]);
-    assert!(queue.contains("I-1") && queue.contains("I-2"), "{queue}");
-    ok(
-        wren,
-        "wren",
-        &[
-            "send",
-            "rook",
-            "--kind",
-            "finding",
-            "--about",
-            "I-2",
-            "the cli has no help text",
-        ],
-    );
-    ok(wren, "wren", &["audit", "I-1"]);
-    ok(wren, "wren", &["audit", "I-2"]);
-    assert!(ok(&rook, "rook", &["inbox"]).contains("the cli has no help text"));
-
-    // I-1 has merged, so the dependent item is free; the builder takes
-    // it, and the auditor reviews it too.
-    ok(&rook, "rook", &["claim", "I-3"]);
-    commit(&rook, "report.txt", "I-3", "rook");
-    common::lands(&rook, "rook", &["done", "I-3"]);
-    ok(wren, "wren", &["audit", "I-3"]);
-
-    // The phase's record: everything merged and reviewed, the chain
-    // intact, and every file on the phase branch.
+    // Both merged, the chain intact, and every file on the phase branch.
     let report = ok(&main, "person", &["report"]);
-    for i in ["I-1", "I-2", "I-3"] {
+    for i in ["I-1", "I-2"] {
         assert!(report.contains(&format!("{i}   merged")), "{report}");
     }
-    assert!(report.contains("audited: 3 of 3"), "{report}");
     ok(&main, "person", &["verify"]);
-    for f in ["store.txt", "cli.txt", "report.txt"] {
+    for f in ["store.txt", "cli.txt"] {
         let on = Command::new("git")
             .args(["cat-file", "-e", &format!("phase/P-1:{f}")])
             .current_dir(&main)

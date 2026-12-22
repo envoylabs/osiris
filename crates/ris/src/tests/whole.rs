@@ -5,10 +5,7 @@ use super::*;
 
 /// A directory of the test's own, named in its canonical form.
 fn dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-whole-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+    crate::scratch::dir(&format!("whole-{name}"))
 }
 
 fn names(dir: &Path) -> Vec<String> {

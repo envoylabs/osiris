@@ -34,7 +34,34 @@ fn the_hyphen_is_optional_on_input_and_always_shown() {
     assert_eq!("D5".parse::<DecisionId>().unwrap().to_string(), "D-5");
     assert_eq!("d5".parse::<DecisionId>(), Ok(DecisionId(5)));
     assert_eq!("i-7".parse::<ItemId>(), Ok(ItemId(7)));
+    assert_eq!("i1".parse::<ItemId>(), Ok(ItemId(1)));
+    assert_eq!("a1".parse::<ActionId>().unwrap().to_string(), "A-1");
     assert_eq!("d5".parse::<DecisionId>().unwrap().to_string(), "D-5");
+    assert_eq!("p-1".parse::<PhaseId>(), Ok(PhaseId(1)));
+    assert_eq!("P1".parse::<PhaseId>().unwrap().to_string(), "P-1");
+}
+
+#[test]
+fn a_text_names_the_ids_written_in_their_display_form_as_words() {
+    let named: Vec<MessageId> =
+        named_in("Fix (M-381): from M-12's finding; see M-381, I-4 and M-7.").collect();
+    assert_eq!(
+        named,
+        [MessageId(381), MessageId(12), MessageId(381), MessageId(7)]
+    );
+    // Not the input forms, not a longer word, not another kind.
+    for text in [
+        "m3 and M3",
+        "M-03",
+        "XM-3",
+        "M-3x",
+        "M-3-1",
+        "I-3",
+        "M-",
+        "",
+    ] {
+        assert_eq!(named_in::<MessageId>(text).count(), 0, "{text:?}");
+    }
 }
 
 #[test]

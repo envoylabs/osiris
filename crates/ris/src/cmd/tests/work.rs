@@ -2,25 +2,20 @@
 //! test's own, changed through the core's commands as the shell changes
 //! it. No process runs and nothing waits.
 
-use std::path::PathBuf;
-
 use ris::project::{CliError, Project};
 use ris_core::command::{Command, Tag};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId};
 use ris_core::primitives::ItemState;
 
-use super::refuse_merge;
+use super::{handed_said, landed, merge_said, refuse_merge};
+use crate::cmd::own::{self, run};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open and I-1 in it, claimed by rook. Not a git
 /// repository: nothing here asks git.
 fn project(name: &str) -> Project {
-    let dir: PathBuf = std::env::temp_dir().join(format!("ris-work-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
-    let p = Project::init(&dir, false).unwrap();
+    let p = own::project(&format!("work-{name}"));
     let goal = p.text("goal", "the phase").unwrap();
     run(
         &p,
@@ -39,7 +34,7 @@ fn project(name: &str) -> Project {
             depends_on: Vec::new(),
             tag: Tag::Open,
             carries: Vec::new(),
-            reworks: None,
+            reworks: ris_core::command::Rework::Unstated,
         },
     );
     run(
@@ -54,13 +49,6 @@ fn project(name: &str) -> Project {
 
 fn rook() -> AgentName {
     AgentName("rook".to_owned())
-}
-
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone, as the shell writes (`cmd::supervise::record`): the
-/// project's way to append takes it mutably.
-fn run(p: &Project, command: &Command) {
-    Project::open(&p.root).unwrap().run(command).unwrap();
 }
 
 /// I-1, finished by rook, with evidence put in the project's store.
@@ -97,6 +85,67 @@ fn a_merge_refused_on_a_state_loaded_before_the_item_was_done_records_no_merge()
         now.state.items[&ItemId(1)].state,
         ItemState::Done { .. }
     ));
+}
+
+/// `ris done` says the item is handed over and its work started, or that
+/// the work runs already where it was handed over before, and its data
+/// says which.
+#[test]
+fn done_says_whether_it_started_the_work_or_found_it_running() {
+    let started = handed_said(ItemId(1), "0123456789abcdef", true, false);
+    assert!(
+        started.text.starts_with(
+            "I-1 handed over at 0123456789ab: ris runs its checks on it, then its merge when its \
+             turn comes\n"
+        ),
+        "{}",
+        started.text
+    );
+    assert_eq!(started.json["started"], true);
+    let again = handed_said(ItemId(1), "0123456789abcdef", false, false);
+    assert!(
+        again
+            .text
+            .contains(": its work is running already, and goes on\n"),
+        "{}",
+        again.text
+    );
+    assert_eq!(again.json["started"], false);
+    // A seat paused at its commit is told its merge waits for `ris up`.
+    let paused = handed_said(ItemId(1), "0123456789abcdef", true, true);
+    assert!(
+        paused.text.contains(
+            "then its merge when its turn comes; you are paused at your commit, so its merge \
+             waits for `ris up`\n"
+        ),
+        "{}",
+        paused.text
+    );
+    assert!(!started.text.contains("paused"), "{}", started.text);
+}
+
+/// `ris merge` says the merge is in the line when it starts it, and once
+/// the log records the merge, gives the merge.
+#[test]
+fn merge_says_its_merge_is_in_the_line_and_once_landed_where() {
+    let said = merge_said(ItemId(1), true, &Actor::Person);
+    assert!(
+        said.text.starts_with("I-1: its merge is in the line"),
+        "{}",
+        said.text
+    );
+    let p = project("landed");
+    assert!(landed(&p.load().unwrap(), ItemId(1)).is_none());
+    finish(&p);
+    run(
+        &p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: ris_core::ids::CommitHash("abc123".to_owned()),
+        },
+    );
+    let landed = landed(&p.load().unwrap(), ItemId(1)).expect("the merge the log records");
+    assert_eq!(landed.text, "I-1 merged at abc123");
 }
 
 /// On the state as it is, a claimed item's merge is refused and a done

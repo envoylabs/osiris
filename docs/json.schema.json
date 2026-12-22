@@ -376,6 +376,20 @@
           },
           "type": "array"
         },
+        "awaiting_commit": {
+          "description": "Done items in scope that would be in `queue` but have no commit\nto read yet: none handed over, or the merge of the one handed\nover refused. Each joins `queue` once its seat hands it over\nagain. Empty with none, and for the person.",
+          "items": {
+            "$ref": "#/$defs/AwaitingCommit"
+          },
+          "type": "array"
+        },
+        "decisions_to_read": {
+          "description": "The queued decisions the seat has to read against the checklist\nof the skill on writing a decision: those another seat wrote for\nthe person that have their case and that no auditor has read as\nthey stand, oldest first, whatever phase raised them. Empty with\nnone, and for the person.",
+          "items": {
+            "$ref": "#/$defs/UnreadDecision"
+          },
+          "type": "array"
+        },
         "queue": {
           "items": {
             "$ref": "#/$defs/Item"
@@ -411,7 +425,9 @@
       "required": [
         "queue",
         "reviews_due",
-        "after_merge_failed"
+        "after_merge_failed",
+        "awaiting_commit",
+        "decisions_to_read"
       ],
       "type": "object"
     },
@@ -428,6 +444,29 @@
       "required": [
         "item",
         "by"
+      ],
+      "type": "object"
+    },
+    "AwaitingCommit": {
+      "description": "A done item that waits for its commit, and the seat that holds it.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "seat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its author, the seat that is to hand it over; absent where the\nlog names none."
+        }
+      },
+      "required": [
+        "item"
       ],
       "type": "object"
     },
@@ -957,6 +996,7 @@
     "CarriedOver": {
       "properties": {
         "decisions": {
+          "description": "Open decisions; those sent back are in `sent_back`.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -965,11 +1005,18 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "sent_back": {
+          "description": "Decisions sent back to their raisers to be written again.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
         "items",
-        "decisions"
+        "decisions",
+        "sent_back"
       ],
       "type": "object"
     },
@@ -1149,6 +1196,14 @@
       ],
       "type": "object"
     },
+    "CheckStage": {
+      "description": "What a check runs as: one of the item's own checks, which `ris done`\nruns on the commit handed over, or one of every check a merge runs\non the tree that would land. The work of `ris done` runs both, one\nafter the other.",
+      "enum": [
+        "done",
+        "merge"
+      ],
+      "type": "string"
+    },
     "Checks": {
       "description": "`ris check`.",
       "properties": {
@@ -1198,6 +1253,11 @@
         {
           "const": "RaiseSubstantive",
           "description": "Raising a substantive decision: queued, the item is set aside.",
+          "type": "string"
+        },
+        {
+          "const": "CheckStarted",
+          "description": "Recording that a check began to run against an item.",
           "type": "string"
         },
         {
@@ -1253,6 +1313,26 @@
         {
           "const": "Explain",
           "description": "Attaching the full case for an open decision: pros and cons per\noption and why the recommendation holds.",
+          "type": "string"
+        },
+        {
+          "const": "SendBack",
+          "description": "The person sending an open decision back to its raiser as\nunclear.",
+          "type": "string"
+        },
+        {
+          "const": "Rewrite",
+          "description": "The raiser writing a decision sent back to it again: its\nquestion, its options and its case.",
+          "type": "string"
+        },
+        {
+          "const": "ReadDecision",
+          "description": "An auditor recording its reading of an open decision against the\npoints of the standard that only a reader checks.",
+          "type": "string"
+        },
+        {
+          "const": "RaiseRefused",
+          "description": "Recording that a substantive decision was refused as a seat\nraised it, for how it was written.",
           "type": "string"
         },
         {
@@ -1557,8 +1637,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "sent_back": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SentBack"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who sent it back and what they found unclear, while it is sent\nback; absent otherwise."
+        },
         "state": {
-          "description": "`open`, `taken` or `superseded`.",
+          "description": "`open`, `sent_back` (the person sent it back to its raiser to be\nwritten again, and it is out of their queue), `taken` or\n`superseded`.",
           "type": "string"
         },
         "taken_by": {
@@ -1604,6 +1695,42 @@
       "description": "A decision's id, such as D-4.",
       "pattern": "^D-[0-9]+$",
       "type": "string"
+    },
+    "DecisionRead": {
+      "description": "`ris decision read`: an auditor's reading of a queued decision,\nrecorded.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The auditor that read it."
+        },
+        "decision": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "failed": {
+          "description": "The points it fails, of those only a reader checks; empty where\nit passed.",
+          "items": {
+            "$ref": "#/$defs/ReaderPoint"
+          },
+          "type": "array"
+        },
+        "finding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MessageId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The finding sent to its raiser; absent where it passed."
+        }
+      },
+      "required": [
+        "decision",
+        "by",
+        "failed"
+      ],
+      "type": "object"
     },
     "DecisionRef": {
       "description": "`ris decision raise` and `ris decision explain`.",
@@ -1651,6 +1778,13 @@
           },
           "type": "array"
         },
+        "sent_back": {
+          "description": "The decisions the person sent back to their raisers as unclear\nand not yet written again, in the order raised: each is shown as\nsent back, with what the person found unclear, and not as\nwaiting on the person.",
+          "items": {
+            "$ref": "#/$defs/Case"
+          },
+          "type": "array"
+        },
         "stale_after_seconds": {
           "description": "How old the document may be, by the reader's clock, before the\npage marks it stale, as the progress document's. In seconds; 60.",
           "format": "uint64",
@@ -1661,10 +1795,47 @@
       "required": [
         "line",
         "decisions",
+        "sent_back",
         "phases",
         "built_at",
         "stale_after_seconds",
         "look_error"
+      ],
+      "type": "object"
+    },
+    "DecisionsWritten": {
+      "description": "How the substantive decisions seats raised for the person were\nwritten: counts of one seat's in a phase, or of every seat's.",
+      "properties": {
+        "case_replaced": {
+          "description": "Those of them whose case was attached again after it was first\nattached.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed_first_reading": {
+          "description": "Those of them whose first reading by an auditor, against the\npoints of the standard only a reader checks, passed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "raised": {
+          "description": "The substantive decisions raised.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "refused_at_raising": {
+          "description": "The substantive decisions `ris` refused as they were raised, for\nthe points of the standard a program checks. None of them was\nraised, so none is among `raised`.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "raised",
+        "passed_first_reading",
+        "case_replaced",
+        "refused_at_raising"
       ],
       "type": "object"
     },
@@ -2007,6 +2178,35 @@
       ],
       "type": "object"
     },
+    "FailedReading": {
+      "description": "A queued decision whose reading by an auditor, as it stands, failed.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "failed": {
+          "items": {
+            "$ref": "#/$defs/ReaderPoint"
+          },
+          "type": "array"
+        },
+        "raised_by": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat that raised it."
+        },
+        "read_by": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The auditor that read it."
+        }
+      },
+      "required": [
+        "decision",
+        "raised_by",
+        "read_by",
+        "failed"
+      ],
+      "type": "object"
+    },
     "FailedRun": {
       "description": "A run of one of an item's checks that failed.",
       "properties": {
@@ -2036,6 +2236,22 @@
         "evidence",
         "at",
         "passed_since"
+      ],
+      "type": "object"
+    },
+    "Fault": {
+      "description": "A point a decision fails, and the field that fails it, named as the\ntext fields of a decision are: `question`, `option.1`, `summary`.",
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "point": {
+          "$ref": "#/$defs/Point"
+        }
+      },
+      "required": [
+        "field",
+        "point"
       ],
       "type": "object"
     },
@@ -2384,11 +2600,19 @@
                 "$ref": "#/$defs/HeldNext"
               },
               "type": "array"
+            },
+            "sent_back": {
+              "description": "The decisions the seat raised that the person sent back to\nit as unclear, in the order raised, each to be written again\nwith `ris decision rewrite`.",
+              "items": {
+                "$ref": "#/$defs/Decision"
+              },
+              "type": "array"
             }
           },
           "required": [
             "holding",
             "next",
+            "sent_back",
             "messages",
             "current",
             "earlier"
@@ -4111,6 +4335,13 @@
           },
           "type": "object"
         },
+        "decisions_written": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DecisionsWritten"
+          },
+          "description": "How the substantive decisions seats raised for the person while\nthe phase was open were written, by the seat that raised them; a\nseat that raised none and was refused none is absent.",
+          "type": "object"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/ItemId"
@@ -4209,6 +4440,7 @@
         "items_added",
         "decisions_raised",
         "decisions_taken",
+        "decisions_written",
         "steps",
         "answers"
       ],
@@ -4381,6 +4613,24 @@
           },
           "type": "array"
         },
+        "decisions_failed": {
+          "description": "Those in the queue as the review began whose reading had failed,\noldest first.",
+          "items": {
+            "$ref": "#/$defs/FailedReading"
+          },
+          "type": "array"
+        },
+        "decisions_unread": {
+          "description": "The decisions that were in the queue as the review began that no\nauditor had read as they stood, oldest first.",
+          "items": {
+            "$ref": "#/$defs/UnreadDecision"
+          },
+          "type": "array"
+        },
+        "decisions_written": {
+          "$ref": "#/$defs/DecisionsWritten",
+          "description": "How the substantive decisions seats raised while the phase was\nopen were written, every seat's together; `ris metrics` gives\nthem by seat."
+        },
         "map": {
           "anyOf": [
             {
@@ -4455,7 +4705,10 @@
         "spot_check",
         "reviews",
         "raised",
-        "after_merge"
+        "after_merge",
+        "decisions_written",
+        "decisions_unread",
+        "decisions_failed"
       ],
       "type": "object"
     },
@@ -4540,6 +4793,13 @@
           },
           "type": "array"
         },
+        "sent_back": {
+          "description": "Substantive decisions the person sent back to their raisers as\nunclear, not yet written again: out of the person's queue, and\nnot counted in `open_decisions`.",
+          "items": {
+            "$ref": "#/$defs/DecisionId"
+          },
+          "type": "array"
+        },
         "set_aside": {
           "description": "Blocked: set aside on a decision, an item or an action.",
           "items": {
@@ -4561,6 +4821,7 @@
         "not_started",
         "open_decisions",
         "follow_ups",
+        "sent_back",
         "faults",
         "running",
         "ready_to_close",
@@ -4601,6 +4862,19 @@
         "changed"
       ],
       "type": "object"
+    },
+    "Point": {
+      "description": "One point of the standard that a program checks.",
+      "enum": [
+        "one_sentence",
+        "one_question",
+        "no_id",
+        "no_path",
+        "no_code_name",
+        "today",
+        "every_option"
+      ],
+      "type": "string"
     },
     "Process": {
       "description": "A process as it named itself when it began: its process id and the\nprocess group it was in. The log holds one for each process `ris`\nmay later stop (a seat's run, a worker), and `ris` stops no process\nit reads of anywhere else.",
@@ -4943,6 +5217,18 @@
         "phase"
       ],
       "type": "object"
+    },
+    "ReaderPoint": {
+      "description": "One point of the standard that only a reader checks: what a decision\ncan pass a program on and still fail the person on. An auditor reads\neach queued decision against these and records the ones it fails.",
+      "enum": [
+        "facts_checked",
+        "answered_alone",
+        "options_seen",
+        "commands_named",
+        "summary_walks",
+        "one_thing"
+      ],
+      "type": "string"
     },
     "Ready": {
       "description": "`ris ready`.",
@@ -5291,6 +5577,121 @@
           },
           "required": [
             "thin_explanation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A decision a seat writes for the person fails points of the\nstandard that a program checks ([`crate::standard`]).",
+          "properties": {
+            "not_as_a_decision_is_written": {
+              "properties": {
+                "faults": {
+                  "items": {
+                    "$ref": "#/$defs/Fault"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "faults"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "not_as_a_decision_is_written"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sending a decision back as unclear is the person's to do.",
+          "properties": {
+            "send_back_is_for_the_person": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "send_back_is_for_the_person"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A decision is sent back with a line saying what is unclear; this\ngave none.",
+          "properties": {
+            "send_back_needs_reason": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "send_back_needs_reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Only the decision's raiser writes it again.",
+          "properties": {
+            "rewrite_is_for_the_raiser": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "rewrite_is_for_the_raiser"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An auditor reads a decision a seat wrote for the person; this\none the person raised.",
+          "properties": {
+            "read_is_of_a_seats_decision": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "read_is_of_a_seats_decision"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A seat does not read a decision it raised itself.",
+          "properties": {
+            "read_own_decision": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "read_own_decision"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A decision is read with its case; this one has none yet.",
+          "properties": {
+            "no_case_to_read": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "no_case_to_read"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A reading that fails a decision names the points it fails; this\nnamed none.",
+          "properties": {
+            "failed_reading_names_no_point": {
+              "$ref": "#/$defs/DecisionId"
+            }
+          },
+          "required": [
+            "failed_reading_names_no_point"
           ],
           "type": "object"
         },
@@ -5693,6 +6094,31 @@
           },
           "required": [
             "reworks_unmerged"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A new item's goal names `message`, a finding about `item`, which\nhas merged, and the item says neither that it corrects that work\nnor that it does not.",
+          "properties": {
+            "finding_not_reworked": {
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemId"
+                },
+                "message": {
+                  "$ref": "#/$defs/MessageId"
+                }
+              },
+              "required": [
+                "message",
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "finding_not_reworked"
           ],
           "type": "object"
         },
@@ -6253,6 +6679,60 @@
       ],
       "type": "object"
     },
+    "RunningCheck": {
+      "description": "A check that the work of a seat's `ris done` or `ris merge` is\nrunning now (`crate::check_clock`).",
+      "properties": {
+        "alongside": {
+          "description": "The other seats whose work runs the same check now, which slows\neach of them; empty where none does.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "check": {
+          "type": "string"
+        },
+        "seconds": {
+          "description": "For how many seconds it has run.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "$ref": "#/$defs/CheckStage",
+          "description": "Whether it runs as one of the item's checks for `ris done`\n(`done`) or as one of every check its merge runs (`merge`)."
+        },
+        "stuck": {
+          "description": "It has run longer than `[runner] check_stuck_multiple` times its\nusual time; false where it has no usual time.",
+          "type": "boolean"
+        },
+        "usual_runs": {
+          "description": "How many runs `usual_seconds` is taken from; 0 where it is null.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "usual_seconds": {
+          "description": "How long it usually takes, in seconds: the median of its passing\nruns of the same stage in the open phase; null where it has none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "check",
+        "stage",
+        "seconds",
+        "usual_seconds",
+        "usual_runs",
+        "alongside",
+        "stuck"
+      ],
+      "type": "object"
+    },
     "Salt": {
       "description": "An event's salt: 32 lowercase hex characters.",
       "pattern": "^[0-9a-f]{32}$",
@@ -6690,6 +7170,17 @@
     "SeatWork": {
       "description": "A piece of work running apart from the command that started it.",
       "properties": {
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunningCheck"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The check it is running now, as one of the checks of `ris done`\nor of the merge; null between checks and where it runs none."
+        },
         "command": {
           "description": "The command whose work it is: `done` or `merge`.",
           "type": "string"
@@ -6734,7 +7225,8 @@
         "waited",
         "merge_lock",
         "stage",
-        "merge_line"
+        "merge_line",
+        "check"
       ],
       "type": "object"
     },
@@ -6781,6 +7273,23 @@
       },
       "required": [
         "message"
+      ],
+      "type": "object"
+    },
+    "SentBack": {
+      "description": "A decision sent back to its raiser as unclear.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/Actor"
+        },
+        "why": {
+          "description": "What the person found unclear, in their words.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "why"
       ],
       "type": "object"
     },
@@ -8431,6 +8940,62 @@
         },
         {
           "additionalProperties": false,
+          "description": "The person sent an open decision back to its raiser as unclear.\nThe text part carries `why`, what they found unclear.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "decision_sent_back",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The raiser wrote a decision sent back to it again: the text part\ncarries `question` and `option.0` and on, for the count given\nhere, as `DecisionRaised`'s does. Written with the\n`DecisionExplained` that gives it its case again. The wording it\nreplaces stays on the events that carried it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "decision_rewritten",
+              "type": "string"
+            },
+            "options": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "recommended": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by",
+            "options",
+            "recommended"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "An item carries out decisions, named when it was added. Written\nwith its `ItemAdded`.",
           "properties": {
             "decisions": {
@@ -8582,6 +9147,86 @@
             "by",
             "pros",
             "cons"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An auditor read an open decision, as worded and with the case it\nthen had, against the points of the standard that only a reader\nchecks. `failed` is the points it fails; with none, it passed.\nThe finding for a failed one is the `MessageSent` written with\nthis. A case attached after it is not read by it.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/AgentName"
+            },
+            "decision": {
+              "$ref": "#/$defs/DecisionId"
+            },
+            "event": {
+              "const": "decision_read",
+              "type": "string"
+            },
+            "failed": {
+              "items": {
+                "$ref": "#/$defs/ReaderPoint"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "event",
+            "decision",
+            "by",
+            "failed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`ris` refused a substantive decision as `by` raised it, for the\npoints of the standard a program checks that it failed. Nothing\nwas raised: this records only that the refusal happened and the\n`points` it was for, each once, so that it can be counted.",
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Actor"
+            },
+            "event": {
+              "const": "decision_refused",
+              "type": "string"
+            },
+            "points": {
+              "items": {
+                "$ref": "#/$defs/Point"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "event",
+            "by",
+            "points"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A check began to run against an item, as one of the checks of\n`ris done` or of a merge (`stage`). Its `check_ran` follows when\nit ends; one with none after it is running, or was cut off.",
+          "properties": {
+            "check": {
+              "$ref": "#/$defs/CheckId"
+            },
+            "event": {
+              "const": "check_started",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "stage": {
+              "$ref": "#/$defs/CheckStage"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "check",
+            "stage"
           ],
           "type": "object"
         },
@@ -8845,6 +9490,13 @@
             }
           ],
           "description": "For a seat not running that has run: why it stopped, as\n`ris status` gives it. Null while it runs and before its first\nrun."
+        },
+        "work": {
+          "description": "The work of `ris done` or `ris merge` its commands left running\napart from them, as `ris status` gives it; empty where none runs.",
+          "items": {
+            "$ref": "#/$defs/SeatWork"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -8857,7 +9509,8 @@
         "stopped",
         "attended",
         "next",
-        "merge_line"
+        "merge_line",
+        "work"
       ],
       "type": "object"
     },
@@ -9037,6 +9690,67 @@
       ],
       "type": "object"
     },
+    "ToolEntry": {
+      "description": "A tool `.osiris/tools.toml` declares, as `ris tool` lists it.",
+      "properties": {
+        "about": {
+          "description": "What it is for, in one line.",
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reads_only": {
+          "description": "Whether it only reads, so that an auditor and an advisor may run\nit.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "about",
+        "command",
+        "reads_only"
+      ],
+      "type": "object"
+    },
+    "Tools": {
+      "anyOf": [
+        {
+          "properties": {
+            "tools": {
+              "items": {
+                "$ref": "#/$defs/ToolEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "tools"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "output": {
+              "description": "What it printed: its standard output, then its standard\nerror.",
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "output"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "`ris tool`: the project's tools, or with a name what that tool\nprinted. A tool that exits other than zero is an error, whose\nmessage holds what it printed."
+    },
     "Totals": {
       "properties": {
         "failed_checks": {
@@ -9114,6 +9828,28 @@
         "id",
         "branch",
         "above"
+      ],
+      "type": "object"
+    },
+    "UnreadDecision": {
+      "description": "A queued decision an auditor has to read, or has not read as it\nstands.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "explained": {
+          "description": "Whether it has a case to read; one with none is read once its\nraiser attaches it.",
+          "type": "boolean"
+        },
+        "raised_by": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat that raised it."
+        }
+      },
+      "required": [
+        "decision",
+        "raised_by",
+        "explained"
       ],
       "type": "object"
     },
@@ -9254,6 +9990,15 @@
     "data.decision_raise": {
       "$ref": "#/$defs/DecisionRef"
     },
+    "data.decision_read": {
+      "$ref": "#/$defs/DecisionRead"
+    },
+    "data.decision_rewrite": {
+      "$ref": "#/$defs/DecisionRef"
+    },
+    "data.decision_send-back": {
+      "$ref": "#/$defs/DecisionRef"
+    },
     "data.decision_unfollow": {
       "$ref": "#/$defs/FollowUpRef"
     },
@@ -9392,6 +10137,9 @@
     },
     "data.supervise": {
       "$ref": "#/$defs/Supervised"
+    },
+    "data.tool": {
+      "$ref": "#/$defs/Tools"
     },
     "data.up": {
       "$ref": "#/$defs/Up"
@@ -9545,6 +10293,15 @@
               "$ref": "#/$defs/data.decision_explain"
             },
             {
+              "$ref": "#/$defs/data.decision_send-back"
+            },
+            {
+              "$ref": "#/$defs/data.decision_rewrite"
+            },
+            {
+              "$ref": "#/$defs/data.decision_read"
+            },
+            {
               "$ref": "#/$defs/data.decision_follow-ups"
             },
             {
@@ -9564,6 +10321,9 @@
             },
             {
               "$ref": "#/$defs/data.check"
+            },
+            {
+              "$ref": "#/$defs/data.tool"
             },
             {
               "$ref": "#/$defs/data.done"

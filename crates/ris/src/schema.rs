@@ -147,8 +147,14 @@ pub struct Decision {
     pub options: Vec<String>,
     /// The recommended option's number.
     pub recommended: usize,
-    /// `open`, `taken` or `superseded`.
+    /// `open`, `sent_back` (the person sent it back to its raiser to be
+    /// written again, and it is out of their queue), `taken` or
+    /// `superseded`.
     pub state: &'static str,
+    /// Who sent it back and what they found unclear, while it is sent
+    /// back; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sent_back: Option<SentBack>,
     /// Whether it has a full case (`ris eli5`).
     pub explained: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,6 +179,14 @@ pub struct Decision {
     /// open, mechanical, or was taken before follow-ups were recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<FollowUp>,
+}
+
+/// A decision sent back to its raiser as unclear.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SentBack {
+    pub by: Actor,
+    /// What the person found unclear, in their words.
+    pub why: String,
 }
 
 /// What follows from a taken substantive decision.
@@ -303,6 +317,10 @@ pub enum Inbox {
         holding: Vec<Item>,
         /// For each item in `holding`, in its order, what it needs next.
         next: Vec<HeldNext>,
+        /// The decisions the seat raised that the person sent back to
+        /// it as unclear, in the order raised, each to be written again
+        /// with `ris decision rewrite`.
+        sent_back: Vec<Decision>,
         /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
         /// The ids of the current messages, newest first: those about
@@ -438,6 +456,9 @@ pub struct SummarySeat {
     /// it waits for, as `ris status` gives it for the seat's work. Null
     /// where it has no merge waiting.
     pub merge_line: Option<SeatMergeLine>,
+    /// The work of `ris done` or `ris merge` its commands left running
+    /// apart from them, as `ris status` gives it; empty where none runs.
+    pub work: Vec<SeatWork>,
 }
 
 /// Where the open phase stands. Its items that are not superseded are
@@ -461,6 +482,10 @@ pub struct PhaseState {
     /// How many taken decisions, of any phase, wait for a follow-up:
     /// what `ris decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
+    /// Substantive decisions the person sent back to their raisers as
+    /// unclear, not yet written again: out of the person's queue, and
+    /// not counted in `open_decisions`.
+    pub sent_back: Vec<DecisionId>,
     /// Seats with a setup fault reported in their latest run.
     pub faults: Vec<AgentName>,
     /// Seats whose agent is running.
@@ -544,7 +569,10 @@ pub struct NextPhase {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct CarriedOver {
     pub items: usize,
+    /// Open decisions; those sent back are in `sent_back`.
     pub decisions: usize,
+    /// Decisions sent back to their raisers to be written again.
+    pub sent_back: usize,
 }
 
 /// `ris show <id>`: the record the id names.
@@ -598,6 +626,27 @@ pub struct AuditQueue {
     /// phase's work failed, each that run: for an auditor to take to the
     /// merge at fault. Empty with none, and for the person.
     pub after_merge_failed: Vec<AfterMergeRun>,
+    /// Done items in scope that would be in `queue` but have no commit
+    /// to read yet: none handed over, or the merge of the one handed
+    /// over refused. Each joins `queue` once its seat hands it over
+    /// again. Empty with none, and for the person.
+    pub awaiting_commit: Vec<AwaitingCommit>,
+    /// The queued decisions the seat has to read against the checklist
+    /// of the skill on writing a decision: those another seat wrote for
+    /// the person that have their case and that no auditor has read as
+    /// they stand, oldest first, whatever phase raised them. Empty with
+    /// none, and for the person.
+    pub decisions_to_read: Vec<UnreadDecision>,
+}
+
+/// A done item that waits for its commit, and the seat that holds it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct AwaitingCommit {
+    pub item: ItemId,
+    /// Its author, the seat that is to hand it over; absent where the
+    /// log names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seat: Option<AgentName>,
 }
 
 /// `ris audit I-n`.
@@ -881,6 +930,44 @@ pub struct DecisionRef {
     pub decision: DecisionId,
 }
 
+/// `ris decision read`: an auditor's reading of a queued decision,
+/// recorded.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct DecisionRead {
+    pub decision: DecisionId,
+    /// The auditor that read it.
+    pub by: AgentName,
+    /// The points it fails, of those only a reader checks; empty where
+    /// it passed.
+    pub failed: Vec<ris_core::standard::ReaderPoint>,
+    /// The finding sent to its raiser; absent where it passed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<MessageId>,
+}
+
+/// A queued decision whose reading by an auditor, as it stands, failed.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct FailedReading {
+    pub decision: DecisionId,
+    /// The seat that raised it.
+    pub raised_by: AgentName,
+    /// The auditor that read it.
+    pub read_by: AgentName,
+    pub failed: Vec<ris_core::standard::ReaderPoint>,
+}
+
+/// A queued decision an auditor has to read, or has not read as it
+/// stands.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct UnreadDecision {
+    pub decision: DecisionId,
+    /// The seat that raised it.
+    pub raised_by: AgentName,
+    /// Whether it has a case to read; one with none is read once its
+    /// raiser attaches it.
+    pub explained: bool,
+}
+
 /// `ris decision follow-ups`: the taken substantive decisions with no
 /// follow-up recorded, oldest taken first, held or not.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -1056,6 +1143,35 @@ pub struct SkillEntry {
     pub name: String,
     /// What it is for, from its front matter.
     pub description: String,
+}
+
+/// `ris tool`: the project's tools, or with a name what that tool
+/// printed. A tool that exits other than zero is an error, whose
+/// message holds what it printed.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Tools {
+    List {
+        tools: Vec<ToolEntry>,
+    },
+    Ran {
+        tool: String,
+        /// What it printed: its standard output, then its standard
+        /// error.
+        output: String,
+    },
+}
+
+/// A tool `.osiris/tools.toml` declares, as `ris tool` lists it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct ToolEntry {
+    pub name: String,
+    /// What it is for, in one line.
+    pub about: String,
+    pub command: String,
+    /// Whether it only reads, so that an auditor and an advisor may run
+    /// it.
+    pub reads_only: bool,
 }
 
 /// `ris worktree`.
@@ -1278,6 +1394,16 @@ pub struct PhaseReviewed {
     /// Where each check that runs after merges stands on the head of the
     /// phase's work; empty with no such check.
     pub after_merge: Vec<AfterMergeCheck>,
+    /// How the substantive decisions seats raised while the phase was
+    /// open were written, every seat's together; `ris metrics` gives
+    /// them by seat.
+    pub decisions_written: metrics::DecisionsWritten,
+    /// The decisions that were in the queue as the review began that no
+    /// auditor had read as they stood, oldest first.
+    pub decisions_unread: Vec<UnreadDecision>,
+    /// Those in the queue as the review began whose reading had failed,
+    /// oldest first.
+    pub decisions_failed: Vec<FailedReading>,
 }
 
 /// `ris phase close`.
@@ -1392,6 +1518,32 @@ pub struct SeatWork {
     /// for the work of `ris done` while its checks run, for a merge whose
     /// turn it is, and for one that has not asked yet.
     pub merge_line: Option<SeatMergeLine>,
+    /// The check it is running now, as one of the checks of `ris done`
+    /// or of the merge; null between checks and where it runs none.
+    pub check: Option<RunningCheck>,
+}
+
+/// A check that the work of a seat's `ris done` or `ris merge` is
+/// running now (`crate::check_clock`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RunningCheck {
+    pub check: String,
+    /// Whether it runs as one of the item's checks for `ris done`
+    /// (`done`) or as one of every check its merge runs (`merge`).
+    pub stage: ris_core::primitives::CheckStage,
+    /// For how many seconds it has run.
+    pub seconds: u64,
+    /// How long it usually takes, in seconds: the median of its passing
+    /// runs of the same stage in the open phase; null where it has none.
+    pub usual_seconds: Option<u64>,
+    /// How many runs `usual_seconds` is taken from; 0 where it is null.
+    pub usual_runs: usize,
+    /// The other seats whose work runs the same check now, which slows
+    /// each of them; empty where none does.
+    pub alongside: Vec<String>,
+    /// It has run longer than `[runner] check_stuck_multiple` times its
+    /// usual time; false where it has no usual time.
+    pub stuck: bool,
 }
 
 /// What a merge that waits its turn in the line of merges waits for.
@@ -1797,6 +1949,11 @@ pub struct Decisions {
     pub line: String,
     /// Every decision taken, the newest first.
     pub decisions: Vec<TakenDecision>,
+    /// The decisions the person sent back to their raisers as unclear
+    /// and not yet written again, in the order raised: each is shown as
+    /// sent back, with what the person found unclear, and not as
+    /// waiting on the person.
+    pub sent_back: Vec<Case>,
     /// Every phase the log has, the newest first, for the view to
     /// narrow its list to one and to head each phase's decisions with.
     pub phases: Vec<PhaseHead>,
@@ -1945,6 +2102,9 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("action done", g.subschema_for::<ActionDone>()),
         ("decision raise", g.subschema_for::<DecisionRef>()),
         ("decision explain", g.subschema_for::<DecisionRef>()),
+        ("decision send-back", g.subschema_for::<DecisionRef>()),
+        ("decision rewrite", g.subschema_for::<DecisionRef>()),
+        ("decision read", g.subschema_for::<DecisionRead>()),
         ("decision follow-ups", g.subschema_for::<FollowUps>()),
         ("decision follow", g.subschema_for::<FollowUpRef>()),
         ("decision unfollow", g.subschema_for::<FollowUpRef>()),
@@ -1952,6 +2112,7 @@ pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
         ("eli5", g.subschema_for::<Case>()),
         ("decide", g.subschema_for::<Decide>()),
         ("check", g.subschema_for::<Checks>()),
+        ("tool", g.subschema_for::<Tools>()),
         ("done", g.subschema_for::<HandedOver>()),
         ("merge", g.subschema_for::<MergeAsked>()),
         ("inbox", g.subschema_for::<Inbox>()),

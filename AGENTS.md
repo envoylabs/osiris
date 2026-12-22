@@ -98,7 +98,15 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   `ris item add --reworks I-7 "..."`. Where the fault is in older
   code, `ris item changed <path>:<line>` names the item that last
   changed the line. Work not yet merged is not reworked: its fault is
-  a finding for its author.
+  a finding for its author. `ris item add` refuses an item whose goal
+  names a finding (`M-n`, sent with `--kind finding`) about an item
+  that has merged and says nothing of the link: give `--reworks` with
+  that item, or `--no-rework` where the item names the finding and
+  does not correct that item's work.
+- An item that asks the code to decide, refuse or count something names
+  the recorded fact it goes by (the kind a message was sent with, the
+  state of an item, a link between them), never the wording of a text.
+  Where nothing records the fact, the item records it first.
 - A question that stops you goes into `ris`, never only into your
   output: raise it as a decision about the item (see Decisions), set
   the item aside, and take another. Nobody reads a question left in a
@@ -163,7 +171,7 @@ The test is the cost of reversing, not whether reversal is possible.
   ```
   Then attach the full case, which the person reads with `ris eli5`:
   ```
-  ris decision explain D-4 --summary "what is being decided, plainly" \
+  ris decision explain D-4 --summary "what is asked, what happens today, what happens under each option" \
     --pro "0: ..." --con "0: ..." --pro "1: ..." --con "1: ..." \
     --why "why the recommendation is the recommendation"
   ```
@@ -175,51 +183,34 @@ The test is the cost of reversing, not whether reversal is possible.
 ### Writing a decision for the person
 
 The person reads a queued decision without having followed the work,
-and the decisions are their part of a phase. Write each for that
-reader.
-
-- The question says in one sentence what the person is asked to choose,
-  as what `ris` or the project will then do, in the words the person
-  would use for it. It names no key, function, file, event or part of
-  an item; those go in the case, with file and line.
-- Each option says in one sentence what happens if it is chosen, from
-  the person's side, and says so where it is what happens today.
-- An option that adds or changes a command names the command or the
-  flag as the person would type it, and says whether a command that
-  exists behaves differently afterwards. A name the person has to read
-  to judge the option is not left to the builder.
-- No general word stands in for the thing itself: not a form, a
-  mechanism or a shape, but the command, the file or the step.
-- A decision asks one thing: two questions are two decisions.
-- A change that is already merged and needed the person's say is put
-  as that, by itself: what was changed, who is touched by it, and
-  whether it stays.
-- The case opens with what happened and what is asked, in the same
-  plain words, before any detail. It then walks through what happens
-  under each option step by step, starting from what the person types,
-  and says what happens today in the same way.
-
-One decision, written both ways. Not this, which names keys, a function
-and a part of an item, and asks two things:
-
-```
---question "Should holding and claim_state keep covering a done item per part Five of I-7, and should next() start a seat stopped as holding?"
---option "keep, and build part Five" --option "revert"
-```
-
-But this, and what to build next as a decision of its own:
-
-```
---question "Does a seat stay shown as holding an item it has finished and not yet merged, in ris inbox and ris status, as a change already merged made it?"
---option "It stays: a seat is shown holding an item from ris claim until its merge"
---option "It goes back to how it was: a seat is shown holding an item only until ris done"
-```
+and the decisions are their part of a phase: write each so that they
+can take it from what `ris eli5` prints and nothing else. How that is
+done is the skill osiris-decide, with its checklist and three decisions
+each written both ways: read it (`ris skill osiris-decide`) before you
+raise a substantive decision, attach its case or write one again, and
+follow it. `ris` refuses a decision a seat writes for the person that
+fails a point of the checklist a program can check, and says which.
 
 A decision puts a judgement to the person. The facts it rests on are
 yours to check before you raise it, and its case quotes them; a
 decision never asks the person to find a fact out (read documentation,
 run a search, look a thing up). Where you cannot reach what would check
 a fact, that is a setup fault (Person actions), not a decision.
+
+The person may send a queued decision back as unclear (`ris decision
+send-back D-4 "what is unclear"`). It leaves their queue, the item it
+set aside stays aside, and `ris inbox` shows it to the seat that raised
+it, with the person's line, first among what that seat has to do. That
+seat writes it again in its place, question, options and case
+together, as the skill says, answering the line:
+
+```
+ris decision rewrite D-4 --question "..." --option "..." --option "..." --recommend 1 \
+  --summary "..." --pro "0: ..." --con "1: ..." --why "..."
+```
+
+It keeps its number and is back in the person's queue; the wording it
+replaces stays in the log. Only the seat that raised it writes it again.
 
 ### What follows from a decision
 
@@ -262,7 +253,10 @@ When you are blocked, raise one of three things and take another item:
   `ris status` shows it until your seat's next run. When what you
   cannot reach is what would check a fact (a documentation host, a
   tool), name the host or the tool and the fact that needed it, take
-  another item, and build nothing on the unchecked fact.
+  another item, and build nothing on the unchecked fact. A command
+  your allow list does not hold (an interpreter on a script, a timer)
+  is not a setup fault: run the project's tool for the job (see
+  Tools), and where it has none, ask for one with `ris item add`.
 - **An item**, for a fault in the harness or the code:
   `ris item add "what is wrong and what fixes it"`.
 - **A decision**, for a judgement, as under Decisions. When what you
@@ -334,10 +328,16 @@ An auditor never writes to the tree, and `ris` refuses an auditor seat
 that tries to claim, finish or merge an item, or to get a worktree.
 `ris audit` is its queue: the open phase's done and merged items it did
 not write and has not reviewed; earlier phases' are not its work, and
-`ris audit --all` only shows them. For each, it reads
+`ris audit --all` only shows them. A done item joins the queue once its
+commit stands to be read, handed over and its merge not refused since;
+until then `ris audit` names it as waiting for its commit, with the
+seat that holds it, and it is not the auditor's to read in that seat's
+worktree. For each, it reads
 the diff and the evidence against the goal, the decisions that touch it
 and these rules, and checks the item's mechanical decisions for any
-that should have been substantive. Findings go to the author with
+that should have been substantive. Code that decides, refuses or counts
+from the words of a text, where a recorded fact should decide it, is a
+finding. Findings go to the author with
 `ris send <author> --kind finding --about I-n "..."`; a finding the
 author disputes is raised as a substantive decision. `ris audit I-n`
 records the review. Merges never wait for it: findings are fixed
@@ -355,15 +355,36 @@ a higher risk for the files it changed (`ris audit --file <path>
 merge, it adds an item for it (`ris item add "..."`). A later run that
 passes takes the failure off the list.
 
-An auditor reads the open phase's queued decisions as it reads its
-items, each as the person will (`ris eli5 D-n`), against Writing a
-decision for the person. Where a question or an option cannot be
-answered without reading the code, it sends the seat that raised the
-decision a finding about the decision's item. `ris` has no command
-that changes a queued decision's question or its options, so what the
-person reads there stays as it was raised. That seat attaches the case
-again (`ris decision explain`, which replaces the case), and the case
-opens by restating the question and each option in plain words.
+An auditor reads each queued decision another seat wrote for the
+person, once it has its case, as it reads its items: `ris audit` lists
+those to read. It reads each as the person will (`ris eli5 D-n`),
+against the points of the checklist that only a reader checks, in the
+skill on writing one (`ris skill osiris-decide`), and records the
+reading:
+
+```
+ris decision read D-4                          # it passes every point
+ris decision read D-4 --fails answered-alone --fails one-thing \
+  --finding "what its raiser is to change"     # the points it fails
+```
+
+The points are named `facts-checked`, `answered-alone`, `options-seen`,
+`commands-named`, `summary-walks` and `one-thing`, in the order the
+checklist gives them. A failed reading goes to the seat that raised the
+decision as a finding about the decision's item, with the points and
+the auditor's words: no `ris send` is needed beside it. A queued
+decision's question and options are written again only once the person
+sends it back (`ris decision rewrite`), so until then what the person
+reads there stays as it was raised. That seat attaches the case again
+(`ris decision explain`, which replaces the case), and the case opens
+by restating the question and each option in plain words. `ris audit`
+then lists the decision to read again. `ris metrics` counts, for a
+phase and by the seat that raised them, the decisions raised, those
+that passed their first reading, those whose case was replaced and
+those `ris` refused as they were raised; `ris phase review` gives the
+person the same in one line, and lists the queued decisions not read
+and those failed, before they start on the queue. The aim is that no
+decision reaches the person that an auditor failed.
 
 What an auditor looks for in the code is in three skills osiris ships,
 each a procedure over a change set: the review (`ris skill
@@ -453,6 +474,27 @@ osiris-security`) for what a change exposes. A writing seat may run
 the simplify pass over its own change before `ris done`, and makes the
 changes it finds itself; nothing waits for it.
 
+## Tools
+
+A project may give its seats commands of its own, its tools, declared
+by the person in `.osiris/tools.toml`, for work a seat's allow list
+does not reach (timing a program, say). `ris tool` lists them with
+what each is for, and `ris tool <name> [arguments]` runs one in your
+worktree and prints what it printed. An auditor and an advisor run
+only a tool marked as reading only. Where you need a command your
+allow list refuses and no tool does the job, ask for one with `ris
+item add`, saying what it is to do; do not raise a setup fault for an
+interpreter, and do not run the command by another route. A tool's
+command is a program or a script kept in the repository, so a tool is
+built, reviewed and merged as any change is. `ris tool` refuses you a
+tool while your worktree holds a file it runs other than the branch
+merges land on does, naming the file: a change you make to a tool's
+script runs as the tool once it has merged. An auditor or an advisor,
+with no worktree, is held to the branch the main checkout is on: it
+runs a tool's script as that branch has it, so as it was before the
+open phase where the phase changed it, and a script the phase added
+runs for it once the phase has closed.
+
 ## Onboarding a project
 
 To load an existing project's backlog and standing decisions, follow
@@ -538,7 +580,7 @@ different reasons, are not copies, and joining them weaves two jobs
 into one part, which the rule on simple code refuses. Where one fact
 has to be written in two places (a contract and the code that fills
 it, a skill and the commands it names), a check holds the two in
-agreement, as `crates/ris/tests/skills.rs` holds each skill to the
+agreement, as `crates/ris/src/tests/main.rs` holds each skill to the
 commands that exist.
 
 Values are immutable, always: a value is made once, by an expression,
@@ -609,6 +651,24 @@ command line as well as the core (`PLAN.md`, Architecture):
   the map does and fails when a function there has an effect or calls
   one that has.
 
+What `ris` decides, refuses or counts is worked out from the log and
+the store, by ids and the events recorded for them: what kind a message
+is, what state an item is in, what an item links to. It is looked up,
+never guessed from the words of a text: not from how an item's goal
+begins, nor from what a message says it is. Where the log does not hold
+the fact a check needs, the fix is to record it, as a flag on the
+command or a key on the event, and not to infer it from the text. An
+id named in a text, read out of it and then looked up in the log, is a
+recorded fact, and `ris` may decide by it: what the log holds for that
+id decides, not the words around it. What is refused is judging a
+thing by those other words, such as how a goal begins or what a message
+calls itself. For example, an add that refuses an item naming a finding
+about a merged item with no reworks link goes by the kind the message
+was sent with and the state the log holds for the item it is about;
+matching goals that begin with "Fix" would be a guess, wrong both ways.
+The one exception is the scan for secrets, whose job is to read text
+for what it is.
+
 ## Checks
 
 The standing checks, declared in `.osiris/checks.toml` and run by
@@ -667,3 +727,68 @@ declared there with a `mod` line, and takes the shared helpers with
 declared. One file's tests run with
 `cargo test -p ris --test integration <file>::`. No crate has doc tests,
 since a doc test is a test in a source file.
+
+A test runs `ris` as a process only for what only a process can show: a
+process started, ended or killed; a lock held between processes; a file
+watched; and what a command prints as a whole, once, which
+`crates/ris/tests/scripted_phase.rs` holds for the commands of a phase.
+What a command decides, and what it prints of the state it leaves, is
+tested on the function that decides or prints it, in the test module
+beside its source, on a log the test writes:
+
+- whether the core applies a command or refuses it, and with which
+  refusal, in `crates/ris-core/src/tests/command.rs`; the words of a
+  refusal in `crates/ris-core/src/tests/refusal.rs`;
+- what a view prints (`ris ready`, `ris show`, `ris report`, the brief
+  of a claim, the progress document), by calling its function under
+  `crates/ris/src/render/` on a log made with
+  `crates/ris/src/tests/written.rs`, which writes a log through the
+  core and loads it with no store and no process;
+- what a command's own function gives back, by calling it on a project
+  made with `crates/ris/src/cmd/tests/own.rs`, against a real store in
+  a directory of the test's own;
+- the exit code of a failed command, on `exit_code` in
+  `crates/ris/src/main.rs`.
+
+A process test starts several processes for each command it runs, so an
+assertion that a function test can hold is not made by a process test.
+
+## Tools
+
+This repository's tools, run with `ris tool <name>`, are declared in
+`.osiris/tools.toml`, which is the person's as the checks file is, and
+are kept under `tools/`:
+
+- `test-starts`: `bash tools/test-starts.sh`, which builds the test
+  programs with `cargo test --no-run` (its arguments go to cargo; with
+  none, `--workspace`) and times each program's first and second start,
+  one line for each. It is not declared `reads_only`: the build writes
+  `target/` (and `Cargo.lock` where it is stale) and compiles and runs
+  the tree's build scripts, so only a lead or a builder runs it, in its
+  own worktree, and an auditor or an advisor, which has no worktree and
+  would build in the checkout it runs from, is refused it.
+
+The lines that declare it:
+
+```toml
+[tools.test-starts]
+command = "bash tools/test-starts.sh"
+about = "times each test program's first and second start; arguments go to cargo test --no-run"
+runs = ["tools/test-starts.sh"]
+```
+
+The `runs` line names the script, so a seat is refused the tool while
+its worktree holds `tools/test-starts.sh` other than the phase branch
+does: a change to the script, committed or not, runs through `ris tool`
+once it has merged, and not before. Without the line, ris checks
+nothing, and a seat that changed the script in its worktree would run
+its own copy.
+
+It reads no process list. Whether a seat's sandbox shows one was not
+checked by running a command: a seat's allow list refuses `ps` and a
+script alike. The description of its sandbox that Claude Code gives a
+seat's session says (read 2026-12-20, on macOS): "a sandboxed command
+can look into and signal only the processes that it started itself, not
+those of an earlier command or of the user".
+`crates/ris/tests/test_starts.rs` runs the script against a stand-in
+for cargo.

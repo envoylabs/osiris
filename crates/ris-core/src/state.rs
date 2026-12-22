@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::event::{Event, Structure};
-use crate::ids::{DecisionId, Hash, ItemId, MessageId, PhaseId};
+use crate::ids::{Actor, DecisionId, Hash, ItemId, MessageId, PhaseId};
 use crate::primitives::{
     Blocker, CheckRun, Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase,
     PhaseState,
@@ -47,6 +47,12 @@ pub struct State {
     /// release, or any move back to ready, clears it.
     #[serde(default)]
     pub handed_over: BTreeMap<ItemId, u64>,
+    /// Items whose merge was refused after their latest hand-over: the
+    /// seat is to change the commit and hand it over again, so no commit
+    /// of the item stands to be read until it does. A hand-over, a merge
+    /// or a move back to ready clears it.
+    #[serde(default)]
+    pub refused: std::collections::BTreeSet<ItemId>,
     pub actions: BTreeMap<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
@@ -229,12 +235,19 @@ impl std::error::Error for FoldError {}
 impl State {
     /// The state after every event in `log`, from empty.
     pub fn fold(log: &[Event]) -> Result<Self, FoldError> {
-        let mut state = Self::default();
-        for e in log {
-            state.apply_event(e)?;
-        }
+        let state = Self::default().after(log)?;
         debug_assert_eq!(state.check_index(), Ok(()));
         Ok(state)
+    }
+
+    /// This state with each of `events` folded after it, in order: the
+    /// state a command leaves, from the state it was applied to and the
+    /// events it sealed.
+    pub fn after(mut self, events: &[Event]) -> Result<Self, FoldError> {
+        for e in events {
+            self.apply_event(e)?;
+        }
+        Ok(self)
     }
 
     /// The latest review of `kind` recorded for `phase`, if one was.
@@ -333,6 +346,35 @@ impl State {
             }
             _ => false,
         })
+    }
+
+    /// Whether a commit of `item` stands to be read: it has merged, or it
+    /// is done and its seat handed it over at a commit (`ris done`) whose
+    /// merge has not been refused since. A done item with no hand-over
+    /// recorded, or whose merge was refused, has its change only in its
+    /// seat's worktree until the seat hands it over again.
+    pub fn commit_stands(&self, item: &Item) -> bool {
+        match item.state {
+            ItemState::Merged { .. } => true,
+            ItemState::Done { .. } => {
+                self.handed_over.contains_key(&item.id) && !self.refused.contains(&item.id)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `item` is in `seat`'s review queue: it awaits the seat's
+    /// review ([`Item::awaits_review_by`]) and its commit stands to be
+    /// read ([`Self::commit_stands`]).
+    pub fn awaits_review_by(&self, item: &Item, seat: &crate::ids::AgentName) -> bool {
+        item.awaits_review_by(seat) && self.commit_stands(item)
+    }
+
+    /// Whether `item` would be in `seat`'s review queue but for its
+    /// commit, which does not stand yet: the seat that holds it is to
+    /// hand it over.
+    pub fn awaits_commit_for(&self, item: &Item, seat: &crate::ids::AgentName) -> bool {
+        item.awaits_review_by(seat) && !self.commit_stands(item)
     }
 
     /// Dependencies of `item` that have not merged. A superseded
@@ -466,6 +508,20 @@ impl State {
             .filter(|d| matches!(d.state, DecisionState::Open))
     }
 
+    /// Decisions that wait on someone, open or sent back to be written
+    /// again ([`DecisionState::is_pending`]), in the order raised.
+    pub fn pending_decisions(&self) -> impl Iterator<Item = &Decision> {
+        self.decisions.values().filter(|d| d.state.is_pending())
+    }
+
+    /// Decisions the person sent back to `by`, their raiser, that are
+    /// not yet written again, in the order raised.
+    pub fn sent_back_to<'a>(&'a self, by: &'a Actor) -> impl Iterator<Item = &'a Decision> {
+        self.decisions
+            .values()
+            .filter(move |d| matches!(d.state, DecisionState::SentBack { .. }) && d.by == *by)
+    }
+
     /// Items added to correct `item`'s merged work, in the order added.
     pub fn reworked_by(&self, item: ItemId) -> &[ItemId] {
         self.index.reworked_by.get(&item).map_or(&[], Vec::as_slice)
@@ -576,6 +632,7 @@ impl State {
                 // made only of a ready item (`crate::transitions::ITEM`),
                 // so no claim finds a hand-over standing.
                 self.handed_over.remove(item);
+                self.refused.remove(item);
             }
             Structure::ItemDone { item, evidence } => {
                 self.item_mut(seq, *item)?.state = ItemState::Done {
@@ -705,15 +762,22 @@ impl State {
             }
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
-            Structure::RunUsed { .. }
-            | Structure::MergeRefused { .. }
-            | Structure::MergeChecked { .. } => {}
+            Structure::RunUsed { .. } | Structure::MergeChecked { .. } => {}
+            // A refused merge is otherwise read from the log by what
+            // tells its seat; the state keeps only that the item's commit
+            // is to change (`refused`).
+            Structure::MergeRefused { item, .. } => {
+                self.refused.insert(*item);
+            }
             // The line of merges is read from the log by what makes the
             // merges; nothing in the state depends on it.
             Structure::MergeAsked { .. } | Structure::MergeLeft { .. } => {}
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => {}
+            // A check's start is read from the log by what says which
+            // check is running; the state keeps the run once it ends.
+            Structure::CheckStarted { .. } => {}
             // A record for counting the person's steps; the configuration
             // it names is not in the state.
             Structure::ConfigChanged { .. } => {}
@@ -731,6 +795,7 @@ impl State {
             }
             Structure::ItemHandedOver { item, .. } => {
                 self.handed_over.insert(*item, seq);
+                self.refused.remove(item);
             }
             Structure::SeatResumed { seat } => {
                 self.paused.remove(seat);
@@ -773,12 +838,14 @@ impl State {
                     class: *class,
                     by: by.clone(),
                     at: seq,
+                    worded: seq,
                     options: *options,
                     recommended: *recommended,
                     about: *about,
                     state: DecisionState::Open,
                     explained: None,
                     follow_up: FollowUp::Unrecorded,
+                    read: None,
                 };
                 self.decision_raised(raised);
             }
@@ -796,11 +863,45 @@ impl State {
                         cons: cons.clone(),
                     });
             }
+            Structure::DecisionRead {
+                decision,
+                by,
+                failed,
+            } => {
+                self.decision_mut(seq, *decision)?.read = Some(crate::primitives::Reading {
+                    at: seq,
+                    by: by.clone(),
+                    failed: failed.clone(),
+                });
+            }
+            // A refusal raised nothing: it is in the log to be counted.
+            Structure::DecisionRefused { .. } => {}
             Structure::DecisionTaken {
                 decision,
                 by,
                 chosen,
             } => self.decision_taken(seq, *decision, by, *chosen)?,
+            Structure::DecisionSentBack { decision, by } => {
+                self.decision_mut(seq, *decision)?.state = DecisionState::SentBack {
+                    by: by.clone(),
+                    at: seq,
+                };
+            }
+            Structure::DecisionRewritten {
+                decision,
+                options,
+                recommended,
+                ..
+            } => {
+                let d = self.decision_mut(seq, *decision)?;
+                d.worded = seq;
+                d.options = *options;
+                d.recommended = *recommended;
+                // The case it had was for the wording it replaces; the
+                // `DecisionExplained` written with it gives the new one.
+                d.explained = None;
+                d.state = DecisionState::Open;
+            }
             Structure::ItemCarries { item, decisions } => {
                 for d in decisions {
                     self.decision_mut(seq, *d)?;
@@ -926,6 +1027,7 @@ impl State {
             evidence,
             commit: commit.clone(),
         };
+        self.refused.remove(&item);
         Ok(())
     }
 

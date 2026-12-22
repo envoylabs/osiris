@@ -53,11 +53,7 @@ fn a_rendered_file_names_its_source_and_itself() {
 
 #[test]
 fn only_rendered_rules_files_are_rendered_again() {
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("ris-rules-again-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::scratch::dir("rules-again");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     let put = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
     let get = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
@@ -113,11 +109,7 @@ fn only_rendered_rules_files_are_rendered_again() {
 
 #[test]
 fn write_renders_into_the_file_and_says_whether_it_changed() {
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("ris-rules-file-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::scratch::dir("rules-file");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
     let (source, to) = (Path::new("docs/own.md"), Path::new("RULES.md"));
 

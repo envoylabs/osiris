@@ -2,6 +2,7 @@
 
 - Always check, never infer. State what was verified and how. What could not be checked is said to be unchecked, with what would check it, and is never given as fact.
 - Any action or work that a person does by hand and the program could do is a defect: design it away.
+- A decision put to the person is written for someone who has not followed the work, as the skill osiris-decide says.
 - Work intentionally: before settling how to do a thing, ask what other projects do and what best practice is. Departing from it is fine where common practice is the lowest common denominator, but it is done on purpose, and the reason is written down.
 
 ## How we judge code

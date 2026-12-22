@@ -182,28 +182,25 @@ pub fn brief(
     let mut lines = Vec::new();
     let mut decisions_json = Vec::new();
     for d in &decisions {
-        let (state, answer) = match &d.state {
-            DecisionState::Open => ("open", "waiting for the person".to_owned()),
-            DecisionState::Taken { chosen, at, .. } if *chosen >= d.options => (
-                "taken",
-                format!("{} ({})", l.text(*at, "other"), l.text(*at, "rationale")),
+        let answer = match &d.state {
+            DecisionState::Open => "waiting for the person".to_owned(),
+            DecisionState::SentBack { .. } => super::decision_standing(l, d),
+            DecisionState::Taken { at, .. } => format!(
+                "{} ({})",
+                super::decision_standing(l, d),
+                l.text(*at, "rationale")
             ),
-            DecisionState::Taken { chosen, at, .. } => (
-                "taken",
-                format!(
-                    "{} ({})",
-                    l.text(d.at, &format!("option.{chosen}")),
-                    l.text(*at, "rationale")
-                ),
-            ),
-            DecisionState::Superseded(by) => ("superseded", format!("see {by}")),
+            DecisionState::Superseded(by) => format!("see {by}"),
         };
         lines.push(format!(
             "  {} {} → {answer}\n",
             d.id,
-            l.text(d.at, "question")
+            l.text(d.worded, "question")
         ));
-        decisions_json.push(schema::BriefDecision { id: d.id, state });
+        decisions_json.push(schema::BriefDecision {
+            id: d.id,
+            state: d.state.name(),
+        });
     }
 
     let (text, kept) = fit(&Parts {
@@ -349,3 +346,7 @@ fn state_word(s: &ItemState) -> &'static str {
 #[cfg(test)]
 #[path = "tests/brief.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/brief_of_a_log.rs"]
+mod of_a_log_tests;

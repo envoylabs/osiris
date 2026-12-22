@@ -38,6 +38,11 @@ const READS_GIT: &[Role] = &[Role::Lead, Role::Builder, Role::Auditor];
 /// Every skill osiris ships, by name.
 pub const SHIPPED: &[Skill] = &[
     Skill {
+        name: ris_core::standard::SKILL,
+        text: include_str!("../../../skills/osiris-decide/SKILL.md"),
+        roles: Role::ALL,
+    },
+    Skill {
         name: "osiris-onboard",
         text: include_str!("../../../skills/osiris-onboard/SKILL.md"),
         roles: &[Role::Lead, Role::Builder],

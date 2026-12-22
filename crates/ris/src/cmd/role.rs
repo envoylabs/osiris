@@ -78,6 +78,22 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
             "record a review of the phase: an auditor does, once for each kind",
         );
     }
+    // So is the reading of a decision written for the person: the seats
+    // that write decisions do not grade them.
+    if let (
+        Cmd::Decision {
+            action: DecisionCmd::Read(_),
+        },
+        Some(role),
+    ) = (command, role_of(&name.0))
+        && role != Role::Auditor
+    {
+        return refuse(
+            &name.0,
+            role,
+            "record the reading of a decision: an auditor does, as it reads the phase's queue",
+        );
+    }
     // Tagging an item for a phase is planning: the person's, and the
     // advisor's beside them.
     if let (
@@ -122,9 +138,10 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 }
 
 /// What an advisor may not do with `command`, or `None` when it may:
-/// read, add an item, send a message, raise a substantive decision and
-/// explain it, follow a taken decision up, as anyone who may add an item
-/// may, and record a phase's push. A mechanical decision is taken as it is raised, which is
+/// read, add an item, send a message, raise a substantive decision,
+/// explain it and write it again when the person sends it back, follow a
+/// taken decision up, as anyone who may add an item
+/// may, record a phase's push, and run a tool that only reads. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
     match command {
@@ -150,6 +167,9 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Log { .. }
         | Cmd::Watch { .. }
         | Cmd::Scan { .. }
+        // Which tools it may run is the tool's declaration's to say
+        // (`ris::tools::refused`), read as the command runs.
+        | Cmd::Tool { .. }
         | Cmd::Audit {
             item: None,
             file: None,
@@ -169,6 +189,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         | Cmd::Decision {
             action:
                 DecisionCmd::Explain(_)
+                | DecisionCmd::Rewrite(_)
                 | DecisionCmd::FollowUps
                 | DecisionCmd::Follow { .. }
                 | DecisionCmd::Unfollow { .. }
@@ -189,3 +210,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
         _ => Some("change the harness"),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/role.rs"]
+mod tests;

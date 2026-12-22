@@ -83,6 +83,34 @@ pub fn gone_without(l: &Loaded, phase: PhaseId, skip: &[ReviewKind]) -> Vec<Revi
         .collect()
 }
 
+/// What the close of `phase` holds the reviews to: the kinds it goes
+/// without, recorded with it, or its refusal while a kind with no
+/// review recorded is not skipped. `skip` is the kinds its flags skip,
+/// `skip_spot` whether `--skip-spot-check` was given, and `auditors` the
+/// project's auditor seats, which the refusal names. The spot check is
+/// asked for while it is due ([`Loaded::spot_check_due`]); a kind that
+/// was done is never recorded as skipped.
+pub fn for_close(
+    l: &Loaded,
+    phase: PhaseId,
+    skip: &[ReviewKind],
+    skip_spot: bool,
+    auditors: &[&str],
+) -> Result<Vec<ReviewKind>, String> {
+    let spot_due = l.spot_check_due == Some(phase);
+    let missing: Vec<ReviewKind> = asked(l, phase, skip)
+        .into_iter()
+        .chain((spot_due && !skip_spot).then_some(ReviewKind::SpotCheck))
+        .collect();
+    if !missing.is_empty() {
+        return Err(refusal(phase, &missing, auditors));
+    }
+    Ok(gone_without(l, phase, skip)
+        .into_iter()
+        .chain(spot_due.then_some(ReviewKind::SpotCheck))
+        .collect())
+}
+
 /// The line a close gives for the kinds it went without, or nothing
 /// where it went without none.
 pub fn closed_without(kinds: &[ReviewKind]) -> String {

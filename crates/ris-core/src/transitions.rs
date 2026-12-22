@@ -24,6 +24,8 @@ pub enum CommandKind {
     /// Raising a substantive decision: queued, the item is set aside.
     RaiseSubstantive,
     Decide,
+    /// Recording that a check began to run against an item.
+    CheckStarted,
     /// Recording a check's run against an item.
     CheckRan,
     /// Recording a run of a check that runs after merges, on the head of
@@ -55,6 +57,18 @@ pub enum CommandKind {
     /// Attaching the full case for an open decision: pros and cons per
     /// option and why the recommendation holds.
     Explain,
+    /// The person sending an open decision back to its raiser as
+    /// unclear.
+    SendBack,
+    /// The raiser writing a decision sent back to it again: its
+    /// question, its options and its case.
+    Rewrite,
+    /// An auditor recording its reading of an open decision against the
+    /// points of the standard that only a reader checks.
+    ReadDecision,
+    /// Recording that a substantive decision was refused as a seat
+    /// raised it, for how it was written.
+    RaiseRefused,
     /// The person replacing an item that has not been started with
     /// another.
     Supersede,
@@ -115,6 +129,7 @@ impl CommandKind {
         Self::RaiseMechanical,
         Self::RaiseSubstantive,
         Self::Decide,
+        Self::CheckStarted,
         Self::CheckRan,
         Self::PhaseCheckRan,
         Self::MergeRefused,
@@ -130,6 +145,10 @@ impl CommandKind {
         Self::Release,
         Self::Audit,
         Self::Explain,
+        Self::SendBack,
+        Self::Rewrite,
+        Self::ReadDecision,
+        Self::RaiseRefused,
         Self::Supersede,
         Self::Retire,
         Self::BringIn,
@@ -194,12 +213,14 @@ impl PhaseStateKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DecisionStateKind {
     Open,
+    SentBack,
     Taken,
     Superseded,
 }
 
 impl DecisionStateKind {
-    pub const ALL: &[DecisionStateKind] = &[Self::Open, Self::Taken, Self::Superseded];
+    pub const ALL: &[DecisionStateKind] =
+        &[Self::Open, Self::SentBack, Self::Taken, Self::Superseded];
 }
 
 /// What a command does to a state. Commands not listed for a state are
@@ -220,6 +241,7 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         (S::Ready, C::Claim, Move::To(S::Claimed)),
         (S::Claimed, C::RaiseMechanical, Move::Stay),
         (S::Claimed, C::RaiseSubstantive, Move::To(S::Blocked)),
+        (S::Claimed, C::CheckStarted, Move::Stay),
         (S::Claimed, C::CheckRan, Move::Stay),
         (S::Claimed, C::Done, Move::To(S::Done)),
         // An item is handed over claimed, for its checks to run; or done,
@@ -234,6 +256,7 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         (S::Blocked, C::Decide, Move::To(S::Ready)),
         // Checks may run again on a done item (the merge runs them
         // all); its state does not change.
+        (S::Done, C::CheckStarted, Move::Stay),
         (S::Done, C::CheckRan, Move::Stay),
         // A merge records the commit it vetted and checked before it
         // puts it on the branch; the item is merged by the record of
@@ -303,6 +326,15 @@ pub const DECISION: &[(DecisionStateKind, CommandKind, Move<DecisionStateKind>)]
         // An open decision can be explained, and explained again: the
         // latest explanation is the one shown.
         (S::Open, C::Explain, Move::Stay),
+        // The person may send an open decision back as unclear; it is
+        // out of their queue, and not taken, until its raiser writes it
+        // again, which puts it back in the queue.
+        (S::Open, C::SendBack, Move::To(S::SentBack)),
+        (S::SentBack, C::Rewrite, Move::To(S::Open)),
+        // An auditor reads a decision while it is in the person's queue,
+        // and again when its case is replaced; reading changes nothing
+        // of it.
+        (S::Open, C::ReadDecision, Move::Stay),
         // Taken and Superseded: nothing. A new decision supersedes.
     ]
 };
