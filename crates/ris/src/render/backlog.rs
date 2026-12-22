@@ -105,7 +105,7 @@ fn groups(l: &Loaded, waiting: &[&Item]) -> Vec<schema::BacklogGroup> {
                 .rows()
                 .into_iter()
                 .map(|r| schema::TreeLine {
-                    id: r.node.to_string(),
+                    id: r.node.text(),
                     branch: r.branch,
                     above: r.above,
                 })

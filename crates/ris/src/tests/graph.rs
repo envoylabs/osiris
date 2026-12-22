@@ -17,7 +17,7 @@ fn a_rework_is_drawn_apart_from_a_dependency_and_a_decision() {
         whole: false,
     };
     assert_eq!(
-        g.lines(&|n| format!("{n}  x")),
+        g.lines(&|n| format!("{}  x", n.text())),
         vec![
             "D-1  x",
             "└╌╌ I-3  x",
@@ -46,7 +46,7 @@ fn a_cycle_is_drawn_with_every_node_and_edge() {
         edges,
         whole: false,
     };
-    let lines = g.lines(&|n| format!("{n}  x"));
+    let lines = g.lines(&|n| format!("{}  x", n.text()));
     assert_eq!(
         lines,
         vec![

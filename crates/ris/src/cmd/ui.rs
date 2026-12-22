@@ -81,8 +81,8 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
     // The map of the open phase, followed the same way on a thread of
     // its own. A first build that fails is not this command's failure:
     // the map's view says why, and the progress is shown all the same.
-    let mut map = ris::map_live::Follower::new(Project::open(&p.root)?);
-    let _ = map.look(ris::progress::Moment::now());
+    let (map, _) =
+        ris::map_live::Follower::new(Project::open(&p.root)?).looked(ris::progress::Moment::now());
     let latest_map = map.latest();
     let Some(first_map) = latest_map.document() else {
         unreachable!("the first look leaves a document, built or not");

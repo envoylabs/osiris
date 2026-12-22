@@ -1,5 +1,11 @@
 use super::*;
 
+/// The coloured spans of a file's lines, by definitions loaded for the
+/// call.
+fn tokens(path: &str, text: &str) -> Option<Vec<Vec<Span>>> {
+    Syntaxes::load().tokens(path, text)
+}
+
 /// The coloured text of each line of a file, with its kind: what the
 /// spans cover, cut from the line as the page cuts it, by UTF-16 code
 /// units.
@@ -200,10 +206,11 @@ fn every_line_has_an_entry_and_no_span_runs_past_its_line() {
 fn a_file_of_no_known_language_is_not_coloured() {
     assert_eq!(tokens("notes/a.unknown-kind", "let x = 1;\n"), None);
     assert_eq!(tokens("LICENSE-OF-NO-KIND", "let x = 1;\n"), None);
-    assert!(!known("a.unknown-kind"));
+    let syntaxes = Syntaxes::load();
+    assert!(!syntaxes.known("a.unknown-kind"));
     // By the whole name, and by what follows the last dot.
     for path in ["Makefile", "deep/in/Makefile", "a.b.rs", "x.kt", "x.swift"] {
-        assert!(known(path), "{path}");
+        assert!(syntaxes.known(path), "{path}");
     }
 }
 
@@ -284,7 +291,7 @@ fn a_map_s_colours_are_each_side_s_own_and_only_for_lines_drawn() {
     map.call_graph
         .functions
         .push(function("unseen", 6, 6, false));
-    let colours = of_map(&map, &old, &new);
+    let colours = Syntaxes::load().of_map(&map, &old, &new);
     assert_eq!(
         colours.keys().collect::<Vec<_>>(),
         ["src/a.rs", "src/b.rs"],

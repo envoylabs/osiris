@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 
+use itertools::{Either, Itertools};
 use tree_sitter::{Node, Parser};
 
 /// One function: its name as a reader finds it (a method with its type
@@ -94,27 +95,85 @@ pub fn parse(language: &str, path: &str, text: &str) -> Option<Parsed> {
         "clojure" => tree_sitter_clojure_orchard::LANGUAGE.into(),
         _ => return None,
     };
+    // Mutable by interface: `tree_sitter::Parser::set_language` and
+    // `tree_sitter::Parser::parse` take the parser through `&mut`.
     let mut parser = Parser::new();
     parser.set_language(&grammar).ok()?;
     let tree = parser.parse(text, None)?;
     let src = text.as_bytes();
     let root = tree.root_node();
-    let mut out = Parsed::default();
-    match language {
-        "rust" => rust(root, src, &mut out),
-        "typescript" => typescript(root, src, &mut out),
-        "go" => go(root, src, &mut out),
-        _ => clojure(root, src, &mut out),
+    Some(Parsed::of(match language {
+        "rust" => rust(root, src),
+        "typescript" => typescript(root, src),
+        "go" => go(root, src),
+        _ => clojure(root, src),
+    }))
+}
+
+/// One thing a file's parse finds.
+enum Found {
+    Function(Function),
+    Reference(Reference),
+    Call(Call),
+    Import(String),
+    /// The namespace a Clojure `ns` form declares, where it names one.
+    Namespace(Option<String>),
+}
+
+impl Parsed {
+    /// What was found, each kind in the order [`Parsed`] gives it.
+    fn of(found: Vec<Found>) -> Self {
+        let each = |pick: fn(&Found) -> Option<&String>| -> Vec<String> {
+            found
+                .iter()
+                .filter_map(pick)
+                .cloned()
+                .sorted()
+                .dedup()
+                .collect()
+        };
+        Self {
+            functions: found
+                .iter()
+                .filter_map(|f| match f {
+                    Found::Function(function) => Some(function.clone()),
+                    _ => None,
+                })
+                .sorted_by(|a, b| (a.start, a.end, &a.name).cmp(&(b.start, b.end, &b.name)))
+                .collect(),
+            references: found
+                .iter()
+                .filter_map(|f| match f {
+                    Found::Reference(reference) => Some(reference.clone()),
+                    _ => None,
+                })
+                .sorted()
+                .dedup()
+                .collect(),
+            calls: found
+                .iter()
+                .filter_map(|f| match f {
+                    Found::Call(call) => Some(call.clone()),
+                    _ => None,
+                })
+                .sorted()
+                .dedup()
+                .collect(),
+            // The last `ns` form's, where a file has more than one.
+            namespace: found
+                .iter()
+                .rev()
+                .find_map(|f| match f {
+                    Found::Namespace(namespace) => Some(namespace.clone()),
+                    _ => None,
+                })
+                .flatten(),
+            imports: each(|f| match f {
+                Found::Import(import) => Some(import),
+                _ => None,
+            }),
+        }
     }
-    out.functions
-        .sort_by(|a, b| (a.start, a.end, &a.name).cmp(&(b.start, b.end, &b.name)));
-    out.references.sort();
-    out.references.dedup();
-    out.calls.sort();
-    out.calls.dedup();
-    out.imports.sort();
-    out.imports.dedup();
-    Some(out)
 }
 
 /// Whether a name starts as a type does: with a capital letter.
@@ -267,15 +326,42 @@ fn last_line(n: Node) -> u64 {
     n.end_position().row as u64 + 1
 }
 
-/// Visit `node` and, while `f` says so, what it holds, in order.
-fn walk<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>) -> bool) {
-    if !f(node) {
-        return;
-    }
+/// What `node` holds directly, in order.
+fn children<'t>(node: Node<'t>) -> Vec<Node<'t>> {
+    // Mutable by interface: `tree_sitter::Node::children` takes the
+    // cursor it steps with through `&mut`.
     let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        walk(child, f);
+    node.children(&mut cursor).collect()
+}
+
+/// What `node` holds directly that the grammar names, in order.
+fn named_children<'t>(node: Node<'t>) -> Vec<Node<'t>> {
+    // Mutable by interface: `tree_sitter::Node::named_children` takes
+    // the cursor it steps with through `&mut`.
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).collect()
+}
+
+/// What `node` holds directly in its field `field`, in order.
+fn children_in<'t>(node: Node<'t>, field: &str) -> Vec<Node<'t>> {
+    // Mutable by interface: `tree_sitter::Node::children_by_field_name`
+    // takes the cursor it steps with through `&mut`.
+    let mut cursor = node.walk();
+    node.children_by_field_name(field, &mut cursor).collect()
+}
+
+/// What `visit` finds at `node` and, where it says to go into the node,
+/// in what the node holds, in the order written. `visit` gives what it
+/// finds at a node, and whether to go into it.
+fn found_in<'t, T>(node: Node<'t>, visit: &dyn Fn(Node<'t>) -> (Vec<T>, bool)) -> Vec<T> {
+    let (found, enter) = visit(node);
+    if !enter {
+        return found;
     }
+    let within = children(node)
+        .into_iter()
+        .flat_map(|child| found_in(child, visit));
+    found.into_iter().chain(within).collect()
 }
 
 /// The nearest enclosing node of one of `kinds`, if any.
@@ -322,39 +408,34 @@ const TYPESCRIPT_BINDERS: &[(&str, &str)] = &[
 /// language: once is a name with one meaning throughout; more is a name
 /// shadowed or bound again, whose meaning at a line takes the scopes.
 fn bindings(scope: Node, name: &str, src: &[u8], binders: &[(&str, &str)]) -> usize {
-    let named = |pattern: Node| {
-        let mut n = 0;
-        walk(pattern, &mut |c| {
-            if c.kind().contains("identifier") && text(c, src) == name {
-                n += 1;
-            }
-            true
-        });
-        n
+    // How many times a pattern names it.
+    let named = |pattern: Node| -> usize {
+        found_in(pattern, &|c| {
+            let names = c.kind().contains("identifier") && text(c, src) == name;
+            (vec![usize::from(names)], true)
+        })
+        .into_iter()
+        .sum()
     };
-    let mut count = 0;
-    walk(scope, &mut |n| {
-        for (kind, field) in binders {
-            if n.kind() != *kind {
-                continue;
-            }
-            let mut cursor = n.walk();
-            if field.is_empty() {
-                count += n
-                    .named_children(&mut cursor)
-                    .filter(|c| c.kind() != "parameter")
-                    .map(named)
-                    .sum::<usize>();
-            } else {
-                count += n
-                    .children_by_field_name(field, &mut cursor)
-                    .map(named)
-                    .sum::<usize>();
-            }
-        }
-        true
-    });
-    count
+    // The patterns a node binds by.
+    let patterns = |n: Node| -> Vec<usize> {
+        binders
+            .iter()
+            .filter(|(kind, _)| n.kind() == *kind)
+            .flat_map(|(_, field)| {
+                if field.is_empty() {
+                    named_children(n)
+                        .into_iter()
+                        .filter(|c| c.kind() != "parameter")
+                        .collect()
+                } else {
+                    children_in(n, field)
+                }
+            })
+            .map(named)
+            .collect()
+    };
+    found_in(scope, &|n| (patterns(n), true)).into_iter().sum()
 }
 
 /// A type as a name: no generics, no pointer or reference marks.
@@ -386,103 +467,114 @@ fn resolve(name: &str, sep: &str, aliases: &BTreeMap<String, String>) -> String 
 
 // ---- Rust ----
 
-fn rust(root: Node, src: &[u8], out: &mut Parsed) {
-    let mut aliases = BTreeMap::new();
-    walk(root, &mut |n| {
-        if n.kind() == "use_declaration" {
-            if let Some(arg) = n.child_by_field_name("argument") {
-                rust_use(arg, "", src, &mut aliases);
-            }
-            return false;
+fn rust(root: Node, src: &[u8]) -> Vec<Found> {
+    let aliases: BTreeMap<String, String> = found_in(root, &|n| {
+        if n.kind() != "use_declaration" {
+            return (Vec::new(), true);
         }
-        true
-    });
-    walk(root, &mut |n| {
-        match n.kind() {
-            "use_declaration" | "mod_item" if n.child_by_field_name("body").is_none() => {
-                return false;
-            }
-            "function_item" => {
-                if let Some(name) = n.child_by_field_name("name") {
-                    let owner = rust_owner(n);
-                    let name = text(name, src);
-                    out.functions.push(Function {
-                        name: match owner {
-                            Some(o) => format!("{}::{name}", bare_type(text(o, src))),
-                            None => name.to_owned(),
-                        },
-                        start: first_line(n),
-                        end: last_line(n),
-                    });
-                }
-            }
-            "call_expression" => {
-                if let Some(mut callee) = n.child_by_field_name("function") {
-                    if callee.kind() == "generic_function"
-                        && let Some(inner) = callee.child_by_field_name("function")
-                    {
-                        callee = inner;
-                    }
-                    if let Some(call) = rust_call(callee, src, &aliases) {
-                        out.calls.push(call);
-                    }
-                }
-            }
-            "scoped_identifier" | "scoped_type_identifier" => {
-                // The whole path once; the shorter paths inside it are
-                // not visited.
-                let name: String = text(n, src).split_whitespace().collect();
-                out.references.push(Reference {
+        let named = n
+            .child_by_field_name("argument")
+            .map_or_else(Vec::new, |arg| rust_use(arg, "", src));
+        (named, false)
+    })
+    .into_iter()
+    .collect();
+    found_in(root, &|n| rust_found(n, src, &aliases))
+}
+
+/// What a Rust file's parse finds at `n`, and whether to go into it.
+fn rust_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Vec<Found>, bool) {
+    match n.kind() {
+        "use_declaration" | "mod_item" if n.child_by_field_name("body").is_none() => {
+            (Vec::new(), false)
+        }
+        "function_item" => {
+            let function = n.child_by_field_name("name").map(|name| {
+                let name = text(name, src);
+                Found::Function(Function {
+                    name: match rust_owner(n) {
+                        Some(o) => format!("{}::{name}", bare_type(text(o, src))),
+                        None => name.to_owned(),
+                    },
+                    start: first_line(n),
+                    end: last_line(n),
+                })
+            });
+            (function.into_iter().collect(), true)
+        }
+        "call_expression" => {
+            let call = n
+                .child_by_field_name("function")
+                .map(|callee| {
+                    // `f::<T>(..)` calls `f`.
+                    Some(callee)
+                        .filter(|c| c.kind() == "generic_function")
+                        .and_then(|c| c.child_by_field_name("function"))
+                        .unwrap_or(callee)
+                })
+                .and_then(|callee| rust_call(callee, src, aliases))
+                .map(Found::Call);
+            (call.into_iter().collect(), true)
+        }
+        "scoped_identifier" | "scoped_type_identifier" => {
+            // The whole path once; the shorter paths inside it are not
+            // visited.
+            let name: String = text(n, src).split_whitespace().collect();
+            let reference = Found::Reference(Reference {
+                line: first_line(n),
+                name: resolve(&name, "::", aliases),
+            });
+            (vec![reference], false)
+        }
+        "token_tree" => (rust_token_paths(n, src, aliases), true),
+        "identifier" => {
+            // A function called by a name a `use` line brought in.
+            let called = n.parent().is_some_and(|p| {
+                p.kind() == "call_expression" && p.child_by_field_name("function") == Some(n)
+            });
+            let reference = aliases.get(text(n, src)).filter(|_| called).map(|full| {
+                Found::Reference(Reference {
                     line: first_line(n),
-                    name: resolve(&name, "::", &aliases),
-                });
-                return false;
-            }
-            "token_tree" => {
-                // A macro's arguments are tokens, not expressions: a
-                // path in them is identifiers joined by `::` tokens.
-                let mut cursor = n.walk();
-                let tokens: Vec<Node> = n.children(&mut cursor).collect();
-                let mut i = 0;
-                while i < tokens.len() {
-                    if tokens[i].kind() != "identifier" {
-                        i += 1;
-                        continue;
-                    }
-                    let mut path = vec![text(tokens[i], src)];
-                    let mut j = i + 1;
-                    while j + 1 < tokens.len()
-                        && tokens[j].kind() == "::"
-                        && tokens[j + 1].kind() == "identifier"
-                    {
-                        path.push(text(tokens[j + 1], src));
-                        j += 2;
-                    }
-                    if path.len() > 1 {
-                        out.references.push(Reference {
-                            line: first_line(tokens[i]),
-                            name: resolve(&path.join("::"), "::", &aliases),
-                        });
-                    }
-                    i = j;
-                }
-            }
-            "identifier" => {
-                // A function called by a name a `use` line brought in.
-                if n.parent().is_some_and(|p| {
-                    p.kind() == "call_expression" && p.child_by_field_name("function") == Some(n)
-                }) && let Some(full) = aliases.get(text(n, src))
-                {
-                    out.references.push(Reference {
-                        line: first_line(n),
-                        name: full.clone(),
-                    });
-                }
-            }
-            _ => {}
+                    name: full.clone(),
+                })
+            });
+            (reference.into_iter().collect(), true)
         }
-        true
-    });
+        _ => (Vec::new(), true),
+    }
+}
+
+/// The paths among a macro's arguments, which are tokens and not
+/// expressions: a path in them is identifiers joined by `::` tokens. A
+/// run of them is one path, an identifier alone is none.
+fn rust_token_paths(tree: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> Vec<Found> {
+    let tokens = children(tree);
+    // Whether the token at `i` goes on a path: an identifier after `::`
+    // after an identifier that is itself on the path or begins it.
+    let joins = |i: usize| {
+        i >= 2
+            && tokens[i].kind() == "identifier"
+            && tokens[i - 1].kind() == "::"
+            && tokens[i - 2].kind() == "identifier"
+    };
+    // A path begins at an identifier that goes on no path before it, and
+    // runs for as long as the tokens two on from it go on.
+    (0..tokens.len())
+        .filter(|i| tokens[*i].kind() == "identifier" && !joins(*i))
+        .filter_map(|i| {
+            let rest = (i + 2..tokens.len())
+                .step_by(2)
+                .take_while(|j| joins(*j))
+                .map(|j| text(tokens[j], src));
+            let path: Vec<&str> = std::iter::once(text(tokens[i], src)).chain(rest).collect();
+            (path.len() > 1).then(|| {
+                Found::Reference(Reference {
+                    line: first_line(tokens[i]),
+                    name: resolve(&path.join("::"), "::", aliases),
+                })
+            })
+        })
+        .collect()
 }
 
 /// The module a `use` line says `name` comes from, when one brought it
@@ -524,14 +616,13 @@ fn rust_call(callee: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> Op
         // `crate::store::load(..)`, `Store::new(..)`.
         "scoped_identifier" => {
             let path: String = text(callee, src).split_whitespace().collect();
-            let mut full = resolve(&path, "::", aliases);
+            let resolved = resolve(&path, "::", aliases);
             // `Self` is the type of the `impl` it is written in.
-            if let Some(rest) = full.strip_prefix("Self::")
-                && let Some(ty) =
-                    enclosing(callee, &["impl_item"]).and_then(|i| i.child_by_field_name("type"))
-            {
-                full = format!("{}::{rest}", bare_type(text(ty, src)));
-            }
+            let own = resolved.strip_prefix("Self::").and_then(|rest| {
+                let ty = enclosing(callee, &["impl_item"])?.child_by_field_name("type")?;
+                Some(format!("{}::{rest}", bare_type(text(ty, src))))
+            });
+            let full = own.unwrap_or(resolved);
             let segments: Vec<&str> = full.split("::").collect();
             let (name, module) = match segments.as_slice() {
                 [.., ty, f] if is_type(ty) => {
@@ -644,58 +735,55 @@ fn rust_receiver(value: Node, src: &[u8]) -> Option<String> {
     }
     // The nearest closure or function that takes the name says its type;
     // a closure's parameter with no type written says nothing.
-    let mut at = value.parent();
-    let mut function = None;
-    while let Some(n) = at {
-        if matches!(n.kind(), "closure_expression" | "function_item")
-            && let Some(parameters) = n.child_by_field_name("parameters")
-        {
-            let mut cursor = parameters.walk();
-            for p in parameters.named_children(&mut cursor) {
-                let pattern = if p.kind() == "parameter" {
-                    p.child_by_field_name("pattern")
-                } else {
-                    Some(p)
-                };
-                if pattern.and_then(|b| rust_binding(b, src)) == Some(name) {
-                    return rust_type(p.child_by_field_name("type")?, src);
-                }
-            }
-        }
-        if n.kind() == "function_item" {
-            function = Some(n);
-            break;
-        }
-        at = n.parent();
+    // What the call is written in, from the nearest out to the function.
+    let around_call: Vec<Node> = std::iter::successors(value.parent(), |n| n.parent())
+        .take_while_inclusive(|n| n.kind() != "function_item")
+        .collect();
+    let binds = |p: &Node| {
+        let pattern = if p.kind() == "parameter" {
+            p.child_by_field_name("pattern")
+        } else {
+            Some(*p)
+        };
+        pattern.and_then(|b| rust_binding(b, src)) == Some(name)
+    };
+    let parameter = around_call
+        .iter()
+        .filter(|n| matches!(n.kind(), "closure_expression" | "function_item"))
+        .filter_map(|n| n.child_by_field_name("parameters"))
+        .flat_map(named_children)
+        .find(binds);
+    if let Some(p) = parameter {
+        return rust_type(p.child_by_field_name("type")?, src);
     }
+    let function = *around_call.last().filter(|n| n.kind() == "function_item")?;
     // The `let` of the name above the call, in a block the call is in.
     let around = |n: Node| {
         n.parent().is_some_and(|b| {
             b.start_byte() <= value.start_byte() && value.end_byte() <= b.end_byte()
         })
     };
-    let mut found = None;
-    walk(function?, &mut |n| {
+    // The type each such `let` gives the name, in the order written: the
+    // last one above the call is the one the call sees.
+    let typed = found_in(function, &|n| {
         if n.start_byte() >= value.start_byte() {
-            return false;
+            return (Vec::new(), false);
         }
-        if n.kind() == "let_declaration"
+        let is_the_let = n.kind() == "let_declaration"
             && n.end_byte() <= value.start_byte()
             && around(n)
             && n.child_by_field_name("pattern")
                 .and_then(|b| rust_binding(b, src))
-                == Some(name)
-        {
-            found = Some(match n.child_by_field_name("type") {
-                Some(t) => rust_type(t, src),
-                None => n
-                    .child_by_field_name("value")
-                    .and_then(|v| rust_value_type(v, src)),
-            });
-        }
-        true
+                == Some(name);
+        let ty = is_the_let.then(|| match n.child_by_field_name("type") {
+            Some(t) => rust_type(t, src),
+            None => n
+                .child_by_field_name("value")
+                .and_then(|v| rust_value_type(v, src)),
+        });
+        (ty.into_iter().collect(), true)
     });
-    found.flatten()
+    typed.into_iter().last().flatten()
 }
 
 fn join_rust(prefix: &str, s: &str) -> String {
@@ -708,48 +796,46 @@ fn join_rust(prefix: &str, s: &str) -> String {
 
 /// A `use` tree's names: the last segment of each path (or its `as`
 /// name) to the whole path.
-fn rust_use(n: Node, prefix: &str, src: &[u8], aliases: &mut BTreeMap<String, String>) {
+/// Each is a name and the path it stands for, in the order written.
+fn rust_use(n: Node, prefix: &str, src: &[u8]) -> Vec<(String, String)> {
     match n.kind() {
         "scoped_identifier" | "identifier" | "crate" | "super" => {
             let full = join_rust(prefix, &text(n, src).split_whitespace().collect::<String>());
             let last = full.rsplit("::").next().unwrap_or(&full).to_owned();
-            aliases.insert(last, full);
+            vec![(last, full)]
         }
         // `self` in a list names the list's own path.
         "self" if !prefix.is_empty() => {
             let last = prefix.rsplit("::").next().unwrap_or(prefix).to_owned();
-            aliases.insert(last, prefix.to_owned());
+            vec![(last, prefix.to_owned())]
         }
-        "use_as_clause" => {
-            if let (Some(path), Some(alias)) = (
-                n.child_by_field_name("path"),
-                n.child_by_field_name("alias"),
-            ) {
+        "use_as_clause" => n
+            .child_by_field_name("path")
+            .zip(n.child_by_field_name("alias"))
+            .map(|(path, alias)| {
                 let path: String = text(path, src).split_whitespace().collect();
                 let full = if path == "self" {
                     prefix.to_owned()
                 } else {
                     join_rust(prefix, &path)
                 };
-                aliases.insert(text(alias, src).to_owned(), full);
-            }
-        }
+                (text(alias, src).to_owned(), full)
+            })
+            .into_iter()
+            .collect(),
         "scoped_use_list" => {
             let inner = match n.child_by_field_name("path") {
                 Some(p) => join_rust(prefix, &text(p, src).split_whitespace().collect::<String>()),
                 None => prefix.to_owned(),
             };
-            if let Some(list) = n.child_by_field_name("list") {
-                rust_use(list, &inner, src, aliases);
-            }
+            n.child_by_field_name("list")
+                .map_or_else(Vec::new, |list| rust_use(list, &inner, src))
         }
-        "use_list" => {
-            let mut cursor = n.walk();
-            for child in n.named_children(&mut cursor) {
-                rust_use(child, prefix, src, aliases);
-            }
-        }
-        _ => {}
+        "use_list" => named_children(n)
+            .into_iter()
+            .flat_map(|child| rust_use(child, prefix, src))
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -767,9 +853,9 @@ fn member_chain(n: Node, src: &[u8]) -> Option<Vec<String>> {
     match n.kind() {
         "identifier" | "property_identifier" => Some(vec![text(n, src).to_owned()]),
         "member_expression" => {
-            let mut chain = member_chain(n.child_by_field_name("object")?, src)?;
-            chain.push(text(n.child_by_field_name("property")?, src).to_owned());
-            Some(chain)
+            let object = member_chain(n.child_by_field_name("object")?, src)?;
+            let property = text(n.child_by_field_name("property")?, src).to_owned();
+            Some(object.into_iter().chain([property]).collect())
         }
         _ => None,
     }
@@ -798,21 +884,12 @@ fn typescript_parameter(name: Node, src: &[u8]) -> Option<String> {
     {
         return None;
     }
-    let mut at = name.parent();
-    while let Some(n) = at {
-        if let Some(parameters) = n.child_by_field_name("parameters") {
-            let mut cursor = parameters.walk();
-            for p in parameters.named_children(&mut cursor) {
-                if p.child_by_field_name("pattern").map(|b| text(b, src)) != Some(wanted) {
-                    continue;
-                }
-                let ty = p.child_by_field_name("type")?.named_child(0)?;
-                return (ty.kind() == "type_identifier").then(|| text(ty, src).to_owned());
-            }
-        }
-        at = n.parent();
-    }
-    None
+    let parameter = std::iter::successors(name.parent(), |n| n.parent())
+        .filter_map(|n| n.child_by_field_name("parameters"))
+        .flat_map(named_children)
+        .find(|p| p.child_by_field_name("pattern").map(|b| text(b, src)) == Some(wanted))?;
+    let ty = parameter.child_by_field_name("type")?.named_child(0)?;
+    (ty.kind() == "type_identifier").then(|| text(ty, src).to_owned())
 }
 
 /// The name of the class `n` is written in, when it is in one that has
@@ -826,89 +903,113 @@ fn typescript_class<'a>(n: Node, src: &'a [u8]) -> Option<&'a str> {
     .map(|c| text(c, src))
 }
 
-fn typescript(root: Node, src: &[u8], out: &mut Parsed) {
-    // Each imported name: the module, and the member it names (none for
-    // a default or namespace import, or a `require`).
-    let mut imports: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
-    walk(root, &mut |n| {
-        match n.kind() {
-            "import_statement" => {
-                let Some(source) = n.child_by_field_name("source") else {
-                    return false;
-                };
-                let module = module_name(text(source, src));
-                out.imports.push(module.clone());
-                walk(n, &mut |c| {
-                    match c.kind() {
-                        // `import fs from "fs"`: the default export.
-                        // `import * as fs from "fs"`.
-                        "import_clause" | "namespace_import" => {
-                            let mut cursor = c.walk();
-                            for d in c.named_children(&mut cursor) {
-                                if d.kind() == "identifier" {
-                                    imports.insert(text(d, src).to_owned(), (module.clone(), None));
-                                }
-                            }
-                        }
-                        // `import { readFile as read } from "fs"`.
-                        "import_specifier" => {
-                            if let Some(name) = c.child_by_field_name("name") {
-                                let local = c.child_by_field_name("alias").unwrap_or(name);
-                                imports.insert(
-                                    text(local, src).to_owned(),
-                                    (module.clone(), Some(text(name, src).to_owned())),
-                                );
-                            }
-                        }
-                        _ => {}
-                    }
-                    true
-                });
-                false
-            }
-            // `const fs = require("fs")`.
-            "variable_declarator" => {
-                if let (Some(name), Some(value)) = (
-                    n.child_by_field_name("name"),
-                    n.child_by_field_name("value"),
-                ) && name.kind() == "identifier"
-                    && value.kind() == "call_expression"
-                    && value
-                        .child_by_field_name("function")
-                        .is_some_and(|f| text(f, src) == "require")
-                    && let Some(args) = value.child_by_field_name("arguments")
-                    && let Some(first) = args.named_child(0)
-                    && first.kind() == "string"
-                {
-                    imports.insert(
-                        text(name, src).to_owned(),
-                        (module_name(text(first, src)), None),
-                    );
-                }
-                true
-            }
-            // `export { save } from "./store"`.
-            "export_statement" => {
-                if let Some(source) = n.child_by_field_name("source") {
-                    out.imports.push(module_name(text(source, src)));
-                }
-                true
-            }
-            // `require("./store")` wherever it is, and `import("./store")`.
-            "call_expression" => {
-                if let Some(f) = n.child_by_field_name("function")
-                    && matches!(text(f, src), "require" | "import")
-                    && let Some(args) = n.child_by_field_name("arguments")
-                    && let Some(first) = args.named_child(0)
-                    && first.kind() == "string"
-                {
-                    out.imports.push(module_name(text(first, src)));
-                }
-                true
-            }
-            _ => true,
-        }
+/// What a file's imports give: a module the file imports, as it names
+/// it, or a name the file then uses, with what the import says of it.
+enum Imported<T> {
+    Module(String),
+    Name(String, T),
+}
+
+/// What `found` gives: the modules as the imports of a file's parse,
+/// and what each name stands for. A name given twice stands for what it
+/// was given last.
+fn imported<T>(found: Vec<Imported<T>>) -> (Vec<Found>, BTreeMap<String, T>) {
+    let (modules, names): (Vec<_>, Vec<_>) = found.into_iter().partition_map(|i| match i {
+        Imported::Module(module) => Either::Left(Found::Import(module)),
+        Imported::Name(name, means) => Either::Right((name, means)),
     });
+    (modules, names.into_iter().collect())
+}
+
+/// The string a call is given first, where its first argument is one.
+fn first_string<'t>(call: Node<'t>) -> Option<Node<'t>> {
+    call.child_by_field_name("arguments")?
+        .named_child(0)
+        .filter(|first| first.kind() == "string")
+}
+
+/// An imported name's module, and the member it names: none for a
+/// default or namespace import, or a `require`.
+type TypescriptImport = (String, Option<String>);
+
+/// The names an `import` of `module` brings in, where `c` is a part of
+/// it that names any.
+fn typescript_import_names(c: Node, module: &str, src: &[u8]) -> Vec<Imported<TypescriptImport>> {
+    match c.kind() {
+        // `import fs from "fs"`: the default export.
+        // `import * as fs from "fs"`.
+        "import_clause" | "namespace_import" => named_children(c)
+            .into_iter()
+            .filter(|d| d.kind() == "identifier")
+            .map(|d| Imported::Name(text(d, src).to_owned(), (module.to_owned(), None)))
+            .collect(),
+        // `import { readFile as read } from "fs"`.
+        "import_specifier" => c
+            .child_by_field_name("name")
+            .map(|name| {
+                let local = c.child_by_field_name("alias").unwrap_or(name);
+                let member = Some(text(name, src).to_owned());
+                Imported::Name(text(local, src).to_owned(), (module.to_owned(), member))
+            })
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What a TypeScript file imports at `n`, and whether to go into it.
+fn typescript_imported(n: Node, src: &[u8]) -> (Vec<Imported<TypescriptImport>>, bool) {
+    match n.kind() {
+        "import_statement" => {
+            let Some(source) = n.child_by_field_name("source") else {
+                return (Vec::new(), false);
+            };
+            let module = module_name(text(source, src));
+            let names = found_in(n, &|c| (typescript_import_names(c, &module, src), true));
+            let all = std::iter::once(Imported::Module(module.clone())).chain(names);
+            (all.collect(), false)
+        }
+        // `const fs = require("fs")`.
+        "variable_declarator" => {
+            let required = n
+                .child_by_field_name("name")
+                .zip(n.child_by_field_name("value"))
+                .filter(|(name, value)| {
+                    name.kind() == "identifier"
+                        && value.kind() == "call_expression"
+                        && value
+                            .child_by_field_name("function")
+                            .is_some_and(|f| text(f, src) == "require")
+                })
+                .and_then(|(name, value)| {
+                    let module = module_name(text(first_string(value)?, src));
+                    Some(Imported::Name(text(name, src).to_owned(), (module, None)))
+                });
+            (required.into_iter().collect(), true)
+        }
+        // `export { save } from "./store"`.
+        "export_statement" => {
+            let from = n
+                .child_by_field_name("source")
+                .map(|source| Imported::Module(module_name(text(source, src))));
+            (from.into_iter().collect(), true)
+        }
+        // `require("./store")` wherever it is, and `import("./store")`.
+        "call_expression" => {
+            let loaded = n
+                .child_by_field_name("function")
+                .filter(|f| matches!(text(*f, src), "require" | "import"))
+                .and_then(|_| first_string(n))
+                .map(|first| Imported::Module(module_name(text(first, src))));
+            (loaded.into_iter().collect(), true)
+        }
+        _ => (Vec::new(), true),
+    }
+}
+
+fn typescript(root: Node, src: &[u8]) -> Vec<Found> {
+    // Each imported name: the module, and the member it names.
+    let (modules, imports) = imported(found_in(root, &|n| typescript_imported(n, src)));
     // What each imported name stands for, as a reference names it.
     let aliases: BTreeMap<String, String> = imports
         .iter()
@@ -920,133 +1021,145 @@ fn typescript(root: Node, src: &[u8], out: &mut Parsed) {
             (local.clone(), full)
         })
         .collect();
-    walk(root, &mut |n| {
-        match n.kind() {
-            "import_statement" => return false,
-            "function_declaration" | "generator_function_declaration" => {
-                let name = n
-                    .child_by_field_name("name")
-                    .map_or("default", |m| text(m, src));
-                out.functions.push(Function {
-                    name: name.to_owned(),
-                    start: first_line(n),
-                    end: last_line(n),
-                });
-            }
-            "method_definition" => {
-                if let Some(name) = n.child_by_field_name("name") {
-                    let class = typescript_class(n, src);
-                    let name = text(name, src);
-                    out.functions.push(Function {
-                        name: class.map_or(name.to_owned(), |c| format!("{c}.{name}")),
-                        start: first_line(n),
-                        end: last_line(n),
-                    });
-                }
-            }
-            "variable_declarator" => {
-                if let (Some(name), Some(value)) = (
-                    n.child_by_field_name("name"),
-                    n.child_by_field_name("value"),
-                ) && matches!(value.kind(), "arrow_function" | "function_expression")
-                {
-                    out.functions.push(Function {
-                        name: text(name, src).to_owned(),
-                        start: first_line(n),
-                        end: last_line(n),
-                    });
-                }
-            }
-            "call_expression" => {
-                let callee = n.child_by_field_name("function");
-                let call = match callee.map(|c| (c, c.kind())) {
-                    // `load(..)`: the file's own, or imported.
-                    Some((c, "identifier")) => {
-                        let local = text(c, src);
-                        Some(match imports.get(local) {
-                            Some((module, member)) => (
-                                member.clone().unwrap_or_else(|| local.to_owned()),
-                                Some(module.clone()),
-                            ),
-                            None => (local.to_owned(), None),
-                        })
-                    }
-                    // `store.save(..)` on an imported name: that module's
-                    // function. `this.save(..)`, and a method on a
-                    // parameter with its type: that type's method. A
-                    // method on any other value is not a call here.
-                    Some((c, "member_expression")) => {
-                        let method = c.child_by_field_name("property").map(|p| text(p, src));
-                        let object = c.child_by_field_name("object");
-                        match (method, object) {
-                            (Some(method), Some(o)) if o.kind() == "this" => {
-                                typescript_class(o, src)
-                                    .map(|class| (format!("{class}.{method}"), None))
-                            }
-                            (Some(method), Some(o)) if o.kind() == "identifier" => {
-                                match imports.get(text(o, src)) {
-                                    Some((module, _)) => {
-                                        Some((method.to_owned(), Some(module.clone())))
-                                    }
-                                    None => typescript_parameter(o, src).map(|ty| {
-                                        let module = imports.get(&ty).map(|(m, _)| m.clone());
-                                        (format!("{ty}.{method}"), module)
-                                    }),
-                                }
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-                if let Some((name, module)) = call {
-                    out.calls.push(Call {
-                        line: first_line(n),
-                        name,
-                        module,
-                    });
-                }
-            }
-            "member_expression" => {
-                // The whole chain once, resolved through an import.
-                if n.parent().is_some_and(|p| {
-                    p.kind() == "member_expression" && p.child_by_field_name("object") == Some(n)
-                }) {
-                    return false;
-                }
-                if let Some(chain) = member_chain(n, src)
-                    && let Some(module) = aliases.get(&chain[0])
-                {
-                    out.references.push(Reference {
-                        line: first_line(n),
-                        name: format!("{module}.{}", chain[1..].join(".")),
-                    });
-                }
-                return true;
-            }
-            "identifier" => {
-                // Called or constructed: an imported name, or a global
-                // such as `fetch`.
-                let called = n.parent().is_some_and(|p| {
-                    matches!(p.kind(), "call_expression" | "new_expression")
-                        && (p.child_by_field_name("function") == Some(n)
-                            || p.child_by_field_name("constructor") == Some(n))
-                });
-                if called {
-                    let name = text(n, src);
-                    out.references.push(Reference {
-                        line: first_line(n),
-                        name: aliases
-                            .get(name)
-                            .cloned()
-                            .unwrap_or_else(|| name.to_owned()),
-                    });
-                }
-            }
-            _ => {}
+    let found = found_in(root, &|n| typescript_found(n, src, &imports, &aliases));
+    modules.into_iter().chain(found).collect()
+}
+
+/// What a TypeScript call says it calls, as its name and its module.
+fn typescript_call(
+    n: Node,
+    src: &[u8],
+    imports: &BTreeMap<String, TypescriptImport>,
+) -> Option<(String, Option<String>)> {
+    let callee = n.child_by_field_name("function")?;
+    match callee.kind() {
+        // `load(..)`: the file's own, or imported.
+        "identifier" => {
+            let local = text(callee, src);
+            Some(match imports.get(local) {
+                Some((module, member)) => (
+                    member.clone().unwrap_or_else(|| local.to_owned()),
+                    Some(module.clone()),
+                ),
+                None => (local.to_owned(), None),
+            })
         }
-        true
-    });
+        // `store.save(..)` on an imported name: that module's function.
+        // `this.save(..)`, and a method on a parameter with its type:
+        // that type's method. A method on any other value is not a call
+        // here.
+        "member_expression" => {
+            let method = text(callee.child_by_field_name("property")?, src);
+            let object = callee.child_by_field_name("object")?;
+            match object.kind() {
+                "this" => {
+                    typescript_class(object, src).map(|class| (format!("{class}.{method}"), None))
+                }
+                "identifier" => match imports.get(text(object, src)) {
+                    Some((module, _)) => Some((method.to_owned(), Some(module.clone()))),
+                    None => typescript_parameter(object, src).map(|ty| {
+                        let module = imports.get(&ty).map(|(m, _)| m.clone());
+                        (format!("{ty}.{method}"), module)
+                    }),
+                },
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// What a TypeScript file's parse finds at `n`, and whether to go into
+/// it.
+fn typescript_found(
+    n: Node,
+    src: &[u8],
+    imports: &BTreeMap<String, TypescriptImport>,
+    aliases: &BTreeMap<String, String>,
+) -> (Vec<Found>, bool) {
+    let function = |name: String| {
+        Found::Function(Function {
+            name,
+            start: first_line(n),
+            end: last_line(n),
+        })
+    };
+    match n.kind() {
+        "import_statement" => (Vec::new(), false),
+        "function_declaration" | "generator_function_declaration" => {
+            let name = n
+                .child_by_field_name("name")
+                .map_or("default", |m| text(m, src));
+            (vec![function(name.to_owned())], true)
+        }
+        "method_definition" => {
+            let method = n.child_by_field_name("name").map(|name| {
+                let name = text(name, src);
+                function(
+                    typescript_class(n, src).map_or(name.to_owned(), |c| format!("{c}.{name}")),
+                )
+            });
+            (method.into_iter().collect(), true)
+        }
+        "variable_declarator" => {
+            let named = n
+                .child_by_field_name("name")
+                .zip(n.child_by_field_name("value"))
+                .filter(|(_, value)| {
+                    matches!(value.kind(), "arrow_function" | "function_expression")
+                })
+                .map(|(name, _)| function(text(name, src).to_owned()));
+            (named.into_iter().collect(), true)
+        }
+        "call_expression" => {
+            let call = typescript_call(n, src, imports).map(|(name, module)| {
+                Found::Call(Call {
+                    line: first_line(n),
+                    name,
+                    module,
+                })
+            });
+            (call.into_iter().collect(), true)
+        }
+        "member_expression" => {
+            // The whole chain once, resolved through an import.
+            let inside = n.parent().is_some_and(|p| {
+                p.kind() == "member_expression" && p.child_by_field_name("object") == Some(n)
+            });
+            if inside {
+                return (Vec::new(), false);
+            }
+            let reference = member_chain(n, src).and_then(|chain| {
+                let module = aliases.get(&chain[0])?;
+                Some(Found::Reference(Reference {
+                    line: first_line(n),
+                    name: format!("{module}.{}", chain[1..].join(".")),
+                }))
+            });
+            (reference.into_iter().collect(), true)
+        }
+        "identifier" => {
+            // Called or constructed: an imported name, or a global such
+            // as `fetch`.
+            let called = n.parent().is_some_and(|p| {
+                matches!(p.kind(), "call_expression" | "new_expression")
+                    && (p.child_by_field_name("function") == Some(n)
+                        || p.child_by_field_name("constructor") == Some(n))
+            });
+            let reference = called.then(|| {
+                let name = text(n, src);
+                Found::Reference(Reference {
+                    line: first_line(n),
+                    name: aliases
+                        .get(name)
+                        .cloned()
+                        .unwrap_or_else(|| name.to_owned()),
+                })
+            });
+            (reference.into_iter().collect(), true)
+        }
+        _ => (Vec::new(), true),
+    }
 }
 
 // ---- Go ----
@@ -1054,14 +1167,15 @@ fn typescript(root: Node, src: &[u8], out: &mut Parsed) {
 /// The name a Go import is used by: the one given, or the path's last
 /// segment that is not a major version (`pgx/v5` is `pgx`).
 fn go_package(path: &str) -> &str {
-    let mut segments = path.rsplit('/');
-    let last = segments.next().unwrap_or(path);
+    let (before, last) = match path.rsplit_once('/') {
+        Some((before, last)) => (Some(before), last),
+        None => (None, path),
+    };
     let is_version =
         last.len() > 1 && last.starts_with('v') && last[1..].chars().all(|c| c.is_ascii_digit());
-    if is_version {
-        segments.next().unwrap_or(last)
-    } else {
-        last
+    match before {
+        Some(before) if is_version => before.rsplit('/').next().unwrap_or(before),
+        _ => last,
     }
 }
 
@@ -1077,142 +1191,150 @@ fn go_parameter(name: Node, src: &[u8]) -> Option<String> {
     if bindings(outermost(name, &functions)?, wanted, src, GO_BINDERS) != 1 {
         return None;
     }
-    let mut at = name.parent();
-    while let Some(n) = at {
-        for field in ["receiver", "parameters"] {
-            let Some(list) = n.child_by_field_name(field) else {
-                continue;
-            };
-            let mut cursor = list.walk();
-            for p in list.named_children(&mut cursor) {
-                let mut names = p.walk();
-                if p.children_by_field_name("name", &mut names)
-                    .any(|m| text(m, src) == wanted)
-                {
-                    return p
-                        .child_by_field_name("type")
-                        .map(|t| bare_type(text(t, src)));
-                }
-            }
-        }
-        at = n.parent();
-    }
-    None
+    let parameter = std::iter::successors(name.parent(), |n| n.parent())
+        .flat_map(|n| {
+            ["receiver", "parameters"]
+                .into_iter()
+                .filter_map(move |field| n.child_by_field_name(field))
+        })
+        .flat_map(named_children)
+        .find(|p| {
+            children_in(*p, "name")
+                .iter()
+                .any(|m| text(*m, src) == wanted)
+        })?;
+    parameter
+        .child_by_field_name("type")
+        .map(|t| bare_type(text(t, src)))
 }
 
-fn go(root: Node, src: &[u8], out: &mut Parsed) {
-    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
-    walk(root, &mut |n| {
-        if n.kind() == "import_spec" {
-            if let Some(path) = n.child_by_field_name("path") {
-                let path = text(path, src).trim_matches(['"', '`']).to_owned();
-                out.imports.push(path.clone());
-                let local = n
-                    .child_by_field_name("name")
-                    .map(|m| text(m, src).to_owned())
-                    .unwrap_or_else(|| go_package(&path).to_owned());
-                if local != "_" && local != "." {
-                    aliases.insert(local, path);
-                }
+/// What a Go file imports at `n`, each name with the import path it
+/// stands for, and whether to go into it.
+fn go_imported(n: Node, src: &[u8]) -> (Vec<Imported<String>>, bool) {
+    if n.kind() != "import_spec" {
+        return (Vec::new(), true);
+    }
+    let Some(path) = n.child_by_field_name("path") else {
+        return (Vec::new(), false);
+    };
+    let path = text(path, src).trim_matches(['"', '`']).to_owned();
+    let local = n
+        .child_by_field_name("name")
+        .map(|m| text(m, src).to_owned())
+        .unwrap_or_else(|| go_package(&path).to_owned());
+    let named = (local != "_" && local != ".").then(|| Imported::Name(local, path.clone()));
+    let all = std::iter::once(Imported::Module(path.clone())).chain(named);
+    (all.collect(), false)
+}
+
+fn go(root: Node, src: &[u8]) -> Vec<Found> {
+    let (modules, aliases) = imported(found_in(root, &|n| go_imported(n, src)));
+    let found = found_in(root, &|n| go_found(n, src, &aliases));
+    modules.into_iter().chain(found).collect()
+}
+
+/// What a Go call says it calls, as its name and its module.
+fn go_call(
+    n: Node,
+    src: &[u8],
+    aliases: &BTreeMap<String, String>,
+) -> Option<(String, Option<String>)> {
+    let f = n.child_by_field_name("function")?;
+    match f.kind() {
+        // `load(..)`: the package's own.
+        "identifier" => Some((text(f, src).to_owned(), None)),
+        // `store.Load(..)` through an import: that package's function.
+        // `s.Save(..)` on a method's receiver or a parameter: its
+        // type's method. A method on any other value is not a call
+        // here.
+        "selector_expression" => {
+            let field = text(f.child_by_field_name("field")?, src);
+            let o = f
+                .child_by_field_name("operand")
+                .filter(|o| o.kind() == "identifier")?;
+            match aliases.get(text(o, src)) {
+                Some(path) => Some((field.to_owned(), Some(path.clone()))),
+                None => go_parameter(o, src).map(|ty| match ty.split_once('.') {
+                    // `store.Store`: a type of an import.
+                    Some((package, ty)) => (format!("{ty}.{field}"), aliases.get(package).cloned()),
+                    None => (format!("{ty}.{field}"), None),
+                }),
             }
-            return false;
         }
-        true
-    });
-    walk(root, &mut |n| {
-        match n.kind() {
-            "import_declaration" => return false,
-            "function_declaration" => {
-                if let Some(name) = n.child_by_field_name("name") {
-                    out.functions.push(Function {
-                        name: text(name, src).to_owned(),
-                        start: first_line(n),
-                        end: last_line(n),
-                    });
-                }
-            }
-            "method_declaration" => {
-                if let Some(name) = n.child_by_field_name("name") {
-                    let receiver = n
-                        .child_by_field_name("receiver")
-                        .and_then(|r| r.named_child(0))
-                        .and_then(|p| p.child_by_field_name("type"))
-                        .map(|t| bare_type(text(t, src)));
-                    let name = text(name, src);
-                    out.functions.push(Function {
-                        name: receiver.map_or(name.to_owned(), |r| format!("{r}.{name}")),
-                        start: first_line(n),
-                        end: last_line(n),
-                    });
-                }
-            }
-            "call_expression" => {
-                let call = match n.child_by_field_name("function") {
-                    // `load(..)`: the package's own.
-                    Some(f) if f.kind() == "identifier" => Some((text(f, src).to_owned(), None)),
-                    // `store.Load(..)` through an import: that package's
-                    // function. `s.Save(..)` on a method's receiver or
-                    // a parameter: its type's method. A method on any
-                    // other value is not a call here.
-                    Some(f) if f.kind() == "selector_expression" => {
-                        let field = f.child_by_field_name("field").map(|x| text(x, src));
-                        let operand = f
-                            .child_by_field_name("operand")
-                            .filter(|o| o.kind() == "identifier");
-                        match (field, operand) {
-                            (Some(field), Some(o)) => match aliases.get(text(o, src)) {
-                                Some(path) => Some((field.to_owned(), Some(path.clone()))),
-                                None => go_parameter(o, src).map(|ty| match ty.split_once('.') {
-                                    // `store.Store`: a type of an import.
-                                    Some((package, ty)) => {
-                                        (format!("{ty}.{field}"), aliases.get(package).cloned())
-                                    }
-                                    None => (format!("{ty}.{field}"), None),
-                                }),
-                            },
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-                if let Some((name, module)) = call {
-                    out.calls.push(Call {
-                        line: first_line(n),
-                        name,
-                        module,
-                    });
-                }
-            }
-            // `pkg.Name` as a value, and as a type.
-            "selector_expression" | "qualified_type" => {
-                let (operand, field) = if n.kind() == "qualified_type" {
-                    ("package", "name")
-                } else {
-                    ("operand", "field")
-                };
-                if let (Some(operand), Some(field)) =
-                    (n.child_by_field_name(operand), n.child_by_field_name(field))
-                    && matches!(operand.kind(), "identifier" | "package_identifier")
-                    && let Some(path) = aliases.get(text(operand, src))
-                {
-                    out.references.push(Reference {
+        _ => None,
+    }
+}
+
+/// What a Go file's parse finds at `n`, and whether to go into it.
+fn go_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Vec<Found>, bool) {
+    let function = |name: String| {
+        Found::Function(Function {
+            name,
+            start: first_line(n),
+            end: last_line(n),
+        })
+    };
+    match n.kind() {
+        "import_declaration" => (Vec::new(), false),
+        "function_declaration" => {
+            let named = n
+                .child_by_field_name("name")
+                .map(|name| function(text(name, src).to_owned()));
+            (named.into_iter().collect(), true)
+        }
+        "method_declaration" => {
+            let method = n.child_by_field_name("name").map(|name| {
+                let receiver = n
+                    .child_by_field_name("receiver")
+                    .and_then(|r| r.named_child(0))
+                    .and_then(|p| p.child_by_field_name("type"))
+                    .map(|t| bare_type(text(t, src)));
+                let name = text(name, src);
+                function(receiver.map_or(name.to_owned(), |r| format!("{r}.{name}")))
+            });
+            (method.into_iter().collect(), true)
+        }
+        "call_expression" => {
+            let call = go_call(n, src, aliases).map(|(name, module)| {
+                Found::Call(Call {
+                    line: first_line(n),
+                    name,
+                    module,
+                })
+            });
+            (call.into_iter().collect(), true)
+        }
+        // `pkg.Name` as a value, and as a type.
+        "selector_expression" | "qualified_type" => {
+            let (operand, field) = if n.kind() == "qualified_type" {
+                ("package", "name")
+            } else {
+                ("operand", "field")
+            };
+            let reference = n
+                .child_by_field_name(operand)
+                .zip(n.child_by_field_name(field))
+                .filter(|(operand, _)| {
+                    matches!(operand.kind(), "identifier" | "package_identifier")
+                })
+                .and_then(|(operand, field)| {
+                    let path = aliases.get(text(operand, src))?;
+                    Some(Found::Reference(Reference {
                         line: first_line(n),
                         name: format!("{path}.{}", text(field, src)),
-                    });
-                }
-            }
-            _ => {}
+                    }))
+                });
+            (reference.into_iter().collect(), true)
         }
-        true
-    });
+        _ => (Vec::new(), true),
+    }
 }
 
 // ---- Clojure ----
 
 /// The forms of a list, in order, comments and discarded forms left out.
 fn values<'t>(list: Node<'t>) -> Vec<Node<'t>> {
-    let mut cursor = list.walk();
-    list.children_by_field_name("value", &mut cursor).collect()
+    children_in(list, "value")
 }
 
 /// A symbol as `ns/name` or `name`, without any metadata written on it.
@@ -1229,126 +1351,146 @@ fn symbol(n: Node, src: &[u8]) -> Option<String> {
 
 /// The aliases and referred names of an `ns` form's `:require` clauses,
 /// and every namespace its `:require` and `:use` clauses name.
-fn clojure_requires(
-    ns: Node,
-    src: &[u8],
-    aliases: &mut BTreeMap<String, String>,
-    imports: &mut Vec<String>,
-) {
-    for clause in values(ns) {
-        if clause.kind() != "list_lit" {
-            continue;
-        }
-        let parts = values(clause);
-        let Some(head @ (":require" | ":use")) = parts.first().map(|k| text(*k, src)) else {
-            continue;
-        };
-        for spec in &parts[1..] {
-            // `clojure.string`, bare.
-            if let Some(lib) = symbol(*spec, src) {
-                imports.push(lib);
-                continue;
+fn clojure_requires(ns: Node, src: &[u8]) -> Vec<Imported<String>> {
+    values(ns)
+        .into_iter()
+        .filter(|clause| clause.kind() == "list_lit")
+        .flat_map(|clause| {
+            let parts = values(clause);
+            match parts.first().map(|k| text(*k, src)) {
+                Some(head @ (":require" | ":use")) => parts[1..]
+                    .iter()
+                    .flat_map(|spec| clojure_library(*spec, head == ":use", src))
+                    .collect(),
+                _ => Vec::new(),
             }
-            if spec.kind() != "vec_lit" {
-                continue;
-            }
-            let items = values(*spec);
-            let Some(lib) = items.first().and_then(|n| symbol(*n, src)) else {
-                continue;
-            };
-            imports.push(lib.clone());
-            if head == ":use" {
-                continue;
-            }
-            // After the library, an option and its value at a time.
-            for [option, value] in items[1..].as_chunks::<2>().0 {
-                match text(*option, src) {
-                    ":as" | ":as-alias" => {
-                        if let Some(alias) = symbol(*value, src) {
-                            aliases.insert(alias, lib.clone());
-                        }
-                    }
-                    ":refer" if value.kind() == "vec_lit" => {
-                        for name in values(*value) {
-                            if let Some(name) = symbol(name, src) {
-                                aliases.insert(name.clone(), format!("{lib}/{name}"));
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
+        })
+        .collect()
 }
 
-fn clojure(root: Node, src: &[u8], out: &mut Parsed) {
-    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
-    walk(root, &mut |n| {
-        if n.kind() == "list_lit"
+/// What one library named in a `:require` clause gives, or in a `:use`
+/// clause where `used`: the namespace, and from `:require` its alias
+/// and the names referred from it.
+fn clojure_library(spec: Node, used: bool, src: &[u8]) -> Vec<Imported<String>> {
+    // `clojure.string`, bare.
+    if let Some(lib) = symbol(spec, src) {
+        return vec![Imported::Module(lib)];
+    }
+    if spec.kind() != "vec_lit" {
+        return Vec::new();
+    }
+    let items = values(spec);
+    let Some(lib) = items.first().and_then(|n| symbol(*n, src)) else {
+        return Vec::new();
+    };
+    // After the library, an option and its value at a time.
+    let names = items[1..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter(|_| !used)
+        .flat_map(|[option, value]| match text(*option, src) {
+            ":as" | ":as-alias" => symbol(*value, src)
+                .map(|alias| Imported::Name(alias, lib.clone()))
+                .into_iter()
+                .collect_vec(),
+            ":refer" if value.kind() == "vec_lit" => values(*value)
+                .into_iter()
+                .filter_map(|name| symbol(name, src))
+                .map(|name| {
+                    let full = format!("{lib}/{name}");
+                    Imported::Name(name, full)
+                })
+                .collect(),
+            _ => Vec::new(),
+        });
+    std::iter::once(Imported::Module(lib.clone()))
+        .chain(names)
+        .collect()
+}
+
+fn clojure(root: Node, src: &[u8]) -> Vec<Found> {
+    let is_ns = |n: Node| {
+        n.kind() == "list_lit"
             && values(n).first().and_then(|h| symbol(*h, src)).as_deref() == Some("ns")
-        {
-            out.namespace = values(n).get(1).and_then(|s| symbol(*s, src));
-            clojure_requires(n, src, &mut aliases, &mut out.imports);
-            return false;
+    };
+    let ns_forms: Vec<Node> = found_in(root, &|n| {
+        if is_ns(n) {
+            (vec![n], false)
+        } else {
+            (Vec::new(), true)
         }
-        true
     });
-    walk(root, &mut |n| {
-        if n.kind() != "list_lit" {
-            return true;
+    let namespaces = ns_forms
+        .iter()
+        .map(|n| Found::Namespace(values(*n).get(1).and_then(|s| symbol(*s, src))));
+    let (modules, aliases) = imported(
+        ns_forms
+            .iter()
+            .flat_map(|n| clojure_requires(*n, src))
+            .collect(),
+    );
+    let found = found_in(root, &|n| clojure_found(n, src, &aliases));
+    namespaces.chain(modules).chain(found).collect()
+}
+
+/// What a Clojure file's parse finds at `n`, and whether to go into it.
+fn clojure_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Vec<Found>, bool) {
+    if n.kind() != "list_lit" {
+        return (Vec::new(), true);
+    }
+    let forms = values(n);
+    let Some(head) = forms.first().and_then(|h| symbol(*h, src)) else {
+        return (Vec::new(), true);
+    };
+    if head == "ns" {
+        return (Vec::new(), false);
+    }
+    let defines = matches!(head.as_str(), "defn" | "defn-" | "defmacro" | "defmethod");
+    let function = forms
+        .get(1)
+        .filter(|_| defines)
+        .and_then(|m| symbol(*m, src))
+        .map(|name| {
+            Found::Function(Function {
+                name,
+                start: first_line(n),
+                end: last_line(n),
+            })
+        });
+    // The call: `ns/f`, a referred `f`, or the file's own `f`.
+    let (called, module) = match head.split_once('/') {
+        Some((ns, f)) if !ns.is_empty() && !f.is_empty() => (
+            f.to_owned(),
+            Some(aliases.get(ns).map_or(ns, String::as_str).to_owned()),
+        ),
+        _ => match aliases.get(&head).and_then(|full| full.split_once('/')) {
+            Some((ns, f)) => (f.to_owned(), Some(ns.to_owned())),
+            None => (head.clone(), None),
+        },
+    };
+    let line = forms.first().map_or(first_line(n), |h| first_line(*h));
+    let special = matches!(
+        head.as_str(),
+        "defn" | "defn-" | "defmacro" | "defmethod" | "def" | "fn" | "let" | "if" | "do"
+    );
+    let call = (!special).then_some(Found::Call(Call {
+        line,
+        name: called,
+        module,
+    }));
+    let name = match head.split_once('/') {
+        Some((ns, name)) if !ns.is_empty() && !name.is_empty() => {
+            format!("{}/{name}", aliases.get(ns).map_or(ns, String::as_str))
         }
-        let forms = values(n);
-        let Some(head) = forms.first().and_then(|h| symbol(*h, src)) else {
-            return true;
-        };
-        match head.as_str() {
-            "ns" => return false,
-            "defn" | "defn-" | "defmacro" | "defmethod" => {
-                if let Some(name) = forms.get(1).and_then(|m| symbol(*m, src)) {
-                    out.functions.push(Function {
-                        name,
-                        start: first_line(n),
-                        end: last_line(n),
-                    });
-                }
-            }
-            _ => {}
-        }
-        // The call: `ns/f`, a referred `f`, or the file's own `f`.
-        let (called, module) = match head.split_once('/') {
-            Some((ns, f)) if !ns.is_empty() && !f.is_empty() => (
-                f.to_owned(),
-                Some(aliases.get(ns).map_or(ns, String::as_str).to_owned()),
-            ),
-            _ => match aliases.get(&head).and_then(|full| full.split_once('/')) {
-                Some((ns, f)) => (f.to_owned(), Some(ns.to_owned())),
-                None => (head.clone(), None),
-            },
-        };
-        let line = forms.first().map_or(first_line(n), |h| first_line(*h));
-        if !matches!(
-            head.as_str(),
-            "defn" | "defn-" | "defmacro" | "defmethod" | "def" | "fn" | "let" | "if" | "do"
-        ) {
-            out.calls.push(Call {
-                line,
-                name: called,
-                module,
-            });
-        }
-        let name = match head.split_once('/') {
-            Some((ns, name)) if !ns.is_empty() && !name.is_empty() => {
-                format!("{}/{name}", aliases.get(ns).map_or(ns, String::as_str))
-            }
-            _ => aliases
-                .get(&head)
-                .cloned()
-                .unwrap_or_else(|| format!("clojure.core/{head}")),
-        };
-        out.references.push(Reference { line, name });
-        true
-    });
+        _ => aliases
+            .get(&head)
+            .cloned()
+            .unwrap_or_else(|| format!("clojure.core/{head}")),
+    };
+    let reference = Found::Reference(Reference { line, name });
+    let found = function.into_iter().chain(call).chain([reference]);
+    (found.collect(), true)
 }
 
 #[cfg(test)]

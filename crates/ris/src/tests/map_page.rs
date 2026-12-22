@@ -456,7 +456,7 @@ fn the_coloured_page() -> String {
             "pub fn send() {\n    std::net::TcpStream::connect(\"x\").unwrap();\n}\n",
         ),
     ]);
-    map.colours = crate::colour::of_map(&map, &old, &new);
+    map.colours = crate::colour::Syntaxes::load().of_map(&map, &old, &new);
     page(&serde_json::to_value(map).unwrap())
 }
 

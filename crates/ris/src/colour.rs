@@ -19,8 +19,8 @@
 //! ([`crate::syntax`], D-109).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
 
+use itertools::Itertools;
 use serde::Serialize;
 use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
 
@@ -52,13 +52,18 @@ pub struct LineColours {
     pub new: BTreeMap<u64, Vec<Span>>,
 }
 
-/// Every syntax definition: syntect's own and those two-face adds.
-static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+/// What code is coloured by: every syntax definition, syntect's own and
+/// those two-face adds, and the kind each scope makes a span. It is
+/// loaded once by what colours a map, and every file is read by it.
+pub struct Syntaxes {
+    set: SyntaxSet,
+    kinds: Vec<(Scope, Option<TokenKind>)>,
+}
 
 /// The scopes that make a span one kind, the first that matches
 /// standing. A scope is matched by its leading atoms, as editors'
 /// colour schemes match them.
-static KINDS: LazyLock<Vec<(Scope, Option<TokenKind>)>> = LazyLock::new(|| {
+fn kinds() -> Vec<(Scope, Option<TokenKind>)> {
     [
         ("comment", Some(TokenKind::Comment)),
         ("string", Some(TokenKind::String)),
@@ -87,35 +92,45 @@ static KINDS: LazyLock<Vec<(Scope, Option<TokenKind>)>> = LazyLock::new(|| {
     .into_iter()
     .map(|(scope, kind)| (Scope::new(scope).expect("a scope's name"), kind))
     .collect()
-});
-
-/// The syntax definition for a file, from its name: by the whole name
-/// (`Makefile`), then by what follows its last dot, as the library
-/// finds one for a file. `None` when it knows neither.
-fn syntax_of(path: &str) -> Option<&'static SyntaxReference> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    SYNTAXES.find_syntax_by_extension(name).or_else(|| {
-        let (_, extension) = name.rsplit_once('.')?;
-        SYNTAXES.find_syntax_by_extension(extension)
-    })
 }
 
-/// Whether a file's name is one a syntax definition is found for.
-pub fn known(path: &str) -> bool {
-    syntax_of(path).is_some()
-}
+impl Syntaxes {
+    /// Every definition and the kinds, loaded.
+    pub fn load() -> Self {
+        Self {
+            set: two_face::syntax::extra_newlines(),
+            kinds: kinds(),
+        }
+    }
 
-/// What the innermost scope that says anything makes a span: the scopes
-/// are read from the innermost out, so a keyword inside a string's
-/// interpolation is a keyword, and the sign that opens a string, which
-/// says nothing itself, is the string's.
-fn kind_of(scopes: &[Scope]) -> Option<TokenKind> {
-    scopes.iter().rev().find_map(|scope| {
-        KINDS
-            .iter()
-            .find(|(prefix, _)| prefix.is_prefix_of(*scope))
-            .map(|(_, kind)| *kind)
-    })?
+    /// The syntax definition for a file, from its name: by the whole
+    /// name (`Makefile`), then by what follows its last dot, as the
+    /// library finds one for a file. `None` when it knows neither.
+    fn syntax_of(&self, path: &str) -> Option<&SyntaxReference> {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        self.set.find_syntax_by_extension(name).or_else(|| {
+            let (_, extension) = name.rsplit_once('.')?;
+            self.set.find_syntax_by_extension(extension)
+        })
+    }
+
+    /// Whether a file's name is one a syntax definition is found for.
+    pub fn known(&self, path: &str) -> bool {
+        self.syntax_of(path).is_some()
+    }
+
+    /// What the innermost scope that says anything makes a span: the
+    /// scopes are read from the innermost out, so a keyword inside a
+    /// string's interpolation is a keyword, and the sign that opens a
+    /// string, which says nothing itself, is the string's.
+    fn kind_of(&self, scopes: &[Scope]) -> Option<TokenKind> {
+        scopes.iter().rev().find_map(|scope| {
+            self.kinds
+                .iter()
+                .find(|(prefix, _)| prefix.is_prefix_of(*scope))
+                .map(|(_, kind)| *kind)
+        })?
+    }
 }
 
 /// The length of `text` in UTF-16 code units.
@@ -127,156 +142,240 @@ fn units(text: &str) -> u32 {
 /// change, each with the kind that holds from there, in order. Spans of
 /// one kind that touch are one span, and white space alone is no span.
 fn spans(line: &str, cuts: &[(usize, Option<TokenKind>)]) -> Vec<Span> {
-    let mut out: Vec<Span> = Vec::new();
-    for (i, (from, kind)) in cuts.iter().enumerate() {
-        let to = cuts.get(i + 1).map_or(line.len(), |(next, _)| *next);
-        let (Some(kind), Some(text)) = (kind, line.get(*from..to)) else {
-            continue;
-        };
-        if text.trim().is_empty() {
-            continue;
-        }
-        let start = units(&line[..*from]);
-        let end = start + units(text);
-        match out.last_mut() {
-            Some(last) if last.1 == start && last.2 == *kind => last.1 = end,
-            _ => out.push((start, end, *kind)),
-        }
-    }
-    out
+    cuts.iter()
+        .enumerate()
+        .filter_map(|(i, (from, kind))| {
+            let to = cuts.get(i + 1).map_or(line.len(), |(next, _)| *next);
+            let (kind, text) = ((*kind)?, line.get(*from..to)?);
+            let start = units(&line[..*from]);
+            (!text.trim().is_empty()).then(|| (start, start + units(text), kind))
+        })
+        .coalesce(|before, span| {
+            if before.1 == span.0 && before.2 == span.2 {
+                Ok((before.0, span.1, span.2))
+            } else {
+                Err((before, span))
+            }
+        })
+        .collect()
 }
 
-/// The coloured spans of each line of a file, in order: one entry a
-/// line, empty for a line with nothing coloured. `None` when no syntax
-/// definition is found for the file's name. A file the definition
-/// cannot read to its end is coloured as far as it was read.
-pub fn tokens(path: &str, text: &str) -> Option<Vec<Vec<Span>>> {
-    let mut state = ParseState::new(syntax_of(path)?);
-    let mut stack = ScopeStack::new();
-    let mut out = Vec::new();
-    let mut readable = true;
-    for line in text.split_inclusive('\n') {
-        let ops = if readable {
-            state.parse_line(line, &SYNTAXES).unwrap_or_else(|_| {
-                readable = false;
-                Vec::new()
+impl Syntaxes {
+    /// The coloured spans of each line of a file, in order: one entry a
+    /// line, empty for a line with nothing coloured. `None` when no
+    /// syntax definition is found for the file's name. A file the
+    /// definition cannot read to its end is coloured as far as it was
+    /// read.
+    pub fn tokens(&self, path: &str, text: &str) -> Option<Vec<Vec<Span>>> {
+        // Mutable by interface: `syntect::parsing::ParseState::parse_line`
+        // takes `&mut self`: the state of the file's reading is kept in
+        // it from one line to the next.
+        let mut state = ParseState::new(self.syntax_of(path)?);
+        // Mutable by interface: `syntect::parsing::ScopeStack::apply`
+        // takes `&mut self`: the scopes that hold are kept in it from
+        // one change of scope to the next.
+        let mut stack = ScopeStack::new();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        // The lines as far as the definition reads them: the first it
+        // cannot read ends the reading.
+        let read: Vec<Vec<Span>> = lines
+            .iter()
+            .map_while(|line| {
+                let ops = state.parse_line(line, &self.set).ok()?;
+                let shown = line.trim_end_matches(['\n', '\r']);
+                let first = (0, self.kind_of(stack.as_slice()));
+                let changes = ops
+                    .iter()
+                    .map(|(at, op)| {
+                        stack.apply(op).ok()?;
+                        Some(((*at).min(shown.len()), self.kind_of(stack.as_slice())))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let cuts: Vec<_> = std::iter::once(first).chain(changes).collect();
+                Some(spans(shown, &cuts))
             })
-        } else {
-            Vec::new()
-        };
-        let shown = line.trim_end_matches(['\n', '\r']);
-        let mut cuts = vec![(0, kind_of(stack.as_slice()))];
-        for (at, op) in &ops {
-            if stack.apply(op).is_err() {
-                readable = false;
-                break;
-            }
-            cuts.push(((*at).min(shown.len()), kind_of(stack.as_slice())));
-        }
-        out.push(if readable {
-            spans(shown, &cuts)
-        } else {
-            Vec::new()
-        });
+            .collect();
+        let unread = lines.len() - read.len();
+        Some(
+            read.into_iter()
+                .chain(std::iter::repeat_n(Vec::new(), unread))
+                .collect(),
+        )
     }
-    Some(out)
+}
+
+/// What a line of a unified diff is.
+enum DiffLine {
+    /// A hunk's header, with the first old and new line numbers it
+    /// names.
+    Hunk(u64, u64),
+    Added,
+    Removed,
+    /// Git's remark that a file does not end in a newline.
+    Remark,
+    Unchanged,
+}
+
+impl DiffLine {
+    fn of(line: &str) -> Self {
+        match (hunk_start(line), line.as_bytes().first()) {
+            (Some((old, new)), _) => Self::Hunk(old, new),
+            (None, Some(b'+')) => Self::Added,
+            (None, Some(b'-')) => Self::Removed,
+            (None, Some(b'\\')) => Self::Remark,
+            (None, _) => Self::Unchanged,
+        }
+    }
+}
+
+/// Where the reading of a diff stands before one of its lines: the
+/// number the next old line has and the next new one, and whether a
+/// hunk has begun.
+#[derive(Clone, Copy, Default)]
+struct Reading {
+    was: u64,
+    now: u64,
+    in_hunk: bool,
+}
+
+impl Reading {
+    /// The reading after `line`.
+    fn after(self, line: &DiffLine) -> Self {
+        let (was, now) = (self.was, self.now);
+        match line {
+            DiffLine::Hunk(was, now) => Self {
+                was: *was,
+                now: *now,
+                in_hunk: true,
+            },
+            _ if !self.in_hunk => self,
+            DiffLine::Added => Self {
+                now: now + 1,
+                ..self
+            },
+            DiffLine::Removed => Self {
+                was: was + 1,
+                ..self
+            },
+            DiffLine::Remark => self,
+            DiffLine::Unchanged => Self {
+                was: was + 1,
+                now: now + 1,
+                ..self
+            },
+        }
+    }
+
+    /// The number `line` is drawn at in the old file, and in the new.
+    fn drawn(self, line: &DiffLine) -> (Option<u64>, Option<u64>) {
+        match line {
+            _ if !self.in_hunk => (None, None),
+            DiffLine::Hunk(..) | DiffLine::Remark => (None, None),
+            DiffLine::Removed => (Some(self.was), None),
+            DiffLine::Added | DiffLine::Unchanged => (None, Some(self.now)),
+        }
+    }
 }
 
 /// The lines of a unified diff the page draws, as line numbers in the
 /// old file (the removed lines) and in the new (the added and the
 /// unchanged).
 pub fn drawn(diff: &str) -> (BTreeSet<u64>, BTreeSet<u64>) {
-    let (mut old, mut new) = (BTreeSet::new(), BTreeSet::new());
-    let (mut was, mut now, mut in_hunk) = (0, 0, false);
-    for line in diff.lines() {
-        if let Some((a, b)) = hunk_start(line) {
-            (was, now, in_hunk) = (a, b, true);
-            continue;
-        }
-        if !in_hunk {
-            continue;
-        }
-        match line.as_bytes().first() {
-            Some(b'+') => {
-                new.insert(now);
-                now += 1;
-            }
-            Some(b'-') => {
-                old.insert(was);
-                was += 1;
-            }
-            // Git's remark that a file does not end in a newline.
-            Some(b'\\') => {}
-            _ => {
-                new.insert(now);
-                was += 1;
-                now += 1;
-            }
-        }
-    }
-    (old, new)
+    let lines: Vec<DiffLine> = diff.lines().map(DiffLine::of).collect();
+    // The reading before each line, each made from the one before it.
+    let readings = std::iter::successors(Some((0, Reading::default())), |(at, reading)| {
+        lines.get(*at).map(|line| (at + 1, reading.after(line)))
+    })
+    .map(|(_, reading)| reading);
+    let (old, new): (Vec<_>, Vec<_>) = lines
+        .iter()
+        .zip(readings)
+        .map(|(line, reading)| reading.drawn(line))
+        .unzip();
+    (
+        old.into_iter().flatten().collect(),
+        new.into_iter().flatten().collect(),
+    )
 }
 
 /// The first old and new line numbers a hunk's header names
 /// (`@@ -3,7 +3,9 @@`), or `None` for any other line.
 fn hunk_start(line: &str) -> Option<(u64, u64)> {
-    let mut parts = line.strip_prefix("@@ -")?.split(' ');
+    let (old, rest) = line.strip_prefix("@@ -")?.split_once(' ')?;
     let first = |part: &str| part.split(',').next()?.parse::<u64>().ok();
-    let old = first(parts.next()?)?;
-    let new = first(parts.next()?.strip_prefix('+')?)?;
-    Some((old, new))
+    Some((
+        first(old)?,
+        first(rest.split(' ').next()?.strip_prefix('+')?)?,
+    ))
 }
 
-/// Of a file's `text`, the coloured spans of the lines numbered in
-/// `wanted`, leaving out lines with nothing coloured; empty when no
-/// line is wanted, there is no text, or no syntax definition is found.
-fn kept(path: &str, text: Option<&String>, wanted: &BTreeSet<u64>) -> BTreeMap<u64, Vec<Span>> {
-    let Some(lines) = text
-        .filter(|_| !wanted.is_empty())
-        .and_then(|t| tokens(path, t))
-    else {
-        return BTreeMap::new();
-    };
-    wanted
-        .iter()
-        .filter_map(|n| {
-            let spans = lines.get(usize::try_from(*n).ok()?.checked_sub(1)?)?;
-            (!spans.is_empty()).then(|| (*n, spans.clone()))
-        })
-        .collect()
-}
+impl Syntaxes {
+    /// Of a file's `text`, the coloured spans of the lines numbered in
+    /// `wanted`, leaving out lines with nothing coloured; empty when no
+    /// line is wanted, there is no text, or no syntax definition is
+    /// found.
+    fn kept(
+        &self,
+        path: &str,
+        text: Option<&String>,
+        wanted: &BTreeSet<u64>,
+    ) -> BTreeMap<u64, Vec<Span>> {
+        let Some(lines) = text
+            .filter(|_| !wanted.is_empty())
+            .and_then(|t| self.tokens(path, t))
+        else {
+            return BTreeMap::new();
+        };
+        wanted
+            .iter()
+            .filter_map(|n| {
+                let spans = lines.get(usize::try_from(*n).ok()?.checked_sub(1)?)?;
+                (!spans.is_empty()).then(|| (*n, spans.clone()))
+            })
+            .collect()
+    }
 
-/// The colours of every line the page draws of `map`: each diff's
-/// lines, and the lines of each function the calls view shows in full.
-/// `old` and `new` hold the whole text of the files at the range's base
-/// and at its tip, by path. A file with nothing coloured is left out.
-pub fn of_map(
-    map: &crate::schema::Map,
-    old: &BTreeMap<String, String>,
-    new: &BTreeMap<String, String>,
-) -> BTreeMap<String, LineColours> {
-    let mut wanted: BTreeMap<&str, (BTreeSet<u64>, BTreeSet<u64>)> = BTreeMap::new();
-    for (path, diff) in &map.diffs {
-        wanted.insert(path, drawn(diff));
+    /// The colours of every line the page draws of `map`: each diff's
+    /// lines, and the lines of each function the calls view shows in
+    /// full. `old` and `new` hold the whole text of the files at the
+    /// range's base and at its tip, by path. A file with nothing
+    /// coloured is left out.
+    pub fn of_map(
+        &self,
+        map: &crate::schema::Map,
+        old: &BTreeMap<String, String>,
+        new: &BTreeMap<String, String>,
+    ) -> BTreeMap<String, LineColours> {
+        let diffs = map
+            .diffs
+            .iter()
+            .map(|(path, diff)| (path.as_str(), drawn(diff)));
+        let shown = map
+            .call_graph
+            .functions
+            .iter()
+            .filter(|f| f.lines.is_some())
+            .map(|f| {
+                (
+                    f.path.as_str(),
+                    (BTreeSet::new(), (f.start..=f.end).collect()),
+                )
+            });
+        diffs
+            .chain(shown)
+            .into_group_map()
+            .into_iter()
+            .filter_map(|(path, wanted)| {
+                let was: BTreeSet<u64> = wanted.iter().flat_map(|(was, _)| was).copied().collect();
+                let now: BTreeSet<u64> = wanted.iter().flat_map(|(_, now)| now).copied().collect();
+                let lines = LineColours {
+                    old: self.kept(path, old.get(path), &was),
+                    new: self.kept(path, new.get(path), &now),
+                };
+                (lines != LineColours::default()).then(|| (path.to_owned(), lines))
+            })
+            .collect()
     }
-    for f in map
-        .call_graph
-        .functions
-        .iter()
-        .filter(|f| f.lines.is_some())
-    {
-        wanted.entry(&f.path).or_default().1.extend(f.start..=f.end);
-    }
-    wanted
-        .into_iter()
-        .filter_map(|(path, (was, now))| {
-            let lines = LineColours {
-                old: kept(path, old.get(path), &was),
-                new: kept(path, new.get(path), &now),
-            };
-            (lines != LineColours::default()).then(|| (path.to_owned(), lines))
-        })
-        .collect()
 }
 
 #[cfg(test)]
