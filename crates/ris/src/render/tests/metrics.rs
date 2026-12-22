@@ -187,6 +187,158 @@ fn a_push_before_the_close_was_recorded_is_named_and_not_a_clock_fault() {
     );
 }
 
+/// The events that take item `id` from claimed by finch to merged.
+fn finished(id: u32) -> Vec<Structure> {
+    let item = ItemId(id);
+    vec![
+        Structure::ItemClaimed {
+            item,
+            agent: AgentName("finch".into()),
+        },
+        Structure::ItemDone {
+            item,
+            evidence: vec![],
+        },
+        Structure::ItemMerged {
+            item,
+            commit: CommitHash("abc".into()),
+        },
+    ]
+}
+
+#[test]
+fn a_retired_item_is_left_out_of_a_closed_phase_s_times_and_counted() {
+    let p = PhaseId(1);
+    // I-1 added at 200 ms, done at 500 and merged at 600; I-2 retired.
+    let l = loaded(
+        [
+            vec![
+                Structure::PhaseOpened { phase: p },
+                added(1, 1, None),
+                added(2, 1, None),
+            ],
+            finished(1),
+            vec![
+                Structure::ItemsRetired {
+                    items: vec![ItemId(2)],
+                },
+                Structure::PhaseClosed {
+                    phase: p,
+                    report: Hash::ZERO,
+                },
+            ],
+        ]
+        .concat(),
+    );
+    let m = phase(&l, p);
+    let totals = &m.json["totals"];
+    assert_eq!(totals["to_done_ms"], 300);
+    assert_eq!(totals["to_merge_ms"], 400);
+    for covers in [&totals["to_done_covers"], &totals["to_merge_covers"]] {
+        assert_eq!(covers["items"], 1);
+        assert_eq!(covers["left_out"], serde_json::json!({"retired": 1}));
+    }
+    // The retired item's own lines stay as they are.
+    let row = item(&l, &l.state.items[&ItemId(2)]).json;
+    assert_eq!(row["to_merge_ms"]["unknown"], "item has not merged");
+    let lines: Vec<&str> = m.text.lines().collect();
+    // A record's keys print in name order, so its cover before its sum.
+    let at = lines
+        .iter()
+        .position(|s| *s == "  to done covers")
+        .unwrap_or_else(|| panic!("{}", m.text));
+    assert_eq!(
+        lines[at..at + 5],
+        [
+            "  to done covers",
+            "    items: 1",
+            "    left out",
+            "      retired: 1",
+            "  to done ms: 300"
+        ],
+        "{}",
+        m.text
+    );
+}
+
+#[test]
+fn an_open_phase_s_times_sum_the_items_that_reached_them() {
+    let p = PhaseId(1);
+    // I-1 added at 200 ms, done at 600 and merged at 700; I-2 claimed
+    // and not done.
+    let l = loaded(
+        [
+            vec![
+                Structure::PhaseOpened { phase: p },
+                added(1, 1, None),
+                added(2, 1, None),
+            ],
+            finished(1)[..1].to_vec(),
+            vec![Structure::ItemClaimed {
+                item: ItemId(2),
+                agent: AgentName("wren".into()),
+            }],
+            finished(1)[1..].to_vec(),
+        ]
+        .concat(),
+    );
+    let totals = &phase(&l, p).json["totals"];
+    assert_eq!(totals["to_done_ms"], 400);
+    assert_eq!(totals["to_merge_ms"], 500);
+    assert_eq!(totals["to_done_covers"]["items"], 1);
+    assert_eq!(
+        totals["to_done_covers"]["left_out"],
+        serde_json::json!({"not_finished": 1})
+    );
+    assert_eq!(totals["to_merge_covers"]["items"], 1);
+    assert_eq!(
+        totals["to_merge_covers"]["left_out"],
+        serde_json::json!({"not_merged": 1})
+    );
+}
+
+#[test]
+fn a_phase_with_no_merged_item_says_its_time_to_merge_is_not_known() {
+    let p = PhaseId(1);
+    let l = loaded(vec![Structure::PhaseOpened { phase: p }, added(1, 1, None)]);
+    let m = phase(&l, p);
+    let totals = &m.json["totals"];
+    assert_eq!(
+        totals["to_merge_ms"]["unknown"],
+        "no item of the phase has merged"
+    );
+    assert_eq!(
+        totals["to_done_ms"]["unknown"],
+        "no item of the phase has finished"
+    );
+    assert_eq!(totals["to_merge_covers"]["items"], 0);
+    assert!(
+        m.text
+            .contains("to merge ms: not known (no item of the phase has merged)"),
+        "{}",
+        m.text
+    );
+}
+
+#[test]
+fn an_item_is_left_out_by_what_its_state_and_the_log_record() {
+    let none = Measure::unknown("any words");
+    let retired = ItemState::Retired { at: 1 };
+    let superseded = ItemState::Superseded { by: ItemId(2) };
+    let not = LeftOut::NotMerged;
+    assert_eq!(standing(&retired, false, &Measure::Known(5), not), Ok(5));
+    assert_eq!(standing(&retired, false, &none, not), Err(LeftOut::Retired));
+    assert_eq!(
+        standing(&superseded, false, &none, not),
+        Err(LeftOut::Superseded)
+    );
+    assert_eq!(standing(&ItemState::Ready, false, &none, not), Err(not));
+    assert_eq!(
+        standing(&ItemState::Ready, true, &none, not),
+        Err(LeftOut::NoTime)
+    );
+}
+
 #[test]
 fn partial_run_names_its_missing_output_in_both_formats() {
     let i = ItemId(1);

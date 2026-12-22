@@ -1660,8 +1660,11 @@ fn the_metrics_view_draws_the_phase_it_opens_on() {
     assert_eq!(sum_line(&s, "failed checks"), "failed checks: 0");
     assert_eq!(
         sum_line(&s, "to merge"),
-        "to merge: not known (item has not merged)"
+        "to merge: not known (no item of the phase has merged)"
     );
+    // What each time's sum covers, under it: the first is to done's.
+    assert_eq!(sum_line(&s, "items summed"), "items summed: 0");
+    assert_eq!(sum_line(&s, "left out"), "left out: not finished 1");
     assert_eq!(
         sum_line(&s, "turns, largest"),
         "turns, largest: not known (phase has no runs)"

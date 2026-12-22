@@ -829,6 +829,18 @@ holds the words `spot check`, which `ris skill` does not take. The
 `review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
+In `totals`, `to_done_ms` and `to_merge_ms` are each the sum over the
+phase's items that have that time: an item still in the work, and a
+retired or superseded one, which will never finish or merge, are left
+out of the sum and do not make it unknown. The total is unknown only
+where no item of the phase has the time. `to_done_covers` and
+`to_merge_covers` say what each sum covers: `items`, how many items it
+is over, and `left_out`, how many it leaves out by reason (`retired`,
+`superseded`, `not_finished`, `not_merged`, or `no_time` for an item
+that reached the point with no event time to measure by), naming only
+the reasons some item has. A retired item with a time keeps it in the
+sum. Each item's own `to_done_ms` and `to_merge_ms` are as `ris metrics
+I-n` gives them.
 `close_to_push_ms` runs from the phase's close to its push; where the
 work reached the remote before the close was recorded (merged there and
 fetched before `ris phase close`, or recorded by hand at an earlier

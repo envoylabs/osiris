@@ -1476,6 +1476,31 @@
         }
       ]
     },
+    "Covers": {
+      "description": "What a phase's total of its items' times to a point covers.",
+      "properties": {
+        "items": {
+          "description": "How many of the phase's items the sum is over.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "How many it leaves out, by reason: `retired`, `superseded`,\n`not_finished`, `not_merged`, or `no_time` for an item that\nreached the point with no event time to measure by. A reason no\nitem has is not listed.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "items",
+        "left_out"
+      ],
+      "type": "object"
+    },
     "Decide": {
       "anyOf": [
         {
@@ -9809,11 +9834,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "to_done_covers": {
+          "$ref": "#/$defs/Covers"
+        },
         "to_done_ms": {
-          "$ref": "#/$defs/Measure"
+          "$ref": "#/$defs/Measure",
+          "description": "The sum over the phase's items that have finished; not known\nonly where none has."
+        },
+        "to_merge_covers": {
+          "$ref": "#/$defs/Covers"
         },
         "to_merge_ms": {
-          "$ref": "#/$defs/Measure"
+          "$ref": "#/$defs/Measure",
+          "description": "The sum over the phase's items that have merged; not known only\nwhere none has."
         },
         "to_phase_close_ms": {
           "$ref": "#/$defs/Measure"
@@ -9825,7 +9858,9 @@
       "required": [
         "output_tokens",
         "to_done_ms",
+        "to_done_covers",
         "to_merge_ms",
+        "to_merge_covers",
         "to_phase_close_ms",
         "to_push_ms",
         "failed_checks",
