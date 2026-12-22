@@ -110,13 +110,15 @@ fn a_squash_is_the_newest_commit_since_the_fork_that_makes_the_whole_change() {
             .collect()
     };
     // The main line moved on after the squash: the squash is found, not
-    // taken to be the last commit.
+    // taken to be the last commit. An older commit that makes the same
+    // change is not the squash: the newest that does is.
     let found = squash_of(
         "whole",
         since(&[
             ("later", Some("other")),
             ("squash", Some("whole")),
             ("theirs", None),
+            ("older", Some("whole")),
         ]),
     );
     assert_eq!(found, Some(on("squash", "squash", How::Squash)));

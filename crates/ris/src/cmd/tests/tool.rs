@@ -65,9 +65,45 @@ fn a_tool_runs_by_name_with_its_arguments_and_what_it_printed_is_printed() {
     assert_eq!(out.text, "<a b><$HOME><-x>");
     assert_eq!(out.json["tool"], "echo");
     assert_eq!(out.json["output"], "<a b><$HOME><-x>");
-    // It runs in the caller's worktree.
-    let here = run(&p, &Actor::Person, "write", &[]).unwrap();
-    assert_eq!(here.text, "wrote");
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+/// A tool that prints a file of the directory it runs in.
+const HERE: &str = "\
+[tools.here]
+command = \"cat here.txt\"
+about = \"prints a file of the directory it runs in\"
+reads_only = true
+";
+
+#[test]
+fn a_tool_runs_in_the_worktree_of_its_caller() {
+    let p = project("here", Some(HERE));
+    crate::cmd::own::git_repo(&p);
+    std::fs::write(p.root.join("base.txt"), "base\n").unwrap();
+    crate::cmd::own::commit(&p, &["base.txt"], "a commit to branch from");
+    let worktree = crate::cmd::own::dir("tool-here-rook");
+    ris::git::git(
+        &p.root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "rook",
+            worktree.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    let there = Project::open_in(&p.root, &worktree).unwrap();
+    // Each checkout holds a file of the name the tool reads, and they
+    // differ, so that what is printed says where the tool ran.
+    std::fs::write(p.root.join("here.txt"), "the main checkout").unwrap();
+    std::fs::write(worktree.join("here.txt"), "the worktree").unwrap();
+    let ran = |p: &Project| run(p, &Actor::Person, "here", &[]).unwrap().text;
+    assert_eq!(ran(&there), "the worktree");
+    assert_eq!(ran(&p), "the main checkout");
+    std::fs::remove_dir_all(&worktree).unwrap();
     std::fs::remove_dir_all(&p.root).unwrap();
 }
 

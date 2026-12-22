@@ -19,36 +19,61 @@ fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
 }
 
 /// The names the log has seen, which `ris up` reports when the file no
-/// longer has them: a claimant and the parties of a message; the person
-/// is no seat.
+/// longer has them, each named here by one thing alone: heron wrote an
+/// item it no longer holds, wren audited it, rook raised a decision,
+/// kestrel sent a message and kite was sent one. The person, who sent a
+/// message too, is no seat. finch holds an item, and is also its author:
+/// a claim records both, so no log the commands write tells the two
+/// apart, as none tells a seat that took a decision from the one that
+/// raised it, and the test holds neither of those two readings.
 #[test]
 fn every_seat_the_log_names_is_found_and_the_person_is_not() {
     use crate::cmd::own;
     use ris_core::command::Command;
     use ris_core::ids::{Actor, AgentName, ItemId};
+    use ris_core::primitives::{DecisionClass, MessageKind};
+    let seat = |name: &str| AgentName(name.to_owned());
     let p = own::project("names-in-log");
     own::open(&p, "the work");
-    own::add(&p, "x");
-    own::run(
-        &p,
-        &Command::Claim {
+    own::add(&p, "written, merged and audited");
+    own::add(&p, "held");
+    own::merged(&p, 1, "abc");
+    let text = |field: &str, said: &str| p.text(field, said).unwrap();
+    let message = |from: Actor, to: &str| Command::MessageSend {
+        from,
+        to: seat(to),
+        kind: MessageKind::Question,
+        about: None,
+        body: text("body", "a word"),
+    };
+    for command in [
+        Command::Audit {
             item: ItemId(1),
-            agent: AgentName("heron".to_owned()),
+            by: seat("wren"),
         },
-    );
-    let body = p.text("body", "a word").unwrap();
-    own::run(
-        &p,
-        &Command::MessageSend {
-            from: Actor::Person,
-            to: AgentName("kite".to_owned()),
-            kind: ris_core::primitives::MessageKind::Question,
+        Command::Claim {
+            item: ItemId(2),
+            agent: seat("finch"),
+        },
+        Command::DecisionRaise {
+            by: Actor::Agent(seat("rook")),
             about: None,
-            body,
+            class: DecisionClass::Substantive,
+            question: text("question", "Which engine?"),
+            options: vec![text("option.0", "first"), text("option.1", "second")],
+            recommended: 0,
+            rationale: text("rationale", ""),
         },
-    );
+        message(Actor::Agent(seat("kestrel")), "kite"),
+        message(Actor::Person, "kite"),
+    ] {
+        own::run(&p, &command);
+    }
     let l = p.load().unwrap();
-    assert_eq!(super::names_in_log(&l.state), ["heron", "kite"]);
+    assert_eq!(
+        super::names_in_log(&l.state),
+        ["finch", "heron", "kestrel", "kite", "rook", "wren"]
+    );
 }
 
 /// A seat whose own setup for its tool would undo its limits is refused

@@ -57,9 +57,39 @@ pub(crate) fn open(p: &Project, goal: &str) {
     );
 }
 
-/// Make `p`'s directory a git repository, on `main`, with no commit.
+/// A repository the machine's git configuration does not reach, from
+/// the file the library's tests use too, so that both are stated once.
+#[path = "../../tests/git_apart.rs"]
+mod apart;
+
+/// Make `p`'s directory a git repository, on `main`, with no commit,
+/// which the machine's hooks, template and excludes file do not reach.
 pub(crate) fn git_repo(p: &Project) {
-    ris::git::git(&p.root, &["init", "-q", "-b", "main"]).expect("git makes the repository");
+    apart::repository(|args| ris::git::git(&p.root, args));
+}
+
+/// What [`git_repo`] keeps out, where a test can plant it without the
+/// machine's configuration: a new repository takes no file from a
+/// template, and a commit runs no hook of the repository's own hooks
+/// directory, which is where git looks unless `core.hooksPath` names
+/// another, so the path is named and the machine's is not read. That the
+/// machine's excludes file is not read is not held here: only that
+/// configuration could plant one.
+#[test]
+fn a_repository_of_a_test_takes_no_template_and_its_commits_run_no_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = project("own-apart");
+    git_repo(&p);
+    // The file a template gives a repository for its own excludes.
+    assert!(!p.root.join(".git/info/exclude").exists());
+    let hook = p.root.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(p.root.join("a.txt"), "a\n").unwrap();
+    // `commit` fails the test where git refuses the commit.
+    commit(&p, &["a.txt"], "a commit a hook would refuse");
+    std::fs::remove_dir_all(&p.root).unwrap();
 }
 
 /// The tests' fixed git identity, from the file the integration tests
@@ -69,8 +99,9 @@ mod identity;
 
 /// Commit `files` in `p`'s worktree, which is its main checkout unless
 /// the test opened it in another, with `message`, by the tests' fixed
-/// identity, which the command names, so that nothing depends on the
-/// machine's git configuration: the commit's full hash.
+/// identity, which the command names, and unsigned: the commit's full
+/// hash. The repository is one [`git_repo`] made, so the machine's hooks
+/// and excludes file do not reach the commit either.
 pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {
     let git = |args: &[&str]| {
         ris::git::git(&p.work, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))

@@ -70,7 +70,7 @@ fn a_hand_over_names_the_checks_it_leaves_for_after_the_merge() {
 #[test]
 fn a_scan_of_nothing_is_not_clean_and_a_clean_file_is_counted() {
     let p = own::project("check-scan");
-    ris::git::git(&p.root, &["init", "-q"]).unwrap();
+    own::git_repo(&p);
     let scanned = |path: &str| scan(&p, &[path.to_owned()]);
 
     std::fs::create_dir_all(p.root.join("empty")).unwrap();

@@ -62,7 +62,9 @@ fn the_person_installs_the_starter_where_no_file_is_and_a_seat_is_refused() {
 
 #[test]
 fn the_person_renders_a_rules_file_and_a_seat_is_refused() {
-    let root = own::dir("rules-render");
+    // One directory down in the test's own, so that the directory above
+    // the project, where the escape below would write, is the test's too.
+    let root = own::dir("rules-render").join("project");
     fs::create_dir_all(root.join("docs")).unwrap();
     fs::write(root.join(SOURCE), "# Ours\n\nOne rule of our own.\n").unwrap();
     let (source, to) = (Path::new(SOURCE), Path::new(RULES_FILE));

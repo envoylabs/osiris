@@ -675,8 +675,10 @@ fn the_data_keys_of_status_and_verify_are_pinned() {
 }
 
 /// The dispatch asks the role before anything runs: each command an
-/// advisor is refused leaves the log as it was, though the same command
-/// from the person would write to it.
+/// advisor is refused leaves the log as it was. That the log's length
+/// shows a write is held by one of them, the decide, which the person
+/// then gives and which is written; the test does not say of the others
+/// that the person, or any seat, would be let through.
 #[test]
 fn a_command_refused_to_an_advisor_writes_nothing() {
     let p = own::seated(
@@ -685,6 +687,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
     );
     own::open(&p, "a phase");
     own::add(&p, "an item");
+    own::add(&p, "the item that would take its place");
     let length = || p.read_from(0).unwrap().len();
     let as_ = |actor: &Actor, args: &[&str]| {
         let cli =
@@ -714,7 +717,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
             "0",
         ],
     )
-    .expect("the person raises D-1");
+    .expect("heron raises D-1");
     let owl = Actor::Agent(AgentName("owl".to_owned()));
     let before = length();
     // `up`, `check` and `worktree` are left out: they act outside the log,
@@ -740,7 +743,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
             "b",
         ],
         &["phase", "close", "--unreviewed", "--skip-reviews"],
-        &["item", "supersede", "I-1", "--by", "I-1"],
+        &["item", "supersede", "I-1", "--by", "I-2"],
         &["action", "raise", "x", "--done-when", "y"],
     ] {
         let refused = as_(&owl, args);
