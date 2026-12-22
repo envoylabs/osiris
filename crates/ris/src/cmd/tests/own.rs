@@ -99,9 +99,7 @@ pub(crate) fn git_repo(p: &Project) {
 /// machine's configuration: a new repository takes no file from a
 /// template, and a commit runs no hook of the repository's own hooks
 /// directory, which is where git looks unless `core.hooksPath` names
-/// another, so the path is named and the machine's is not read. That the
-/// machine's excludes file is not read is not held here: only that
-/// configuration could plant one.
+/// another, so the path is named and the machine's is not read.
 #[test]
 fn a_repository_of_a_test_takes_no_template_and_its_commits_run_no_hook() {
     use std::os::unix::fs::PermissionsExt;
@@ -116,6 +114,24 @@ fn a_repository_of_a_test_takes_no_template_and_its_commits_run_no_hook() {
     std::fs::write(p.root.join("a.txt"), "a\n").unwrap();
     // `commit` fails the test where git refuses the commit.
     commit(&p, &["a.txt"], "a commit a hook would refuse");
+    std::fs::remove_dir_all(&p.root).unwrap();
+}
+
+/// The machine's excludes file is not read in a repository
+/// [`git_repo`] made: the repository's own configuration names one, and
+/// git takes the repository's before the machine's. Only the machine's
+/// configuration could plant such a file, so what is held is the name.
+#[test]
+fn a_repository_of_a_test_names_its_own_excludes_file() {
+    let p = project("own-apart-excludes");
+    git_repo(&p);
+    assert_eq!(
+        ris::git::git(
+            &p.root,
+            &["config", "--local", "--get", "core.excludesFile"]
+        ),
+        Ok(apart::NOWHERE.to_owned())
+    );
     std::fs::remove_dir_all(&p.root).unwrap();
 }
 

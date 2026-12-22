@@ -6,6 +6,11 @@
 //! (`init.templateDir`), and the files git ignores
 //! (`core.excludesFile`). Who a commit is by is `git_identity.rs`'s.
 
+/// What the repository's own configuration names where the machine's
+/// could name a path: the empty device, which holds no hook and
+/// excludes nothing.
+pub const NOWHERE: &str = "/dev/null";
+
 /// Make the directory `git` runs in a repository on `main`, with no
 /// commit, from no template, and with no hooks and no excludes file but
 /// its own `.gitignore` in every later command run in it: the
@@ -15,8 +20,8 @@
 pub fn repository(git: impl Fn(&[&str]) -> Result<String, String>) {
     for args in [
         &["init", "-q", "-b", "main", "--template="][..],
-        &["config", "core.hooksPath", "/dev/null"],
-        &["config", "core.excludesFile", "/dev/null"],
+        &["config", "core.hooksPath", NOWHERE],
+        &["config", "core.excludesFile", NOWHERE],
     ] {
         git(args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
     }
