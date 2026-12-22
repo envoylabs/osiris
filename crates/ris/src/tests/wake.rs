@@ -10,10 +10,7 @@ use super::*;
 
 /// A directory of the test's own, named in its canonical form.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-wake-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+    crate::scratch::dir(&format!("wake-{name}"))
 }
 
 /// Wait on `change` until a notice comes, failing at the tests' one

@@ -6,11 +6,7 @@ struct Root(PathBuf);
 
 impl Root {
     fn new(name: &str) -> Self {
-        let base = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("ris-merge-lock-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = crate::scratch::dir(&format!("merge-lock-{name}"));
         fs::create_dir_all(base.join(DIR)).unwrap();
         Self(base)
     }

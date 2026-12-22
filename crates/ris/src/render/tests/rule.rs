@@ -129,11 +129,7 @@ fn nothing_under_the_render_module_has_an_effect_or_calls_a_function_that_has() 
 /// workspace's manifest.
 #[test]
 fn only_a_package_under_crates_is_read() {
-    let root = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("ris-render-rule-source-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = crate::scratch::dir("render-rule-source");
     std::fs::create_dir_all(root.join("crates/one/src")).unwrap();
     std::fs::create_dir_all(root.join("crates/.tool/writes")).unwrap();
     let put = |file: &str, text: &str| std::fs::write(root.join(file), text).unwrap();

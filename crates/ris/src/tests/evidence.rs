@@ -4,10 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 fn temp_store() -> EvidenceStore {
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("ris-evidence-test-{}-{n}", std::process::id()));
-    // Process ids are reused; start from an empty store.
-    let _ = std::fs::remove_dir_all(&dir);
-    EvidenceStore::open(dir).unwrap()
+    EvidenceStore::open(crate::scratch::dir(&format!("evidence-test-{n}"))).unwrap()
 }
 
 #[test]

@@ -2,8 +2,6 @@
 //! test's own, changed through the core's commands as the shell's would
 //! change it. No test waits: each look is one call.
 
-use std::path::PathBuf;
-
 use ris_core::command::{Choice, Command, Tag};
 use ris_core::ids::{Actor, AgentName, CommitHash, EvidenceId, Hash, ItemId};
 use ris_core::primitives::{DecisionClass, ReviewKind};
@@ -14,10 +12,7 @@ use crate::project::Project;
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open. Not a git repository: nothing here asks git.
 fn project(name: &str) -> Project {
-    let dir: PathBuf = std::env::temp_dir().join(format!("ris-wait-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("wait-{name}"));
     let mut p = Project::init(&dir, false).unwrap();
     p.config.spot_check.scope = crate::config::SpotScope::Off;
     let goal = p.text("goal", "the phase").unwrap();

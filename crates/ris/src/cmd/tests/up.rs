@@ -388,9 +388,7 @@ fn a_seat_whose_tool_is_looked_for_and_not_found_is_refused() {
     let runner = RunnerConfig::default();
     let all = ["heron".to_owned(), "rook".to_owned()];
     // A directory this test makes, holding nothing: no program is in it.
-    let empty = std::env::temp_dir().join(format!("ris-up-no-tool-{}", std::process::id()));
-    std::fs::create_dir_all(&empty).unwrap();
-    let empty = std::fs::canonicalize(&empty).unwrap();
+    let empty = crate::cmd::own::dir("up-no-tool");
     let path = empty.to_str().unwrap();
 
     let absent = tools_missing(&agents, &runner, &all, Some(path));

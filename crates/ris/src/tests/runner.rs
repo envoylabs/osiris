@@ -41,9 +41,7 @@ fn a_half_written_last_record_is_not_the_activity() {
 /// seat's files, and names that only start the same, are not it.
 #[test]
 fn the_latest_run_is_the_highest_numbered() {
-    let dir = std::env::temp_dir().join(format!("ris-latest-run-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::dir("latest-run");
     assert_eq!(latest_run(&dir, "rook"), None);
     for f in [
         "rook-2.jsonl",

@@ -14,11 +14,7 @@ use super::{Round, after_looks, ended_said, last_look, owned_said, record};
 /// form, with the builder rook and no wait for work, so that nothing is
 /// left for a supervisor to do until a seat is brought up.
 fn project(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("ris-supervise-last-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::cmd::own::dir(&format!("supervise-last-{name}"));
     Project::init(&dir, false).unwrap();
     std::fs::write(
         dir.join(".osiris/config.toml"),
