@@ -8,10 +8,11 @@
 //!                               # [] means none (done on attached evidence)
 //! depends = ["I-3"]             # earlier keys in this file, or existing ids
 //! reworks = "I-2"               # optional; the merged item whose work it
-//!                               # corrects, as `ris item add --reworks`
-//! no_rework = true              # optional; its goal names a finding about
-//!                               # merged work and it corrects none of it,
-//!                               # as `ris item add --no-rework`
+//!                               # corrects, as `ris item add --reworks`;
+//!                               # or: no_rework = true, where its goal
+//!                               # names a finding about merged work and
+//!                               # it corrects none of it, as
+//!                               # `ris item add --no-rework`
 //!
 //! [[decision]]
 //! question = "Which database?"

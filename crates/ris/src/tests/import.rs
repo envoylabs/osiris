@@ -4,6 +4,7 @@
 //! only by the person, is `cmd::log::import`'s, tested in
 //! `cmd/tests/log.rs`.
 
+use itertools::Itertools;
 use ris_core::command::{Choice, Command, Rework, Tag};
 use ris_core::ids::{Actor, CheckId, DecisionId, ItemId};
 use ris_core::primitives::MessageKind;
@@ -335,4 +336,57 @@ fn the_rework_keys_and_a_retired_dependency_are_refused_by_the_plan() {
         retired.contains("I-2 is retired") && retired.ends_with("leave I-2 out of `depends`"),
         "{retired}"
     );
+}
+
+/// The first TOML example in `text`: what lies between its opening
+/// fence and the fence that closes it.
+fn toml_example(text: &str) -> &str {
+    let (_, from) = text
+        .split_once("```toml\n")
+        .expect("the text has a TOML example");
+    let (example, _) = from.split_once("```").expect("the example is closed");
+    example
+}
+
+/// The example at the head of `import.rs`, as its doc comment shows it.
+fn module_head_example() -> String {
+    let head = include_str!("../import.rs")
+        .lines()
+        .filter_map(|l| l.strip_prefix("//!"))
+        .map(|l| l.strip_prefix(' ').unwrap_or(l))
+        .join("\n");
+    toml_example(&head).to_owned()
+}
+
+/// A log where the ids the examples name stand as they say: I-2 has
+/// merged, for `reworks`, and I-3 exists, for `depends`.
+fn the_ids_the_examples_name() -> Loaded {
+    loaded([
+        open("import"),
+        add("one", Tag::Open),
+        add("two", Tag::Open),
+        add("three", Tag::Open),
+        claim(2, "heron"),
+        done(2, "heron"),
+        merge(2),
+    ])
+}
+
+/// The import file example of the onboarding skill and the one at the
+/// head of the module each plan as written, as a seat would copy them:
+/// they show `reworks` and `no_rework`, which exclude each other, as
+/// one key and its alternative, never as two keys of one item.
+#[test]
+fn the_skill_s_example_and_the_module_s_plan_as_written() {
+    let l = the_ids_the_examples_name();
+    let skill = crate::skills::named("osiris-onboard")
+        .expect("the onboarding skill")
+        .text;
+    for (place, example) in [
+        ("the onboarding skill", toml_example(skill).to_owned()),
+        ("the head of import.rs", module_head_example()),
+    ] {
+        let p = planned(&example, &l).unwrap_or_else(|found| panic!("{place}: {found:?}"));
+        assert_eq!(reworks_of(&p)[0], Rework::Of(ItemId(2)), "{place}");
+    }
 }
