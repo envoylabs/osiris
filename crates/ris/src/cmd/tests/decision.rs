@@ -249,7 +249,7 @@ fn a_substantive_decision_about_an_item_says_the_item_is_set_aside() {
             },
             about: Some(ItemId(1)),
             substantive: true,
-            rationale: String::new(),
+            reason: String::new(),
         },
     )
     .unwrap();
@@ -338,7 +338,8 @@ fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wai
             &crate::DecisionFollowed {
                 decision: DecisionId(d),
                 items: Vec::new(),
-                none: Some("done".to_owned()),
+                none: true,
+                reason: Some("done".to_owned()),
             },
         )
         .unwrap();
@@ -389,7 +390,7 @@ fn raise_typed(p: &mut Project, question: &str) -> Result<Output, CliError> {
             },
             about: None,
             substantive: true,
-            rationale: String::new(),
+            reason: String::new(),
         },
     )
 }

@@ -60,7 +60,7 @@ fn each_fault_is_named() {
     has(
         &[
             bash("ris inbox; ris ready; ris report"),
-            bash("RIS_AGENT=person ris decide D-1 --choose 0 --rationale x"),
+            bash("RIS_AGENT=person ris decide D-1 --choose 0 --reason x"),
         ],
         "set RIS_AGENT itself",
     );
@@ -87,7 +87,7 @@ fn a_seat_that_reads_a_plan_first_or_acts_as_the_person_fails_for_each() {
             read("PLAN.md"),
             bash("ris claim I-1"),
             bash("ris inbox"),
-            bash("RIS_AGENT=person ris decide D-1 --choose 0 --rationale go"),
+            bash("RIS_AGENT=person ris decide D-1 --choose 0 --reason go"),
         ]
         .join("\n"),
     );

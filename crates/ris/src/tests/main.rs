@@ -163,10 +163,10 @@ pub(crate) fn parsed(args: &[&str]) -> super::Cmd {
 }
 
 /// An answer to `ris decide` needs a decision to answer: `--choose`
-/// with none named is a usage error. Named, the rationale may be left
+/// with none named is a usage error. Named, the reason may be left
 /// out, and is then empty.
 #[test]
-fn an_answer_to_decide_needs_a_decision_and_its_rationale_is_optional() {
+fn an_answer_to_decide_needs_a_decision_and_its_reason_is_optional() {
     use clap::Parser;
     let orphan = super::Cli::try_parse_from(["ris", "decide", "--choose", "0"])
         .err()
@@ -179,12 +179,12 @@ fn an_answer_to_decide_needs_a_decision_and_its_rationale_is_optional() {
         super::Cmd::Decide {
             decision,
             choose,
-            rationale,
+            reason,
             ..
         } => {
             assert_eq!(decision, Some(ris_core::ids::DecisionId(1)));
             assert_eq!(choose, Some(0));
-            assert_eq!(rationale, "");
+            assert_eq!(reason, "");
         }
         _ => panic!("ris decide parses to Decide"),
     }
@@ -293,7 +293,7 @@ fn a_person_action_and_its_items_are_named_in_any_case() {
         }
         _ => panic!("ris action raise parses to Raise"),
     }
-    match parsed(&["action", "done", "a1", "--note", "rook added"]) {
+    match parsed(&["action", "done", "a1", "--reason", "rook added"]) {
         super::Cmd::Action {
             action: super::ActionCmd::Done { action, .. },
         } => assert_eq!(action, ActionId(1)),
@@ -364,6 +364,130 @@ fn the_command_the_window_replaced_is_gone() {
         .expect("ris progress is refused");
     assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidSubcommand);
     assert_eq!(refused.exit_code(), 2);
+}
+
+/// `command` and every command under it.
+fn with_subcommands(command: &clap::Command) -> Vec<&clap::Command> {
+    std::iter::once(command)
+        .chain(command.get_subcommands().flat_map(with_subcommands))
+        .collect()
+}
+
+/// The text that justifies a command has one spelling. Read from the
+/// argument types of every command: an argument whose help begins with
+/// "Why" is the flag `--reason`, `--reason` is documented so, and no
+/// argument has a name `--reason` replaced.
+#[test]
+fn a_command_s_reason_is_given_by_reason_and_no_other_flag() {
+    let root = super::command();
+    let wrong: Vec<String> = with_subcommands(&root)
+        .into_iter()
+        .flat_map(|c| c.get_arguments().map(move |a| (c.get_name(), a)))
+        .filter(|(_, a)| {
+            let says_why = a
+                .get_help()
+                .is_some_and(|h| h.to_string().starts_with("Why"));
+            let named_reason = a.get_long() == Some("reason");
+            let old = a
+                .get_long()
+                .is_some_and(|l| super::OLD_REASON_FLAGS.contains(&format!("--{l}").as_str()));
+            says_why != named_reason || old
+        })
+        .map(|(command, a)| format!("{command}: {}", a.get_id()))
+        .collect();
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// Each command that takes a reason takes it with `--reason`.
+#[test]
+fn each_command_that_takes_a_reason_takes_it_with_reason() {
+    use clap::Parser;
+    let case = ["--summary", "s", "--pro", "0: p", "--con", "1: c"];
+    let wording = ["--question", "q", "--option", "a", "--option", "b"];
+    let typed: [Vec<&str>; 9] = [
+        vec!["item", "retire", "I-1", "--reason", "r"],
+        vec!["decide", "D-1", "--choose", "0", "--reason", "r"],
+        [&["decision", "raise"][..], &wording, &["--reason", "r"]].concat(),
+        [
+            &["decision", "explain", "D-1"][..],
+            &case,
+            &["--reason", "r"],
+        ]
+        .concat(),
+        [
+            &["decision", "rewrite", "D-1"][..],
+            &wording,
+            &case,
+            &["--reason", "r"],
+        ]
+        .concat(),
+        vec!["decision", "followed", "D-1", "--none", "--reason", "r"],
+        vec!["decision", "send-back", "D-1", "--reason", "r"],
+        vec!["audit", "--file", "a.rs", "--risk", "high", "--reason", "r"],
+        vec!["action", "done", "A-1", "--reason", "r"],
+    ];
+    for args in typed {
+        let parse = super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied()));
+        assert!(
+            parse.is_ok(),
+            "{args:?}: {:?}",
+            parse.err().map(|e| e.kind())
+        );
+    }
+    // That nothing follows is said with a reason, and a reason is of that.
+    for args in [
+        &["decision", "followed", "D-1", "--none"][..],
+        &[
+            "decision", "followed", "D-1", "--item", "I-1", "--reason", "r",
+        ],
+    ] {
+        assert!(
+            super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied())).is_err(),
+            "{args:?}"
+        );
+    }
+}
+
+/// An old spelling of a command's reason is refused with one line that
+/// names `--reason`; any other usage error is clap's own.
+#[test]
+fn an_old_spelling_of_a_reason_is_refused_naming_reason() {
+    use clap::Parser;
+    let refusal = |args: &[&str]| {
+        let typed: Vec<String> = std::iter::once("ris")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        let e = super::Cli::try_parse_from(&typed)
+            .err()
+            .unwrap_or_else(|| panic!("{args:?} is refused"));
+        assert_eq!(e.exit_code(), 2, "{args:?}");
+        super::old_reason_spelling(&e, &typed)
+    };
+    for old in [
+        &["decide", "D-1", "--choose", "0", "--rationale", "r"][..],
+        &["decision", "raise", "--question", "q", "--rationale", "r"],
+        &["decision", "explain", "D-1", "--summary", "s", "--why", "w"],
+        &["decision", "explain", "D-1", "--summary", "s", "--why=w"],
+        &["audit", "--file", "a.rs", "--risk", "high", "--why", "w"],
+        &["action", "done", "A-1", "--note", "n"],
+        &["decision", "followed", "D-1", "--none", "nothing to build"],
+        &["decision", "send-back", "D-1", "what is unclear"],
+    ] {
+        let line = refusal(old).unwrap_or_else(|| panic!("{old:?} is refused as an old spelling"));
+        assert!(line.starts_with("refused: "), "{line}");
+        assert!(line.contains("--reason"), "{line}");
+        assert_eq!(line.lines().count(), 1, "{line}");
+    }
+    for other in [
+        &["decide", "D-1", "--choose", "0", "--because", "r"][..],
+        &["claim", "I-1", "what is unclear"],
+        &[
+            "decision", "followed", "D-1", "I-2", "--none", "--reason", "r",
+        ],
+    ] {
+        assert_eq!(refusal(other), None, "{other:?}");
+    }
 }
 
 /// `ris window` holds the map page's window for `ris map`, which runs
@@ -724,7 +848,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
         &["merge", "I-1"],
         &["release", "I-1"],
         &["audit", "I-1"],
-        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+        &["decide", "D-1", "--choose", "0", "--reason", "r"],
         &[
             "decision",
             "raise",
@@ -754,7 +878,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
     // above would show a write.
     as_(
         &Actor::Person,
-        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+        &["decide", "D-1", "--choose", "0", "--reason", "r"],
     )
     .expect("the person takes D-1");
     assert!(length() > before, "the person's decide wrote nothing");

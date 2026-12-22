@@ -307,7 +307,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   `kind_reviewed` event carrying the same five; a kind recorded again
   stands beside the earlier record, and the later is the one read.
   With
-  `--file <path> --risk <low|medium|high> --why "<one line>"`, an auditor's risk
+  `--file <path> --risk <low|medium|high> --reason "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
   An auditor's queue includes `spot_check_due` with the open phase ID
@@ -545,7 +545,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   null). A client shows each and answers with
   `ris decide D-n --choose <k>`, or with
   `ris decide D-n --other "<an answer that is none of the options>"`,
-  which it should always offer; `--rationale` is optional. Either
+  which it should always offer; `--reason` is optional. Either
   gives `decision`; `unblocked`, the items the decision alone had
   set aside; `carried_by`, the items recorded as carrying it out as it
   was taken (the item it is about, when that is still in the work and
@@ -554,7 +554,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   it. An answer outside the options is recorded as one more
   option: `chosen` is its number, one past those offered, and `other`
   its text.
-- `ris decision send-back D-n "<what is unclear>"`, the person's only,
+- `ris decision send-back D-n --reason "<what is unclear>"`, the person's only,
   and `ris decision rewrite D-n`, its raiser's only, each give
   `decision`. Send-back moves an open decision to the state
   `sent_back`: it is out of `ris decide`'s `queue` and of
@@ -562,7 +562,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   record then carries `sent_back`, with `by` and `why`, what the person
   found unclear; the key is absent in any other state. Rewrite takes
   `--question`, the `--option`s and `--recommend` as `ris decision
-  raise` does, and the case (`--summary`, `--pro`, `--con`, `--why`)
+  raise` does, and the case (`--summary`, `--pro`, `--con`, `--reason`)
   as `ris decision explain` does, the case required since the old one
   answered the old wording, and moves it back to `open` under its
   number. Send-back is
@@ -644,7 +644,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   queued and held decisions, oldest taken first, each a decision
   record. `ris decision follow D-n` (event `follow_up_taken`), `ris
   decision unfollow D-n` (`follow_up_returned`) and `ris decision
-  followed D-n --item I-n ...` or `--none "<why>"` (`followed_up`, its
+  followed D-n --item I-n ...` or `--none --reason "<why>"` (`followed_up`, its
   text part carrying `why` when no item is named) each give `decision`
   and its `follow_up` as it now stands. Any seat may follow a decision
   up, the advisor included, and so may the person, who may also record

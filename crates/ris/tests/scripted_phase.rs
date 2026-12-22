@@ -291,7 +291,7 @@ fn scripted_phase_matches_the_golden_transcript() {
             "blake3",
             "--recommend",
             "0",
-            "--rationale",
+            "--reason",
             "checkable with standard tools",
         ],
     );
@@ -322,7 +322,7 @@ fn scripted_phase_matches_the_golden_transcript() {
             "D-2",
             "--choose",
             "1",
-            "--rationale",
+            "--reason",
             "agents do not take these",
         ],
     );
@@ -333,14 +333,22 @@ fn scripted_phase_matches_the_golden_transcript() {
             "D-2",
             "--choose",
             "1",
-            "--rationale",
+            "--reason",
             "fewer failure modes for agents",
         ],
     );
     sb.refused(
         None,
+        &["decide", "D-2", "--choose", "0", "--reason", "again"],
+    );
+    // An old spelling of the reason is refused in one line, which names
+    // the new one and so is its own next step.
+    let old = sb.ris(
+        None,
         &["decide", "D-2", "--choose", "0", "--rationale", "again"],
     );
+    assert_eq!(old.status, 2, "{}", old.stderr);
+    assert_eq!(old.stderr.lines().count(), 1, "{}", old.stderr);
 
     // ris check runs checks without recording anything.
     sb.ok(None, &["check", "test"]);
@@ -499,7 +507,7 @@ fn scripted_phase_matches_the_golden_transcript() {
             "D-3",
             "--other",
             "sqlite now, bench rocksdb later",
-            "--rationale",
+            "--reason",
             "the plan's own answer",
         ],
     );

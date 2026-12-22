@@ -225,7 +225,7 @@ fn changed_on_map(map: &schema::Map, open: PhaseId, path: &str) -> Result<(), Cl
     )))
 }
 
-/// `ris audit --file <path> --risk <level> --why <reason>`: record the
+/// `ris audit --file <path> --risk <level> --reason <why>`: record the
 /// seat's judgement of a file the open phase changed, for the map.
 pub(crate) fn risk(
     p: &mut Project,
@@ -237,7 +237,7 @@ pub(crate) fn risk(
     let (Some(level), Some(why)) = (level, why) else {
         return Err(CliError::Other(
             "a risk judgement needs a level and a reason\n  \
-             next: `ris audit --file <path> --risk <low|medium|high> --why \"<one line>\"`"
+             next: `ris audit --file <path> --risk <low|medium|high> --reason \"<one line>\"`"
                 .into(),
         ));
     };

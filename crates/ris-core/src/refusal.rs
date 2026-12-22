@@ -297,7 +297,7 @@ impl Refusal {
                 format!("ask its raiser to explain it: `ris show {d}` names them")
             }
             Self::ThinExplanation(_) => {
-                "give --summary, --why, and a --pro or --con for every option".into()
+                "give --summary, --reason, and a --pro or --con for every option".into()
             }
             Self::NotAsADecisionIsWritten { .. } => format!(
                 "write it as `ris skill {}` says, and give the command again",
@@ -308,7 +308,9 @@ impl Refusal {
                  raiser a finding about its item"
             ),
             Self::SendBackNeedsReason(d) => {
-                format!("say what is unclear: `ris decision send-back {d} \"<what is unclear>\"`")
+                format!(
+                    "say what is unclear: `ris decision send-back {d} --reason \"<what is unclear>\"`"
+                )
             }
             Self::RewriteIsForTheRaiser(d) => {
                 format!("leave it to its raiser: `ris show {d}` names them")
@@ -345,7 +347,7 @@ impl Refusal {
                  or a decision for a judgement (`ris decision raise`)"
                     .into()
             }
-            Self::ActionNeedsResult(_) => "attach --evidence <file>, or give --note".into(),
+            Self::ActionNeedsResult(_) => "attach --evidence <file>, or give --reason".into(),
             Self::MalformedAction => "give what to do and --done-when".into(),
             Self::SettledItem(_) => "link the action to an item still in motion".into(),
             Self::AlreadyRunning { seat, .. } => format!(
@@ -414,7 +416,7 @@ impl Refusal {
                  names it with `ris item add --carries {d}`"
             ),
             Self::FollowUpNeedsReason(_) => {
-                "name the items with --item, or say why none is needed with --none \"<why>\"".into()
+                "name the items with --item, or say why none is needed with --none --reason \"<why>\"".into()
             }
             Self::UnknownPhase(_) => "`ris report` names the phases".into(),
             Self::PhaseNotClosed(phase) => {

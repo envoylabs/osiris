@@ -97,6 +97,46 @@ fn command() -> clap::Command {
     ))
 }
 
+/// The flags that once gave a command's reason under another name. The
+/// text that justifies a command is given by one flag, `--reason`, on
+/// every command that takes one, and its help begins with "Why"; no old
+/// spelling is kept as a second name.
+const OLD_REASON_FLAGS: &[&str] = &["--rationale", "--why", "--note"];
+
+/// The one line that refuses an old spelling of a command's reason,
+/// where `e`, clap's refusal of `args`, is of one: a flag of
+/// `OLD_REASON_FLAGS`, a text typed after `--none`, which once carried
+/// it, or the text `ris decision send-back` once took with no flag.
+fn old_reason_spelling(e: &clap::Error, args: &[String]) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let unknown = match e.get(ContextKind::InvalidArg) {
+        Some(ContextValue::String(unknown)) if e.kind() == ErrorKind::UnknownArgument => unknown,
+        _ => return None,
+    };
+    if OLD_REASON_FLAGS.contains(&unknown.as_str()) {
+        Some(format!(
+            "refused: `{unknown}` is no longer a flag: a command's reason is given with `--reason \"...\"`"
+        ))
+    } else if unknown.starts_with('-') {
+        None
+    } else if args
+        .windows(2)
+        .any(|w| w[0] == "--none" && w[1] == *unknown)
+    {
+        Some(
+            "refused: `--none` takes no text: say why nothing follows with `--none --reason \"...\"`"
+                .to_owned(),
+        )
+    } else if args.iter().any(|a| a == "send-back") {
+        Some(
+            "refused: `ris decision send-back D-n` takes what is unclear with `--reason \"...\"`"
+                .to_owned(),
+        )
+    } else {
+        None
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Create .osiris/ in the current directory, and OSIRIS.md if absent.
@@ -245,14 +285,14 @@ enum Cmd {
         /// A file the open phase changed, as `ris map` lists it: record
         /// your judgement of its risk. Again for the same file, the
         /// later one stands.
-        #[arg(long, value_name = "PATH", requires_all = ["risk", "why"], conflicts_with_all = ["item", "all"])]
+        #[arg(long, value_name = "PATH", requires_all = ["risk", "reason"], conflicts_with_all = ["item", "all"])]
         file: Option<String>,
         /// The level you judge the file's change to be.
         #[arg(long, value_enum, value_name = "LEVEL", requires = "file")]
         risk: Option<Level>,
-        /// One line of why.
+        /// Why you judge it so, in one line.
         #[arg(long, requires = "file")]
-        why: Option<String>,
+        reason: Option<String>,
         /// Record an auditor's review of the open phase. For spot-check,
         /// read the places from the phase's pick and record findings first.
         #[arg(long, value_enum, value_name = "KIND", conflicts_with_all = ["item", "all", "file", "spot_check", "finding"])]
@@ -279,7 +319,7 @@ enum Cmd {
     /// Take a queued decision: one of its options, or your own answer.
     /// With no decision, walk the queue of open substantive decisions,
     /// one per screen: a key picks an option, o gives your own answer,
-    /// Enter skips the rationale.
+    /// Enter skips the reason.
     /// With --json and no decision, print the queue.
     Decide {
         decision: Option<DecisionId>,
@@ -291,7 +331,7 @@ enum Cmd {
         other: Option<String>,
         /// Why; optional.
         #[arg(long, requires = "decision", default_value = "")]
-        rationale: String,
+        reason: String,
     },
     /// Run the project's checks here, recording nothing.
     Check {
@@ -663,16 +703,16 @@ enum ActionCmd {
         #[arg(long)]
         command: String,
     },
-    /// Record a person action done, with evidence or a note. The
+    /// Record a person action done, with evidence or a reason. The
     /// person's only.
     Done {
         action: ris_core::ids::ActionId,
         /// A file to attach as evidence. Repeatable.
         #[arg(long = "evidence")]
         evidence: Vec<PathBuf>,
-        /// What happened, in a sentence.
+        /// Why it counts as done: what happened, in a sentence.
         #[arg(long)]
-        note: Option<String>,
+        reason: Option<String>,
     },
 }
 
@@ -887,8 +927,9 @@ enum DecisionCmd {
     /// it again (`ris decision rewrite`). The person's.
     SendBack {
         decision: DecisionId,
-        /// What is unclear, in your words.
-        unclear: String,
+        /// Why it goes back: what is unclear, in your words.
+        #[arg(long)]
+        reason: String,
     },
     /// Write a decision the person sent back to you again, in its
     /// place: its question, its options and recommendation, and its
@@ -927,9 +968,12 @@ struct DecisionFollowed {
     /// An item that carries the decision out. Repeatable.
     #[arg(long = "item", required_unless_present = "none")]
     items: Vec<ItemId>,
-    /// Nothing is to be queued for it: why, in one line.
+    /// Nothing is to be queued for it; `--reason` says why.
+    #[arg(long, conflicts_with = "items", requires = "reason")]
+    none: bool,
+    /// Why nothing is to be queued for it, in one line.
     #[arg(long, conflicts_with = "items")]
-    none: Option<String>,
+    reason: Option<String>,
 }
 
 #[derive(Args)]
@@ -992,7 +1036,7 @@ struct DecisionCase {
     cons: Vec<String>,
     /// Why the recommended option is the recommendation.
     #[arg(long)]
-    why: String,
+    reason: String,
 }
 
 #[derive(Args)]
@@ -1007,7 +1051,7 @@ struct DecisionRaise {
     substantive: bool,
     /// Why the recommendation holds. Required for a mechanical decision.
     #[arg(long, default_value = "")]
-    rationale: String,
+    reason: String,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1154,7 +1198,22 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
 
 fn main() -> ExitCode {
     let mut command = command();
-    let matches = command.get_matches_mut();
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let matches = command
+        .try_get_matches_from_mut(&typed)
+        .unwrap_or_else(|e| {
+            let args: Vec<String> = typed
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            match old_reason_spelling(&e, &args) {
+                Some(line) => {
+                    eprintln!("{line}");
+                    std::process::exit(2)
+                }
+                None => e.exit(),
+            }
+        });
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut command).exit());
     ris::style::init(cli.json);
     let code = finish(&cli, run(&cli).map_err(|e| hand_over(&cli, e)));
@@ -1379,8 +1438,8 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
             DecisionCmd::Raise(d) => cmd::decision::raise(p, actor, d),
-            DecisionCmd::SendBack { decision, unclear } => {
-                cmd::decision::send_back(p, actor, *decision, unclear)
+            DecisionCmd::SendBack { decision, reason } => {
+                cmd::decision::send_back(p, actor, *decision, reason)
             }
             DecisionCmd::Rewrite(r) => cmd::decision::rewrite(p, actor, r),
             DecisionCmd::Read(r) => cmd::decision::read(p, actor, r),
@@ -1393,10 +1452,10 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             decision,
             choose,
             other,
-            rationale,
+            reason,
         } => match decision {
             Some(decision) => {
-                cmd::decision::decide(p, actor, *decision, *choose, other.as_deref(), rationale)
+                cmd::decision::decide(p, actor, *decision, *choose, other.as_deref(), reason)
             }
             None => cmd::decision::queue(p, actor, json),
         },
@@ -1456,9 +1515,9 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
         Cmd::Audit {
             file: Some(path),
             risk,
-            why,
+            reason,
             ..
-        } => cmd::audit::risk(p, actor, path, risk.map(Into::into), why.as_deref()),
+        } => cmd::audit::risk(p, actor, path, risk.map(Into::into), reason.as_deref()),
         Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all),
         Cmd::Send {
             to,
@@ -1668,8 +1727,8 @@ fn person_action(p: &mut Project, actor: &Actor, action: &ActionCmd) -> Result<O
         ActionCmd::Done {
             action,
             evidence,
-            note,
-        } => cmd::action::done(p, actor, *action, evidence, note.as_deref()),
+            reason,
+        } => cmd::action::done(p, actor, *action, evidence, reason.as_deref()),
         ActionCmd::Check { action, command } => cmd::action::check(p, actor, *action, command),
     }
 }

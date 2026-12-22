@@ -364,7 +364,7 @@ fn action_block(l: &Loaded, a: &Action) -> String {
     }
     match &a.state {
         ActionState::Open => s.push_str(&format!(
-            "     open; when done: ris action done {} --note \"...\" or --evidence <file>\n",
+            "     open; when done: ris action done {} --reason \"...\" or --evidence <file>\n",
             a.id
         )),
         ActionState::Done { at, evidence } => {
@@ -479,7 +479,7 @@ pub fn follow_ups(l: &Loaded) -> Output {
         s.push_str(
             "`ris eli5 D-n` gives one in full; add what carries it out with \
              `ris item add --carries D-n`, then `ris decision followed D-n --item I-n`, \
-             or `--none \"<why>\"`\n",
+             or `--none --reason \"<why>\"`\n",
         );
     }
     Output::of(
@@ -612,7 +612,7 @@ pub fn eli5(l: &Loaded, d: &Decision) -> Output {
     }
     match &d.state {
         DecisionState::Open => text.push_str(&format!(
-            "--\nanswer:  ris decide {0} --choose <option number> --rationale \"...\"\n     or  ris decide {0} --other \"your own answer\" --rationale \"...\"\n unclear:  ris decision send-back {0} \"what is unclear\"",
+            "--\nanswer:  ris decide {0} --choose <option number> --reason \"...\"\n     or  ris decide {0} --other \"your own answer\" --reason \"...\"\n unclear:  ris decision send-back {0} --reason \"what is unclear\"",
             d.id
         )),
         _ => {
@@ -906,9 +906,9 @@ fn ready_in(l: &Loaded, scope: Scope) -> (String, schema::Ready) {
 /// What the person's inbox ends with: how to act, and what the ids mean.
 const PERSON_FOOTER: &str = "\
 --
-answer:  ris decide D-n --choose <option number> --rationale \"...\"
-     or  ris decide D-n --other \"your own answer\" --rationale \"...\"
-   and   ris action done A-n --note \"what happened\" (or --evidence <file>)
+answer:  ris decide D-n --choose <option number> --reason \"...\"
+     or  ris decide D-n --other \"your own answer\" --reason \"...\"
+   and   ris action done A-n --reason \"what happened\" (or --evidence <file>)
 look:    ris eli5 D-n (a decision's full case)    ris show <id>    ris ready    ris report
 ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<hash> evidence
 ";
@@ -1065,7 +1065,7 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
         "{} sent back by {by} as unclear{}: {}\n  as it stands: {}\n  next: write it again, \
          question, options and case, with `ris decision rewrite {} --question \"...\" \
          --option \"...\" --option \"...\" --recommend <n> --summary \"...\" --pro \"<n>: ...\" \
-         --con \"<n>: ...\" --why \"...\"`; `ris eli5 {}` shows it in full\n",
+         --con \"<n>: ...\" --reason \"...\"`; `ris eli5 {}` shows it in full\n",
         d.id,
         d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
         l.text(*at, "why"),

@@ -95,7 +95,7 @@ fn a_judgement_names_a_file_a_level_and_a_reason() {
     assert!(parsed(&["audit", "--risk", "high"]).contains("--file"));
     assert!(
         parsed(&[
-            "audit", "--file", "a.rs", "--risk", "high", "--why", "w", "--all"
+            "audit", "--file", "a.rs", "--risk", "high", "--reason", "w", "--all"
         ])
         .contains("cannot be used")
     );
@@ -142,7 +142,7 @@ fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
     let mut p = own::project("audit-risk");
     let judge = ["ris", "audit", "--file", "src/net.rs", "--risk", "high"]
         .into_iter()
-        .chain(["--why", "opens a socket"]);
+        .chain(["--reason", "opens a socket"]);
     let command = crate::Cli::try_parse_from(judge).unwrap().command;
     let heron = seat("heron");
     let forbidden = crate::cmd::role::forbidden_by_role(&p, &heron, &command)

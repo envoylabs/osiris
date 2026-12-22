@@ -68,7 +68,7 @@ fn case(p: &Project, c: &DecisionCase) -> Result<Case, CliError> {
         summary: p.text("summary", &c.summary)?,
         pros: points(p, "pro", &c.pros)?,
         cons: points(p, "con", &c.cons)?,
-        why: p.text("why", &c.why)?,
+        why: p.text("why", &c.reason)?,
     })
 }
 
@@ -165,13 +165,13 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
     } else {
         DecisionClass::Mechanical
     };
-    if class == DecisionClass::Mechanical && d.rationale.trim().is_empty() {
+    if class == DecisionClass::Mechanical && d.reason.trim().is_empty() {
         return Err(CliError::Other(
-            "a mechanical decision needs --rationale: it is taken at once".into(),
+            "a mechanical decision needs --reason: it is taken at once".into(),
         ));
     }
     let (question, options) = wording(p, &d.wording)?;
-    let rationale = p.text("rationale", &d.rationale)?;
+    let rationale = p.text("rationale", &d.reason)?;
     let raised = p.run(&Command::DecisionRaise {
         by: actor.clone(),
         about: d.about,
@@ -288,7 +288,7 @@ pub(crate) fn follow(
         format!(
             "{decision} follow-up taken; `ris eli5 {decision}` gives it in full\n  \
              next: add what carries it out with `ris item add --carries {decision}`, then \
-             `ris decision followed {decision} --item I-n`, or `--none \"<why>\"`"
+             `ris decision followed {decision} --item I-n`, or `--none --reason \"<why>\"`"
         ),
     ))
 }
@@ -317,7 +317,7 @@ pub(crate) fn followed(
     actor: &Actor,
     f: &DecisionFollowed,
 ) -> Result<Output, CliError> {
-    let why = f.none.as_deref().map(|w| p.text("why", w)).transpose()?;
+    let why = f.reason.as_deref().map(|w| p.text("why", w)).transpose()?;
     let (l, _) = p.run(&Command::FollowUpRecord {
         decision: f.decision,
         by: actor.clone(),

@@ -231,7 +231,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "a",
             "--option",
             "b",
-            "--rationale",
+            "--reason",
             "cheap to change",
         ],
     );
@@ -267,7 +267,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "0: slow",
             "--pro",
             "1: fast",
-            "--why",
+            "--reason",
             "Speed matters here",
         ],
     );
@@ -288,7 +288,13 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     // Sent back as unclear, and written again.
     r.ok(
         None,
-        &["decision", "send-back", "D-2", "What is an engine here?"],
+        &[
+            "decision",
+            "send-back",
+            "D-2",
+            "--reason",
+            "What is an engine here?",
+        ],
     );
     r.ok(
         heron,
@@ -310,20 +316,13 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "0: small",
             "--pro",
             "1: fast",
-            "--why",
+            "--reason",
             "Speed matters here",
         ],
     );
     let taken = r.ok(
         None,
-        &[
-            "decide",
-            "D-2",
-            "--other",
-            "a third",
-            "--rationale",
-            "neither",
-        ],
+        &["decide", "D-2", "--other", "a third", "--reason", "neither"],
     );
     assert_eq!(taken["unblocked"], serde_json::json!(["I-1"]), "{taken}");
     // Answered outside its options, D-2 waits for a follow-up.
@@ -332,7 +331,14 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.ok(heron, &["decision", "unfollow", "D-2"]);
     let done = r.ok(
         heron,
-        &["decision", "followed", "D-2", "--none", "I-1 carries it"],
+        &[
+            "decision",
+            "followed",
+            "D-2",
+            "--none",
+            "--reason",
+            "I-1 carries it",
+        ],
     );
     assert_eq!(done["follow_up"]["state"], "done", "{done}");
     r.ok(heron, &["claim", "I-1"]);
@@ -364,7 +370,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         ],
     );
     r.ok(None, &["action", "check", "A-1", "--command", "true"]);
-    let done = r.ok(None, &["action", "done", "A-2", "--note", "granted"]);
+    let done = r.ok(None, &["action", "done", "A-2", "--reason", "granted"]);
     assert_eq!(done["ready"], serde_json::json!(["I-3"]), "{done}");
 
     // A message.
@@ -472,7 +478,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "src/lib.rs",
             "--risk",
             "high",
-            "--why",
+            "--reason",
             "mine",
         ],
         "role_forbids",
@@ -485,7 +491,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
             "src/lib.rs",
             "--risk",
             "high",
-            "--why",
+            "--reason",
             "drops the read",
         ],
     );

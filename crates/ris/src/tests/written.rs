@@ -162,7 +162,7 @@ pub(crate) fn action_check(action: u32, check: &str) -> Command {
     }
 }
 
-/// The person's `ris action done A-<action> --note <note>`.
+/// The person's `ris action done A-<action> --reason <note>`.
 pub(crate) fn action_done(action: u32, note: &str) -> Command {
     Command::ActionDone {
         action: ActionId(action),
@@ -210,8 +210,8 @@ pub(crate) fn explain(decision: u32, by: Actor) -> Command {
     }
 }
 
-/// The person's `ris decision send-back D-<decision>`, with what is
-/// `unclear`.
+/// The person's `ris decision send-back D-<decision> --reason
+/// <unclear>`.
 pub(crate) fn send_back(decision: u32, unclear: &str) -> Command {
     Command::SendBack {
         decision: DecisionId(decision),
@@ -266,7 +266,7 @@ pub(crate) fn unfollow(decision: u32, by: Actor) -> Command {
 }
 
 /// `ris decision followed D-<decision>` by `by`: `--item` each of the
-/// items numbered in `items`, or with none, `--none <why>`.
+/// items numbered in `items`, or with none, `--none --reason <why>`.
 pub(crate) fn followed(decision: u32, by: Actor, items: &[u32], why: Option<&str>) -> Command {
     Command::FollowUpRecord {
         decision: DecisionId(decision),
