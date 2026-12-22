@@ -5,14 +5,14 @@
 
 use std::fs;
 
-use ris::project::{CliError, Project};
+use ris::project::Project;
 use ris_core::command::Command;
 use ris_core::event::{Event, Structure, verify};
 use ris_core::state::State;
 use serde_json::Value;
 
 use super::{export, import, log};
-use crate::cmd::own::{self, add, open, run};
+use crate::cmd::own::{self, add, open, refused, run};
 
 /// The events of the files `names` in `dir`, in order.
 fn exported(dir: &std::path::Path, names: &[&str]) -> Vec<Event> {
@@ -26,15 +26,6 @@ fn exported(dir: &std::path::Path, names: &[&str]) -> Vec<Event> {
                 .collect::<Vec<Event>>()
         })
         .collect()
-}
-
-/// The message of a command's failure.
-fn refused(result: Result<ris::render::Output, CliError>) -> String {
-    match result {
-        Err(CliError::Other(why)) => why,
-        Err(other) => panic!("expected a refusal in words, got {other:?}"),
-        Ok(out) => panic!("expected a refusal, got {}", out.text),
-    }
 }
 
 /// `ris watch --from N --once` replays the log from event N, each a JSON

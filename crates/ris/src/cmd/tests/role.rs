@@ -1,11 +1,11 @@
 use clap::Parser;
 use ris::config::Role;
 use ris::project::CliError;
-use ris_core::ids::{Actor, AgentName};
+use ris_core::ids::Actor;
 
 use super::{advisor_forbids, forbidden_by_role};
 use crate::Cmd;
-use crate::cmd::own;
+use crate::cmd::own::{self, seat};
 use crate::tests::parsed;
 
 /// When a phase's work was pushed is the person's to record, and the
@@ -16,7 +16,7 @@ fn a_seat_does_not_record_a_phases_push() {
     let command = crate::Cli::try_parse_from(["ris", "phase", "pushed", "P-1"])
         .unwrap()
         .command;
-    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let heron = seat("heron");
     let forbidden = forbidden_by_role(&p, &heron, &command)
         .expect_err("a lead does not record a push")
         .to_string();
@@ -50,8 +50,8 @@ fn only_an_auditor_records_the_reading_of_a_decision() {
     ])
     .unwrap()
     .command;
-    let heron = Actor::Agent(AgentName("heron".to_owned()));
-    let wren = Actor::Agent(AgentName("wren".to_owned()));
+    let heron = seat("heron");
+    let wren = seat("wren");
     for command in [&passed, &failed] {
         let forbidden = forbidden_by_role(&p, &heron, command)
             .expect_err("a lead does not grade a decision")
@@ -113,10 +113,6 @@ fn an_advisor_may_ask_for_a_tool_and_its_declaration_decides() {
         advisor_forbids(&Cmd::Check { names: Vec::new() }),
         Some("run checks")
     );
-}
-
-fn seat(name: &str) -> Actor {
-    Actor::Agent(AgentName(name.to_owned()))
 }
 
 /// What an advisor may not do, each written as typed.

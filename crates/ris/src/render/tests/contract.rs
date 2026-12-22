@@ -20,8 +20,8 @@ use crate::config::Role;
 use crate::page_schema::validate_data;
 use crate::project::Loaded;
 use crate::written::{
-    add, after, agent, claim, depending, done, loaded, never_run, open, raise, retire, seat,
-    send_back, supersede, text,
+    action_check, action_done, add, after, agent, claim, depending, done, follow, followed, loaded,
+    never_run, open, raise, raise_action, retire, seat, send_back, supersede, text, unfollow,
 };
 
 /// The seats of the project the log is written for, none of which has
@@ -93,29 +93,14 @@ fn rewrite(n: u32) -> Command {
     }
 }
 
-/// The person's `ris action raise <what> --done-when <when>`, holding up
-/// `blocks` and shaping `informs`.
-fn action(what: &str, when: &str, blocks: &[u32], informs: &[u32]) -> Command {
-    Command::RaiseAction {
-        by: Actor::Person,
-        what: text(what),
-        done_when: text(when),
-        blocks: blocks.iter().copied().map(ItemId).collect(),
-        informs: informs.iter().copied().map(ItemId).collect(),
-    }
-}
-
-/// The person's `ris action done A-<n>`, with a note or with the
-/// evidence of the check that closed it.
-fn action_done(n: u32, note: Option<&str>) -> Command {
+/// A-<n> closed by its check, with the evidence of the check's run, as
+/// `ris action done A-<n>` records it where the action has a check.
+fn closed_by_check(n: u32) -> Command {
     Command::ActionDone {
         action: ActionId(n),
         by: Actor::Person,
-        evidence: match note {
-            Some(_) => Vec::new(),
-            None => vec![EvidenceId(Hash::ZERO)],
-        },
-        note: note.map(text),
+        evidence: vec![EvidenceId(Hash::ZERO)],
+        note: None,
     }
 }
 
@@ -226,23 +211,12 @@ fn every_view() -> Vec<Data> {
     let with_actions = after(
         answered,
         [
-            Command::FollowUpTake {
-                decision: DecisionId(2),
-                by: heron.clone(),
-            },
-            Command::FollowUpReturn {
-                decision: DecisionId(2),
-                by: heron.clone(),
-            },
-            Command::FollowUpRecord {
-                decision: DecisionId(2),
-                by: heron.clone(),
-                items: Vec::new(),
-                why: Some(text("I-1 carries it")),
-            },
+            follow(2, heron.clone()),
+            unfollow(2, heron.clone()),
+            followed(2, heron.clone(), &[], Some("I-1 carries it")),
             claim(1, "heron"),
-            action("look at it", "looked", &[], &[1]),
-            action("grant access", "granted", &[3], &[]),
+            raise_action("look at it", "looked", &[], &[1]),
+            raise_action("grant access", "granted", &[3], &[]),
         ],
     );
     let fifth: Vec<Data> = vec![
@@ -254,13 +228,9 @@ fn every_view() -> Vec<Data> {
     let messaged = after(
         with_actions,
         [
-            Command::SetActionCheck {
-                action: ActionId(1),
-                by: Actor::Person,
-                check: text("true"),
-            },
-            action_done(1, None),
-            action_done(2, Some("granted")),
+            action_check(1, "true"),
+            closed_by_check(1),
+            action_done(2, "granted"),
             Command::MessageSend {
                 from: heron.clone(),
                 to: seat("wren"),

@@ -59,10 +59,8 @@ fn a_tool_with_no_line_saying_what_it_is_for_or_an_unknown_key_is_refused() {
 
 #[test]
 fn a_project_with_no_tools_file_has_no_tools() {
-    let dir = std::env::temp_dir().join(format!("ris-tools-none-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::scratch::dir("tools-none");
     std::fs::create_dir_all(dir.join(DIR)).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
     assert_eq!(ToolsConfig::read(&dir).unwrap(), ToolsConfig::default());
     std::fs::remove_dir_all(&dir).unwrap();
 }

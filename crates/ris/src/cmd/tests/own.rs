@@ -4,8 +4,33 @@
 
 use std::path::PathBuf;
 
-use ris::project::Project;
+use ris::project::{CliError, Project};
+use ris::render::Output;
 use ris_core::command::{Command, Tag};
+use ris_core::ids::{Actor, AgentName};
+
+/// The seat named `name`, as the one who acts.
+pub(crate) fn seat(name: &str) -> Actor {
+    Actor::Agent(AgentName(name.to_owned()))
+}
+
+/// The error of a command the test expects to be refused.
+pub(crate) fn error(result: Result<Output, CliError>) -> CliError {
+    match result {
+        Err(e) => e,
+        Ok(out) => panic!("expected a refusal, got {}", out.text),
+    }
+}
+
+/// The words of a command the test expects to be refused in words
+/// alone (`CliError::Other`), as a command refuses what the core does
+/// not decide.
+pub(crate) fn refused(result: Result<Output, CliError>) -> String {
+    match error(result) {
+        CliError::Other(why) => why,
+        other => panic!("expected a refusal in words, got {other:?}"),
+    }
+}
 
 /// A new project in a directory of the test's own, named in its
 /// canonical form. `name` is the test's, and no other test's in this
@@ -17,11 +42,13 @@ pub(crate) fn project(name: &str) -> Project {
 /// An empty directory of the test's own, named in its canonical form,
 /// for a test that makes what is in it. `name` is as for [`project`].
 pub(crate) fn dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-own-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("the test's directory is made");
-    std::fs::canonicalize(&dir).expect("the directory has a canonical name")
+    scratch::dir(&format!("own-{name}"))
 }
+
+/// The directory of a test's own, from the file the library's tests
+/// use too, so that both are stated once.
+#[path = "../../tests/scratch.rs"]
+mod scratch;
 
 /// `p` opened again with `seats`, a configuration's `[agents.<name>]`
 /// tables, as its seats in place of those `ris init` writes.

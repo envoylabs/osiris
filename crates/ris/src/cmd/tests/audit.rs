@@ -13,19 +13,17 @@ use clap::Parser;
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris_core::command::Command;
-use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
+use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::{ReviewKind, RiskLevel};
 use serde_json::{Value, json};
 
 use super::{changed_on_map, finding, pick, queue, record, review, risk};
-use crate::cmd::own::{self, add, merged, open, run};
+use crate::cmd::own::{self, add, merged, open, run, seat};
 
-/// A failure's words.
-fn refused(result: Result<Output, CliError>) -> String {
-    match result {
-        Err(e) => e.to_string(),
-        Ok(out) => panic!("expected a refusal, got {}", out.text),
-    }
+/// A failure's words, of any kind of error, where `own::refused` takes
+/// those of `CliError::Other` alone.
+fn refusal_text(result: Result<Output, CliError>) -> String {
+    own::error(result).to_string()
 }
 
 /// The open phase's map of a phase that added `src/net.rs`, left
@@ -114,7 +112,7 @@ fn only_an_auditor_records_a_review_of_the_phase() {
     let command = crate::Cli::try_parse_from(["ris", "audit", "--review", "simplify"])
         .unwrap()
         .command;
-    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let heron = seat("heron");
     let forbidden = crate::cmd::role::forbidden_by_role(&p, &heron, &command)
         .expect_err("a lead does not record a review")
         .to_string();
@@ -122,9 +120,9 @@ fn only_an_auditor_records_a_review_of_the_phase() {
         forbidden.contains("record a review of the phase: an auditor does, once for each kind"),
         "{forbidden}"
     );
-    let wren = Actor::Agent(AgentName("wren".to_owned()));
+    let wren = seat("wren");
     assert!(crate::cmd::role::forbidden_by_role(&p, &wren, &command).is_ok());
-    let person = refused(super::review(
+    let person = refusal_text(super::review(
         &mut p,
         &Actor::Person,
         ris_core::primitives::ReviewKind::Simplify,
@@ -146,7 +144,7 @@ fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
         .into_iter()
         .chain(["--why", "opens a socket"]);
     let command = crate::Cli::try_parse_from(judge).unwrap().command;
-    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let heron = seat("heron");
     let forbidden = crate::cmd::role::forbidden_by_role(&p, &heron, &command)
         .expect_err("a lead does not judge")
         .to_string();
@@ -154,7 +152,7 @@ fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
         forbidden.contains("heron is a lead, and a lead does not record a risk judgement"),
         "{forbidden}"
     );
-    let person = refused(risk(
+    let person = refusal_text(risk(
         &mut p,
         &Actor::Person,
         "src/net.rs",
@@ -162,8 +160,8 @@ fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
         Some("why"),
     ));
     assert!(person.contains("this command is an agent's"), "{person}");
-    let wren = Actor::Agent(AgentName("wren".to_owned()));
-    let none_open = refused(risk(
+    let wren = seat("wren");
+    let none_open = refusal_text(risk(
         &mut p,
         &wren,
         "src/net.rs",
@@ -171,10 +169,6 @@ fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
         Some("why"),
     ));
     assert!(none_open.contains("no phase is open"), "{none_open}");
-}
-
-fn seat(name: &str) -> Actor {
-    Actor::Agent(AgentName(name.to_owned()))
 }
 
 /// A project of the test's own, a git repository, with heron leading

@@ -140,13 +140,11 @@ fn keys(v: &Value) -> Vec<&str> {
     v.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
-/// The document a page embeds.
-fn embedded(html: &str) -> Value {
-    let open = "<script id=\"map-data\" type=\"application/json\">";
-    let start = html.find(open).expect("the data element") + open.len();
-    let end = start + html[start..].find("</script>").unwrap();
-    serde_json::from_str(&html[start..end]).unwrap()
-}
+/// The document a page embeds, from the file the library's tests use
+/// too, so that both are stated once.
+#[path = "../src/tests/map_embedded.rs"]
+mod map_embedded;
+use map_embedded::embedded;
 
 /// What git is read to say of the open phase before its work and after
 /// it, of an auditor's judgement of a file it changed, and of the closed

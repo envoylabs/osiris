@@ -3,8 +3,6 @@
 //! the shell would change it. No check runs and no git is read: the
 //! commits are names the test gives.
 
-use std::path::PathBuf;
-
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{AgentName, CheckId, EvidenceId, Hash, ItemId};
 
@@ -27,11 +25,7 @@ fn a_run_says_where_its_worktree_had_no_mark_and_was_made_again() {
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open.
 fn project(name: &str) -> Project {
-    let dir: PathBuf =
-        std::env::temp_dir().join(format!("ris-after-merge-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("after-merge-{name}"));
     let p = Project::init(&dir, false).unwrap();
     let goal = p.text("goal", "the phase").unwrap();
     run(

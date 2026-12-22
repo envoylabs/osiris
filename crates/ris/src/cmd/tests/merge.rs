@@ -204,33 +204,7 @@ fn at_width_one_an_item_is_one_commit_from_the_last_merge_or_the_phase_start() {
 #[test]
 fn the_merges_counted_from_are_those_recorded_since_the_phase_opened() {
     let p = own::project("merge-merged-since");
-    let heron = || AgentName("heron".to_owned());
-    let land = |n: u32, commit: &str| {
-        let item = ItemId(n);
-        run(
-            &p,
-            &Command::Claim {
-                item,
-                agent: heron(),
-            },
-        );
-        let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
-        run(
-            &p,
-            &Command::Done {
-                item,
-                by: heron(),
-                evidence: vec![evidence],
-            },
-        );
-        run(
-            &p,
-            &Command::Merge {
-                item,
-                commit: CommitHash(commit.to_owned()),
-            },
-        );
-    };
+    let land = |n: u32, commit: &str| own::merged(&p, n, commit);
     own::open(&p, "the first phase");
     own::add(&p, "merged in the first");
     own::add(&p, "carried over");

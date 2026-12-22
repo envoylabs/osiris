@@ -2,13 +2,13 @@
 //! `ris ready` for good, `ris show` and `ris report` name what replaced
 //! it, and what depended on it waits on the replacement.
 
-use ris_core::command::{Command, Tag};
-use ris_core::ids::{Actor, ItemId};
+use ris_core::command::Tag;
+use ris_core::ids::Actor;
 
 use super::ready_tests::ids;
 use super::{ready, report, show};
 use crate::project::Loaded;
-use crate::written::{add, loaded, open, text};
+use crate::written::{add, depending, loaded, open, supersede};
 
 /// I-1 superseded by I-2, with I-3 added depending on I-1.
 fn superseded() -> Loaded {
@@ -16,19 +16,8 @@ fn superseded() -> Loaded {
         open("supersede"),
         add("the old goal", Tag::Open),
         add("the new goal", Tag::Open),
-        Command::ItemAdd {
-            tag: Tag::Open,
-            goal: text("built on it"),
-            checks: vec![],
-            depends_on: vec![ItemId(1)],
-            carries: vec![],
-            reworks: ris_core::command::Rework::Unstated,
-        },
-        Command::Supersede {
-            item: ItemId(1),
-            by: ItemId(2),
-            actor: Actor::Person,
-        },
+        depending("built on it", Tag::Open, &[1]),
+        supersede(1, 2),
     ])
 }
 

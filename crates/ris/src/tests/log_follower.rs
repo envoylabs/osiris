@@ -14,10 +14,7 @@ use crate::schema;
 /// A project in a directory of the test's own, named in its canonical
 /// form. Not a git repository: the backlog asks nothing of git.
 fn project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-log-follower-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("log-follower-{name}"));
     Project::init(&dir, false).unwrap();
     dir
 }

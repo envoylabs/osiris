@@ -79,3 +79,7 @@ pub(crate) mod until;
 #[cfg(test)]
 #[path = "tests/written.rs"]
 pub(crate) mod written;
+
+#[cfg(test)]
+#[path = "tests/scratch.rs"]
+pub(crate) mod scratch;

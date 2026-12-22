@@ -14,7 +14,7 @@ use ris_core::text::{Policy, Text};
 
 use crate::config::{Role, SpotScope};
 use crate::project::{Loaded, with_own};
-use crate::schema::SummarySeat;
+use crate::schema::{RunningCheck, SeatWork, SummarySeat, WorkStage};
 use crate::status::{Reads, Supervisor, in_hand_of};
 
 /// `s` as text that passed the scan, under a policy that refuses nothing
@@ -326,6 +326,35 @@ pub(crate) fn never_run(l: &Loaded, seats: &[(&str, Role)]) -> Reads {
             due: false,
         },
         after_merge: Vec::new(),
+    }
+}
+
+/// The check `test` of `ris done`, running for 25 minutes, usually 6
+/// minutes over 4 runs, with kite running it too; marked possibly stuck
+/// where `stuck`.
+pub(crate) fn running_test(stuck: bool) -> RunningCheck {
+    RunningCheck {
+        check: "test".into(),
+        stage: ris_core::primitives::CheckStage::Done,
+        seconds: 25 * 60,
+        usual_seconds: Some(6 * 60),
+        usual_runs: 4,
+        alongside: vec!["kite".into()],
+        stuck,
+    }
+}
+
+/// The handed-over work of I-<item>, waited for, at its checks, running
+/// `check` where one runs.
+pub(crate) fn at_checks(item: u32, check: Option<RunningCheck>) -> SeatWork {
+    SeatWork {
+        item: ItemId(item),
+        command: "done".into(),
+        waited: true,
+        merge_lock: None,
+        stage: WorkStage::Checks,
+        merge_line: None,
+        check,
     }
 }
 

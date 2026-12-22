@@ -16,7 +16,7 @@ use crate::page_schema::validate_page;
 use crate::project::Loaded;
 use crate::render::{Held, inbox, summary};
 use crate::written::{
-    add, agent, claim, depending, done, loaded, never_run, open, raise, retire, seat, text,
+    add, agent, checked, claim, depending, done, loaded, never_run, open, raise, retire, seat, text,
 };
 
 /// The seats of the project the document is built for.
@@ -25,18 +25,6 @@ const SEATS: &[(&str, Role)] = &[
     ("rook", Role::Builder),
     ("wren", Role::Auditor),
 ];
-
-/// `ris item add <goal> --check <check>`, in the open phase.
-fn checked(goal: &str, check: &str) -> Command {
-    Command::ItemAdd {
-        tag: Tag::Open,
-        goal: text(goal),
-        checks: vec![CheckId(check.to_owned())],
-        depends_on: vec![],
-        carries: vec![],
-        reworks: ris_core::command::Rework::Unstated,
-    }
-}
 
 /// The run of `check` against I-<item>, as a hand-over's work records
 /// it.
@@ -79,9 +67,9 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
     let (heron, rook) = (|| agent("heron"), || agent("rook"));
     let l = loaded([
         open("show the progress"),
-        checked("The work. With more said after it.", "fixed"),
+        checked("The work. With more said after it.", &["fixed"]),
         add(long.trim(), Tag::Open),
-        checked("cannot pass", "bad"),
+        checked("cannot pass", &["bad"]),
         depending("after I-3", Tag::Open, &[3]),
         add("not wanted", Tag::Open),
         retire(5, "not wanted"),

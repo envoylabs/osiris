@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::page_stand_in::{Page, parts};
 use crate::progress::STALE_AFTER;
+use crate::written::{at_checks, running_test};
 
 /// The progress page's helpers for the stand-in.
 const HELPERS: &str = include_str!("progress_page.js");
@@ -185,31 +186,9 @@ fn work_ready() -> Value {
     doc
 }
 
-/// The check `test` of `ris done` running for 25 minutes against I-3,
-/// usually 6 minutes over 4 runs, with kite running it too.
-fn running_test(stuck: bool) -> crate::schema::RunningCheck {
-    crate::schema::RunningCheck {
-        check: "test".into(),
-        stage: ris_core::primitives::CheckStage::Done,
-        seconds: 25 * 60,
-        usual_seconds: Some(6 * 60),
-        usual_runs: 4,
-        alongside: vec!["kite".into()],
-        stuck,
-    }
-}
-
 /// heron's handed-over work of I-3, at its checks, running `check`.
 fn heron_work(check: crate::schema::RunningCheck) -> crate::schema::SeatWork {
-    crate::schema::SeatWork {
-        item: ris_core::ids::ItemId(3),
-        command: "done".into(),
-        waited: true,
-        merge_lock: None,
-        stage: crate::schema::WorkStage::Checks,
-        merge_line: None,
-        check: Some(check),
-    }
+    at_checks(3, Some(check))
 }
 
 /// `object` with `key` set to `value`.

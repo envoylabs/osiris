@@ -5,10 +5,7 @@ use super::*;
 /// The path of a lock file in a directory of the test's own, named in
 /// its canonical form.
 fn lock_path(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-lock-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::canonicalize(&dir).unwrap().join("seat.wait")
+    crate::scratch::dir(&format!("lock-{name}")).join("seat.wait")
 }
 
 /// A lock file, as [`lock_path`] places it, and a fresh handle on it.

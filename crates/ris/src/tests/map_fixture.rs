@@ -770,9 +770,7 @@ fn the_list_shows_marked_lines_and_counts_or_names_the_steps() {
 /// fetched; `--html` writes it where it is told and says so.
 #[test]
 fn the_page_embeds_the_document_whole_and_fetches_nothing() {
-    let dir = std::env::temp_dir().join(format!("ris-map-fixture-page-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::dir("map-fixture-page");
     let map = Map {
         diffs: [(
             "src/wire.rs".to_owned(),
@@ -819,13 +817,11 @@ fn the_page_embeds_the_document_whole_and_fetches_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The document a page embeds.
-fn embedded(html: &str) -> Value {
-    let open = "<script id=\"map-data\" type=\"application/json\">";
-    let start = html.find(open).expect("the data element") + open.len();
-    let end = start + html[start..].find("</script>").unwrap();
-    serde_json::from_str(&html[start..end]).unwrap()
-}
+/// The document a page embeds, from the file the integration tests use
+/// too, so that both are stated once.
+#[path = "map_embedded.rs"]
+mod map_embedded;
+use map_embedded::embedded;
 
 /// The files of a fixture under `tests/fixtures/map/<language>`, by
 /// path from there, with their text.

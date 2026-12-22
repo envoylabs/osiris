@@ -1,20 +1,10 @@
 //! `ris install`'s own function, against a project of the test's own:
 //! what it refuses before it builds anything.
 
-use ris::project::CliError;
 use ris_core::ids::{Actor, AgentName};
 
 use super::install;
-use crate::cmd::own;
-
-/// The words of a refusal of `ris install`.
-fn refused(r: Result<ris::render::Output, CliError>) -> String {
-    match r {
-        Err(CliError::Other(text)) => text,
-        Err(other) => panic!("expected a refusal, got {other:?}"),
-        Ok(out) => panic!("expected a refusal, got {}", out.text),
-    }
-}
+use crate::cmd::own::{self, refused};
 
 /// Installing is the person's; with no `[install]` there is nothing to
 /// install, and with one but no item merged, nothing yet. Each refusal

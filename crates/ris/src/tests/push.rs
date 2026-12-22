@@ -56,10 +56,7 @@ fn a_remote_and_branch_named_in_the_configuration_are_read_without_an_upstream()
 /// With `[push]` off, as a project starts, nothing is read or recorded.
 #[test]
 fn with_the_key_off_nothing_is_read_or_recorded() {
-    let dir = std::env::temp_dir().join(format!("ris-push-off-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir("push-off");
     // Mutable by interface: `ris_core::store::Store::append` takes the
     // store through `&mut self`, so `look`, which may record, takes its
     // project so.

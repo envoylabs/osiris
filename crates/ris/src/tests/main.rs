@@ -306,10 +306,7 @@ fn a_person_action_and_its_items_are_named_in_any_case() {
 /// before the project is found and who is acting is known.
 #[test]
 fn init_needs_no_actor_and_a_command_on_a_project_does() {
-    let dir = std::env::temp_dir().join(format!("ris-main-init-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::cmd::own::dir("main-init");
     let ran = super::run_anywhere(&parsed(&["init"]), &dir).expect("init runs anywhere");
     assert!(ran.is_ok(), "{:?}", ran.err());
     assert!(dir.join(".osiris/config.toml").is_file());
@@ -431,9 +428,7 @@ fn every_ris_command_in_a_skill_exists() {
 /// tool's program, so it needs a project, as the quickstart says.
 #[test]
 fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
-    let dir = std::env::temp_dir().join(format!("ris-main-skills-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::cmd::own::dir("main-skills");
     let skill = |name: Option<&str>, install: bool, check: bool| super::Cmd::Skill {
         name: name.map(str::to_owned),
         install,

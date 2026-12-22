@@ -54,10 +54,7 @@ mod apart;
 /// the repository's own `.gitignore` and no excludes file of the
 /// machine, and `new.md` and `ignored.txt` both hold a home path.
 fn untracked_repo(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-exits-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let dir = crate::scratch::dir(&format!("exits-{name}"));
     apart::repository(|args| crate::git::git(&dir, args));
     std::fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
     std::fs::write(dir.join("README"), "base\n").unwrap();

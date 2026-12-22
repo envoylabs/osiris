@@ -11,25 +11,16 @@ use std::path::{Path, PathBuf};
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::skills::SHIPPED;
-use ris_core::ids::{Actor, AgentName};
+use ris_core::ids::Actor;
 use serde_json::{Value, json};
 
 use super::{install_in, list, show};
-use crate::cmd::own;
+use crate::cmd::own::{self, refused};
 use crate::page_schema::validate_data;
 
 /// The seat `rook`, a builder in the project [`Home`] makes.
 fn rook() -> Actor {
-    Actor::Agent(AgentName("rook".to_owned()))
-}
-
-/// A failure's words.
-fn refused(result: Result<Output, CliError>) -> String {
-    match result {
-        Err(CliError::Other(why)) => why,
-        Err(other) => panic!("expected a refusal in words, got {other:?}"),
-        Ok(out) => panic!("expected a refusal, got {}", out.text),
-    }
+    own::seat("rook")
 }
 
 #[test]

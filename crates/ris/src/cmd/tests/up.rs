@@ -44,31 +44,12 @@ fn a_seat_holding_only_settled_commits_is_moved_and_one_with_its_own_is_not() {
 fn the_settled_commits_are_the_merged_items_of_phases_whose_work_is_on_the_main_line() {
     use crate::cmd::own;
     use ris_core::command::Command;
-    use ris_core::ids::{AgentName, CommitHash, EvidenceId, Hash, PhaseId};
+    use ris_core::ids::{CommitHash, PhaseId};
     let p = own::project("settled-commits");
-    let land = |item: u32, commit: &str| {
-        let item = ItemId(item);
-        let heron = AgentName("heron".to_owned());
-        [
-            Command::Claim {
-                item,
-                agent: heron.clone(),
-            },
-            Command::Done {
-                item,
-                by: heron,
-                evidence: vec![EvidenceId(Hash::ZERO)],
-            },
-            Command::Merge {
-                item,
-                commit: CommitHash(commit.to_owned()),
-            },
-        ]
-    };
     let phase = |goal: &str, item: u32, commit: &str| {
         own::open(&p, goal);
         own::add(&p, goal);
-        land(item, commit).iter().for_each(|c| own::run(&p, c));
+        own::merged(&p, item, commit);
     };
     // P-1 closes on the server's squash, P-2 on its own closing merge,
     // and P-3 is open.

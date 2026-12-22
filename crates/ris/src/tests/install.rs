@@ -10,10 +10,7 @@ use crate::work::{self, Kind};
 
 /// A project directory of the test's own, named in its canonical form.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-install-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(&dir).unwrap()
+    crate::scratch::dir(&format!("install-{name}"))
 }
 
 fn item(n: u64) -> ItemId {

@@ -174,30 +174,8 @@ fn an_item_naming_a_finding_about_merged_work_is_added_with_either_flag() {
     let mut p = own::project("item-rework");
     open(&p, "rework");
     add(&p, "the merged work");
+    merged(&p, 1, "abc");
     let heron = AgentName("heron".to_owned());
-    run(
-        &p,
-        &Command::Claim {
-            item: ItemId(1),
-            agent: heron.clone(),
-        },
-    );
-    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
-    run(
-        &p,
-        &Command::Done {
-            item: ItemId(1),
-            by: heron.clone(),
-            evidence: vec![evidence],
-        },
-    );
-    run(
-        &p,
-        &Command::Merge {
-            item: ItemId(1),
-            commit: ris_core::ids::CommitHash("abc".to_owned()),
-        },
-    );
     let body = p.text("body", "what was seen").unwrap();
     run(
         &p,

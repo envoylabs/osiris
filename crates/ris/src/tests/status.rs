@@ -1,4 +1,5 @@
 use super::*;
+use crate::written::running_test;
 
 /// A paused seat that is not running says it is paused on its line,
 /// beside what it holds, or beside idle where it holds nothing.
@@ -741,31 +742,9 @@ fn no_clock() -> crate::check_clock::Clock {
     crate::check_clock::Clock::default()
 }
 
-/// The check `test` of `ris done`, running for 25 minutes, usually 6
-/// minutes over 4 runs, with kite running it too.
-fn test_check(stuck: bool) -> crate::schema::RunningCheck {
-    crate::schema::RunningCheck {
-        check: "test".into(),
-        stage: ris_core::primitives::CheckStage::Done,
-        seconds: 25 * 60,
-        usual_seconds: Some(6 * 60),
-        usual_runs: 4,
-        alongside: vec!["kite".into()],
-        stuck,
-    }
-}
-
 /// Handed-over work of I-9 at its checks, running `check`.
 fn checking(check: Option<crate::schema::RunningCheck>) -> crate::schema::SeatWork {
-    crate::schema::SeatWork {
-        item: ris_core::ids::ItemId(9),
-        command: "done".into(),
-        waited: true,
-        merge_lock: None,
-        stage: crate::schema::WorkStage::Checks,
-        merge_line: None,
-        check,
-    }
+    crate::written::at_checks(9, check)
 }
 
 /// A check is said with its command, how long it has run, its usual
@@ -774,7 +753,7 @@ fn checking(check: Option<crate::schema::RunningCheck>) -> crate::schema::SeatWo
 #[test]
 fn a_running_check_is_said_with_its_time_and_its_usual_time() {
     assert_eq!(
-        check_said(&test_check(false)),
+        check_said(&running_test(false)),
         "check test of ris done running for 25m, usually 6m (the median of 4 passing runs); \
          kite also runs test now, and they slow each other"
     );
@@ -783,7 +762,7 @@ fn a_running_check_is_said_with_its_time_and_its_usual_time() {
         usual_seconds: None,
         usual_runs: 0,
         alongside: Vec::new(),
-        ..test_check(false)
+        ..running_test(false)
     };
     assert_eq!(
         check_said(&alone),
@@ -807,11 +786,11 @@ fn possibly_stuck_is_said_from_the_check_while_work_runs() {
     );
     assert_eq!(stuck_said(Some(&quiet), &[checking(None)]), None);
     assert_eq!(
-        stuck_said(Some(&quiet), &[checking(Some(test_check(false)))]),
+        stuck_said(Some(&quiet), &[checking(Some(running_test(false)))]),
         None
     );
     assert_eq!(
-        stuck_said(None, &[checking(Some(test_check(true)))]).as_deref(),
+        stuck_said(None, &[checking(Some(running_test(true)))]).as_deref(),
         Some("possibly stuck: check test has run 25m, usually 6m")
     );
 }
@@ -851,7 +830,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         reasoning: "medium".into(),
         person_setup: true,
         held_by: Vec::new(),
-        work: vec![checking(Some(test_check(true)))],
+        work: vec![checking(Some(running_test(true)))],
     };
     let text = seat_lines(&s, "../rook");
     let lines: Vec<&str> = text.lines().map(str::trim_start).collect();
@@ -860,7 +839,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         "{text}"
     );
     assert_eq!(lines[2], "I-9 handed over: its checks run");
-    assert_eq!(lines[3], check_said(&test_check(true)));
+    assert_eq!(lines[3], check_said(&running_test(true)));
     let summary = crate::schema::SummarySeat {
         seat: "rook".into(),
         role: Role::Builder,
@@ -872,7 +851,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         attended: false,
         next: None,
         merge_line: None,
-        work: vec![checking(Some(test_check(false)))],
+        work: vec![checking(Some(running_test(false)))],
     };
     assert_eq!(summary_line(&summary), "rook       running, on I-9");
 }

@@ -9,33 +9,20 @@ use std::path::Path;
 
 use clap::Parser;
 use ris::project::CliError;
-use ris::render::Output;
-use ris_core::ids::{Actor, AgentName};
+use ris_core::ids::Actor;
 
 use super::{check, render, starter};
-use crate::cmd::own;
+use crate::cmd::own::{self, error, seat};
 
 const SOURCE: &str = "docs/project-rules.md";
 const RULES_FILE: &str = "AGENTS.md";
 const STARTER: &str = include_str!("../../starter-rules.md");
 
-fn seat(name: &str) -> Actor {
-    Actor::Agent(AgentName(name.to_owned()))
-}
-
-/// What a refused command said.
-fn refused(result: Result<Output, CliError>) -> CliError {
-    match result {
-        Err(e) => e,
-        Ok(out) => panic!("expected a refusal, got {}", out.text),
-    }
-}
-
 #[test]
 fn the_person_installs_the_starter_where_no_file_is_and_a_seat_is_refused() {
     let root = own::dir("rules-starter");
     let source = Path::new("alternative.md");
-    let why = refused(starter(&root, &seat("heron"), source)).to_string();
+    let why = error(starter(&root, &seat("heron"), source)).to_string();
     assert!(
         why.contains("only the person installs starter rules"),
         "{why}"
@@ -71,7 +58,7 @@ fn the_person_renders_a_rules_file_and_a_seat_is_refused() {
 
     // A seat never writes its own rules, whatever its role.
     for name in ["heron", "wren"] {
-        let why = refused(render(&root, &seat(name), source, to)).to_string();
+        let why = error(render(&root, &seat(name), source, to)).to_string();
         assert!(why.contains("only the person renders"), "{why}");
         assert!(!root.join(RULES_FILE).exists());
     }
@@ -132,7 +119,7 @@ fn the_check_says_whether_a_rules_file_is_current_and_writes_nothing() {
     // it, and writes nothing.
     fs::write(root.join(SOURCE), "# Ours\n\nAnother rule.\n").unwrap();
     let before = fs::read_to_string(root.join(RULES_FILE)).unwrap();
-    let lines = match refused(check(&root, source, to)) {
+    let lines = match error(check(&root, source, to)) {
         CliError::CheckFailed { lines } => lines.join("\n"),
         other => panic!("expected a failed check, got {other:?}"),
     };

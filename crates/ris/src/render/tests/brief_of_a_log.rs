@@ -4,11 +4,11 @@
 
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, ItemId};
-use ris_core::primitives::{DecisionClass, MessageKind};
+use ris_core::primitives::DecisionClass;
 
 use super::{BRIEF_MAX, Rules, brief};
 use crate::project::Loaded;
-use crate::written::{add, loaded, open, raise_action, seat, text};
+use crate::written::{add, agent, depending, loaded, open, raise_action, send, supersede, text};
 
 /// A project's rules file, as the brief names one.
 const RULES: Rules = Rules {
@@ -17,15 +17,12 @@ const RULES: Rules = Rules {
 };
 
 fn heron() -> Actor {
-    Actor::Agent(seat("heron"))
+    agent("heron")
 }
 
 /// `ris claim I-<item>` as heron.
 fn claim(item: u32) -> Command {
-    Command::Claim {
-        item: ItemId(item),
-        agent: seat("heron"),
-    }
+    crate::written::claim(item, "heron")
 }
 
 /// heron claims `item`, takes a mechanical decision about it for each
@@ -138,13 +135,12 @@ fn a_long_goal_leaves_the_messages_and_the_decisions_pointer_in_the_brief() {
     let commands: Vec<Command> = [open("the phase goal"), add(&goal, Tag::Open)]
         .into_iter()
         .chain(decided(1, &questions))
-        .chain(std::iter::once(Command::MessageSend {
-            from: Actor::Agent(seat("wren")),
-            to: seat("heron"),
-            kind: MessageKind::Handoff,
-            about: Some(ItemId(1)),
-            body: text("the facts the item is built to"),
-        }))
+        .chain(std::iter::once(send(
+            agent("wren"),
+            "heron",
+            Some(1),
+            "the facts the item is built to",
+        )))
         .collect();
     let l = claimed(commands, 1);
 
@@ -159,11 +155,6 @@ fn a_long_goal_leaves_the_messages_and_the_decisions_pointer_in_the_brief() {
 
 #[test]
 fn a_decision_about_a_superseded_item_is_in_its_replacements_brief() {
-    let supersede = |item: u32, by: u32| Command::Supersede {
-        item: ItemId(item),
-        by: ItemId(by),
-        actor: Actor::Person,
-    };
     let commands: Vec<Command> = [
         open("the phase goal"),
         add("the old pause", Tag::Open),
@@ -175,14 +166,7 @@ fn a_decision_about_a_superseded_item_is_in_its_replacements_brief() {
     .chain([
         add("the new pause", Tag::Open),
         add("the new base", Tag::Open),
-        Command::ItemAdd {
-            tag: Tag::Open,
-            goal: text("on the old base"),
-            checks: vec![],
-            depends_on: vec![ItemId(2)],
-            carries: vec![],
-            reworks: ris_core::command::Rework::Unstated,
-        },
+        depending("on the old base", Tag::Open, &[2]),
         supersede(1, 3),
         supersede(2, 4),
     ])

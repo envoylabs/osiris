@@ -3,9 +3,10 @@
 //! test's `sh`.
 
 use ris::project::{CliError, Project};
-use ris_core::ids::{Actor, AgentName};
+use ris_core::ids::Actor;
 
 use super::{list, run};
+use crate::cmd::own::{error, seat};
 
 /// Three tools: one that only reads and prints each argument it is
 /// given, one that may change files, and one that fails.
@@ -38,18 +39,6 @@ fn project(name: &str, tools: Option<&str>) -> Project {
          [agents.wren]\nrole = \"auditor\"\n\
          [agents.owl]\nrole = \"advisor\"\n",
     )
-}
-
-fn seat(name: &str) -> Actor {
-    Actor::Agent(AgentName(name.to_owned()))
-}
-
-/// The error of a run that the test expects to fail.
-fn failed(ran: Result<ris::render::Output, CliError>) -> CliError {
-    match ran {
-        Ok(out) => panic!("the tool ran and printed {}", out.text),
-        Err(e) => e,
-    }
 }
 
 fn args(words: &[&str]) -> Vec<String> {
@@ -110,7 +99,7 @@ fn a_tool_runs_in_the_worktree_of_its_caller() {
 #[test]
 fn a_tool_that_fails_fails_with_what_it_printed() {
     let p = project("fails", Some(TOOLS));
-    let why = failed(run(&p, &seat("rook"), "fail", &[])).to_string();
+    let why = error(run(&p, &seat("rook"), "fail", &[])).to_string();
     assert_eq!(why, "tool fail exited 4; what it printed:\nwent wrong");
     std::fs::remove_dir_all(&p.root).unwrap();
 }
@@ -118,7 +107,7 @@ fn a_tool_that_fails_fails_with_what_it_printed() {
 #[test]
 fn an_unknown_name_is_refused_with_the_names_there_are() {
     let p = project("unknown", Some(TOOLS));
-    let why = failed(run(&p, &seat("rook"), "nope", &[])).to_string();
+    let why = error(run(&p, &seat("rook"), "nope", &[])).to_string();
     assert_eq!(
         why,
         "refused: .osiris/tools.toml declares no tool named nope\n  \
@@ -133,7 +122,7 @@ fn an_auditor_and_an_advisor_run_a_tool_that_only_reads_and_are_refused_one_that
     for reader in ["wren", "owl"] {
         let ran = run(&p, &seat(reader), "echo", &args(&["x"])).unwrap();
         assert_eq!(ran.text, "<x>", "{reader}");
-        let refused = failed(run(&p, &seat(reader), "write", &[]));
+        let refused = error(run(&p, &seat(reader), "write", &[]));
         assert!(
             matches!(&refused, CliError::RoleForbids { seat, .. } if seat == reader),
             "{reader}: {refused}"
@@ -341,7 +330,7 @@ fn the_list_names_each_tool_with_what_it_is_for_and_a_project_with_no_file_has_n
         out.text
     );
     assert_eq!(out.json["tools"], serde_json::json!([]));
-    let why = failed(run(&none, &Actor::Person, "echo", &[])).to_string();
+    let why = error(run(&none, &Actor::Person, "echo", &[])).to_string();
     assert!(why.contains("the project declares no tools"), "{why}");
     std::fs::remove_dir_all(&none.root).unwrap();
 }
