@@ -712,10 +712,15 @@ Functional core, imperative shell; hexagonal between components.
   its own that holds the run's lock, records the run's start and stop
   and outlives the supervisor. The supervisor keeps nothing the log does
   not hold: killed and started again, it records the stop of a run that
-  ended while none lived and starts what fell due. It ends when nothing
-  is left that it could do until `ris up`. A seat's session can end
-  before its worker finishes. The last merge can make an after-merge
-  check due and put the phase reviews in the auditor's queue. When the
+  ended while none lived and starts what fell due. It ends when it has
+  no action to take, no seat is due, the merge queue is empty and no
+  after-merge checks are running. A seat is due while the log records
+  it as running, it is idle after being brought up, it is waiting for
+  work, or ris is still running its work. After `ris done`, ris runs
+  the item's checks and merge without an agent, so this work can keep
+  the supervisor up after the seat's session ends. The last merge can
+  make an after-merge check due and put the phase reviews in the
+  auditor's queue. When the
   supervisor meets an event of a kind it does not know, it hands itself
   over to the installed ris (`newer`), which carries on from the log. `ris
   status` and `ris summary` say whether it is alive, and where it is not

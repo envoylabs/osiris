@@ -688,9 +688,13 @@ limit, a setup fault or a pause is not followed by a wait. Set
 start` is one run, in the foreground.
 
 The supervisor keeps nothing of its own: killed and started again with
-`ris up`, it carries on from the log. It ends by itself once nothing is
-left that it could do until the next `ris up`. When the last builder
-stops, look in `ris status` for its handed-over item's checks and merge.
+`ris up`, it carries on from the log. It exits when it has no action
+to take, no seat is due, the merge queue is empty and no after-merge
+checks are running. A seat still needs the supervisor if the log shows
+a running session, the seat is idle after being brought up, it is
+waiting for more work, or ris is still running its work. When the last
+builder stops after `ris done`, look in `ris status` for the item's
+checks and merge. These run without an agent and keep the supervisor up.
 Once the merge lands, check the after-merge results and the auditor's
 phase reviews there. `ris status` says whether the supervisor is
 running, and `ris summary` says so where it
