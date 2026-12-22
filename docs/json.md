@@ -759,6 +759,11 @@ Run IDs are log sequence numbers, and `run_count` counts them. Token rows identi
 exact and shared usage. A measurement of the form `{"unknown":"…"}`
 gives the reason its value is unavailable.
 
+For an item handed over more than once, `to_done_ms` uses the latest
+`item_done` event, recorded after the item's checks pass. Both
+`to_done_ms` and `to_merge_ms` include time
+the item spent waiting to be claimed.
+
 A conflict, failed combined-tree check, invalid commit or confidentiality
 scan refusal records a `merge_refused` event for the item. Its reason is
 `conflict`, `check`, `commit_form` or `scan`. Counts cover refusals of

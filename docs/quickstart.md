@@ -689,9 +689,11 @@ start` is one run, in the foreground.
 
 The supervisor keeps nothing of its own: killed and started again with
 `ris up`, it carries on from the log. It ends by itself once nothing is
-left that it could do until the next `ris up`: no seat running, none
-brought up and not started, and none that can wait for work. `ris
-status` says whether it is running, and `ris summary` says so where it
+left that it could do until the next `ris up`. When the last builder
+stops, look in `ris status` for its handed-over item's checks and merge.
+Once the merge lands, check the after-merge results and the auditor's
+phase reviews there. `ris status` says whether the supervisor is
+running, and `ris summary` says so where it
 is not while a seat is due to run, since nothing is started then; `ris
 up` brings it back. When a newer ris is installed while it runs, it
 hands itself over to that one on meeting an event only the newer one
@@ -805,6 +807,11 @@ times to ship summed over its items, failed checks, refused merges and
 findings, rework within the phase and after it, decisions raised and
 taken by class, your steps by kind, and the reviews done and skipped.
 Then it gives a row for each of its items with that item's own numbers.
+Time to done runs from adding an item to the latest time its checks
+passed and ris recorded it done. Time to
+merge runs from adding it to its merge. Two items worked in parallel
+can cover the same hours, so their times can add up to more than the
+duration of the phase.
 Each number has its unit beside it: a time in hours, minutes and
 seconds, a spend in dollars, and the exact number in the cell's
 tooltip. What `ris` cannot measure reads "not known", with why. The

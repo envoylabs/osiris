@@ -120,6 +120,10 @@ does not hold to the rule. A file comes off the list when it is brought
 in line, and the test fails while the list names a file that would
 pass; new files are never added to it.
 
+To check the source and the remaining list during a change, run
+`cargo test -p ris --test integration mutation::the_workspace_justifies_each_mutation`
+from the workspace.
+
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):
 
