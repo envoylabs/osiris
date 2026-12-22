@@ -1230,6 +1230,7 @@
             "Claim",
             "Decide",
             "MergeRefused",
+            "SupervisorEnded",
             "Done",
             "Merge",
             "MessageSend",
@@ -8322,6 +8323,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "A supervisor ended for the recorded reason.",
+          "properties": {
+            "event": {
+              "const": "supervisor_ended",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/SupervisorEnd"
+            }
+          },
+          "required": [
+            "event",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A merge that was asked for left the line of merges with the\nmerge neither made nor refused for a recorded reason: its process\nis gone, or it could not be set up.",
           "properties": {
             "event": {
@@ -9598,6 +9617,17 @@
           "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, waits for more work, or has checks or a\nmerge running.",
           "type": "boolean"
         },
+        "last_end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SupervisorEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest recorded exit when the supervisor is down."
+        },
         "queued": {
           "description": "The seats the supervisor starts that neither run nor are paused\nand have something in their queue, in the configuration's order:\nwork that waits for a seat to be started, which `ris up` starts.",
           "items": {
@@ -9612,6 +9642,31 @@
         "queued"
       ],
       "type": "object"
+    },
+    "SupervisorEnd": {
+      "description": "Why a supervisor process ended.",
+      "oneOf": [
+        {
+          "enum": [
+            "nothing_left",
+            "another_alive",
+            "handed_over"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/ErrorKind"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "TakenDecision": {
       "description": "A decision taken, with its case: what `ris eli5 --json` gives for it,\nand when it was taken.",

@@ -1751,24 +1751,7 @@ pub struct Error {
     pub role: Option<Role>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ErrorKind {
-    Refused,
-    Leak,
-    RoleForbids,
-    CheckFailed,
-    ChecksFailed,
-    NotAProject,
-    AlreadyAProject,
-    Config,
-    UnknownAgent,
-    NoActor,
-    Contended,
-    Store,
-    Io,
-    Other,
-}
+pub use ris_core::primitives::ErrorKind;
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Hit {

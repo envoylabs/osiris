@@ -771,7 +771,9 @@ impl State {
             }
             // The line of merges is read from the log by what makes the
             // merges; nothing in the state depends on it.
-            Structure::MergeAsked { .. } | Structure::MergeLeft { .. } => {}
+            Structure::MergeAsked { .. }
+            | Structure::MergeLeft { .. }
+            | Structure::SupervisorEnded { .. } => {}
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => {}

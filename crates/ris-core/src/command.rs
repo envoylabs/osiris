@@ -10,7 +10,7 @@ use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId, named_in,
 };
-use crate::primitives::ActionState;
+use crate::primitives::{ActionState, SupervisorEnd};
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
     ModelTokens, PhaseState, Process, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
@@ -254,6 +254,9 @@ pub enum Command {
     /// recorded: its process is gone, or it could not be set up.
     MergeLeft {
         item: ItemId,
+    },
+    SupervisorEnded {
+        reason: SupervisorEnd,
     },
     /// Record that a worker began the work of `by`'s `ris done` or `ris
     /// merge` of `item`, as the process it named itself. An item the
@@ -550,6 +553,7 @@ impl Command {
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
             Self::MergeAsked { .. } => CommandKind::MergeAsked,
             Self::MergeLeft { .. } => CommandKind::MergeLeft,
+            Self::SupervisorEnded { .. } => CommandKind::SupervisorEnded,
             Self::WorkBegin { .. } => CommandKind::WorkBegin,
             Self::PhasePushed { .. } => CommandKind::PhasePushed,
             Self::Done { .. } => CommandKind::Done,
@@ -945,6 +949,10 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 seat: seat.clone(),
             })])
         }
+
+        Command::SupervisorEnded { reason } => Ok(vec![Effect::new(Structure::SupervisorEnded {
+            reason: *reason,
+        })]),
 
         Command::MergeLeft { item } => {
             if !state.items.contains_key(item) {

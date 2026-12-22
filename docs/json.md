@@ -110,7 +110,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   process that starts the seats stands: `alive`, and `due` (a seat is
   running, brought up by `ris up` and not started yet, or waiting for
   more work, which nothing acts on while it is not alive; `ris up`
-  starts it). `next_phase` is `null`
+  starts it). When the supervisor is down and the log holds a `supervisor_ended`
+  event, `supervisor.last_end` gives the latest such event’s `reason`. Its value
+  is `nothing_left`, `another_alive`, `handed_over`, or an object with `error`
+  set to the CLI error kind. The installed ris records a handover when it takes
+  over. If an error prevents the log write itself, the supervisor reports the
+  failed write on its error output. `next_phase` is `null`
   with a phase open; with none open it is the `phase` that opens next
   and the `items` tagged for it. `phase_state` is where the open
   phase stands, `null` with no phase open: `line` (the one line the

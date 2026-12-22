@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use ris_core::event::Structure;
 use ris_core::ids::AgentName;
-use ris_core::primitives::{ItemState, StopAt};
+use ris_core::primitives::{ItemState, StopAt, SupervisorEnd};
 
 use crate::adapter::Adapter;
 use crate::config::Role;
@@ -906,6 +906,9 @@ pub struct Supervisor {
     /// up and not started yet, waits for more work, or has checks or a
     /// merge running.
     pub due: bool,
+    /// Latest recorded exit when the supervisor is down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_end: Option<SupervisorEnd>,
     /// The seats the supervisor starts that neither run nor are paused
     /// and have something in their queue, in the configuration's order:
     /// work that waits for a seat to be started, which `ris up` starts.
@@ -926,10 +929,19 @@ pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
     let seats = supervised(p);
     let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
     let busy = |s: &crate::supervise::Seat| working(p, &s.name.0);
+    let alive = supervisor_alive(p);
     Supervisor {
-        alive: supervisor_alive(p),
         due: crate::supervise::due(l, &seats, &waiting, &busy),
         queued: queued(l, &seats),
+        alive,
+        last_end: if alive {
+            None
+        } else {
+            l.log.iter().rev().find_map(|event| match event.structure {
+                Structure::SupervisorEnded { reason } => Some(reason),
+                _ => None,
+            })
+        },
     }
 }
 
@@ -954,7 +966,7 @@ pub fn queued(l: &Loaded, seats: &[crate::supervise::Seat]) -> Vec<Queued> {
 /// command that brings it back; or that it is not running.
 pub fn supervisor_line(s: &Supervisor) -> String {
     const UNSTARTED: &str = "supervisor: not running, so no seat will be started or started again";
-    match (s.alive, s.due, s.queued.as_slice()) {
+    let line = match (s.alive, s.due, s.queued.as_slice()) {
         (true, _, _) => "supervisor: running; it starts the seats".to_owned(),
         (false, _, [_, ..]) => {
             let waits: String = s
@@ -966,6 +978,18 @@ pub fn supervisor_line(s: &Supervisor) -> String {
         }
         (false, true, []) => format!("{UNSTARTED}\n  next: `ris up` brings it back"),
         (false, false, []) => "supervisor: not running; `ris up` starts it".to_owned(),
+    };
+    match s.last_end {
+        None => line,
+        Some(reason) => {
+            let why = match reason {
+                SupervisorEnd::NothingLeft => "nothing left to do".to_owned(),
+                SupervisorEnd::AnotherAlive => "another supervisor was alive".to_owned(),
+                SupervisorEnd::HandedOver => "handed over to the installed ris".to_owned(),
+                SupervisorEnd::Error(kind) => format!("error ({kind:?})"),
+            };
+            format!("{line}\n  last recorded exit: {why}")
+        }
     }
 }
 

@@ -30,6 +30,7 @@ use ris::supervise::{Act, AfterMerge, Happened, Looks, Plan};
 use ris_core::command::Command;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName};
+use ris_core::primitives::SupervisorEnd;
 
 /// The arguments the supervisor is started with, and carries on with
 /// when it hands itself over.
@@ -38,31 +39,62 @@ pub(crate) const ARGS: [&str; 1] = ["supervise"];
 /// `ris supervise`: be the project's supervisor until the log cannot be
 /// read or a newer ris takes over; at once where another supervisor is
 /// alive.
-pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> {
+pub(crate) fn supervise(p: &Project, actor: &Actor, handed_over: bool) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(
             ris_core::Refusal::SeatControlIsForThePerson,
         ));
     }
-    std::fs::create_dir_all(p.runs_dir())?;
-    let lock = ris::status::supervisor_lock_file(p);
-    // Each round owns the lock and looks while there is something to do;
-    // the rounds end once a last look finds nothing, or another
-    // supervisor holds the lock.
-    let ended = (0..)
-        .map(|n| round(actor, &lock, &p.root, n))
-        .find_map(|round| match round {
-            Ok(Round::Again) => None,
-            other => Some(other),
-        })
-        .expect("the rounds end only by finding an end")?;
-    let (text, why) = ended_said(&ended);
+    if handed_over {
+        record(
+            &p.root,
+            &Command::SupervisorEnded {
+                reason: SupervisorEnd::HandedOver,
+            },
+        )?;
+    }
+    let ended = rounds(p, actor);
+    if let Some(reason) = end_record(&ended)
+        && let Err(error) = record(&p.root, &Command::SupervisorEnded { reason })
+    {
+        if ended.is_ok() {
+            return Err(error);
+        }
+        eprintln!("supervisor: could not record exit {reason:?}: {error}");
+    }
+    let (text, why) = ended_said(&ended?);
     Ok(Output::of(
         text.to_owned(),
         &schema::Supervised {
             ended: why.to_owned(),
         },
     ))
+}
+
+/// A handover is recorded by the installed ris after exec succeeds: this build
+/// cannot append to the newer log. A continuing round has no exit to record.
+fn end_record(result: &Result<Round, CliError>) -> Option<SupervisorEnd> {
+    match result {
+        Ok(Round::Again) | Err(CliError::HandOver { .. }) => None,
+        Ok(Round::Ended) => Some(SupervisorEnd::NothingLeft),
+        Ok(Round::Another) => Some(SupervisorEnd::AnotherAlive),
+        Err(error) => Some(SupervisorEnd::Error(error.kind())),
+    }
+}
+
+fn rounds(p: &Project, actor: &Actor) -> Result<Round, CliError> {
+    std::fs::create_dir_all(p.runs_dir())?;
+    let lock = ris::status::supervisor_lock_file(p);
+    // Each round owns the lock and looks while there is something to do;
+    // the rounds end once a last look finds nothing, or another
+    // supervisor holds the lock.
+    (0..)
+        .map(|n| round(actor, &lock, &p.root, n))
+        .find_map(|round| match round {
+            Ok(Round::Again) => None,
+            other => Some(other),
+        })
+        .expect("the rounds end only by finding an end")
 }
 
 /// Why the supervisor ends when nothing is left for it, stated once for

@@ -198,6 +198,10 @@ pub enum Structure {
         item: ItemId,
         seat: AgentName,
     },
+    /// A supervisor ended for the recorded reason.
+    SupervisorEnded {
+        reason: crate::primitives::SupervisorEnd,
+    },
     /// A merge that was asked for left the line of merges with the
     /// merge neither made nor refused for a recorded reason: its process
     /// is gone, or it could not be set up.

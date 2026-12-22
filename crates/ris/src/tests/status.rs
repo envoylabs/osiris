@@ -1018,6 +1018,7 @@ fn the_supervisor_s_line_says_whether_a_seat_due_is_left_unstarted() {
             alive,
             due,
             queued: Vec::new(),
+            last_end: None,
         })
     };
     assert_eq!(line(true, true), "supervisor: running; it starts the seats");
@@ -1055,6 +1056,7 @@ fn the_supervisor_s_line_names_what_waits_in_a_seat_s_queue() {
             alive,
             due,
             queued: queued.clone(),
+            last_end: None,
         })
     };
     let unstarted = "supervisor: not running, so no seat will be started or started again\n  \

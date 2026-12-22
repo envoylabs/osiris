@@ -166,6 +166,30 @@ pub enum CliError {
 }
 
 impl CliError {
+    /// The stable kind used in command failures and supervisor exit records.
+    pub fn kind(&self) -> crate::schema::ErrorKind {
+        use crate::schema::ErrorKind;
+        match self.cause() {
+            CliError::Refused(_) => ErrorKind::Refused,
+            CliError::Leak { .. } => ErrorKind::Leak,
+            CliError::RoleForbids { .. } => ErrorKind::RoleForbids,
+            CliError::CheckFailed { .. } => ErrorKind::CheckFailed,
+            CliError::ChecksFailed { .. } => ErrorKind::ChecksFailed,
+            CliError::NotAProject(_) => ErrorKind::NotAProject,
+            CliError::AlreadyAProject(_) => ErrorKind::AlreadyAProject,
+            CliError::Config(_) => ErrorKind::Config,
+            CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
+            CliError::NoActor(_) => ErrorKind::NoActor,
+            CliError::Contended => ErrorKind::Contended,
+            CliError::Store(_) | CliError::HandOver { .. } | CliError::Interrupted { .. } => {
+                ErrorKind::Store
+            }
+            CliError::Io(_) => ErrorKind::Io,
+            // `cause` gives no error of this kind.
+            CliError::Other(_) | CliError::Next { .. } => ErrorKind::Other,
+        }
+    }
+
     /// The error itself: what a next step was added to
     /// ([`CliError::Next`]), and any other error as it is.
     pub fn cause(&self) -> &CliError {

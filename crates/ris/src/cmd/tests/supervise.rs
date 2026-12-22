@@ -70,6 +70,61 @@ fn a_seat_brought_up_while_the_lock_was_held_has_the_supervisor_carry_on() {
     );
 }
 
+#[test]
+fn each_final_round_records_its_reason_and_only_a_completed_handover_is_recorded() {
+    use super::end_record;
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    assert_eq!(end_record(&Ok(Round::Again)), None);
+    assert_eq!(
+        end_record(&Ok(Round::Ended)),
+        Some(SupervisorEnd::NothingLeft)
+    );
+    assert_eq!(
+        end_record(&Ok(Round::Another)),
+        Some(SupervisorEnd::AnotherAlive)
+    );
+    assert_eq!(
+        end_record(&Err(CliError::Config("detail".into()))),
+        Some(SupervisorEnd::Error(ErrorKind::Config))
+    );
+    assert_eq!(
+        end_record(&Err(CliError::HandOver {
+            kind: "future".into(),
+            seq: 1,
+            args: vec![]
+        })),
+        None
+    );
+
+    let root = project("exit-record");
+    let p = Project::open(&root).unwrap();
+    let (lock, held) = own_lock(&root);
+    super::supervise(&p, &Actor::Person, true).unwrap();
+    let log = p.load().unwrap();
+    let reasons: Vec<_> = log
+        .log
+        .iter()
+        .filter_map(|event| match event.structure {
+            ris_core::event::Structure::SupervisorEnded { reason } => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [SupervisorEnd::HandedOver, SupervisorEnd::AnotherAlive]
+    );
+    assert_eq!(ris::status::supervisor(&p, &log).last_end, None);
+    ris::lock::let_go(held).unwrap();
+    assert_eq!(ris::lock::owned(&lock), Some(false));
+    let status = ris::status::supervisor(&p, &log);
+    assert_eq!(status.last_end, Some(SupervisorEnd::AnotherAlive));
+    assert!(
+        ris::status::supervisor_line(&status)
+            .contains("last recorded exit: another supervisor was alive")
+    );
+}
+
 /// The supervisor says it started once: the round after a carry-on owns
 /// the lock again and says nothing of it.
 #[test]

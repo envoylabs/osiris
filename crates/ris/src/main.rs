@@ -1091,30 +1091,12 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             None => message.push(line),
         }
     }
-    use ris::schema::ErrorKind;
+
     // The text holds a next step that was added to the error; its kind
     // and its details are those of the error it was added to.
     let e = e.cause();
     let mut error = schema::Error {
-        kind: match e {
-            CliError::Refused(_) => ErrorKind::Refused,
-            CliError::Leak { .. } => ErrorKind::Leak,
-            CliError::RoleForbids { .. } => ErrorKind::RoleForbids,
-            CliError::CheckFailed { .. } => ErrorKind::CheckFailed,
-            CliError::ChecksFailed { .. } => ErrorKind::ChecksFailed,
-            CliError::NotAProject(_) => ErrorKind::NotAProject,
-            CliError::AlreadyAProject(_) => ErrorKind::AlreadyAProject,
-            CliError::Config(_) => ErrorKind::Config,
-            CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
-            CliError::NoActor(_) => ErrorKind::NoActor,
-            CliError::Contended => ErrorKind::Contended,
-            CliError::Store(_) | CliError::HandOver { .. } | CliError::Interrupted { .. } => {
-                ErrorKind::Store
-            }
-            CliError::Io(_) => ErrorKind::Io,
-            // `cause` gives no error of this kind.
-            CliError::Other(_) | CliError::Next { .. } => ErrorKind::Other,
-        },
+        kind: e.kind(),
         message: message.join("\n"),
         next: (!next.is_empty()).then(|| next.join("; ")),
         refusal: None,
@@ -1382,7 +1364,7 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             at_commit,
             now,
         } => cmd::up::down(p, actor, seats, cmd::up::stop_at(*at_commit, *now)),
-        Cmd::Supervise => cmd::supervise::supervise(p, actor),
+        Cmd::Supervise => cmd::supervise::supervise(p, actor, cli.handed_over),
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),
             None => cmd::logs::logs_all(p, *follow, json),
