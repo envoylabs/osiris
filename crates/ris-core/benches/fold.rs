@@ -8,6 +8,20 @@
 //! maps are smaller than its map of items, so an update of the items is
 //! the dearest the fold makes for one event.
 //!
+//! The per-update lines are the comparison between the two folds. The
+//! fold of the whole log on the standard maps updated in place is not
+//! measured here, because the core no longer has it: a copy kept in
+//! this file would be a second statement of how every kind of event
+//! folds, which would drift from the core's and time a fold no command
+//! runs. What the two folds do differently is the update each event
+//! makes, so the update on the persistent map, beside the update in
+//! place and the update as a new map on the standard one, is what shows
+//! how much dearer the core's fold is for each event. The whole-log
+//! fold in place was last measured at commit cc62984, before the core
+//! took the persistent maps, and D-316 quotes that measurement; the
+//! numbers of a run of this benchmark are recorded in a decision about
+//! I-609.
+//!
 //! `cargo bench -p ris-core --bench fold` prints one line for each.
 
 use std::collections::BTreeMap;
