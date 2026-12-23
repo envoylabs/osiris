@@ -37,6 +37,19 @@ pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Val
         .filter_map(|line| serde_json::from_str(line).ok())
 }
 
+/// `records` each once by the id `id` reads of it, the first that
+/// carries it, in order; a record with no id is one of its own. Both
+/// tools print a record again as it changes, under the id it had.
+pub fn once_by_id<'a, T>(
+    records: impl Iterator<Item = T>,
+    id: impl Fn(&T) -> Option<&'a str>,
+) -> impl Iterator<Item = T> {
+    records
+        .enumerate()
+        .unique_by(move |(at, record)| id(record).ok_or(*at))
+        .map(|(_, record)| record)
+}
+
 /// What every adapter is given to start a seat's agent, the same for
 /// every tool.
 pub struct Inputs<'a> {

@@ -28,7 +28,7 @@ use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::Value;
 
 use super::tool_uses_in;
-use crate::adapter::{ItemCall, Used, item_calls, json_lines};
+use crate::adapter::{ItemCall, Used, item_calls, json_lines, once_by_id};
 
 /// What a run used and how large it was, from its whole output `text`,
 /// with its tokens given to the items it worked (`shares`), the items
@@ -127,15 +127,14 @@ fn walk<'a>(records: &'a [Value], holding: &BTreeSet<ItemId>) -> Walk<'a> {
                 }
             })
     };
-    let messages = of_type("assistant")
-        .unique_by(|(at, v)| v["message"]["id"].as_str().ok_or(*at))
+    let messages = once_by_id(of_type("assistant"), |(_, v)| v["message"]["id"].as_str())
         .map(|(at, v)| {
             let m = &v["message"];
             Message {
                 model: m["model"].as_str(),
                 usage: Some(&m["usage"]).filter(|u| u.is_object()),
                 items: open_at(at),
-                stretch: results.iter().take_while(|r| **r < at).count(),
+                stretch: results.partition_point(|r| *r < at),
             }
         })
         .collect();

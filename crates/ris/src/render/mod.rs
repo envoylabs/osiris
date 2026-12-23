@@ -669,7 +669,7 @@ pub fn eli5_case(l: &Loaded, d: &Decision, styling: Styling) -> (String, schema:
         d.id,
         l.text(d.worded, "question")
     );
-    let (Some(e), Some(explanation)) = (&d.explained, &case.explanation) else {
+    let Some(explanation) = &case.explanation else {
         return (
             format!(
                 "{head}\n{}\nno explanation recorded\n",
@@ -703,10 +703,7 @@ pub fn eli5_case(l: &Loaded, d: &Decision, styling: Styling) -> (String, schema:
     };
     let s = format!(
         "{head}\n{}\n{options_text}\nwhy {}: {}\nexplained by {}\n{taken}",
-        l.text(e.at, "summary"),
-        d.recommended,
-        l.text(e.at, "why"),
-        e.by
+        explanation.summary, d.recommended, explanation.why, explanation.by
     );
     (s, case)
 }
@@ -952,36 +949,8 @@ pub fn inbox(
     held: &Held,
     styling: Styling,
 ) -> Output {
-    let (text, data) = inbox_in(l, actor, Scope::All, every, held, styling);
-    let text = with_checks(text, &checks);
-    let checks = Some(checks);
-    let data = match data {
-        schema::Inbox::Person {
-            decisions, actions, ..
-        } => schema::Inbox::Person {
-            decisions,
-            actions,
-            checks,
-        },
-        schema::Inbox::Seat {
-            holding,
-            next,
-            sent_back,
-            messages,
-            current,
-            earlier,
-            ..
-        } => schema::Inbox::Seat {
-            holding,
-            next,
-            sent_back,
-            messages,
-            current,
-            earlier,
-            checks,
-        },
-    };
-    Output::of(text, &data)
+    let (text, data) = inbox_in(l, actor, Scope::All, every, Some(&checks), held, styling);
+    Output::of(with_checks(text, &checks), &data)
 }
 
 /// `text` with what the person's action checks did ahead of it.
@@ -996,12 +965,14 @@ fn with_checks(text: String, checks: &[String]) -> String {
 /// The inbox with the person's decisions limited to `scope`. Held items
 /// and person actions are not phase work and always show; a seat's
 /// messages are its current ones, or with `every` all of them.
-/// `held` is as `inbox` takes it.
+/// `held` is as `inbox` takes it, and `checks` goes into the data as it
+/// is: none where the inbox is part of another command's.
 fn inbox_in(
     l: &Loaded,
     actor: &Actor,
     scope: Scope,
     every: bool,
+    checks: Option<&[String]>,
     held: &Held,
     styling: Styling,
 ) -> (String, schema::Inbox) {
@@ -1047,11 +1018,11 @@ fn inbox_in(
                 schema::Inbox::Person {
                     decisions: open.iter().map(|d| decision_json(l, d)).collect(),
                     actions: actions.iter().map(|a| action_json(l, a)).collect(),
-                    checks: None,
+                    checks: checks.map(<[String]>::to_vec),
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name, every, held, styling),
+        Actor::Agent(name) => agent_inbox(l, name, every, checks, held, styling),
     }
 }
 
@@ -1138,11 +1109,12 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
 /// each with the person's line, then its current messages, newest first,
 /// then one line counting the earlier ones and naming the flag that
 /// shows them; with `every`, the earlier ones follow, newest first, in
-/// place of the count.
+/// place of the count. `checks` is as `inbox_in` takes it.
 fn agent_inbox(
     l: &Loaded,
     name: &AgentName,
     every: bool,
+    checks: Option<&[String]>,
     read: &Held,
     styling: Styling,
 ) -> (String, schema::Inbox) {
@@ -1235,7 +1207,7 @@ fn agent_inbox(
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
             current: current.iter().map(|m| m.id).collect(),
             earlier: earlier.len(),
-            checks: None,
+            checks: checks.map(<[String]>::to_vec),
         },
     )
 }

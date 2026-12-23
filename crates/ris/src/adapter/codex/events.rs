@@ -60,12 +60,11 @@
 
 use std::collections::BTreeSet;
 
-use itertools::Itertools;
 use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
 
-use crate::adapter::{ItemCall, item_calls, json_lines};
+use crate::adapter::{ItemCall, item_calls, json_lines, once_by_id};
 
 use crate::drill::ToolUse;
 use crate::runner::RunEnd;
@@ -348,7 +347,7 @@ pub fn tool_uses_in(records: &[Value]) -> Vec<ToolUse> {
 /// order, each once by its `id`, the first event that carries it; an
 /// item with no id is one of its own.
 fn each_item_once(records: &[Value]) -> impl Iterator<Item = &Value> {
-    once_by_id(items_of(records))
+    once_by_own_id(items_of(records))
 }
 
 /// The items of a run's `item.started` and `item.completed` events, in
@@ -360,13 +359,9 @@ fn items_of(records: &[Value]) -> impl Iterator<Item = &Value> {
         .map(|v| &v["item"])
 }
 
-/// `items` each once by its `id`, the first that carries it; an item
-/// with no id is one of its own.
-fn once_by_id<'a>(items: impl Iterator<Item = &'a Value>) -> impl Iterator<Item = &'a Value> {
-    items
-        .enumerate()
-        .unique_by(|(at, item)| item["id"].as_str().ok_or(*at))
-        .map(|(_, item)| item)
+/// `items` each once by its `id` ([`once_by_id`]).
+fn once_by_own_id<'a>(items: impl Iterator<Item = &'a Value>) -> impl Iterator<Item = &'a Value> {
+    once_by_id(items, |item| item["id"].as_str())
 }
 
 /// The tool uses one item stands for; none for what is not a tool's
@@ -484,7 +479,7 @@ fn worked(records: &[Value], holding: &BTreeSet<ItemId>) -> ShareTo {
 /// The agent's messages in a run: its `agent_message` items, each once
 /// by its `id` among them, an item with none counted where it is seen.
 fn agent_messages(records: &[Value]) -> u64 {
-    once_by_id(items_of(records).filter(|item| item["type"] == "agent_message")).count() as u64
+    once_by_own_id(items_of(records).filter(|item| item["type"] == "agent_message")).count() as u64
 }
 
 #[cfg(test)]

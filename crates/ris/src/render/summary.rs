@@ -262,7 +262,7 @@ pub fn summary(
     );
     // The summary reads no git: a seat's done item is shown with its
     // commit as not known, which `ris inbox` reads.
-    let (queue_text, queue) = inbox_in(l, actor, scope, all, &Default::default(), styling);
+    let (queue_text, queue) = inbox_in(l, actor, scope, all, None, &Default::default(), styling);
     let (rep_text, rep) = report_in(l, scope, styling);
     let (rdy_text, rdy) = ready_in(l, scope, styling);
     let graph = crate::graph::Graph::of_scope(l, scope);

@@ -123,15 +123,6 @@ enum Found {
 impl Parsed {
     /// What was found, each kind in the order [`Parsed`] gives it.
     fn of(found: Vec<Found>) -> Self {
-        let each = |pick: fn(&Found) -> Option<&String>| -> Vec<String> {
-            found
-                .iter()
-                .filter_map(pick)
-                .cloned()
-                .sorted()
-                .dedup()
-                .collect()
-        };
         Self {
             functions: found
                 .iter()
@@ -141,24 +132,14 @@ impl Parsed {
                 })
                 .sorted_by(|a, b| (a.start, a.end, &a.name).cmp(&(b.start, b.end, &b.name)))
                 .collect(),
-            references: found
-                .iter()
-                .filter_map(|f| match f {
-                    Found::Reference(reference) => Some(reference.clone()),
-                    _ => None,
-                })
-                .sorted()
-                .dedup()
-                .collect(),
-            calls: found
-                .iter()
-                .filter_map(|f| match f {
-                    Found::Call(call) => Some(call.clone()),
-                    _ => None,
-                })
-                .sorted()
-                .dedup()
-                .collect(),
+            references: each(&found, |f| match f {
+                Found::Reference(reference) => Some(reference),
+                _ => None,
+            }),
+            calls: each(&found, |f| match f {
+                Found::Call(call) => Some(call),
+                _ => None,
+            }),
             // The last `ns` form's, where a file has more than one.
             namespace: found
                 .iter()
@@ -168,12 +149,23 @@ impl Parsed {
                     _ => None,
                 })
                 .flatten(),
-            imports: each(|f| match f {
+            imports: each(&found, |f| match f {
                 Found::Import(import) => Some(import),
                 _ => None,
             }),
         }
     }
+}
+
+/// What `pick` takes of `found`, sorted and each once.
+fn each<T: Clone + Ord>(found: &[Found], pick: fn(&Found) -> Option<&T>) -> Vec<T> {
+    found
+        .iter()
+        .filter_map(pick)
+        .cloned()
+        .sorted()
+        .dedup()
+        .collect()
 }
 
 /// Whether a name starts as a type does: with a capital letter.
