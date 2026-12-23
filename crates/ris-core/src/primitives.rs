@@ -157,7 +157,9 @@ pub enum ItemState {
 }
 
 impl ItemState {
-    /// The stored state's name as shown in refusals and views.
+    /// The state's name as refusals and views spell it. It is not the
+    /// stored form: the log stores the variant by its serde name
+    /// (`Ready`, `Claimed`, ...).
     pub fn name(&self) -> &'static str {
         match self {
             Self::Ready => "ready",

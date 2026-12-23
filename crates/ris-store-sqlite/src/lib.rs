@@ -40,6 +40,12 @@ fn backend(e: impl std::fmt::Display) -> StoreError {
 }
 
 /// Both appends and schema upgrades reserve the writer before reading the log.
+///
+/// `Transaction::new_unchecked` takes the connection shared and fails at
+/// run time if a transaction is already open on it. None is: every
+/// transaction this store opens on its connection ends within the call
+/// that opened it (`upgrade_old` and `append`), and the merge lock's
+/// transaction is held on a connection of its own (`MergeLock::open`).
 fn write_transaction(conn: &Connection) -> Result<Transaction<'_>, StoreError> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(backend)
 }
