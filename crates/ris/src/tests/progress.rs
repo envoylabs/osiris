@@ -402,12 +402,14 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
     let root = project("thread");
     let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
-    // The follower stops once the sender is dropped: what tells it to
-    // stop is the end of a value, not a change to one.
-    let (going, told) = std::sync::mpsc::channel::<()>();
+    // The follower stops once the document it hands out shows the phase
+    // open, which is what the test looks for: no signal of the test's
+    // own is shared with its thread, only the `Latest` it is given.
+    let watched = follower.latest();
     let running = std::thread::spawn(move || {
         follow(follower, Duration::from_millis(10), || {
-            told.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected)
+            let doc = watched.get();
+            !doc.is_empty() && phase(&doc) == "P-1"
         })
     });
     // Wait for what is looked for, with the deadline only a broken
@@ -421,6 +423,6 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
     until("the follower saw the phase open", &|| {
         phase(&latest.get()) == "P-1"
     });
-    drop(going);
+    until("the follower stopped", &|| running.is_finished());
     running.join().unwrap();
 }
