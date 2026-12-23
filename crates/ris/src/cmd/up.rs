@@ -17,7 +17,7 @@ use ris_core::primitives::{ItemState, MessageKind, StopAt};
 use super::action::{self, close_checked};
 use super::git::{git, git_identity_missing, rules_changed};
 use super::merge::{RebaseOutlook, rebase_outlook};
-use super::seat::{Outcome, Start, names_in_log, start_of};
+use super::seat::{Outcome, Start, names_in_log, noted, start_of};
 use super::setup::{make_worktree, preflight, shown_beside};
 
 /// `ris up`: make the harness match the configuration, doing only the
@@ -120,8 +120,7 @@ pub(crate) fn up(
         .filter(|n| !p.config.agents.contains_key(n))
         .collect();
     let behind = skills_behind(p);
-    let behind_line =
-        ris::skills::behind_line(&behind).map_or_else(String::new, |line| format!("\n{line}"));
+    let behind_line = noted(ris::skills::behind_line(&behind).as_deref());
     let text = format!(
         "{}{behind_line}",
         said(

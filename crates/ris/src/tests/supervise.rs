@@ -118,6 +118,19 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
     Command::Resume { seats, actor }
 }
 
+/// What the outside answers where a test says nothing of it: every run's
+/// process alive, no checks or merge of a seat's running, no latest run
+/// stopped, the process of every merge in the line alive, and no check
+/// that runs after merges. A test names only the answers it is about,
+/// and takes the rest from here (`..QUIET`).
+const QUIET: Looks<'static> = Looks {
+    alive: &|_| true,
+    working: &|_| false,
+    stopped: &|_, _| None,
+    merging: &|_| true,
+    after_merge: AfterMerge::NONE,
+};
+
 /// The plan with every run's process `alive` or not and every latest
 /// run stopped for `stopped`, for the log as `p` holds it.
 fn plan_of(
@@ -135,10 +148,8 @@ fn plan_of(
         happened,
         &Looks {
             alive: &|_| alive,
-            working: &|_| false,
             stopped: &|_, _| stopped,
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -280,11 +291,8 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
             stopped: &at_stop,
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     );
     assert_eq!(plan.acts, start(Rule::NewWork));
@@ -451,11 +459,8 @@ fn status_plan(p: &Project) -> Plan {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
             stopped: &crate::status::stop_reason_in(p),
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -542,9 +547,7 @@ fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
         &Looks {
             alive: &|_| alive,
             working: &|_| working,
-            stopped: &|_, _| None,
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
     .acts
@@ -583,9 +586,7 @@ fn a_seat_brought_down_at_once_is_ended_by_no_act_and_its_gone_run_is_recorded()
             &Looks {
                 alive: &|_| false,
                 working: &|_| working,
-                stopped: &|_, _| None,
-                merging: &|_| true,
-                after_merge: AfterMerge::NONE,
+                ..QUIET
             },
         )
     };
@@ -711,12 +712,11 @@ fn plan_working(p: &Project, working: bool) -> Plan {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
             working: &|_| working,
             stopped: &|_, _| Some("holding"),
             // A hand-over's merge is made by its work.
             merging: &|_| working,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -843,7 +843,7 @@ fn plan_handed(
             working: &|_| working,
             stopped: &|_, _| Some(stopped),
             merging: &|_| merging,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -1180,11 +1180,8 @@ fn plan_merging(p: &Project, happened: Happened, merging: bool) -> Plan {
         SpotScope::Off,
         happened,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
-            stopped: &|_, _| None,
             merging: &|_| merging,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -1243,11 +1240,8 @@ fn after_plan(p: &Project, seats: &[Seat], after_merge: AfterMerge) -> Plan {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
-            stopped: &|_, _| None,
-            merging: &|_| true,
             after_merge,
+            ..QUIET
         },
     )
 }

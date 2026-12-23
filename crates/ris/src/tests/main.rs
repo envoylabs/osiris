@@ -168,10 +168,23 @@ fn a_refusal_exits_with_2_a_failed_check_with_3_and_any_other_failure_with_1() {
 
 /// The command `args` parse to.
 pub(crate) fn parsed(args: &[&str]) -> super::Cmd {
-    use clap::Parser;
-    super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied()))
+    parse(args)
         .unwrap_or_else(|e| panic!("{args:?}: {e}"))
         .command
+}
+
+/// The command line `ris` followed by `args`, as clap parses it.
+fn parse(args: &[&str]) -> Result<super::Cli, clap::Error> {
+    use clap::Parser;
+    super::Cli::try_parse_from(typed(args))
+}
+
+/// The words of the command line `ris` followed by `args`.
+fn typed(args: &[&str]) -> Vec<String> {
+    std::iter::once("ris")
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// An answer to `ris decide` needs a decision to answer: `--choose`
@@ -413,7 +426,6 @@ fn a_command_s_reason_is_given_by_reason_and_no_other_flag() {
 /// Each command that takes a reason takes it with `--reason`.
 #[test]
 fn each_command_that_takes_a_reason_takes_it_with_reason() {
-    use clap::Parser;
     let case = ["--summary", "s", "--pro", "0: p", "--con", "1: c"];
     let wording = ["--question", "q", "--option", "a", "--option", "b"];
     let typed: [Vec<&str>; 9] = [
@@ -439,11 +451,11 @@ fn each_command_that_takes_a_reason_takes_it_with_reason() {
         vec!["action", "done", "A-1", "--reason", "r"],
     ];
     for args in typed {
-        let parse = super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied()));
+        let outcome = parse(&args);
         assert!(
-            parse.is_ok(),
+            outcome.is_ok(),
             "{args:?}: {:?}",
-            parse.err().map(|e| e.kind())
+            outcome.err().map(|e| e.kind())
         );
     }
     // That nothing follows is said with a reason, and a reason is of that.
@@ -453,10 +465,7 @@ fn each_command_that_takes_a_reason_takes_it_with_reason() {
             "decision", "followed", "D-1", "--item", "I-1", "--reason", "r",
         ],
     ] {
-        assert!(
-            super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied())).is_err(),
-            "{args:?}"
-        );
+        assert!(parse(args).is_err(), "{args:?}");
     }
 }
 
@@ -464,17 +473,12 @@ fn each_command_that_takes_a_reason_takes_it_with_reason() {
 /// names `--reason`; any other usage error is clap's own.
 #[test]
 fn an_old_spelling_of_a_reason_is_refused_naming_reason() {
-    use clap::Parser;
     let refusal = |args: &[&str]| {
-        let typed: Vec<String> = std::iter::once("ris")
-            .chain(args.iter().copied())
-            .map(str::to_owned)
-            .collect();
-        let e = super::Cli::try_parse_from(&typed)
+        let e = parse(args)
             .err()
             .unwrap_or_else(|| panic!("{args:?} is refused"));
         assert_eq!(e.exit_code(), 2, "{args:?}");
-        super::old_reason_spelling(&e, &typed)
+        super::old_reason_spelling(&e, &typed(args))
     };
     for old in [
         &["decide", "D-1", "--choose", "0", "--rationale", "r"][..],
@@ -601,9 +605,8 @@ fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
 /// phase nor a git range is refused, as a usage error is, with 2.
 #[test]
 fn the_map_s_flags_and_target_are_held_by_the_command_line() {
-    use clap::Parser;
     let refused = |args: &[&str]| {
-        super::Cli::try_parse_from(["ris"].iter().chain(args))
+        parse(args)
             .err()
             .unwrap_or_else(|| panic!("ris {} is refused", args.join(" ")))
     };
@@ -620,7 +623,7 @@ fn the_map_s_flags_and_target_are_held_by_the_command_line() {
             .contains("neither a phase (P-n) nor a git range"),
         "{banana}"
     );
-    assert!(super::Cli::try_parse_from(["ris", "map", "--list", "--steps"]).is_ok());
+    assert!(parse(&["map", "--list", "--steps"]).is_ok());
 }
 
 /// The one line `printed` puts on stdout, read as JSON.
@@ -821,8 +824,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
     own::add(&p, "the item that would take its place");
     let length = || p.read_from(0).unwrap().len();
     let as_ = |actor: &Actor, args: &[&str]| {
-        let cli =
-            <crate::Cli as clap::Parser>::try_parse_from([&["ris"][..], args].concat()).unwrap();
+        let cli = parse(args).unwrap();
         super::run_as(
             &cli,
             ris::project::Project::open(&p.root).unwrap(),

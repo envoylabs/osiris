@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
 use ris::checks;
+use ris::config::CheckConfig;
 use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
@@ -26,9 +27,7 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
     let ran = names
         .iter()
         .map(|name| {
-            let check = p.checks.checks.get(name).cloned().ok_or_else(|| {
-                CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
-            })?;
+            let check = named_check(p, name)?;
             let (passed, output) = checks::run_check_quietly(&p.work, &check)?;
             let result = schema::CheckResult {
                 check: name.clone(),
@@ -46,6 +45,16 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
         lines.join("\n"),
         &schema::Checks { checks: results },
     ))
+}
+
+/// The check `name` as `p`'s checks file declares it, refused where the
+/// file has no check of that name.
+fn named_check(p: &Project, name: &str) -> Result<CheckConfig, CliError> {
+    p.checks
+        .checks
+        .get(name)
+        .cloned()
+        .ok_or_else(|| CliError::Config(format!("check `{name}` is not in .osiris/checks.toml")))
 }
 
 /// What `ris check` prints of one run of the check `name`: that it
@@ -195,10 +204,7 @@ fn run_after_merge(
     dir: &Path,
     unready: Option<&String>,
 ) -> Result<(schema::AfterMergeRun, Appended), CliError> {
-    let check =
-        p.checks.checks.get(name).cloned().ok_or_else(|| {
-            CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
-        })?;
+    let check = named_check(p, name)?;
     let (passed, evidence) = match unready {
         None => {
             let outcome = checks::run_check(dir, name, &check, &p.evidence)?;
@@ -462,10 +468,7 @@ fn run_recorded(
     name: &str,
     stage: CheckStage,
 ) -> Result<(checks::CheckOutcome, Appended), CliError> {
-    let check =
-        p.checks.checks.get(name).cloned().ok_or_else(|| {
-            CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
-        })?;
+    let check = named_check(p, name)?;
     let (_, _, appended) = p.run(
         appended,
         &Command::CheckStarted {

@@ -202,7 +202,7 @@ pub(crate) fn allow(
 
 /// A `note` as a line of its own under what a command says, or nothing
 /// where there is none.
-fn noted(note: Option<&str>) -> String {
+pub(crate) fn noted(note: Option<&str>) -> String {
     note.map_or_else(String::new, |note| format!("\n{note}"))
 }
 
