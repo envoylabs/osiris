@@ -18,18 +18,7 @@ use std::time::{Duration, Instant};
 
 /// A directory of the test's own, named in its canonical form.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-bounded-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(&dir).unwrap()
-}
-
-/// Whether the process `pid` has ended and been reaped: no process has
-/// its id. The stand-in is reaped by the helper that stopped it, and its
-/// own child, once orphaned, by the system.
-fn ended(pid: i32) -> bool {
-    rustix::process::Pid::from_raw(pid)
-        .is_none_or(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
+    common::scratch(&format!("bounded-{name}"))
 }
 
 /// A stand-in that never ends: it prints a line, starts a child of its
@@ -57,11 +46,13 @@ fn started(pids: &Path) -> Vec<i32> {
         .collect()
 }
 
-/// Wait until each of the processes `ids` has ended.
+/// Wait until each of the processes `ids` has ended ([`common::gone`]).
+/// The stand-in is reaped by the helper that stopped it, and its own
+/// child, once orphaned, by the system.
 fn until_ended(ids: &[i32]) {
     ids.iter().for_each(|pid| {
         common::until(&format!("process {pid} of the stand-in to end"), || {
-            ended(*pid)
+            common::gone(*pid)
         })
     });
 }

@@ -28,9 +28,10 @@ const INSTALLED: &str = "\
     echo 'the installed ris ran'\n";
 
 /// Runs until the test writes its stop file, then finishes normally.
-const AGENT: &str = "\
-    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
-    echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}'\nexit 0\n";
+const AGENT: &str = concat!(
+    common::until_stopped!(),
+    "echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}'\nexit 0\n"
+);
 
 /// The kind of the planted event and the write that plants it after a
 /// command's own, from the file the tests of a command's own function
@@ -41,7 +42,7 @@ use newer_kind::KIND;
 
 /// The configuration every [`Rig`] starts from: the seat rook, whose
 /// agent is the stand-in, and no `[install]`.
-const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n\
+const CONFIG: &str = "\
     [runner]\nprogram = \"fake-agent\"\npreflight = false\nwait_for_work = false\n\
     [agents.rook]\nrole = \"builder\"\n";
 
@@ -57,11 +58,11 @@ const PROJECT: common::Build = common::Build {
 fn project(repo: &Path) {
     common::built::repository(repo, common::built::README, common::built::Init::Local);
     fs::write(
-        repo.join(".osiris/checks.toml"),
+        repo.join(common::built::CHECKS_FILE),
         "[checks.ran]\ncommand = \"touch check-ran\"\n",
     )
     .unwrap();
-    fs::write(repo.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::configure(repo, CONFIG);
     common::built::person(repo, &["phase", "open", "newer"]);
 }
 
@@ -74,10 +75,7 @@ impl Rig {
     /// A copy of [`PROJECT`]. With `installed`, `[install]` names the
     /// stand-in for the installed program; without, there is none.
     fn new(name: &str, installed: bool) -> Self {
-        let base = std::env::temp_dir().join(format!("ris-newer-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
+        let base = common::scratch(&format!("newer-{name}"));
         let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
         fs::create_dir_all(&bin).unwrap();
@@ -87,16 +85,15 @@ impl Rig {
         // The install's own directory is the test's, so nothing of the
         // machine's is read; no item is merged, so nothing is built.
         if installed {
-            fs::write(
-                repo.join(".osiris/config.toml"),
-                format!(
+            common::built::configure(
+                &repo,
+                &format!(
                     "{CONFIG}[install]\nbuild = \"true\"\nartifact = \"ris\"\nto = \"{}\"\n\
                      dir = \"{}\"\n",
                     bin.join("installed-ris").display(),
                     base.join("install").display()
                 ),
-            )
-            .unwrap();
+            );
         }
         Self { repo, bin }
     }
@@ -123,14 +120,7 @@ impl Rig {
     }
 
     fn ok(&self, args: &[&str]) -> String {
-        let out = self.ris(args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(args))
     }
 
     fn store(&self) -> rusqlite::Connection {
@@ -225,7 +215,7 @@ impl Rig {
 impl Drop for Rig {
     // Mutable by interface: `Drop::drop` requires a mutable receiver.
     fn drop(&mut self) {
-        let _ = fs::write(self.repo.join(".osiris/stop-rook"), "");
+        let _ = fs::write(common::stop_file(&self.repo, "rook"), "");
     }
 }
 
@@ -235,18 +225,7 @@ impl Drop for Rig {
 fn commit_work(tree: &Path) -> String {
     fs::write(tree.join("work"), "done\n").unwrap();
     fs::write(tree.join("check-ran"), "").unwrap();
-    git(tree, &["add", "-A"]);
-    git(
-        tree,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: the work",
-            "-m",
-            "Item: I-1\nAgent: rook",
-        ],
-    );
+    common::built::commit_item(tree, "feat: the work", "I-1", "rook");
     git(tree, &["rev-parse", "HEAD"])
 }
 
@@ -330,18 +309,7 @@ fn done_meeting_an_unknown_kind_runs_no_check_and_says_so_plainly() {
     let claimed = rig.ris_in(&tree, "rook", &["claim", "I-1"]);
     assert!(claimed.status.success(), "{}", said(&claimed));
     fs::write(tree.join("work"), "done\n").unwrap();
-    git(&tree, &["add", "-A"]);
-    git(
-        &tree,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: the work",
-            "-m",
-            "Item: I-1\nAgent: rook",
-        ],
-    );
+    common::built::commit_item(&tree, "feat: the work", "I-1", "rook");
     rig.plant();
     let out = rig.ris_in(&tree, "rook", &["done", "I-1"]);
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
@@ -360,7 +328,7 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     // With `[install]`, a hand-over runs the stand-in, which records it.
     let rig = Rig::new("recorded", true);
     fs::write(
-        rig.repo.join(".osiris/checks.toml"),
+        rig.repo.join(common::built::CHECKS_FILE),
         "[checks.first]\ncommand = \"touch first-ran\"\n\
          [checks.second]\ncommand = \"touch second-ran\"\n",
     )
@@ -375,18 +343,7 @@ fn done_that_has_recorded_a_check_is_not_handed_over_and_says_what_it_recorded()
     fs::write(tree.join("work"), "done\n").unwrap();
     fs::write(tree.join("first-ran"), "").unwrap();
     fs::write(tree.join("second-ran"), "").unwrap();
-    git(&tree, &["add", "-A"]);
-    git(
-        &tree,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: the work",
-            "-m",
-            "Item: I-1\nAgent: rook",
-        ],
-    );
+    common::built::commit_item(&tree, "feat: the work", "I-1", "rook");
     // A newer ris writes its event once the first check's run is
     // recorded: the read before the second check's start is recorded
     // meets it, in the work the hand-over started.
@@ -430,7 +387,7 @@ fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program()
             &format!("--started={started}")
         ]
     );
-    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    fs::write(common::stop_file(&rig.repo, "rook"), "").unwrap();
     let handed = rig.handed_over("seat");
     assert_eq!(
         handed,
@@ -493,16 +450,7 @@ fn a_merge_stopped_after_the_phase_branch_moved_is_recorded_when_run_again() {
     rig.ok(&["item", "add", "the work", "--check", "ran"]);
     rig.ok(&["worktree", "rook"]);
     let tree = rig.repo.with_file_name("repo-rook");
-    let rook = |args: &[&str]| {
-        let out = rig.ris_in(&tree, "rook", args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            said(&out)
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
+    let rook = |args: &[&str]| common::printed(args, rig.ris_in(&tree, "rook", args));
     rook(&["claim", "I-1"]);
     let commit = commit_work(&tree);
     let phase = git(
@@ -574,7 +522,7 @@ fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
     // The item's own check writes nothing; the project's check `ran`,
     // which only the merge runs, writes a file.
     fs::write(
-        rig.repo.join(".osiris/checks.toml"),
+        rig.repo.join(common::built::CHECKS_FILE),
         "[checks.ok]\ncommand = \"true\"\n[checks.ran]\ncommand = \"touch check-ran\"\n",
     )
     .unwrap();
@@ -587,12 +535,7 @@ fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
     // The commit leaves out the file the merge's check writes, so the
     // merge's run of the check passes and the merge is then refused for
     // the file it left: checks passed, and the phase branch did not move.
-    git(&tree, &["add", "-A"]);
-    let trailers = "Item: I-1\nAgent: rook";
-    git(
-        &tree,
-        &["commit", "-q", "-m", "feat: the work", "-m", trailers],
-    );
+    common::built::commit_item(&tree, "feat: the work", "I-1", "rook");
     let out = common::worked(&tree, "rook", &["done", "I-1"]);
     assert!(!out.status.success(), "{}", said(&out));
     assert!(
@@ -620,7 +563,7 @@ fn a_commit_git_put_on_the_phase_branch_is_not_recorded_as_merged() {
             "-m",
             "feat: the work",
             "-m",
-            trailers,
+            &common::built::trailers("I-1", "rook"),
         ],
     );
     let amended = git(&tree, &["rev-parse", "HEAD"]);

@@ -27,10 +27,7 @@ impl Sandbox {
         // The canonical temp directory, so the path `ris` prints (it
         // resolves symlinks, as macOS's /var to /private/var) is the
         // one the transcript replaces with `<dir>` on every system.
-        let tmp = std::env::temp_dir().canonicalize().unwrap();
-        let dir = tmp.join(format!("ris-cli-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = common::scratch("cli-test");
         let git = Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(&dir)
@@ -214,15 +211,12 @@ fn scripted_phase_matches_the_golden_transcript() {
     assert_eq!(r.status, 1, "a second init is an error");
     // The sandbox has no commits, so there is no main line to branch
     // from: it opts out of phase branches.
-    let config = sb.dir.join(".osiris/config.toml");
+    common::built::denylist(&sb.dir);
+    let config = sb.dir.join(common::built::CONFIG_FILE);
     let c = fs::read_to_string(&config).unwrap();
     fs::write(
         &config,
         c.replace("phase_branches = true", "phase_branches = false")
-            .replace(
-                "denylist = []",
-                "denylist = [\"example client\"]\ndocs_item = false",
-            )
             // Two writers and a separate auditor.
             .replace(
                 "[agents.wren]\nrole = \"auditor\"",
@@ -232,7 +226,7 @@ fn scripted_phase_matches_the_golden_transcript() {
     .unwrap();
     // Checks the sandbox can run: one that passes, one that fails.
     fs::write(
-        sb.dir.join(".osiris/checks.toml"),
+        sb.dir.join(common::built::CHECKS_FILE),
         "[checks.test]\ncommand = \"echo 3 tests ok\"\n\n[checks.lint]\ncommand = \"echo lint error >&2; exit 1\"\n",
     )
     .unwrap();
@@ -405,7 +399,7 @@ fn scripted_phase_matches_the_golden_transcript() {
     assert!(r.stderr.contains("check lint FAILED"));
     // Fix the lint and hand it over again: it merges.
     fs::write(
-        sb.dir.join(".osiris/checks.toml"),
+        sb.dir.join(common::built::CHECKS_FILE),
         "[checks.test]\ncommand = \"echo 3 tests ok\"\n\n[checks.lint]\ncommand = \"echo lint clean\"\n",
     )
     .unwrap();

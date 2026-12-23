@@ -13,22 +13,10 @@
 
 use crate::common;
 use common::built::git;
-use common::{Run, ris};
+use common::{ok, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 
 /// A project at width one with one builder seat, `heron`, an item `I-1`
 /// whose one check is the stand-in, and the directory the stand-in is
@@ -51,12 +39,8 @@ const DECLARED: &str = "[checks.ok]\ncommand = \"true\"\n\n[checks.slow]\ncomman
 /// `check`; the main checkout is on the phase branch.
 fn build(dir: &Path, check: &str) {
     common::built::repository(dir, common::built::README, common::built::Init::Local);
-    fs::write(dir.join(".osiris/checks.toml"), DECLARED).unwrap();
-    fs::write(
-        dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
-    )
-    .unwrap();
+    fs::write(dir.join(common::built::CHECKS_FILE), DECLARED).unwrap();
+    common::built::configure(dir, "[agents.heron]\nrole = \"lead\"\n");
     common::built::person(dir, &["phase", "open", "work apart"]);
     git(dir, &["switch", "-q", "phase/P-1"]);
     common::built::person(dir, &["item", "add", "first", "--check", check]);
@@ -91,11 +75,7 @@ impl Project {
             other => panic!("no project here has an item whose check is {other}"),
         };
         // Canonical, as the stand-in's command and the project name it.
-        let base = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("ris-work-apart-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh(&format!("work-apart-{name}"));
         let (dir, steer) = (built.copy_to(&base.join("repo")), base.join("steer"));
         fs::create_dir_all(&steer).unwrap();
         // The stand-in records its run and its process, then goes on
@@ -116,14 +96,17 @@ impl Project {
             dir.display()
         );
         let dies = match item_check {
-            "dies" => format!("\n[checks.dies]\ncommand = {}\n", toml_string(&dies)),
+            "dies" => format!(
+                "\n[checks.dies]\ncommand = {}\n",
+                common::built::toml_string(&dies)
+            ),
             _ => String::new(),
         };
         fs::write(
-            dir.join(".osiris/checks.toml"),
+            dir.join(common::built::CHECKS_FILE),
             format!(
                 "[checks.ok]\ncommand = \"true\"\n\n[checks.slow]\ncommand = {}\n{dies}",
-                toml_string(&stand_in),
+                common::built::toml_string(&stand_in),
             ),
         )
         .unwrap();
@@ -138,7 +121,7 @@ impl Project {
             .into_iter()
             .flatten()
             .flatten()
-            .any(|work| locked_exclusively(&work.path().join("out")))
+            .any(|work| common::locked(&work.path().join("out")))
     }
 
     /// The stand-in's runs so far, by the process each ran in.
@@ -195,40 +178,16 @@ impl Drop for Project {
     }
 }
 
-fn toml_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// Whether some process holds the lock on `path`, as a shared probe
-/// finds it.
-fn locked_exclusively(path: &Path) -> bool {
-    let Ok(file) = fs::File::open(path) else {
-        return false;
-    };
-    matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
-}
-
 /// A commit of `file`, written afresh, for I-1, with heron's trailers.
 fn commit(p: &Project, file: &str) {
     fs::write(p.dir.join(file), format!("{file}\n")).unwrap();
-    git(&p.dir, &["add", "-A"]);
-    git(
-        &p.dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {file}"),
-            "-m",
-            "Item: I-1\nAgent: heron",
-        ],
-    );
+    common::built::commit_item(&p.dir, &format!("feat: {file}"), "I-1", "heron");
 }
 
 /// Wait until the work in `work` has ended.
 fn until_ended(work: &Path) {
     common::until(&format!("the work in {} to end", work.display()), || {
-        !locked_exclusively(&work.join("out"))
+        !common::locked(&work.join("out"))
     });
 }
 
@@ -241,17 +200,7 @@ fn done_not_merged(p: &Project) {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("2 commits"), "{err}");
     git(&p.dir, &["reset", "-q", "--soft", "HEAD~2"]);
-    git(
-        &p.dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: a and b",
-            "-m",
-            "Item: I-1\nAgent: heron",
-        ],
-    );
+    common::built::commit_staged(&p.dir, "feat: a and b", "I-1", "heron");
     assert_eq!(p.state(), "done");
 }
 
@@ -269,10 +218,7 @@ fn done_hands_over_and_returns_before_its_check_has_ended() {
     ok(&p.dir, "heron", &["done", "I-1"]);
     p.until_runs(1);
     let work = p.work("I-1.done");
-    assert!(
-        locked_exclusively(&work.join("out")),
-        "its check still runs"
-    );
+    assert!(common::locked(&work.join("out")), "its check still runs");
     assert_eq!(p.state(), "claimed", "no outcome before the check ends");
     let status = ok(&p.dir, "person", &["--json", "status"]);
     let seats: serde_json::Value = serde_json::from_str(&status).unwrap();
@@ -347,13 +293,10 @@ fn merge_returns_before_the_merge_has_landed_and_run_again_starts_nothing() {
     assert_eq!(p.runs().len(), 1, "the merge landed once and ran no more");
 }
 
-/// Whether the process `pid` still runs.
+/// Whether the process `pid`, as the stand-in check wrote its id, still
+/// runs.
 fn alive(pid: &str) -> bool {
-    Command::new("sh")
-        .args(["-c", &format!("kill -0 {pid} 2>/dev/null")])
-        .run()
-        .status
-        .success()
+    !common::gone(pid.trim().parse().expect("a process id"))
 }
 
 /// Plain `ris down` lets a merge that is running land (D-240): the seat
@@ -373,7 +316,7 @@ fn a_plain_down_leaves_a_running_merge_to_land() {
         "{said}"
     );
     assert!(alive(&check), "the merge's check runs on");
-    assert!(locked_exclusively(&p.work("I-1.merge").join("out")));
+    assert!(common::locked(&p.work("I-1.merge").join("out")));
     p.go(true);
     until_ended(&p.work("I-1.merge"));
     assert_eq!(p.state(), "merged");
@@ -395,9 +338,7 @@ fn down_now_ends_a_running_merge_and_the_item_stays_done() {
         said.contains("heron: paused now; ris ends `ris merge I-1`; I-1 stays done and not merged"),
         "{said}"
     );
-    common::until("the merge to end", || {
-        !locked_exclusively(&work.join("out"))
-    });
+    common::until("the merge to end", || !common::locked(&work.join("out")));
     common::until("the merge's check to end", || !alive(&check));
     assert_eq!(p.state(), "done");
     let inbox = ok(&p.dir, "heron", &["inbox"]);
@@ -406,7 +347,7 @@ fn down_now_ends_a_running_merge_and_the_item_stays_done() {
         "{inbox}"
     );
     common::until("the supervisor to end", || {
-        !locked_exclusively(&p.dir.join(".osiris/runs/supervisor.lock"))
+        !common::locked(&p.dir.join(".osiris/runs/supervisor.lock"))
     });
 }
 
@@ -425,12 +366,12 @@ fn down_now_stops_a_seats_work_with_its_checks() {
         said.contains("heron: paused now; ris ends `ris done I-1`; I-1 stays claimed"),
         "{said}"
     );
-    common::until("the work to end", || !locked_exclusively(&work.join("out")));
+    common::until("the work to end", || !common::locked(&work.join("out")));
     // The check's own process is stopped with it.
     common::until("the stand-in check to end", || !alive(&check));
     assert_eq!(p.state(), "claimed");
     common::until("the supervisor to end", || {
-        !locked_exclusively(&p.dir.join(".osiris/runs/supervisor.lock"))
+        !common::locked(&p.dir.join(".osiris/runs/supervisor.lock"))
     });
 }
 

@@ -15,7 +15,7 @@
 //! this file reads the rules as text, and starts nothing.
 
 use crate::common;
-use common::{Run, ris};
+use common::{Run, ok, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,17 +24,6 @@ use std::process::Command;
 /// The project's own part and the rules file, from the repository root.
 const SOURCE: &str = "docs/project-rules.md";
 const RULES_FILE: &str = "AGENTS.md";
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -231,11 +220,7 @@ fn starter_judged() -> &'static str {
 
 /// A directory of the test's own, named in its canonical form.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("ris-rules-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = common::fresh(&format!("rules-{name}"));
     fs::create_dir_all(dir.join("docs")).unwrap();
     dir
 }
@@ -251,15 +236,11 @@ fn closing_a_phase_renders_the_rules_file_into_the_closing_merge() {
     ok(&dir, "person", &["init", "--local"]);
     // The checks pass until a file named `stop` is in the tree.
     fs::write(
-        dir.join(".osiris/checks.toml"),
+        dir.join(common::built::CHECKS_FILE),
         "[checks.ok]\ncommand = \"test ! -e stop\"\n",
     )
     .unwrap();
-    fs::write(
-        dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
-    )
-    .unwrap();
+    common::built::configure(&dir, "[agents.heron]\nrole = \"lead\"\n");
     fs::write(dir.join(SOURCE), "# Ours\n\nThe first rule.\n").unwrap();
     ok(
         &dir,

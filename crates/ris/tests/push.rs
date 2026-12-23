@@ -21,31 +21,12 @@
 
 use crate::common;
 use common::built::git;
-use common::ris;
+use common::{data, ok};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
-fn data(dir: &Path, agent: &str, args: &[&str]) -> Value {
-    let a: Vec<&str> = std::iter::once("--json")
-        .chain(args.iter().copied())
-        .collect();
-    let v: Value = serde_json::from_str(&ok(dir, agent, &a)).unwrap();
-    v["data"].clone()
-}
 
 /// A test's repositories, removed at its end.
 struct Repos {
@@ -88,11 +69,7 @@ fn project(base: &Path) {
 /// was pushed there, with a project at width one whose configuration has
 /// `push` at its top.
 fn setup(name: &str, push: &str) -> Repos {
-    let base = std::env::temp_dir().join(format!("ris-push-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    PROJECT.copy_to(&base);
-    // Its canonical form, as the paths git and ris print are.
-    let base = fs::canonicalize(&base).unwrap();
+    let base = PROJECT.copy_to(&common::fresh(&format!("push-{name}")));
     let here = base.join("here");
     let server = base.join("server.git");
     git(
@@ -101,18 +78,11 @@ fn setup(name: &str, push: &str) -> Repos {
     );
     git(&here, &["push", "-q", "-u", "origin", "main"]);
     fs::write(
-        here.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        here.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(
-        here.join(".osiris/config.toml"),
-        format!(
-            "denylist = [\"example client\"]\ndocs_item = false\n{push}\n\
-             [agents.heron]\nrole = \"lead\"\n"
-        ),
-    )
-    .unwrap();
+    common::built::configure(&here, &format!("{push}\n[agents.heron]\nrole = \"lead\"\n"));
     Repos { base, here }
 }
 
@@ -152,18 +122,7 @@ fn work(here: &Path, n: u32) {
     );
     ok(here, "heron", &["claim", &id]);
     fs::write(here.join(format!("work{n}.rs")), "pub fn work() {}\n").unwrap();
-    git(here, &["add", "-A"]);
-    git(
-        here,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: work {n}"),
-            "-m",
-            &format!("Item: {id}\nAgent: heron"),
-        ],
-    );
+    common::built::commit_item(here, &format!("feat: work {n}"), &id, "heron");
     common::lands(here, "heron", &["done", &id]);
     git(here, &["switch", "-q", "main"]);
 }

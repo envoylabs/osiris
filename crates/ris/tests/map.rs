@@ -8,29 +8,16 @@
 
 use crate::common;
 use common::built::git;
-use common::ris;
+use common::{ok, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
 /// `ris --json <args>`'s data, as the person.
 fn data(dir: &Path, args: &[&str]) -> Value {
-    let all = [&["--json"][..], args].concat();
-    let v: Value = serde_json::from_str(&ok(dir, "person", &all)).unwrap();
-    v["data"].clone()
+    common::data(dir, "person", args)
 }
 
 fn write(dir: &Path, file: &str, text: &str) {
@@ -43,9 +30,7 @@ fn write(dir: &Path, file: &str, text: &str) {
 /// library of three modules, a document that is a contract, and files
 /// that are neither source nor contract.
 fn setup(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-map-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::scratch(&format!("map-{name}"));
     git(&dir, &["init", "-q", "-b", "main"]);
     write(&dir, "Cargo.toml", "[package]\nname = \"fixture\"\n");
     write(&dir, "README.md", "a fixture\n");
@@ -72,19 +57,14 @@ fn setup(name: &str) -> PathBuf {
     ok(&dir, "person", &["init", "--local"]);
     // A check that passes, for the closing merge.
     fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        dir.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    let config = dir.join(".osiris/config.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config).unwrap().replace(
-            "denylist = []",
-            "denylist = [\"example client\"]\ndocs_item = false",
-        ) + "\n[map]\ncontracts = [\"docs/*.md\"]\n",
-    )
-    .unwrap();
+    common::built::denylist(&dir);
+    common::built::reconfigure(&dir, |written| {
+        format!("{written}\n[map]\ncontracts = [\"docs/*.md\"]\n")
+    });
     dir
 }
 

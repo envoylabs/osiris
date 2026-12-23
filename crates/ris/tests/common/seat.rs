@@ -35,7 +35,7 @@ pub fn run_described(root: &Path, seat: &str) -> String {
             format!("{}:\n{}", file.display(), tail(&text, RUN_TAIL))
         },
     );
-    let lock = match owned(&runs.join(format!("{seat}.lock"))) {
+    let lock = match super::lock_owned(&runs.join(format!("{seat}.lock"))) {
         Some(true) => "held: the run's process is alive",
         Some(false) => "free: no process holds it",
         None => "not there or not tried",
@@ -64,18 +64,6 @@ fn latest_run(runs: &Path, seat: &str) -> Option<std::path::PathBuf> {
         })
         .max()
         .map(|(_, path)| path)
-}
-
-/// Whether the lock on the file at `path` is owned by a process, probed
-/// shared so the probe never keeps its owner from it; `None` when the
-/// file cannot be opened or the lock cannot be tried.
-fn owned(path: &Path) -> Option<bool> {
-    let file = fs::File::open(path).ok()?;
-    match file.try_lock_shared() {
-        Ok(()) => Some(false),
-        Err(fs::TryLockError::WouldBlock) => Some(true),
-        Err(fs::TryLockError::Error(_)) => None,
-    }
 }
 
 /// The last `n` lines of `text`.

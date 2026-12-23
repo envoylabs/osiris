@@ -17,33 +17,13 @@
 
 use crate::common;
 use common::built::git;
-use common::ris;
+use common::{ok, ris, valid_data as data};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use serde_json::{Value, json};
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
-fn data(dir: &Path, agent: &str, args: &[&str]) -> Value {
-    let a: Vec<&str> = std::iter::once("--json")
-        .chain(args.iter().copied())
-        .collect();
-    let out = ok(dir, agent, &a);
-    common::validate_output(args, &out);
-    serde_json::from_str::<Value>(&out).unwrap()["data"].clone()
-}
 
 /// The project every test here starts from, built once and copied.
 const PROJECT: common::Build = common::Build {
@@ -65,23 +45,20 @@ fn project(dir: &Path) {
         ],
         common::built::Init::Local,
     );
-    fs::write(
-        dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
+    common::built::configure(
+        dir,
+        "[agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
+    );
     common::built::person(dir, &["phase", "open", "review it"]);
     git(dir, &["switch", "-q", "phase/P-1"]);
 }
 
 /// A copy of [`PROJECT`] whose one check is `check`.
 fn setup(name: &str, check: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-reviews-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = common::fresh(&format!("reviews-{name}"));
     PROJECT.copy_to(&dir);
     fs::write(
-        dir.join(".osiris/checks.toml"),
+        dir.join(common::built::CHECKS_FILE),
         format!("[checks.ok]\ncommand = \"{check}\"\n"),
     )
     .unwrap();
@@ -93,18 +70,7 @@ fn work(dir: &Path, item: &str) {
     ok(dir, "heron", &["claim", item]);
     let file = format!("src/{}.rs", item.to_lowercase().replace('-', "_"));
     fs::write(dir.join(&file), "pub fn f() {}\n").unwrap();
-    git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {item}"),
-            "-m",
-            &format!("Item: {item}\nAgent: heron"),
-        ],
-    );
+    common::built::commit_item(dir, &format!("feat: {item}"), item, "heron");
     common::lands(dir, "heron", &["done", item]);
 }
 

@@ -18,37 +18,20 @@
 
 use crate::common;
 use common::built::{git, git_command};
-use common::{Run, ris};
+use common::{Run, ok};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
 fn data(dir: &Path, args: &[&str]) -> Value {
-    let a: Vec<&str> = std::iter::once("--json")
-        .chain(args.iter().copied())
-        .collect();
-    let v: Value = serde_json::from_str(&ok(dir, "person", &a)).unwrap();
-    v["data"].clone()
+    common::data(dir, "person", args)
 }
 
-/// Why `ris` refused, having failed.
+/// Why `ris` refused the person, having failed.
 fn refused(dir: &Path, args: &[&str]) -> String {
-    let out = ris(dir, "person", args);
-    assert!(!out.status.success(), "ris {} passed", args.join(" "));
-    String::from_utf8_lossy(&out.stderr).into_owned()
+    common::refused(dir, "person", args)
 }
 
 /// The library every repository here starts with: twelve lines, so a
@@ -105,8 +88,7 @@ fn project(base: &Path) {
 /// the server as its origin and a project at width one that leaves the
 /// closing merge to the server, and the clone that merges there.
 fn setup(name: &str) -> Repos {
-    let base = std::env::temp_dir().join(format!("ris-server-merge-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh(&format!("server-merge-{name}"));
     PROJECT.copy_to(&base);
     let here = base.join("here");
     let server = base.join("server.git");
@@ -117,16 +99,14 @@ fn setup(name: &str) -> Repos {
     git(&here, &["push", "-q", "origin", "main"]);
     git(&base, &["clone", "-q", "server.git", "there"]);
     fs::write(
-        here.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        here.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(
-        here.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\nmerge_on_close = false\n\
-         [agents.heron]\nrole = \"lead\"\n",
-    )
-    .unwrap();
+    common::built::configure(
+        &here,
+        "merge_on_close = false\n[agents.heron]\nrole = \"lead\"\n",
+    );
     Repos {
         there: base.join("there"),
         here,
@@ -140,18 +120,7 @@ fn item(here: &Path, id: &str, file: &str, text: &str) {
     ok(here, "person", &["item", "add", file, "--check", "ok"]);
     ok(here, "heron", &["claim", id]);
     fs::write(here.join(file), text).unwrap();
-    git(here, &["add", "-A"]);
-    git(
-        here,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {file}"),
-            "-m",
-            &format!("Item: {id}\nAgent: heron"),
-        ],
-    );
+    common::built::commit_item(here, &format!("feat: {file}"), id, "heron");
     common::lands(here, "heron", &["done", id]);
 }
 

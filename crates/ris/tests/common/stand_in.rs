@@ -29,6 +29,22 @@
 
 use std::path::{Path, PathBuf};
 
+/// A line of a stand-in agent's script that waits until the test tells
+/// the seat to stop, by writing its stop file ([`stop_file`]): a literal,
+/// so that a script that is a constant is made of it with `concat!`.
+macro_rules! until_stopped {
+    () => {
+        "while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n"
+    };
+}
+pub(crate) use until_stopped;
+
+/// The file whose being there tells the stand-in agent of `seat`, in the
+/// project at `root`, to stop waiting ([`until_stopped`]).
+pub fn stop_file(root: &Path, seat: &str) -> PathBuf {
+    root.join(format!(".osiris/stop-{seat}"))
+}
+
 /// The committed file every stand-in is a link to.
 const RUNS_ITS_SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stand-in");
 

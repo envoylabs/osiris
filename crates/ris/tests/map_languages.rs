@@ -21,14 +21,7 @@ fn anyone(dir: &Path, args: &[&str]) -> Output {
 }
 
 fn ok(dir: &Path, args: &[&str]) -> String {
-    let out = anyone(dir, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
+    common::printed(args, anyone(dir, args))
 }
 
 fn map(dir: &Path, range: &str) -> Value {
@@ -56,12 +49,7 @@ fn repository(name: &str, language: &str, later: &[&str]) -> PathBuf {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/map")
         .join(language);
-    let dir = std::env::temp_dir().join(format!("ris-map-languages-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    // Named in its canonical form: the temporary directory may be
-    // reached through a link.
-    let dir = dir.canonicalize().unwrap();
+    let dir = common::scratch(&format!("map-languages-{name}"));
     copy(&fixture, &dir);
     git(&dir, &["init", "-q", "-b", "main"]);
     git(&dir, &["add", "-A"]);

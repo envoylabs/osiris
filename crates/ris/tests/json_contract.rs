@@ -16,24 +16,14 @@ use std::process::Stdio;
 
 /// A new project in a directory of the test's own.
 fn project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-json-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::scratch(&format!("json-{name}"));
     assert!(ris(&dir, &["init"]).status.success());
     // A denylist, as a phase opens only with one; no git repository, so
     // no phase branches and no docs item.
-    let config = dir.join(".osiris/config.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)
-            .unwrap()
-            .replace(
-                "denylist = []",
-                "denylist = [\"example client\"]\ndocs_item = false",
-            )
-            .replace("phase_branches = true", "phase_branches = false"),
-    )
-    .unwrap();
+    common::built::denylist(&dir);
+    common::built::reconfigure(&dir, |written| {
+        written.replace("phase_branches = true", "phase_branches = false")
+    });
     dir
 }
 
@@ -59,13 +49,7 @@ fn a_closed_reader_is_not_a_crash() {
         &["phase", "open", "streams"][..],
         &["import", "backlog.toml"],
     ] {
-        let out = ris(&dir, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        common::passed(args, ris(&dir, args));
     }
 
     // Read one line and hang up, as `ris log | head -1` does.

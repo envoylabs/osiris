@@ -19,8 +19,11 @@ use std::sync::mpsc::{Sender, channel};
 use serde_json::{Value, json};
 
 /// Waits until told to stop, as an agent at work does.
-const AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
-    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\nexit 0\n";
+const AGENT: &str = concat!(
+    "printf 'hello from %s\\n' \"$RIS_AGENT\"\n",
+    common::until_stopped!(),
+    "exit 0\n"
+);
 
 struct Run {
     base: PathBuf,
@@ -33,8 +36,7 @@ struct Run {
 
 impl Run {
     fn new(commands: Sender<String>, errors: Sender<String>) -> Self {
-        let base = std::env::temp_dir().join(format!("ris-schema-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh("schema");
         let repo = base.join("repo");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(base.join("bin")).unwrap();
@@ -136,7 +138,7 @@ impl Run {
     }
 
     fn config(&self) -> PathBuf {
-        self.repo.join(".osiris/config.toml")
+        self.repo.join(common::built::CONFIG_FILE)
     }
 }
 
@@ -164,17 +166,16 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.fails(&r.repo, None, &["ready"], "no_actor");
 
     fs::write(
-        r.repo.join(".osiris/checks.toml"),
+        r.repo.join(common::built::CHECKS_FILE),
         "[checks.ok]\ncommand = \"true\"\n[checks.bad]\ncommand = \"false\"\n",
     )
     .unwrap();
-    fs::write(
-        r.config(),
-        "denylist = [\"example client\"]\ndocs_item = false\nphase_branches = false\n\
+    common::built::configure(
+        &r.repo,
+        "phase_branches = false\n\
          [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
          [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
+    );
     let added = r.ok(None, &["seat", "add", "rook", "--role", "builder"]);
     assert_eq!(added["runner"], "claude", "{added}");
     let named = r.ok(None, &["seat", "name-runners"]);
@@ -408,7 +409,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         "-m",
         "feat: nothing",
         "-m",
-        "Item: I-4\nAgent: heron",
+        &common::built::trailers("I-4", "heron"),
     ]);
     let handed = r.worked("heron", &["done", "I-4"]);
     assert_eq!(
@@ -420,8 +421,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     r.ok(heron, &["release", "I-4"]);
     // A merge runs every declared check, so the failing one goes.
     fs::write(
-        r.repo.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        r.repo.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
     fs::create_dir_all(r.repo.join("src")).unwrap();
@@ -437,7 +438,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         "-m",
         "feat: the work",
         "-m",
-        "Item: I-1\nAgent: heron",
+        &common::built::trailers("I-1", "heron"),
     ]);
     let handed = r.worked("heron", &["done", "I-1"]);
     assert_eq!(handed[0]["data"]["item"], "I-1", "{handed:?}");
@@ -555,11 +556,11 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     // is its answer, and a successful run.
     let refused = r.ok(None, &["seat", "hook", "not-the-limits"]);
     assert_eq!(refused["allowed"], false, "{refused}");
-    let stop = |seat: &str| fs::write(r.repo.join(format!(".osiris/stop-{seat}")), "").unwrap();
+    let stop = |seat: &str| fs::write(common::stop_file(&r.repo, seat), "").unwrap();
     stop("rook");
     let stopped = r.ok(None, &["seat", "start", "rook", "--quiet"]);
     assert_eq!(stopped["status"], 0, "{stopped}");
-    fs::remove_file(r.repo.join(".osiris/stop-rook")).unwrap();
+    fs::remove_file(common::stop_file(&r.repo, "rook")).unwrap();
     r.ok(None, &["logs", "rook"]);
     // The supervisor ends at once where another is alive: the test holds
     // its lock, as a live one would, so that this one returns.

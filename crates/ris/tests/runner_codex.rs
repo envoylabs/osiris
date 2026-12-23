@@ -46,14 +46,7 @@ impl World {
     }
 
     fn ok(&self, args: &[&str]) -> String {
-        let out = self.ris(None, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(None, args))
     }
 
     /// What the hook's `command` prints when the tool asks it about the
@@ -104,23 +97,18 @@ fn project(repo: &Path) {
         &[("README", "base\n"), ("AGENTS.md", "# rules\n")],
         common::built::Init::Local,
     );
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [runner]\nwrite = [\"~/.cargo\"]\nnetwork = [\"index.crates.io\"]\npreflight = false\n\
+    common::built::configure(
+        repo,
+        "[runner]\nwrite = [\"~/.cargo\"]\nnetwork = [\"index.crates.io\"]\npreflight = false\n\
          [runner.allow]\nbuilder = [\"Bash(cargo *)\"]\n\
          [agents.rook]\nrole = \"builder\"\nrunner = \"codex\"\nmodel = \"some-model\"\n\
          [agents.wren]\nrole = \"auditor\"\nrunner = \"codex\"\nstart = false\n",
-    )
-    .unwrap();
+    );
     common::built::person(repo, &["phase", "open", "second tool"]);
 }
 
 fn world(name: &str) -> World {
-    let base = std::env::temp_dir().join(format!("ris-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let base = fs::canonicalize(&base).unwrap();
+    let base = common::scratch(name);
     let w = World {
         repo: PROJECT.copy_to(&base.join("repo")),
         bin: base.join("bin"),
@@ -212,16 +200,12 @@ fn up_refuses_a_seat_whose_tool_is_not_on_path_before_anything_changes() {
 fn up_names_a_seat_with_nothing_to_read_with_and_starts_the_others() {
     let w = world("codex-unread");
     install_stand_in(&w.bin);
-    let config = w.repo.join(".osiris/config.toml");
-    let was = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
+    common::built::reconfigure(&w.repo, |was| {
         format!(
             "{was}[agents.finch]\nrole = \"builder\"\nrunner = \"codex\"\n\
              allow_read = [\"Bash(cat *)\"]\n"
-        ),
-    )
-    .unwrap();
+        )
+    });
     // Which seats have nothing to read with, and the words for each, are
     // `cannot_read`'s, tested beside it.
     let out = w.ok(&["up", "rook", "finch"]);
@@ -415,7 +399,7 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
     // bookkeeping line: a run is read as the tool that wrote it.
     let shown = w.ok(&["logs", "rook"]);
     assert!(shown.contains("{\"type\":\"system\"}"), "{shown}");
-    let config = w.repo.join(".osiris/config.toml");
+    let config = w.repo.join(common::built::CONFIG_FILE);
     let was = fs::read_to_string(&config).unwrap();
     fs::write(
         &config,

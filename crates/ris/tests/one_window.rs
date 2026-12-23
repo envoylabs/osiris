@@ -7,17 +7,13 @@
 
 use crate::common;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// A project in a directory of the test's own, named in its canonical
 /// form.
 fn project(name: &str) -> PathBuf {
-    let base = std::env::temp_dir().join(format!("ris-one-window-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let repo = fs::canonicalize(&base).unwrap();
+    let repo = common::scratch(&format!("one-window-{name}"));
     let out = common::ris(&repo, "person", &["init"]);
     assert!(
         out.status.success(),

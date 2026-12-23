@@ -72,21 +72,13 @@ fn open_phase(dir: &Path, goal: &str) {
 /// test's own named in its canonical form: one source file, a lead and
 /// an auditor.
 fn setup(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-map-live-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let dir = fs::canonicalize(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    fs::write(dir.join("lib.rs"), "pub fn base() {}\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
+    let dir = common::scratch(&format!("map-live-{name}"));
+    common::built::committed(&dir, &[("lib.rs", "pub fn base() {}\n")]);
     Project::init(&dir, true).unwrap();
-    fs::write(
-        dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
+    common::built::configure(
+        &dir,
+        "[agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
+    );
     dir
 }
 
@@ -104,9 +96,7 @@ fn merge_an_item(dir: &Path, item: u32, file: &str) {
         },
     );
     fs::write(dir.join(file), "pub fn work() {}\n").unwrap();
-    git(dir, &["add", "-A"]);
-    let trailers = format!("Item: I-{item}\nAgent: heron");
-    git(dir, &["commit", "-q", "-m", "feat: work", "-m", &trailers]);
+    common::built::commit_item(dir, "feat: work", &format!("I-{item}"), "heron");
     let commit = CommitHash(git(dir, &["rev-parse", "HEAD"]));
     record(
         dir,
@@ -221,7 +211,7 @@ fn a_changed_main_line_reaches_the_map_with_no_new_follower() {
     let follower = unbuilt(follower, "nothing has changed");
 
     git(&dir, &["branch", "trunk", "phase/P-1"]);
-    let config = dir.join(".osiris/config.toml");
+    let config = dir.join(common::built::CONFIG_FILE);
     let written = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("main_line = \"trunk\"\n{written}")).unwrap();
     let follower = built(follower);

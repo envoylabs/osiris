@@ -16,10 +16,9 @@ const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/test-star
 /// A directory of the test's own, in its canonical form, with a `bin`
 /// directory in it for the stand-in cargo.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-test-starts-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = common::fresh(&format!("test-starts-{name}"));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
-    std::fs::canonicalize(&dir).unwrap()
+    dir
 }
 
 /// The script run in `dir` with `args`, with `dir/bin` first on PATH.

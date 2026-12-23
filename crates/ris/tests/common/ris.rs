@@ -6,6 +6,8 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
 
+use serde_json::Value;
+
 use super::first_run::first_run;
 use super::{GIT_IDENTITY, Run};
 
@@ -75,6 +77,70 @@ pub fn ris(dir: &Path, agent: &str, args: &[&str]) -> Output {
     ris_command(dir, Some(agent)).args(args).run()
 }
 
+/// What `ris <args>` printed, `out`, where the command was to succeed:
+/// the test fails where it did not, with what it printed to both.
+pub fn passed(args: &[&str], out: Output) -> Output {
+    assert!(
+        out.status.success(),
+        "ris {}: {}{}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+/// What `ris <args>`, which was to succeed ([`passed`]), printed to
+/// standard output, `out` being all it printed: for a test that runs ris
+/// with an environment of its own.
+pub fn printed(args: &[&str], out: Output) -> String {
+    String::from_utf8(passed(args, out).stdout).unwrap()
+}
+
+/// `ris <args>` in `dir` as the seat `agent`, which is to succeed: what
+/// it printed to standard output ([`printed`]).
+pub fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
+    printed(args, ris(dir, agent, args))
+}
+
+/// What `ris <args>`, which was to fail, printed to standard error, the
+/// refusal, `out` being all it printed: the test fails where it passed.
+pub fn refusal(args: &[&str], out: Output) -> String {
+    assert!(!out.status.success(), "ris {} passed", args.join(" "));
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// `ris <args>` in `dir` as the seat `agent`, which is to fail: its
+/// refusal ([`refusal`]).
+pub fn refused(dir: &Path, agent: &str, args: &[&str]) -> String {
+    refusal(args, ris(dir, agent, args))
+}
+
+/// `ris --json <args>` in `dir` as the seat `agent`, which is to succeed:
+/// the envelope it printed, as text.
+pub fn json(dir: &Path, agent: &str, args: &[&str]) -> String {
+    ok(dir, agent, &[&["--json"][..], args].concat())
+}
+
+/// The data of the envelope `ris --json` printed.
+fn data_of(envelope: &str) -> Value {
+    serde_json::from_str::<Value>(envelope).unwrap()["data"].clone()
+}
+
+/// The data of `ris --json <args>` in `dir` as the seat `agent`
+/// ([`json`]).
+pub fn data(dir: &Path, agent: &str, args: &[&str]) -> Value {
+    data_of(&json(dir, agent, args))
+}
+
+/// As [`data`], with the envelope held to the committed schema for the
+/// command ([`super::validate_output`]).
+pub fn valid_data(dir: &Path, agent: &str, args: &[&str]) -> Value {
+    let envelope = json(dir, agent, args);
+    super::validate_output(args, &envelope);
+    data_of(&envelope)
+}
+
 /// `ris done` or `ris merge` (in `args`) in `dir` as `agent`, and then
 /// the work it started apart from itself (`ris::work`), waited for to its
 /// end: what the command printed followed by what the work printed, with
@@ -97,7 +163,8 @@ pub fn work_after(dir: &Path, args: &[&str], asked: Output) -> Output {
     let work = work_dir(dir, args);
     super::until(
         &format!("the work of `ris {}` to end", args.join(" ")),
-        || !locked(&work.join("out")),
+        // A worker holds the lock on its output while it runs.
+        || !super::locked(&work.join("out")),
     );
     let read = |name: &str| std::fs::read(work.join(name)).unwrap_or_default();
     // A worker that left no exit code died; it is read as a failure.
@@ -144,14 +211,4 @@ fn work_dir(dir: &Path, args: &[&str]) -> std::path::PathBuf {
     let root = common.parent().expect("a git directory has a parent");
     root.join(".osiris/work")
         .join(format!("I-{n}.{}", args[at]))
-}
-
-/// Whether a process holds the lock on the file at `path` exclusively,
-/// as a worker holds its output: a shared probe cannot take it.
-fn locked(path: &Path) -> bool {
-    std::fs::File::open(path).is_ok_and(|f| match f.try_lock_shared() {
-        Ok(()) => f.unlock().is_err(),
-        Err(std::fs::TryLockError::WouldBlock) => true,
-        Err(std::fs::TryLockError::Error(_)) => false,
-    })
 }

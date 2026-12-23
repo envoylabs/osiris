@@ -6,35 +6,17 @@
 
 use crate::common;
 use common::built::git;
-use common::ris;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    common::ok(dir, agent, args);
 }
 
 fn commit(dir: &Path, file: &str, item: &str) {
     fs::write(dir.join(file), format!("{file}\n")).unwrap();
-    git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {file}"),
-            "-m",
-            &format!("Item: {item}\nAgent: heron"),
-        ],
-    );
+    common::built::commit_item(dir, &format!("feat: {file}"), item, "heron");
 }
 
 /// The project [`setup`] copies, built once.
@@ -51,15 +33,11 @@ const PROJECT: common::Build = common::Build {
 fn project(dir: &Path) {
     common::built::repository(dir, common::built::README, common::built::Init::Local);
     fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        dir.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(
-        dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
-    )
-    .unwrap();
+    common::built::configure(dir, "[agents.heron]\nrole = \"lead\"\n");
     commit(dir, "before.txt", "none");
     common::built::person(dir, &["phase", "open", "one commit each"]);
     git(dir, &["switch", "-q", "phase/P-1"]);
@@ -68,9 +46,7 @@ fn project(dir: &Path) {
 }
 
 fn setup() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-one-commit-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    PROJECT.copy_to(&dir)
+    PROJECT.copy_to(&common::fresh("one-commit"))
 }
 
 /// heron's `ris done` of `item`, with the checks and the merge it hands

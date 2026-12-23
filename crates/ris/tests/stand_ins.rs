@@ -15,10 +15,7 @@ use std::process::Command;
 
 /// A directory of the test's own, named in its canonical form.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-stand-ins-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(&dir).unwrap()
+    common::scratch(&format!("stand-ins-{name}"))
 }
 
 #[test]

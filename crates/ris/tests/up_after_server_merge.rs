@@ -23,8 +23,7 @@ use std::process::{Command, Output};
 
 /// The fake agent waits until a file appears, so the test decides when
 /// it stops.
-const WAITING_AGENT: &str = "\
-    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\nexit 0\n";
+const WAITING_AGENT: &str = concat!(common::until_stopped!(), "exit 0\n");
 
 struct Rig {
     base: PathBuf,
@@ -38,8 +37,7 @@ impl Rig {
     /// A project that leaves the closing merge to the git server, with
     /// a phase open and a builder's worktree in it.
     fn new(name: &str) -> Self {
-        let base = std::env::temp_dir().join(format!("ris-up-after-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh(&format!("up-after-{name}"));
         let repo = base.join("repo");
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
@@ -61,17 +59,16 @@ impl Rig {
         rig.git(&rig.repo, &["commit", "-q", "-m", "base"]);
         rig.ok(&rig.repo, "person", &["init", "--local"]);
         fs::write(
-            rig.repo.join(".osiris/checks.toml"),
-            "[checks.ok]\ncommand = \"true\"\n",
+            rig.repo.join(common::built::CHECKS_FILE),
+            common::built::CHECK_OK,
         )
         .unwrap();
-        fs::write(
-            rig.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\nmerge_on_close = false\n\
+        common::built::configure(
+            &rig.repo,
+            "merge_on_close = false\n\
              [runner]\nprogram = \"fake-agent\"\n\
              [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n",
-        )
-        .unwrap();
+        );
         rig.ok(&rig.repo, "person", &["phase", "open", "the first"]);
         rig.ok(&rig.repo, "person", &["up", "rook"]);
         rig
@@ -101,14 +98,7 @@ impl Rig {
     }
 
     fn ok(&self, dir: &Path, agent: &str, args: &[&str]) -> String {
-        let out = self.ris(dir, agent, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(dir, agent, args))
     }
 
     /// The builder works one item of the open phase in its worktree and
@@ -130,7 +120,7 @@ impl Rig {
                 "-m",
                 &format!("feat: {file}"),
                 "-m",
-                &format!("Item: {item}\nAgent: rook"),
+                &common::built::trailers(item, "rook"),
             ],
         );
         common::lands(&self.rook, "rook", &["done", item]);
@@ -140,7 +130,7 @@ impl Rig {
     /// Stop the builder's agent and wait until the log says it stopped;
     /// a wait that runs out says where the run stood.
     fn stop_rook(&self) {
-        fs::write(self.repo.join(".osiris/stop-rook"), "").unwrap();
+        fs::write(common::stop_file(&self.repo, "rook"), "").unwrap();
         common::until_seats(&self.repo, &["rook"], "rook's agent stopped", || {
             self.ok(&self.repo, "person", &["log"])
                 .contains("\"run_stopped\"")
@@ -177,7 +167,7 @@ impl Drop for Rig {
     fn drop(&mut self) {
         // No agent outlives its test.
         for seat in ["heron", "rook"] {
-            let _ = fs::write(self.repo.join(format!(".osiris/stop-{seat}")), "");
+            let _ = fs::write(common::stop_file(&self.repo, seat), "");
         }
         let _ = fs::remove_dir_all(&self.base);
     }

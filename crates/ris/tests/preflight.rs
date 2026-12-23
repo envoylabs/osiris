@@ -20,8 +20,7 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("ris-preflight-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh("preflight");
         let repo = base.join("repo");
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
@@ -36,7 +35,7 @@ impl Rig {
         rig.git(&["commit", "-q", "-m", "base"]);
         rig.ok(None, &["init", "--local"]);
         fs::write(
-            rig.repo.join(".osiris/checks.toml"),
+            rig.repo.join(common::built::CHECKS_FILE),
             "[checks.test]\ncommand = \"cargo test --workspace\"\n",
         )
         .unwrap();
@@ -45,15 +44,13 @@ impl Rig {
     }
 
     fn config(&self, runner: &str) {
-        fs::write(
-            self.repo.join(".osiris/config.toml"),
-            format!(
-                "denylist = [\"example client\"]\ndocs_item = false\n\
-                 [runner]\nprogram = \"fake-agent\"\n{runner}\n\
+        common::built::configure(
+            &self.repo,
+            &format!(
+                "[runner]\nprogram = \"fake-agent\"\n{runner}\n\
                  [agents.rook]\nrole = \"builder\"\n"
             ),
-        )
-        .unwrap();
+        );
     }
 
     fn git(&self, args: &[&str]) {
@@ -73,14 +70,7 @@ impl Rig {
     }
 
     fn ok(&self, agent: Option<&str>, args: &[&str]) -> String {
-        let out = self.ris(agent, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(agent, args))
     }
 
     /// The seat's entry in `ris status`.

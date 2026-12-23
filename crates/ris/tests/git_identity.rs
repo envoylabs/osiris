@@ -7,7 +7,7 @@
 
 use crate::common;
 use common::built::git;
-use common::{Run, ris};
+use common::{Run, ok};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,17 +35,6 @@ fn ris_without_identity(dir: &Path, args: &[&str]) -> Output {
         .run()
 }
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
 /// The project [`setup`] copies, built once.
 const PROJECT: common::Build = common::Build {
     name: "git-identity",
@@ -58,24 +47,18 @@ const PROJECT: common::Build = common::Build {
 fn project(dir: &Path) {
     common::built::repository(dir, common::built::README, common::built::Init::Local);
     fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        dir.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(
-        dir.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n",
-    )
-    .unwrap();
+    common::built::configure(dir, "[agents.heron]\nrole = \"lead\"\n");
     common::built::person(dir, &["phase", "open", "identity"]);
     git(dir, &["switch", "-q", "phase/P-1"]);
     common::built::person(dir, &["item", "add", "first", "--check", "ok"]);
 }
 
 fn setup() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-git-identity-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    PROJECT.copy_to(&dir)
+    PROJECT.copy_to(&common::fresh("git-identity"))
 }
 
 #[test]
@@ -83,18 +66,7 @@ fn a_close_with_no_git_identity_is_refused_as_that() {
     let dir = setup();
     ok(&dir, "heron", &["claim", "I-1"]);
     fs::write(dir.join("a.txt"), "a\n").unwrap();
-    git(&dir, &["add", "-A"]);
-    git(
-        &dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: a",
-            "-m",
-            "Item: I-1\nAgent: heron",
-        ],
-    );
+    common::built::commit_item(&dir, "feat: a", "I-1", "heron");
     common::lands(&dir, "heron", &["done", "I-1"]);
     let main_before = git(&dir, &["rev-parse", "main"]);
 

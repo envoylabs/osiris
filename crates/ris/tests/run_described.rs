@@ -10,11 +10,9 @@ use std::path::PathBuf;
 /// A project root of the test's own, with its runs directory, named in
 /// its canonical form.
 fn root(name: &str) -> PathBuf {
-    let base =
-        std::env::temp_dir().join(format!("ris-run-described-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh(&format!("run-described-{name}"));
     fs::create_dir_all(base.join(".osiris/runs")).unwrap();
-    fs::canonicalize(base).unwrap()
+    base
 }
 
 #[test]

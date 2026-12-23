@@ -2,23 +2,11 @@
 
 use crate::common;
 use common::built::git;
-use common::ris;
+use common::{ok, ris};
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {} failed: {}{}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
 
 /// The project [`setup`] starts from, built once and copied.
 const PROJECT: common::Build = common::Build {
@@ -26,16 +14,13 @@ const PROJECT: common::Build = common::Build {
     make: project,
 };
 
-/// The configuration of the projects here, before their seats.
-const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n";
-
 /// A repository on `main` with one commit, a project made in it by `ris
-/// init` with [`CONFIG`] and no seat, and a phase open. Its checks file
+/// init` with [`common::built::CONFIG`] and no seat, and a phase open. Its checks file
 /// is the one `ris init` writes; the phase's opening reads neither that
 /// nor the seats, so a test writes both after it.
 fn project(main: &Path) {
     common::built::repository(main, common::built::README, common::built::Init::Tracked);
-    fs::write(main.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::configure(main, "");
     common::built::person(main, &["phase", "open", "width test"]);
 }
 
@@ -44,15 +29,14 @@ fn project(main: &Path) {
 /// from the phase branch, outside the main tree. The main checkout stays
 /// on the main line: the phase branch is checked out nowhere (D-43).
 fn setup(name: &str, checks: &str, agents: &[&str]) -> (PathBuf, Vec<PathBuf>) {
-    let base = std::env::temp_dir().join(format!("ris-width-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh(&format!("width-{name}"));
     let main = PROJECT.copy_to(&base.join("main"));
-    fs::write(main.join(".osiris/checks.toml"), checks).unwrap();
+    fs::write(main.join(common::built::CHECKS_FILE), checks).unwrap();
     let seats: String = agents
         .iter()
         .map(|a| format!("[agents.{a}]\nrole = \"builder\"\n"))
         .collect();
-    fs::write(main.join(".osiris/config.toml"), format!("{CONFIG}{seats}")).unwrap();
+    common::built::configure(&main, &seats);
     let trees = agents
         .iter()
         .map(|a| {
@@ -104,18 +88,7 @@ fn a_worktree_finds_the_shared_store_and_checks_run_in_it() {
 
 /// Commit everything in `dir` with the item and agent trailers.
 fn commit(dir: &Path, item: &str, agent: &str) {
-    git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {item}"),
-            "-m",
-            &format!("Item: {item}\nAgent: {agent}"),
-        ],
-    );
+    common::built::commit_item(dir, &format!("feat: {item}"), item, agent);
 }
 
 /// The falsifier for the plan's "later merges cannot undo earlier
@@ -190,7 +163,7 @@ fn a_merge_that_breaks_the_combined_tree_is_refused() {
 fn a_conflicting_merge_is_refused_and_a_clean_one_goes_through() {
     let (main, trees) = setup(
         "conflict",
-        "[checks.ok]\ncommand = \"true\"\n",
+        common::built::CHECK_OK,
         &["heron", "wren", "kite"],
     );
     let (h, w, k) = (&trees[0], &trees[1], &trees[2]);
@@ -334,11 +307,7 @@ fn a_merge_whose_worktree_changes_under_the_checks_is_refused() {
 /// in for the sandbox.
 #[test]
 fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched() {
-    let (main, trees) = setup(
-        "rules",
-        "[checks.ok]\ncommand = \"true\"\n",
-        &["heron", "wren"],
-    );
+    let (main, trees) = setup("rules", common::built::CHECK_OK, &["heron", "wren"]);
     let (h, w) = (&trees[0], &trees[1]);
     for goal in ["add the rules", "a file", "change the rules", "another"] {
         ok(&main, "person", &["item", "add", goal, "--check", "ok"]);
@@ -407,7 +376,7 @@ fn a_merge_behind_a_rules_file_change_is_refused_before_the_worktree_is_touched(
 /// merge commit, after the checks pass on the merged result.
 #[test]
 fn closing_a_phase_merges_its_branch_into_the_main_line() {
-    let (main, trees) = setup("close", "[checks.ok]\ncommand = \"true\"\n", &["heron"]);
+    let (main, trees) = setup("close", common::built::CHECK_OK, &["heron"]);
     let h = &trees[0];
     ok(&main, "person", &["item", "add", "a file", "--check", "ok"]);
     ok(h, "heron", &["claim", "I-1"]);
@@ -489,7 +458,7 @@ fn a_closing_merge_that_fails_the_checks_changes_nothing() {
 /// alone.
 #[test]
 fn phase_branches_follow_the_phase_and_can_be_turned_off() {
-    let (main, _) = setup("branches", "[checks.ok]\ncommand = \"true\"\n", &[]);
+    let (main, _) = setup("branches", common::built::CHECK_OK, &[]);
     assert!(
         !git(&main, &["rev-parse", "phase/P-1"]).is_empty(),
         "setup's phase open created the branch"
@@ -514,9 +483,7 @@ fn phase_branches_follow_the_phase_and_can_be_turned_off() {
         &["phase", "close", "--unreviewed", "--skip-reviews"],
     );
 
-    let config = main.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("phase_branches = false\n{c}")).unwrap();
+    common::built::reconfigure(&main, |c| format!("phase_branches = false\n{c}"));
     let out = ok(&main, "person", &["phase", "open", "third"]);
     assert!(!out.contains("branch"), "{out}");
     assert_eq!(git(&main, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
@@ -532,14 +499,10 @@ fn phase_branches_follow_the_phase_and_can_be_turned_off() {
 /// builder's worktree, git sees no change at all in either tree.
 #[test]
 fn a_local_setup_leaves_nothing_for_git_to_see() {
-    let base = std::env::temp_dir().join(format!("ris-width-local-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh("width-local");
     let repo = base.join("client");
     fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join("README"), "theirs\n").unwrap();
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "base"]);
+    common::built::committed(&repo, &[("README", "theirs\n")]);
 
     ok(&repo, "person", &["init", "--local"]);
     assert_eq!(
@@ -579,14 +542,10 @@ fn a_local_setup_leaves_nothing_for_git_to_see() {
 /// open until that merge is on the main line here.
 #[test]
 fn trailers_and_the_closing_merge_can_be_left_to_the_git_server() {
-    let (main, trees) = setup("remote", "[checks.ok]\ncommand = \"true\"\n", &["heron"]);
-    let config = main.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
-        format!("trailers = false\nmerge_on_close = false\n{c}"),
-    )
-    .unwrap();
+    let (main, trees) = setup("remote", common::built::CHECK_OK, &["heron"]);
+    common::built::reconfigure(&main, |c| {
+        format!("trailers = false\nmerge_on_close = false\n{c}")
+    });
     let h = &trees[0];
     ok(&main, "person", &["item", "add", "a file", "--check", "ok"]);
     ok(h, "heron", &["claim", "I-1"]);

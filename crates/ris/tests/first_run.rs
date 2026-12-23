@@ -16,10 +16,7 @@ use std::time::Duration;
 /// A directory of the test's own, named in its canonical form, holding
 /// a link to `/bin/sh` named `sh`. The directory and the link.
 fn shell_link(name: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("ris-first-run-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let dir = fs::canonicalize(dir).unwrap();
+    let dir = common::scratch(&format!("first-run-{name}"));
     let sh = dir.join("sh");
     std::os::unix::fs::symlink("/bin/sh", &sh).unwrap();
     (dir, sh)

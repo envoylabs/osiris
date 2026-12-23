@@ -12,55 +12,27 @@
 
 use crate::common;
 use common::built::git;
-use common::ris;
+use common::ok;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
 fn data(dir: &Path, args: &[&str]) -> Value {
-    let a: Vec<&str> = std::iter::once("--json")
-        .chain(args.iter().copied())
-        .collect();
-    let v: Value = serde_json::from_str(&ok(dir, "person", &a)).unwrap();
-    v["data"].clone()
+    common::data(dir, "person", args)
 }
 
-/// Why `ris` refused, having failed.
+/// Why `ris` refused the person, having failed.
 fn refused(dir: &Path, args: &[&str]) -> String {
-    let out = ris(dir, "person", args);
-    assert!(!out.status.success(), "ris {} passed", args.join(" "));
-    String::from_utf8_lossy(&out.stderr).into_owned()
+    common::refused(dir, "person", args)
 }
 
 /// One source file committed as `item`'s work on the branch checked
 /// out.
 fn commit(dir: &Path, file: &str, item: &str) {
     fs::write(dir.join(file), "pub fn work() {}\n").unwrap();
-    git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {file}"),
-            "-m",
-            &format!("Item: {item}\nAgent: heron"),
-        ],
-    );
+    common::built::commit_item(dir, &format!("feat: {file}"), item, "heron");
 }
 
 /// The project every test here starts from, built once and copied.
@@ -71,8 +43,7 @@ const PROJECT: common::Build = common::Build {
 
 /// The configuration of [`PROJECT`]; a test adds its own lines at the
 /// top.
-const CONFIG: &str =
-    "denylist = [\"example client\"]\ndocs_item = false\n[agents.heron]\nrole = \"lead\"\n";
+const CONFIG: &str = "[agents.heron]\nrole = \"lead\"\n";
 
 /// A repository on `main` with a project in it at width one.
 fn project(dir: &Path) {
@@ -82,20 +53,23 @@ fn project(dir: &Path) {
         common::built::Init::Local,
     );
     fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        dir.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(dir.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::configure(dir, CONFIG);
 }
 
 /// A copy of [`PROJECT`] with `more` added to the top of its
 /// configuration.
 fn setup(name: &str, more: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-phase-branch-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = common::fresh(&format!("phase-branch-{name}"));
     PROJECT.copy_to(&dir);
-    fs::write(dir.join(".osiris/config.toml"), format!("{more}{CONFIG}")).unwrap();
+    fs::write(
+        dir.join(common::built::CONFIG_FILE),
+        format!("{more}{}{CONFIG}", common::built::CONFIG),
+    )
+    .unwrap();
     dir
 }
 

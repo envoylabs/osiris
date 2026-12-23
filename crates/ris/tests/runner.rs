@@ -26,11 +26,7 @@ const PROJECT: common::Build = common::Build {
 /// What [`PROJECT`] is built by.
 fn project(repo: &Path) {
     common::built::repository(repo, common::built::README, common::built::Init::Local);
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n",
-    )
-    .unwrap();
+    common::built::configure(repo, "");
     common::built::person(repo, &["phase", "open", "runner"]);
     common::built::person(repo, &["item", "add", "the item the run works"]);
 }
@@ -39,18 +35,11 @@ fn project(repo: &Path) {
 /// written, and a directory beside it for the stand-ins: the repository
 /// and that directory.
 fn copied(tag: &str, config: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-    let base = std::env::temp_dir().join(format!("ris-runner-{tag}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let base = fs::canonicalize(&base).unwrap();
+    let base = common::scratch(&format!("runner-{tag}"));
     let repo = PROJECT.copy_to(&base.join("repo"));
     let bin = base.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        format!("denylist = [\"example client\"]\ndocs_item = false\n{config}"),
-    )
-    .unwrap();
+    common::built::configure(&repo, config);
     (repo, bin)
 }
 
@@ -70,8 +59,7 @@ fn ris(dir: &Path, bin: &Path, agent: &str, args: &[&str]) -> Output {
 
 #[test]
 fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
-    let base = std::env::temp_dir().join(format!("ris-runner-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh("runner");
     let repo = base.join("repo");
     let bin = base.join("bin");
     fs::create_dir_all(&repo).unwrap();
@@ -96,20 +84,18 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     let r = |agent: &str, args: &[&str]| ris(&repo, &bin, agent, args);
     assert!(r("person", &["init", "--local"]).status.success());
     fs::write(
-        repo.join(".osiris/checks.toml"),
+        repo.join(common::built::CHECKS_FILE),
         "[checks.test]\ncommand = \"cargo test --workspace\"\n",
     )
     .unwrap();
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [runner]\nprogram = \"fake-agent\"\nwrite = [\"~/.cargo\"]\n\
+    common::built::configure(
+        &repo,
+        "[runner]\nprogram = \"fake-agent\"\nwrite = [\"~/.cargo\"]\n\
          [runner.allow]\nbuilder = [\"Bash(cargo *)\"]\n\
          read = [\"WebFetch(domain:docs.example.com)\"]\n\
          [agents.rook]\nrole = \"builder\"\nmodel = \"some-model\"\n\
          [agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
+    );
     assert!(r("person", &["phase", "open", "runner"]).status.success());
 
     // A builder needs its worktree first.
@@ -273,9 +259,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert!(kept.contains("DIR repo"), "{kept}");
 
     // A tool that is not there: refused, and not left recorded as running.
-    let config = repo.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(&config, c.replace("fake-agent", "no-such-agent-tool")).unwrap();
+    common::built::reconfigure(&repo, |c| c.replace("fake-agent", "no-such-agent-tool"));
     let out = r("person", &["seat", "start", "rook"]);
     assert!(!out.status.success());
     let status: Value = serde_json::from_slice(&r("person", &["--json", "status"]).stdout).unwrap();
@@ -347,16 +331,7 @@ fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
         common::stand_in(&fake, &format!("{starts}{says}"));
     };
     agent(true);
-    let r = |args: &[&str]| {
-        let out = ris(&repo, &bin, "person", args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
-    };
+    let r = |args: &[&str]| common::printed(args, ris(&repo, &bin, "person", args));
 
     // Before any run: the binding's model and level, or the tool's
     // default model and medium, read from the file. The words `ris
@@ -448,14 +423,7 @@ impl UsageProject {
 
     /// Run ris as the person, which must succeed, and give its output.
     fn ris(&self, args: &[&str]) -> String {
-        let out = ris(&self.repo, &self.bin, "person", args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, ris(&self.repo, &self.bin, "person", args))
     }
 
     /// The events of `kind` in the log.
