@@ -31,16 +31,16 @@ fn the_address_is_under_the_scheme_the_window_registers() {
     assert_eq!(uri.path(), "/");
 }
 
-/// An empty directory of the test's own under the system's temporary
-/// directory, named in its canonical form. `name` is the test's, and no
-/// other test's in this program; the process id keeps two runs apart,
-/// and what an earlier run left there is removed first.
+/// An empty directory of the test's own, named in its canonical form.
+/// `name` is the test's, and no other test's in this program.
 fn dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-window-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("the test's directory is made");
-    std::fs::canonicalize(&dir).expect("the directory has a canonical name")
+    scratch::dir(&format!("window-{name}"))
 }
+
+/// The directory of a test's own, from the file the tests of `ris` use,
+/// so that it is stated once.
+#[path = "../../../ris/src/tests/scratch.rs"]
+mod scratch;
 
 /// The times the document that notes them in the file `asked` was asked
 /// for: a line for each, and none where the file is not there.

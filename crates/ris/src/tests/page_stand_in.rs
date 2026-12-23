@@ -158,12 +158,13 @@ pub(crate) fn parts<'a>(html: &'a str, data_id: &str) -> (&'a str, &'a str, &'a 
     (&html[..data_at + open.len()], data, script)
 }
 
-/// A page whose script has run in the stand-in, or the error it threw.
-/// A test holds the page as a value and asks it through a shared
-/// reference: the engine, which changes as a script runs, is borrowed
-/// mutably in `eval` and nowhere else.
-// Mutable by interface: `boa_engine::Context::eval` takes the engine
-// through `&mut self`, so the page keeps it in a cell.
+/// A page whose scripts have run in a JavaScript engine, or the error
+/// one threw. A test holds the page as a value and asks it through a
+/// shared reference: the engine, which changes as a script runs, is
+/// borrowed mutably in `eval` and nowhere else.
+// Mutable by interface: `boa_engine::Context::eval` and
+// `boa_engine::Context::run_jobs` take the engine through `&mut self`,
+// so the page keeps it in a cell.
 pub(crate) struct Page(RefCell<Context>);
 
 impl Page {
@@ -177,30 +178,40 @@ impl Page {
         script: &str,
     ) -> Result<Page, String> {
         let (markup, data, _) = parts(html, data_id);
-        // Mutable by interface: `boa_engine::Context::eval` takes the
-        // engine through `&mut self`, so the page keeps it in a cell.
-        let page = Page(RefCell::new(Context::default()));
-        page.eval(DOM)?;
-        page.eval(helpers)?;
         let build = format!(
             "__build({}, {}, {});",
             serde_json::Value::Array(elements(markup)),
             serde_json::Value::String(data_id.to_owned()),
             serde_json::Value::String(data.to_owned())
         );
-        page.eval(&build)?;
-        page.eval(script)?;
+        Page::of(&[DOM, helpers, &build, script])
+    }
+
+    /// A fresh engine with each of `scripts` run in it, in order, as
+    /// [`Page::eval`] runs one: no stand-in for the browser is loaded
+    /// unless one of them is it.
+    pub(crate) fn of(scripts: &[&str]) -> Result<Page, String> {
+        // Mutable by interface: `boa_engine::Context::eval` and
+        // `boa_engine::Context::run_jobs` take the engine through
+        // `&mut self`, so the page keeps it in a cell.
+        let page = Page(RefCell::new(Context::default()));
+        scripts.iter().try_for_each(|s| page.eval(s).map(drop))?;
         Ok(page)
     }
 
+    /// What `code` gives, as text (empty where it gives nothing), or the
+    /// error it threw, once everything it left waiting on a promise has
+    /// run.
     pub(crate) fn eval(&self, code: &str) -> Result<String, String> {
-        // Mutable by interface: `boa_engine::Context::eval` and
+        // Mutable by interface: `boa_engine::Context::eval`,
+        // `boa_engine::Context::run_jobs` and
         // `boa_engine::JsValue::to_string` take the engine through a
         // mutable reference.
         let mut engine = self.0.borrow_mut();
         let value = engine
             .eval(Source::from_bytes(code))
             .map_err(|e| e.to_string())?;
+        engine.run_jobs().map_err(|e| e.to_string())?;
         if value.is_undefined() {
             return Ok(String::new());
         }
