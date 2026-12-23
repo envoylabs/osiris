@@ -4,8 +4,6 @@
 //! one that runs the follower on its thread waits for what it looks for.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
@@ -363,8 +361,7 @@ fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
     let now = handed(&latest);
     assert_eq!(now["look_error"], why.as_str());
     // The rest is the document built before, built_at and all.
-    let mut rest = now.clone();
-    rest["look_error"] = Value::Null;
+    let rest = crate::page_stand_in::with(&now, "look_error", Value::Null);
     assert_eq!(rest, built);
 
     // Looks go on failing, past the time a document is built again
@@ -405,15 +402,14 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
     let root = project("thread");
     let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
-    let stop = Arc::new(AtomicBool::new(false));
-    let running = {
-        let stop = Arc::clone(&stop);
-        std::thread::spawn(move || {
-            follow(follower, Duration::from_millis(10), || {
-                stop.load(std::sync::atomic::Ordering::Relaxed)
-            })
+    // The follower stops once the sender is dropped: what tells it to
+    // stop is the end of a value, not a change to one.
+    let (going, told) = std::sync::mpsc::channel::<()>();
+    let running = std::thread::spawn(move || {
+        follow(follower, Duration::from_millis(10), || {
+            told.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected)
         })
-    };
+    });
     // Wait for what is looked for, with the deadline only a broken
     // follower reaches (`crate::until`).
     use crate::until::until;
@@ -425,6 +421,6 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
     until("the follower saw the phase open", &|| {
         phase(&latest.get()) == "P-1"
     });
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    drop(going);
     running.join().unwrap();
 }

@@ -89,10 +89,6 @@ const DECLARES: &[&str] = &[
 /// shrinks.
 const NOT_YET: &[&str] = &[
     "crates/ris/src/adapter.rs",
-    "crates/ris/src/tests/log_follower.rs",
-    "crates/ris/src/tests/progress.rs",
-    "crates/ris/src/tests/runner.rs",
-    "crates/ris/src/tests/wake.rs",
     "crates/ris/tests/bounded_waits.rs",
     "crates/ris/tests/cold_start.rs",
     "crates/ris/tests/common/ris.rs",

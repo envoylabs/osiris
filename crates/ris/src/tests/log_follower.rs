@@ -142,8 +142,7 @@ fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
     let now = handed(&latest);
     assert_eq!(now["look_error"], why.as_str());
     // The rest is the document built before, built_at and all.
-    let mut rest = now.clone();
-    rest["look_error"] = Value::Null;
+    let rest = crate::page_stand_in::with(&now, "look_error", Value::Null);
     assert_eq!(rest, built);
 }
 
