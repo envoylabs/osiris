@@ -192,8 +192,7 @@ fn typed(args: &[&str]) -> Vec<String> {
 /// out, and is then empty.
 #[test]
 fn an_answer_to_decide_needs_a_decision_and_its_reason_is_optional() {
-    use clap::Parser;
-    let orphan = super::Cli::try_parse_from(["ris", "decide", "--choose", "0"])
+    let orphan = parse(&["decide", "--choose", "0"])
         .err()
         .expect("an answer with no decision is refused");
     assert_eq!(
@@ -219,18 +218,9 @@ fn an_answer_to_decide_needs_a_decision_and_its_reason_is_optional() {
 /// together are a usage error.
 #[test]
 fn an_item_has_no_checks_or_named_ones_not_both() {
-    use clap::Parser;
-    let both = super::Cli::try_parse_from([
-        "ris",
-        "item",
-        "add",
-        "both",
-        "--no-checks",
-        "--check",
-        "test",
-    ])
-    .err()
-    .expect("--no-checks with --check is refused");
+    let both = parse(&["item", "add", "both", "--no-checks", "--check", "test"])
+        .err()
+        .expect("--no-checks with --check is refused");
     assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
     match parsed(&["item", "add", "none", "--no-checks"]) {
         super::Cmd::Item {
@@ -268,8 +258,7 @@ fn audit_help_says_what_the_pick_and_the_place_of_a_finding_are() {
 /// an item.
 #[test]
 fn audit_all_does_not_go_with_an_item() {
-    use clap::Parser;
-    assert!(super::Cli::try_parse_from(["ris", "audit", "I-2", "--all"]).is_err());
+    assert!(parse(&["audit", "I-2", "--all"]).is_err());
     assert!(matches!(
         parsed(&["audit", "--all"]),
         super::Cmd::Audit { all: true, .. }
@@ -279,8 +268,7 @@ fn audit_all_does_not_go_with_an_item() {
 /// A phase's tag is a phase or `none`: any other word is a usage error.
 #[test]
 fn a_phase_tag_is_a_phase_or_none() {
-    use clap::Parser;
-    let refused = super::Cli::try_parse_from(["ris", "item", "phase", "I-3", "soon"])
+    let refused = parse(&["item", "phase", "I-3", "soon"])
         .err()
         .expect("a tag that is no phase is refused");
     assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
@@ -383,10 +371,7 @@ fn a_role_refusal_s_envelope_names_the_seat_and_its_role() {
 /// is refused as a usage error, which exits with 2.
 #[test]
 fn the_command_the_window_replaced_is_gone() {
-    use clap::Parser;
-    let refused = super::Cli::try_parse_from(["ris", "progress"])
-        .err()
-        .expect("ris progress is refused");
+    let refused = parse(&["progress"]).err().expect("ris progress is refused");
     assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidSubcommand);
     assert_eq!(refused.exit_code(), 2);
 }
