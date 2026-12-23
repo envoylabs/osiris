@@ -28,7 +28,7 @@ impl Log {
     fn run(self, command: Command) -> Self {
         let effects = apply(&self.state, &command).expect("the command applies");
         let at = self.events.len() as u64 + 1;
-        let sealed = seal(&self.state, effects, at, || Salt([0; 16]));
+        let sealed = seal(&self.state, effects, at, |_| Salt([0; 16]));
         let events: Vec<Event> = self.events.into_iter().chain(sealed).collect();
         let state = State::fold(&events).expect("the log folds");
         Self { events, state }

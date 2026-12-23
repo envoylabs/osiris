@@ -175,7 +175,7 @@ fn add_docs_item(p: &mut Project) -> Result<Option<ItemId>, CliError> {
         carries: Vec::new(),
         reworks: ris_core::command::Rework::Unstated,
     })?;
-    Ok(Some(*l.state.items.keys().last().expect("just added")))
+    Ok(Some(*l.state.items.last().expect("just added").0))
 }
 
 /// `ris phase review`: the phase's state as `ris summary` gives it,

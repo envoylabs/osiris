@@ -326,7 +326,7 @@ fn handed(latest: &Latest) -> Value {
 fn break_the_log(root: &Path) {
     use ris_core::store::Store;
     let path = root.join(crate::project::DIR).join("store.sqlite");
-    let mut store = ris_store_sqlite::SqliteStore::open(&path).unwrap();
+    let store = ris_store_sqlite::SqliteStore::open(&path).unwrap();
     let last = store.read_all().unwrap().pop().expect("an event");
     let bad = ris_core::event::Event {
         seq: last.seq + 1,

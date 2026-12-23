@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 macro_rules! sequential_id {
     ($name:ident, $prefix:literal, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(
+            Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, derive_more::Display,
+        )]
+        #[display("{}-{}", $prefix, _0)]
         pub struct $name(pub u32);
 
         /// Stored and shown in its display form, `I-1`.
@@ -25,12 +28,6 @@ macro_rules! sequential_id {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 let s = String::deserialize(d)?;
                 s.parse().map_err(serde::de::Error::custom)
-            }
-        }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, "{}-{}", $prefix, self.0)
             }
         }
 
@@ -83,24 +80,17 @@ sequential_id!(
 );
 
 /// Why an id failed to parse.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, derive_more::Display)]
 pub enum IdParseError {
     /// The text did not start with the kind's prefix and a dash.
+    #[display("expected an id like {expected}-1")]
     WrongPrefix {
         /// The prefix that was expected.
         expected: &'static str,
     },
     /// The part after the dash was not a number.
+    #[display("the part after the dash must be a number")]
     NotANumber,
-}
-
-impl fmt::Display for IdParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::WrongPrefix { expected } => write!(f, "expected an id like {expected}-1"),
-            Self::NotANumber => write!(f, "the part after the dash must be a number"),
-        }
-    }
 }
 
 impl std::error::Error for IdParseError {}
@@ -120,18 +110,27 @@ where
 
 /// A check's name, as declared in the project's checks file.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, derive_more::Display,
+)]
 pub struct CheckId(pub String);
-
-impl fmt::Display for CheckId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// A 32-byte hash, hex-encoded when displayed and when stored. The
 /// default is all zeros: the `prev` of a log's first event.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    derive_more::Display,
+    derive_more::Debug,
+)]
+#[display("{}", self.to_hex())]
+#[debug("Hash({})", &self.to_hex()[..12])]
 pub struct Hash(pub [u8; 32]);
 
 impl Hash {
@@ -171,21 +170,10 @@ impl<'de> Deserialize<'de> for Hash {
     }
 }
 
-impl fmt::Display for Hash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.to_hex())
-    }
-}
-
-impl fmt::Debug for Hash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Hash({})", &self.to_hex()[..12])
-    }
-}
-
 /// Evidence is addressed by the hash of its content. Stored and shown
 /// as `E-<hex>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, derive_more::Display)]
+#[display("E-{_0}")]
 pub struct EvidenceId(pub Hash);
 
 impl std::str::FromStr for EvidenceId {
@@ -216,44 +204,36 @@ impl<'de> Deserialize<'de> for EvidenceId {
     }
 }
 
-impl fmt::Display for EvidenceId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "E-{}", self.0)
-    }
-}
-
 /// A git commit, by its full hash as git prints it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, derive_more::Display)]
 pub struct CommitHash(pub String);
-
-impl fmt::Display for CommitHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// An agent's configured name: a durable pseudonym for a seat, never a
 /// real person's name. The configuration that declares it is scanned
 /// like any other free text.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, derive_more::Display,
+)]
 pub struct AgentName(pub String);
-
-impl fmt::Display for AgentName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// Who did something: the person, or an agent under its name. Stored
 /// as `{"kind": "person"}` or `{"kind": "agent", "seat": "heron"}`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Its schema is the schema of that stored form, which carries no
+/// description: the derive takes the stored form's schema from the
+/// `serde` attributes, and the empty description keeps this comment out
+/// of it (schemars inserts a description only where it is not empty).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(description = ""))]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, derive_more::Display)]
 #[serde(into = "ActorRepr", from = "ActorRepr")]
 pub enum Actor {
     /// The one person directing the work.
+    #[display("the person")]
     Person,
     /// An agent, by its configured name.
+    #[display("agent {_0}")]
     Agent(AgentName),
 }
 
@@ -279,15 +259,6 @@ impl From<ActorRepr> for Actor {
         match a {
             ActorRepr::Person => Self::Person,
             ActorRepr::Agent { seat } => Self::Agent(seat),
-        }
-    }
-}
-
-impl fmt::Display for Actor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Person => f.write_str("the person"),
-            Self::Agent(name) => write!(f, "agent {name}"),
         }
     }
 }

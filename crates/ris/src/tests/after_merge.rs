@@ -67,7 +67,7 @@ fn merged(p: &Project, made: &str) -> ItemId {
             reworks: ris_core::command::Rework::Unstated,
         },
     );
-    let item = *p.load().unwrap().state.items.keys().last().unwrap();
+    let item = *p.load().unwrap().state.items.last().unwrap().0;
     let rook = AgentName("rook".to_owned());
     run(
         p,

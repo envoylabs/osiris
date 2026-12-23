@@ -459,7 +459,7 @@ fn an_old_log_upgrades_field_by_field_and_its_reports_are_recomputed() {
     assert_ne!(new.last().unwrap().hash, old.last().unwrap().hash);
     // The upgraded log folds, and its meaning is unchanged.
     let state = crate::state::State::fold(&new).unwrap();
-    assert_eq!(state.items.len(), 2);
+    assert_eq!(state.items.size(), 2);
     assert_eq!(state.items[&ItemId(2)].depends_on, vec![ItemId(1)]);
     assert_eq!(
         state.items[&ItemId(1)].audited_by,

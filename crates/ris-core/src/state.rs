@@ -3,17 +3,39 @@
 //! [`State::fold`] reads each event's structural part and nothing else.
 //! The text part is not available to it by type, so replaying a log
 //! with every text removed gives the same state as replaying it whole.
+//!
+//! Each event folded makes a new state; none is changed in place. The
+//! state's maps, sets and list are persistent ([`Map`], [`Set`],
+//! [`List`]): an insert gives back a new one that shares what it holds
+//! with the one it came from, so a new state costs about what changed in
+//! it. `cargo bench -p ris-core --bench fold` measures the fold.
 
-use std::collections::BTreeMap;
-
+use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 
-use crate::event::{Event, Structure};
+use crate::event::Event;
 use crate::ids::{Actor, DecisionId, Hash, ItemId, MessageId, PhaseId};
 use crate::primitives::{
-    Blocker, CheckRun, Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase,
-    PhaseState,
+    Decision, DecisionState, FollowUp, Item, ItemState, Message, Phase, PhaseState,
 };
+
+mod fold;
+
+use fold::grouped;
+
+/// A map in the state, in key order. An insert or a removal gives back
+/// a new map and leaves this one as it was. Its pointers are atomic, so
+/// a state may be sent to and shared between threads, as before the
+/// state was made of these.
+pub type Map<K, V> = rpds::RedBlackTreeMapSync<K, V>;
+
+/// A set in the state, in order; an insert or a removal gives back a
+/// new set.
+pub type Set<T> = rpds::RedBlackTreeSetSync<T>;
+
+/// A list in the state, in the order added; a push gives back a new
+/// list.
+pub type List<T> = rpds::VectorSync<T>;
 
 /// Everything the log says, as of its last event.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,83 +44,83 @@ pub struct State {
     pub len: u64,
     /// The last event's hash; [`Hash::ZERO`] when empty.
     pub head: Hash,
-    pub phases: BTreeMap<PhaseId, Phase>,
-    pub items: BTreeMap<ItemId, Item>,
-    pub decisions: BTreeMap<DecisionId, Decision>,
-    pub messages: Vec<Message>,
+    pub phases: Map<PhaseId, Phase>,
+    pub items: Map<ItemId, Item>,
+    pub decisions: Map<DecisionId, Decision>,
+    pub messages: List<Message>,
     /// The last closed phase's report hash; [`Hash::ZERO`] before any.
     pub last_report: Hash,
     /// The links read backwards, kept by the fold.
     pub index: Index,
     /// Seats the person has paused.
-    pub paused: std::collections::BTreeSet<crate::ids::AgentName>,
+    pub paused: Set<crate::ids::AgentName>,
     /// How far each paused seat goes before it stops, for a pause not at
     /// its next claim (`StopAt::is_claim`); a seat paused at its next
     /// claim is not in it.
     #[serde(default)]
-    pub stops_at: BTreeMap<crate::ids::AgentName, crate::primitives::StopAt>,
+    pub stops_at: Map<crate::ids::AgentName, crate::primitives::StopAt>,
     /// Seats the person brought up to finish what they hold (`SeatUp`
     /// with `finish`), whose run has not stopped since: each takes
     /// nothing new, and its run's stop pauses it.
     #[serde(default)]
-    pub finishing: std::collections::BTreeSet<crate::ids::AgentName>,
+    pub finishing: Set<crate::ids::AgentName>,
     /// Each item's latest hand-over (`ItemHandedOver`), as the event that
     /// recorded it, for as long as the claim it was made under stands: a
     /// release, or any move back to ready, clears it.
     #[serde(default)]
-    pub handed_over: BTreeMap<ItemId, u64>,
+    pub handed_over: Map<ItemId, u64>,
     /// Items whose merge was refused after their latest hand-over: the
     /// seat is to change the commit and hand it over again, so no commit
     /// of the item stands to be read until it does. A hand-over, a merge
     /// or a move back to ready clears it.
     #[serde(default)]
-    pub refused: std::collections::BTreeSet<ItemId>,
-    pub actions: BTreeMap<crate::ids::ActionId, crate::primitives::Action>,
+    pub refused: Set<ItemId>,
+    pub actions: Map<crate::ids::ActionId, crate::primitives::Action>,
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
-    pub running: BTreeMap<crate::ids::AgentName, u64>,
+    pub running: Map<crate::ids::AgentName, u64>,
     /// Setup faults each seat reported since its latest run started, as
     /// the events that recorded them, oldest first.
     #[serde(default)]
-    pub faults: BTreeMap<crate::ids::AgentName, Vec<u64>>,
+    pub faults: Map<crate::ids::AgentName, Vec<u64>>,
     /// Seats the person brought up (`SeatUp`) whose run has not started
     /// since, and that have not been paused, nor had a setup fault
     /// recorded, since: the seats the supervisor is to start.
     #[serde(default)]
-    pub brought_up: std::collections::BTreeSet<crate::ids::AgentName>,
+    pub brought_up: Set<crate::ids::AgentName>,
     /// The risk judgements auditors recorded in each phase, as the
     /// events that recorded them, oldest first. The file each is about
     /// is in the event's text, which the fold does not read.
     #[serde(default)]
-    pub risks: BTreeMap<crate::ids::PhaseId, Vec<u64>>,
+    pub risks: Map<crate::ids::PhaseId, Vec<u64>>,
     #[serde(default)]
-    pub spot_picks: BTreeMap<PhaseId, Vec<u64>>,
+    pub spot_picks: Map<PhaseId, Vec<u64>>,
     /// Each phase's latest review that still stands: the person's
     /// review, and the tip it was taken at. A merge of one of the
     /// phase's items after it moves the tip, and removes it.
     #[serde(default)]
-    pub reviews: BTreeMap<crate::ids::PhaseId, Review>,
+    pub reviews: Map<crate::ids::PhaseId, Review>,
     /// The reviews of a kind auditors recorded in each phase, oldest
     /// first. A merge after one does not remove it: each kind is asked
     /// for once in a phase.
     #[serde(default)]
-    pub kind_reviews: BTreeMap<crate::ids::PhaseId, Vec<KindReview>>,
+    pub kind_reviews: Map<crate::ids::PhaseId, Vec<KindReview>>,
     /// The kinds of review each phase was closed without, as the person
     /// skipped them at its close.
     #[serde(default)]
-    pub skipped_reviews: BTreeMap<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
+    pub skipped_reviews: Map<crate::ids::PhaseId, Vec<crate::primitives::ReviewKind>>,
     /// Where each phase's work is on the main line, for a phase whose
     /// closing merge was made elsewhere and found there at its close.
     #[serde(default)]
-    pub on_main: BTreeMap<crate::ids::PhaseId, OnMain>,
+    pub on_main: Map<crate::ids::PhaseId, OnMain>,
     /// When each closed phase's work reached the remote, where it is
     /// recorded.
     #[serde(default)]
-    pub pushed: BTreeMap<crate::ids::PhaseId, Pushed>,
+    pub pushed: Map<crate::ids::PhaseId, Pushed>,
     /// The runs of the checks that run after merges, in each phase,
     /// oldest first.
     #[serde(default)]
-    pub phase_checks: BTreeMap<crate::ids::PhaseId, Vec<PhaseCheck>>,
+    pub phase_checks: Map<crate::ids::PhaseId, Vec<PhaseCheck>>,
 }
 
 /// A run of a check that runs after merges, on a commit at the head of
@@ -161,73 +183,48 @@ pub struct KindReview {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     /// For each item, the items that depend on it, in the order added.
-    pub dependents: BTreeMap<ItemId, Vec<ItemId>>,
+    pub dependents: Map<ItemId, Vec<ItemId>>,
     /// For each item, the decisions raised about it, in the order raised.
-    pub decisions_about: BTreeMap<ItemId, Vec<DecisionId>>,
+    pub decisions_about: Map<ItemId, Vec<DecisionId>>,
     /// For each item, the items it directly replaced, in id order.
-    pub replaced: BTreeMap<ItemId, Vec<ItemId>>,
+    pub replaced: Map<ItemId, Vec<ItemId>>,
     /// For each item, the person actions that block or inform it, in
     /// the order raised.
-    pub actions_about: BTreeMap<ItemId, Vec<crate::ids::ActionId>>,
+    pub actions_about: Map<ItemId, Vec<crate::ids::ActionId>>,
     /// For each decision, the items that carry it out, in id order.
     #[serde(default)]
-    pub carried_by: BTreeMap<DecisionId, Vec<ItemId>>,
+    pub carried_by: Map<DecisionId, Vec<ItemId>>,
     /// For each item, the items added to correct its merged work, in
     /// the order added.
     #[serde(default)]
-    pub reworked_by: BTreeMap<ItemId, Vec<ItemId>>,
+    pub reworked_by: Map<ItemId, Vec<ItemId>>,
 }
 
 /// The index disagrees with a scan of the items and decisions: a bug in
 /// the fold, never a fact about the log.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, derive_more::Display)]
+#[display("the reverse index disagrees with a scan of the state; this is a bug in ris")]
 pub struct IndexMismatch {
     pub kept: Index,
     pub scanned: Index,
 }
 
-impl std::fmt::Display for IndexMismatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the reverse index disagrees with a scan of the state; this is a bug in ris")
-    }
-}
-
 impl std::error::Error for IndexMismatch {}
 
 /// A structural reference that the log should have made impossible.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, derive_more::Display)]
 pub enum FoldError {
-    UnknownItem {
-        seq: u64,
-        item: ItemId,
-    },
-    UnknownDecision {
-        seq: u64,
-        decision: DecisionId,
-    },
-    UnknownPhase {
-        seq: u64,
-        phase: PhaseId,
-    },
+    #[display("event {seq} refers to unknown {item}")]
+    UnknownItem { seq: u64, item: ItemId },
+    #[display("event {seq} refers to unknown {decision}")]
+    UnknownDecision { seq: u64, decision: DecisionId },
+    #[display("event {seq} refers to unknown {phase}")]
+    UnknownPhase { seq: u64, phase: PhaseId },
+    #[display("event {seq} refers to unknown {action}")]
     UnknownAction {
         seq: u64,
         action: crate::ids::ActionId,
     },
-}
-
-impl std::fmt::Display for FoldError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::UnknownItem { seq, item } => write!(f, "event {seq} refers to unknown {item}"),
-            Self::UnknownDecision { seq, decision } => {
-                write!(f, "event {seq} refers to unknown {decision}")
-            }
-            Self::UnknownPhase { seq, phase } => write!(f, "event {seq} refers to unknown {phase}"),
-            Self::UnknownAction { seq, action } => {
-                write!(f, "event {seq} refers to unknown {action}")
-            }
-        }
-    }
 }
 
 impl std::error::Error for FoldError {}
@@ -243,11 +240,8 @@ impl State {
     /// This state with each of `events` folded after it, in order: the
     /// state a command leaves, from the state it was applied to and the
     /// events it sealed.
-    pub fn after(mut self, events: &[Event]) -> Result<Self, FoldError> {
-        for e in events {
-            self.apply_event(e)?;
-        }
-        Ok(self)
+    pub fn after(self, events: &[Event]) -> Result<Self, FoldError> {
+        events.iter().try_fold(self, Self::after_event)
     }
 
     /// The latest review of `kind` recorded for `phase`, if one was.
@@ -285,7 +279,7 @@ impl State {
     /// later one, which is any that has not been opened yet. A closed
     /// phase takes no more items.
     pub fn takes_items(&self, phase: PhaseId) -> bool {
-        self.open_phase().is_some_and(|p| p.id == phase) || phase.0 as usize > self.phases.len()
+        self.open_phase().is_some_and(|p| p.id == phase) || phase.0 as usize > self.phases.size()
     }
 
     /// The items tagged for `phase` that are neither superseded nor
@@ -402,63 +396,60 @@ impl State {
             let c = self.current(d);
             if c == item { by } else { c }
         };
-        let mut seen = std::collections::BTreeSet::new();
-        let mut stack = vec![by];
-        while let Some(i) = stack.pop() {
-            let Some(it) = self.items.get(&i) else {
-                continue;
-            };
-            for d in &it.depends_on {
-                let d = after(*d);
-                if d == by {
-                    return true;
-                }
-                if seen.insert(d) {
-                    stack.push(d);
-                }
-            }
-        }
-        false
+        // The items reached, a step of dependencies at a time, each step
+        // holding those not reached before it.
+        let steps = std::iter::successors(
+            Some((vec![by], std::collections::BTreeSet::new())),
+            |(step, seen)| {
+                let next: std::collections::BTreeSet<ItemId> = step
+                    .iter()
+                    .filter_map(|i| self.items.get(i))
+                    .flat_map(|it| it.depends_on.iter().map(|d| after(*d)))
+                    .filter(|d| !seen.contains(d))
+                    .collect();
+                (!next.is_empty()).then(|| {
+                    let seen = seen.union(&next).copied().collect();
+                    (next.into_iter().collect(), seen)
+                })
+            },
+        );
+        steps.skip(1).any(|(step, _)| step.contains(&by))
     }
 
     /// The item that stands for `item` now: itself, or the end of its
     /// chain of replacements. The chain cannot loop: an item is only
     /// superseded by one that is not itself superseded.
-    pub fn current(&self, mut item: ItemId) -> ItemId {
-        while let Some(ItemState::Superseded { by }) = self.items.get(&item).map(|i| &i.state) {
-            item = *by;
-        }
-        item
+    pub fn current(&self, item: ItemId) -> ItemId {
+        std::iter::successors(Some(item), |i| match self.items.get(i).map(|i| &i.state) {
+            Some(ItemState::Superseded { by }) => Some(*by),
+            _ => None,
+        })
+        .last()
+        .unwrap_or(item)
     }
 
     /// The index as a scan of the items and decisions gives it.
     pub fn scan_index(&self) -> Index {
-        let mut ix = Index::default();
-        for i in self.items.values() {
-            for d in &i.depends_on {
-                ix.dependents.entry(*d).or_default().push(i.id);
-            }
-            if let ItemState::Superseded { by } = i.state {
-                ix.replaced.entry(by).or_default().push(i.id);
-            }
-            for d in &i.carries {
-                ix.carried_by.entry(*d).or_default().push(i.id);
-            }
-            if let Some(r) = i.reworks {
-                ix.reworked_by.entry(r).or_default().push(i.id);
-            }
+        let items = || self.items.values();
+        Index {
+            dependents: grouped(items().flat_map(|i| i.depends_on.iter().map(|d| (*d, i.id)))),
+            decisions_about: grouped(
+                self.decisions
+                    .values()
+                    .filter_map(|d| d.about.map(|a| (a, d.id))),
+            ),
+            replaced: grouped(items().filter_map(|i| match i.state {
+                ItemState::Superseded { by } => Some((by, i.id)),
+                _ => None,
+            })),
+            actions_about: grouped(
+                self.actions
+                    .values()
+                    .flat_map(|a| a.blocks.iter().chain(&a.informs).map(|i| (*i, a.id))),
+            ),
+            carried_by: grouped(items().flat_map(|i| i.carries.iter().map(|d| (*d, i.id)))),
+            reworked_by: grouped(items().filter_map(|i| i.reworks.map(|r| (r, i.id)))),
         }
-        for d in self.decisions.values() {
-            if let Some(a) = d.about {
-                ix.decisions_about.entry(a).or_default().push(d.id);
-            }
-        }
-        for a in self.actions.values() {
-            for i in a.blocks.iter().chain(&a.informs) {
-                ix.actions_about.entry(*i).or_default().push(a.id);
-            }
-        }
-        ix
     }
 
     /// Whether the kept index matches a scan.
@@ -490,15 +481,17 @@ impl State {
     /// `item` and every item it stands for: those it replaced, and
     /// those they replaced, in no particular order.
     pub fn lineage(&self, item: ItemId) -> Vec<ItemId> {
-        let mut out = vec![item];
-        let mut n = 0;
-        while n < out.len() {
-            if let Some(r) = self.index.replaced.get(&out[n]) {
-                out.extend(r);
-            }
-            n += 1;
-        }
-        out
+        std::iter::successors(Some(vec![item]), |step| {
+            let next: Vec<ItemId> = step
+                .iter()
+                .filter_map(|i| self.index.replaced.get(i))
+                .flatten()
+                .copied()
+                .collect();
+            (!next.is_empty()).then_some(next)
+        })
+        .flatten()
+        .collect()
     }
 
     /// Open decisions, in the order raised.
@@ -539,32 +532,30 @@ impl State {
     /// following from them, whether or not someone holds the follow-up,
     /// oldest taken first.
     pub fn follow_ups(&self) -> Vec<&Decision> {
-        let mut queue: Vec<&Decision> = self
-            .decisions
+        self.decisions
             .values()
             .filter(|d| matches!(d.follow_up, FollowUp::Queued | FollowUp::Held { .. }))
-            .collect();
-        queue.sort_by_key(|d| match d.state {
-            DecisionState::Taken { at, .. } => at,
-            _ => d.at,
-        });
-        queue
+            .sorted_by_key(|d| match d.state {
+                DecisionState::Taken { at, .. } => at,
+                _ => d.at,
+            })
+            .collect()
     }
 
     pub fn next_phase_id(&self) -> PhaseId {
-        PhaseId(self.phases.len() as u32 + 1)
+        PhaseId(self.phases.size() as u32 + 1)
     }
 
     pub fn next_item_id(&self) -> ItemId {
-        ItemId(self.items.len() as u32 + 1)
+        ItemId(self.items.size() as u32 + 1)
     }
 
     pub fn next_decision_id(&self) -> DecisionId {
-        DecisionId(self.decisions.len() as u32 + 1)
+        DecisionId(self.decisions.size() as u32 + 1)
     }
 
     pub fn next_action_id(&self) -> crate::ids::ActionId {
-        crate::ids::ActionId(self.actions.len() as u32 + 1)
+        crate::ids::ActionId(self.actions.size() as u32 + 1)
     }
 
     /// Person actions that block or inform `item`, in the order raised.
@@ -577,574 +568,5 @@ impl State {
 
     pub fn next_message_id(&self) -> MessageId {
         MessageId(self.messages.len() as u32 + 1)
-    }
-
-    /// Fold one event. Reads `e.structure`, `e.seq` and `e.hash` only.
-    pub fn apply_event(&mut self, e: &Event) -> Result<(), FoldError> {
-        let seq = e.seq;
-        match &e.structure {
-            Structure::PhaseOpened { phase } => {
-                self.phases.insert(
-                    *phase,
-                    Phase {
-                        id: *phase,
-                        at: seq,
-                        state: PhaseState::Open,
-                    },
-                );
-            }
-            Structure::PhaseClosed { phase, report } => {
-                let p = self
-                    .phases
-                    .get_mut(phase)
-                    .ok_or(FoldError::UnknownPhase { seq, phase: *phase })?;
-                p.state = PhaseState::Closed { report: *report };
-                self.last_report = *report;
-            }
-            Structure::ItemAdded {
-                item,
-                phase,
-                checks,
-                depends_on,
-                reworks,
-            } => self.item_added(seq, *item, *phase, checks, depends_on, *reworks),
-            Structure::ItemScoped { item, phase, .. } => {
-                // The phase may be one not opened yet: a tag is a plan.
-                self.item_mut(seq, *item)?.phase = *phase;
-            }
-            Structure::ItemClaimed { item, agent } => {
-                let i = self.item_mut(seq, *item)?;
-                i.author = Some(agent.clone());
-                i.state = ItemState::Claimed {
-                    agent: agent.clone(),
-                };
-            }
-            Structure::ItemAudited { item, by } => {
-                self.item_mut(seq, *item)?.audited_by.push(by.clone());
-            }
-            Structure::ItemBlocked { item, on } => {
-                self.item_mut(seq, *item)?.state = ItemState::Blocked { on: on.clone() };
-            }
-            Structure::ItemReady { item, .. } => {
-                self.item_mut(seq, *item)?.state = ItemState::Ready;
-                // Ready, the item is held by no seat, and what was
-                // handed over of it is no one's to wait for. A claim is
-                // made only of a ready item (`crate::transitions::ITEM`),
-                // so no claim finds a hand-over standing.
-                self.handed_over.remove(item);
-                self.refused.remove(item);
-            }
-            Structure::ItemDone { item, evidence } => {
-                self.item_mut(seq, *item)?.state = ItemState::Done {
-                    evidence: evidence.clone(),
-                };
-            }
-            Structure::ItemMerged { item, commit } => self.item_merged(seq, *item, commit)?,
-            Structure::ActionRaised {
-                action,
-                by,
-                blocks,
-                informs,
-            } => self.action_raised(seq, *action, by, blocks, informs),
-            Structure::ActionCheckSet { action } => {
-                self.action_mut(seq, *action)?.check = Some(seq);
-            }
-            Structure::ActionDone { action, evidence } => {
-                self.action_done(seq, *action, evidence)?;
-            }
-            Structure::RunStarted { seat, .. } => {
-                self.running.insert(seat.clone(), seq);
-                // A new run is the person's retry after fixing the
-                // setup: what the last run reported is cleared.
-                self.faults.remove(seat);
-                self.brought_up.remove(seat);
-            }
-            Structure::SetupFault { seat } => {
-                self.faults.entry(seat.clone()).or_default().push(seq);
-                // A start that failed before its run is recorded as a
-                // fault: the seat is not started again until the person
-                // brings it up again.
-                self.brought_up.remove(seat);
-            }
-            Structure::RiskJudged { phase, .. } => {
-                self.risks.entry(*phase).or_default().push(seq);
-            }
-            Structure::SpotPicked { phase, .. } => {
-                self.spot_picks.entry(*phase).or_default().push(seq);
-            }
-            Structure::SpotFinding { .. } => {}
-            Structure::KindReviewed {
-                phase,
-                kind,
-                seat,
-                tip,
-                raised,
-            } => {
-                self.kind_reviews
-                    .entry(*phase)
-                    .or_default()
-                    .push(KindReview {
-                        at: seq,
-                        kind: *kind,
-                        seat: seat.clone(),
-                        tip: tip.clone(),
-                        raised: raised.clone(),
-                        merged_since: 0,
-                    });
-            }
-            Structure::PhaseCheckRan {
-                phase,
-                check,
-                commit,
-                passed,
-                evidence,
-                since,
-            } => {
-                self.phase_checks
-                    .entry(*phase)
-                    .or_default()
-                    .push(PhaseCheck {
-                        at: seq,
-                        check: check.clone(),
-                        commit: commit.clone(),
-                        passed: *passed,
-                        evidence: *evidence,
-                        since: since.clone(),
-                    });
-            }
-            Structure::ReviewSkipped { phase, kind } => {
-                self.skipped_reviews.entry(*phase).or_default().push(*kind);
-            }
-            Structure::PhaseReviewed { phase, tip } => {
-                self.reviews.insert(
-                    *phase,
-                    Review {
-                        at: seq,
-                        tip: tip.clone(),
-                    },
-                );
-            }
-            Structure::PhaseMerged { phase, first, last } => {
-                if !self.phases.contains_key(phase) {
-                    return Err(FoldError::UnknownPhase { seq, phase: *phase });
-                }
-                self.on_main.insert(
-                    *phase,
-                    OnMain {
-                        first: first.clone(),
-                        last: last.clone(),
-                    },
-                );
-            }
-            Structure::PhasePushed {
-                phase,
-                pushed_at,
-                source,
-            } => {
-                if !self.phases.contains_key(phase) {
-                    return Err(FoldError::UnknownPhase { seq, phase: *phase });
-                }
-                self.pushed.insert(
-                    *phase,
-                    Pushed {
-                        at: *pushed_at,
-                        source: *source,
-                    },
-                );
-            }
-            Structure::RunStopped { seat, .. } => {
-                self.running.remove(seat);
-                // A seat brought up to finish what it held is down once
-                // its run has stopped.
-                if self.finishing.remove(seat) {
-                    self.paused.insert(seat.clone());
-                }
-            }
-            // A record of what a run used, read from the log by the run it
-            // names; nothing in the state depends on it.
-            Structure::RunUsed { .. } | Structure::MergeChecked { .. } => {}
-            // A refused merge is otherwise read from the log by what
-            // tells its seat; the state keeps only that the item's commit
-            // is to change (`refused`).
-            Structure::MergeRefused { item, .. } => {
-                self.refused.insert(*item);
-            }
-            // The line of merges is read from the log by what makes the
-            // merges; nothing in the state depends on it.
-            Structure::MergeAsked { .. }
-            | Structure::MergeLeft { .. }
-            | Structure::SupervisorStarted
-            | Structure::SupervisorEnded { .. } => {}
-            // A worker's process is read from the log by what stops it;
-            // nothing in the state depends on it.
-            Structure::WorkBegun { .. } => {}
-            // A check's start is read from the log by what says which
-            // check is running; the state keeps the run once it ends.
-            Structure::CheckStarted { .. } => {}
-            // A record for counting the person's steps; the configuration
-            // it names is not in the state.
-            Structure::ConfigChanged { .. } => {}
-            Structure::SeatPaused { seat, at } => {
-                self.paused.insert(seat.clone());
-                if at.is_claim() {
-                    self.stops_at.remove(seat);
-                } else {
-                    self.stops_at.insert(seat.clone(), *at);
-                }
-                // A pause takes back the person's bringing it up: it is
-                // started again only by `ris up`.
-                self.brought_up.remove(seat);
-                self.finishing.remove(seat);
-            }
-            Structure::ItemHandedOver { item, .. } => {
-                self.handed_over.insert(*item, seq);
-                self.refused.remove(item);
-            }
-            Structure::SeatResumed { seat } => {
-                self.paused.remove(seat);
-                self.stops_at.remove(seat);
-            }
-            Structure::SeatUp { seat, finish } => {
-                self.brought_up.insert(seat.clone());
-                if *finish {
-                    // Not paused, so that its run may start; it takes
-                    // nothing new (`takes_nothing_new`) instead.
-                    self.paused.remove(seat);
-                    self.stops_at.remove(seat);
-                    self.finishing.insert(seat.clone());
-                } else {
-                    self.finishing.remove(seat);
-                }
-            }
-            Structure::ItemSuperseded { item, by } => {
-                self.item_mut(seq, *item)?.state = ItemState::Superseded { by: *by };
-                // In id order, as a scan of the items gives it.
-                let r = self.index.replaced.entry(*by).or_default();
-                r.push(*item);
-                r.sort();
-            }
-            Structure::ItemsRetired { items } => {
-                for item in items {
-                    self.item_mut(seq, *item)?.state = ItemState::Retired { at: seq };
-                }
-            }
-            Structure::DecisionRaised {
-                decision,
-                class,
-                by,
-                about,
-                options,
-                recommended,
-            } => {
-                let raised = Decision {
-                    id: *decision,
-                    class: *class,
-                    by: by.clone(),
-                    at: seq,
-                    worded: seq,
-                    options: *options,
-                    recommended: *recommended,
-                    about: *about,
-                    state: DecisionState::Open,
-                    explained: None,
-                    follow_up: FollowUp::Unrecorded,
-                    read: None,
-                };
-                self.decision_raised(raised);
-            }
-            Structure::DecisionExplained {
-                decision,
-                by,
-                pros,
-                cons,
-            } => {
-                self.decision_mut(seq, *decision)?.explained =
-                    Some(crate::primitives::Explanation {
-                        at: seq,
-                        by: by.clone(),
-                        pros: pros.clone(),
-                        cons: cons.clone(),
-                    });
-            }
-            Structure::DecisionRead {
-                decision,
-                by,
-                failed,
-            } => {
-                self.decision_mut(seq, *decision)?.read = Some(crate::primitives::Reading {
-                    at: seq,
-                    by: by.clone(),
-                    failed: failed.clone(),
-                });
-            }
-            // A refusal raised nothing: it is in the log to be counted.
-            Structure::DecisionRefused { .. } => {}
-            Structure::DecisionTaken {
-                decision,
-                by,
-                chosen,
-            } => self.decision_taken(seq, *decision, by, *chosen)?,
-            Structure::DecisionSentBack { decision, by } => {
-                self.decision_mut(seq, *decision)?.state = DecisionState::SentBack {
-                    by: by.clone(),
-                    at: seq,
-                };
-            }
-            Structure::DecisionRewritten {
-                decision,
-                options,
-                recommended,
-                ..
-            } => {
-                let d = self.decision_mut(seq, *decision)?;
-                d.worded = seq;
-                d.options = *options;
-                d.recommended = *recommended;
-                // The case it had was for the wording it replaces; the
-                // `DecisionExplained` written with it gives the new one.
-                d.explained = None;
-                d.state = DecisionState::Open;
-            }
-            Structure::ItemCarries { item, decisions } => {
-                for d in decisions {
-                    self.decision_mut(seq, *d)?;
-                    self.carry(seq, *item, *d)?;
-                }
-            }
-            Structure::FollowUpQueued { decision } => {
-                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Queued;
-            }
-            Structure::FollowUpTaken { decision, by } => {
-                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Held {
-                    by: by.clone(),
-                    at: seq,
-                };
-            }
-            Structure::FollowUpReturned { decision, .. } => {
-                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Queued;
-            }
-            Structure::FollowedUp {
-                decision,
-                by,
-                items,
-            } => {
-                self.decision_mut(seq, *decision)?.follow_up = FollowUp::Done {
-                    by: by.clone(),
-                    items: items.clone(),
-                    at: seq,
-                };
-                for i in items {
-                    self.carry(seq, *i, *decision)?;
-                }
-            }
-            Structure::CheckRan {
-                item,
-                check,
-                passed,
-                evidence,
-            } => {
-                self.item_mut(seq, *item)?.check_runs.push(CheckRun {
-                    check: check.clone(),
-                    passed: *passed,
-                    evidence: *evidence,
-                    at: seq,
-                });
-            }
-            Structure::MessageSent {
-                message,
-                from,
-                to,
-                kind,
-                about,
-            } => {
-                self.messages.push(Message {
-                    id: *message,
-                    from: from.clone(),
-                    to: to.clone(),
-                    kind: *kind,
-                    about: *about,
-                    at: seq,
-                });
-            }
-        }
-        self.len = seq;
-        self.head = e.hash;
-        Ok(())
-    }
-
-    fn item_added(
-        &mut self,
-        seq: u64,
-        item: ItemId,
-        phase: Option<PhaseId>,
-        checks: &[crate::ids::CheckId],
-        depends_on: &[ItemId],
-        reworks: Option<ItemId>,
-    ) {
-        self.items.insert(
-            item,
-            Item {
-                id: item,
-                phase,
-                added_in: phase,
-                at: seq,
-                checks: checks.to_vec(),
-                depends_on: depends_on.to_vec(),
-                check_runs: Vec::new(),
-                author: None,
-                audited_by: Vec::new(),
-                state: ItemState::Ready,
-                carries: Vec::new(),
-                reworks,
-            },
-        );
-        for d in depends_on {
-            self.index.dependents.entry(*d).or_default().push(item);
-        }
-        if let Some(r) = reworks {
-            self.index.reworked_by.entry(r).or_default().push(item);
-        }
-    }
-
-    fn item_merged(
-        &mut self,
-        seq: u64,
-        item: ItemId,
-        commit: &crate::ids::CommitHash,
-    ) -> Result<(), FoldError> {
-        // The phase's work moved on: a review before this no longer
-        // covers it.
-        // A review of a kind stays, and counts what merged after it.
-        if let Some(phase) = self.item_mut(seq, item)?.phase {
-            self.reviews.remove(&phase);
-            for review in self.kind_reviews.entry(phase).or_default() {
-                review.merged_since += 1;
-            }
-        }
-        let i = self.item_mut(seq, item)?;
-        let evidence = match &i.state {
-            ItemState::Done { evidence } => evidence.clone(),
-            _ => Vec::new(),
-        };
-        i.state = ItemState::Merged {
-            evidence,
-            commit: commit.clone(),
-        };
-        self.refused.remove(&item);
-        Ok(())
-    }
-
-    fn action_raised(
-        &mut self,
-        seq: u64,
-        action: crate::ids::ActionId,
-        by: &crate::ids::Actor,
-        blocks: &[ItemId],
-        informs: &[ItemId],
-    ) {
-        self.actions.insert(
-            action,
-            crate::primitives::Action {
-                id: action,
-                by: by.clone(),
-                at: seq,
-                blocks: blocks.to_vec(),
-                informs: informs.to_vec(),
-                check: None,
-                state: crate::primitives::ActionState::Open,
-            },
-        );
-        for i in blocks.iter().chain(informs) {
-            self.index.actions_about.entry(*i).or_default().push(action);
-        }
-    }
-
-    fn action_done(
-        &mut self,
-        seq: u64,
-        action: crate::ids::ActionId,
-        evidence: &[crate::ids::EvidenceId],
-    ) -> Result<(), FoldError> {
-        self.action_mut(seq, action)?.state = crate::primitives::ActionState::Done {
-            at: seq,
-            evidence: evidence.to_vec(),
-        };
-        // The move back to Ready is its own event, emitted by apply.
-        self.clear_blocker(Blocker::Action(action));
-        Ok(())
-    }
-
-    fn decision_raised(&mut self, decision: Decision) {
-        if let Some(a) = decision.about {
-            self.index
-                .decisions_about
-                .entry(a)
-                .or_default()
-                .push(decision.id);
-        }
-        self.decisions.insert(decision.id, decision);
-    }
-
-    fn decision_taken(
-        &mut self,
-        seq: u64,
-        decision: DecisionId,
-        by: &crate::ids::Actor,
-        chosen: usize,
-    ) -> Result<(), FoldError> {
-        self.decision_mut(seq, decision)?.state = DecisionState::Taken {
-            by: by.clone(),
-            chosen,
-            at: seq,
-        };
-        // The move back to Ready is its own event, emitted by apply.
-        self.clear_blocker(Blocker::Decision(decision));
-        Ok(())
-    }
-
-    /// Record that `item` carries out `decision`, once, keeping both
-    /// lists in id order as a scan of the items gives them.
-    fn carry(&mut self, seq: u64, item: ItemId, decision: DecisionId) -> Result<(), FoldError> {
-        let i = self.item_mut(seq, item)?;
-        if i.carries.contains(&decision) {
-            return Ok(());
-        }
-        i.carries.push(decision);
-        i.carries.sort();
-        let by = self.index.carried_by.entry(decision).or_default();
-        by.push(item);
-        by.sort();
-        Ok(())
-    }
-
-    /// Clear `blocker` from every item blocked on it.
-    fn clear_blocker(&mut self, blocker: Blocker) {
-        for i in self.items.values_mut() {
-            if let ItemState::Blocked { on } = &mut i.state {
-                on.retain(|b| *b != blocker);
-            }
-        }
-    }
-
-    fn item_mut(&mut self, seq: u64, item: ItemId) -> Result<&mut Item, FoldError> {
-        self.items
-            .get_mut(&item)
-            .ok_or(FoldError::UnknownItem { seq, item })
-    }
-
-    fn decision_mut(&mut self, seq: u64, decision: DecisionId) -> Result<&mut Decision, FoldError> {
-        self.decisions
-            .get_mut(&decision)
-            .ok_or(FoldError::UnknownDecision { seq, decision })
-    }
-
-    fn action_mut(
-        &mut self,
-        seq: u64,
-        action: crate::ids::ActionId,
-    ) -> Result<&mut crate::primitives::Action, FoldError> {
-        self.actions
-            .get_mut(&action)
-            .ok_or(FoldError::UnknownAction { seq, action })
     }
 }

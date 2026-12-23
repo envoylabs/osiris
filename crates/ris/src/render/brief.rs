@@ -68,7 +68,7 @@ pub fn brief(
         .state
         .open_phase()
         .or_else(|| i.phase.and_then(|p| l.state.phases.get(&p)))
-        .or_else(|| l.state.phases.values().last())
+        .or_else(|| l.state.phases.last().map(|(_, p)| p))
         .expect("an item is claimed in an open phase");
     let phase_goal = l.text(phase.at, "goal");
     let goal = l.text(i.at, "goal");

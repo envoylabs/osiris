@@ -5,6 +5,8 @@
 //! text part; the shell seals them into events with the salts it
 //! supplies ([`seal`]), appends them, and folds them into its state.
 
+use itertools::Itertools;
+
 use crate::event::{Event, Salt, Structure, TextPart};
 use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
@@ -631,9 +633,25 @@ impl Effect {
         }
     }
 
-    fn with(mut self, field: &str, text: &Text) -> Self {
-        self.text.insert(field.to_owned(), text.clone());
-        self
+    /// This effect with `text` in `field`, in place of any text there.
+    fn with(self, field: &str, text: &Text) -> Self {
+        // A key collected twice keeps its later value
+        // (`BTreeMap`'s `FromIterator`).
+        let text = self
+            .text
+            .into_iter()
+            .chain(std::iter::once((field.to_owned(), text.clone())))
+            .collect();
+        Self { text, ..self }
+    }
+
+    /// This effect with `text` in `field` where there is one, and as it
+    /// is where there is none.
+    fn with_some(self, field: &str, text: Option<&Text>) -> Self {
+        match text {
+            Some(text) => self.with(field, text),
+            None => self,
+        }
     }
 }
 
@@ -732,10 +750,9 @@ fn action_move(
 /// `H("ris-report-v1" || previous report || log head)`.
 pub fn report_hash(previous: &Hash, head: &Hash) -> Hash {
     use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(b"ris-report-v1");
-    h.update(previous.0);
-    h.update(head.0);
+    let h = Sha256::new_with_prefix(b"ris-report-v1")
+        .chain_update(previous.0)
+        .chain_update(head.0);
     Hash(h.finalize().into())
 }
 
@@ -1269,22 +1286,18 @@ fn phase_open(
         return Err(Refusal::PhaseAlreadyOpen);
     }
     let phase = state.next_phase_id();
-    let mut opened = Effect::new(Structure::PhaseOpened { phase }).with("goal", goal);
-    if let Some(branch) = branch {
-        opened = opened.with("branch", branch);
-    }
-    let mut effects = vec![opened];
-    if move_on {
-        let next = PhaseId(phase.0.saturating_add(1));
-        effects.extend(state.tagged(phase).map(|i| {
-            Effect::new(Structure::ItemScoped {
-                item: i.id,
-                phase: Some(next),
-                by: None,
-            })
-        }));
-    }
-    Ok(effects)
+    let opened = Effect::new(Structure::PhaseOpened { phase })
+        .with("goal", goal)
+        .with_some("branch", branch);
+    let next = PhaseId(phase.0.saturating_add(1));
+    let moved = state.tagged(phase).filter(|_| move_on).map(|i| {
+        Effect::new(Structure::ItemScoped {
+            item: i.id,
+            phase: Some(next),
+            by: None,
+        })
+    });
+    Ok(std::iter::once(opened).chain(moved).collect())
 }
 
 /// Close the open phase; `merged` is where its work is on the main
@@ -1298,31 +1311,32 @@ fn phase_close(
     // close's own hash is not known until sealed, so the report is taken
     // over the head before it. Verification recomputes it the same way.
     let report = report_hash(&state.last_report, &state.head);
-    let mut effects = vec![Effect::new(Structure::PhaseClosed { phase, report })];
+    let closed = Effect::new(Structure::PhaseClosed { phase, report });
     // After the close, so the report covers the phase as it stood: what
     // has not merged goes back to the backlog.
-    effects.extend(
-        state
-            .tagged(phase)
-            .filter(|i| !matches!(i.state, ItemState::Merged { .. }))
-            .map(|i| {
-                Effect::new(Structure::ItemScoped {
-                    item: i.id,
-                    phase: None,
-                    by: None,
-                })
-            }),
-    );
+    let unmerged = state
+        .tagged(phase)
+        .filter(|i| !matches!(i.state, ItemState::Merged { .. }))
+        .map(|i| {
+            Effect::new(Structure::ItemScoped {
+                item: i.id,
+                phase: None,
+                by: None,
+            })
+        });
     // Last, so the close is the first event either way and the report is
     // taken over the same head.
-    if let Some((first, last)) = merged {
-        effects.push(Effect::new(Structure::PhaseMerged {
+    let on_main = merged.map(|(first, last)| {
+        Effect::new(Structure::PhaseMerged {
             phase,
             first: first.clone(),
             last: last.clone(),
-        }));
-    }
-    Ok(effects)
+        })
+    });
+    Ok(std::iter::once(closed)
+        .chain(unmerged)
+        .chain(on_main)
+        .collect())
 }
 
 /// A closed phase's push, recorded once.
@@ -1399,30 +1413,31 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
     // Added where the log stands, in the open phase or in none, which is
     // what a phase's tally counts by; a tag for anywhere else is its own
     // event.
-    let mut effects = vec![
-        Effect::new(Structure::ItemAdded {
-            item,
-            phase: open,
-            checks: checks.to_vec(),
-            depends_on: depends_on.to_vec(),
-            reworks: reworks.item(),
-        })
-        .with("goal", goal),
-    ];
-    if to != open {
-        effects.push(Effect::new(Structure::ItemScoped {
+    let added = Effect::new(Structure::ItemAdded {
+        item,
+        phase: open,
+        checks: checks.to_vec(),
+        depends_on: depends_on.to_vec(),
+        reworks: reworks.item(),
+    })
+    .with("goal", goal);
+    let scoped = (to != open).then(|| {
+        Effect::new(Structure::ItemScoped {
             item,
             phase: to,
             by: None,
-        }));
-    }
-    if !carries.is_empty() {
-        let mut decisions = carries.to_vec();
-        decisions.sort();
-        decisions.dedup();
-        effects.push(Effect::new(Structure::ItemCarries { item, decisions }));
-    }
-    Ok(effects)
+        })
+    });
+    let carried = (!carries.is_empty()).then(|| {
+        Effect::new(Structure::ItemCarries {
+            item,
+            decisions: carries.iter().copied().sorted().dedup().collect(),
+        })
+    });
+    Ok(std::iter::once(added)
+        .chain(scoped)
+        .chain(carried)
+        .collect())
 }
 
 /// The first message `goal` names that is a finding about an item that
@@ -1548,21 +1563,20 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
         require_claimant(state, item, r.by)?;
     }
     let decision = state.next_decision_id();
-    let mut raised = Effect::new(Structure::DecisionRaised {
-        decision,
-        class: r.class,
-        by: r.by.clone(),
-        about: r.about,
-        options: r.options.len(),
-        recommended: r.recommended,
-    })
-    .with("question", r.question);
-    for (n, o) in r.options.iter().enumerate() {
-        raised = raised.with(&format!("option.{n}"), o);
-    }
-    let mut effects = vec![raised];
-    match r.class {
-        DecisionClass::Mechanical => effects.push(
+    let raised = r.options.iter().enumerate().fold(
+        Effect::new(Structure::DecisionRaised {
+            decision,
+            class: r.class,
+            by: r.by.clone(),
+            about: r.about,
+            options: r.options.len(),
+            recommended: r.recommended,
+        })
+        .with("question", r.question),
+        |raised, (n, o)| raised.with(&format!("option.{n}"), o),
+    );
+    let then = match r.class {
+        DecisionClass::Mechanical => Some(
             Effect::new(Structure::DecisionTaken {
                 decision,
                 by: r.by.clone(),
@@ -1570,16 +1584,14 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
             })
             .with("rationale", r.rationale),
         ),
-        DecisionClass::Substantive => {
-            if let Some(item) = r.about {
-                effects.push(Effect::new(Structure::ItemBlocked {
-                    item,
-                    on: vec![Blocker::Decision(decision)],
-                }));
-            }
-        }
-    }
-    Ok(effects)
+        DecisionClass::Substantive => r.about.map(|item| {
+            Effect::new(Structure::ItemBlocked {
+                item,
+                on: vec![Blocker::Decision(decision)],
+            })
+        }),
+    };
+    Ok(std::iter::once(raised).chain(then).collect())
 }
 
 /// The points of the standard that a question and its options fail.
@@ -1832,18 +1844,13 @@ fn decide(
         })
         .with("other", answer),
     };
-    let mut effects = vec![taken.with("rationale", rationale)];
-    if d.class == DecisionClass::Substantive {
-        effects.push(follow_up_on_taking(
-            state,
-            decision,
-            by,
-            matches!(chosen, Choice::Option(_)),
-        ));
-    }
+    let follow_up = (d.class == DecisionClass::Substantive)
+        .then(|| follow_up_on_taking(state, decision, by, matches!(chosen, Choice::Option(_))));
     // Items blocked only on this decision come back to Ready.
-    effects.extend(unblocked_by(state, Blocker::Decision(decision)));
-    Ok(effects)
+    Ok(std::iter::once(taken.with("rationale", rationale))
+        .chain(follow_up)
+        .chain(unblocked_by(state, Blocker::Decision(decision)))
+        .collect())
 }
 
 /// What follows from a substantive decision as it is taken. One about
@@ -1978,17 +1985,12 @@ fn follow_up_record(
     if items.is_empty() && why.is_none() {
         return Err(Refusal::FollowUpNeedsReason(decision));
     }
-    let mut items = items.to_vec();
-    items.sort();
-    items.dedup();
-    let mut effect = Effect::new(Structure::FollowedUp {
+    let effect = Effect::new(Structure::FollowedUp {
         decision,
         by: by.clone(),
-        items,
-    });
-    if let Some(why) = why {
-        effect = effect.with("why", why);
-    }
+        items: items.iter().copied().sorted().dedup().collect(),
+    })
+    .with_some("why", why);
     Ok(vec![effect])
 }
 
@@ -2054,18 +2056,16 @@ fn run_start(
             since: *at,
         });
     }
-    let mut e = Effect::new(Structure::RunStarted {
+    let started = Effect::new(Structure::RunStarted {
         seat: seat.clone(),
         by: Some(actor.clone()),
         holding: state.held_by(seat),
         process,
     })
     .with("runner", runner);
-    for (field, text) in given {
-        if let Some(t) = text {
-            e = e.with(field, t);
-        }
-    }
+    let e = given.into_iter().fold(started, |e, (field, text)| {
+        e.with_some(field, text.as_ref())
+    });
     Ok(vec![e])
 }
 
@@ -2086,14 +2086,12 @@ fn run_stop(
     let Some(run) = state.running.get(seat) else {
         return Err(Refusal::NotRunning(seat.clone()));
     };
-    let mut effects = vec![Effect::new(Structure::RunStopped {
+    let stopped = Effect::new(Structure::RunStopped {
         seat: seat.clone(),
         status,
-    })];
-    if let Some(used) = used {
-        effects.push(run_used_effect(seat, *run, used));
-    }
-    Ok(effects)
+    });
+    let used = used.map(|used| run_used_effect(seat, *run, used));
+    Ok(std::iter::once(stopped).chain(used).collect())
 }
 
 /// The `run_used` event of a run: `left_out` and the text part both
@@ -2179,25 +2177,27 @@ fn raise_action(
         }
     }
     let action = state.next_action_id();
-    let mut effects = vec![
-        Effect::new(Structure::ActionRaised {
-            action,
-            by: by.clone(),
-            blocks: blocks.to_vec(),
-            informs: informs.to_vec(),
-        })
-        .with("what", what)
-        .with("done_when", done_when),
-    ];
-    for item in blocks {
-        let mut on = match &state.items[item].state {
-            ItemState::Blocked { on } => on.clone(),
-            _ => Vec::new(),
+    let raised = Effect::new(Structure::ActionRaised {
+        action,
+        by: by.clone(),
+        blocks: blocks.to_vec(),
+        informs: informs.to_vec(),
+    })
+    .with("what", what)
+    .with("done_when", done_when);
+    let blocked = blocks.iter().map(|item| {
+        let before: &[Blocker] = match &state.items[item].state {
+            ItemState::Blocked { on } => on,
+            _ => &[],
         };
-        on.push(Blocker::Action(action));
-        effects.push(Effect::new(Structure::ItemBlocked { item: *item, on }));
-    }
-    Ok(effects)
+        let on = before
+            .iter()
+            .cloned()
+            .chain(std::iter::once(Blocker::Action(action)))
+            .collect();
+        Effect::new(Structure::ItemBlocked { item: *item, on })
+    });
+    Ok(std::iter::once(raised).chain(blocked).collect())
 }
 
 fn action_done(
@@ -2216,17 +2216,15 @@ fn action_done(
     if evidence.is_empty() && note.is_none() {
         return Err(Refusal::ActionNeedsResult(action));
     }
-    let mut done = Effect::new(Structure::ActionDone {
+    let done = Effect::new(Structure::ActionDone {
         action,
         evidence: evidence.to_vec(),
-    });
-    if let Some(n) = note {
-        done = done.with("note", n);
-    }
-    let mut effects = vec![done];
+    })
+    .with_some("note", note);
     // Items blocked only on this action come back to Ready.
-    effects.extend(unblocked_by(state, Blocker::Action(action)));
-    Ok(effects)
+    Ok(std::iter::once(done)
+        .chain(unblocked_by(state, Blocker::Action(action)))
+        .collect())
 }
 
 fn supersede(
@@ -2264,12 +2262,7 @@ fn retire(
         return Err(Refusal::RetireNeedsReason);
     }
     // Each item once, in the order named.
-    let mut named = Vec::new();
-    for item in items {
-        if !named.contains(item) {
-            named.push(*item);
-        }
-    }
+    let named: Vec<ItemId> = items.iter().copied().unique().collect();
     if named.is_empty() {
         return Err(Refusal::NothingToRetire);
     }
@@ -2383,23 +2376,29 @@ fn require_claimant(state: &State, item: ItemId, actor: &Actor) -> Result<(), Re
 
 /// Seal effects into events that follow `state`'s head, one salt each,
 /// all stamped `at` (the shell's clock, milliseconds since the epoch).
+/// `salt` is asked once for each event, given the event's `seq`.
 pub fn seal(
     state: &State,
     effects: Vec<Effect>,
     at: u64,
-    mut salt: impl FnMut() -> Salt,
+    salt: impl Fn(u64) -> Salt,
 ) -> Vec<Event> {
-    let mut prev = state.head;
-    let mut seq = state.len;
-    effects
-        .into_iter()
-        .map(|e| {
-            seq += 1;
-            let event = Event::new(seq, prev, at, e.structure, e.text, salt());
-            prev = event.hash;
-            event
-        })
-        .collect()
+    // Each event links to the one sealed before it, the first to the head.
+    let sealed = |seq: u64, prev: Hash| {
+        let e = effects.get(usize::try_from(seq - state.len - 1).ok()?)?;
+        Some(Event::new(
+            seq,
+            prev,
+            at,
+            e.structure.clone(),
+            e.text.clone(),
+            salt(seq),
+        ))
+    };
+    std::iter::successors(sealed(state.len + 1, state.head), |last| {
+        sealed(last.seq + 1, last.hash)
+    })
+    .collect()
 }
 
 #[cfg(test)]

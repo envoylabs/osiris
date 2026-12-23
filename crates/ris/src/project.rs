@@ -680,7 +680,7 @@ impl Project {
         for _ in 0..20 {
             let loaded = self.load()?;
             let effects = apply(&loaded.state, command)?;
-            let events = seal(&loaded.state, effects, now_millis(), fresh_salt);
+            let events = seal(&loaded.state, effects, now_millis(), |_| fresh_salt());
             match self.store.append(&events) {
                 Ok(()) => {
                     crate::wake::log_moved(&self.root);

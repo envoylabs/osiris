@@ -8,9 +8,7 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 
 use crate::event::Salt;
-use crate::ids::{
-    ActionId, Actor, ActorRepr, ClaimId, DecisionId, EvidenceId, Hash, ItemId, MessageId, PhaseId,
-};
+use crate::ids::{ActionId, ClaimId, DecisionId, EvidenceId, Hash, ItemId, MessageId, PhaseId};
 
 /// A string type with a pattern, named `$name` in the schema.
 macro_rules! string_schema {
@@ -80,18 +78,6 @@ string_schema!(
     "^[0-9a-f]{32}$",
     "An event's salt: 32 lowercase hex characters."
 );
-
-/// An actor is written as its typed form, `{"kind": "person"}` or
-/// `{"kind": "agent", "seat": ...}`.
-impl JsonSchema for Actor {
-    fn schema_name() -> Cow<'static, str> {
-        "Actor".into()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        ActorRepr::json_schema(generator)
-    }
-}
 
 #[cfg(test)]
 #[path = "tests/schema.rs"]

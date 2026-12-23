@@ -187,7 +187,7 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
         }
         raised => raised?,
     };
-    let id = *l.state.decisions.keys().last().expect("just raised");
+    let id = *l.state.decisions.last().expect("just raised").0;
     let text = match class {
         DecisionClass::Mechanical => format!("{id} taken: option {}", d.wording.recommend),
         DecisionClass::Substantive => format!(

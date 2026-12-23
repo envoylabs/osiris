@@ -27,6 +27,16 @@ getrandom = "0.3"
 # lock file already held through another crate.
 itertools = "0.15"
 anstyle = "1"
+# The core's ids, names, hashes and errors print through the standard
+# Display trait, derived, so the core holds no formatter written by hand
+# and so no mutable reference (D-310); the one Debug written by hand, the
+# hash's short form, is derived the same way.
+derive_more = { version = "2", features = ["debug", "display"] }
+# The core's picture of the log is made anew for every event it folds,
+# from maps that give back a new map on each insert and share what is in
+# them with the map they came from, so nothing in it changes in place
+# (D-316). `cargo bench -p ris-core --bench fold` measures the cost.
+rpds = { version = "1.2", features = ["serde"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"

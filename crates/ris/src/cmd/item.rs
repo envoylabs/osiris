@@ -47,7 +47,7 @@ pub(crate) fn add(p: &mut Project, actor: &Actor, a: &ItemAdd) -> Result<Output,
             (None, false) => Rework::Unstated,
         },
     })?;
-    let id = *l.state.items.keys().last().expect("just added");
+    let id = *l.state.items.last().expect("just added").0;
     let phase = l.state.items[&id].phase;
     let open = l.state.open_phase().map(|o| o.id);
     // Where it went is said when that is not the open phase.

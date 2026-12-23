@@ -32,7 +32,7 @@ pub fn report_data(l: &Loaded) -> (String, schema::Report) {
 /// [`Scope::All`] it lists the latest phase's items and every item
 /// still in motion from earlier ones, and every decision.
 pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
-    let Some(phase) = l.state.phases.values().last() else {
+    let Some((_, phase)) = l.state.phases.last() else {
         return (
             "no phase yet".to_owned(),
             schema::Report::NoPhase { phase: () },

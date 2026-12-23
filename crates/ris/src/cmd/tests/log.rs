@@ -227,8 +227,8 @@ fn closed_phases_export_verify_and_replay() {
     // Another machine can verify the chain and replay the state.
     assert_eq!(verify(&log).unwrap().len as usize, log.len());
     let state = State::fold(&log).unwrap();
-    assert_eq!(state.items.len(), 2);
-    assert_eq!(state.phases.len(), 2);
+    assert_eq!(state.items.size(), 2);
+    assert_eq!(state.phases.size(), 2);
 
     // Exporting again is a no-op; a file that changed is refused.
     assert!(export(&p, &out).unwrap().text.ends_with("(0 new)"));

@@ -55,7 +55,7 @@ impl Harness {
             },
             |h, effect| {
                 let n = h.n.wrapping_add(1);
-                let log = [h.log, seal(&h.state, vec![effect], AT, || Salt([n; 16]))].concat();
+                let log = [h.log, seal(&h.state, vec![effect], AT, |_| Salt([n; 16]))].concat();
                 Harness {
                     state: State::fold(&log).unwrap(),
                     log,
@@ -1247,7 +1247,7 @@ impl Rng {
 /// decision, a replacement, an action, a merge or a rework. A command
 /// the core refuses leaves the harness as it was.
 fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
-    let items = h.state.items.len() as u32;
+    let items = h.state.items.size() as u32;
     let (arm, rng) = rng.below(8);
     match arm {
         0 | 1 => {
@@ -1319,7 +1319,7 @@ fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
             (raised, rng)
         }
         5 if !h.state.actions.is_empty() => {
-            let (n, rng) = rng.below(h.state.actions.len() as u32);
+            let (n, rng) = rng.below(h.state.actions.size() as u32);
             let done = h.tried(&Command::ActionDone {
                 action: crate::ids::ActionId(n + 1),
                 by: Actor::Person,
@@ -1382,7 +1382,7 @@ fn the_reverse_index_always_matches_a_scan() {
                 "seed {seed} exercised too little"
             );
             assert_eq!(State::fold(&h.log).unwrap(), h.state, "seed {seed}");
-            h.state.index.reworked_by.len()
+            h.state.index.reworked_by.size()
         })
         .sum();
     assert!(reworked > 0, "no history reworked an item");
@@ -1397,19 +1397,13 @@ fn the_reverse_index_always_matches_a_scan() {
 fn ready_and_the_dependency_walk_ignore_the_rework_link() {
     let h = item_in(ItemStateKind::Ready);
     let h = h.must(unlinked_item());
-    let fix = *h.state.items.keys().last().unwrap();
+    let fix = *h.state.items.last().unwrap().0;
     let linked = crate::primitives::Item {
         reworks: Some(ItemId(1)),
         ..h.state.items[&fix].clone()
     };
     let state = State {
-        items: h
-            .state
-            .items
-            .clone()
-            .into_iter()
-            .chain([(fix, linked)])
-            .collect(),
+        items: h.state.items.insert(fix, linked),
         ..h.state
     };
     assert!(matches!(state.items[&ItemId(1)].state, ItemState::Ready));
@@ -2087,7 +2081,7 @@ fn rework_of(reworked: ItemId) -> Command {
 fn an_item_names_the_merged_work_it_reworks_and_is_not_held_back() {
     let h = item_in(ItemStateKind::Merged);
     let h = h.must(rework_of(ItemId(1)));
-    let rework = *h.state.items.keys().last().unwrap();
+    let rework = *h.state.items.last().unwrap().0;
     assert_eq!(h.state.items[&rework].reworks, Some(ItemId(1)));
     assert!(h.state.items[&rework].depends_on.is_empty());
     assert_eq!(h.state.reworked_by(ItemId(1)), [rework]);
@@ -2171,10 +2165,10 @@ fn an_item_naming_a_finding_about_merged_work_says_whether_it_reworks_it() {
         })
     );
     let h = h.must(add_saying("Fix what M-1 found.", Rework::Of(ItemId(1))));
-    let reworking = *h.state.items.keys().last().unwrap();
+    let reworking = *h.state.items.last().unwrap().0;
     assert_eq!(h.state.items[&reworking].reworks, Some(ItemId(1)));
     let h = h.must(add_saying("Test what M-1 found.", Rework::Disclaimed));
-    let disclaiming = *h.state.items.keys().last().unwrap();
+    let disclaiming = *h.state.items.last().unwrap().0;
     assert_ne!(disclaiming, reworking);
     assert_eq!(h.state.items[&disclaiming].reworks, None);
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
@@ -2222,7 +2216,7 @@ fn a_spot_finding_citing_a_finding_about_merged_work_reworks_only_what_it_is_abo
     .into_iter()
     .fold(h, |h, (about, reworks)| {
         let h = h.must(spot_finding(pick, about, "Read again what M-1 found."));
-        let added = *h.state.items.keys().last().unwrap();
+        let added = *h.state.items.last().unwrap().0;
         assert_eq!(h.state.items[&added].reworks, reworks, "{about:?}");
         h
     });
@@ -2241,7 +2235,7 @@ fn an_item_naming_no_finding_about_merged_work_is_added_as_before() {
     .into_iter()
     .fold(findings_sent(), |h, goal| {
         let h = h.must(add_saying(goal, Rework::Unstated));
-        let added = *h.state.items.keys().last().unwrap();
+        let added = *h.state.items.last().unwrap().0;
         assert_eq!(h.state.items[&added].reworks, None, "{goal}");
         h
     });
@@ -3037,13 +3031,7 @@ fn a_decision_with_no_item_in_the_work_or_answered_outside_its_options_is_queued
         ..h.state.decisions[&DecisionId(1)].clone()
     };
     let state = State {
-        decisions: h
-            .state
-            .decisions
-            .clone()
-            .into_iter()
-            .chain([(DecisionId(1), about_merged)])
-            .collect(),
+        decisions: h.state.decisions.insert(DecisionId(1), about_merged),
         ..h.state
     };
     assert_eq!(

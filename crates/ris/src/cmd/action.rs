@@ -39,7 +39,7 @@ pub(crate) fn raise(
         blocks: blocks.to_vec(),
         informs: informs.to_vec(),
     })?;
-    let id = *l.state.actions.keys().last().expect("just raised");
+    let id = *l.state.actions.last().expect("just raised").0;
     if let Some(check) = check {
         p.run(&Command::SetActionCheck {
             action: id,

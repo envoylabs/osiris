@@ -165,7 +165,7 @@ fn first_refusal(state: &State, entries: &[(String, Command)]) -> Option<String>
         .iter()
         .try_fold(state.clone(), |before, (label, command)| {
             let effects = apply(&before, command).map_err(|r| refused(label, &r))?;
-            let events = seal(&before, effects, 0, || Salt([0; 16]));
+            let events = seal(&before, effects, 0, |_| Salt([0; 16]));
             before
                 .after(&events)
                 .map_err(|e| format!("{label}: its events do not fold: {e}"))

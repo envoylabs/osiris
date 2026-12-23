@@ -405,7 +405,7 @@ fn written(l: Loaded, command: &Command, kept: impl Fn(Event) -> Event) -> Loade
     let effects = apply(&l.state, command)
         .unwrap_or_else(|refusal| panic!("{:?} refused: {refusal}", command.kind()));
     let at = l.log.len() as u64 + 1;
-    let events: Vec<Event> = seal(&l.state, effects, at, || Salt([0; 16]))
+    let events: Vec<Event> = seal(&l.state, effects, at, |_| Salt([0; 16]))
         .into_iter()
         .map(kept)
         .collect();

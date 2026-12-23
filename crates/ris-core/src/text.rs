@@ -17,7 +17,6 @@
 //! The one path that does not scan is deserialization, which reads text
 //! back out of the log. That text passed the scan when it went in.
 
-use std::fmt;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -106,8 +105,20 @@ impl Policy {
 
 /// Free text that has passed the confidentiality scan.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    derive_more::Display,
+    derive_more::Debug,
+)]
 #[serde(transparent)]
+#[debug("Text({_0:?})")]
 pub struct Text(String);
 
 impl Text {
@@ -127,18 +138,6 @@ impl Text {
     /// The text.
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-}
-
-impl fmt::Display for Text {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl fmt::Debug for Text {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Text({:?})", self.0)
     }
 }
 

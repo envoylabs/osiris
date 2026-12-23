@@ -1286,11 +1286,8 @@ fn forge(repo: &std::path::Path, structures: Vec<Structure>) {
     // Stamped with the time of the log's head, so that the test reads no
     // clock: the entries follow it, as a seat's would.
     let at = l.log.last().map_or(0, |e| e.at);
-    let events = seal(&l.state, effects, at, || Salt([7; 16]));
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`.
-    let mut store =
-        ris_store_sqlite::SqliteStore::open(&repo.join(".osiris/store.sqlite")).unwrap();
+    let events = seal(&l.state, effects, at, |_| Salt([7; 16]));
+    let store = ris_store_sqlite::SqliteStore::open(&repo.join(".osiris/store.sqlite")).unwrap();
     store.append(&events).unwrap();
 }
 

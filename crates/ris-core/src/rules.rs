@@ -7,6 +7,7 @@
 
 use std::sync::{LazyLock, OnceLock};
 
+use itertools::Itertools;
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 
@@ -104,11 +105,8 @@ fn entropy(s: &str) -> f64 {
     if n == 0.0 {
         return 0.0;
     }
-    let mut counts = std::collections::HashMap::new();
-    for c in s.chars() {
-        *counts.entry(c).or_insert(0usize) += 1;
-    }
-    counts
+    s.chars()
+        .counts()
         .values()
         .map(|&k| {
             let p = k as f64 / n;

@@ -86,18 +86,6 @@ const DECLARES: &[&str] = &[
 /// named here that holds to the rule fails the test, so the list only
 /// shrinks.
 const NOT_YET: &[&str] = &[
-    "crates/ris-core/src/command.rs",
-    "crates/ris-core/src/event.rs",
-    "crates/ris-core/src/ids.rs",
-    "crates/ris-core/src/primitives.rs",
-    "crates/ris-core/src/refusal.rs",
-    "crates/ris-core/src/rules.rs",
-    "crates/ris-core/src/schema.rs",
-    "crates/ris-core/src/state.rs",
-    "crates/ris-core/src/store.rs",
-    "crates/ris-core/src/text.rs",
-    "crates/ris-store-sqlite/src/lib.rs",
-    "crates/ris-store-sqlite/src/tests/lib.rs",
     "crates/ris/src/adapter.rs",
     "crates/ris/src/cmd/action.rs",
     "crates/ris/src/cmd/audit.rs",
