@@ -11,8 +11,6 @@ pub mod ids;
 pub mod primitives;
 pub mod refusal;
 pub mod rules;
-#[cfg(feature = "schema")]
-mod schema;
 pub mod standard;
 pub mod state;
 pub mod store;
@@ -29,3 +27,7 @@ pub use refusal::Refusal;
 pub use state::State;
 pub use store::{Store, StoreError};
 pub use text::{Category, Policy, Text};
+
+#[cfg(all(test, feature = "schema"))]
+#[path = "tests/schema.rs"]
+mod schema_tests;

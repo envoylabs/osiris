@@ -8,9 +8,23 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// An id of one kind, numbered in sequence and written `<prefix>-<n>`.
+/// `$about` is the id's description in the JSON Schema; `$doc` is the
+/// thing's, for the Rust documentation.
+///
+/// The schema is derived from the stored form, a string, with the
+/// pattern and description added by schemars' container attributes
+/// `with`, `description` and `extend`, which schemars_derive 1.2.3 reads
+/// in `src/attr/mod.rs` (lines 98, 124 and 359) and applies in
+/// `src/schema_exprs.rs` (`expr_for_container_with`, line 165, then
+/// `add_mutators`), read 2026-12-23. The derive writes the impl; the
+/// core writes none.
 macro_rules! sequential_id {
-    ($name:ident, $prefix:literal, $doc:literal) => {
+    ($name:ident, $prefix:literal, $doc:literal, $about:literal) => {
         #[doc = $doc]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[cfg_attr(feature = "schema", schemars(with = "String", description = $about))]
+        #[cfg_attr(feature = "schema", schemars(extend("pattern" = concat!("^", $prefix, "-[0-9]+$"))))]
         #[derive(
             Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, derive_more::Display,
         )]
@@ -56,27 +70,41 @@ macro_rules! sequential_id {
     };
 }
 
-sequential_id!(PhaseId, "P", "A phase: a set of items with an exit review.");
-sequential_id!(ItemId, "I", "An item: one unit of work and one commit.");
+sequential_id!(
+    PhaseId,
+    "P",
+    "A phase: a set of items with an exit review.",
+    "A phase's id, such as P-3."
+);
+sequential_id!(
+    ItemId,
+    "I",
+    "An item: one unit of work and one commit.",
+    "An item's id, such as I-7."
+);
 sequential_id!(
     DecisionId,
     "D",
-    "A decision: a question with options, mechanical or substantive."
+    "A decision: a question with options, mechanical or substantive.",
+    "A decision's id, such as D-4."
 );
 sequential_id!(
     ClaimId,
     "C",
-    "A claim: a statement the harness holds, with provenance and a falsifier."
+    "A claim: a statement the harness holds, with provenance and a falsifier.",
+    "A claim's id, such as C-1."
 );
 sequential_id!(
     MessageId,
     "M",
-    "A message: a typed, targeted note between agents."
+    "A message: a typed, targeted note between agents.",
+    "A message's id, such as M-2."
 );
 sequential_id!(
     ActionId,
     "A",
-    "A person action: something only the person can do, linked to the work it blocks or informs."
+    "A person action: something only the person can do, linked to the work it blocks or informs.",
+    "A person action's id, such as A-2."
 );
 
 /// Why an id failed to parse.
@@ -116,7 +144,17 @@ where
 pub struct CheckId(pub String);
 
 /// A 32-byte hash, hex-encoded when displayed and when stored. The
-/// default is all zeros: the `prev` of a log's first event.
+/// default is all zeros: the `prev` of a log's first event. Its schema
+/// is the stored string's, as for the sequential ids.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        with = "String",
+        description = "A SHA-256 hash: 64 lowercase hex characters.",
+        extend("pattern" = "^[0-9a-f]{64}$")
+    )
+)]
 #[derive(
     Clone,
     Copy,
@@ -171,7 +209,17 @@ impl<'de> Deserialize<'de> for Hash {
 }
 
 /// Evidence is addressed by the hash of its content. Stored and shown
-/// as `E-<hex>`.
+/// as `E-<hex>`. Its schema is the stored string's, as for the
+/// sequential ids.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        with = "String",
+        description = "A piece of evidence, addressed by the hash of its content.",
+        extend("pattern" = "^E-[0-9a-f]{64}$")
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, derive_more::Display)]
 #[display("E-{_0}")]
 pub struct EvidenceId(pub Hash);

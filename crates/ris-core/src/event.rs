@@ -48,7 +48,17 @@ use crate::text::Text;
 pub const FORMAT_VERSION: u16 = 3;
 
 /// Random bytes the shell supplies for each event's text hash. Deleted
-/// with the text, so a short text cannot be recovered by guessing.
+/// with the text, so a short text cannot be recovered by guessing. Its
+/// schema is the stored string's, as for the ids (`crate::ids`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        with = "String",
+        description = "An event's salt: 32 lowercase hex characters.",
+        extend("pattern" = "^[0-9a-f]{32}$")
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Salt(pub [u8; 16]);
 

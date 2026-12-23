@@ -8,15 +8,17 @@
 //! code's own with one of those names is taken for one. What a macro is
 //! given is tokens and no tree, where a type cannot be told from an
 //! expression: `&mut` there is judged from the tokens after it
-//! (`is_a_place_in_tokens` states how), so a reference type written
-//! there is passed over where its tokens read as a borrow of a binding
-//! (`&mut Vec<u8>`, `&mut dyn Write`), and is otherwise reported as a
-//! mutable reference to a value made in place (`&mut [u8]`, `&mut u8`,
-//! `&mut std::fmt::Formatter`), which it is not. The test
-//! `a_borrow_given_to_a_macro_is_read_from_its_tokens` runs each of
-//! these examples. A borrow of a name that is a constant or a unit
-//! struct (`&mut NAME`) borrows a value made in place, and is passed
-//! over as a name. A method that takes a mutable `self`, called on a
+//! (`is_a_type_in_tokens` and `is_a_place_in_tokens` state how). A name
+//! that begins with a capital letter is taken for a type, so `&mut
+//! Vec<u8>`, `&mut dyn Write` and `&mut std::fmt::Formatter` are
+//! reported as mutable references, and so is a borrow of a constant or
+//! a unit struct there (`&mut NAME`), which borrows a value made in
+//! place. A reference type with no such name (`&mut [u8]`, `&mut u8`)
+//! is reported as a mutable reference to a value made in place, which
+//! it is not. The test `a_borrow_given_to_a_macro_is_read_from_its_tokens`
+//! runs each of these examples. Outside a macro, a
+//! borrow of a constant or a unit struct is passed over as a name. A
+//! method that takes a mutable `self`, called on a
 //! value made in place (`Command::new(..).arg(..)`), writes no `mut`
 //! and is not seen. A passing test covers neither of those two: the
 //! borrow of a constant or a unit struct, and the method called on a
@@ -163,27 +165,55 @@ fn is_a_place(node: tree_sitter::Node) -> bool {
     }
 }
 
+/// The tokens after the `mut` at `node`, in what a macro is given, up
+/// to the next comma or semicolon.
+fn tokens_after(node: tree_sitter::Node) -> Vec<tree_sitter::Node> {
+    std::iter::successors(node.next_sibling(), |n| n.next_sibling())
+        .take_while(|n| !matches!(n.kind(), "," | ";"))
+        .collect()
+}
+
+/// Whether the token `n` makes a value: a macro's `!`, or a group in
+/// round or curly brackets (a call's arguments, a struct's fields).
+fn makes_a_value(n: &tree_sitter::Node, source: &str) -> bool {
+    match n.kind() {
+        "token_tree" => !source[n.byte_range()].starts_with('['),
+        "!" => true,
+        _ => false,
+    }
+}
+
 /// Whether the tokens after the `mut` at `node`, in what a macro is
 /// given, are a place that begins at a binding ([`is_a_place`]), as far
-/// as tokens show it: up to the next comma or semicolon they begin with
-/// a name, `self` or a dereference, and hold no path, no macro and no
-/// group in round or curly brackets. A name is what the grammar reads
-/// as one in a macro's tokens: `dyn` is, and a primitive type such as
-/// `u8` is not.
+/// as tokens show it: they begin with a name, `self` or a dereference,
+/// and hold no path and nothing that makes a value. A name is what the
+/// grammar reads as one in a macro's tokens: `dyn` is, and a primitive
+/// type such as `u8` is not.
 fn is_a_place_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
-    let tokens: Vec<tree_sitter::Node> =
-        std::iter::successors(node.next_sibling(), |n| n.next_sibling())
-            .take_while(|n| !matches!(n.kind(), "," | ";"))
-            .collect();
-    let makes = |n: &tree_sitter::Node| match n.kind() {
-        "token_tree" => !source[n.byte_range()].starts_with('['),
-        "::" | "!" => true,
-        _ => false,
-    };
+    let tokens = tokens_after(node);
     tokens
         .first()
         .is_some_and(|first| matches!(first.kind(), "identifier" | "self" | "*"))
-        && !tokens.iter().any(makes)
+        && !tokens
+            .iter()
+            .any(|n| n.kind() == "::" || makes_a_value(n, source))
+}
+
+/// Whether the tokens after the `mut` at `node`, in what a macro is
+/// given, are a type, as far as tokens show it: they begin with a run of
+/// names and `::` whose last name begins with a capital letter, as a
+/// type's does and a binding's does not (`Vec<u8>`, `dyn Write`,
+/// `std::fmt::Formatter`), and hold nothing that makes a value.
+fn is_a_type_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
+    let tokens = tokens_after(node);
+    let last_name = tokens
+        .iter()
+        .take_while(|n| matches!(n.kind(), "identifier" | "::"))
+        .last();
+    last_name.is_some_and(|n| {
+        n.kind() == "identifier"
+            && source[n.byte_range()].starts_with(|c: char| c.is_ascii_uppercase())
+    }) && !tokens.iter().any(|n| makes_a_value(n, source))
 }
 
 /// What the `mut` at `node` declares, or nothing where it borrows a
@@ -200,6 +230,9 @@ fn declares(node: tree_sitter::Node, source: &str) -> Option<&'static str> {
             None
         }
         "reference_expression" => Some(IN_PLACE),
+        "token_tree" if borrows(node) && is_a_type_in_tokens(node, source) => {
+            Some("a mutable reference")
+        }
         "token_tree" if borrows(node) && is_a_place_in_tokens(node, source) => None,
         "token_tree" if borrows(node) => Some(IN_PLACE),
         "token_tree" => Some("a `mut` in what a macro is given"),
@@ -605,15 +638,12 @@ fn a_borrow_given_to_a_macro_is_read_from_its_tokens() {
     let found = |tokens: &str| {
         !unjustified(&format!("fn f() {{\n    given!({tokens});\n}}\n"), &kept).is_empty()
     };
-    let passed_over = [
-        "&mut y",
-        "&mut y.field[0]",
-        "&mut self.field",
-        "&mut *r",
+    let passed_over = ["&mut y", "&mut y.field[0]", "&mut self.field", "&mut *r"];
+    let reported = [
         "&mut Vec<u8>",
         "&mut dyn Write",
-    ];
-    let reported = [
+        "&mut SchemaGenerator",
+        "&mut NAME",
         "&mut make()",
         "&mut Vec::new()",
         "&mut [u8]",
@@ -628,6 +658,28 @@ fn a_borrow_given_to_a_macro_is_read_from_its_tokens() {
         (wrongly_found, wrongly_passed),
         (Vec::new(), Vec::new()),
         "found where it should be passed over, and passed over where it should be found"
+    );
+}
+
+/// A mutable reference to a type in a signature a macro writes is found
+/// as a mutable reference, as it is outside a macro: here the shape of
+/// an impl of schemars' `JsonSchema` written by `macro_rules!`.
+#[test]
+fn a_mutable_reference_in_a_signature_a_macro_writes_is_found() {
+    let source = "\
+macro_rules! string_schema {
+    ($type:ty) => {
+        impl JsonSchema for $type {
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({ \"type\": \"string\" })
+            }
+        }
+    };
+}
+";
+    assert_eq!(
+        unjustified(source, &kept),
+        vec!["4: a mutable reference has no justification beside it".to_owned()]
     );
 }
 
