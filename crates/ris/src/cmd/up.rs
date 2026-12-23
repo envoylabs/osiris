@@ -653,11 +653,9 @@ fn bring_up_to_phase(
     let behind = seats
         .iter()
         .filter(|s| named.contains(&s.seat) && s.role.writes());
-    // No step fails: bringing a seat up says what it could not do in its line.
     let (lines, appended) = ris::project::each_after(appended, behind, |appended, s| {
-        Ok::<_, std::convert::Infallible>(seat_up_to_phase(p, appended, s, &phase, &settled))
-    })
-    .unwrap_or_else(|never| match never {});
+        seat_up_to_phase(p, appended, s, &phase, &settled)
+    });
     (lines.into_iter().flatten().collect(), appended)
 }
 

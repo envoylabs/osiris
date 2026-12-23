@@ -316,7 +316,7 @@ fn each_step_is_given_what_the_one_before_appended_and_what_they_made_is_in_orde
         let after = appended.with(&appended_one(x).0);
         Ok::<_, String>((seqs(appended), after))
     };
-    let (made, appended) = each_after(&appended_one(1), [2, 3], step).unwrap();
+    let (made, appended) = try_each_after(&appended_one(1), [2, 3], step).unwrap();
     assert_eq!(made, vec![vec![1], vec![1, 2]]);
     assert_eq!(seqs(&appended), vec![1, 2, 3]);
 }
@@ -324,7 +324,7 @@ fn each_step_is_given_what_the_one_before_appended_and_what_they_made_is_in_orde
 #[test]
 fn with_nothing_to_step_over_the_record_is_as_it_was() {
     let step = |appended: &Appended, (): ()| Ok::<_, String>(((), appended.clone()));
-    let (made, appended) = each_after(&appended_one(1), [], step).unwrap();
+    let (made, appended) = try_each_after(&appended_one(1), [], step).unwrap();
     assert!(made.is_empty());
     assert_eq!(seqs(&appended), vec![1]);
 }
@@ -336,6 +336,14 @@ fn the_first_step_that_fails_ends_the_steps() {
         3 => panic!("a step ran after one failed"),
         _ => Ok((x, appended.clone())),
     };
-    let ended = each_after(&Appended::none(), [1, 2, 3], step);
+    let ended = try_each_after(&Appended::none(), [1, 2, 3], step);
     assert_eq!(ended, Err("failed at 2".to_owned()));
+}
+
+#[test]
+fn a_step_that_cannot_fail_is_given_what_the_one_before_appended() {
+    let step = |appended: &Appended, x: u64| (seqs(appended), appended.with(&appended_one(x).0));
+    let (made, appended) = each_after(&appended_one(1), [2, 3], step);
+    assert_eq!(made, vec![vec![1], vec![1, 2]]);
+    assert_eq!(seqs(&appended), vec![1, 2, 3]);
 }

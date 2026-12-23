@@ -139,10 +139,11 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
     let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
         std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
     });
-    let (runs, appended) = ris::project::each_after(&Appended::none(), &due, |appended, name| {
-        let unready = checkout.as_ref().err();
-        run_after_merge(p, appended, phase, name, &tip, &dir, unready)
-    })?;
+    let (runs, appended) =
+        ris::project::try_each_after(&Appended::none(), &due, |appended, name| {
+            let unready = checkout.as_ref().err();
+            run_after_merge(p, appended, phase, name, &tip, &dir, unready)
+        })?;
     let l = p.load_after(&appended)?;
     let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
     Ok(Output::of(
@@ -420,7 +421,7 @@ fn run_checks(
     stage: CheckStage,
     styling: Styling,
 ) -> Result<(CheckRuns, Appended), CliError> {
-    let (ran, appended) = ris::project::each_after(appended, names, |appended, name| {
+    let (ran, appended) = ris::project::try_each_after(appended, names, |appended, name| {
         run_recorded(p, appended, item, name, stage)
     })?;
     let said = |passed| {

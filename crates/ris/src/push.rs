@@ -181,7 +181,7 @@ pub fn look(p: &Project) -> Result<(Look, Appended), CliError> {
                 .map(|(pushed_at, source)| (phase, pushed_at, source))
         })
         .collect();
-    let (recorded, appended) = crate::project::each_after(
+    let (recorded, appended) = crate::project::try_each_after(
         &Appended::none(),
         arrived,
         |appended, (phase, pushed_at, source)| {

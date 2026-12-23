@@ -192,7 +192,7 @@ pub(crate) fn close_checked(
         .filter_map(|a| a.check.map(|at| (a.id, l.text(at, "check").to_owned())))
         .collect();
     let limit = std::time::Duration::from_secs(p.config.action_check_seconds);
-    ris::project::each_after(appended, &open, |appended, (id, check)| {
+    ris::project::try_each_after(appended, &open, |appended, (id, check)| {
         check_one(p, appended, *id, check, limit)
     })
 }

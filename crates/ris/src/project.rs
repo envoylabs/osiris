@@ -542,8 +542,21 @@ impl Appended {
 /// appended so far and giving what it made with what the process has
 /// appended after it: what the steps made, in order, and what the
 /// process has appended once all ran, `appended` being what it had
-/// before. The first step that fails ends them, and its failure is given.
-pub fn each_after<X, T, E>(
+/// before.
+pub fn each_after<X, T>(
+    appended: &Appended,
+    xs: impl IntoIterator<Item = X>,
+    step: impl Fn(&Appended, X) -> (T, Appended),
+) -> (Vec<T>, Appended) {
+    try_each_after(appended, xs, |appended, x| {
+        Ok::<_, std::convert::Infallible>(step(appended, x))
+    })
+    .unwrap_or_else(|never| match never {})
+}
+
+/// [`each_after`] for a step that can fail: the first failure ends the
+/// steps and is given back.
+pub fn try_each_after<X, T, E>(
     appended: &Appended,
     xs: impl IntoIterator<Item = X>,
     step: impl Fn(&Appended, X) -> Result<(T, Appended), E>,
