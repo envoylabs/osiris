@@ -2138,12 +2138,13 @@ pub fn data_name(command: &str) -> String {
 // Mutable by interface: `schemars::SchemaGenerator::subschema_for` takes
 // the generator through `&mut self`, as it gathers the definitions.
 pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
+    use crate::ui::View;
     vec![
-        ("progress", g.subschema_for::<Progress>()),
-        ("map", g.subschema_for::<MapLive>()),
-        ("backlog", g.subschema_for::<Backlog>()),
-        ("decisions", g.subschema_for::<Decisions>()),
-        ("metrics", g.subschema_for::<MetricsView>()),
+        (View::Progress.as_str(), g.subschema_for::<Progress>()),
+        (View::Map.as_str(), g.subschema_for::<MapLive>()),
+        (View::Backlog.as_str(), g.subschema_for::<Backlog>()),
+        (View::Decisions.as_str(), g.subschema_for::<Decisions>()),
+        (View::Metrics.as_str(), g.subschema_for::<MetricsView>()),
     ]
 }
 

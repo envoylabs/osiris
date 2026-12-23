@@ -26,6 +26,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::git::{git, git_bytes, short};
+
 /// How the phase's work reached the main line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum How {
@@ -76,30 +78,8 @@ pub enum Found {
     Missing,
 }
 
-fn short(commit: &str) -> &str {
-    &commit[..commit.len().min(12)]
-}
-
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
-}
-
-fn line(dir: &Path, args: &[&str]) -> Result<String, String> {
-    git(dir, args).map(|b| String::from_utf8_lossy(&b).trim().to_owned())
-}
-
 fn lines(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
-    Ok(line(dir, args)?
+    Ok(git(dir, args)?
         .lines()
         .map(str::to_owned)
         .filter(|l| !l.is_empty())
@@ -107,7 +87,7 @@ fn lines(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
 }
 
 fn commit(dir: &Path, name: &str) -> Result<String, String> {
-    line(
+    git(
         dir,
         &[
             "rev-parse",
@@ -119,14 +99,14 @@ fn commit(dir: &Path, name: &str) -> Result<String, String> {
 }
 
 pub(crate) fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
-    git(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
+    git_bytes(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
 
 /// The patch id of the change from `from` to `to`: the same for two
 /// diffs that make the same change at different places in their files.
 /// `None` when there is no change, or it cannot be taken.
 fn patch_id(dir: &Path, from: &str, to: &str) -> Option<String> {
-    let diff = git(dir, &["diff-tree", "-p", "--no-ext-diff", from, to]).ok()?;
+    let diff = git_bytes(dir, &["diff-tree", "-p", "--no-ext-diff", from, to]).ok()?;
     if diff.is_empty() {
         return None;
     }
@@ -163,7 +143,7 @@ pub fn find(dir: &Path, main: &str, branch: &str, merged: &[String]) -> Result<F
     if is_ancestor(dir, &tip, &head) {
         return Ok(reachable(dir, &tip, &head, merged));
     }
-    let Ok(fork) = line(dir, &["merge-base", &head, &tip]) else {
+    let Ok(fork) = git(dir, &["merge-base", &head, &tip]) else {
         return Ok(Found::Missing);
     };
     if let Some(found) = rebased(dir, &head, &tip)? {

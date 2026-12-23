@@ -22,7 +22,10 @@ fn config_refused(error: impl std::fmt::Display) -> CliError {
 }
 
 fn read_config(p: &Project) -> Result<(PathBuf, String), CliError> {
-    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let path = p
+        .root
+        .join(ris::project::DIR)
+        .join(ris::config::CONFIG_FILE);
     let text = std::fs::read_to_string(&path)?;
     Ok((path, text))
 }

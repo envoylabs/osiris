@@ -23,7 +23,6 @@
 
 use std::ops::ControlFlow::{Break, Continue};
 use std::path::Path;
-use std::time::Instant;
 
 use ris_core::ids::AgentName;
 use ris_core::primitives::{Process, StopAt};
@@ -105,7 +104,7 @@ fn stopped_at_a_look(p: &Project, seat: &AgentName) -> Result<Option<()>, CliErr
     if stopped_now(&l.state, seat) {
         return Ok(Some(()));
     }
-    crate::log_wait::past(p, l.state.len, Some(Instant::now() + crate::wake::SAFETY))?;
+    crate::log_wait::a_while(p, l.state.len)?;
     Ok(None)
 }
 

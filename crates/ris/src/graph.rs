@@ -487,7 +487,7 @@ pub(crate) fn cut(s: &str, width: usize) -> String {
     if s.chars().count() <= width {
         return s.to_owned();
     }
-    let kept: String = s.chars().take(width - 1).collect();
+    let kept: String = s.chars().take(width.saturating_sub(1)).collect();
     format!("{kept}…")
 }
 

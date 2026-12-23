@@ -26,6 +26,7 @@ use ris_core::ids::ItemId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::git::short;
 use crate::project::CliError;
 
 /// `[install]` in `config.toml`.
@@ -86,10 +87,7 @@ impl InstallConfig {
                 let cache = std::env::var_os("XDG_CACHE_HOME")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| expand("~/.cache"));
-                let repo = root
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "repo".into());
+                let repo = crate::config::repo_name(root);
                 let id = Sha256::digest(root.as_os_str().as_encoded_bytes());
                 let id: String = id[..4].iter().map(|b| format!("{b:02x}")).collect();
                 cache.join("osiris").join(format!("{repo}-{id}"))
@@ -327,11 +325,6 @@ pub fn is_installed(root: &Path, cfg: &InstallConfig, exe: Option<&Path>) -> Opt
     let to = fs::canonicalize(cfg.paths(root).to).ok()?;
     let exe = exe.and_then(|e| fs::canonicalize(e).ok());
     Some(exe.is_some_and(|e| e == to))
-}
-
-/// A commit as shown: its first twelve characters.
-pub fn short(commit: &str) -> &str {
-    &commit[..commit.len().min(12)]
 }
 
 #[cfg(test)]

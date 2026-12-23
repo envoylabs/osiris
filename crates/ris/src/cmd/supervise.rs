@@ -426,7 +426,7 @@ fn begun_at_a_look(
     if ended {
         return Ok(Some(Begun::Failed));
     }
-    ris::log_wait::past(p, l.state.len, Some(Instant::now() + ris::wake::SAFETY))?;
+    ris::log_wait::a_while(p, l.state.len)?;
     Ok(None)
 }
 
@@ -460,7 +460,7 @@ pub(crate) fn spawn(p: &Project, args: &[&str], out: &Path) -> Result<Child, Cli
     Ok(std::process::Command::new(std::env::current_exe()?)
         .args(args)
         .current_dir(&p.root)
-        .env("RIS_AGENT", ris::project::PERSON)
+        .env(ris::project::AGENT_VAR, ris::project::PERSON)
         .stdin(std::process::Stdio::null())
         .stdout(file.try_clone()?)
         .stderr(file)

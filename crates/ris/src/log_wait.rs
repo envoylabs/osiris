@@ -32,11 +32,20 @@ pub fn past(p: &Project, seen: u64, deadline: Option<Instant>) -> Result<Moved, 
     Ok(moved.map_or(Moved::Deadline, Moved::To))
 }
 
+/// Block until the log of `p` holds more than `seen` events or
+/// [`crate::wake::SAFETY`] has passed: the wait between two looks of a
+/// process that looks again either way.
+pub fn a_while(p: &Project, seen: u64) -> Result<Moved, CliError> {
+    past(p, seen, Some(Instant::now() + crate::wake::SAFETY))
+}
+
 /// Block until the log of `p` holds more than `seen` events, however
 /// long that takes, and return its head: [`past`] with no deadline.
 pub fn until_past(p: &Project, seen: u64) -> Result<u64, CliError> {
-    let moved = crate::wake::until(&crate::wake::paths(p), None, || head_past(p, seen))?;
-    Ok(moved.expect("a wait with no deadline ends only when the log has moved"))
+    match past(p, seen, None)? {
+        Moved::To(head) => Ok(head),
+        Moved::Deadline => unreachable!("a wait with no deadline ends only when the log has moved"),
+    }
 }
 
 /// The log's head when it is past `seen`; nothing while it is not.

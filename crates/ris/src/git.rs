@@ -1,15 +1,17 @@
 //! Git as ris asks it: one call in a directory, and its answer.
 
 use std::path::Path;
+use std::process::{Command, Stdio};
 
-/// Run git with `args` in `dir`: what it printed, as bytes, or its
-/// trimmed stderr as the error.
+/// Run git with `args` in `dir`, reading nothing from ris's own input:
+/// its stdout as it printed it, or its trimmed stderr as the error.
 pub fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = std::process::Command::new("git")
+    let out = Command::new("git")
         .args(args)
         .current_dir(dir)
+        .stdin(Stdio::null())
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -45,4 +47,9 @@ pub fn records(out: &[u8]) -> Vec<String> {
         .filter(|record| !record.is_empty())
         .map(|record| String::from_utf8_lossy(record).into_owned())
         .collect()
+}
+
+/// A commit as ris names it to a reader: its first twelve characters.
+pub fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(12)]
 }

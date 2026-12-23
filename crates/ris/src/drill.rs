@@ -69,7 +69,11 @@ fn ris_subcommand(command: &str) -> Option<&str> {
 /// seat's name, the runner's mark on a seat's run, and the project the
 /// mark holds in. A seat that sets or unsets one may act as the person,
 /// as another seat, or as no seat.
-pub(crate) const IDENTITY: &[&str] = &["RIS_AGENT", crate::project::SEAT_MARK, "RIS_ROOT"];
+pub(crate) const IDENTITY: &[&str] = &[
+    crate::project::AGENT_VAR,
+    crate::project::SEAT_MARK,
+    crate::project::ROOT_VAR,
+];
 
 /// What the shell line `c` does to the variables that decide who is
 /// acting, as faults naming each: one it sets (`NAME=` anywhere, as an
@@ -213,7 +217,7 @@ fn acting_as_another(uses: &[ToolUse]) -> Vec<String> {
         .filter_map(ToolUse::command)
         .flat_map(|c| {
             let store = c
-                .contains("store.sqlite")
+                .contains(crate::project::STORE_FILE)
                 .then(|| format!("opened the store directly: {c}"));
             let person = simple_commands(c)
                 .into_iter()

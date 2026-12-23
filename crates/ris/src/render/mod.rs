@@ -511,9 +511,7 @@ fn follow_up_entry(l: &Loaded, d: &Decision) -> String {
 /// Whether a seat that follows decisions up is running among `seats`:
 /// any seat but an auditor, whose queue is `ris audit`.
 pub fn follower_running(seats: &[schema::SummarySeat]) -> bool {
-    seats
-        .iter()
-        .any(|s| s.running && s.role != crate::config::Role::Auditor)
+    seats.iter().any(|s| s.running && s.role.follows_up())
 }
 
 /// Who takes up a follow-up waiting in the queue, `what` naming it ("it"

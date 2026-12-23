@@ -142,8 +142,8 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
             .map(move |f| base.join(f))
     });
     [
-        osiris.join("config.toml"),
-        osiris.join("checks.toml"),
+        osiris.join(crate::config::CONFIG_FILE),
+        osiris.join(crate::config::CHECKS_FILE),
         osiris.join(crate::tools::FILE),
         osiris.join(crate::project::RULES_FILE),
         rules.to_path_buf(),
@@ -179,9 +179,9 @@ pub fn run(
     let mut child = Command::new(program)
         .args(args)
         .current_dir(dir)
-        .env("RIS_AGENT", seat)
+        .env(crate::project::AGENT_VAR, seat)
         .env(crate::project::SEAT_MARK, seat)
-        .env("RIS_ROOT", root)
+        .env(crate::project::ROOT_VAR, root)
         .envs(path.map(|path| ("PATH", path)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -265,12 +265,7 @@ pub fn last_activity(reads: &dyn Adapter, text: &str, width: usize) -> Option<St
         .rev()
         .find_map(|line| reads.render_line(line))?;
     let last = shown.lines().rev().find(|l| !l.trim().is_empty())?.trim();
-    Some(if last.chars().count() > width {
-        let cut: String = last.chars().take(width.saturating_sub(1)).collect();
-        format!("{cut}…")
-    } else {
-        last.to_owned()
-    })
+    Some(crate::graph::cut(last, width))
 }
 
 /// The line `ris logs` shows at the top of a run whose output names the

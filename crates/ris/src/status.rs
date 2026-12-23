@@ -13,7 +13,6 @@
 //! own works there at width one.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
@@ -27,15 +26,9 @@ use crate::config::Role;
 use crate::project::{CliError, Loaded, Project};
 use crate::render::Output;
 
+/// Git's answer in `dir` (`crate::git::git`), or `None` where it failed.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    crate::git::git(dir, args).ok()
 }
 
 /// One seat's position.
@@ -1129,15 +1122,14 @@ pub fn working(p: &Project, seat: &str) -> bool {
     crate::work::running(&p.root).iter().any(|w| w.seat == seat)
 }
 
-/// Whether a seat that follows decisions up is running now: any seat
-/// but an auditor, whose queue is `ris audit`, whose run still has its
-/// process.
+/// Whether a seat that follows decisions up (`Role::follows_up`) is
+/// running now: one whose run still has its process.
 pub fn follower_running(p: &Project, l: &Loaded) -> bool {
     l.state.running.keys().any(|seat| {
         p.config
             .agents
             .get(&seat.0)
-            .is_some_and(|c| c.role != Role::Auditor)
+            .is_some_and(|c| c.role.follows_up())
             && run_alive(p, &seat.0)
     })
 }
@@ -1548,7 +1540,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
     let follow_ups = l.state.follow_ups().len();
     let waiting = follow_ups_line(
         follow_ups,
-        seats.iter().any(|s| s.running && s.role != Role::Auditor),
+        seats.iter().any(|s| s.running && s.role.follows_up()),
     );
     let reviews = l
         .state

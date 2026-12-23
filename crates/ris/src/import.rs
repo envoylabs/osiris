@@ -283,8 +283,8 @@ fn item_entry(
         .checks
         .iter()
         .flatten()
-        .filter(|c| !checks.checks.contains_key(*c))
-        .map(|c| format!("{label}: check `{c}` is not in .osiris/checks.toml"));
+        .filter_map(|c| checks.unknown(c))
+        .map(|why| format!("{label}: {why}"));
     // A key names the first earlier item that has it, by the id the
     // plan gives that item.
     let keyed = |key: &str| {

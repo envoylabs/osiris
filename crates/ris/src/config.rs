@@ -12,6 +12,12 @@ use itertools::Itertools;
 use ris_core::text::{Policy, scan};
 use serde::{Deserialize, Serialize};
 
+/// The file that names the seats, in `.osiris/`.
+pub const CONFIG_FILE: &str = "config.toml";
+
+/// The file that declares the checks, in `.osiris/`.
+pub const CHECKS_FILE: &str = "checks.toml";
+
 /// What `config.toml` holds. Unknown keys are refused, so a key in the
 /// wrong place (such as a denylist written under a seat's table) is an
 /// error, not a silent no-op.
@@ -514,6 +520,12 @@ impl Role {
     pub fn writes(self) -> bool {
         matches!(self, Self::Lead | Self::Builder)
     }
+
+    /// Whether a seat of this role follows taken decisions up: any but
+    /// an auditor, whose queue is `ris audit`.
+    pub fn follows_up(self) -> bool {
+        self != Self::Auditor
+    }
 }
 
 impl std::fmt::Display for Role {
@@ -525,30 +537,33 @@ impl std::fmt::Display for Role {
 }
 
 impl Config {
+    /// The configuration `text` holds, or why it is refused, the refusal
+    /// naming the file.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let c: Self = toml::from_str(text).map_err(|e| format!("config.toml: {e}"))?;
-        if c.agents.contains_key(crate::project::PERSON) {
-            return Err(format!(
-                "config.toml: `{}` names the person in RIS_AGENT and cannot be a seat",
-                crate::project::PERSON
-            ));
+        toml::from_str::<Self>(text)
+            .map_err(|e| e.to_string())
+            .and_then(Self::checked)
+            .map_err(|e| format!("{CONFIG_FILE}: {e}"))
+    }
+
+    /// The configuration, or what in it breaks a rule TOML cannot state.
+    fn checked(self) -> Result<Self, String> {
+        let c = self;
+        if let Some(refusal) = c.agents.keys().find_map(|name| person_named(name)) {
+            return Err(refusal);
         }
         if !c.worktrees.contains("{seat}") {
-            return Err(
-                "config.toml: `worktrees` must contain {seat}, so no two seats share a path".into(),
-            );
+            return Err("`worktrees` must contain {seat}, so no two seats share a path".into());
         }
         if c.push.remote.is_some() != c.push.branch.is_some() {
-            return Err(
-                "config.toml: [push] names the remote-tracking branch with both \
+            return Err("[push] names the remote-tracking branch with both \
                  remote and branch, or with neither for the main line's upstream"
-                    .into(),
-            );
+                .into());
         }
         for (language, kinds) in &c.map.effects {
             if !crate::syntax::SUPPORTED.contains(&language.as_str()) {
                 return Err(format!(
-                    "config.toml: [map.effects.{language}]: the map reads inside {} files only",
+                    "[map.effects.{language}]: the map reads inside {} files only",
                     crate::syntax::SUPPORTED.join(", ")
                 ));
             }
@@ -557,17 +572,17 @@ impl Config {
                 .find(|k| !crate::syntax::KINDS.contains(&k.as_str()))
             {
                 return Err(format!(
-                    "config.toml: [map.effects.{language}] {kind}: the kinds are {}",
+                    "[map.effects.{language}] {kind}: the kinds are {}",
                     crate::syntax::KINDS.join(", ")
                 ));
             }
         }
         for (name, seat) in &c.agents {
             seat.reasoning_taken()
-                .map_err(|e| format!("config.toml: seat {name}: {e}"))?;
+                .map_err(|e| format!("seat {name}: {e}"))?;
             if !seat.role.writes() && !seat.allow_write.is_empty() {
                 return Err(format!(
-                    "config.toml: seat {name} is an {}, which never writes, and allow_write \
+                    "seat {name} is an {}, which never writes, and allow_write \
                      gives it {}; take allow_write off the seat",
                     seat.role,
                     seat.allow_write.join(", ")
@@ -581,13 +596,9 @@ impl Config {
     /// `worktrees` filled in, joined to `root` unless absolute, with
     /// `.` and `..` resolved lexically.
     pub fn worktree_path(&self, root: &Path, seat: &str) -> PathBuf {
-        let repo = root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "repo".into());
         let filled = self
             .worktrees
-            .replace("{repo}", &repo)
+            .replace("{repo}", &repo_name(root))
             .replace("{seat}", seat);
         normalize(&root.join(filled))
     }
@@ -637,10 +648,8 @@ impl Config {
                     .into(),
             );
         }
-        if name == crate::project::PERSON {
-            return Err(format!(
-                "`{name}` names the person in RIS_AGENT and cannot be a seat"
-            ));
+        if let Some(refusal) = person_named(name) {
+            return Err(refusal);
         }
         let current = Self::parse(text)?;
         if current.agents.contains_key(name) {
@@ -1059,7 +1068,7 @@ fn with_table_key(
     value: Option<toml::Value>,
     by_hand: &dyn Fn() -> String,
 ) -> Result<String, String> {
-    let read: toml::Table = toml::from_str(text).map_err(|e| format!("config.toml: {e}"))?;
+    let read: toml::Table = toml::from_str(text).map_err(|e| format!("{CONFIG_FILE}: {e}"))?;
     let line = value.as_ref().map(toml::Value::to_string);
     let want = table_with(read, path, key, value).ok_or_else(by_hand)?;
     let out = edit_lines(text, &path.join("."), key, line.as_deref());
@@ -1170,6 +1179,21 @@ fn key_of(line: &str) -> Option<&str> {
     }
     let (key, _) = t.split_once('=')?;
     Some(key.trim().trim_matches('"'))
+}
+
+/// Why a seat may not be called `name`, where it is the name that stands
+/// for the person.
+fn person_named(name: &str) -> Option<String> {
+    (name == crate::project::PERSON)
+        .then(|| format!("`{name}` names the person in RIS_AGENT and cannot be a seat"))
+}
+
+/// The name of the repository whose main checkout is at `root`: the
+/// checkout's directory name, or `repo` where it has none.
+pub fn repo_name(root: &Path) -> String {
+    root.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "repo".into())
 }
 
 /// `path` with `.` dropped and each `..` taking off the name before it,
@@ -1290,7 +1314,24 @@ impl When {
 
 impl ChecksConfig {
     pub fn parse(text: &str) -> Result<Self, String> {
-        toml::from_str(text).map_err(|e| format!("checks.toml: {e}"))
+        toml::from_str(text).map_err(|e| format!("{CHECKS_FILE}: {e}"))
+    }
+
+    /// The check called `name`, or why it cannot be asked for: the file
+    /// declares no check of that name.
+    pub fn named(&self, name: &str) -> Result<&CheckConfig, String> {
+        self.checks.get(name).ok_or_else(|| {
+            format!(
+                "check `{name}` is not in {}/{CHECKS_FILE}",
+                crate::project::DIR
+            )
+        })
+    }
+
+    /// Why `name` cannot be asked for as a check ([`Self::named`]), or
+    /// `None` where it can.
+    pub fn unknown(&self, name: &str) -> Option<String> {
+        self.named(name).err()
     }
 
     /// The template `ris init` writes.

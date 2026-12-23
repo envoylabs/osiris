@@ -14,7 +14,7 @@
 use std::path::{Component, Path};
 use std::{fs, io::Write};
 
-use crate::project::{CliError, RULES};
+use crate::project::{CliError, DIR, RULES, RULES_FILE};
 
 /// How a rendered file opens, up to the source it names.
 const HEADER: &str = "<!-- Rendered by `ris rules --render ";
@@ -42,31 +42,50 @@ pub fn seed(dir: &Path, source: &Path) -> Result<bool, CliError> {
 /// Reuse the source named by an existing rendered rules file, including
 /// projects that keep it somewhere other than the quickstart's location.
 fn existing_source(root: &Path) -> Option<String> {
-    crate::adapter::rules_files().into_iter().find_map(|name| {
-        let (source, to) = sources(&fs::read_to_string(root.join(name)).ok()?)?;
-        (to == name && named(Path::new(&source)).is_ok()).then_some(source)
-    })
+    rendered_files(root)
+        .into_iter()
+        .next()
+        .map(|(source, _)| source)
 }
+
+/// The rendered rules files at the root of `dir`, in the order the agent
+/// tools' files are listed: each file an agent tool loads from there
+/// whose first line names it and a source inside `dir`, as its source
+/// and its own name.
+fn rendered_files(dir: &Path) -> Vec<(String, String)> {
+    crate::adapter::rules_files()
+        .into_iter()
+        .filter_map(|name| {
+            let (source, to) = sources(&fs::read_to_string(dir.join(name)).ok()?)?;
+            (to == name && named(Path::new(&source)).is_ok()).then_some((source, to))
+        })
+        .collect()
+}
+
+/// Where the project's own part of the rules is kept, unless a rendered
+/// file names another place.
+const PROJECT_RULES: &str = "docs/project-rules.md";
 
 pub(crate) fn init(root: &Path, local: bool) -> Result<(), CliError> {
     let target = if local {
-        ".osiris/OSIRIS.md"
+        format!("{DIR}/{RULES_FILE}")
     } else {
-        "OSIRIS.md"
+        RULES_FILE.to_owned()
     };
+    let local_source = format!("{DIR}/project-rules.md");
     let existing = existing_source(root);
     let source = existing.as_deref().unwrap_or_else(|| {
-        if local && !root.join("docs/project-rules.md").exists() {
-            ".osiris/project-rules.md"
+        if local && !root.join(PROJECT_RULES).exists() {
+            &local_source
         } else {
-            "docs/project-rules.md"
+            PROJECT_RULES
         }
     });
     if existing.is_none() {
         seed(root, Path::new(source))?;
     }
-    if !root.join(target).try_exists()? {
-        write(root, Path::new(source), Path::new(target))?;
+    if !root.join(&target).try_exists()? {
+        write(root, Path::new(source), Path::new(&target))?;
     }
     Ok(())
 }
@@ -166,14 +185,8 @@ pub fn stale(dir: &Path, source: &Path, to: &Path) -> Result<Option<String>, Cli
 /// changed. A file that names another file, or a source outside `dir`,
 /// is left as it is.
 pub fn rerender(dir: &Path) -> Result<Vec<(String, String)>, CliError> {
-    let changed = crate::adapter::rules_files()
-        .iter()
-        .filter_map(|name| {
-            let (source, to) = std::fs::read_to_string(dir.join(name))
-                .ok()
-                .and_then(|text| sources(&text))?;
-            (to == *name && named(Path::new(&source)).is_ok()).then_some((source, to))
-        })
+    let changed = rendered_files(dir)
+        .into_iter()
         .map(|(source, to)| {
             write(dir, Path::new(&source), Path::new(&to))
                 .map(|rendered| rendered.then_some((to, source)))

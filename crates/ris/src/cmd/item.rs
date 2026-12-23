@@ -17,12 +17,8 @@ use crate::{ItemAdd, PhaseTag};
 /// in the backlog, with the checks it must pass.
 pub(crate) fn add(p: &Project, actor: &Actor, a: &ItemAdd) -> Result<Output, CliError> {
     let goal = p.text("goal", &a.goal)?;
-    for c in &a.checks {
-        if !p.checks.checks.contains_key(c) {
-            return Err(CliError::Config(format!(
-                "check `{c}` is not in .osiris/checks.toml"
-            )));
-        }
+    if let Some(why) = a.checks.iter().find_map(|c| p.checks.unknown(c)) {
+        return Err(CliError::Config(why));
     }
     let tag = match a.phase {
         None => Tag::Open,

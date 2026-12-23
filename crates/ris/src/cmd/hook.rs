@@ -14,9 +14,7 @@ use ris::schema;
 pub(crate) fn hook(limits: &str) -> Output {
     let verdict = match std::io::read_to_string(std::io::stdin()) {
         Ok(call) => hook::respond(limits, &call),
-        Err(_) => Verdict::Refused(
-            "refused by osiris: the hook could not read the tool call it was given".into(),
-        ),
+        Err(_) => hook::unread_call(),
     };
     answered(&verdict)
 }

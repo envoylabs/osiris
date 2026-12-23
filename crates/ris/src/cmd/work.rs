@@ -61,7 +61,7 @@ fn handed_commit(p: &Project, item: ItemId) -> Result<String, CliError> {
 /// `started`, or was running already; and where its seat is paused at
 /// its commit (`at_commit`), that the merge waits for `ris up`.
 fn handed_said(item: ItemId, commit: &str, started: bool, at_commit: bool) -> Output {
-    let short = ris::install::short(commit);
+    let short = ris::git::short(commit);
     let runs = if started {
         "ris runs its checks on it, then its merge when its turn comes"
     } else {

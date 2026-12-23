@@ -50,11 +50,7 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
 /// The check `name` as `p`'s checks file declares it, refused where the
 /// file has no check of that name.
 fn named_check(p: &Project, name: &str) -> Result<CheckConfig, CliError> {
-    p.checks
-        .checks
-        .get(name)
-        .cloned()
-        .ok_or_else(|| CliError::Config(format!("check `{name}` is not in .osiris/checks.toml")))
+    p.checks.named(name).cloned().map_err(CliError::Config)
 }
 
 /// What `ris check` prints of one run of the check `name`: that it

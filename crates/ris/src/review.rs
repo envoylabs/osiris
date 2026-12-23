@@ -7,6 +7,7 @@
 
 use std::io::Write;
 
+use crate::git::short;
 use crate::project::{Appended, CliError, Loaded, Project};
 use crate::render::Output;
 use crate::schema;
@@ -50,10 +51,6 @@ pub fn unreviewed(l: &Loaded, phase: PhaseId, now: Option<&CommitHash>) -> Optio
              and records the review; {flag}"
         )),
     }
-}
-
-fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(12)]
 }
 
 /// Run the review. `state` is the phase's state as `ris summary` gives
