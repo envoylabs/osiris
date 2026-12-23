@@ -14,8 +14,8 @@ use ris_core::primitives::{PhaseState, PushSource};
 
 use crate::config::{Config, PushRecord};
 use crate::git::git;
+use crate::git::is_ancestor;
 use crate::map::closing_merge;
-use crate::onmain::is_ancestor;
 use crate::project::{Appended, CliError, Loaded, Project, now_millis};
 use crate::schema::PushRecorded;
 

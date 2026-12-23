@@ -24,7 +24,7 @@
 
 use std::path::Path;
 
-use crate::git::{commit, git, git_bytes, git_fed, short};
+use crate::git::{commit, git, git_bytes, git_fed, is_ancestor, short};
 
 /// How the phase's work reached the main line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,10 +82,6 @@ fn lines(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
         .map(str::to_owned)
         .filter(|l| !l.is_empty())
         .collect())
-}
-
-pub(crate) fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
-    git_bytes(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
 
 /// The patch id of the change from `from` to `to`: the same for two

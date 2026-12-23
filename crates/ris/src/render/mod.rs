@@ -401,7 +401,7 @@ fn about_words(item: Option<ItemId>) -> String {
 }
 
 /// The values, each as it displays, separated by a comma and a space.
-fn comma_list<T: ToString>(v: &[T]) -> String {
+pub fn comma_list<T: ToString>(v: &[T]) -> String {
     v.iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>()

@@ -1276,7 +1276,9 @@ fn require_active_seat(state: &State, seat: &AgentName) -> Result<(), Refusal> {
     }
 }
 
-fn require_seat_control(actor: &Actor) -> Result<(), Refusal> {
+/// Refuse anyone but the person what is done to seats (bringing them
+/// up or down, pausing, resuming).
+pub fn require_seat_control(actor: &Actor) -> Result<(), Refusal> {
     if *actor == Actor::Person {
         Ok(())
     } else {

@@ -68,6 +68,17 @@ pub fn commit(dir: &Path, name: &str) -> Result<String, String> {
     )
 }
 
+/// The branch checked out in `dir`, or `HEAD` where it is on none.
+pub fn current_branch(dir: &Path) -> Result<String, String> {
+    git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+}
+
+/// Whether `older` is `newer` or a commit it descends from. A name git
+/// does not know makes it false.
+pub fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
+    git_bytes(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
+}
+
 /// The records of what git printed with `-z`: each ended by a NUL, the
 /// empty ones left out, and bytes that are not UTF-8 replaced.
 pub fn records(out: &[u8]) -> Vec<String> {

@@ -503,8 +503,7 @@ pub fn landing_branch(p: &Project, l: &Loaded) -> Result<String, CliError> {
     if let Some(phase) = phase_branch(p, l) {
         return Ok(phase);
     }
-    let here = crate::git::git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .map_err(CliError::Other)?;
+    let here = crate::git::current_branch(&p.root).map_err(CliError::Other)?;
     if here == "HEAD" {
         return Err(CliError::Other(
             "refused: the main checkout is on no branch, so there is none for the merge to land \
@@ -526,7 +525,7 @@ pub fn checked_out(root: &Path, branch: &str) -> Option<PathBuf> {
 
 pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let trees = worktrees(&p.root);
-    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let here = crate::git::current_branch(&p.root).ok();
     let phase_branch = phase_branch(p, l).or_else(|| here.clone());
     let runs = p.runs_dir();
     let work = crate::work::running(&p.root);

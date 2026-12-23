@@ -35,14 +35,8 @@ pub(crate) mod own;
 use ris::project::CliError;
 use ris_core::ids::{Actor, AgentName, ItemId};
 
-/// Item ids as a line of text reads them: `I-3, I-7`.
-fn id_list(items: &[ItemId]) -> String {
-    items
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
+// Item ids as a line of text reads them: `I-3, I-7`.
+use ris::render::comma_list as id_list;
 
 fn items_made_ready(events: &[ris_core::Event]) -> Vec<ItemId> {
     events
@@ -62,12 +56,10 @@ fn ready_again(items: &[ItemId]) -> String {
     }
 }
 
+/// Refuse a seat what only the person does to seats, as the core
+/// refuses it.
 fn seat_control(actor: &Actor) -> Result<(), CliError> {
-    if *actor == Actor::Person {
-        Ok(())
-    } else {
-        Err(ris_core::Refusal::SeatControlIsForThePerson.into())
-    }
+    Ok(ris_core::command::require_seat_control(actor)?)
 }
 
 /// The seat running a command that is an agent's only.

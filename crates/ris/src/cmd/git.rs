@@ -7,10 +7,8 @@ use ris::project::CliError;
 
 /// Run git in `dir`, as the library runs it (`ris::git::git`).
 pub(crate) use ris::git::git;
-
-pub(super) fn current_branch(dir: &Path) -> Result<String, String> {
-    git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
-}
+/// The branch checked out, and ancestry, as the library asks them.
+pub(super) use ris::git::{current_branch, is_ancestor};
 
 pub(super) fn head(dir: &Path) -> Result<String, String> {
     git(dir, &["rev-parse", "HEAD"])
@@ -35,10 +33,6 @@ pub(super) fn item_trailer(dir: &Path, commit: &str) -> Option<String> {
         ],
     )
     .ok()
-}
-
-pub(super) fn is_ancestor(dir: &Path, base: &str, commit: &str) -> bool {
-    git(dir, &["merge-base", "--is-ancestor", base, commit]).is_ok()
 }
 
 /// Whether the repository of `dir` has a branch of this name.
