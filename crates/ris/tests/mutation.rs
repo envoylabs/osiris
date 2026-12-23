@@ -163,6 +163,17 @@ fn is_a_type_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
     }) && !tokens.iter().any(|n| makes_a_value(n, source))
 }
 
+/// A macro's tokens spell a reference with `&` and an optional lifetime
+/// (an apostrophe and a name) before `mut`.
+fn borrows_in_tokens(node: tree_sitter::Node) -> bool {
+    let before: Vec<_> = std::iter::successors(node.prev_sibling(), |n| n.prev_sibling())
+        .filter(|n| !n.is_extra())
+        .take(3)
+        .map(|n| n.kind())
+        .collect();
+    matches!(before.as_slice(), ["&", ..] | ["identifier", "'", "&"])
+}
+
 /// What the `mut` at `node` declares, or nothing where it borrows a
 /// place that begins at a binding: `&mut x` changes nothing by itself,
 /// and the binding or the reference it is written of is found where it
@@ -170,18 +181,27 @@ fn is_a_type_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
 /// declaration, and is found here.
 fn declares(node: tree_sitter::Node, source: &str) -> Option<&'static str> {
     let parent = node.parent()?;
-    let borrows = |n: tree_sitter::Node| n.prev_sibling().is_some_and(|p| p.kind() == "&");
     const IN_PLACE: &str = "a mutable reference to a value made in place";
     match parent.kind() {
         "reference_expression" if parent.child_by_field_name("value").is_some_and(is_a_place) => {
             None
         }
         "reference_expression" => Some(IN_PLACE),
-        "token_tree" if borrows(node) && is_a_type_in_tokens(node, source) => {
-            Some("a mutable reference")
+        "token_tree" if borrows_in_tokens(node) => {
+            let after = std::iter::successors(node.next_sibling(), |n| n.next_sibling())
+                .filter(|n| !n.is_extra())
+                .map(|n| n.kind());
+            let receiver = after.take(2).collect::<Vec<_>>();
+            if matches!(receiver.as_slice(), ["self", ")" | ","])
+                || is_a_type_in_tokens(node, source)
+            {
+                Some("a mutable reference")
+            } else if is_a_place_in_tokens(node, source) {
+                None
+            } else {
+                Some(IN_PLACE)
+            }
         }
-        "token_tree" if borrows(node) && is_a_place_in_tokens(node, source) => None,
-        "token_tree" if borrows(node) => Some(IN_PLACE),
         "token_tree" => Some("a `mut` in what a macro is given"),
         "reference_type" | "pointer_type" => Some("a mutable reference"),
         "self_parameter" if source[parent.byte_range()].starts_with('&') => {
@@ -609,6 +629,26 @@ macro_rules! string_schema {
     assert_eq!(
         unjustified(source, &kept),
         vec!["4: a mutable reference has no justification beside it".to_owned()]
+    );
+}
+
+#[test]
+fn a_macro_receiver_is_reported_and_a_field_borrow_is_passed_over() {
+    let source = "\
+macro_rules! methods {
+    () => { impl T {
+        fn bump(&mut self) {
+            take(&mut self.x);
+        }
+        fn borrow<'a>(&'a mut self, n: usize) {}
+    } };
+}";
+    assert_eq!(
+        unjustified(source, &kept),
+        [
+            "3: a mutable reference has no justification beside it",
+            "6: a mutable reference has no justification beside it",
+        ]
     );
 }
 
