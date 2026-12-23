@@ -139,15 +139,10 @@ fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Outpu
     let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
         std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
     });
-    let (runs, appended) =
-        due.iter()
-            .try_fold((Vec::new(), Appended::none()), |(runs, appended), name| {
-                let unready = checkout.as_ref().err();
-                let (run, appended) =
-                    run_after_merge(p, &appended, phase, name, &tip, &dir, unready)?;
-                let runs: Vec<schema::AfterMergeRun> = runs.into_iter().chain([run]).collect();
-                Ok::<_, CliError>((runs, appended))
-            })?;
+    let (runs, appended) = ris::project::each_after(&Appended::none(), &due, |appended, name| {
+        let unready = checkout.as_ref().err();
+        run_after_merge(p, appended, phase, name, &tip, &dir, unready)
+    })?;
     let l = p.load_after(&appended)?;
     let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
     Ok(Output::of(
@@ -425,14 +420,9 @@ fn run_checks(
     stage: CheckStage,
     styling: Styling,
 ) -> Result<(CheckRuns, Appended), CliError> {
-    let (ran, appended) =
-        names
-            .iter()
-            .try_fold((Vec::new(), appended.clone()), |(ran, appended), name| {
-                let (outcome, appended) = run_recorded(p, &appended, item, name, stage)?;
-                let ran: Vec<checks::CheckOutcome> = ran.into_iter().chain([outcome]).collect();
-                Ok::<_, CliError>((ran, appended))
-            })?;
+    let (ran, appended) = ris::project::each_after(appended, names, |appended, name| {
+        run_recorded(p, appended, item, name, stage)
+    })?;
     let said = |passed| {
         if passed {
             styling.passed("passed")

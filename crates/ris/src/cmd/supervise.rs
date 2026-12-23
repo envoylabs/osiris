@@ -17,7 +17,7 @@
 //! itself over to the installed ris (`ris::newer`) on meeting an event
 //! of a kind it does not know, which then carries on from the log.
 
-use std::ops::ControlFlow;
+use std::ops::ControlFlow::{Break, Continue};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::Instant;
@@ -115,14 +115,17 @@ fn rounds(
     lock: &Path,
     round: &dyn Fn(std::fs::File, u64) -> Result<Round, CliError>,
 ) -> (Option<u64>, Result<Round, CliError>) {
-    (0..)
-        .map(|n| match round_lock(p, lock) {
+    ris::repeat::until_break(0, |n| {
+        let ended = match round_lock(p, lock) {
             Ok(Some((held, started))) => (Some(started), round(held, n)),
             Ok(None) => (None, Ok(Round::Another)),
             Err(error) => (None, Err(error)),
-        })
-        .find(|(_, ended)| !matches!(ended, Ok(Round::Again)))
-        .expect("the rounds end only by finding an end")
+        };
+        match ended.1 {
+            Ok(Round::Again) => Continue(n + 1),
+            _ => Break(ended),
+        }
+    })
 }
 
 /// Why the supervisor ends when nothing is left for it, stated once for
@@ -209,15 +212,9 @@ fn last_look(root: &Path) -> Result<bool, CliError> {
 /// until one finds nothing left that the supervisor could do, or fails.
 fn look_while_due(actor: &Actor, root: &Path) -> Result<(), CliError> {
     let first = Look::of(root, Happened::Log)?;
-    let ended = std::iter::repeat(()).try_fold(first, |look, ()| match next_look(actor, look) {
-        Ok(Some(next)) => ControlFlow::Continue(next),
-        Ok(None) => ControlFlow::Break(Ok(())),
-        Err(e) => ControlFlow::Break(Err(e)),
-    });
-    match ended {
-        ControlFlow::Continue(_) => unreachable!("the looks end only by a break"),
-        ControlFlow::Break(result) => result,
-    }
+    ris::repeat::try_until_break(first, |look| {
+        next_look(actor, look).map(|next| next.map_or(Break(()), Continue))
+    })
 }
 
 /// One look at the project: the project, its configuration as it was
@@ -423,10 +420,9 @@ fn start(p: &Project, seat: &AgentName, from: u64) -> Result<String, CliError> {
 // Mutable by interface: `std::process::Child` is waited on, by
 // `try_wait`, through `&mut self`.
 fn begun(p: &Project, seat: &AgentName, from: u64, child: &mut Child) -> Result<Begun, CliError> {
-    std::iter::repeat(())
-        .map(|()| begun_at_a_look(p, seat, from, child))
-        .find_map(Result::transpose)
-        .expect("the looks end only when one finds")
+    ris::repeat::try_until_break(child, |child| {
+        begun_at_a_look(p, seat, from, child).map(|begun| begun.map_or(Continue(child), Break))
+    })
 }
 
 /// One look at whether `seat`'s run has started after event `from`, or

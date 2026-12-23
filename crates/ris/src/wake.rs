@@ -31,6 +31,7 @@
 //! changed is this module's alone.
 
 use std::cell::RefCell;
+use std::ops::ControlFlow::{Break, Continue};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -219,13 +220,14 @@ pub fn follow<S>(
     look: impl Fn(S) -> S,
 ) {
     let change = Change::watch(paths);
-    std::iter::repeat(())
-        .take_while(|()| !stop())
-        .fold(state, |state, ()| {
-            let next = look(state);
-            change.wait(Some(Instant::now() + every));
-            next
-        });
+    crate::repeat::until_break(state, |state| {
+        if stop() {
+            return Break(());
+        }
+        let next = look(state);
+        change.wait(Some(Instant::now() + every));
+        Continue(next)
+    });
 }
 
 #[cfg(test)]

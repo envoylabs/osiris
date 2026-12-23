@@ -181,11 +181,12 @@ pub fn look(p: &Project) -> Result<(Look, Appended), CliError> {
                 .map(|(pushed_at, source)| (phase, pushed_at, source))
         })
         .collect();
-    let (recorded, appended) = arrived.into_iter().try_fold(
-        (Vec::new(), Appended::none()),
-        |(pushes, appended), (phase, pushed_at, source)| {
+    let (recorded, appended) = crate::project::each_after(
+        &Appended::none(),
+        arrived,
+        |appended, (phase, pushed_at, source)| {
             let (_, _, appended) = p.run(
-                &appended,
+                appended,
                 &Command::PhasePushed {
                     phase,
                     pushed_at,
@@ -193,7 +194,7 @@ pub fn look(p: &Project) -> Result<(Look, Appended), CliError> {
                 },
             )?;
             let push = recorded(&l, phase, Some(branch.clone()), pushed_at, source);
-            Ok::<_, CliError>((pushes.into_iter().chain([push]).collect(), appended))
+            Ok::<_, CliError>((push, appended))
         },
     )?;
     let look = Look {

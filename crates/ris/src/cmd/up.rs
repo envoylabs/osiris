@@ -649,13 +649,16 @@ fn bring_up_to_phase(
         return (Vec::new(), appended.clone());
     };
     let settled = settled_commits(l);
-    ris::status::seats(p, l)
+    let seats = ris::status::seats(p, l);
+    let behind = seats
         .iter()
-        .filter(|s| named.contains(&s.seat) && s.role.writes())
-        .fold((Vec::new(), appended.clone()), |(lines, appended), s| {
-            let (line, appended) = seat_up_to_phase(p, &appended, s, &phase, &settled);
-            (lines.into_iter().chain(line).collect(), appended)
-        })
+        .filter(|s| named.contains(&s.seat) && s.role.writes());
+    // No step fails: bringing a seat up says what it could not do in its line.
+    let (lines, appended) = ris::project::each_after(appended, behind, |appended, s| {
+        Ok::<_, std::convert::Infallible>(seat_up_to_phase(p, appended, s, &phase, &settled))
+    })
+    .unwrap_or_else(|never| match never {});
+    (lines.into_iter().flatten().collect(), appended)
 }
 
 /// Bring the worktree of the writing seat `s` up to the phase branch

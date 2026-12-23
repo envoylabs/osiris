@@ -391,17 +391,12 @@ fn ask<I: Input>(
     options: usize,
 ) -> io::Result<(I, Asked)> {
     use std::ops::ControlFlow::{Break, Continue};
-    let ended = std::iter::repeat(()).try_fold(input, |input, ()| {
-        match ask_once(input, out, id, options) {
-            Err(e) => Break(Err(e)),
-            Ok((input, None)) => Continue(input),
-            Ok((input, Some(asked))) => Break(Ok((input, asked))),
-        }
-    });
-    match ended {
-        Break(result) => result,
-        Continue(_) => unreachable!("the prompts end only by a break"),
-    }
+    crate::repeat::try_until_break((input, out), |(input, out)| {
+        ask_once(input, out, id, options).map(|(input, asked)| match asked {
+            None => Continue((input, out)),
+            Some(asked) => Break((input, asked)),
+        })
+    })
 }
 
 /// The prompt once, with the key echoed: what was answered, or `None`
@@ -445,18 +440,15 @@ fn ask_once<I: Input>(
 /// keys are read past is the input's to say.
 fn next_key<I: Input>(input: I, options: usize) -> io::Result<(I, Key)> {
     use std::ops::ControlFlow::{Break, Continue};
-    let ended = std::iter::repeat(()).try_fold(input, |input, ()| match input.key() {
-        Err(e) => Break(Err(e)),
-        Ok((input, None)) => Break(Ok((input, Key::Quit))),
-        Ok((input, Some(c))) => match key(c, options) {
-            Some(k) => Break(Ok((input, k))),
-            None => Continue(input),
-        },
-    });
-    match ended {
-        Break(result) => result,
-        Continue(_) => unreachable!("the reads end only by a break"),
-    }
+    crate::repeat::try_until_break(input, |input| {
+        input
+            .key()
+            .map(|(input, c)| match c.map(|c| key(c, options)) {
+                None => Break((input, Key::Quit)),
+                Some(Some(k)) => Break((input, k)),
+                Some(None) => Continue(input),
+            })
+    })
 }
 
 #[cfg(test)]

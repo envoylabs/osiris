@@ -79,20 +79,13 @@ pub(crate) fn watch(
     // Subscribed before the first look, so a write between that look
     // and the wait still wakes it.
     let change = ris::wake::Change::of(p);
-    let ended = std::iter::repeat(()).try_fold(verified, |(len, head), ()| {
-        match watch_look(p, json, once, len, head) {
-            Ok(Continue(verified)) => {
+    ris::repeat::try_until_break(verified, |(len, head)| {
+        watch_look(p, json, once, len, head).inspect(|looked| {
+            if looked.is_continue() {
                 change.wait(Some(std::time::Instant::now() + interval));
-                Continue(verified)
             }
-            Ok(Break(batch)) => Break(Ok(batch)),
-            Err(e) => Break(Err(e)),
-        }
-    });
-    match ended {
-        Break(ended) => ended,
-        Continue(_) => unreachable!("the fold over an endless run of looks ends only by a break"),
-    }
+        })
+    })
 }
 
 /// One look of `ris watch` at the log, verified so far up to event

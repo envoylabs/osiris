@@ -538,6 +538,23 @@ impl Appended {
     }
 }
 
+/// One step for each of `xs`, in order, each given what the process has
+/// appended so far and giving what it made with what the process has
+/// appended after it: what the steps made, in order, and what the
+/// process has appended once all ran, `appended` being what it had
+/// before. The first step that fails ends them, and its failure is given.
+pub fn each_after<X, T, E>(
+    appended: &Appended,
+    xs: impl IntoIterator<Item = X>,
+    step: impl Fn(&Appended, X) -> Result<(T, Appended), E>,
+) -> Result<(Vec<T>, Appended), E> {
+    xs.into_iter()
+        .try_fold((Vec::new(), appended.clone()), |(made, appended), x| {
+            let (one, appended) = step(&appended, x)?;
+            Ok((made.into_iter().chain([one]).collect(), appended))
+        })
+}
+
 impl Project {
     /// Where the agents' rules live: inside `.osiris/` in a local setup,
     /// at the root otherwise.

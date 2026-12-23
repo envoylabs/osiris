@@ -98,15 +98,12 @@ fn wait_for_turn(
     seat: &str,
 ) -> Result<Appended, CliError> {
     use std::ops::ControlFlow::{Break, Continue};
-    let ended = std::iter::repeat(()).try_fold((None, appended.clone()), |(said, appended), ()| {
-        match line_step(p, &appended, item, seat, said) {
-            Ok((Some(said), appended)) => Continue((said, appended)),
-            Ok((None, appended)) => Break(Ok(appended)),
-            Err(e) => Break(Err(e)),
-        }
-    });
-    // The fold over an endless run of looks ends only by a break.
-    ended.break_value().unwrap_or_else(|| Ok(appended.clone()))
+    ris::repeat::try_until_break((None, appended.clone()), |(said, appended)| {
+        line_step(p, &appended, item, seat, said).map(|(said, appended)| match said {
+            Some(said) => Continue((said, appended)),
+            None => Break(appended),
+        })
+    })
 }
 
 /// One look at the line for `item`'s merge, and what the line's rules

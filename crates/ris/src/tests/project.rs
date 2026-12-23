@@ -286,3 +286,56 @@ fn the_rules_put_the_follow_up_queue_in_the_loop() {
         assert!(said.contains(part), "the rules do not say: {part}");
     }
 }
+
+/// A record of one appended event, the `seq`th of a log.
+fn appended_one(seq: u64) -> Appended {
+    let hash = ris_core::ids::Hash::default();
+    Appended::none().with(&[Event {
+        seq,
+        version: 1,
+        prev: hash,
+        at: 0,
+        structure: ris_core::event::Structure::SetupFault {
+            seat: ris_core::ids::AgentName("heron".into()),
+        },
+        text_hash: hash,
+        salt: None,
+        text: None,
+        hash,
+    }])
+}
+
+/// The numbers of the events in a record, oldest first.
+fn seqs(appended: &Appended) -> Vec<u64> {
+    appended.0.iter().map(|e| e.seq).collect()
+}
+
+#[test]
+fn each_step_is_given_what_the_one_before_appended_and_what_they_made_is_in_order() {
+    let step = |appended: &Appended, x: u64| {
+        let after = appended.with(&appended_one(x).0);
+        Ok::<_, String>((seqs(appended), after))
+    };
+    let (made, appended) = each_after(&appended_one(1), [2, 3], step).unwrap();
+    assert_eq!(made, vec![vec![1], vec![1, 2]]);
+    assert_eq!(seqs(&appended), vec![1, 2, 3]);
+}
+
+#[test]
+fn with_nothing_to_step_over_the_record_is_as_it_was() {
+    let step = |appended: &Appended, (): ()| Ok::<_, String>(((), appended.clone()));
+    let (made, appended) = each_after(&appended_one(1), [], step).unwrap();
+    assert!(made.is_empty());
+    assert_eq!(seqs(&appended), vec![1]);
+}
+
+#[test]
+fn the_first_step_that_fails_ends_the_steps() {
+    let step = |appended: &Appended, x: u64| match x {
+        2 => Err(format!("failed at {x}")),
+        3 => panic!("a step ran after one failed"),
+        _ => Ok((x, appended.clone())),
+    };
+    let ended = each_after(&Appended::none(), [1, 2, 3], step);
+    assert_eq!(ended, Err("failed at 2".to_owned()));
+}
