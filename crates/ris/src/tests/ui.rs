@@ -93,7 +93,7 @@ fn the_lock_is_held_while_its_holder_lives_and_free_once_it_has_gone() {
 /// system. Decisions D-333 and D-334 record that answer, the one
 /// `crate::lock` gives.
 #[test]
-fn the_window_s_lock_answers_as_every_process_s_lock() {
+fn the_window_s_lock_errs_on_a_non_file_and_names_its_owner() {
     let file = lock_in("answers");
     std::fs::create_dir_all(&file).unwrap();
     // A directory is no file to own a lock through.
