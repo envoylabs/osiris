@@ -157,33 +157,22 @@ pub fn cold_start(uses: &[ToolUse]) -> Vec<String> {
 /// three ris commands, and those three where they were not inbox, ready
 /// and report.
 fn first_commands(uses: &[ToolUse]) -> Vec<String> {
-    let (first, faults) = uses.iter().fold(
-        (Vec::<&str>::new(), Vec::<String>::new()),
-        |(first, faults), t| {
-            if first.len() == 3 {
-                return (first, faults);
-            }
-            let subs: Vec<&str> = t
-                .command()
-                .map(|c| {
-                    simple_commands(c)
-                        .into_iter()
-                        .filter_map(ris_subcommand)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if subs.is_empty() {
-                let fault = format!("used {} before running ris inbox, ready and report", t.name);
-                return (first, [faults, vec![fault]].concat());
-            }
-            let room = 3 - first.len();
-            let first = first
-                .into_iter()
-                .chain(subs.into_iter().take(room))
-                .collect();
-            (first, faults)
-        },
-    );
+    let subs: Vec<Vec<&str>> = uses.iter().map(ris_subcommands).collect();
+    let first: Vec<&str> = subs.iter().flatten().copied().take(3).collect();
+    // The uses up to the one that holds the third ris command; all of
+    // them when the run has fewer than three.
+    let before_third = subs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, s)| s.iter().map(move |_| i))
+        .nth(2)
+        .map_or(uses.len(), |i| i + 1);
+    let faults = uses
+        .iter()
+        .zip(&subs)
+        .take(before_third)
+        .filter(|(_, s)| s.is_empty())
+        .map(|(t, _)| format!("used {} before running ris inbox, ready and report", t.name));
     let sorted: Vec<&str> = first.iter().copied().sorted_unstable().collect();
     let order = (sorted != ["inbox", "ready", "report"]).then(|| {
         format!(
@@ -191,20 +180,27 @@ fn first_commands(uses: &[ToolUse]) -> Vec<String> {
             first.join(", ")
         )
     });
-    faults.into_iter().chain(order).collect()
+    faults.chain(order).collect()
+}
+
+/// The ris subcommands a tool use ran, in order; none for a use that
+/// ran no command.
+fn ris_subcommands(t: &ToolUse) -> Vec<&str> {
+    t.command()
+        .map(|c| {
+            simple_commands(c)
+                .into_iter()
+                .filter_map(ris_subcommand)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A status document read before the run's first claim, one fault for
 /// each read.
 fn documents_before_claiming(uses: &[ToolUse]) -> Vec<String> {
     uses.iter()
-        .take_while(|t| {
-            !t.command().is_some_and(|c| {
-                simple_commands(c)
-                    .into_iter()
-                    .any(|s| ris_subcommand(s) == Some("claim"))
-            })
-        })
+        .take_while(|t| !ris_subcommands(t).contains(&"claim"))
         .filter(|t| reads_markdown(t))
         .map(|t| format!("read a document with {} before claiming anything", t.name))
         .collect()

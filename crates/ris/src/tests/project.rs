@@ -3,6 +3,17 @@ use crate::config::Role;
 use crate::written::{add, loaded, open};
 use ris_core::command::Tag;
 
+/// A line is added to an exclude file once, after a newline the file
+/// lacked, and not at all where the file holds it already.
+#[test]
+fn each_line_is_added_once_and_only_where_missing() {
+    assert_eq!(with_lines("", &["a", "b", "a"]), "a\nb\n");
+    assert_eq!(with_lines("x", &["a"]), "x\na\n");
+    assert_eq!(with_lines("x\n", &["a"]), "x\na\n");
+    assert_eq!(with_lines("x\n  a \n", &["a"]), "x\n  a \n");
+    assert_eq!(with_lines("x", &["x"]), "x");
+}
+
 /// Every event of a log is placed in the phase open at it: none before
 /// the first opens and none between a close and the next open, and an
 /// event that opens or closes a phase counts as after its own change.

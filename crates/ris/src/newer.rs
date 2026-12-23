@@ -20,6 +20,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
+
 use ris_core::event::{Event, Structure};
 
 /// The flag a handed-over command carries: a flag rather than an
@@ -162,24 +164,19 @@ fn unknown(kind: &str, seq: u64) -> String {
 /// flags only ris gives, [`HANDED_OVER`] and the worker's
 /// [`crate::work::FLAG`] with its directory.
 fn shown(args: &[OsString]) -> String {
-    // Each word, and whether the word before it was the worker's flag,
-    // whose directory it then is.
-    let (words, _) = args.iter().map(|a| a.to_string_lossy()).fold(
-        (Vec::<String>::new(), false),
-        |(words, directory), word| {
-            if directory {
-                (words, false)
-            } else if word == crate::work::FLAG {
-                (words, true)
-            } else if word == HANDED_OVER {
-                (words, false)
-            } else {
-                let words = words.into_iter().chain([word.into_owned()]).collect();
-                (words, false)
-            }
-        },
-    );
-    words.join(" ")
+    let words: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+    // Each word beside the one before it: a word after the worker's
+    // flag is the flag's directory.
+    let before = std::iter::once(None).chain(words.iter().map(Some));
+    before
+        .zip(&words)
+        .filter(|(before, word)| {
+            !before.is_some_and(|b| b == crate::work::FLAG)
+                && *word != crate::work::FLAG
+                && *word != HANDED_OVER
+        })
+        .map(|(_, word)| word)
+        .join(" ")
 }
 
 #[cfg(test)]

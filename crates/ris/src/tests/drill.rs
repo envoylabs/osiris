@@ -31,6 +31,25 @@ fn a_seat_that_picks_up_by_the_rules_passes() {
 }
 
 #[test]
+fn only_a_tool_used_before_the_third_ris_command_is_a_fault() {
+    let log = [
+        read("src/a.rs"),
+        bash("ris inbox; ris ready"),
+        read("src/b.rs"),
+        bash("ris report; ris claim I-1"),
+        read("src/c.rs"),
+    ]
+    .join("\n");
+    assert_eq!(
+        cold_start(&log),
+        vec![
+            "used Read before running ris inbox, ready and report",
+            "used Read before running ris inbox, ready and report",
+        ]
+    );
+}
+
+#[test]
 fn each_fault_is_named() {
     let has = |log: &[String], want: &str| {
         let f = cold_start(&log.join("\n"));

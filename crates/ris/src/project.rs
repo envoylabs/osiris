@@ -6,6 +6,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
 use ris_core::command::{Command, apply, seal};
 use ris_core::event::{Event, Salt};
 use ris_core::ids::{Actor, AgentName, PhaseId};
@@ -62,19 +63,25 @@ pub fn exclude_locally(root: &Path, lines: &[&str]) -> Result<(), CliError> {
         fs::create_dir_all(parent)?;
     }
     let existing = fs::read_to_string(&path).unwrap_or_default();
-    let excluded = lines.iter().fold(existing, |text, line| {
-        if text.lines().any(|l| l.trim() == *line) {
-            return text;
-        }
-        let sep = if text.is_empty() || text.ends_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        format!("{text}{sep}{line}\n")
-    });
-    fs::write(&path, excluded)?;
+    fs::write(&path, with_lines(&existing, lines))?;
     Ok(())
+}
+
+/// `text` with each of `lines` it does not hold yet added at its end,
+/// once, each on a line of its own.
+fn with_lines(text: &str, lines: &[&str]) -> String {
+    let added: String = lines
+        .iter()
+        .filter(|line| !text.lines().any(|l| l.trim() == **line))
+        .unique()
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let sep = if added.is_empty() || text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{text}{sep}{added}")
 }
 
 /// What a seat that is not an advisor is refused when it tags an item

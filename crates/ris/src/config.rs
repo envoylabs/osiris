@@ -1172,16 +1172,21 @@ fn key_of(line: &str) -> Option<&str> {
     Some(key.trim().trim_matches('"'))
 }
 
-/// `path` with `.` dropped and each `..` taking off the component
-/// before it, without touching the filesystem (the path may not exist).
+/// `path` with `.` dropped and each `..` taking off the name before it,
+/// without touching the filesystem (the path may not exist). A `..` at
+/// the root stays at the root, as the filesystem has it; a `..` with no
+/// name before it, at the start of a relative path or after another
+/// `..`, is kept.
 pub fn normalize(path: &Path) -> PathBuf {
-    path.components().fold(PathBuf::new(), |out, c| match c {
-        Component::CurDir => out,
-        Component::ParentDir => match out.parent() {
-            Some(parent) => parent.to_path_buf(),
-            None => out.join(".."),
-        },
-        other => out.join(other),
+    path.components().fold(PathBuf::new(), |out, c| {
+        match (c, out.components().next_back()) {
+            (Component::CurDir, _) => out,
+            (Component::ParentDir, Some(Component::Normal(_))) => {
+                out.parent().map(Path::to_path_buf).unwrap_or_default()
+            }
+            (Component::ParentDir, Some(Component::RootDir | Component::Prefix(_))) => out,
+            (other, _) => out.join(other),
+        }
     })
 }
 
