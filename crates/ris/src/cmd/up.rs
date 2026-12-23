@@ -14,7 +14,7 @@ use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{ItemState, MessageKind, StopAt};
 
-use super::action::close_checked;
+use super::action::{self, close_checked};
 use super::git::{git, git_identity_missing, rules_changed};
 use super::merge::{RebaseOutlook, rebase_outlook};
 use super::seat::{Outcome, Start, names_in_log, start_of};
@@ -62,7 +62,8 @@ pub(crate) fn up(
     }
     let mut changed: Vec<String> = close_checked(p, actor)?
         .into_iter()
-        .filter(|c| c.contains("closed itself"))
+        .filter(|c| c.outcome == action::Outcome::Closed)
+        .map(|c| c.line)
         .collect();
     let l = p.load()?;
     changed.extend(leave_phase_branch(p, &l)?);

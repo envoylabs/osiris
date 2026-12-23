@@ -116,7 +116,7 @@ pub(crate) fn check(
         by: actor.clone(),
         check: p.text("check", command)?,
     })?;
-    let closed = close_checked(p, actor)?;
+    let closed = lines(close_checked(p, actor)?);
     Ok(Output::of(
         if closed.is_empty() {
             format!("{action} has a check now")
@@ -130,11 +130,36 @@ pub(crate) fn check(
     ))
 }
 
+/// What came of running an open action's check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// It passed, and the action is recorded done.
+    Closed,
+    /// It finished and did not pass; the action stays open.
+    NotYet,
+    /// It ran past the configured limit and was stopped; the action
+    /// stays open.
+    PastLimit,
+}
+
+/// One action's check run: what came of it, and the line that says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Checked {
+    pub(crate) outcome: Outcome,
+    pub(crate) line: String,
+}
+
+/// The lines of `runs`, in order, for a command that prints what each
+/// check did.
+pub(crate) fn lines(runs: Vec<Checked>) -> Vec<String> {
+    runs.into_iter().map(|c| c.line).collect()
+}
+
 /// Run the checks of open person actions, for the person only: their
 /// commands are the person's, run with the person's access. A passing
 /// check records the action done with its output as evidence; one that
-/// fails changes nothing. What happened, one line per action.
-pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<String>, CliError> {
+/// fails changes nothing. What came of each, one for each action.
+pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<Checked>, CliError> {
     if *actor != Actor::Person {
         return Ok(Vec::new());
     }
@@ -146,28 +171,43 @@ pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<String
         .filter(|a| a.state == ris_core::primitives::ActionState::Open)
         .filter_map(|a| a.check.map(|at| (a.id, l.text(at, "check").to_owned())))
         .collect();
-    let mut lines = Vec::new();
     let limit = std::time::Duration::from_secs(p.config.action_check_seconds);
-    for (id, check) in open {
-        let (passed, output) = match checks::run_limited(&p.root, &check, limit)? {
-            checks::Limited::Finished(passed, output) => (passed, output),
-            checks::Limited::TimedOut { kill_fault } => {
-                let mut line = format!(
-                    "{id}: its check ran past {}s, so it does not pass yet",
-                    limit.as_secs()
-                );
-                if let Some(fault) = kill_fault {
-                    line.push_str(&format!(
+    open.into_iter()
+        .map(|(id, check)| check_one(p, id, &check, limit))
+        .collect()
+}
+
+/// Run action `id`'s check, `check`, within `limit`, and record the
+/// action done when it passes.
+fn check_one(
+    p: &mut Project,
+    id: ActionId,
+    check: &str,
+    limit: std::time::Duration,
+) -> Result<Checked, CliError> {
+    match checks::run_limited(&p.root, check, limit)? {
+        checks::Limited::TimedOut { kill_fault } => Ok(Checked {
+            outcome: Outcome::PastLimit,
+            line: format!(
+                "{id}: its check ran past {}s, so it does not pass yet{}",
+                limit.as_secs(),
+                kill_fault
+                    .map(|fault| format!(
                         "\n  what it started may still be running: stopping it failed ({fault})"
-                    ));
-                }
-                lines.push(line);
-                continue;
-            }
-        };
-        if passed {
-            let mut bytes = format!("$ {check}\n").into_bytes();
-            bytes.extend(&output);
+                    ))
+                    .unwrap_or_default()
+            ),
+        }),
+        checks::Limited::Finished(false, _) => Ok(Checked {
+            outcome: Outcome::NotYet,
+            line: format!("{id}: its check does not pass yet"),
+        }),
+        checks::Limited::Finished(true, output) => {
+            let bytes: Vec<u8> = format!("$ {check}\n")
+                .into_bytes()
+                .into_iter()
+                .chain(output)
+                .collect();
             let evidence = p.evidence.put(&bytes)?;
             p.run(&Command::ActionDone {
                 action: id,
@@ -175,12 +215,12 @@ pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<String
                 evidence: vec![evidence],
                 note: Some(p.text("note", "closed by its check")?),
             })?;
-            lines.push(format!("{id} closed itself: its check passed"));
-        } else {
-            lines.push(format!("{id}: its check does not pass yet"));
+            Ok(Checked {
+                outcome: Outcome::Closed,
+                line: format!("{id} closed itself: its check passed"),
+            })
         }
     }
-    Ok(lines)
 }
 
 #[cfg(test)]

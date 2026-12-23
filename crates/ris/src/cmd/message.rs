@@ -9,7 +9,7 @@ use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId};
 use ris_core::primitives::{ItemState, MessageKind};
 
-use super::action::close_checked;
+use super::action::{close_checked, lines};
 use super::git::git;
 
 /// `ris inbox`: the person's decision queue, or an agent's items and
@@ -21,7 +21,7 @@ pub(crate) fn inbox(
     all: bool,
     styling: ris::style::Styling,
 ) -> Result<Output, CliError> {
-    let closed = close_checked(p, actor)?;
+    let closed = lines(close_checked(p, actor)?);
     let l = p.load()?;
     let held = match actor {
         Actor::Agent(seat) => held(p, &l, seat),

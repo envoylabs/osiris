@@ -9,7 +9,7 @@ use ris_core::Refusal;
 use ris_core::ids::{ActionId, Actor, AgentName, ItemId};
 use ris_core::primitives::{ActionState, ItemState};
 
-use super::{check, close_checked, done, raise};
+use super::{Checked, Outcome, check, close_checked, done, raise};
 use crate::cmd::own::{self, add, open};
 
 fn heron() -> Actor {
@@ -187,5 +187,60 @@ fn a_check_that_runs_past_its_limit_does_not_pass_yet() {
             .contains("A-1: its check ran past 1s, so it does not pass yet"),
         "{}",
         summary.text
+    );
+}
+
+/// Each check's outcome is given back as a value beside its line: one
+/// that passes closes its action, one that fails does not pass yet, and
+/// one that runs past the limit is stopped and does not pass yet.
+#[test]
+fn close_checked_gives_each_outcome_as_its_value() {
+    let made = own::project("action-outcomes");
+    let config = made.root.join(".osiris/config.toml");
+    std::fs::write(
+        &config,
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .replace("denylist = []", "denylist = []\naction_check_seconds = 1"),
+    )
+    .unwrap();
+    // Mutable by interface: `ris_core::store::Store::append` takes the
+    // store through `&mut self`, so a command that writes takes its
+    // project so.
+    let mut p = Project::open(&made.root).unwrap();
+    open(&p, "outcomes");
+    let raised = ["true", "false", "sleep 30"].map(|c| {
+        raise(
+            &mut p,
+            &Actor::Person,
+            "wait for it",
+            "it comes",
+            &[],
+            &[],
+            Some(c),
+        )
+        .map(|out| out.text)
+        .unwrap()
+    });
+    assert_eq!(raised[2], "A-3 raised for the person");
+    // The third check waits out the one second limit, which is the
+    // length under test; the command would run far past it.
+    let runs = close_checked(&mut p, &Actor::Person).unwrap();
+    assert_eq!(
+        runs,
+        vec![
+            Checked {
+                outcome: Outcome::Closed,
+                line: "A-1 closed itself: its check passed".to_owned(),
+            },
+            Checked {
+                outcome: Outcome::NotYet,
+                line: "A-2: its check does not pass yet".to_owned(),
+            },
+            Checked {
+                outcome: Outcome::PastLimit,
+                line: "A-3: its check ran past 1s, so it does not pass yet".to_owned(),
+            },
+        ]
     );
 }

@@ -6,7 +6,7 @@ use ris::schema;
 use ris::style::Styling;
 use ris_core::ids::{Actor, ItemId, PhaseId};
 
-use super::action::close_checked;
+use super::action::{close_checked, lines};
 
 pub(crate) fn metrics(p: &Project, id: Option<&str>) -> Result<Output, CliError> {
     let l = p.load()?;
@@ -99,7 +99,7 @@ pub(crate) fn summary(
     all: bool,
     styling: Styling,
 ) -> Result<Output, CliError> {
-    let closed = close_checked(p, actor)?;
+    let closed = lines(close_checked(p, actor)?);
     summary_with(p, actor, all, closed, styling)
 }
 
