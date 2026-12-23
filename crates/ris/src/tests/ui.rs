@@ -82,6 +82,31 @@ fn the_lock_is_held_while_its_holder_lives_and_free_once_it_has_gone() {
     drop(wait_to_take(&file));
 }
 
+/// The window's lock is owned and probed as every process's lock is
+/// (`crate::lock`): a lock file that cannot be opened to be owned is an
+/// error, said as one, and never taken for a window that is open; the
+/// probe answers as `crate::lock::held` does; and the owner names its
+/// process in the file.
+#[test]
+fn the_window_s_lock_answers_as_every_process_s_lock() {
+    let file = lock_in("answers");
+    std::fs::create_dir_all(&file).unwrap();
+    // A directory is no file to own a lock through.
+    assert!(take(&file).is_err(), "an error is said as one");
+    assert!(crate::lock::own(&file).is_err());
+    assert_eq!(held(&file), crate::lock::held(&file));
+
+    let missing = lock_in("answers-missing");
+    assert_eq!(held(&missing), crate::lock::held(&missing));
+    let owner = take(&missing).unwrap().expect("the lock is free");
+    assert_eq!(
+        std::fs::read_to_string(&missing).unwrap(),
+        format!("{}\n", std::process::id())
+    );
+    assert_eq!(held(&missing), crate::lock::held(&missing));
+    drop(owner);
+}
+
 /// Take the lock in `file` once its holder has gone. The test closes
 /// the holder's file to stand for the window's process ending, which
 /// cannot unlock as `crate::lock::let_go` does, so another test's child
