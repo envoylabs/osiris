@@ -1785,10 +1785,10 @@ pub(crate) const PAGE: &str = include_str!("../assets/map.html");
 pub(crate) const D3: &str = include_str!("../assets/d3/d3.v7.9.0.min.js");
 
 /// One self-contained page drawing `doc`. The document is embedded
-/// whole, as JSON in a script element a renderer reads back; `<` is
-/// written as its escape so no text in it can end the element.
+/// whole, as JSON in a script element a renderer reads back, written
+/// as `crate::render::in_script` writes it.
 pub fn page(doc: &serde_json::Value) -> String {
-    let data = doc.to_string().replace('<', "\\u003c");
+    let data = crate::render::in_script(doc);
     PAGE.replacen("/*D3*/", D3, 1)
         .replacen("/*DATA*/", &data, 1)
 }
