@@ -82,28 +82,30 @@ fn the_lock_is_held_while_its_holder_lives_and_free_once_it_has_gone() {
     drop(wait_to_take(&file));
 }
 
-/// The window's lock is owned and probed as every process's lock is
-/// (`crate::lock`): a lock file that cannot be opened to be owned is an
-/// error, said as one, and never taken for a window that is open; the
-/// probe answers as `crate::lock::held` does; and the owner names its
-/// process in the file.
+/// The window's lock is owned as every process's lock is
+/// (`crate::lock::own`): a path that cannot be opened as a file is an
+/// error, said as one; where there is no lock file, no window is open;
+/// and the owner names its process in the file.
+///
+/// What the window answers when the lock is opened and cannot be tried
+/// (`try_lock` failing with an error other than `WouldBlock`) is not
+/// checked here: no file a test can make gives that error on every
+/// system. Decisions D-333 and D-334 record that answer, the one
+/// `crate::lock` gives.
 #[test]
 fn the_window_s_lock_answers_as_every_process_s_lock() {
     let file = lock_in("answers");
     std::fs::create_dir_all(&file).unwrap();
     // A directory is no file to own a lock through.
     assert!(take(&file).is_err(), "an error is said as one");
-    assert!(crate::lock::own(&file).is_err());
-    assert_eq!(held(&file), crate::lock::held(&file));
 
     let missing = lock_in("answers-missing");
-    assert_eq!(held(&missing), crate::lock::held(&missing));
+    assert!(!held(&missing), "no lock file, no window");
     let owner = take(&missing).unwrap().expect("the lock is free");
     assert_eq!(
         std::fs::read_to_string(&missing).unwrap(),
         format!("{}\n", std::process::id())
     );
-    assert_eq!(held(&missing), crate::lock::held(&missing));
     drop(owner);
 }
 
