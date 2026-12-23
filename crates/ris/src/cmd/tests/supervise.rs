@@ -167,6 +167,44 @@ fn only_the_latest_lock_owners_exit_explains_why_it_is_down() {
     }
 }
 
+/// A supervisor handed over to the installed ris records its end against
+/// the start of the run that handed over, so that run is the one shown
+/// as handed over; an end recorded against no start would leave it shown
+/// as ended with no record.
+#[test]
+fn a_handed_over_end_names_the_start_of_the_run_that_handed_over() {
+    use ris_core::event::Structure;
+    use ris_core::primitives::SupervisorEnd;
+
+    let root = project("handed-over");
+    let p = Project::open(&root).unwrap();
+    record(&root, &Command::SupervisorStarted).unwrap();
+    let status = || ris::status::supervisor(&p, &p.load().unwrap());
+    let previous = status().latest_run.unwrap().started;
+    let (_lock, held) = own_lock(&root);
+    super::supervise(&p, &Actor::Person, true, Some(previous)).unwrap();
+    let handed_over: Vec<_> = p
+        .load()
+        .unwrap()
+        .log
+        .iter()
+        .filter_map(|event| match event.structure {
+            Structure::SupervisorEnded {
+                started,
+                reason: SupervisorEnd::HandedOver,
+            } => Some(started),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(handed_over, [Some(previous)]);
+    // The status reads the recorded runs only once no supervisor holds
+    // the lock.
+    ris::lock::let_go(held).unwrap();
+    let run = status().latest_run.unwrap();
+    assert_eq!(run.started, previous);
+    assert_eq!(run.end, Some(SupervisorEnd::HandedOver));
+}
+
 /// The supervisor says it started once: the round after a carry-on owns
 /// the lock again and says nothing of it.
 #[test]
