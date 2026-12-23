@@ -1,9 +1,10 @@
 //! The log itself: `ris verify`, `ris log`, `ris watch`, and what goes
 //! into it or out of it whole, `ris import` and `ris export`.
 
+use std::ops::ControlFlow::{self, Break, Continue};
 use std::path::Path;
 
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
 use ris_core::ids::Actor;
@@ -61,7 +62,7 @@ pub(crate) fn watch(
     // Verify what is there once; after that only what is new.
     let l = p.load()?;
     let start = from.unwrap_or(l.state.len + 1).max(1);
-    let (mut len, mut head) = match start - 1 {
+    let verified = match start - 1 {
         0 => (0, ris_core::ids::Hash::ZERO),
         n => (
             n,
@@ -78,42 +79,68 @@ pub(crate) fn watch(
     // Subscribed before the first look, so a write between that look
     // and the wait still wakes it.
     let change = ris::wake::Change::of(p);
-    loop {
-        let (stored, _) = p.head()?;
-        if stored < len {
-            return Err(CliError::Other(format!(
-                "the log shrank from {len} to {stored} events; it was replaced, not appended to"
-            )));
-        }
-        if stored > len {
-            let new = p.read_from(len + 1)?;
-            let v = ris_core::event::verify_after(len, head, &new)
-                .map_err(ris_core::store::StoreError::Corrupt)?;
-            let lines: Vec<String> = new
-                .iter()
-                .map(|e| serde_json::to_string(e).unwrap())
-                .collect();
-            (len, head) = (v.len, v.head);
-            if once {
-                return Ok(Output::stream(lines.join("\n"), &new));
+    let ended = std::iter::repeat(()).try_fold(verified, |(len, head), ()| {
+        match watch_look(p, json, once, len, head) {
+            Ok(Continue(verified)) => {
+                change.wait(Some(std::time::Instant::now() + interval));
+                Continue(verified)
             }
-            for (line, e) in lines.iter().zip(&new) {
-                if json {
-                    emit(&render::envelope(e).to_string());
-                } else {
-                    emit(line);
-                }
-            }
+            Ok(Break(batch)) => Break(Ok(batch)),
+            Err(e) => Break(Err(e)),
         }
-        change.wait(Some(std::time::Instant::now() + interval));
+    });
+    match ended {
+        Break(ended) => ended,
+        Continue(_) => unreachable!("the fold over an endless run of looks ends only by a break"),
     }
+}
+
+/// One look of `ris watch` at the log, verified so far up to event
+/// `len`, whose hash is `head`: the events after it are verified against
+/// the chain and printed, and the look gives where the log is verified
+/// up to now, to look again from; with `once`, it gives them as the
+/// command's output instead, and the watch ends.
+fn watch_look(
+    p: &Project,
+    json: bool,
+    once: bool,
+    len: u64,
+    head: ris_core::ids::Hash,
+) -> Result<ControlFlow<Output, (u64, ris_core::ids::Hash)>, CliError> {
+    let (stored, _) = p.head()?;
+    if stored < len {
+        return Err(CliError::Other(format!(
+            "the log shrank from {len} to {stored} events; it was replaced, not appended to"
+        )));
+    }
+    if stored == len {
+        return Ok(Continue((len, head)));
+    }
+    let new = p.read_from(len + 1)?;
+    let v = ris_core::event::verify_after(len, head, &new)
+        .map_err(ris_core::store::StoreError::Corrupt)?;
+    let lines: Vec<String> = new
+        .iter()
+        .map(|e| serde_json::to_string(e).unwrap())
+        .collect();
+    if once {
+        return Ok(Break(Output::stream(lines.join("\n"), &new)));
+    }
+    for (line, e) in lines.iter().zip(&new) {
+        if json {
+            emit(&render::envelope(e).to_string());
+        } else {
+            emit(line);
+        }
+    }
+    Ok(Continue((v.len, v.head)))
 }
 
 /// `ris import`: items, standing decisions and open questions from a
 /// TOML file into the open phase, the whole file validated first. With
 /// `dry_run`, validated and reported only. The person's.
 pub(crate) fn import(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     file: &Path,
     dry_run: bool,
@@ -159,9 +186,11 @@ pub(crate) fn import(
     }
     let first_item = l.state.next_item_id().0;
     let first_decision = l.state.next_decision_id().0;
-    for c in &plan.commands {
-        p.run(c)?;
-    }
+    plan.commands
+        .iter()
+        .try_fold(Appended::none(), |appended, c| {
+            p.run(&appended, c).map(|(_, _, appended)| appended)
+        })?;
     let range = |prefix: &str, first: u32, n: usize| match n {
         0 => "none".to_owned(),
         1 => format!("{prefix}-{first}"),

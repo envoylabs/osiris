@@ -1,7 +1,7 @@
 //! `ris audit`: the review queue, a review recorded, and an auditor's
 //! judgement of how closely a changed file should be read.
 
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::Command;
@@ -10,7 +10,7 @@ use ris_core::primitives::{ReviewKind, RiskLevel};
 
 use super::agent_only;
 
-pub(crate) fn pick(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+pub(crate) fn pick(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
     let l = p.load()?;
     let phase = l
@@ -35,21 +35,24 @@ pub(crate) fn pick(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
         p.text("path", &place.path)?;
         p.text("function", &place.function)?;
     }
-    let (_, events) = p.run(&Command::SpotPick {
-        by,
-        phase,
-        previous: l
-            .state
-            .spot_picks
-            .get(&phase)
-            .and_then(|v| v.last().copied()),
-        tip: ris_core::ids::CommitHash(commit.clone()),
-        places: p.text(
-            "places",
-            &serde_json::to_string(&places).expect("place list serializes"),
-        )?,
-        count: places.len(),
-    })?;
+    let (_, events, _) = p.run(
+        &Appended::none(),
+        &Command::SpotPick {
+            by,
+            phase,
+            previous: l
+                .state
+                .spot_picks
+                .get(&phase)
+                .and_then(|v| v.last().copied()),
+            tip: ris_core::ids::CommitHash(commit.clone()),
+            places: p.text(
+                "places",
+                &serde_json::to_string(&places).expect("place list serializes"),
+            )?,
+            count: places.len(),
+        },
+    )?;
     let pick = events[0].seq;
     let data = schema::SpotPick {
         phase,
@@ -65,7 +68,7 @@ pub(crate) fn pick(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
 }
 
 pub(crate) fn finding(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     pick: u64,
     place: usize,
@@ -90,15 +93,18 @@ pub(crate) fn finding(
                 .into(),
         ));
     }
-    let (_, events) = p.run(&Command::SpotFinding {
-        by,
-        phase,
-        pick,
-        place,
-        about,
-        goal: p.text("goal", goal)?,
-        checks: p.checks.for_item(None),
-    })?;
+    let (_, events, _) = p.run(
+        &Appended::none(),
+        &Command::SpotFinding {
+            by,
+            phase,
+            pick,
+            place,
+            about,
+            goal: p.text("goal", goal)?,
+            checks: p.checks.for_item(None),
+        },
+    )?;
     let ris_core::event::Structure::ItemAdded { item, .. } = events[0].structure else {
         unreachable!()
     };
@@ -134,12 +140,15 @@ pub(crate) fn queue(
 }
 
 /// `ris audit <item>`: record that the seat reviewed it.
-pub(crate) fn record(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
+pub(crate) fn record(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
-    p.run(&Command::Audit {
-        item,
-        by: by.clone(),
-    })?;
+    p.run(
+        &Appended::none(),
+        &Command::Audit {
+            item,
+            by: by.clone(),
+        },
+    )?;
     Ok(Output::of(
         format!("{item} reviewed by {by}"),
         &schema::Audit::Recorded(schema::Audited { item, by }),
@@ -150,7 +159,7 @@ pub(crate) fn record(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Out
 /// that kind over the open phase's whole change set, at the tip of its
 /// work now, with the items it `raised` for what it found.
 pub(crate) fn review(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     kind: ReviewKind,
     raised: &[ItemId],
@@ -181,12 +190,15 @@ pub(crate) fn review(
     } else {
         raised.to_vec()
     };
-    let (l, _) = p.run(&Command::RecordReview {
-        by: by.clone(),
-        kind,
-        tip: tip.clone(),
-        raised: raised.clone(),
-    })?;
+    let (l, _, _) = p.run(
+        &Appended::none(),
+        &Command::RecordReview {
+            by: by.clone(),
+            kind,
+            tip: tip.clone(),
+            raised: raised.clone(),
+        },
+    )?;
     let phase = l
         .state
         .open_phase()
@@ -233,7 +245,7 @@ fn changed_on_map(map: &schema::Map, open: PhaseId, path: &str) -> Result<(), Cl
 /// `ris audit --file <path> --risk <level> --reason <why>`: record the
 /// seat's judgement of a file the open phase changed, for the map.
 pub(crate) fn risk(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     path: &str,
     level: Option<RiskLevel>,
@@ -255,12 +267,15 @@ pub(crate) fn risk(
         .id;
     let range = ris::map::range(p, &l, Some(open))?;
     changed_on_map(&ris::map::survey(p, &l, &range)?, open, path)?;
-    p.run(&Command::JudgeRisk {
-        by: by.clone(),
-        level,
-        path: p.text("path", path)?,
-        why: p.text("why", why)?,
-    })?;
+    p.run(
+        &Appended::none(),
+        &Command::JudgeRisk {
+            by: by.clone(),
+            level,
+            path: p.text("path", path)?,
+            why: p.text("why", why)?,
+        },
+    )?;
     let word = ris::map::level_word(level);
     Ok(Output::of(
         format!("{path} judged {word} by {by}; `ris map` shows it to the person"),

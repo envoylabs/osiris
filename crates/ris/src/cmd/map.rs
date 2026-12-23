@@ -136,13 +136,8 @@ pub(crate) fn window(actor: &Actor, file: &Path) -> Result<Output, CliError> {
     }
     #[cfg(feature = "window")]
     {
-        use std::io::Write;
+        use super::ui::say;
         let page = std::fs::read_to_string(file)?;
-        // A reader that has gone is not this command's failure.
-        let say = |line: &str| {
-            let mut out = std::io::stdout();
-            let _ = writeln!(out, "{line}").and_then(|()| out.flush());
-        };
         let Err(why) = ris_window::show("ris map", page, || say(ris::map::SHOWN));
         say(&why);
         Err(CliError::Other(why))

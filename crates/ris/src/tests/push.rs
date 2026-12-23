@@ -57,12 +57,10 @@ fn a_remote_and_branch_named_in_the_configuration_are_read_without_an_upstream()
 #[test]
 fn with_the_key_off_nothing_is_read_or_recorded() {
     let dir = crate::scratch::dir("push-off");
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so `look`, which may record, takes its
-    // project so.
-    let mut p = Project::init(&dir, false).unwrap();
+    let p = Project::init(&dir, false).unwrap();
     assert_eq!(p.config.push.record, PushRecord::Off);
-    let look = look(&mut p).unwrap();
+    let (look, appended) = look(&p).unwrap();
+    assert_eq!(appended, crate::project::Appended::none());
     assert!(look.recorded.is_empty());
     assert_eq!(look.not_read, None);
     let _ = std::fs::remove_dir_all(&dir);

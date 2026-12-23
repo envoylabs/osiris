@@ -3,8 +3,9 @@
 
 use std::path::Path;
 
+use itertools::Itertools;
 use ris::checks;
-use ris::project::{CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris::style::Styling;
@@ -23,23 +24,29 @@ use super::setup::shown_beside;
 /// the merge is recorded, but those `passed` names as passed on the tree
 /// that lands. A refusal is recorded, but one by the core of a merge
 /// that may not start: the supervisor reads a recorded one, and starts
-/// the seat for it. Each check's line is written with `styling`.
+/// the seat for it. `appended` is what the process has appended before
+/// the merge, as the hand-over that ran the item's checks has. Each
+/// check's line is written with `styling`.
 pub(crate) fn merge(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     item: ItemId,
     commit: Option<&str>,
     passed: Option<&Passed>,
     styling: Styling,
 ) -> Result<Output, CliError> {
-    match land(p, item, commit, passed, styling) {
+    match land(p, appended, item, commit, passed, styling) {
         Ok(output) => Ok(output),
         Err(LandingError(reason, error)) => {
             // Recording how the merge ended must preserve the original
             // refusal. Either record takes the merge out of the line.
+            // What the merge appended before it was refused is not at
+            // hand here, and is not needed: a failure of either write is
+            // dropped, and the refusal is what the command fails with.
             if reason != MergeReason::State {
-                let _ = p.run(&Command::MergeRefused { item, reason });
-            } else if in_line(p, item) {
-                let _ = p.run(&Command::MergeLeft { item });
+                let _ = p.run(appended, &Command::MergeRefused { item, reason });
+            } else if in_line(p, appended, item) {
+                let _ = p.run(appended, &Command::MergeLeft { item });
             }
             Err(with_next(item, error))
         }
@@ -68,8 +75,8 @@ fn with_next(item: ItemId, error: CliError) -> CliError {
 
 /// Whether the merge of `item` is in the line of merges; not, where the
 /// log cannot be read.
-fn in_line(p: &Project, item: ItemId) -> bool {
-    p.load()
+fn in_line(p: &Project, appended: &Appended, item: ItemId) -> bool {
+    p.load_after(appended)
         .is_ok_and(|l| ris::merge_line::place(&ris::merge_line::line(&l.log), item).is_some())
 }
 
@@ -81,49 +88,63 @@ const LINE_LOOK: std::time::Duration = ris::supervise::RUN_LOOK;
 /// Wait until the turn of `item`'s merge, held by `seat`, has come: the
 /// merge is asked for where it is not in the line, and waits there for
 /// as long as the merges asked for before it take. It says which merge
-/// it waits for, each time that changes.
-fn wait_for_turn(p: &mut Project, item: ItemId, seat: &str) -> Result<(), CliError> {
+/// it waits for, each time that changes. What the process has appended
+/// once the turn has come is given back, `appended` being what it had
+/// before.
+fn wait_for_turn(
+    p: &Project,
+    appended: &Appended,
+    item: ItemId,
+    seat: &str,
+) -> Result<Appended, CliError> {
     use std::ops::ControlFlow::{Break, Continue};
-    let ended =
-        std::iter::repeat(()).try_fold(None, |said, ()| match line_step(p, item, seat, said) {
-            Ok(Some(said)) => Continue(said),
-            Ok(None) => Break(Ok(())),
+    let ended = std::iter::repeat(()).try_fold((None, appended.clone()), |(said, appended), ()| {
+        match line_step(p, &appended, item, seat, said) {
+            Ok((Some(said), appended)) => Continue((said, appended)),
+            Ok((None, appended)) => Break(Ok(appended)),
             Err(e) => Break(Err(e)),
-        });
+        }
+    });
     // The fold over an endless run of looks ends only by a break.
-    ended.break_value().unwrap_or(Ok(()))
+    ended.break_value().unwrap_or_else(|| Ok(appended.clone()))
 }
 
 /// One look at the line for `item`'s merge, and what the line's rules
 /// say to do ([`ris::merge_line::step`]): `None` when its turn has come,
 /// or the item it last said it waits for (`said`, or the one it has just
-/// named) to look again with.
+/// named) to look again with; and beside it what the process has
+/// appended after the look, `appended` being what it had before.
 fn line_step(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     item: ItemId,
     seat: &str,
     said: Option<ItemId>,
-) -> Result<Option<Option<ItemId>>, CliError> {
+) -> Result<(Option<Option<ItemId>>, Appended), CliError> {
     use ris::merge_line::Step;
-    let l = p.load()?;
+    let l = p.load_after(appended)?;
     let root = p.root.clone();
     let alive = |other: ItemId| ris::work::merging(&root, other);
     let line = ris::merge_line::line(&l.log);
     match ris::merge_line::step(&line, item, &alive) {
-        Step::Go => Ok(None),
+        Step::Go => Ok((None, appended.clone())),
         Step::Ask => {
-            p.run(&Command::MergeAsked {
-                item,
-                seat: ris_core::ids::AgentName(seat.to_owned()),
-            })?;
-            Ok(Some(said))
+            let (_, _, appended) = p.run(
+                appended,
+                &Command::MergeAsked {
+                    item,
+                    seat: ris_core::ids::AgentName(seat.to_owned()),
+                },
+            )?;
+            Ok((Some(said), appended))
         }
         Step::Clear(gone) => {
-            gone.iter().try_for_each(|asked| {
+            let appended = gone.iter().try_fold(appended.clone(), |appended, asked| {
                 eprintln!("{}", ris::render::merge_line::gone(asked.item, &asked.seat));
-                p.run(&Command::MergeLeft { item: asked.item }).map(|_| ())
+                p.run(&appended, &Command::MergeLeft { item: asked.item })
+                    .map(|(_, _, appended)| appended)
             })?;
-            Ok(Some(said))
+            Ok((Some(said), appended))
         }
         Step::Wait { merging } => {
             let waits = ris::status::waits_in(&line, item, ris::project::now_millis())
@@ -133,7 +154,7 @@ fn line_step(
             }
             let deadline = std::time::Instant::now() + LINE_LOOK;
             ris::log_wait::past(p, l.state.len, Some(deadline))?;
-            Ok(Some(Some(merging)))
+            Ok((Some(Some(merging)), appended.clone()))
         }
     }
 }
@@ -177,7 +198,8 @@ pub(super) fn form(error: CliError) -> LandingError {
 }
 
 fn land(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     item: ItemId,
     commit: Option<&str>,
     passed: Option<&Passed>,
@@ -185,21 +207,28 @@ fn land(
 ) -> Result<Output, LandingError> {
     // The item must be done before anything runs or resolves;
     // the core produces the refusal.
-    let l = p.load()?;
+    let l = p.load_after(appended)?;
     if !matches!(
         l.state.items.get(&item).map(|i| &i.state),
         Some(ris_core::primitives::ItemState::Done { .. })
     ) {
-        p.run(&Command::Merge {
-            item,
-            commit: CommitHash(commit.unwrap_or_default().to_owned()),
-        })?;
+        p.run(
+            appended,
+            &Command::Merge {
+                item,
+                commit: CommitHash(commit.unwrap_or_default().to_owned()),
+            },
+        )?;
         unreachable!("the core refuses a merge of an item that is not done");
     }
     let author = last_claimant(&l, item)
         .ok_or_else(|| CliError::Other(format!("{item} has no claim in the log")))?;
-    let (commit, lines) = if same_dir(&p.work, &p.root) {
-        merge_in_main_checkout(p, &l, item, &author, commit, passed, styling)?
+    let (commit, lines, appended) = if same_dir(&p.work, &p.root) {
+        // Width one: the commit is vetted and checked where it stands.
+        let commit = commit_in_main_checkout(p, &l, item, commit)?;
+        let skip = not_again(&p.work, &commit, passed);
+        let (lines, appended) = vet_and_check(p, appended, item, &author, &commit, &skip, styling)?;
+        (commit, lines, appended)
     } else {
         if commit.is_some() {
             return Err(CliError::Other(format!(
@@ -209,17 +238,19 @@ fn land(
             ))
             .into());
         }
-        merge_from_worktree(p, item, &author, passed, styling)?
+        merge_from_worktree(p, appended, item, &author, passed, styling)?
     };
-    let (_, _) = p.run(&Command::Merge {
-        item,
-        commit: CommitHash(commit.clone()),
-    })?;
-    let mut text = lines.join("\n");
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    text.push_str(&format!("{item} merged at {commit}"));
+    p.run(
+        &appended,
+        &Command::Merge {
+            item,
+            commit: CommitHash(commit.clone()),
+        },
+    )?;
+    let text = lines
+        .into_iter()
+        .chain([format!("{item} merged at {commit}")])
+        .join("\n");
     Ok(Output::of(text, &schema::Merged { item, commit }))
 }
 
@@ -232,18 +263,14 @@ fn last_claimant(l: &Loaded, item: ItemId) -> Option<String> {
 }
 
 /// Width one: the commit is already on the phase branch, in the main
-/// checkout. It is `commit`, or HEAD there; it must be the item's one
-/// commit, and it is vetted and checked where it stands. Returns the
-/// commit and the per-check lines.
-fn merge_in_main_checkout(
-    p: &mut Project,
+/// checkout. It is `commit`, or HEAD there, and it must be the item's
+/// one commit. Returns its full hash.
+fn commit_in_main_checkout(
+    p: &Project,
     l: &Loaded,
     item: ItemId,
-    author: &str,
     commit: Option<&str>,
-    passed: Option<&Passed>,
-    styling: Styling,
-) -> Result<(String, Vec<String>), LandingError> {
+) -> Result<String, LandingError> {
     if let Some(phase) = ris::status::phase_branch(p, l) {
         let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
         if here != phase {
@@ -258,9 +285,7 @@ fn merge_in_main_checkout(
         None => checks::git_head(&p.work)?,
     };
     require_one_commit(p, l, item, &commit).map_err(form)?;
-    let skip = not_again(&p.work, &commit, passed);
-    let lines = vet_and_check(p, item, author, &commit, &skip, styling)?;
-    Ok((commit, lines))
+    Ok(commit)
 }
 
 /// The full hash of the commit `name` gives, as git names it, so that
@@ -405,8 +430,8 @@ pub(crate) fn rebase_outlook(dir: &Path, onto: &str) -> RebaseOutlook {
         return RebaseOutlook::Unknown;
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut lines = text.lines();
-    let Some(tree) = lines.next() else {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((tree, conflicts)) = lines.split_first() else {
         return RebaseOutlook::Unknown;
     };
     match out.status.code() {
@@ -417,9 +442,10 @@ pub(crate) fn rebase_outlook(dir: &Path, onto: &str) -> RebaseOutlook {
             Err(_) => RebaseOutlook::Unknown,
         },
         Some(1) => RebaseOutlook::Conflict(
-            lines
+            conflicts
+                .iter()
                 .take_while(|l| !l.is_empty())
-                .map(str::to_owned)
+                .map(|l| (*l).to_owned())
                 .collect(),
         ),
         _ => RebaseOutlook::Unknown,
@@ -451,14 +477,17 @@ fn can_write(path: &Path) -> bool {
 /// Width above one. Under the merge lock: rebase the builder's branch
 /// onto the phase branch, require exactly one commit on top, vet it and
 /// run every check on the combined tree, then fast-forward the phase
-/// branch. Nothing moves unless every step passes.
+/// branch. Nothing moves unless every step passes. Returns the commit,
+/// the per-check lines and what the process has appended by then,
+/// `appended` being what it had before.
 fn merge_from_worktree(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     item: ItemId,
     author: &str,
     passed: Option<&Passed>,
     styling: Styling,
-) -> Result<(String, Vec<String>), LandingError> {
+) -> Result<(String, Vec<String>, Appended), LandingError> {
     // Before the wait for the lock, so a merge that cannot go through
     // is refused at once.
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::BeforeChecks)?;
@@ -467,10 +496,10 @@ fn merge_from_worktree(
     // found when the turn comes is the one that merges, so the worktree
     // is looked at again then. The lock stays as the guard against two
     // merges at once, and against a phase's closing merge.
-    wait_for_turn(p, item, author)?;
+    let appended = wait_for_turn(p, appended, item, author)?;
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::BeforeChecks)?;
     let _lock = merge_lock(p, &item.to_string(), author)?;
-    let l = p.load()?;
+    let l = p.load_after(&appended)?;
     let phase = ris::status::landing_branch(p, &l)?;
     let old =
         git(&p.root, &["rev-parse", &format!("refs/heads/{phase}")]).map_err(CliError::Other)?;
@@ -518,11 +547,11 @@ fn merge_from_worktree(
         let line = format!(
             "{item}: {phase} already holds its commit, with every check passed; recording the merge"
         );
-        return Ok((commit, vec![line]));
+        return Ok((commit, vec![line], appended));
     }
     one_commit_beyond(&count, &phase).map_err(form)?;
     let skip = not_again(&p.work, &commit, passed);
-    let lines = vet_and_check(p, item, author, &commit, &skip, styling)?;
+    let (lines, appended) = vet_and_check(p, &appended, item, author, &commit, &skip, styling)?;
     // The checks ran in this worktree: a change still here when they
     // end means they did not run on the commit alone. This is a second
     // look and not a watch: a change made and undone while they ran is
@@ -530,12 +559,15 @@ fn merge_from_worktree(
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::AfterChecks)?;
     still_at(item, &commit, &checks::git_head(&p.work)?)?;
     // Recorded before the branch moves: `merge_left_unrecorded` reads it.
-    p.run(&Command::MergeChecked {
-        item,
-        commit: CommitHash(commit.clone()),
-    })?;
+    let (_, _, appended) = p.run(
+        &appended,
+        &Command::MergeChecked {
+            item,
+            commit: CommitHash(commit.clone()),
+        },
+    )?;
     move_phase_branch(p, item, &phase, &commit, &old)?;
-    Ok((commit, lines))
+    Ok((commit, lines, appended))
 }
 
 /// Whether the log (`log`, oldest first) says that a merge of `item`

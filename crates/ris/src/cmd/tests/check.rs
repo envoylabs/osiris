@@ -7,20 +7,73 @@
 //! made a git repository; which files are read, and how a line is
 //! scanned, is `ris::exits`'s and is tested there.
 
-use ris::project::CliError;
-use ris_core::ids::{Actor, AgentName};
+use ris::project::{Appended, CliError, Project};
+use ris_core::command::{Command, Rework, Tag};
+use ris_core::ids::{Actor, AgentName, CheckId, ItemId};
 
 use super::{after_merge, left_for_after, scan};
 use crate::cmd::own;
 
+/// `made` opened again with `checks` as its checks file.
+fn with_checks(made: &Project, checks: &str) -> Project {
+    std::fs::write(made.root.join(".osiris/checks.toml"), checks).unwrap();
+    Project::open(&made.root).unwrap()
+}
+
+/// `ris done` records each check's start and then its run, and `ris
+/// after-merge` each check's run in turn: every write after the first
+/// is made by a process that has appended. Where a newer ris writes
+/// after the first, each stops naming it, and is not handed over to be
+/// run from its start.
+#[test]
+fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
+    let p = with_checks(
+        &own::project("done-appended"),
+        "[checks.passes]\ncommand = \"true\"\n",
+    );
+    own::open(&p, "the work");
+    let heron = AgentName("heron".to_owned());
+    own::run(
+        &p,
+        &Command::ItemAdd {
+            goal: p.text("goal", "a task").unwrap(),
+            checks: vec![CheckId("passes".to_owned())],
+            depends_on: Vec::new(),
+            tag: Tag::Open,
+            carries: Vec::new(),
+            reworks: Rework::Unstated,
+        },
+    );
+    let claim = Command::Claim {
+        item: ItemId(1),
+        agent: heron.clone(),
+    };
+    own::run(&p, &claim);
+    own::newer_writes_after(&p, "check_started");
+    let plain = ris::style::Styling::PLAIN;
+    let none = Appended::none();
+    let handed = super::done(&p, &none, &Actor::Agent(heron), ItemId(1), &[], plain);
+    own::stopped_having_appended(handed, &["check_started"]);
+
+    let p = with_checks(
+        &own::project("after-merge-appended"),
+        "[checks.first]\ncommand = \"true\"\nwhen = \"after-merge\"\n\n\
+         [checks.second]\ncommand = \"true\"\nwhen = \"after-merge\"\n",
+    );
+    own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
+    own::commit(&p, &["notes.txt"], "a note");
+    own::open(&p, "the work");
+    own::newer_writes_after(&p, "phase_check_ran");
+    let ran = after_merge(&p, &Actor::Person, ris::after_merge::Again::No);
+    own::stopped_having_appended(ran, &["phase_check_ran"]);
+}
+
 #[test]
 fn a_seat_may_not_run_the_checks_after_merges() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that may record takes its
-    // project so.
-    let mut p = own::project("after-merge-seat");
+    let p = own::project("after-merge-seat");
     let heron = Actor::Agent(AgentName("heron".to_owned()));
-    let why = match after_merge(&mut p, &heron, ris::after_merge::Again::Failed) {
+    let why = match after_merge(&p, &heron, ris::after_merge::Again::Failed) {
         Err(e) => e.to_string(),
         Ok(out) => panic!("a seat ran them: {}", out.text),
     };
@@ -32,12 +85,9 @@ fn a_seat_may_not_run_the_checks_after_merges() {
 /// and says why, whatever the phase holds.
 #[test]
 fn with_no_check_after_merges_nothing_is_run() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that may record takes its
-    // project so.
-    let mut p = own::project("after-merge-none");
+    let p = own::project("after-merge-none");
     own::open(&p, "the work");
-    let out = after_merge(&mut p, &Actor::Person, ris::after_merge::Again::Failed).unwrap();
+    let out = after_merge(&p, &Actor::Person, ris::after_merge::Again::Failed).unwrap();
     assert_eq!(
         out.text,
         "after merges: nothing run: no check in .osiris/checks.toml has `when = \"after-merge\"`"

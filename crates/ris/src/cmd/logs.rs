@@ -1,6 +1,9 @@
 //! `ris logs`: what the seats' agents printed in their latest runs.
 
-use ris::project::{CliError, Project};
+use std::collections::BTreeMap;
+use std::ops::ControlFlow::{Break, Continue};
+
+use ris::project::{CliError, Loaded, Project};
 use ris::render::{self, Output};
 use ris::schema;
 use ris_core::ids::AgentName;
@@ -27,24 +30,28 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         ));
     };
     let asked = ris::status::run_asked(&l, &path, seat);
-    let mut named = false;
-    let mut at = 0;
-    let mut all = Vec::new();
     let used = ris::runner::run_number(&path, seat)
         .and_then(|run| ris::status::run_use(&l, seat, run))
         .map(|u| ris::runner::usage_lines(&u))
         .unwrap_or_default();
-    for shown in used {
+    // Each line is printed as it comes when followed.
+    let print = |lines: &[String]| {
         if follow {
-            emit_line(seat, &shown, json);
+            for shown in lines {
+                emit_line(seat, shown, json);
+            }
         }
-        all.push(shown);
-    }
+    };
+    print(&used);
     // Subscribed before the first read, so output written between a read
     // and the wait still wakes it.
     let change = follow
         .then(|| ris::wake::Change::watch(&[ris::wake::paths(p), vec![path.clone()]].concat()));
-    loop {
+    // One read of the run's file from byte `at` on, `named` being
+    // whether the model it names has been shown: the lines to show,
+    // whether it has been now, where the next read starts, and whether
+    // the run still goes.
+    let read = |named: bool, at: usize| -> Result<(Vec<String>, bool, usize, bool), CliError> {
         // Whether the run is still going is read before the file, so
         // the last read after it stops sees everything it wrote, and
         // only then is a last line without a newline taken as it is.
@@ -55,23 +62,31 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
                 .contains_key(&AgentName(seat.to_owned()));
         let text = std::fs::read_to_string(&path)?;
         let (lines, next) = ris::runner::lines_from(&text, at, !running);
-        at = next;
         let asked = asked.as_ref().map(Option::as_deref);
-        let (shown_lines, now_named) = ris::runner::shown_lines(reads, &lines, asked, named);
-        named = now_named;
-        for shown in shown_lines {
-            if follow {
-                emit_line(seat, &shown, json);
+        let (shown, named) = ris::runner::shown_lines(reads, &lines, asked, named);
+        Ok((shown, named, next, running))
+    };
+    let ended =
+        std::iter::repeat(()).try_fold((false, 0, used), |(named, at, all), ()| {
+            match read(named, at) {
+                Err(e) => Break(Err(e)),
+                Ok((shown, named, at, running)) => {
+                    print(&shown);
+                    let all = [all, shown].concat();
+                    if !running {
+                        return Break(Ok(all));
+                    }
+                    if let Some(change) = &change {
+                        change.wait(None);
+                    }
+                    Continue((named, at, all))
+                }
             }
-            all.push(shown);
-        }
-        if !running {
-            break;
-        }
-        if let Some(change) = &change {
-            change.wait(None);
-        }
-    }
+        });
+    let all: Vec<String> = match ended {
+        Break(all) => all?,
+        Continue(_) => unreachable!("the fold over an endless run of reads ends only by a break"),
+    };
     if follow {
         // Everything has been printed; nothing follows it.
         return Ok(Output::stream::<schema::Logs>(String::new(), &[]));
@@ -113,87 +128,121 @@ pub(crate) fn logs_all(
     json: bool,
     styling: ris::style::Styling,
 ) -> Result<Output, CliError> {
-    let dir = p.runs_dir();
     let seats: Vec<String> = p.config.agents.keys().cloned().collect();
     let width = seats.iter().map(|s| s.len()).max().unwrap_or(0);
-    // Per seat, the run file being read, how far, and whether the model
-    // its output names has been shown at its top.
-    let mut at: std::collections::BTreeMap<String, (std::path::PathBuf, usize, bool)> =
-        std::collections::BTreeMap::new();
-    let mut all = Vec::new();
-    let mut text = Vec::new();
     let change = follow.then(|| ris::wake::Change::of(p));
-    loop {
+    // Carried from one pass over the seats to the next: where each
+    // seat's reading has got to, and every line read so far.
+    let start: (BTreeMap<String, ReadTo>, Vec<SeatLine>) = (BTreeMap::new(), Vec::new());
+    let ended = std::iter::repeat(()).try_fold(start, |(at, all), ()| {
         // As for one seat: who is running is read before the files.
         // The log also says which tool wrote each seat's run.
-        let l = p.load()?;
-        for seat in &seats {
-            let Some(path) = ris::runner::latest_run(&dir, seat) else {
-                continue;
-            };
-            // Followed before it is read, at every read, so output
-            // written after the read wakes the wait.
-            if let Some(change) = &change {
-                change.follow(&path);
-            }
-            let (from, named) = match at.get(seat) {
-                Some((read, n, named)) if *read == path => (*n, *named),
-                _ => (0, false),
-            };
-            let Ok(file) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let live = follow && l.state.running.contains_key(&AgentName(seat.clone()));
-            let (lines, next) = ris::runner::lines_from(&file, from, !live);
-            let reads = ris::status::reads_latest(&l, &dir, seat, &p.config.agents[seat]);
-            let asked = ris::status::run_asked(&l, &path, seat);
-            let asked = asked.as_ref().map(Option::as_deref);
-            let (shown_lines, named) = ris::runner::shown_lines(reads, &lines, asked, named);
-            at.insert(seat.clone(), (path, next, named));
-            for shown in shown_lines {
-                for part in shown.lines() {
-                    // The prefix takes the seat's colour, when styling
-                    // is on; the name stays in it either way.
-                    let prefix = styling.seat(seat, &format!("{seat:<width$} |"));
-                    let prefixed = format!("{prefix} {part}");
-                    let line = schema::SeatLine {
-                        seat: seat.clone(),
-                        line: part.to_owned(),
-                    };
-                    if follow {
-                        if json {
-                            emit(&render::envelope(&schema::Logs::Line(line.clone())).to_string());
-                        } else {
-                            emit(&prefixed);
-                        }
-                    }
-                    all.push(line);
-                    text.push(prefixed);
+        let l = match p.load() {
+            Ok(l) => l,
+            Err(e) => return Break(Err(e)),
+        };
+        let running = |seat: &String| l.state.running.contains_key(&AgentName(seat.clone()));
+        let read: Vec<(String, ReadTo, Vec<SeatLine>)> = seats
+            .iter()
+            .filter_map(|seat| {
+                let live = follow && running(seat);
+                let was = at.get(seat);
+                // The prefix takes the seat's colour, when styling
+                // is on; the name stays in it either way.
+                let prefix = styling.seat(seat, &format!("{seat:<width$} |"));
+                let (to, lines) = seat_read(p, &l, seat, &prefix, live, was, change.as_ref())?;
+                Some((seat.clone(), to, lines))
+            })
+            .collect();
+        if follow {
+            for (line, prefixed) in read.iter().flat_map(|(_, _, lines)| lines) {
+                if json {
+                    emit(&render::envelope(&schema::Logs::Line(line.clone())).to_string());
+                } else {
+                    emit(prefixed);
                 }
             }
         }
-        if !follow
-            || !seats
-                .iter()
-                .any(|s| l.state.running.contains_key(&AgentName(s.clone())))
-        {
-            break;
+        let (places, lines): (Vec<(String, ReadTo)>, Vec<Vec<SeatLine>>) = read
+            .into_iter()
+            .map(|(seat, to, lines)| ((seat, to), lines))
+            .unzip();
+        let all: Vec<SeatLine> = all.into_iter().chain(lines.into_iter().flatten()).collect();
+        if !follow || !seats.iter().any(running) {
+            return Break(Ok(all));
         }
         if let Some(change) = &change {
             change.wait(None);
         }
-    }
+        Continue((at.into_iter().chain(places).collect(), all))
+    });
+    let all = match ended {
+        Break(all) => all?,
+        Continue(_) => unreachable!("the fold over an endless run of passes ends only by a break"),
+    };
     if follow {
         return Ok(Output::stream::<schema::Logs>(String::new(), &[]));
     }
-    if text.is_empty() {
+    if all.is_empty() {
         return Ok(Output::of(
             "no seat has run yet\n  next: `ris up`".to_owned(),
             &schema::Logs::All { lines: Vec::new() },
         ));
     }
-    Ok(Output::of(
-        text.join("\n"),
-        &schema::Logs::All { lines: all },
-    ))
+    let (lines, text): (Vec<schema::SeatLine>, Vec<String>) = all.into_iter().unzip();
+    Ok(Output::of(text.join("\n"), &schema::Logs::All { lines }))
+}
+
+/// Where the reading of a seat's run has got to: the run file being
+/// read, how far, and whether the model its output names has been shown
+/// at its top.
+type ReadTo = (std::path::PathBuf, usize, bool);
+
+/// A line of a seat's run, as data and as text with the seat's prefix.
+type SeatLine = (schema::SeatLine, String);
+
+/// One read of the latest run of `seat`, from where its reading `was`
+/// left where that was in the same file: where it has got to, and the
+/// lines read, each behind `prefix`, the seat's name as its lines carry it.
+/// `live` is whether the run still goes, so that a last line without a
+/// newline is left for the next read. Nothing where the seat has no run
+/// or its file cannot be read. The file is followed by `change`.
+fn seat_read(
+    p: &Project,
+    l: &Loaded,
+    seat: &str,
+    prefix: &str,
+    live: bool,
+    was: Option<&ReadTo>,
+    change: Option<&ris::wake::Change>,
+) -> Option<(ReadTo, Vec<SeatLine>)> {
+    let dir = p.runs_dir();
+    let path = ris::runner::latest_run(&dir, seat)?;
+    // Followed before it is read, at every read, so output
+    // written after the read wakes the wait.
+    if let Some(change) = change {
+        change.follow(&path);
+    }
+    let (from, named) = match was {
+        Some((read, n, named)) if *read == path => (*n, *named),
+        _ => (0, false),
+    };
+    let file = std::fs::read_to_string(&path).ok()?;
+    let (lines, next) = ris::runner::lines_from(&file, from, !live);
+    let reads = ris::status::reads_latest(l, &dir, seat, &p.config.agents[seat]);
+    let asked = ris::status::run_asked(l, &path, seat);
+    let asked = asked.as_ref().map(Option::as_deref);
+    let (shown, named) = ris::runner::shown_lines(reads, &lines, asked, named);
+    let lines = shown
+        .iter()
+        .flat_map(|shown| shown.lines())
+        .map(|part| {
+            let line = schema::SeatLine {
+                seat: seat.to_owned(),
+                line: part.to_owned(),
+            };
+            (line, format!("{prefix} {part}"))
+        })
+        .collect();
+    Some(((path, next, named), lines))
 }

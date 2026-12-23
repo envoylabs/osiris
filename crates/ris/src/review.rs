@@ -7,7 +7,7 @@
 
 use std::io::Write;
 
-use crate::project::{CliError, Loaded, Project};
+use crate::project::{Appended, CliError, Loaded, Project};
 use crate::render::Output;
 use crate::schema;
 use ris_core::command::Command;
@@ -61,7 +61,7 @@ fn short(sha: &str) -> &str {
 /// `styling` how the decisions it walks are written there. With `walk` false (the `--json` form), the decisions are not walked:
 /// those open are listed in the data.
 pub fn run(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     state: &str,
     walk: bool,
@@ -101,15 +101,19 @@ pub fn run(
     }
     // The decisions, as `ris decide` walks them.
     let before = crate::decide::queue(&l);
-    if walk && !before.is_empty() {
+    // What the process has appended in taking decisions.
+    let appended = if walk && !before.is_empty() {
         writeln!(out, "the open decisions, one at a time:")?;
-        let walked = crate::decide::walk_stdin_to(p, actor, out, styling)?;
+        let (walked, appended) = crate::decide::walk_stdin_to(p, actor, out, styling)?;
         writeln!(out, "{}\n", walked.text.trim())?;
-    }
-    let open = crate::decide::queue(&p.load()?);
-    let taken = before.into_iter().filter(|d| !open.contains(d)).collect();
+        appended
+    } else {
+        Appended::none()
+    };
     // The change set, ranked by risk.
-    let l = p.load()?;
+    let l = p.load_after(&appended)?;
+    let open = crate::decide::queue(&l);
+    let taken = before.into_iter().filter(|d| !open.contains(d)).collect();
     let (map, tip, list) = match crate::map::range(p, &l, Some(phase)) {
         Ok(range) => {
             let map = crate::map::build(p, &l, &range, &crate::colour::Syntaxes::load())?;
@@ -125,14 +129,17 @@ pub fn run(
             format!("no change set to show: {}", e.to_string().trim()),
         ),
     };
-    p.run(&Command::PhaseReview {
-        by: actor.clone(),
-        tip: tip.clone(),
-    })?;
+    let (_, _, appended) = p.run(
+        &appended,
+        &Command::PhaseReview {
+            by: actor.clone(),
+            tip: tip.clone(),
+        },
+    )?;
     let at = tip
         .as_ref()
         .map_or(String::new(), |c| format!(" at {}", short(&c.0)));
-    let l = p.load()?;
+    let l = p.load_after(&appended)?;
     let reviews = crate::reviews::standing(&l, phase);
     let raised = crate::reviews::raised(&l, phase);
     let spot_check = crate::spot::standing(&l, phase);

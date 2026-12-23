@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use ris::checks;
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
@@ -16,7 +16,7 @@ use super::id_list;
 /// items it blocks or informs, with a check that closes it if one is
 /// given.
 pub(crate) fn raise(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     what: &str,
     done_when: &str,
@@ -32,20 +32,26 @@ pub(crate) fn raise(
         ));
     }
     let check = check.map(|c| p.text("check", c)).transpose()?;
-    let (l, events) = p.run(&Command::RaiseAction {
-        by: actor.clone(),
-        what: p.text("what", what)?,
-        done_when: p.text("done_when", done_when)?,
-        blocks: blocks.to_vec(),
-        informs: informs.to_vec(),
-    })?;
+    let (l, events, raised) = p.run(
+        &Appended::none(),
+        &Command::RaiseAction {
+            by: actor.clone(),
+            what: p.text("what", what)?,
+            done_when: p.text("done_when", done_when)?,
+            blocks: blocks.to_vec(),
+            informs: informs.to_vec(),
+        },
+    )?;
     let id = *l.state.actions.last().expect("just raised").0;
     if let Some(check) = check {
-        p.run(&Command::SetActionCheck {
-            action: id,
-            by: actor.clone(),
-            check,
-        })?;
+        p.run(
+            &raised,
+            &Command::SetActionCheck {
+                action: id,
+                by: actor.clone(),
+                check,
+            },
+        )?;
     }
     let blocked: Vec<String> = events
         .iter()
@@ -54,13 +60,12 @@ pub(crate) fn raise(
             _ => None,
         })
         .collect();
-    let mut text = format!("{id} raised for the person");
-    if !blocked.is_empty() {
-        text.push_str(&format!(
-            "; {} set aside until it is done",
-            blocked.join(", ")
-        ));
-    }
+    let aside = if blocked.is_empty() {
+        String::new()
+    } else {
+        format!("; {} set aside until it is done", blocked.join(", "))
+    };
+    let text = format!("{id} raised for the person{aside}");
     Ok(Output::of(
         text,
         &schema::ActionRaised {
@@ -73,7 +78,7 @@ pub(crate) fn raise(
 /// `ris action done`: record a person action done, with evidence or a
 /// note.
 pub(crate) fn done(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     action: ActionId,
     evidence: &[PathBuf],
@@ -84,12 +89,15 @@ pub(crate) fn done(
         .iter()
         .map(|file| p.evidence.put_file(file))
         .collect::<Result<Vec<_>, _>>()?;
-    let (_, events) = p.run(&Command::ActionDone {
-        action,
-        by: actor.clone(),
-        evidence: ids,
-        note,
-    })?;
+    let (_, events, _) = p.run(
+        &Appended::none(),
+        &Command::ActionDone {
+            action,
+            by: actor.clone(),
+            evidence: ids,
+            note,
+        },
+    )?;
     let ready: Vec<ItemId> = events
         .iter()
         .filter_map(|e| match &e.structure {
@@ -97,26 +105,32 @@ pub(crate) fn done(
             _ => None,
         })
         .collect();
-    let mut text = format!("{action} done");
-    if !ready.is_empty() {
-        text.push_str(&format!("; ready again: {}", id_list(&ready)));
-    }
+    let again = if ready.is_empty() {
+        String::new()
+    } else {
+        format!("; ready again: {}", id_list(&ready))
+    };
+    let text = format!("{action} done{again}");
     Ok(Output::of(text, &schema::ActionDone { action, ready }))
 }
 
 /// `ris action check`: give an open action a check, and run it.
 pub(crate) fn check(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     action: ActionId,
     command: &str,
 ) -> Result<Output, CliError> {
-    p.run(&Command::SetActionCheck {
-        action,
-        by: actor.clone(),
-        check: p.text("check", command)?,
-    })?;
-    let closed = lines(close_checked(p, actor)?);
+    let (_, _, set) = p.run(
+        &Appended::none(),
+        &Command::SetActionCheck {
+            action,
+            by: actor.clone(),
+            check: p.text("check", command)?,
+        },
+    )?;
+    let (runs, _) = close_checked(p, &set, actor)?;
+    let closed = lines(runs);
     Ok(Output::of(
         if closed.is_empty() {
             format!("{action} has a check now")
@@ -158,12 +172,18 @@ pub(crate) fn lines(runs: Vec<Checked>) -> Vec<String> {
 /// Run the checks of open person actions, for the person only: their
 /// commands are the person's, run with the person's access. A passing
 /// check records the action done with its output as evidence; one that
-/// fails changes nothing. What came of each, one for each action.
-pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<Checked>, CliError> {
+/// fails changes nothing. What came of each, one for each action, and
+/// what the process has appended once they ran, `appended` being what
+/// it had before.
+pub(crate) fn close_checked(
+    p: &Project,
+    appended: &Appended,
+    actor: &Actor,
+) -> Result<(Vec<Checked>, Appended), CliError> {
     if *actor != Actor::Person {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), appended.clone()));
     }
-    let l = p.load()?;
+    let l = p.load_after(appended)?;
     let open: Vec<(ActionId, String)> = l
         .state
         .actions
@@ -172,53 +192,63 @@ pub(crate) fn close_checked(p: &mut Project, actor: &Actor) -> Result<Vec<Checke
         .filter_map(|a| a.check.map(|at| (a.id, l.text(at, "check").to_owned())))
         .collect();
     let limit = std::time::Duration::from_secs(p.config.action_check_seconds);
-    open.into_iter()
-        .map(|(id, check)| check_one(p, id, &check, limit))
-        .collect()
+    open.iter().try_fold(
+        (Vec::new(), appended.clone()),
+        |(runs, appended), (id, check)| {
+            let (run, appended) = check_one(p, &appended, *id, check, limit)?;
+            Ok((runs.into_iter().chain([run]).collect(), appended))
+        },
+    )
 }
 
 /// Run action `id`'s check, `check`, within `limit`, and record the
-/// action done when it passes.
+/// action done when it passes: what came of it, and what the process
+/// has appended after it, `appended` being what it had before.
 fn check_one(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     id: ActionId,
     check: &str,
     limit: std::time::Duration,
-) -> Result<Checked, CliError> {
+) -> Result<(Checked, Appended), CliError> {
     match checks::run_limited(&p.root, check, limit)? {
-        checks::Limited::TimedOut { kill_fault } => Ok(Checked {
-            outcome: Outcome::PastLimit,
-            line: format!(
-                "{id}: its check ran past {}s, so it does not pass yet{}",
-                limit.as_secs(),
-                kill_fault
-                    .map(|fault| format!(
-                        "\n  what it started may still be running: stopping it failed ({fault})"
-                    ))
-                    .unwrap_or_default()
-            ),
-        }),
-        checks::Limited::Finished(false, _) => Ok(Checked {
-            outcome: Outcome::NotYet,
-            line: format!("{id}: its check does not pass yet"),
-        }),
+        checks::Limited::TimedOut { kill_fault } => {
+            let running = kill_fault.map_or_else(String::new, |fault| {
+                format!("\n  what it started may still be running: stopping it failed ({fault})")
+            });
+            let line = format!(
+                "{id}: its check ran past {}s, so it does not pass yet{running}",
+                limit.as_secs()
+            );
+            let outcome = Outcome::PastLimit;
+            Ok((Checked { outcome, line }, appended.clone()))
+        }
+        checks::Limited::Finished(false, _) => Ok((
+            Checked {
+                outcome: Outcome::NotYet,
+                line: format!("{id}: its check does not pass yet"),
+            },
+            appended.clone(),
+        )),
         checks::Limited::Finished(true, output) => {
-            let bytes: Vec<u8> = format!("$ {check}\n")
-                .into_bytes()
-                .into_iter()
-                .chain(output)
-                .collect();
+            let bytes = [format!("$ {check}\n").as_bytes(), &output].concat();
             let evidence = p.evidence.put(&bytes)?;
-            p.run(&Command::ActionDone {
-                action: id,
-                by: Actor::Person,
-                evidence: vec![evidence],
-                note: Some(p.text("note", "closed by its check")?),
-            })?;
-            Ok(Checked {
-                outcome: Outcome::Closed,
-                line: format!("{id} closed itself: its check passed"),
-            })
+            let (_, _, appended) = p.run(
+                appended,
+                &Command::ActionDone {
+                    action: id,
+                    by: Actor::Person,
+                    evidence: vec![evidence],
+                    note: Some(p.text("note", "closed by its check")?),
+                },
+            )?;
+            Ok((
+                Checked {
+                    outcome: Outcome::Closed,
+                    line: format!("{id} closed itself: its check passed"),
+                },
+                appended,
+            ))
         }
     }
 }

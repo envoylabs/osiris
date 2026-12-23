@@ -53,9 +53,11 @@ pub(crate) fn hold(p: &Project, actor: &Actor, view: View) -> Result<Output, Cli
 }
 
 /// A line of output. A reader that has gone is not this command's
-/// failure: `ris ui` reads the first line and leaves.
-fn say(line: &str) {
+/// failure: what started the command reads the first line and leaves.
+pub(super) fn say(line: &str) {
     use std::io::Write;
+    // Mutable by interface: `std::io::Write` writes and flushes through
+    // `&mut self`.
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }

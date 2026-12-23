@@ -26,7 +26,7 @@ use serde_json::Value;
 fn record(dir: &Path, step: &Step) {
     Project::open(dir)
         .unwrap()
-        .run(step)
+        .run(&ris::project::Appended::none(), step)
         .unwrap_or_else(|e| panic!("{:?}: {e}", step.kind()));
 }
 

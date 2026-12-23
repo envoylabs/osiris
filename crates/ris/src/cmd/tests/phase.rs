@@ -13,12 +13,9 @@ use crate::cmd::own::{self, add, run};
 
 /// What `command`, run on `p`, is refused with; it writes nothing to the
 /// log.
-// Mutable by interface: `ris_core::store::Store::append` takes the
-// store through `&mut self`, so a command that writes takes its
-// project so.
 fn refused(
-    p: &mut Project,
-    command: impl FnOnce(&mut Project) -> Result<ris::render::Output, CliError>,
+    p: &Project,
+    command: impl FnOnce(&Project) -> Result<ris::render::Output, CliError>,
 ) -> String {
     let before = p.load().unwrap().log.len();
     let why = match command(p) {
@@ -34,26 +31,23 @@ fn refused(
 /// time with no offset are refused.
 #[test]
 fn a_push_is_recorded_by_hand_for_a_closed_phase_once() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("phase-pushed");
+    let p = own::project("phase-pushed");
     own::open(&p, "the work");
     let at = Some("2030-01-01T00:00:00Z");
-    let why = refused(&mut p, |p| super::pushed(p, PhaseId(1), at));
+    let why = refused(&p, |p| super::pushed(p, PhaseId(1), at));
     assert!(why.contains("P-1 is not closed"), "{why}");
     own::run(&p, &Command::PhaseClose);
-    let why = refused(&mut p, |p| super::pushed(p, PhaseId(1), Some("today")));
+    let why = refused(&p, |p| super::pushed(p, PhaseId(1), Some("today")));
     assert!(why.contains("is not a time"), "{why}");
 
-    let recorded = super::pushed(&mut p, PhaseId(1), at).unwrap().json;
+    let recorded = super::pushed(&p, PhaseId(1), at).unwrap().json;
     assert_eq!(recorded["source"], "by_hand");
     assert_eq!(recorded["pushed_at_ms"], 1_893_456_000_000_u64);
     assert_eq!(recorded["branch"], serde_json::Value::Null);
 
-    let why = refused(&mut p, |p| super::pushed(p, PhaseId(1), at));
+    let why = refused(&p, |p| super::pushed(p, PhaseId(1), at));
     assert!(why.contains("already recorded"), "{why}");
-    let why = refused(&mut p, |p| super::pushed(p, PhaseId(9), at));
+    let why = refused(&p, |p| super::pushed(p, PhaseId(9), at));
     assert!(why.contains("no phase P-9"), "{why}");
 }
 
@@ -160,11 +154,8 @@ fn project_with(name: &str, setting: &str) -> Project {
 /// close while that item is unmerged, and may once it is superseded.
 #[test]
 fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = project_with("phase-docs-on", "docs_item = true");
-    let out = open(&mut p, "with docs", false, None).unwrap();
+    let p = project_with("phase-docs-on", "docs_item = true");
+    let out = open(&p, "with docs", false, None).unwrap();
     assert!(
         out.text
             .contains("\n  I-1 brings the docs up to date; close waits for it"),
@@ -182,7 +173,7 @@ fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
         "every declared check"
     );
 
-    let why = refused(&mut p, close_unreviewed);
+    let why = refused(&p, close_unreviewed);
     assert!(
         why.contains("refused: I-1 (the docs) is not merged"),
         "{why}"
@@ -198,14 +189,11 @@ fn a_phase_opens_with_its_docs_item_and_closes_only_with_it_settled() {
             actor: Actor::Person,
         },
     );
-    close_unreviewed(&mut p).unwrap();
+    close_unreviewed(&p).unwrap();
 }
 
 /// `ris phase close --unreviewed --skip-reviews`.
-// Mutable by interface: `ris_core::store::Store::append` takes the
-// store through `&mut self`, so the close, which writes, takes its
-// project so.
-fn close_unreviewed(p: &mut Project) -> Result<ris::render::Output, CliError> {
+fn close_unreviewed(p: &Project) -> Result<ris::render::Output, CliError> {
     super::close(
         p,
         true,
@@ -221,43 +209,29 @@ fn close_unreviewed(p: &mut Project) -> Result<ris::render::Output, CliError> {
 /// a project whose closing merge is made here.
 #[test]
 fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("phase-close-refused");
+    let p = own::project("phase-close-refused");
     own::open(&p, "the work");
-    let why = refused(&mut p, |p| {
-        super::close(p, true, &[], true, None, ris::style::Styling::PLAIN)
-    });
+    let plain = ris::style::Styling::PLAIN;
+    let why = refused(&p, |p| super::close(p, true, &[], true, None, plain));
     assert!(why.contains("refused: P-1 has had no "), "{why}");
 
     let all = ris::reviews::skipped(true, [false; 3]);
-    let why = refused(&mut p, |p| {
-        super::close(
-            p,
-            true,
-            &all,
-            true,
-            Some("abc123"),
-            ris::style::Styling::PLAIN,
-        )
+    let why = refused(&p, |p| {
+        super::close(p, true, &all, true, Some("abc123"), plain)
     });
     assert!(
         why.contains("refused: --merged-at names a merge made elsewhere"),
         "{why}"
     );
-    close_unreviewed(&mut p).unwrap();
+    close_unreviewed(&p).unwrap();
 }
 
 /// A name for the phase's branch is refused where phase branches are
 /// off, and the phase is not opened.
 #[test]
 fn a_phase_is_not_opened_on_a_named_branch_where_phase_branches_are_off() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = project_with("phase-branches-off", "phase_branches = false");
-    let why = refused(&mut p, |p| open(p, "the work", false, Some("feature/x")));
+    let p = project_with("phase-branches-off", "phase_branches = false");
+    let why = refused(&p, |p| open(p, "the work", false, Some("feature/x")));
     assert!(why.contains("refused: phase branches are off"), "{why}");
 }
 
@@ -265,16 +239,13 @@ fn a_phase_is_not_opened_on_a_named_branch_where_phase_branches_are_off() {
 /// of one, and nothing about the docs holds its close.
 #[test]
 fn a_phase_opens_with_no_docs_item_where_it_is_turned_off() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = project_with("phase-docs-off", "docs_item = false");
-    let out = open(&mut p, "without docs", false, None).unwrap();
+    let p = project_with("phase-docs-off", "docs_item = false");
+    let out = open(&p, "without docs", false, None).unwrap();
     assert!(!out.text.contains("docs up to date"), "{}", out.text);
     assert!(out.json["docs_item"].is_null(), "{}", out.json);
     let l = p.load().unwrap();
     assert!(l.state.items.is_empty());
-    close_unreviewed(&mut p).unwrap();
+    close_unreviewed(&p).unwrap();
 }
 
 /// A phase opens with the items tagged for it and says so, or, opened
@@ -286,14 +257,11 @@ fn a_phase_opens_with_no_docs_item_where_it_is_turned_off() {
 fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the_rest() {
     use ris_core::command::Tag;
     use ris_core::ids::AgentName;
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = project_with("phase-tagged", "docs_item = false");
+    let p = project_with("phase-tagged", "docs_item = false");
     own::add_for(&p, "one", Tag::Phase(PhaseId(1)));
     own::add_for(&p, "two", Tag::Phase(PhaseId(1)));
     own::add_for(&p, "later", Tag::Phase(PhaseId(2)));
-    let out = open(&mut p, "first", false, None).unwrap();
+    let out = open(&p, "first", false, None).unwrap();
     assert!(
         out.text.contains("\n  2 item(s) tagged for it are in it:"),
         "{}",
@@ -308,7 +276,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
             agent: AgentName("heron".to_owned()),
         },
     );
-    let out = close_unreviewed(&mut p).unwrap();
+    let out = close_unreviewed(&p).unwrap();
     // The close's data carries the phase's tally, as `ris report` gives
     // it: I-3, added with no phase open, is carried over too
     // (`render::report::tally`).
@@ -336,7 +304,7 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
         [None, None, Some(PhaseId(2))]
     );
 
-    let out = open(&mut p, "second", true, None).unwrap();
+    let out = open(&p, "second", true, None).unwrap();
     assert!(
         out.text
             .contains("\n  1 item(s) tagged for it moved on to P-3:"),
@@ -357,11 +325,8 @@ fn a_phase_opens_with_its_tagged_items_or_moves_them_on_and_its_close_untags_the
 /// on purpose.
 #[test]
 fn a_phase_is_not_opened_while_the_denylist_is_empty() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("phase-denylist-empty");
-    let why = refused(&mut p, |p| open(p, "the work", false, None));
+    let p = own::project("phase-denylist-empty");
+    let why = refused(&p, |p| open(p, "the work", false, None));
     assert!(
         why.contains("the denylist in .osiris/config.toml is empty")
             && why.contains("or set confirm_empty_denylist = true"),
@@ -430,4 +395,44 @@ fn the_closing_merge_says_where_it_landed_what_it_deleted_and_what_it_rendered()
          closing merge: rendered AGENTS.md from the rules and docs/project.md, which the \
          phase changed; the merge carries it"
     );
+}
+
+/// `ris phase open` writes the opening and then the docs item, `ris
+/// phase review` records the review and then reads the log, and `ris
+/// phase close` records what it goes without and then the close: what
+/// follows the first write is done by a process that has appended.
+/// Where a newer ris writes in between, each stops naming its first
+/// write, and is not handed over to be run from its start.
+#[test]
+fn an_open_a_review_and_a_close_carry_what_they_appended() {
+    use ris_core::primitives::ReviewKind;
+
+    let p = project_with("phase-open-appended", "docs_item = true");
+    own::newer_writes_after(&p, "phase_opened");
+    own::stopped_having_appended(open(&p, "with docs", false, None), &["phase_opened"]);
+
+    let p = own::project("phase-review-appended");
+    own::open(&p, "the work");
+    own::newer_writes_after(&p, "phase_reviewed");
+    let reviewed = super::review(&p, &Actor::Person, true, ris::style::Styling::PLAIN);
+    own::stopped_having_appended(reviewed, &["phase_reviewed"]);
+
+    // Each of the three reviews is recorded, so the close goes without
+    // the spot check alone, and records that in one event.
+    let p = own::project("phase-close-appended");
+    own::open(&p, "the work");
+    for kind in ReviewKind::ALL {
+        run(
+            &p,
+            &Command::RecordReview {
+                by: ris_core::ids::AgentName("wren".to_owned()),
+                kind,
+                tip: None,
+                raised: Vec::new(),
+            },
+        );
+    }
+    own::newer_writes_after(&p, "review_skipped");
+    let closed = super::close(&p, true, &[], true, None, ris::style::Styling::PLAIN);
+    own::stopped_having_appended(closed, &["review_skipped"]);
 }

@@ -1386,10 +1386,7 @@ fn run(cli: &Cli, styling: Styling) -> Result<Output, CliError> {
 /// The command `cli` run by `actor` in `p`: refuse what the seat's role
 /// rules out before anything else, and call the function named for the
 /// command, handing `styling` to each that prints in colour.
-// Mutable by interface: `ris::project::Project::run` appends to the
-// store through `&mut self`, and the commands dispatched here take the
-// project so.
-fn run_as(cli: &Cli, mut p: Project, actor: &Actor, styling: Styling) -> Result<Output, CliError> {
+fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Output, CliError> {
     cmd::role::forbidden_by_role(&p, actor, &cli.command)?;
     if let Cmd::Window { file } = &cli.command {
         return cmd::map::window(actor, file);
@@ -1411,7 +1408,7 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor, styling: Styling) -> Result<
         );
         cmd::install::catch_up(&p, cfg, closing)?;
     }
-    let (p, json) = (&mut p, cli.json);
+    let (p, json) = (&p, cli.json);
 
     match &cli.command {
         Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),
@@ -1491,7 +1488,8 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor, styling: Styling) -> Result<
         }
         Cmd::Merge { item, commit } => {
             cmd::work::begun(p, actor, *item, ris::work::Kind::Merge)?;
-            cmd::merge::merge(p, *item, commit.as_deref(), None, styling)
+            let none = ris::project::Appended::none();
+            cmd::merge::merge(p, &none, *item, commit.as_deref(), None, styling)
         }
         Cmd::Check { names } => cmd::check::check(p, names, styling),
         Cmd::Tool { name: None, .. } => cmd::tool::list(p),
@@ -1621,7 +1619,7 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
 }
 
 /// `ris seat <action>`.
-fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Output, CliError> {
+fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Output, CliError> {
     match action {
         SeatCmd::Add {
             name,
@@ -1685,7 +1683,7 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
 
 /// `ris phase <action>`.
 fn phase(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     json: bool,
     action: &PhaseCmd,
@@ -1725,7 +1723,7 @@ fn phase(
 }
 
 /// `ris item <action>`.
-fn item(p: &mut Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError> {
+fn item(p: &Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError> {
     match action {
         ItemCmd::Add(a) => cmd::item::add(p, actor, a),
         ItemCmd::Phase { item, phase } => cmd::item::tag(p, actor, *item, phase.0),
@@ -1737,7 +1735,7 @@ fn item(p: &mut Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliE
 }
 
 /// `ris action <action>`.
-fn person_action(p: &mut Project, actor: &Actor, action: &ActionCmd) -> Result<Output, CliError> {
+fn person_action(p: &Project, actor: &Actor, action: &ActionCmd) -> Result<Output, CliError> {
     match action {
         ActionCmd::Raise {
             what,

@@ -23,7 +23,7 @@ use std::process::Child;
 use std::time::Instant;
 
 use ris::log_wait::Moved;
-use ris::project::{CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris::supervise::{Act, AfterMerge, Happened, Looks, Plan};
@@ -52,7 +52,7 @@ pub(crate) fn supervise(
     }
     if handed_over {
         record(
-            &p.root,
+            p,
             &Command::SupervisorEnded {
                 started: previous,
                 reason: SupervisorEnd::HandedOver,
@@ -67,7 +67,7 @@ pub(crate) fn supervise(
     };
     let ended = result.map_err(|error| handed_on(error, started));
     if let Some(reason) = end_record(&ended)
-        && let Err(error) = record(&p.root, &Command::SupervisorEnded { started, reason })
+        && let Err(error) = record(p, &Command::SupervisorEnded { started, reason })
     {
         if ended.is_ok() {
             return Err(error);
@@ -89,7 +89,7 @@ fn first_round_lock(p: &Project, lock: &Path) -> Result<Option<(std::fs::File, u
     let Some(held) = ris::lock::own(lock)? else {
         return Ok(None);
     };
-    let (_, events) = Project::open(&p.root)?.run(&Command::SupervisorStarted)?;
+    let (_, events, _) = p.run(&Appended::none(), &Command::SupervisorStarted)?;
     Ok(Some((held, events[0].seq)))
 }
 
@@ -295,12 +295,15 @@ fn plan_of(look: &Look) -> Plan {
     )
 }
 
-/// Record `command` in the log of the project in `root`. The project's
-/// way to append (`Project::run`) takes the project mutably; it is
-/// opened for this write alone, so that the supervisor holds no mutable
-/// value of its own.
-pub(crate) fn record(root: &Path, command: &Command) -> Result<(), CliError> {
-    Project::open(root)?.run(command).map(|_| ())
+/// Record `command` in the log of `p` as a write that stands alone: it
+/// is made as the first of its process, and what the process has
+/// appended is carried neither to it nor from it. So where a later read
+/// meets an event of a kind this build does not know, this write does
+/// not keep the process from being handed over. The supervisor's writes
+/// are all made so: it is a loop that a newer ris carries on
+/// ([`handed_on`]), whatever it has appended.
+pub(crate) fn record(p: &Project, command: &Command) -> Result<(), CliError> {
+    p.run(&Appended::none(), command).map(|_| ())
 }
 
 /// Do `act`, with the log as `l` held it when the act was planned: the
@@ -312,7 +315,7 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<String, C
         Act::LeaveLine(asked, rule) => (
             &asked.seat,
             rule,
-            record(&p.root, &Command::MergeLeft { item: asked.item })
+            record(p, &Command::MergeLeft { item: asked.item })
                 .map(|()| ris::render::merge_line::gone(asked.item, &asked.seat)),
         ),
         Act::RunAfterMerge => {
@@ -398,7 +401,7 @@ fn start(p: &Project, seat: &AgentName, from: u64) -> Result<String, CliError> {
                     )
                 })?;
             record(
-                &p.root,
+                p,
                 &Command::SetupFault {
                     seat: seat.clone(),
                     what,

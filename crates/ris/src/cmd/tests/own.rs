@@ -61,14 +61,45 @@ pub(crate) fn seated(p: &Project, seats: &str) -> Project {
     Project::open(&p.root).expect("the project opens")
 }
 
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone, as the shell writes (`cmd::supervise::record`): the
-/// project's way to append takes it mutably.
+/// Record `command` in `p`'s log as a write that stands alone, as the
+/// shell writes one (`cmd::supervise::record`).
 pub(crate) fn run(p: &Project, command: &Command) {
-    Project::open(&p.root)
-        .expect("the project opens")
-        .run(command)
+    p.run(&ris::project::Appended::none(), command)
         .expect("the command applies");
+}
+
+/// The kind of event no build of ris has and the write that plants one
+/// after a command's own, from the file the tests that run `ris` as a
+/// process use too, so that both are stated once.
+#[path = "../../tests/newer_kind.rs"]
+mod newer_kind;
+
+/// Have a newer ris write to `p`'s log right after the next event of
+/// `event` that is stored there (`newer_kind::plant_after_next`): what a
+/// command meets that writes `event` and then reads or writes again.
+pub(crate) fn newer_writes_after(p: &Project, event: &str) {
+    newer_kind::plant_after_next(&p.root.join(ris::project::DIR).join("store.sqlite"), event);
+}
+
+/// Hold that a command stopped at the event a newer ris wrote
+/// ([`newer_writes_after`]) naming `events`, by kind and in order, as
+/// what it had appended: how a command stops whose read or write was
+/// given what its process had appended. One given an older record fails
+/// as a command that has appended nothing does, which is handed to a
+/// newer ris and run again from its start; that is a failure here.
+pub(crate) fn stopped_having_appended<T>(result: Result<T, CliError>, events: &[&str]) {
+    match result {
+        Err(CliError::Interrupted { kind, recorded, .. }) => {
+            assert_eq!(kind, newer_kind::KIND);
+            let kinds: Vec<&str> = recorded
+                .iter()
+                .map(|named| named.split(' ').next().unwrap_or_default())
+                .collect();
+            assert_eq!(kinds, events, "{recorded:?}");
+        }
+        Err(e) => panic!("expected the command to stop naming what it appended, got {e:?}"),
+        Ok(_) => panic!("expected the command to stop at the event a newer ris wrote"),
+    }
 }
 
 /// `ris phase open <goal>` in `p`.

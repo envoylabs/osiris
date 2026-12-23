@@ -62,10 +62,7 @@ fn a_watch_once_replays_from_where_it_is_asked_and_refuses_beyond_the_log() {
 /// holds, and each problem it names, is tested in `tests/import.rs`.
 #[test]
 fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("import");
+    let p = own::project("import");
     open(&p, "import");
     let file = p.root.join("backlog.toml");
     let good = include_str!("../../tests/backlog.toml");
@@ -76,11 +73,11 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
     };
 
     let heron = ris_core::ids::Actor::Agent(ris_core::ids::AgentName("heron".to_owned()));
-    assert!(refused(import(&mut p, &heron, &file, false)).contains("the person's"));
+    assert!(refused(import(&p, &heron, &file, false)).contains("the person's"));
     nothing_written(&p);
 
     let person = ris_core::ids::Actor::Person;
-    let dry = import(&mut p, &person, &file, true).unwrap();
+    let dry = import(&p, &person, &file, true).unwrap();
     assert_eq!(
         dry.text,
         "valid: would import 2 item(s) and 3 decision(s), 1 of them open; nothing written"
@@ -95,12 +92,12 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
     )
     .unwrap();
     for dry_run in [true, false] {
-        let why = refused(import(&mut p, &person, &bad, dry_run));
+        let why = refused(import(&p, &person, &bad, dry_run));
         assert!(why.contains("1 problem(s)"), "{why}");
         nothing_written(&p);
     }
 
-    let done = import(&mut p, &person, &file, false).unwrap();
+    let done = import(&p, &person, &file, false).unwrap();
     assert_eq!(
         done.text,
         "imported items I-1 to I-2 and decisions D-1 to D-3; 1 open, waiting in ris inbox"
@@ -144,7 +141,7 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
     );
 
     let before = p.load().unwrap().log.len();
-    let why = refused(import(&mut p, &person, &file, false));
+    let why = refused(import(&p, &person, &file, false));
     assert!(
         why.starts_with("refused: nothing was imported; 5 problem(s):\n  item 1: "),
         "{why}"
@@ -159,10 +156,7 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
 #[test]
 fn a_backlog_the_core_would_refuse_part_way_is_refused_with_nothing_written() {
     use ris_core::ids::{Actor, AgentName, ItemId};
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("import-refused-by-the-core");
+    let p = own::project("import-refused-by-the-core");
     open(&p, "import");
     add(&p, "the merged work");
     own::merged(&p, 1, "commit-of-1");
@@ -181,7 +175,7 @@ fn a_backlog_the_core_would_refuse_part_way_is_refused_with_nothing_written() {
     let source = "[[item]]\ngoal = \"first\"\n\n[[item]]\ngoal = \"Fix what M-1 found\"\n";
     fs::write(&file, source).unwrap();
     for dry_run in [true, false] {
-        let why = refused(import(&mut p, &Actor::Person, &file, dry_run));
+        let why = refused(import(&p, &Actor::Person, &file, dry_run));
         assert!(
             why.starts_with("refused: nothing was imported; 1 problem(s):\n  item 2: ")
                 && why.contains("`no_rework = true`"),
@@ -191,7 +185,7 @@ fn a_backlog_the_core_would_refuse_part_way_is_refused_with_nothing_written() {
     }
 
     fs::write(&file, format!("{source}reworks = \"I-1\"\n")).unwrap();
-    let done = import(&mut p, &Actor::Person, &file, false).unwrap();
+    let done = import(&p, &Actor::Person, &file, false).unwrap();
     assert_eq!(done.text, "imported items I-2 to I-3 and decisions none");
     let l = p.load().unwrap();
     assert_eq!(l.state.items[&ItemId(3)].reworks, Some(ItemId(1)));
@@ -278,4 +272,19 @@ fn the_log_is_a_stream_of_its_events() {
     assert_eq!(first["seq"], 1);
     let later = log(&p, 2).unwrap();
     assert_eq!(later.json.as_array().map(Vec::len), Some(1), "from seq 2");
+}
+
+/// An import writes one command after another: each after the first is
+/// written by a process that has appended. Where a newer ris writes
+/// after the first, the import stops at the second naming the first, and
+/// is not handed over to import the file from its start.
+#[test]
+fn an_import_carries_what_it_appended_from_each_write_to_the_next() {
+    let p = own::project("import-appended");
+    open(&p, "import");
+    let file = p.root.join("backlog.toml");
+    fs::write(&file, include_str!("../../tests/backlog.toml")).unwrap();
+    own::newer_writes_after(&p, "item_added");
+    let imported = import(&p, &ris_core::ids::Actor::Person, &file, false);
+    own::stopped_having_appended(imported, &["item_added"]);
 }

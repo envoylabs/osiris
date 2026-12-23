@@ -330,17 +330,9 @@ fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
     std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
     let full = own::commit(&p, &["notes.txt"], "a note\n\nItem: I-1\nAgent: heron");
 
-    // Mutable by interface: `super::merge` takes the project as
-    // `ris::project::Project::run` does, to append to the store.
-    let mut opened = ris::project::Project::open(&p.root).unwrap();
-    super::merge(
-        &mut opened,
-        item,
-        Some(&full[..7]),
-        None,
-        ris::style::Styling::PLAIN,
-    )
-    .expect("the merge lands");
+    let none = ris::project::Appended::none();
+    let plain = ris::style::Styling::PLAIN;
+    super::merge(&p, &none, item, Some(&full[..7]), None, plain).expect("the merge lands");
     let recorded: Vec<String> = p
         .load()
         .unwrap()

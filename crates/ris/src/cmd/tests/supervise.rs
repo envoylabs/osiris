@@ -56,7 +56,7 @@ fn a_seat_brought_up_while_the_lock_was_held_has_the_supervisor_carry_on() {
     // the lock held, brought rook up and started no supervisor.
     assert!(!last_look(&root).unwrap());
     record(
-        &root,
+        &Project::open(&root).unwrap(),
         &Command::Up {
             seats: vec![AgentName("rook".to_owned())],
             finish: false,
@@ -139,9 +139,9 @@ fn only_the_latest_lock_owners_exit_explains_why_it_is_down() {
         ris::status::supervisor_line(&status()).contains("last recorded exit: nothing left to do")
     );
 
-    record(&root, &Command::SupervisorStarted).unwrap();
+    record(&p, &Command::SupervisorStarted).unwrap();
     record(
-        &root,
+        &p,
         &Command::SupervisorEnded {
             started: Some(first.started),
             reason: SupervisorEnd::NothingLeft,
@@ -160,9 +160,9 @@ fn only_the_latest_lock_owners_exit_explains_why_it_is_down() {
             "handed over to the installed ris",
         ),
     ] {
-        record(&root, &Command::SupervisorStarted).unwrap();
+        record(&p, &Command::SupervisorStarted).unwrap();
         let started = Some(status().latest_run.unwrap().started);
-        record(&root, &Command::SupervisorEnded { started, reason }).unwrap();
+        record(&p, &Command::SupervisorEnded { started, reason }).unwrap();
         assert!(ris::status::supervisor_line(&status()).ends_with(line));
     }
 }
@@ -178,7 +178,7 @@ fn a_handed_over_end_names_the_start_of_the_run_that_handed_over() {
 
     let root = project("handed-over");
     let p = Project::open(&root).unwrap();
-    record(&root, &Command::SupervisorStarted).unwrap();
+    record(&p, &Command::SupervisorStarted).unwrap();
     let status = || ris::status::supervisor(&p, &p.load().unwrap());
     let previous = status().latest_run.unwrap().started;
     let (_lock, held) = own_lock(&root);

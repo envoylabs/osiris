@@ -39,10 +39,9 @@ fn project(name: &str) -> Project {
     p
 }
 
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone: the project's way to append takes it mutably.
+/// Record `command` in `p`'s log, as a write that stands alone.
 fn run(p: &Project, command: &Command) {
-    Project::open(&p.root).unwrap().run(command).unwrap();
+    p.run(&crate::project::Appended::none(), command).unwrap();
 }
 
 fn commit(name: &str) -> CommitHash {

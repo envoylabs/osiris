@@ -3,8 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
 use ris::checks;
-use ris::project::{CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris::style::Styling;
@@ -22,27 +23,22 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
     } else {
         names.to_vec()
     };
-    let mut lines = Vec::new();
-    let mut results = Vec::new();
-    for name in &names {
-        let check = p.checks.checks.get(name).cloned().ok_or_else(|| {
-            CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
-        })?;
-        let (passed, output) = checks::run_check_quietly(&p.work, &check)?;
-        if passed {
-            lines.push(format!("{name}: {}", styling.passed("passed")));
-        } else {
-            lines.push(format!("{name}: {}", styling.failed("FAILED")));
-            let tail: Vec<&str> = output.lines().rev().take(20).collect();
-            for l in tail.into_iter().rev() {
-                lines.push(format!("  | {l}"));
-            }
-        }
-        results.push(schema::CheckResult {
-            check: name.clone(),
-            passed,
-        });
-    }
+    let ran = names
+        .iter()
+        .map(|name| {
+            let check = p.checks.checks.get(name).cloned().ok_or_else(|| {
+                CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
+            })?;
+            let (passed, output) = checks::run_check_quietly(&p.work, &check)?;
+            let result = schema::CheckResult {
+                check: name.clone(),
+                passed,
+            };
+            Ok((ran_lines(name, passed, &output, styling), result))
+        })
+        .collect::<Result<Vec<_>, CliError>>()?;
+    let (lines, results): (Vec<Vec<String>>, Vec<schema::CheckResult>) = ran.into_iter().unzip();
+    let lines: Vec<String> = lines.into_iter().flatten().collect();
     if results.iter().any(|r| !r.passed) {
         return Err(CliError::CheckFailed { lines });
     }
@@ -50,6 +46,19 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
         lines.join("\n"),
         &schema::Checks { checks: results },
     ))
+}
+
+/// What `ris check` prints of one run of the check `name`: that it
+/// passed, or that it failed with the last twenty lines of its `output`,
+/// written with `styling`.
+fn ran_lines(name: &str, passed: bool, output: &str, styling: Styling) -> Vec<String> {
+    if passed {
+        return vec![format!("{name}: {}", styling.passed("passed"))];
+    }
+    let tail: Vec<&str> = output.lines().rev().take(20).collect();
+    std::iter::once(format!("{name}: {}", styling.failed("FAILED")))
+        .chain(tail.into_iter().rev().map(|l| format!("  | {l}")))
+        .collect()
 }
 
 /// `ris after-merge`: run each check that runs after merges and has not
@@ -60,7 +69,7 @@ pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<O
 /// started while another goes runs nothing, and the supervisor starts
 /// the next once that one ends, on the newest commit.
 pub(crate) fn after_merge(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     again: ris::after_merge::Again,
 ) -> Result<Output, CliError> {
@@ -84,7 +93,7 @@ pub(crate) fn after_merge(
 /// What `ris after-merge` does while it holds the lock: the runs on the
 /// head of the open phase's work that `again` asks for
 /// (`ris::after_merge::to_run`), each recorded.
-fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<Output, CliError> {
+fn after_merge_held(p: &Project, again: ris::after_merge::Again) -> Result<Output, CliError> {
     let checks = p.checks.after_merge();
     let l = p.load()?;
     let Some(phase) = l.state.open_phase().map(|phase| phase.id) else {
@@ -121,11 +130,16 @@ fn after_merge_held(p: &mut Project, again: ris::after_merge::Again) -> Result<O
     let checkout = ris::checkout::detached(&p.root, &dir, &tip.0).and_then(|()| {
         std::fs::write(ris::status::after_merge_mark(&p.root), "").map_err(|e| e.to_string())
     });
-    let runs = due
-        .iter()
-        .map(|name| run_after_merge(p, phase, name, &tip, &dir, checkout.as_ref().err()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let l = p.load()?;
+    let (runs, appended) =
+        due.iter()
+            .try_fold((Vec::new(), Appended::none()), |(runs, appended), name| {
+                let unready = checkout.as_ref().err();
+                let (run, appended) =
+                    run_after_merge(p, &appended, phase, name, &tip, &dir, unready)?;
+                let runs: Vec<schema::AfterMergeRun> = runs.into_iter().chain([run]).collect();
+                Ok::<_, CliError>((runs, appended))
+            })?;
+    let l = p.load_after(&appended)?;
     let standing = ris::after_merge::standing(&l, phase, &due, Some(&tip));
     Ok(Output::of(
         ris::render::after_merge::ran(remade, &standing),
@@ -170,14 +184,17 @@ fn none_ran(commit: Option<CommitHash>, why: &str) -> Output {
 /// in the worktree at `dir`, and record the run with the merges since
 /// its last pass. Where `tip` could not be checked out there
 /// (`unready`, what git said), the run fails, and its evidence says why.
+/// `appended` is what the process had appended before; what it has
+/// appended with the run recorded is given back beside the run.
 fn run_after_merge(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     phase: PhaseId,
     name: &str,
     tip: &CommitHash,
     dir: &Path,
     unready: Option<&String>,
-) -> Result<schema::AfterMergeRun, CliError> {
+) -> Result<(schema::AfterMergeRun, Appended), CliError> {
     let check =
         p.checks.checks.get(name).cloned().ok_or_else(|| {
             CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
@@ -198,21 +215,25 @@ fn run_after_merge(
             )?,
         ),
     };
-    let since = ris::after_merge::since(&p.load()?, phase, name, tip);
-    p.run(&Command::PhaseCheckRan {
-        check: CheckId(name.to_owned()),
-        commit: tip.clone(),
-        passed,
-        evidence,
-        since: since.clone(),
-    })?;
-    Ok(schema::AfterMergeRun {
+    let since = ris::after_merge::since(&p.load_after(appended)?, phase, name, tip);
+    let (_, _, appended) = p.run(
+        appended,
+        &Command::PhaseCheckRan {
+            check: CheckId(name.to_owned()),
+            commit: tip.clone(),
+            passed,
+            evidence,
+            since: since.clone(),
+        },
+    )?;
+    let run = schema::AfterMergeRun {
         check: name.to_owned(),
         commit: tip.clone(),
         passed,
         evidence,
         since,
-    })
+    };
+    Ok((run, appended))
 }
 
 /// `ris scan`: scan the files git tracks or would pick up, or the paths
@@ -244,17 +265,20 @@ pub(crate) fn scan(p: &Project, paths: &[String]) -> Result<Output, CliError> {
 }
 
 /// `ris done`: run the item's checks and, when all pass, record it done
-/// with their output and the files named as evidence. Each check's line
-/// is written with `styling`.
+/// with their output and the files named as evidence. What it says, each
+/// check's line written with `styling`, and what the process has
+/// appended with the item recorded done, `appended` being what it had
+/// before.
 pub(crate) fn done(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     actor: &Actor,
     item: ItemId,
     evidence: &[PathBuf],
     styling: Styling,
-) -> Result<Output, CliError> {
+) -> Result<(Output, Appended), CliError> {
     let agent = agent_only(actor)?;
-    let l = p.load()?;
+    let l = p.load_after(appended)?;
     let named: Vec<String> = l
         .state
         .items
@@ -265,43 +289,43 @@ pub(crate) fn done(
         .map(ToString::to_string)
         .collect();
     let (names, after) = p.checks.split(&named);
-    let CheckRuns {
-        lines,
-        evidence: mut ids,
-        failed,
-    } = run_checks(p, item, &names, CheckStage::Done, styling)?;
-    let lines: Vec<String> = lines.into_iter().chain(left_for_after(&after)).collect();
-    for file in evidence {
-        ids.push(p.evidence.put_file(file)?);
-    }
-    if !failed.is_empty() {
+    let (runs, appended) = run_checks(p, appended, item, &names, CheckStage::Done, styling)?;
+    let lines: Vec<String> = runs
+        .lines
+        .into_iter()
+        .chain(left_for_after(&after))
+        .collect();
+    let files = evidence
+        .iter()
+        .map(|file| p.evidence.put_file(file))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<EvidenceId> = runs.evidence.into_iter().chain(files).collect();
+    if !runs.failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,
             stage: "done",
-            failed,
+            failed: runs.failed,
             lines,
         });
     }
-    let (_, _) = p.run(&Command::Done {
-        item,
-        by: agent,
-        evidence: ids.clone(),
-    })?;
-    let mut text = lines.join("\n");
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    text.push_str(&format!(
+    let (_, _, appended) = p.run(
+        &appended,
+        &Command::Done {
+            item,
+            by: agent,
+            evidence: ids.clone(),
+        },
+    )?;
+    let said = format!(
         "{item} done with {} piece(s) of evidence; its merge follows",
         ids.len()
-    ));
-    Ok(Output::of(
-        text,
-        &schema::Done {
-            item,
-            evidence: ids,
-        },
-    ))
+    );
+    let text = lines.into_iter().chain([said]).join("\n");
+    let data = schema::Done {
+        item,
+        evidence: ids,
+    };
+    Ok((Output::of(text, &data), appended))
 }
 
 /// The line that names the checks left for after the merge, which ris
@@ -326,7 +350,7 @@ fn left_for_after(after: &[String]) -> Option<String> {
 /// a tree that is the one they passed on. The merge waits while the seat
 /// is paused at its commit, until `ris up`.
 pub(crate) fn carry(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     item: ItemId,
     evidence: &[PathBuf],
@@ -339,17 +363,19 @@ pub(crate) fn carry(
         l.state.items.get(&item).map(|i| &i.state),
         Some(ItemState::Done { .. })
     );
-    let passed = if done_already {
-        Vec::new()
+    let (passed, appended) = if done_already {
+        (Vec::new(), Appended::none())
     } else {
-        done(p, actor, item, evidence, styling)?;
+        let (_, appended) = done(p, &Appended::none(), actor, item, evidence, styling)?;
         // Those `ris done` ran: the item's checks but those left for
         // after the merge.
-        p.checks.split(&item_checks(&l, item)).0
+        (p.checks.split(&item_checks(&l, item)).0, appended)
     };
-    ris_core::command::merge_may_start(&p.load()?.state, &seat, item).map_err(CliError::Refused)?;
+    ris_core::command::merge_may_start(&p.load_after(&appended)?.state, &seat, item)
+        .map_err(CliError::Refused)?;
     super::merge::merge(
         p,
+        &appended,
         item,
         None,
         Some(&super::merge::Passed {
@@ -382,70 +408,100 @@ struct CheckRuns {
 /// Run the named checks against `item` as the checks of `stage`,
 /// recording in the log each check's start as it begins and its run as
 /// it ends, and returning the lines to print, the evidence ids, and the
-/// names and evidence of any that failed. The lines are written with
-/// `styling`.
+/// names and evidence of any that failed, with what the process has
+/// appended once they ran, `appended` being what it had before. The
+/// lines are written with `styling`.
 fn run_checks(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     item: ItemId,
     names: &[String],
     stage: CheckStage,
     styling: Styling,
-) -> Result<CheckRuns, CliError> {
-    let mut lines = Vec::new();
-    let mut ids = Vec::new();
-    let mut failed = Vec::new();
-    for name in names {
-        let Some(check) = p.checks.checks.get(name) else {
-            return Err(CliError::Config(format!(
-                "check `{name}` is not in .osiris/checks.toml"
-            )));
-        };
-        let check = check.clone();
-        p.run(&Command::CheckStarted {
-            item,
-            check: CheckId(name.clone()),
-            stage,
+) -> Result<(CheckRuns, Appended), CliError> {
+    let (ran, appended) =
+        names
+            .iter()
+            .try_fold((Vec::new(), appended.clone()), |(ran, appended), name| {
+                let (outcome, appended) = run_recorded(p, &appended, item, name, stage)?;
+                let ran: Vec<checks::CheckOutcome> = ran.into_iter().chain([outcome]).collect();
+                Ok::<_, CliError>((ran, appended))
+            })?;
+    let said = |passed| {
+        if passed {
+            styling.passed("passed")
+        } else {
+            styling.failed("FAILED")
+        }
+    };
+    let runs = CheckRuns {
+        lines: ran
+            .iter()
+            .map(|o| {
+                let (name, evidence) = (&o.name, o.evidence);
+                format!("{item}: check {name} {} ({evidence})", said(o.passed))
+            })
+            .collect(),
+        evidence: ran.iter().map(|o| o.evidence).collect(),
+        failed: ran
+            .iter()
+            .filter(|o| !o.passed)
+            .map(|o| (o.name.clone(), o.evidence))
+            .collect(),
+    };
+    Ok((runs, appended))
+}
+
+/// Run the check `name` against `item` as a check of `stage`, recording
+/// its start before it and its run after: the run, and what the process
+/// has appended with both recorded.
+fn run_recorded(
+    p: &Project,
+    appended: &Appended,
+    item: ItemId,
+    name: &str,
+    stage: CheckStage,
+) -> Result<(checks::CheckOutcome, Appended), CliError> {
+    let check =
+        p.checks.checks.get(name).cloned().ok_or_else(|| {
+            CliError::Config(format!("check `{name}` is not in .osiris/checks.toml"))
         })?;
-        let outcome = checks::run_check(&p.work, name, &check, &p.evidence)?;
-        p.run(&Command::CheckRan {
+    let (_, _, appended) = p.run(
+        appended,
+        &Command::CheckStarted {
             item,
-            check: CheckId(name.clone()),
+            check: CheckId(name.to_owned()),
+            stage,
+        },
+    )?;
+    let outcome = checks::run_check(&p.work, name, &check, &p.evidence)?;
+    let (_, _, appended) = p.run(
+        &appended,
+        &Command::CheckRan {
+            item,
+            check: CheckId(name.to_owned()),
             passed: outcome.passed,
             evidence: outcome.evidence,
-        })?;
-        lines.push(format!(
-            "{item}: check {name} {} ({})",
-            if outcome.passed {
-                styling.passed("passed")
-            } else {
-                styling.failed("FAILED")
-            },
-            outcome.evidence
-        ));
-        ids.push(outcome.evidence);
-        if !outcome.passed {
-            failed.push((outcome.name, outcome.evidence));
-        }
-    }
-    Ok(CheckRuns {
-        lines,
-        evidence: ids,
-        failed,
-    })
+        },
+    )?;
+    Ok((outcome, appended))
 }
 
 /// Everything a commit must pass before it merges: its trailers, the
 /// exit scan, and every project check, run in the caller's worktree,
 /// but those in `passed`, which passed on this commit's tree and are not
-/// run again. Returns the per-check lines, written with `styling`.
+/// run again. Returns the per-check lines, written with `styling`, and
+/// what the process has appended once the checks ran, `appended` being
+/// what it had before.
 pub(super) fn vet_and_check(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     item: ItemId,
     author: &str,
     commit: &str,
     passed: &[String],
     styling: Styling,
-) -> Result<Vec<String>, super::merge::LandingError> {
+) -> Result<(Vec<String>, Appended), super::merge::LandingError> {
     let message = checks::commit_message(&p.work, commit)?;
     if p.config.trailers {
         checks::require_trailer(&message, item, commit).map_err(super::merge::form)?;
@@ -463,7 +519,8 @@ pub(super) fn vet_and_check(
     let (names, after) = p.checks.split(&every);
     let (again, not_again): (Vec<String>, Vec<String>) =
         names.into_iter().partition(|name| !passed.contains(name));
-    let CheckRuns { lines, failed, .. } = run_checks(p, item, &again, CheckStage::Merge, styling)?;
+    let (CheckRuns { lines, failed, .. }, appended) =
+        run_checks(p, appended, item, &again, CheckStage::Merge, styling)?;
     if !failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,
@@ -473,14 +530,15 @@ pub(super) fn vet_and_check(
         }
         .into());
     }
-    Ok(not_again
+    let lines = not_again
         .iter()
         .map(|name| {
             format!("{item}: check {name} passed on this tree at its hand-over; not run again")
         })
         .chain(lines)
         .chain(left_for_after(&after))
-        .collect())
+        .collect();
+    Ok((lines, appended))
 }
 
 #[cfg(test)]

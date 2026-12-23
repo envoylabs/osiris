@@ -12,7 +12,7 @@
 
 use std::io::{self, BufRead, IsTerminal, Write};
 
-use crate::project::{CliError, Loaded, Project};
+use crate::project::{Appended, CliError, Loaded, Project};
 use crate::render::{self, Output};
 use crate::schema;
 use crate::style::Styling;
@@ -178,19 +178,20 @@ impl Input for Terminal {
 
 /// Walk the queue with input from the terminal, or from stdin's lines
 /// when it is not one. Each case is written with `styling`.
-pub fn walk_stdin(p: &mut Project, actor: &Actor, styling: Styling) -> Result<Output, CliError> {
+pub fn walk_stdin(p: &Project, actor: &Actor, styling: Styling) -> Result<Output, CliError> {
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
-    walk_stdin_to(p, actor, &mut io::stdout(), styling)
+    walk_stdin_to(p, actor, &mut io::stdout(), styling).map(|(said, _)| said)
 }
 
-/// [`walk_stdin`], writing to `out`.
+/// [`walk_stdin`], writing to `out`, with what the process has appended
+/// once the walk ends, as [`walk`] gives it.
 pub fn walk_stdin_to(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
     styling: Styling,
-) -> Result<Output, CliError> {
+) -> Result<(Output, Appended), CliError> {
     if io::stdin().is_terminal() {
         walk(p, actor, Terminal, out, styling)
     } else {
@@ -213,16 +214,18 @@ pub fn prompt(id: DecisionId, options: usize) -> String {
 /// rationale given, which may be empty. `o` asks for the person's own
 /// answer as a line and records it as `ris decide D-n --other` does; an
 /// empty line there returns to the prompt, deciding nothing. Returns
-/// what was taken and what is still open. Each case is written with
-/// `styling`.
+/// what was taken and what is still open, and what the process has
+/// appended once the walk ends: the walk is where its command's writes
+/// begin, so it starts from a process that has appended nothing. Each
+/// case is written with `styling`.
 pub fn walk<I: Input>(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     input: I,
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
     styling: Styling,
-) -> Result<Output, CliError> {
+) -> Result<(Output, Appended), CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Other(
             "the queue of substantive decisions is the person's to take".into(),
@@ -230,33 +233,33 @@ pub fn walk<I: Input>(
     }
     let ids = queue(&p.load()?);
     if ids.is_empty() {
-        return Ok(Output::of(
+        let none = Output::of(
             "no open substantive decisions",
             &schema::Decide::Walk {
                 taken: Vec::new(),
                 open: Vec::new(),
             },
-        ));
+        );
+        return Ok((none, Appended::none()));
     }
-    // The input, or none once the walk quits, and what was taken.
-    let (_, taken) =
-        ids.iter().try_fold(
-            (Some(input), Vec::new()),
-            |(input, taken), id| match input {
-                None => Ok((None, taken)),
-                Some(input) => {
-                    let (input, answered) =
-                        screen(p, actor, input, out, *id, id == &ids[0], styling)?;
-                    let taken = if answered {
-                        [taken, vec![*id]].concat()
-                    } else {
-                        taken
-                    };
-                    Ok::<_, CliError>((input, taken))
-                }
-            },
-        )?;
-    let open = queue(&p.load()?);
+    let walker = Walker { p, actor, styling };
+    // The input, or none once the walk quits, what was taken, and what
+    // the process has appended in taking it.
+    let (_, taken, appended) = ids.iter().try_fold(
+        (Some(input), Vec::new(), Appended::none()),
+        |(input, taken, appended), id| match input {
+            None => Ok((None, taken, appended)),
+            Some(input) => {
+                let first = id == &ids[0];
+                let (input, answered) = screen(&walker, &appended, input, out, *id, first)?;
+                Ok::<_, CliError>(match answered {
+                    Some(appended) => (input, [taken, vec![*id]].concat(), appended),
+                    None => (input, taken, appended),
+                })
+            }
+        },
+    )?;
+    let open = queue(&p.load_after(&appended)?);
     let list = |ids: &[DecisionId]| {
         ids.iter()
             .map(|i| i.to_string())
@@ -274,28 +277,39 @@ pub fn walk<I: Input>(
         format!("\nstill open: {}\n  next: `ris decide` again", list(&open))
     };
     let text = format!("\ntaken: {taken_text}{still_open}");
-    Ok(Output::of(text, &schema::Decide::Walk { taken, open }))
+    let said = Output::of(text, &schema::Decide::Walk { taken, open });
+    Ok((said, appended))
+}
+
+/// What every screen of one walk shares: the project walked, who walks
+/// it, and the styling its cases are written with.
+struct Walker<'a> {
+    p: &'a Project,
+    actor: &'a Actor,
+    styling: Styling,
 }
 
 /// One decision's screen in the walk: its case and then [`answer`], for
 /// a decision still open when its turn comes; one taken by another
 /// command since the walk began is passed over. `first` is whether it
 /// is the walk's first, which needs no blank line above it. Gives back
-/// the input, none if the walk quits, and whether it was taken.
+/// the input, none if the walk quits, and, where the decision was
+/// taken, what the process has appended with it, `appended` being what
+/// it had before.
 fn screen<I: Input>(
-    p: &mut Project,
-    actor: &Actor,
+    walker: &Walker,
+    appended: &Appended,
     input: I,
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
     id: DecisionId,
     first: bool,
-    styling: Styling,
-) -> Result<(Option<I>, bool), CliError> {
-    let l = p.load()?;
+) -> Result<(Option<I>, Option<Appended>), CliError> {
+    let Walker { p, actor, styling } = *walker;
+    let l = p.load_after(appended)?;
     let d = &l.state.decisions[&id];
     if d.state != DecisionState::Open {
-        return Ok((Some(input), false));
+        return Ok((Some(input), None));
     }
     if input.clears() {
         write!(out, "\x1b[2J\x1b[H")?;
@@ -304,26 +318,29 @@ fn screen<I: Input>(
     }
     write!(out, "{}", render::eli5_case(&l, d, styling).0)?;
     writeln!(out)?;
-    answer(p, actor, input, out, id, d.options)
+    answer(p, appended, actor, input, out, id, d.options)
 }
 
 /// The prompt for decision `id` and its answer: a pick or an own answer
 /// is taken with the rationale that follows, a skip moves on, and a quit
 /// ends the walk. An own answer left empty asks again. Gives back the
-/// input, none if the walk quits, and whether the decision was taken.
+/// input, none if the walk quits, and, where the decision was taken,
+/// what the process has appended with it, `appended` being what it had
+/// before.
 fn answer<I: Input>(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     actor: &Actor,
     input: I,
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
     id: DecisionId,
     options: usize,
-) -> Result<(Option<I>, bool), CliError> {
+) -> Result<(Option<I>, Option<Appended>), CliError> {
     let (input, asked) = ask(input, out, id, options)?;
     let (chosen, picked) = match asked {
-        Asked::Quit => return Ok((None, false)),
-        Asked::Skip => return Ok((Some(input), false)),
+        Asked::Quit => return Ok((None, None)),
+        Asked::Skip => return Ok((Some(input), None)),
         Asked::Pick(n) => (Choice::Option(n), format!("option {n}")),
         Asked::Own(own) => (
             Choice::Other(p.text("other", &own)?),
@@ -334,19 +351,22 @@ fn answer<I: Input>(
     out.flush()?;
     let (input, rationale) = input.line()?;
     let rationale = p.text("rationale", &rationale)?;
-    let (l, _) = p.run(&Command::Decide {
-        decision: id,
-        by: actor.clone(),
-        chosen,
-        rationale,
-    })?;
+    let (l, _, appended) = p.run(
+        appended,
+        &Command::Decide {
+            decision: id,
+            by: actor.clone(),
+            chosen,
+            rationale,
+        },
+    )?;
     let follow_up = render::taken_follow_up(
         &l,
         &l.state.decisions[&id],
         crate::status::follower_running(p, &l),
     );
     writeln!(out, "{id} taken: {picked}{follow_up}")?;
-    Ok((Some(input), true))
+    Ok((Some(input), Some(appended)))
 }
 
 /// What the person answered at the prompt: a key, with the text of an

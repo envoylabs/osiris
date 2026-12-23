@@ -106,10 +106,7 @@ fn a_judgement_names_a_file_a_level_and_a_reason() {
 /// by its role, and the person by the command, which is an agent's.
 #[test]
 fn only_an_auditor_records_a_review_of_the_phase() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("audit-review");
+    let p = own::project("audit-review");
     let command = crate::Cli::try_parse_from(["ris", "audit", "--review", "simplify"])
         .unwrap()
         .command;
@@ -124,7 +121,7 @@ fn only_an_auditor_records_a_review_of_the_phase() {
     let wren = seat("wren");
     assert!(crate::cmd::role::forbidden_by_role(&p, &wren, &command).is_ok());
     let person = refusal_text(super::review(
-        &mut p,
+        &p,
         &Actor::Person,
         ris_core::primitives::ReviewKind::Simplify,
         &[],
@@ -137,10 +134,7 @@ fn only_an_auditor_records_a_review_of_the_phase() {
 /// there is no change set to judge.
 #[test]
 fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("audit-risk");
+    let p = own::project("audit-risk");
     let judge = ["ris", "audit", "--file", "src/net.rs", "--risk", "high"]
         .into_iter()
         .chain(["--reason", "opens a socket"]);
@@ -154,7 +148,7 @@ fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
         "{forbidden}"
     );
     let person = refusal_text(risk(
-        &mut p,
+        &p,
         &Actor::Person,
         "src/net.rs",
         Some(RiskLevel::High),
@@ -163,7 +157,7 @@ fn only_an_auditor_judges_and_only_while_a_phase_is_open() {
     assert!(person.contains("this command is an agent's"), "{person}");
     let wren = seat("wren");
     let none_open = refusal_text(risk(
-        &mut p,
+        &p,
         &wren,
         "src/net.rs",
         Some(RiskLevel::High),
@@ -191,10 +185,7 @@ fn audited(name: &str) -> Project {
 /// finding back. Turned off, the spot check says so.
 #[test]
 fn spot_picks_record_the_commit_and_route_findings() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = audited("audit-spot");
+    let p = audited("audit-spot");
     let wren = seat("wren");
     std::fs::write(p.root.join("tracked.rs"), "fn one() {}\nfn two() {}\n").unwrap();
     own::commit(&p, &["tracked.rs"], "source");
@@ -211,19 +202,16 @@ fn spot_picks_record_the_commit_and_route_findings() {
     );
     merged(&p, 1, &commit);
 
-    let first = pick(&mut p, &wren).unwrap().json;
+    let first = pick(&p, &wren).unwrap().json;
     assert_eq!(first["commit"], commit.as_str());
     let places = first["places"].as_array().unwrap().clone();
     assert_eq!(places.len(), 2, "{first}");
     assert!(places.iter().all(|place| place["path"] == "tracked.rs"));
-    let second = pick(&mut p, &wren).unwrap().json;
+    let second = pick(&p, &wren).unwrap().json;
     assert_eq!(second["places"], json!([]));
     let number = first["pick"].as_u64().unwrap();
 
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a finding, which writes, takes its
-    // project so.
-    let found = |p: &mut Project, about: Option<u32>| {
+    let found = |p: &Project, about: Option<u32>| {
         finding(
             p,
             &wren,
@@ -239,20 +227,20 @@ fn spot_picks_record_the_commit_and_route_findings() {
         let i = p.load().unwrap().state.items[&ItemId(id)].clone();
         (i.phase, i.reworks)
     };
-    assert_eq!(found(&mut p, None), "added I-2 to backlog");
+    assert_eq!(found(&p, None), "added I-2 to backlog");
     assert_eq!(item(&p, 2), (None, None));
     add(&p, "phase delivery");
-    assert_eq!(found(&mut p, Some(3)), "added I-4 to P-1, about I-3");
+    assert_eq!(found(&p, Some(3)), "added I-4 to P-1, about I-3");
     assert_eq!(item(&p, 4), (Some(PhaseId(1)), None));
-    assert_eq!(found(&mut p, Some(1)), "added I-5 to P-1, about I-1");
+    assert_eq!(found(&p, Some(1)), "added I-5 to P-1, about I-1");
     assert_eq!(item(&p, 5), (Some(PhaseId(1)), Some(ItemId(1))));
 
     let report = ris::render::report(&p.load().unwrap(), Styling::PLAIN).text;
     assert!(report.contains("2 place(s), 3 finding item(s)"), "{report}");
-    let completion = review(&mut p, &wren, ReviewKind::SpotCheck, &[]).unwrap();
+    let completion = review(&p, &wren, ReviewKind::SpotCheck, &[]).unwrap();
     assert_eq!(completion.json["raised"], json!(["I-2", "I-4", "I-5"]));
 
-    let read = phase_review(&mut p);
+    let read = phase_review(&p);
     assert_eq!(
         read.json["spot_check"],
         json!({ "state": "done", "places": 2, "items": 3, "seat": "wren" })
@@ -314,24 +302,18 @@ fn spot_picks_record_the_commit_and_route_findings() {
     );
     assert!(read.text.contains(&lines), "{}", read.text);
 
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a pick, which writes, takes its
-    // project so.
-    let mut off = own::seated(
+    let off = own::seated(
         &p,
         "[agents.wren]\nrole = \"auditor\"\n[spot_check]\nscope = 'off'\n",
     );
-    let said = pick(&mut off, &wren).unwrap().text;
+    let said = pick(&off, &wren).unwrap().text;
     assert_eq!(said, "spot check is off in configuration");
     std::fs::remove_dir_all(&off.root).unwrap();
 }
 
 /// `ris phase review --json` as the person: nothing is walked, so
 /// nothing is written to the terminal.
-// Mutable by interface: `ris_core::store::Store::append` takes the
-// store through `&mut self`, so the review, which records itself,
-// takes its project so.
-fn phase_review(p: &mut Project) -> ris::render::Output {
+fn phase_review(p: &Project) -> ris::render::Output {
     // Mutable by interface: `std::io::Write`, which the review writes
     // to as it goes, takes its writer through `&mut`.
     let mut nowhere = std::io::sink();
@@ -354,10 +336,7 @@ fn queued(p: &Project, actor: &Actor, all: bool) -> Vec<String> {
 /// auditor is told the spot check is due.
 #[test]
 fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = audited("audit-scope");
+    let p = audited("audit-scope");
     let wren = seat("wren");
     let note = |p: &Project, item: &str| {
         std::fs::write(p.root.join("note.txt"), format!("{item} done\n")).unwrap();
@@ -388,8 +367,8 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
         text.contains("new work") && !text.contains("old work"),
         "{text}"
     );
-    record(&mut p, &wren, ItemId(1)).unwrap();
-    record(&mut p, &wren, ItemId(2)).unwrap();
+    record(&p, &wren, ItemId(1)).unwrap();
+    record(&p, &wren, ItemId(2)).unwrap();
     assert!(queued(&p, &wren, true).is_empty());
     let text = queue(&p, &wren, false, Styling::PLAIN).unwrap().text;
     assert!(text.contains("spot check due for P-2"), "{text}");

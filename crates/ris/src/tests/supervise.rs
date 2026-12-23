@@ -30,11 +30,11 @@ fn project(name: &str) -> Project {
     p
 }
 
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone, as the supervisor writes (`cmd::supervise::record`):
-/// the project's way to append takes it mutably.
+/// Record `command` in `p`'s log as a write that stands alone, as the
+/// supervisor writes (`cmd::supervise::record`).
 fn run(p: &Project, command: &Command) -> Result<(), crate::project::CliError> {
-    Project::open(&p.root)?.run(command).map(|_| ())
+    p.run(&crate::project::Appended::none(), command)
+        .map(|_| ())
 }
 
 fn name(seat: &str) -> AgentName {

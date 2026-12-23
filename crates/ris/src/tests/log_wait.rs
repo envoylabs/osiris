@@ -19,16 +19,19 @@ fn project(name: &str) -> PathBuf {
 
 /// Add an item with no phase, through a handle of its own on the store.
 fn add_item(root: &Path) {
-    let mut p = Project::open(root).unwrap();
+    let p = Project::open(root).unwrap();
     let goal = p.text("goal", "something").unwrap();
-    p.run(&Command::ItemAdd {
-        goal,
-        checks: Vec::new(),
-        depends_on: Vec::new(),
-        tag: Tag::None,
-        carries: Vec::new(),
-        reworks: ris_core::command::Rework::Unstated,
-    })
+    p.run(
+        &crate::project::Appended::none(),
+        &Command::ItemAdd {
+            goal,
+            checks: Vec::new(),
+            depends_on: Vec::new(),
+            tag: Tag::None,
+            carries: Vec::new(),
+            reworks: ris_core::command::Rework::Unstated,
+        },
+    )
     .unwrap();
 }
 

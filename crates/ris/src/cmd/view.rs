@@ -1,6 +1,6 @@
 //! Reading the work: `ris show` and `ris summary`.
 
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
 use ris::style::Styling;
@@ -94,26 +94,27 @@ fn show_evidence(p: &Project, hex: &str) -> Result<Output, CliError> {
 /// every phase's work. The person's runs the checks of their open
 /// actions first.
 pub(crate) fn summary(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     all: bool,
     styling: Styling,
 ) -> Result<Output, CliError> {
-    let closed = lines(close_checked(p, actor)?);
-    summary_with(p, actor, all, closed, styling)
+    let (runs, appended) = close_checked(p, &Appended::none(), actor)?;
+    summary_with(p, &appended, actor, all, lines(runs), styling)
 }
 
 /// The summary as the work stands, with `closed` the lines of the
-/// person actions whose checks have just closed them, written with
-/// `styling`.
+/// person actions whose checks have just closed them, in a process that
+/// has appended `appended`, written with `styling`.
 pub(crate) fn summary_with(
     p: &Project,
+    appended: &Appended,
     actor: &Actor,
     all: bool,
     closed: Vec<String>,
     styling: Styling,
 ) -> Result<Output, CliError> {
-    let l = p.load()?;
+    let l = p.load_after(appended)?;
     Ok(render::summary(
         &l,
         actor,

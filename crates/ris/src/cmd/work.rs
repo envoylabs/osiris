@@ -28,7 +28,7 @@ pub(crate) fn hand_over(p: &Project, actor: &Actor, item: ItemId) -> Result<Outp
     let seat = super::agent_only(actor)?;
     let commit = handed_commit(p, item)?;
     record(
-        &p.root,
+        p,
         &Command::HandOver {
             item,
             by: seat.clone(),
@@ -106,7 +106,7 @@ pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<
     }
     if let Actor::Agent(seat) = actor {
         record(
-            &p.root,
+            p,
             &Command::HandOver {
                 item,
                 by: seat.clone(),
@@ -175,7 +175,7 @@ fn start(p: &Project, seat: &str, item: ItemId, kind: Kind) -> Result<bool, CliE
 /// their work runs to its end.
 pub(crate) fn begun(p: &Project, actor: &Actor, item: ItemId, kind: Kind) -> Result<(), CliError> {
     record(
-        &p.root,
+        p,
         &Command::WorkBegin {
             item,
             kind,

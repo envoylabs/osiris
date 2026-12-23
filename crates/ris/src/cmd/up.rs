@@ -7,7 +7,7 @@ use std::path::Path;
 use itertools::Itertools;
 
 use ris::config::{AgentConfig, Role, RunnerConfig};
-use ris::project::{CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
@@ -31,7 +31,7 @@ use super::setup::{make_worktree, preflight, shown_beside};
 /// `finish`); a seat that holds nothing, or whose agent is running, is
 /// not started, and the line says why.
 pub(crate) fn up(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     named: &[String],
     finish: bool,
@@ -60,15 +60,14 @@ pub(crate) fn up(
             return Err(CliError::Config(ris::preflight::render(&missing)));
         }
     }
-    let mut changed: Vec<String> = close_checked(p, actor)?
+    let (runs, appended) = close_checked(p, &Appended::none(), actor)?;
+    let closed = runs
         .into_iter()
         .filter(|c| c.outcome == action::Outcome::Closed)
-        .map(|c| c.line)
-        .collect();
-    let l = p.load()?;
-    changed.extend(leave_phase_branch(p, &l)?);
-    let made = make_worktrees(p, &seats);
-    changed.extend(made.lines);
+        .map(|c| c.line);
+    let l = p.load_after(&appended)?;
+    let left = leave_phase_branch(p, &l)?;
+    let made = make_worktrees(p, &l, &seats);
     // A seat with nowhere to work is not started; the others are.
     // An attended seat has its worktree and nothing more: the person
     // running it decides when it moves, pauses and runs.
@@ -83,45 +82,56 @@ pub(crate) fn up(
         .into_iter()
         .filter(|s| !unread.iter().any(|(u, _)| u == s))
         .collect();
-    changed.extend(unread.into_iter().map(|(_, said)| said));
     let (seats, finish_lines) = if finish {
         to_finish(p, &l, seats)
     } else {
         (seats, Vec::new())
     };
-    changed.extend(finish_lines);
-    if !finish {
-        changed.extend(resume_paused(p, actor, &l, &seats)?);
-    }
-    changed.extend(gone_lines(p, &l, &seats));
-    changed.extend(bring_up_to_phase(p, &l, &seats));
+    let (resumed, appended) = if finish {
+        (Vec::new(), appended)
+    } else {
+        resume_paused(p, &appended, actor, &l, &seats)?
+    };
+    let gone = gone_lines(p, &l, &seats);
+    let (brought, appended) = bring_up_to_phase(p, &appended, &l, &seats);
     // The supervisor starts each seat brought up; this command watches
     // the log for what came of it.
     let asked = not_running(p, &l, &seats);
-    let from = bring_up(p, actor, &asked, finish)?;
-    changed.extend(start_supervisor(p)?);
-    let starts = watch_starts(p, from, &asked)?;
+    let (from, appended) = bring_up(p, &appended, actor, &asked, finish)?;
+    let supervisor = start_supervisor(p)?;
+    let starts = watch_starts(p, &appended, from, &asked)?;
     let running = starts
         .iter()
         .filter(|s| s.outcome == Outcome::Running)
         .count();
-    changed.extend(held_lines(&p.config.agents, &starts));
+    let changed: Vec<String> = closed
+        .chain(left)
+        .chain(made.lines)
+        .chain(unread.into_iter().map(|(_, said)| said))
+        .chain(finish_lines)
+        .chain(resumed)
+        .chain(gone)
+        .chain(brought)
+        .chain(supervisor)
+        .chain(held_lines(&p.config.agents, &starts))
+        .collect();
     let retired: Vec<String> = names_in_log(&l.state)
         .into_iter()
         .filter(|n| !p.config.agents.contains_key(n))
         .collect();
     let behind = skills_behind(p);
-    let mut text = said(
-        &changed,
-        &retired,
-        &attended,
-        running,
-        cfg!(feature = "window"),
+    let behind_line =
+        ris::skills::behind_line(&behind).map_or_else(String::new, |line| format!("\n{line}"));
+    let text = format!(
+        "{}{behind_line}",
+        said(
+            &changed,
+            &retired,
+            &attended,
+            running,
+            cfg!(feature = "window"),
+        )
     );
-    if let Some(line) = ris::skills::behind_line(&behind) {
-        text.push('\n');
-        text.push_str(&line);
-    }
     Ok(Output::of(
         text,
         &schema::Up {
@@ -234,18 +244,19 @@ fn cannot_read(
 /// The refusal for seats whose agent tool is not there, with what to do
 /// next.
 fn tools_missing_said(absent: &[ToolMissing]) -> String {
-    let mut text = String::new();
-    for m in absent {
-        text.push_str(&format!(
-            "seat {} has runner = \"{}\", whose program `{}` is not on PATH\n",
-            m.seat, m.runner, m.program
-        ));
-    }
-    text.push_str(
-        "  next: install it, or take the runner line off the seat in .osiris/config.toml, \
-         then `ris up`",
-    );
-    text
+    let seats: String = absent
+        .iter()
+        .map(|m| {
+            format!(
+                "seat {} has runner = \"{}\", whose program `{}` is not on PATH\n",
+                m.seat, m.runner, m.program
+            )
+        })
+        .collect();
+    format!(
+        "{seats}  next: install it, or take the runner line off the seat in .osiris/config.toml, \
+         then `ris up`"
+    )
 }
 
 /// The lines `ris up` printed about starting seats (`starts`), and
@@ -253,20 +264,24 @@ fn tools_missing_said(absent: &[ToolMissing]) -> String {
 /// its agent tool does not hold it to the per-role list of commands
 /// (`Adapter::held_by`).
 fn held_lines(agents: &BTreeMap<String, AgentConfig>, starts: &[Start]) -> Vec<String> {
-    let mut out = Vec::new();
-    for start in starts {
-        out.push(start.line.clone());
-        if start.outcome == Outcome::Failed {
-            continue;
-        }
-        let Some(adapter) = ris::adapter::named(agents[&start.seat].runner.as_deref()) else {
-            continue;
-        };
-        for held in adapter.held_by() {
-            out.push(format!("{}: on {}: {held}", start.seat, adapter.name()));
-        }
-    }
-    out
+    starts
+        .iter()
+        .flat_map(|start| {
+            let adapter = (start.outcome != Outcome::Failed)
+                .then(|| ris::adapter::named(agents[&start.seat].runner.as_deref()))
+                .flatten();
+            let held: Vec<String> = adapter
+                .map(|adapter| {
+                    adapter
+                        .held_by()
+                        .iter()
+                        .map(|held| format!("{}: on {}: {held}", start.seat, adapter.name()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            std::iter::once(start.line.clone()).chain(held)
+        })
+        .collect()
 }
 
 /// Whether a seat of `role` works in a worktree of its own: a builder
@@ -288,31 +303,35 @@ fn said(
     running: usize,
     window: bool,
 ) -> String {
-    let mut text = if changed.is_empty() {
+    let done = if changed.is_empty() {
         "nothing to do: the harness matches .osiris/config.toml".to_owned()
     } else {
         changed.join("\n")
     };
-    if running > 0 {
-        text.push_str(if window {
+    let next = match (running > 0, window) {
+        (false, _) => "",
+        (true, true) => {
             "\n  next: `ris ui` opens a window that follows the work until you close it"
-        } else {
-            "\n  next: `ris summary` shows where the work stands"
-        });
-    }
-    if !retired.is_empty() {
-        text.push_str(&format!(
+        }
+        (true, false) => "\n  next: `ris summary` shows where the work stands",
+    };
+    let not_in_file = if retired.is_empty() {
+        String::new()
+    } else {
+        format!(
             "\nin the log but not in the file, left alone: {}",
             retired.join(", ")
-        ));
-    }
-    if !attended.is_empty() {
-        text.push_str(&format!(
+        )
+    };
+    let left_alone = if attended.is_empty() {
+        String::new()
+    } else {
+        format!(
             "\nattended (start = false), left alone: {}",
             attended.join(", ")
-        ));
-    }
-    text
+        )
+    };
+    format!("{done}{next}{not_in_file}{left_alone}")
 }
 
 /// D-43: the phase branch is checked out nowhere. A main checkout
@@ -360,14 +379,14 @@ struct Made {
 /// ([`works_in_a_worktree`]) and has none
 /// ([`ris::status::seat_worktree`]). A seat whose worktree cannot be
 /// made is named with why, as a start that fails is, and the others go
-/// on.
-fn make_worktrees(p: &Project, seats: &[String]) -> Made {
+/// on. `l` is the log as `ris up` read it.
+fn make_worktrees(p: &Project, l: &Loaded, seats: &[String]) -> Made {
     let trees = ris::status::worktrees(&p.root);
     let (lines, unplaced): (Vec<String>, Vec<Option<String>>) = seats
         .iter()
         .filter(|seat| works_in_a_worktree(p.config.agents[*seat].role, p.config.phase_branches))
         .filter(|seat| ris::status::seat_worktree(p, &trees, seat).is_none())
-        .map(|seat| match make_worktree(p, seat) {
+        .map(|seat| match make_worktree(p, l, seat) {
             Ok(path) => (
                 format!("{seat}: worktree at {}", shown_beside(p, &path)),
                 None,
@@ -381,25 +400,32 @@ fn make_worktrees(p: &Project, seats: &[String]) -> Made {
     }
 }
 
-/// Resume each of `seats` that is paused. One line per seat resumed.
+/// Resume each of `seats` that is paused. One line per seat resumed,
+/// and what the process has appended after, `appended` being what it
+/// had before.
 fn resume_paused(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     actor: &Actor,
     l: &Loaded,
     seats: &[String],
-) -> Result<Vec<String>, CliError> {
+) -> Result<(Vec<String>, Appended), CliError> {
     let paused: Vec<AgentName> = seats
         .iter()
         .map(|s| AgentName(s.clone()))
         .filter(|s| l.state.paused.contains(s))
         .collect();
-    if !paused.is_empty() {
-        p.run(&Command::Resume {
+    let appended = if paused.is_empty() {
+        appended.clone()
+    } else {
+        let resume = Command::Resume {
             seats: paused.clone(),
             actor: actor.clone(),
-        })?;
-    }
-    Ok(paused.iter().map(|s| format!("{s}: resumed")).collect())
+        };
+        p.run(appended, &resume)?.2
+    };
+    let lines = paused.iter().map(|s| format!("{s}: resumed")).collect();
+    Ok((lines, appended))
 }
 
 /// Whether `seat`'s run is in the log `l` and its process is alive.
@@ -436,22 +462,25 @@ fn not_running(p: &Project, l: &Loaded, seats: &[String]) -> Vec<String> {
 
 /// Bring `seats` up, for the supervisor to start each, to `finish` what
 /// each holds or not: the log's length before, after which what came of
-/// each start is looked for.
+/// each start is looked for, and what the process has appended after,
+/// `appended` being what it had before.
 fn bring_up(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     actor: &Actor,
     seats: &[String],
     finish: bool,
-) -> Result<u64, CliError> {
-    let before = p.load()?.state.len;
-    if !seats.is_empty() {
-        p.run(&Command::Up {
-            seats: seats.iter().map(|s| AgentName(s.clone())).collect(),
-            finish,
-            actor: actor.clone(),
-        })?;
+) -> Result<(u64, Appended), CliError> {
+    let before = p.load_after(appended)?.state.len;
+    if seats.is_empty() {
+        return Ok((before, appended.clone()));
     }
-    Ok(before)
+    let up = Command::Up {
+        seats: seats.iter().map(|s| AgentName(s.clone())).collect(),
+        finish,
+        actor: actor.clone(),
+    };
+    Ok((before, p.run(appended, &up)?.2))
 }
 
 /// Those of `seats` that `ris up --finish` starts, with the log as `l`
@@ -515,13 +544,19 @@ const START_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Watch the log after event `from` for [`START_GRACE`], or until each of
 /// `seats` has stopped or failed to start, and say for each how its start
-/// went.
-fn watch_starts(p: &Project, from: u64, seats: &[String]) -> Result<Vec<Start>, CliError> {
+/// went. `appended` is what the process has appended, the bringing up
+/// of the seats among it.
+fn watch_starts(
+    p: &Project,
+    appended: &Appended,
+    from: u64,
+    seats: &[String],
+) -> Result<Vec<Start>, CliError> {
     if seats.is_empty() {
         return Ok(Vec::new());
     }
     let deadline = std::time::Instant::now() + START_GRACE;
-    let l = watched(p, from, seats, deadline)?;
+    let l = watched(p, appended, from, seats, deadline)?;
     Ok(seats
         .iter()
         .map(|seat| {
@@ -537,19 +572,21 @@ fn watch_starts(p: &Project, from: u64, seats: &[String]) -> Result<Vec<Start>, 
 }
 
 /// The log once each of `seats` has settled after event `from`
-/// ([`settled`]), or as it is at `deadline`.
+/// ([`settled`]), or as it is at `deadline`, read by a process that has
+/// appended `appended`.
 fn watched(
     p: &Project,
+    appended: &Appended,
     from: u64,
     seats: &[String],
     deadline: std::time::Instant,
 ) -> Result<Loaded, CliError> {
-    let l = p.load()?;
+    let l = p.load_after(appended)?;
     if seats.iter().all(|s| settled(p, &l, from, s)) {
         return Ok(l);
     }
     match ris::log_wait::past(p, l.state.len, Some(deadline))? {
-        ris::log_wait::Moved::To(_) => watched(p, from, seats, deadline),
+        ris::log_wait::Moved::To(_) => watched(p, appended, from, seats, deadline),
         ris::log_wait::Moved::Deadline => Ok(l),
     }
 }
@@ -600,81 +637,101 @@ fn start_seen(l: &Loaded, from: u64, seat: &str) -> (Outcome, String) {
 /// after a server's squash or rebase, which is moved to the phase
 /// branch since those commits hold nothing that can be lost; and one
 /// behind a change to a rules file, which is rebased
-/// (`rebase_over_rules`). One line per seat that was behind.
-fn bring_up_to_phase(p: &mut Project, l: &ris::project::Loaded, named: &[String]) -> Vec<String> {
+/// (`rebase_over_rules`). One line per seat that was behind, and what
+/// the process has appended after, `appended` being what it had before:
+/// a seat handed its conflict back is sent a message.
+fn bring_up_to_phase(
+    p: &Project,
+    appended: &Appended,
+    l: &Loaded,
+    named: &[String],
+) -> (Vec<String>, Appended) {
     let Some(phase) = ris::status::phase_branch(p, l) else {
-        return Vec::new();
+        return (Vec::new(), appended.clone());
     };
     let settled = settled_commits(l);
-    let mut lines = Vec::new();
-    for s in ris::status::seats(p, l) {
-        if !named.contains(&s.seat) || !s.role.writes() {
-            continue;
-        }
-        // Only a seat on its own branch in its own worktree: a lead at
-        // width one reports the main checkout, which is not its to move.
-        let (Some(dir), true) = (&s.worktree, s.branch.as_deref() == Some(s.seat.as_str())) else {
-            continue;
-        };
-        let behind = s.behind.unwrap_or(0);
-        if behind == 0 {
-            continue;
-        }
-        let seat = &s.seat;
-        // Commits of its own that are all merged items of phases whose
-        // work is on the main line: a server's squash or rebase put
-        // their changes there as other commits, so these are ancestors
-        // of nothing and hold nothing that can be lost. The seat is
-        // moved to the phase's branch, where a fast-forward cannot go.
-        let keeps = |past_settled| Keeps {
-            ahead: s.ahead.unwrap_or(1),
-            claim: s.claim.as_deref(),
-            uncommitted: s.uncommitted.unwrap_or(1),
-            running: s.running,
-            past_settled,
-        };
-        if s.ahead.unwrap_or(1) > 0
-            && let Some((count, phases)) = only_settled(dir, &phase, &settled)
-        {
-            lines.push(match held_back(seat, &keeps(true)) {
-                Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
-                None => match git(dir, &["checkout", "--quiet", "-B", seat, &phase]) {
-                    Ok(_) => format!(
-                        "{seat}: moved to {phase}: the {count} commit(s) of its own are merged \
-                         items of {phases}, whose work is on {}, so nothing is lost",
-                        p.config.main_line
-                    ),
-                    Err(e) => format!(
-                        "{seat}: {behind} behind {phase}, left alone: {}",
-                        e.lines().next().unwrap_or("the move failed")
-                    ),
-                },
-            });
-            continue;
-        }
-        // A branch with commits of its own is the seat's to rebase, at
-        // its merge. It cannot when the phase branch changed a rules
-        // file since, which its sandbox will not let it write: then the
-        // rebase is done here, with the person's access.
-        if s.ahead.unwrap_or(1) > 0
-            && let Some(rules) = rules_changed_since_fork(dir, &phase)
-        {
-            lines.push(rebase_over_rules(p, dir, &s, &phase, behind, &rules));
-            continue;
-        }
-        let line = match held_back(seat, &keeps(false)) {
+    ris::status::seats(p, l)
+        .iter()
+        .filter(|s| named.contains(&s.seat) && s.role.writes())
+        .fold((Vec::new(), appended.clone()), |(lines, appended), s| {
+            let (line, appended) = seat_up_to_phase(p, &appended, s, &phase, &settled);
+            (lines.into_iter().chain(line).collect(), appended)
+        })
+}
+
+/// Bring the worktree of the writing seat `s` up to the phase branch
+/// `phase` where it is behind it, as [`bring_up_to_phase`] says:
+/// the line for a seat that was behind, and what the process has
+/// appended after. `settled` is [`settled_commits`].
+fn seat_up_to_phase(
+    p: &Project,
+    appended: &Appended,
+    s: &ris::status::Seat,
+    phase: &str,
+    settled: &BTreeMap<String, PhaseId>,
+) -> (Option<String>, Appended) {
+    // Only a seat on its own branch in its own worktree: a lead at
+    // width one reports the main checkout, which is not its to move.
+    let (Some(dir), true) = (&s.worktree, s.branch.as_deref() == Some(s.seat.as_str())) else {
+        return (None, appended.clone());
+    };
+    let behind = s.behind.unwrap_or(0);
+    if behind == 0 {
+        return (None, appended.clone());
+    }
+    let seat = &s.seat;
+    let keeps = |past_settled| Keeps {
+        ahead: s.ahead.unwrap_or(1),
+        claim: s.claim.as_deref(),
+        uncommitted: s.uncommitted.unwrap_or(1),
+        running: s.running,
+        past_settled,
+    };
+    // Commits of its own that are all merged items of phases whose
+    // work is on the main line: a server's squash or rebase put
+    // their changes there as other commits, so these are ancestors
+    // of nothing and hold nothing that can be lost. The seat is
+    // moved to the phase's branch, where a fast-forward cannot go.
+    if s.ahead.unwrap_or(1) > 0
+        && let Some((count, phases)) = only_settled(dir, phase, settled)
+    {
+        let line = match held_back(seat, &keeps(true)) {
             Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
-            None => match git(dir, &["merge", "--quiet", "--ff-only", &phase]) {
-                Ok(_) => format!("{seat}: brought up to {phase} ({behind} commits)"),
+            None => match git(dir, &["checkout", "--quiet", "-B", seat, phase]) {
+                Ok(_) => format!(
+                    "{seat}: moved to {phase}: the {count} commit(s) of its own are merged \
+                     items of {phases}, whose work is on {}, so nothing is lost",
+                    p.config.main_line
+                ),
                 Err(e) => format!(
                     "{seat}: {behind} behind {phase}, left alone: {}",
-                    e.lines().next().unwrap_or("the fast-forward failed")
+                    e.lines().next().unwrap_or("the move failed")
                 ),
             },
         };
-        lines.push(line);
+        return (Some(line), appended.clone());
     }
-    lines
+    // A branch with commits of its own is the seat's to rebase, at
+    // its merge. It cannot when the phase branch changed a rules
+    // file since, which its sandbox will not let it write: then the
+    // rebase is done here, with the person's access.
+    if s.ahead.unwrap_or(1) > 0
+        && let Some(rules) = rules_changed_since_fork(dir, phase)
+    {
+        let (line, appended) = rebase_over_rules(p, appended, dir, s, phase, behind, &rules);
+        return (Some(line), appended);
+    }
+    let line = match held_back(seat, &keeps(false)) {
+        Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
+        None => match git(dir, &["merge", "--quiet", "--ff-only", phase]) {
+            Ok(_) => format!("{seat}: brought up to {phase} ({behind} commits)"),
+            Err(e) => format!(
+                "{seat}: {behind} behind {phase}, left alone: {}",
+                e.lines().next().unwrap_or("the fast-forward failed")
+            ),
+        },
+    };
+    (Some(line), appended.clone())
 }
 
 /// What a seat behind the phase branch holds that a move could lose or
@@ -719,23 +776,35 @@ fn held_back(seat: &str, k: &Keeps) -> Option<String> {
 /// records on the main line (a `phase_merged` event, written when a
 /// phase closes on a merge made elsewhere), with its phase. Such a
 /// commit's change is on the main line whether or not the commit is.
-fn settled_commits(l: &ris::project::Loaded) -> BTreeMap<String, PhaseId> {
+fn settled_commits(l: &Loaded) -> BTreeMap<String, PhaseId> {
     use ris_core::event::Structure;
-    let mut open = None;
-    let mut commits = BTreeMap::new();
-    for e in &l.log {
-        match &e.structure {
-            Structure::PhaseOpened { phase } => open = Some(*phase),
-            Structure::PhaseClosed { .. } => open = None,
+    // Each event at which the open phase changes, with the phase open
+    // from then on, in the order of the log.
+    let turns: Vec<(u64, Option<PhaseId>)> = l
+        .log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::PhaseOpened { phase } => Some((e.seq, Some(*phase))),
+            Structure::PhaseClosed { .. } => Some((e.seq, None)),
+            _ => None,
+        })
+        .collect();
+    let open_at = |seq: u64| {
+        turns
+            .partition_point(|(at, _)| *at < seq)
+            .checked_sub(1)
+            .and_then(|last| turns[last].1)
+    };
+    l.log
+        .iter()
+        .filter_map(|e| match &e.structure {
             Structure::ItemMerged { commit, .. } => {
-                if let Some(phase) = open.filter(|p| l.state.on_main.contains_key(p)) {
-                    commits.insert(commit.0.clone(), phase);
-                }
+                let phase = open_at(e.seq).filter(|p| l.state.on_main.contains_key(p))?;
+                Some((commit.0.clone(), phase))
             }
-            _ => {}
-        }
-    }
-    commits
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether the branch checked out in `dir` holds, beyond `phase`, only
@@ -783,15 +852,18 @@ fn rules_changed_since_fork(dir: &Path, phase: &str) -> Option<String> {
 /// untracked files and the seat's agent is not running in it. Commits
 /// that conflict with the phase branch outside the rules files are
 /// handed back to the seat (`hand_back_conflict`), which resolves them
-/// itself. The line says what was done, or why the seat was left alone.
+/// itself. The line says what was done, or why the seat was left alone;
+/// beside it is what the process has appended after, `appended` being
+/// what it had before.
 fn rebase_over_rules(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     dir: &Path,
     s: &ris::status::Seat,
     phase: &str,
     behind: u32,
     rules: &str,
-) -> String {
+) -> (String, Appended) {
     let seat = &s.seat;
     let left = |why: String| {
         format!(
@@ -799,8 +871,10 @@ fn rebase_over_rules(
              rebase over; left alone: {why}"
         )
     };
+    // Only a conflict handed back to the seat appends: its message.
+    let unsent = |line: String| (line, appended.clone());
     if let Some(why) = rebase_held_back(seat, s.uncommitted.unwrap_or(1), s.running) {
-        return left(why);
+        return unsent(left(why));
     }
     if let RebaseOutlook::Conflict(files) = rebase_outlook(dir, phase) {
         // A conflict in a rules file is one the seat cannot resolve
@@ -809,18 +883,18 @@ fn rebase_over_rules(
             .iter()
             .any(|f| ris::adapter::rules_files().contains(&f.as_str()))
         {
-            return left(format!(
+            return unsent(left(format!(
                 "its commits conflict with {phase} in a rules file (in {})\n  \
                  next: `git rebase {phase}` in its worktree and resolve, then `ris up {seat}`",
                 files.join(", ")
-            ));
+            )));
         }
-        return hand_back_conflict(p, dir, s, phase, &files, &left);
+        return hand_back_conflict(p, appended, dir, s, phase, &files, &left);
     }
     if let Some(why) = git_identity_missing(dir, &format!("the rebase onto {phase}")) {
-        return left(format!("{why}, then `ris up {seat}`"));
+        return unsent(left(format!("{why}, then `ris up {seat}`")));
     }
-    match git(dir, &["rebase", "--quiet", phase]) {
+    unsent(match git(dir, &["rebase", "--quiet", phase]) {
         Ok(_) => format!(
             "{seat}: rebased onto {phase} over its change to {rules}; its own commits are kept"
         ),
@@ -831,7 +905,7 @@ fn rebase_over_rules(
                 e.lines().next().unwrap_or("no reason given")
             ))
         }
-    }
+    })
 }
 
 /// Why `seat`'s rebase over a rules-file change is not begun, with what
@@ -859,22 +933,26 @@ fn rebase_held_back(seat: &str, uncommitted: u32, running: bool) -> Option<Strin
 /// seat is sent a handoff naming the cherry-pick that brings its commits
 /// back, so it resolves the conflict in its own worktree, where no rules
 /// file is touched. The worktree is clean and its agent stopped, so the
-/// kept branch holds everything the reset moves past.
+/// kept branch holds everything the reset moves past. Beside the line
+/// is what the process has appended once the handoff is sent,
+/// `appended` being what it had before.
 fn hand_back_conflict(
-    p: &mut Project,
+    p: &Project,
+    appended: &Appended,
     dir: &Path,
     s: &ris::status::Seat,
     phase: &str,
     files: &[String],
     left: &dyn Fn(String) -> String,
-) -> String {
+) -> (String, Appended) {
     let seat = &s.seat;
     let in_files = files.join(", ");
     let fallback = |why: String| {
-        left(format!(
+        let line = left(format!(
             "its commits conflict with {phase} (in {in_files}), and {why}\n  \
              next: `git rebase {phase}` in its worktree and resolve, then `ris up {seat}`"
-        ))
+        ));
+        (line, appended.clone())
     };
     let (Ok(head), Ok(fork)) = (
         git(dir, &["rev-parse", "HEAD"]),
@@ -932,24 +1010,27 @@ fn hand_back_conflict(
          {kept}; the seat cherry-picks them ({range}) and resolves the conflict itself"
     );
     let sent = p
-        .load()
+        .load_after(appended)
         .map(|l| item.filter(|i| l.state.items.contains_key(i)))
         .and_then(|about| {
-            let body = p.text("body", &body)?;
-            p.run(&Command::MessageSend {
+            let handoff = Command::MessageSend {
                 from: Actor::Person,
                 to: AgentName(seat.clone()),
                 kind: MessageKind::Handoff,
                 about,
-                body,
-            })
+                body: p.text("body", &body)?,
+            };
+            p.run(appended, &handoff)
         });
     match sent {
-        Ok(_) => format!("{line}; told in its inbox"),
-        Err(e) => format!(
-            "{line}; the message to it failed ({})\n  next: tell {seat}: {body}",
-            e.to_string().lines().next().unwrap_or("no reason given")
-        ),
+        Ok((_, _, appended)) => (format!("{line}; told in its inbox"), appended),
+        Err(e) => {
+            let line = format!(
+                "{line}; the message to it failed ({})\n  next: tell {seat}: {body}",
+                e.to_string().lines().next().unwrap_or("no reason given")
+            );
+            (line, appended.clone())
+        }
     }
 }
 
@@ -964,7 +1045,7 @@ fn hand_back_conflict(
 /// one paused another way is paused again. Each seat's line says what
 /// it is doing now and how far it goes.
 pub(crate) fn down(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     named: &[String],
     at: StopAt,
@@ -1003,11 +1084,14 @@ pub(crate) fn down(
         .map(|s| (s, doing(p, &l, &work, s)))
         .collect();
     if !to_pause.is_empty() {
-        p.run(&Command::Pause {
-            seats: to_pause.clone(),
-            at,
-            actor: actor.clone(),
-        })?;
+        p.run(
+            &Appended::none(),
+            &Command::Pause {
+                seats: to_pause.clone(),
+                at,
+                actor: actor.clone(),
+            },
+        )?;
     }
     // A seat brought down at once ends itself, and the supervisor
     // records the stop of its run; its line is not said, since each

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ris::project::{CliError, Project};
+use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
 
@@ -41,7 +41,7 @@ pub(crate) fn schema() -> Output {
 
 /// `ris worktree <seat>`: make the seat's worktree and say where it is.
 pub(crate) fn worktree(p: &Project, seat: &str) -> Result<Output, CliError> {
-    let path = make_worktree(p, seat)?;
+    let path = make_worktree(p, &p.load()?, seat)?;
     Ok(Output::of(
         format!(
             "worktree for {seat} at {}\n  next: cd there and start the agent with RIS_AGENT={seat}",
@@ -56,8 +56,9 @@ pub(crate) fn worktree(p: &Project, seat: &str) -> Result<Output, CliError> {
 
 /// Create a writing seat's worktree where `worktrees` in the
 /// configuration puts it (by default beside the repository), on its own
-/// branch, with the rules imported. Its path.
-pub(crate) fn make_worktree(p: &Project, seat: &str) -> Result<PathBuf, CliError> {
+/// branch, with the rules imported. Its path. `l` is the log as the
+/// command read it, which names the phase's branch.
+pub(crate) fn make_worktree(p: &Project, l: &Loaded, seat: &str) -> Result<PathBuf, CliError> {
     if !p.config.agents.contains_key(seat) {
         return Err(CliError::UnknownAgent(seat.to_owned()));
     }
@@ -79,15 +80,15 @@ pub(crate) fn make_worktree(p: &Project, seat: &str) -> Result<PathBuf, CliError
     let target = path.to_string_lossy().into_owned();
     // A new seat branch starts from the phase's work, not from whatever
     // the main checkout is on.
-    let base = ris::status::phase_branch(p, &p.load()?);
-    let mut args: Vec<&str> = if has_branch {
+    let base = ris::status::phase_branch(p, l);
+    let args: Vec<&str> = if has_branch {
         vec!["worktree", "add", "--quiet", &target, seat]
     } else {
-        vec!["worktree", "add", "--quiet", "-b", seat, &target]
+        ["worktree", "add", "--quiet", "-b", seat, &target]
+            .into_iter()
+            .chain(base.as_deref())
+            .collect()
     };
-    if let (false, Some(b)) = (has_branch, base.as_deref()) {
-        args.push(b);
-    }
     git(&p.root, &args).map_err(|e| CliError::Other(format!("git worktree add: {e}")))?;
     ris::project::exclude_locally(&p.root, &[ris::project::LOCAL_IMPORT_FILE])?;
     let import = path.join(ris::project::LOCAL_IMPORT_FILE);

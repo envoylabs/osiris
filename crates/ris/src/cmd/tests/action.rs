@@ -3,7 +3,7 @@
 //! (`cmd::own`). Who may do each to an action is the core's and is
 //! tested there.
 
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::style::Styling;
 use ris_core::Refusal;
 use ris_core::ids::{ActionId, Actor, AgentName, ItemId};
@@ -21,10 +21,7 @@ fn heron() -> Actor {
 /// person's done names what is ready again.
 #[test]
 fn only_the_person_raises_an_action_and_done_names_what_is_ready_again() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("action-raise");
+    let p = own::project("action-raise");
     open(&p, "actions");
     add(&p, "the runner");
     add(&p, "go");
@@ -33,7 +30,7 @@ fn only_the_person_raises_an_action_and_done_names_what_is_ready_again() {
     let informs = [ItemId(2)];
     for with in [None, Some("true")] {
         let refused = raise(
-            &mut p,
+            &p,
             &heron(),
             "add a builder seat",
             "ris status lists it",
@@ -53,7 +50,7 @@ fn only_the_person_raises_an_action_and_done_names_what_is_ready_again() {
     assert_eq!(p.load().unwrap().log.len(), before, "nothing is written");
 
     let out = raise(
-        &mut p,
+        &p,
         &Actor::Person,
         "add a builder seat",
         "ris status lists it",
@@ -66,7 +63,7 @@ fn only_the_person_raises_an_action_and_done_names_what_is_ready_again() {
         out.text,
         "A-1 raised for the person; I-1 set aside until it is done"
     );
-    let out = done(&mut p, &Actor::Person, ActionId(1), &[], Some("rook added")).unwrap();
+    let out = done(&p, &Actor::Person, ActionId(1), &[], Some("rook added")).unwrap();
     assert_eq!(out.text, "A-1 done; ready again: I-1");
 }
 
@@ -77,15 +74,12 @@ fn only_the_person_raises_an_action_and_done_names_what_is_ready_again() {
 /// nothing to run.
 #[test]
 fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("action-check");
+    let p = own::project("action-check");
     open(&p, "checks");
     add(&p, "needs the seat");
     let a = ActionId(1);
     raise(
-        &mut p,
+        &p,
         &Actor::Person,
         "add rook",
         "rook is in the config",
@@ -94,7 +88,7 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
         None,
     )
     .unwrap();
-    let refused = check(&mut p, &heron(), a, "true").err();
+    let refused = check(&p, &heron(), a, "true").err();
     assert!(
         matches!(
             refused,
@@ -103,16 +97,18 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
         "{refused:?}"
     );
 
-    let out = check(&mut p, &Actor::Person, a, "test -f rook").unwrap();
+    let out = check(&p, &Actor::Person, a, "test -f rook").unwrap();
     assert_eq!(out.text, "A-1: its check does not pass yet");
 
     std::fs::write(p.root.join("rook"), "").unwrap();
-    assert!(close_checked(&mut p, &heron()).unwrap().is_empty());
+    let (closed, appended) = close_checked(&p, &Appended::none(), &heron()).unwrap();
+    assert!(closed.is_empty());
+    assert_eq!(appended, Appended::none());
     assert_eq!(p.load().unwrap().state.actions[&a].state, ActionState::Open);
 
     // The person's summary runs the checks first and opens with what
     // they did.
-    let summary = crate::cmd::view::summary(&mut p, &Actor::Person, false, Styling::PLAIN).unwrap();
+    let summary = crate::cmd::view::summary(&p, &Actor::Person, false, Styling::PLAIN).unwrap();
     assert!(
         summary
             .text
@@ -130,7 +126,7 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
     }
     assert_eq!(l.state.items[&ItemId(1)].state, ItemState::Ready);
     // The person's inbox runs them too, and finds nothing more to run.
-    let inbox = crate::cmd::message::inbox(&mut p, &Actor::Person, false, Styling::PLAIN).unwrap();
+    let inbox = crate::cmd::message::inbox(&p, &Actor::Person, false, Styling::PLAIN).unwrap();
     assert_eq!(
         inbox.json["checks"],
         serde_json::json!([]),
@@ -153,13 +149,10 @@ fn a_check_that_runs_past_its_limit_does_not_pass_yet() {
             .replace("denylist = []", "denylist = []\naction_check_seconds = 1"),
     )
     .unwrap();
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = Project::open(&made.root).unwrap();
+    let p = Project::open(&made.root).unwrap();
     open(&p, "slow checks");
     raise(
-        &mut p,
+        &p,
         &Actor::Person,
         "wait for it",
         "it comes",
@@ -170,7 +163,7 @@ fn a_check_that_runs_past_its_limit_does_not_pass_yet() {
     .unwrap();
     // The check waits out the one second limit, which is the length
     // under test; the command would run far past it.
-    let out = check(&mut p, &Actor::Person, ActionId(1), "sleep 30").unwrap();
+    let out = check(&p, &Actor::Person, ActionId(1), "sleep 30").unwrap();
     assert_eq!(
         out.text,
         "A-1: its check ran past 1s, so it does not pass yet"
@@ -180,7 +173,7 @@ fn a_check_that_runs_past_its_limit_does_not_pass_yet() {
         ActionState::Open
     );
     // The person's summary runs it again and says the same.
-    let summary = crate::cmd::view::summary(&mut p, &Actor::Person, false, Styling::PLAIN).unwrap();
+    let summary = crate::cmd::view::summary(&p, &Actor::Person, false, Styling::PLAIN).unwrap();
     assert!(
         summary
             .text
@@ -204,14 +197,11 @@ fn close_checked_gives_each_outcome_as_its_value() {
             .replace("denylist = []", "denylist = []\naction_check_seconds = 1"),
     )
     .unwrap();
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = Project::open(&made.root).unwrap();
+    let p = Project::open(&made.root).unwrap();
     open(&p, "outcomes");
     let raised = ["true", "false", "sleep 30"].map(|c| {
         raise(
-            &mut p,
+            &p,
             &Actor::Person,
             "wait for it",
             "it comes",
@@ -225,7 +215,7 @@ fn close_checked_gives_each_outcome_as_its_value() {
     assert_eq!(raised[2], "A-3 raised for the person");
     // The third check waits out the one second limit, which is the
     // length under test; the command would run far past it.
-    let runs = close_checked(&mut p, &Actor::Person).unwrap();
+    let (runs, _) = close_checked(&p, &Appended::none(), &Actor::Person).unwrap();
     assert_eq!(
         runs,
         vec![
@@ -243,4 +233,78 @@ fn close_checked_gives_each_outcome_as_its_value() {
             },
         ]
     );
+}
+
+/// A raise with a check writes the raise and then the check, and `ris
+/// action check` writes the check and then reads the log to run it:
+/// what follows the first write is done by a process that has appended.
+/// Where a newer ris writes in between, each stops naming its first
+/// write, and is not handed over to be run from its start.
+#[test]
+fn a_raise_with_a_check_and_a_check_given_carry_what_they_appended() {
+    let p = own::project("action-raise-appended");
+    open(&p, "actions");
+    own::newer_writes_after(&p, "action_raised");
+    let raised = raise(
+        &p,
+        &Actor::Person,
+        "add rook",
+        "rook is in the config",
+        &[],
+        &[],
+        Some("true"),
+    );
+    own::stopped_having_appended(raised, &["action_raised"]);
+
+    let p = own::project("action-check-appended");
+    open(&p, "actions");
+    let none: [ItemId; 0] = [];
+    raise(
+        &p,
+        &Actor::Person,
+        "add rook",
+        "it is there",
+        &none,
+        &none,
+        None,
+    )
+    .unwrap();
+    own::newer_writes_after(&p, "action_check_set");
+    let checked = check(&p, &Actor::Person, ActionId(1), "true");
+    own::stopped_having_appended(checked, &["action_check_set"]);
+}
+
+/// The person's `ris summary`, `ris inbox` and `ris up` run the checks
+/// of the open actions and then read the log. Where a check has closed
+/// its action and a newer ris has written since, each stops naming the
+/// close: its read was given what the checks appended.
+#[test]
+fn the_person_s_check_in_reads_on_as_a_process_that_has_appended() {
+    type CheckIn = fn(&Project) -> Result<ris::render::Output, CliError>;
+    let check_ins: [(&str, CheckIn); 3] = [
+        ("summary", |p| {
+            crate::cmd::view::summary(p, &Actor::Person, false, Styling::PLAIN)
+        }),
+        ("inbox", |p| {
+            crate::cmd::message::inbox(p, &Actor::Person, false, Styling::PLAIN)
+        }),
+        ("up", |p| crate::cmd::up::up(p, &Actor::Person, &[], false)),
+    ];
+    for (name, check_in) in check_ins {
+        // No seat: `ris up` then looks for no agent tool on the machine.
+        let p = own::seated(&own::project(&format!("check-in-{name}")), "");
+        open(&p, "checks");
+        raise(
+            &p,
+            &Actor::Person,
+            "add rook",
+            "rook is in the config",
+            &[],
+            &[],
+            Some("true"),
+        )
+        .unwrap();
+        own::newer_writes_after(&p, "action_done");
+        own::stopped_having_appended(check_in(&p), &["action_done"]);
+    }
 }

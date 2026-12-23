@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ris::project::{CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::Command;
@@ -16,13 +16,14 @@ use super::git::git;
 /// current messages, with `all` every message. The person's runs the
 /// checks of their open actions first. Written with `styling`.
 pub(crate) fn inbox(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     all: bool,
     styling: ris::style::Styling,
 ) -> Result<Output, CliError> {
-    let closed = lines(close_checked(p, actor)?);
-    let l = p.load()?;
+    let (runs, appended) = close_checked(p, &Appended::none(), actor)?;
+    let closed = lines(runs);
+    let l = p.load_after(&appended)?;
     let held = match actor {
         Actor::Agent(seat) => held(p, &l, seat),
         Actor::Person => render::Held::default(),
@@ -121,7 +122,7 @@ pub(crate) fn committed(
 
 /// `ris send`: a typed message to one seat.
 pub(crate) fn send(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     to: &str,
     kind: MessageKind,
@@ -132,13 +133,16 @@ pub(crate) fn send(
         return Err(CliError::UnknownAgent(to.to_owned()));
     }
     let body = p.text("body", body)?;
-    let (l, _) = p.run(&Command::MessageSend {
-        from: actor.clone(),
-        to: AgentName(to.to_owned()),
-        kind,
-        about,
-        body,
-    })?;
+    let (l, _, _) = p.run(
+        &Appended::none(),
+        &Command::MessageSend {
+            from: actor.clone(),
+            to: AgentName(to.to_owned()),
+            kind,
+            about,
+            body,
+        },
+    )?;
     let id = l.state.messages.last().expect("just sent").id;
     Ok(Output::of(
         format!("sent {id} to {to}"),
