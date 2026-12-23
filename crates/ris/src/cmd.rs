@@ -33,10 +33,8 @@ pub(crate) mod work;
 pub(crate) mod own;
 
 use ris::project::CliError;
+use ris::render::comma_list;
 use ris_core::ids::{Actor, AgentName, ItemId};
-
-// Item ids as a line of text reads them: `I-3, I-7`.
-use ris::render::comma_list as id_list;
 
 fn items_made_ready(events: &[ris_core::Event]) -> Vec<ItemId> {
     events
@@ -52,14 +50,8 @@ fn ready_again(items: &[ItemId]) -> String {
     if items.is_empty() {
         String::new()
     } else {
-        format!("; ready again: {}", id_list(items))
+        format!("; ready again: {}", comma_list(items))
     }
-}
-
-/// Refuse a seat what only the person does to seats, as the core
-/// refuses it.
-fn seat_control(actor: &Actor) -> Result<(), CliError> {
-    Ok(ris_core::command::require_seat_control(actor)?)
 }
 
 /// The seat running a command that is an agent's only.

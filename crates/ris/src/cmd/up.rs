@@ -36,7 +36,7 @@ pub(crate) fn up(
     named: &[String],
     finish: bool,
 ) -> Result<Output, CliError> {
-    super::seat_control(actor)?;
+    ris_core::command::require_seat_control(actor)?;
     let seats = seats_named(&p.config.agents, named)?;
     // Before anything changes: is each seat's agent tool there, where
     // its adapter has that looked for?
@@ -1017,7 +1017,7 @@ pub(crate) fn down(
     named: &[String],
     at: StopAt,
 ) -> Result<Output, CliError> {
-    super::seat_control(actor)?;
+    ris_core::command::require_seat_control(actor)?;
     let (seats, attended) = by_start(p, seats_named(&p.config.agents, named)?.into_iter());
     let note = attended_note(&attended);
     let l = p.load()?;

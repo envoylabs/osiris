@@ -45,7 +45,7 @@ pub(crate) fn supervise(
     handed_over: bool,
     previous: Option<u64>,
 ) -> Result<Output, CliError> {
-    super::seat_control(actor)?;
+    ris_core::command::require_seat_control(actor)?;
     // The supervisor resumes its loop on hand-over, so its writes stand alone.
     if handed_over {
         p.run(&Command::SupervisorEnded {
