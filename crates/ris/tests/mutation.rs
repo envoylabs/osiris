@@ -52,17 +52,14 @@ field, the loop or the match arm).
 /// The types of the standard library through which a value is changed
 /// behind a shared reference: its cells and its locks. Its atomics are
 /// every name that begins with [`ATOMIC`].
-const CELLS_AND_LOCKS: &[&str] = &[
-    "Cell",
-    "RefCell",
-    "UnsafeCell",
-    "OnceCell",
-    "LazyCell",
-    "Mutex",
-    "RwLock",
-    "OnceLock",
-    "LazyLock",
-];
+///
+/// Its set-once types (`OnceCell`, `LazyCell`, `OnceLock`, `LazyLock`)
+/// are not among them: mutation is a value changing after a reader
+/// could have seen it, and a value set once and only read after never
+/// does. A once cell filled by `set` away from its definition is a
+/// hidden input, a fault under the rule on simple code that a review
+/// finds and this check does not.
+const CELLS_AND_LOCKS: &[&str] = &["Cell", "RefCell", "UnsafeCell", "Mutex", "RwLock"];
 
 /// How the name of each atomic of the standard library begins.
 const ATOMIC: &str = "Atomic";
@@ -162,7 +159,6 @@ const NOT_YET: &[&str] = &[
     "crates/ris/src/work.rs",
     "crates/ris/tests/bounded_waits.rs",
     "crates/ris/tests/cold_start.rs",
-    "crates/ris/tests/common/mod.rs",
     "crates/ris/tests/common/ris.rs",
     "crates/ris/tests/common/run.rs",
     "crates/ris/tests/install.rs",
@@ -585,6 +581,59 @@ fn body(o: Option<u8>) {
             "31: a mutable reference to a value made in place",
             "35: a mutable reference to a value made in place",
             "37: a mutable reference to a value made in place",
+        ]
+    );
+}
+
+/// A value set once and only read after is no mutation: a lazily
+/// computed static and a once cell filled by `get_or_init`, of either
+/// kind, pass with no comment.
+#[test]
+fn a_value_set_once_is_not_a_mutation() {
+    let planted = r#"
+static WORDS: LazyLock<Vec<String>> = LazyLock::new(|| vec![String::new()]);
+fn schema() -> &'static str {
+    static SCHEMA: OnceLock<String> = OnceLock::new();
+    SCHEMA.get_or_init(String::new)
+}
+fn local() -> usize {
+    let top = std::cell::OnceCell::new();
+    let late = std::cell::LazyCell::new(|| 1);
+    *top.get_or_init(|| 2) + *late
+}
+"#;
+    assert_eq!(unjustified(planted, &kept), [""; 0]);
+}
+
+/// A cell, a lock and an atomic whose value changes after it is made
+/// are each still found with no justification beside them.
+#[test]
+fn a_cell_a_lock_and_an_atomic_are_still_found() {
+    let planted = "\
+static A: Cell<u8> = Cell::new(0);
+static B: RefCell<u8> = RefCell::new(0);
+static C: Mutex<u8> = Mutex::new(0);
+static D: RwLock<u8> = RwLock::new(0);
+static E: AtomicBool = AtomicBool::new(false);
+static F: UnsafeCell<u8> = UnsafeCell::new(0);
+";
+    let found: Vec<String> = unjustified(planted, &kept)
+        .into_iter()
+        .map(|fault| {
+            fault
+                .trim_end_matches(" has no justification beside it")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "1: a use of `Cell`",
+            "2: a use of `RefCell`",
+            "3: a use of `Mutex`",
+            "4: a use of `RwLock`",
+            "5: a use of `AtomicBool`",
+            "6: a use of `UnsafeCell`",
         ]
     );
 }
