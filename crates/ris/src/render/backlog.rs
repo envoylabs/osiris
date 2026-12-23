@@ -7,7 +7,7 @@
 
 use itertools::Itertools;
 use ris_core::ids::PhaseId;
-use ris_core::primitives::{Item, ItemState};
+use ris_core::primitives::Item;
 
 use super::progress::{goal_start, waits_on};
 use super::shown_state;
@@ -39,11 +39,7 @@ fn outside(l: &Loaded, i: &Item) -> bool {
         None => true,
         Some(p) => l.state.takes_items(p) && l.state.open_phase().is_none_or(|o| o.id != p),
     };
-    unopened
-        && !matches!(
-            i.state,
-            ItemState::Merged { .. } | ItemState::Retired { .. } | ItemState::Superseded { .. }
-        )
+    unopened && !super::settled(&i.state)
 }
 
 /// What the view says at its top: how many items wait outside the open

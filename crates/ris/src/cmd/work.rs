@@ -187,7 +187,7 @@ fn landed(l: &Loaded, item: ItemId) -> Option<Output> {
     };
     let commit = commit.0.clone();
     Some(Output::of(
-        super::merge::merged_line(item, &commit),
+        ris::render::item_calls::merged(item, &commit),
         &schema::MergeAsked::Landed(schema::Merged { item, commit }),
     ))
 }

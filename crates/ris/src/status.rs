@@ -189,9 +189,7 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
             .iter()
             .enumerate()
             .map(|(n, tokens)| ModelUse {
-                model: l
-                    .log_text(event.seq, &format!("model.{n}"))
-                    .map(str::to_owned),
+                model: crate::render::used_model(l, event.seq, n).map(str::to_owned),
                 left_out: u32::try_from(n).is_ok_and(|n| left_out.contains(&n)),
                 tokens: tokens.clone(),
             })

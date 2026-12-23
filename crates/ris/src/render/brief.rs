@@ -27,7 +27,7 @@
 use std::collections::BTreeSet;
 
 use ris_core::ids::{ActionId, Actor, ItemId};
-use ris_core::primitives::{ActionState, Decision, DecisionState, ItemState};
+use ris_core::primitives::{ActionState, Decision, DecisionState};
 use sha2::{Digest, Sha256};
 
 use crate::project::Loaded;
@@ -72,21 +72,15 @@ pub fn brief(
         .expect("an item is claimed in an open phase");
     let phase_goal = l.text(phase.at, "goal");
     let goal = l.text(i.at, "goal");
-    let checks: Vec<String> = i.checks.iter().map(ToString::to_string).collect();
-
     let rules_line = match rules.path {
         Some(path) => format!("rules:   {path} ({rules_hash}), loaded by your rules file\n"),
         None => format!("rules:   `ris rules` ({rules_hash}); no rules file in this project\n"),
     };
-    let checks_listed = if checks.is_empty() {
-        "none".to_owned()
-    } else {
-        checks.join(", ")
-    };
     let head = format!(
         "{rules_line}project: {} {phase_goal}\n         you are {role}\n\
-         item:    {item} {goal}\n  checks: {checks_listed}\n",
-        phase.id
+         item:    {item} {goal}\n{}",
+        phase.id,
+        super::checks_line(i)
     );
     // Each dependency with its whole goal, and with only the start of it
     // for a brief that would otherwise pass the cap.
@@ -95,7 +89,7 @@ pub fn brief(
         .iter()
         .map(|d| {
             let dep = &l.state.items[d];
-            (d, state_word(&dep.state), l.text(dep.at, "goal"))
+            (d, super::state_name(&dep.state), l.text(dep.at, "goal"))
         })
         .collect();
     let deps_whole: String = deps
@@ -164,7 +158,7 @@ pub fn brief(
         )
     });
     let messages_text: String = (!listed.is_empty())
-        .then(|| "  messages, newest first; `ris show M-n` gives one in full:\n".to_owned())
+        .then(|| super::MESSAGES_HEADING.to_owned())
         .into_iter()
         .chain(
             listed
@@ -215,7 +209,7 @@ pub fn brief(
             .iter()
             .map(|m| schema::BriefMessage {
                 id: m.id,
-                kind: format!("{:?}", m.kind).to_lowercase(),
+                kind: super::kind_json(m),
                 from: m.from.clone(),
             })
             .collect(),
@@ -350,18 +344,6 @@ fn fit(parts: &Parts) -> (String, usize) {
         .chain(left_out.as_deref())
         .collect();
     (text, kept)
-}
-
-fn state_word(s: &ItemState) -> &'static str {
-    match s {
-        ItemState::Ready => "ready",
-        ItemState::Claimed { .. } => "claimed",
-        ItemState::Blocked { .. } => "blocked",
-        ItemState::Done { .. } => "done",
-        ItemState::Merged { .. } => "merged",
-        ItemState::Superseded { .. } => "superseded",
-        ItemState::Retired { .. } => "retired",
-    }
 }
 
 #[cfg(test)]

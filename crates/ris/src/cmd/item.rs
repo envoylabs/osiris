@@ -276,7 +276,10 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
             content,
         },
     );
-    Ok(Output::of(format!("claimed {item}\n{text}"), &data))
+    Ok(Output::of(
+        format!("{}\n{text}", ris::render::item_calls::claimed(item)),
+        &data,
+    ))
 }
 
 /// `ris release`: return a claimed item to ready.
@@ -286,7 +289,7 @@ pub(crate) fn release(p: &Project, actor: &Actor, item: ItemId) -> Result<Output
         by: actor.clone(),
     })?;
     Ok(Output::of(
-        format!("released {item}; it is ready again"),
+        ris::render::item_calls::released(item),
         &schema::ItemRef { item },
     ))
 }

@@ -2,7 +2,7 @@
 //! in a line.
 
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
-use ris_core::primitives::{Decision, DecisionClass, DecisionState, Item, ItemState};
+use ris_core::primitives::{Decision, DecisionState, Item, ItemState};
 
 use super::report::report_in;
 use super::{
@@ -41,12 +41,7 @@ pub fn phase_state(
         .items
         .values()
         .filter(|i| scope.item(i))
-        .filter(|i| {
-            !matches!(
-                i.state,
-                ItemState::Superseded { .. } | ItemState::Retired { .. }
-            )
-        })
+        .filter(|i| !super::withdrawn(&i.state))
         .collect();
     let items = counted.len();
     let merged = counted
@@ -76,10 +71,8 @@ pub fn phase_state(
         .filter(|i| matches!(i.state, ItemState::Blocked { .. }))
         .map(|i| i.id)
         .collect();
-    let open_decisions: Vec<DecisionId> = l
-        .state
-        .open_decisions()
-        .filter(|d| d.class == DecisionClass::Substantive && scope.decision(l, d))
+    let open_decisions: Vec<DecisionId> = super::queued(l)
+        .filter(|d| scope.decision(l, d))
         .map(|d| d.id)
         .collect();
     let sent_back: Vec<&Decision> = l
@@ -274,14 +267,7 @@ pub fn summary(
         .items
         .values()
         .filter(|i| {
-            !scope.item(i)
-                && !graph.nodes.contains(&Node::Item(i.id))
-                && !matches!(
-                    i.state,
-                    ItemState::Merged { .. }
-                        | ItemState::Superseded { .. }
-                        | ItemState::Retired { .. }
-                )
+            !scope.item(i) && !graph.nodes.contains(&Node::Item(i.id)) && !super::settled(&i.state)
         })
         .count();
     let (carried_open, carried_sent_back): (Vec<&Decision>, Vec<&Decision>) = l
@@ -334,9 +320,7 @@ pub fn summary(
             .map(|state| format!("{}\n", state.line))
             .unwrap_or_default();
         let spot_line = crate::spot::totals(l, phase.id)
-            .map(|(places, items)| {
-                format!("spot check: {places} place(s), {items} finding item(s)\n")
-            })
+            .map(|(places, items)| super::spot_line(places, items))
             .unwrap_or_default();
         // The seats, under the first line: whether to wait, look into
         // one, or run `ris up` again is read from here.
@@ -350,7 +334,7 @@ pub fn summary(
         } else {
             String::new()
         };
-        let goal_line = format!("{} open: {}\n", phase.id, l.text(phase.at, "goal"));
+        let goal_line = super::phase_line(l, phase);
         let counts_line = if counts.is_empty() {
             String::new()
         } else {
@@ -370,11 +354,7 @@ pub fn summary(
                 )
             })
             .unwrap_or_default();
-        let open = l
-            .state
-            .open_decisions()
-            .filter(|d| d.class == DecisionClass::Substantive)
-            .count();
+        let open = super::queued(l).count();
         let open_line = if open > 0 {
             format!(
                 "{open} open decision(s) in all, for the person\n  next: `ris decide` walks them; answer each with one of its options or with your own\n"

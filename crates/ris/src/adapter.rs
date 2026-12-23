@@ -37,6 +37,17 @@ pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Val
         .filter_map(|line| serde_json::from_str(line).ok())
 }
 
+/// A tool's use as a line of a run's text, the same for every tool:
+/// `→ NAME DETAIL`, the tool's name in the drill's terms
+/// (`crate::drill`) and what it was given, or `→ NAME` where there is
+/// no `detail`.
+pub fn tool_line(name: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) => format!("→ {name} {detail}"),
+        None => format!("→ {name}"),
+    }
+}
+
 /// `records` each once by the id `id` reads of it, the first that
 /// carries it, in order; a record with no id is one of its own. Both
 /// tools print a record again as it changes, under the id it had.
@@ -160,14 +171,15 @@ impl ItemCall {
         matches!(self, Self::Claim(_))
     }
 
-    /// Whether `line` is the line ris prints when this call succeeds:
-    /// `claimed I-n` (`cmd::item::claim`), `I-n merged at <commit>`
-    /// (`cmd::merge`), `released I-n; ...` (`cmd::item::release`).
+    /// Whether `line` is the line ris prints when this call succeeds
+    /// (`crate::render::item_calls`): `claimed I-n`, `I-n merged at
+    /// <commit>`, `released I-n; ...`.
     fn done_by(self, line: &str) -> bool {
+        use crate::render::item_calls::{claimed, merged_at, released_from};
         match self {
-            Self::Claim(item) => line == format!("claimed {item}"),
-            Self::Merge(item) => line.starts_with(&format!("{item} merged at ")),
-            Self::Release(item) => line.starts_with(&format!("released {item};")),
+            Self::Claim(item) => line == claimed(item),
+            Self::Merge(item) => line.starts_with(&merged_at(item)),
+            Self::Release(item) => line.starts_with(&released_from(item)),
         }
     }
 

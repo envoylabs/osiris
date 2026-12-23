@@ -101,7 +101,7 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor, styling: Styling) -> Result<Ou
                 m.kind,
                 m.from,
                 m.to,
-                m.about.map(|i| format!(" about {i}")).unwrap_or_default(),
+                super::about_words(m.about),
                 l.text(m.at, "body")
             ),
             &schema::Show::Message(message_json(l, m)),
@@ -125,14 +125,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         },
         l.text(i.at, "goal")
     );
-    let checks = format!(
-        "  checks: {}\n",
-        if i.checks.is_empty() {
-            "none".to_owned()
-        } else {
-            comma_list(&i.checks)
-        }
-    );
+    let checks = super::checks_line(i);
     let depends = (!i.depends_on.is_empty()).then(|| {
         let waiting = l.state.unlanded_dependencies(i);
         format!(
@@ -167,7 +160,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
     );
     let messages = messages_about(l, i.id, reader);
     let messages_part = listed(
-        "  messages, newest first; `ris show M-n` gives one in full:\n",
+        super::MESSAGES_HEADING,
         messages
             .iter()
             .map(|m| format!("    {}\n", message_line(l, m))),
@@ -331,7 +324,7 @@ fn item_uses(l: &Loaded, item: ItemId) -> Vec<ItemUse<'_>> {
                         .enumerate()
                         .map(move |(n, tokens)| ItemUse {
                             seat,
-                            model: l.log_text(seq, &format!("model.{n}")),
+                            model: super::used_model(l, seq, n),
                             across,
                             tokens,
                         })

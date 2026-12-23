@@ -246,7 +246,7 @@ fn land(
     )?;
     let text = lines
         .into_iter()
-        .chain([merged_line(item, &commit)])
+        .chain([ris::render::item_calls::merged(item, &commit)])
         .join("\n");
     Ok(Output::of(text, &schema::Merged { item, commit }))
 }
@@ -786,7 +786,3 @@ fn move_phase_branch(
 #[cfg(test)]
 #[path = "tests/merge.rs"]
 mod tests;
-
-pub(super) fn merged_line(item: ItemId, commit: &str) -> String {
-    format!("{item} merged at {commit}")
-}

@@ -20,6 +20,7 @@
 
 use serde_json::Value;
 
+use super::{document, in_script};
 use crate::schema;
 use crate::ui::View;
 
@@ -111,19 +112,14 @@ pub struct Firsts<'a> {
 pub fn work_page(firsts: &Firsts, view: View) -> String {
     compose(
         &Docs {
-            progress: value(firsts.progress),
-            map: value(firsts.map),
-            backlog: value(firsts.backlog),
-            decisions: value(firsts.decisions),
-            metrics: value(firsts.metrics),
+            progress: document(firsts.progress),
+            map: document(firsts.map),
+            backlog: document(firsts.backlog),
+            decisions: document(firsts.decisions),
+            metrics: document(firsts.metrics),
         },
         view,
     )
-}
-
-/// A document as JSON.
-fn value(doc: &impl serde::Serialize) -> Value {
-    serde_json::to_value(doc).expect("the document serialises")
 }
 
 /// The first document of each view, as JSON.
@@ -135,11 +131,9 @@ pub(super) struct Docs {
     pub metrics: Value,
 }
 
-/// The page with the five documents written in: each as JSON in a
-/// script element the page reads back, with `<` written as its escape
-/// so no text in a document can end the element.
+/// The page with the five documents written in, each in a script
+/// element (`super::in_script`).
 pub(super) fn compose(docs: &Docs, view: View) -> String {
-    let embedded = |doc: &Value| doc.to_string().replace('<', "\\u003c");
     let progress_page = parts(super::progress::PAGE);
     let map_page = parts(crate::map::PAGE);
     let backlog_page = parts(BACKLOG_PAGE);
@@ -160,11 +154,11 @@ pub(super) fn compose(docs: &Docs, view: View) -> String {
             ("<!--BACKLOG_BODY-->", backlog_page.body),
             ("<!--DECISIONS_BODY-->", decisions_page.body),
             ("<!--METRICS_BODY-->", metrics_page.body),
-            ("/*PROGRESS_DATA*/", &embedded(&docs.progress)),
-            ("/*MAP_DATA*/", &embedded(&docs.map)),
-            ("/*BACKLOG_DATA*/", &embedded(&docs.backlog)),
-            ("/*DECISIONS_DATA*/", &embedded(&docs.decisions)),
-            ("/*METRICS_DATA*/", &embedded(&docs.metrics)),
+            ("/*PROGRESS_DATA*/", &in_script(&docs.progress)),
+            ("/*MAP_DATA*/", &in_script(&docs.map)),
+            ("/*BACKLOG_DATA*/", &in_script(&docs.backlog)),
+            ("/*DECISIONS_DATA*/", &in_script(&docs.decisions)),
+            ("/*METRICS_DATA*/", &in_script(&docs.metrics)),
             ("/*D3*/", crate::map::D3),
             ("/*FOLLOW*/", crate::follow::SCRIPT),
             ("/*PROGRESS_SCRIPT*/", progress_page.script),

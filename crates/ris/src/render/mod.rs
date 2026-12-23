@@ -18,6 +18,7 @@ mod backlog;
 pub mod brief;
 mod decisions;
 pub mod help;
+pub mod item_calls;
 pub mod merge_line;
 pub mod metrics;
 mod progress;
@@ -152,6 +153,18 @@ fn state_name(s: &ItemState) -> &'static str {
     }
 }
 
+/// Whether an item in state `s` was taken out of the work without
+/// landing: superseded or retired.
+fn withdrawn(s: &ItemState) -> bool {
+    matches!(s, ItemState::Superseded { .. } | ItemState::Retired { .. })
+}
+
+/// Whether an item in state `s` is settled, with nothing left to do on
+/// it: merged, or withdrawn.
+fn settled(s: &ItemState) -> bool {
+    matches!(s, ItemState::Merged { .. }) || withdrawn(s)
+}
+
 /// The state word the person and agents see for an item: its stored
 /// state, except that a ready item with an unmerged dependency is
 /// `waiting`, since `ris ready` does not offer it. The graph and the
@@ -271,6 +284,13 @@ fn ahead_of_the_person(l: &Loaded) -> Vec<(ris_core::ids::ItemId, ris_core::ids:
         .collect()
 }
 
+/// The person's queue: the open substantive decisions, in order.
+fn queued(l: &Loaded) -> impl Iterator<Item = &Decision> {
+    l.state
+        .open_decisions()
+        .filter(|d| d.class == DecisionClass::Substantive)
+}
+
 /// A decision's class, as a word.
 fn class_name(class: DecisionClass) -> &'static str {
     match class {
@@ -334,6 +354,45 @@ fn phase_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
     )
 }
 
+/// The name of the `n`th model the `run_used` event at `seq` reports,
+/// where the run's output named it.
+pub(crate) fn used_model(l: &Loaded, seq: u64, n: usize) -> Option<&str> {
+    l.log_text(seq, &format!("model.{n}"))
+}
+
+/// A page's document as JSON.
+fn document(doc: &impl serde::Serialize) -> serde_json::Value {
+    serde_json::to_value(doc).expect("the document serialises")
+}
+
+/// A document as the JSON a page's script element holds and reads
+/// back, with `<` written as its escape so no text in it can end the
+/// element.
+pub(crate) fn in_script(doc: &serde_json::Value) -> String {
+    doc.to_string().replace('<', "\\u003c")
+}
+
+/// An item's line naming its checks, or `none`.
+fn checks_line(i: &Item) -> String {
+    format!(
+        "  checks: {}\n",
+        if i.checks.is_empty() {
+            "none".to_owned()
+        } else {
+            comma_list(&i.checks)
+        }
+    )
+}
+
+/// The heading over the messages about an item, newest first.
+const MESSAGES_HEADING: &str = "  messages, newest first; `ris show M-n` gives one in full:\n";
+
+/// The line on a phase's spot check: how many places it drew and how
+/// many items its findings became.
+fn spot_line(places: usize, items: usize) -> String {
+    format!("spot check: {places} place(s), {items} finding item(s)\n")
+}
+
 /// Items counted by the state shown for each, in the order of the
 /// state's words: `2 merged, 1 ready`. Empty for no items.
 fn state_counts<'a>(l: &Loaded, items: impl IntoIterator<Item = &'a Item>) -> String {
@@ -345,6 +404,12 @@ fn state_counts<'a>(l: &Loaded, items: impl IntoIterator<Item = &'a Item>) -> St
         .sorted()
         .map(|(k, v)| format!("{v} {k}"))
         .join(", ")
+}
+
+/// ` about I-n` for what is about an item (a message, an event);
+/// nothing otherwise.
+fn about_words(item: Option<ItemId>) -> String {
+    item.map(|i| format!(" about {i}")).unwrap_or_default()
 }
 
 /// The values, each as it displays, separated by a comma and a space.
@@ -436,7 +501,7 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         about: d.about,
         question: l.text(d.worded, "question").to_owned(),
         options: (0..d.options)
-            .map(|n| l.text(d.worded, &format!("option.{n}")).to_owned())
+            .map(|n| option_text(l, d, n).to_owned())
             .collect(),
         recommended: d.recommended,
         state: d.state.name(),
@@ -452,7 +517,7 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         chosen: taken.map(|(_, chosen, _)| chosen),
         rationale: taken.map(|(.., at)| l.text(at, "rationale").to_owned()),
         other: taken
-            .filter(|(_, chosen, _)| *chosen >= d.options)
+            .filter(|(_, chosen, _)| own_answer(d, *chosen))
             .map(|(.., at)| l.text(at, "other").to_owned()),
         raised_at_event: None,
         carried_by: l.state.carried_by(d.id).to_vec(),
@@ -610,11 +675,22 @@ fn follow_up_lines(l: &Loaded, d: &Decision) -> String {
 /// the option's text, or the person's own answer for a choice past the
 /// options.
 fn answer_text<'a>(l: &'a Loaded, d: &Decision, chosen: usize, at: u64) -> &'a str {
-    if chosen >= d.options {
+    if own_answer(d, chosen) {
         l.text(at, "other")
     } else {
-        l.text(d.worded, &format!("option.{chosen}"))
+        option_text(l, d, chosen)
     }
+}
+
+/// The text of a decision's option `n`, as it was last worded.
+fn option_text<'a>(l: &'a Loaded, d: &Decision, n: usize) -> &'a str {
+    l.text(d.worded, &format!("option.{n}"))
+}
+
+/// Whether `chosen`, the answer a decision was taken with, is the
+/// person's own: a number past the offered options.
+fn own_answer(d: &Decision, chosen: usize) -> bool {
+    chosen >= d.options
 }
 
 /// `ris eli5`: the full case for a decision. The question, then each
@@ -635,7 +711,8 @@ pub fn eli5(l: &Loaded, d: &Decision, styling: Styling) -> Output {
     } else {
         match &d.state {
             DecisionState::Open => format!(
-                "--\nanswer:  ris decide {0} --choose <option number> --reason \"...\"\n     or  ris decide {0} --other \"your own answer\" --reason \"...\"\n unclear:  ris decision send-back {0} --reason \"what is unclear\"",
+                "--\n{}\n unclear:  ris decision send-back {} --reason \"what is unclear\"",
+                answer_lines(&d.id.to_string()),
                 d.id
             ),
             _ => format!(
@@ -717,7 +794,7 @@ pub fn case(l: &Loaded, d: &Decision) -> schema::Case {
             options: (0..d.options)
                 .map(|n| schema::ExplainedOption {
                     option: n,
-                    text: l.text(d.worded, &format!("option.{n}")).to_owned(),
+                    text: option_text(l, d, n).to_owned(),
                     pros: (0..e.pros[n])
                         .map(|k| l.text(e.at, &format!("option.{n}.pro.{k}")).to_owned())
                         .collect(),
@@ -749,10 +826,7 @@ fn decision_block(l: &Loaded, d: &Decision, styling: Styling) -> String {
             } else {
                 " ".to_owned()
             };
-            format!(
-                "   {mark} {n}: {}\n",
-                l.text(d.worded, &format!("option.{n}"))
-            )
+            format!("   {mark} {n}: {}\n", option_text(l, d, n))
         })
         .collect();
     let outcome = match &d.state {
@@ -766,7 +840,7 @@ fn decision_block(l: &Loaded, d: &Decision, styling: Styling) -> String {
             d.id
         ),
         DecisionState::Open => "     open; * marks the recommendation\n".to_owned(),
-        DecisionState::Taken { by, chosen, at } if *chosen >= d.options => format!(
+        DecisionState::Taken { by, chosen, at } if own_answer(d, *chosen) => format!(
             "   {} {chosen}: {}\n     taken by {by}: {chosen}, outside the offered options. {}\n",
             styling.other("+"),
             l.text(*at, "other"),
@@ -805,12 +879,17 @@ fn decision_line(l: &Loaded, d: &Decision) -> String {
     )
 }
 
+/// A message's kind as a message's JSON gives it.
+fn kind_json(m: &Message) -> String {
+    format!("{:?}", m.kind).to_lowercase()
+}
+
 fn message_json(l: &Loaded, m: &Message) -> schema::Message {
     schema::Message {
         id: m.id,
         from: m.from.clone(),
         to: m.to.clone(),
-        kind: format!("{:?}", m.kind).to_lowercase(),
+        kind: kind_json(m),
         about: m.about,
         body: l.text(m.at, "body").to_owned(),
     }
@@ -855,12 +934,7 @@ fn is_current(l: &Loaded, m: &Message) -> bool {
     let about_open_work = m
         .about
         .and_then(|i| l.state.items.get(&i))
-        .is_some_and(|i| {
-            !matches!(
-                i.state,
-                ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
-            )
-        });
+        .is_some_and(|i| !settled(&i.state));
     since_open || about_open_work
 }
 
@@ -922,15 +996,26 @@ fn ready_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, schema::Read
     )
 }
 
+/// How the person answers the decision `id`, which is `D-n` where it
+/// stands for any: by an option or in their own words. Two lines, with
+/// no newline after the second.
+fn answer_lines(id: &str) -> String {
+    format!(
+        "answer:  ris decide {id} --choose <option number> --reason \"...\"\n     \
+         or  ris decide {id} --other \"your own answer\" --reason \"...\""
+    )
+}
+
 /// What the person's inbox ends with: how to act, and what the ids mean.
-const PERSON_FOOTER: &str = "\
---
-answer:  ris decide D-n --choose <option number> --reason \"...\"
-     or  ris decide D-n --other \"your own answer\" --reason \"...\"
-   and   ris action done A-n --reason \"what happened\" (or --evidence <file>)
-look:    ris eli5 D-n (a decision's full case)    ris show <id>    ris ready    ris report
-ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<hash> evidence
-";
+fn person_footer() -> String {
+    format!(
+        "--\n{}\n   \
+         and   ris action done A-n --reason \"what happened\" (or --evidence <file>)\n\
+         look:    ris eli5 D-n (a decision's full case)    ris show <id>    ris ready    ris report\n\
+         ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<hash> evidence\n",
+        answer_lines("D-n")
+    )
+}
 
 /// `ris inbox`: for the person, the decision queue; for an agent, the
 /// items it holds and its current messages, with the rest counted, or
@@ -976,11 +1061,7 @@ fn inbox_in(
 ) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
-            let open: Vec<&Decision> = l
-                .state
-                .open_decisions()
-                .filter(|d| d.class == DecisionClass::Substantive && scope.decision(l, d))
-                .collect();
+            let open: Vec<&Decision> = queued(l).filter(|d| scope.decision(l, d)).collect();
             let decisions = if open.is_empty() {
                 "no decisions waiting\n".to_owned()
             } else {
@@ -1007,7 +1088,7 @@ fn inbox_in(
             // would not reach it.
             let text = format!(
                 "{decisions}{actions_text}{}",
-                styling.dim(PERSON_FOOTER.trim_end())
+                styling.dim(person_footer().trim_end())
             )
             .trim_end()
             .to_owned();
@@ -1160,7 +1241,7 @@ fn agent_inbox(
             m.id,
             m.kind,
             m.from,
-            m.about.map(|i| format!(" about {i}")).unwrap_or_default(),
+            about_words(m.about),
             l.text(m.at, "body")
         )
     };

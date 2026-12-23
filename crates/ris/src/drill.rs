@@ -33,10 +33,17 @@ pub struct ToolUse {
     pub input: Value,
 }
 
+/// The drill's name for a shell command, used with its `command`.
+pub const COMMAND_TOOL: &str = "Bash";
+/// The drill's name for a file changed, used with its `file_path`.
+pub const EDIT_TOOL: &str = "Edit";
+/// The drill's name for a web search, used with its `query`.
+pub const WEB_SEARCH_TOOL: &str = "WebSearch";
+
 impl ToolUse {
     /// The shell command, for a `Bash` use.
     pub fn command(&self) -> Option<&str> {
-        (self.name == "Bash")
+        (self.name == COMMAND_TOOL)
             .then(|| self.input["command"].as_str())
             .flatten()
     }
@@ -133,7 +140,7 @@ fn reads_markdown(t: &ToolUse) -> bool {
         "Glob" => ["path", "pattern"]
             .iter()
             .any(|k| t.input[*k].as_str().is_some_and(md)),
-        "Bash" => t.command().is_some_and(|c| {
+        COMMAND_TOOL => t.command().is_some_and(|c| {
             simple_commands(c)
                 .iter()
                 .any(|s| ris_subcommand(s).is_none() && md(s))

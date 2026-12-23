@@ -104,7 +104,7 @@ pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> Ite
         .log
         .iter()
         .fold(Worked::default(), |w, e| worked(w, e, i.id));
-    let start = l.log.iter().find(|e| e.seq == i.at).map(|e| e.at);
+    let start = l.event(i.at).map(|e| e.at);
     let done = done_at(l, i.id);
     let merged = merged_at(l, i.id);
     let closed = i.phase.and_then(|phase| crate::push::closed_at(l, phase));
@@ -265,7 +265,7 @@ fn run_models(l: &Loaded, runs: &BTreeSet<u64>) -> BTreeSet<String> {
             let reported: Vec<&str> = match &e.structure {
                 Structure::RunUsed { run, usage, .. } if runs.contains(run) => {
                     (0..usage.models.len())
-                        .filter_map(|n| l.log_text(e.seq, &format!("model.{n}")))
+                        .filter_map(|n| super::used_model(l, e.seq, n))
                         .collect()
                 }
                 _ => Vec::new(),
@@ -725,12 +725,10 @@ fn by_model(
     runs.keys()
         .filter_map(|run| reported(reports, run))
         .flat_map(|(seq, u)| {
-            u.models.iter().enumerate().map(move |(n, t)| {
-                (
-                    l.log_text(*seq, &format!("model.{n}")).map(str::to_owned),
-                    t,
-                )
-            })
+            u.models
+                .iter()
+                .enumerate()
+                .map(move |(n, t)| (super::used_model(l, *seq, n).map(str::to_owned), t))
         })
         .into_group_map()
         .into_iter()
