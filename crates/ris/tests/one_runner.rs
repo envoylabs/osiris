@@ -90,21 +90,14 @@ fn c(dir: &Path) {
 
 #[test]
 fn no_test_runs_ris_outside_the_helper() {
-    let tests = common::tests_dir();
-    let helper = tests.join("common").join("ris.rs");
-    let files = common::test_sources();
-    assert!(files.len() > 1, "the test sources are read");
-    let found: Vec<String> = files
-        .iter()
-        .filter(|f| **f != helper)
-        .flat_map(|file| {
-            let source = std::fs::read_to_string(file).unwrap();
-            let name = file.strip_prefix(&tests).unwrap().display().to_string();
-            names_the_program(&source)
-                .into_iter()
-                .map(move |line| format!("tests/{name}:{line}"))
-        })
-        .collect();
+    let sources = common::read_test_sources();
+    assert!(sources.len() > 1, "the test sources are read");
+    let found = common::places(
+        sources
+            .iter()
+            .filter(|(name, _)| *name != "tests/common/ris.rs"),
+        names_the_program,
+    );
     assert!(
         found.is_empty(),
         "builds a command for the program under test; run it with \

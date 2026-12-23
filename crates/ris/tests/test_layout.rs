@@ -5,30 +5,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::common;
-
-/// Workspace source or unit-test files, according to whether the path
-/// below the crate's source root passes through a tests directory.
-fn files_under(crates: &Path, tests: bool) -> Vec<PathBuf> {
-    fs::read_dir(crates)
-        .unwrap()
-        .map(|entry| entry.unwrap().path().join("src"))
-        .filter(|src| src.is_dir())
-        .flat_map(|src| {
-            common::sources_under(&src, |_| true)
-                .into_iter()
-                .filter(move |path| {
-                    path.strip_prefix(&src)
-                        .unwrap()
-                        .iter()
-                        .any(|part| part == "tests")
-                        == tests
-                })
-        })
-        .collect()
-}
 
 /// A positive test identifier in the cfg token tree, outside not groups.
 fn gates_tests(node: tree_sitter::Node, text: &str) -> bool {
@@ -77,23 +56,14 @@ fn inline_test_modules(text: &str) -> Vec<usize> {
 
 #[test]
 fn no_source_file_holds_an_inline_test_module() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let files = files_under(&crates, false);
+    let files = common::crate_sources().behaviour;
     assert!(
         files.len() >= 20,
         "only {} source files found; is the workspace there?",
         files.len()
     );
-    let inline: Vec<_> = files
-        .iter()
-        .flat_map(|file| {
-            let text = fs::read_to_string(file).unwrap();
-            let name = file.strip_prefix(&crates).unwrap().display().to_string();
-            inline_test_modules(&text)
-                .into_iter()
-                .map(move |line| format!("{name}:{line}"))
-        })
-        .collect();
+    let sources = common::read_from(&common::workspace_root(), &files);
+    let inline = common::places(&sources, inline_test_modules);
     assert!(
         inline.is_empty(),
         "inline test modules, which belong in a file under tests/ beside the source: {inline:?}"
@@ -102,8 +72,8 @@ fn no_source_file_holds_an_inline_test_module() {
 
 #[test]
 fn the_map_leaves_out_every_unit_test_file_by_default() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let files = files_under(&root.join("crates"), true);
+    let root = common::workspace_root();
+    let files = common::crate_sources().unit_tests;
     assert!(
         files.len() >= 20,
         "only {} unit test files found; is the workspace there?",
@@ -111,10 +81,7 @@ fn the_map_leaves_out_every_unit_test_file_by_default() {
     );
     let patterns = ris::config::default_map_tests();
     for file in &files {
-        // As git names it: relative to the repository root, `/` between segments.
-        let rel = file.strip_prefix(&root).unwrap();
-        let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
-        let path = parts.join("/");
+        let path = common::named_from(&root, file);
         assert!(
             patterns.iter().any(|p| ris::map::glob(p, &path)),
             "{path} is a unit test file the map's default tests pattern misses"

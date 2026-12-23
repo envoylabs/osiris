@@ -26,7 +26,7 @@
 //! it stands in, with why its length is not the shared deadline's to
 //! give; a piece moved to another function is found anew.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use itertools::Itertools;
 
@@ -219,53 +219,26 @@ fn every_wait_of_the_tests_is_made_through_the_one_wait() {
 
 /// Each piece of a wait in a test tree of the workspace outside [`ONE`].
 fn found() -> Vec<Piece> {
-    let root = workspace();
-    test_files(&root)
+    let sources = common::read_from(&common::workspace_root(), &test_files());
+    common::found_in(sources.iter().filter(|(name, _)| *name != ONE), pieces)
         .into_iter()
-        .filter(|path| !path.ends_with(ONE))
-        .flat_map(|path| {
-            let shown = path
-                .strip_prefix(&root)
-                .unwrap_or(&path)
-                .display()
-                .to_string();
-            pieces(&std::fs::read_to_string(&path).unwrap())
-                .into_iter()
-                .map(move |(function, kind)| (shown.clone(), function, kind.to_owned()))
-        })
+        .map(|(name, (function, kind))| (name, function, kind.to_owned()))
         .collect()
-}
-
-/// The workspace's root, two above this crate's directory.
-fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
 }
 
 /// Every Rust file of a test tree in the workspace: each crate's `tests`
 /// directory, and the unit tests' files under a `tests` directory in its
-/// source. A crate is a directory under `crates` with a `Cargo.toml`;
-/// any other directory there, such as one a tool left in a checkout,
-/// is none.
-fn test_files(root: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(root.join("crates"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|krate| krate.join("Cargo.toml").is_file())
-        .flat_map(|krate| {
-            let tests = krate.join("tests");
-            let unit = common::rust_sources(&krate.join("src"))
-                .into_iter()
-                .filter(|path| path.components().any(|c| c.as_os_str() == "tests"));
-            let integration = if tests.is_dir() {
-                common::rust_sources(&tests)
-            } else {
-                Vec::new()
-            };
-            unit.chain(integration).collect::<Vec<_>>()
-        })
+/// source.
+fn test_files() -> Vec<PathBuf> {
+    let integration = common::workspace_crates()
+        .into_iter()
+        .map(|krate| krate.join("tests"))
+        .filter(|tests| tests.is_dir())
+        .flat_map(|tests| common::rust_sources(&tests));
+    common::crate_sources()
+        .unit_tests
+        .into_iter()
+        .chain(integration)
         .collect()
 }
 

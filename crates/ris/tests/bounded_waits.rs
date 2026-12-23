@@ -212,21 +212,14 @@ fn b() {
 
 #[test]
 fn no_test_waits_on_a_child_process_outside_the_helper() {
-    let tests = common::tests_dir();
-    let helper = tests.join("common").join("run.rs");
-    let files = common::test_sources();
-    assert!(files.len() > 1, "the test sources are read");
-    let found: Vec<_> = files
-        .iter()
-        .filter(|f| **f != helper)
-        .flat_map(|file| {
-            let source = fs::read_to_string(file).unwrap();
-            let name = file.strip_prefix(&tests).unwrap().display().to_string();
-            unbounded_waits(&source)
-                .into_iter()
-                .map(move |line| format!("tests/{name}:{line}"))
-        })
-        .collect();
+    let sources = common::read_test_sources();
+    assert!(sources.len() > 1, "the test sources are read");
+    let found = common::places(
+        sources
+            .iter()
+            .filter(|(name, _)| *name != "tests/common/run.rs"),
+        unbounded_waits,
+    );
     assert!(
         found.is_empty(),
         "waits on a child process with no bound; use common::Run, common::finish, \

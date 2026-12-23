@@ -398,31 +398,13 @@ fn unjustified(source: &str, in_repository: &dyn Fn(&str) -> bool) -> Vec<String
 
 /// Each unjustified mutation in the supplied sources, with its path and line.
 fn faults(files: &BTreeMap<String, String>, in_repository: &dyn Fn(&str) -> bool) -> Vec<String> {
-    files
-        .iter()
-        .flat_map(|(path, text)| {
-            unjustified(text, in_repository)
-                .into_iter()
-                .map(move |fault| format!("{path}:{fault}"))
-        })
-        .collect()
+    common::places(files, |text| unjustified(text, in_repository))
 }
 
 /// The workspace's Rust source at `root`, path from the root to text:
 /// every `.rs` file of every crate, its tests among them.
 fn workspace(root: &Path) -> BTreeMap<String, String> {
-    common::rust_sources(&root.join("crates"))
-        .into_iter()
-        .map(|path| {
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy())
-                .join("/");
-            (name, std::fs::read_to_string(&path).unwrap())
-        })
-        .collect()
+    common::read_from(root, &common::rust_sources(&root.join("crates")))
 }
 
 /// A benchmark that is in the repository, for the planted sources.
