@@ -30,7 +30,12 @@ const AT: u64 = 1_700_000_000_000;
 struct Harness {
     state: State,
     log: Vec<Event>,
-    n: u8,
+}
+
+/// The salt the harness gives the event sealed at `seq`: one of its own
+/// for each event, wrapping after 255.
+fn salt_at(seq: u64) -> Salt {
+    Salt([seq.to_le_bytes()[0]; 16])
 }
 
 impl Harness {
@@ -38,31 +43,19 @@ impl Harness {
         Self {
             state: State::default(),
             log: Vec::new(),
-            n: 0,
         }
     }
 
     /// The harness once `effects` are sealed onto its log, as a value:
-    /// each event is given the next salt in turn, and the state is the
+    /// each event is given the salt of its `seq`, and the state is the
     /// fold of the log. Every place in this file that seals does it
     /// here, so a log is the same however a test came by it.
     fn sealed(&self, effects: Vec<Effect>) -> Harness {
-        effects.into_iter().fold(
-            Harness {
-                state: State::fold(&self.log).unwrap(),
-                log: self.log.clone(),
-                n: self.n,
-            },
-            |h, effect| {
-                let n = h.n.wrapping_add(1);
-                let log = [h.log, seal(&h.state, vec![effect], AT, |_| Salt([n; 16]))].concat();
-                Harness {
-                    state: State::fold(&log).unwrap(),
-                    log,
-                    n,
-                }
-            },
-        )
+        let log = [self.log.clone(), seal(&self.state, effects, AT, salt_at)].concat();
+        Harness {
+            state: State::fold(&log).unwrap(),
+            log,
+        }
     }
 
     /// The harness once `c` is applied to it, as a value, or the
@@ -2946,11 +2939,14 @@ fn the_harness_gives_each_event_of_one_command_the_next_salt() {
     assert!(salts.len() > 1, "taking a decision is several events");
     assert_eq!(
         salts,
-        (1..=salts.len())
-            .map(|i| Some(Salt([before.n.wrapping_add(i as u8); 16])))
+        (before.log.len() + 1..=taken.log.len())
+            .map(|seq| Some(salt_at(seq as u64)))
             .collect::<Vec<_>>()
     );
-    assert_eq!(taken.n, before.n.wrapping_add(salts.len() as u8));
+    assert!(
+        salts.iter().map(|s| s.map(|s| s.0)).all_unique(),
+        "each event of the command has a salt of its own"
+    );
     assert_eq!(taken.state.head, taken.log.last().unwrap().hash);
     assert_eq!(before.log, taken.log[..before.log.len()]);
 }

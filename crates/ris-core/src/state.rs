@@ -21,7 +21,7 @@ use crate::primitives::{
 
 mod fold;
 
-use fold::grouped;
+use fold::{grouped, listed};
 
 /// A map in the state, in key order. An insert or a removal gives back
 /// a new map and leaves this one as it was. Its pointers are atomic, so
@@ -467,15 +467,12 @@ impl State {
 
     /// Items that depend on `item`, in the order added.
     pub fn dependents(&self, item: ItemId) -> &[ItemId] {
-        self.index.dependents.get(&item).map_or(&[], Vec::as_slice)
+        listed(&self.index.dependents, &item)
     }
 
     /// Decisions raised about `item`, in the order raised.
     pub fn decisions_about(&self, item: ItemId) -> &[DecisionId] {
-        self.index
-            .decisions_about
-            .get(&item)
-            .map_or(&[], Vec::as_slice)
+        listed(&self.index.decisions_about, &item)
     }
 
     /// `item` and every item it stands for: those it replaced, and
@@ -517,15 +514,12 @@ impl State {
 
     /// Items added to correct `item`'s merged work, in the order added.
     pub fn reworked_by(&self, item: ItemId) -> &[ItemId] {
-        self.index.reworked_by.get(&item).map_or(&[], Vec::as_slice)
+        listed(&self.index.reworked_by, &item)
     }
 
     /// Items that carry out `decision`, in id order.
     pub fn carried_by(&self, decision: DecisionId) -> &[ItemId] {
-        self.index
-            .carried_by
-            .get(&decision)
-            .map_or(&[], Vec::as_slice)
+        listed(&self.index.carried_by, &decision)
     }
 
     /// The follow-up queue: taken decisions with nothing recorded as
@@ -560,10 +554,7 @@ impl State {
 
     /// Person actions that block or inform `item`, in the order raised.
     pub fn actions_about(&self, item: ItemId) -> &[crate::ids::ActionId] {
-        self.index
-            .actions_about
-            .get(&item)
-            .map_or(&[], Vec::as_slice)
+        listed(&self.index.actions_about, &item)
     }
 
     pub fn next_message_id(&self) -> MessageId {

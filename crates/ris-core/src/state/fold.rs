@@ -797,7 +797,7 @@ fn pushed<T: Clone>(list: &[T], value: T) -> Vec<T> {
 }
 
 /// The list `map` holds for `key`, empty where it holds none.
-fn listed<'a, K: Ord, T>(map: &'a Map<K, Vec<T>>, key: &K) -> &'a [T] {
+pub(super) fn listed<'a, K: Ord, T>(map: &'a Map<K, Vec<T>>, key: &K) -> &'a [T] {
     map.get(key).map_or(&[], Vec::as_slice)
 }
 

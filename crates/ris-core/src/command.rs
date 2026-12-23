@@ -1552,9 +1552,7 @@ struct Raise<'a> {
 }
 
 fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effect>, Refusal> {
-    if r.options.len() < 2 || r.recommended >= r.options.len() {
-        return Err(Refusal::MalformedDecision);
-    }
+    shaped(r.options, r.recommended)?;
     if r.class == DecisionClass::Substantive {
         written_for_the_person(r.by, wording_faults(r.question, r.options))?;
     }
@@ -1563,7 +1561,7 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
         require_claimant(state, item, r.by)?;
     }
     let decision = state.next_decision_id();
-    let raised = r.options.iter().enumerate().fold(
+    let raised = worded(
         Effect::new(Structure::DecisionRaised {
             decision,
             class: r.class,
@@ -1571,9 +1569,9 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
             about: r.about,
             options: r.options.len(),
             recommended: r.recommended,
-        })
-        .with("question", r.question),
-        |raised, (n, o)| raised.with(&format!("option.{n}"), o),
+        }),
+        r.question,
+        r.options,
     );
     let then = match r.class {
         DecisionClass::Mechanical => Some(
@@ -1592,6 +1590,27 @@ fn decision_raise(state: &State, kind: CommandKind, r: Raise) -> Result<Vec<Effe
         }),
     };
     Ok(std::iter::once(raised).chain(then).collect())
+}
+
+/// A decision has at least two options, and its recommendation is one
+/// of them; refused as malformed otherwise.
+fn shaped(options: &[Text], recommended: usize) -> Result<(), Refusal> {
+    if options.len() < 2 || recommended >= options.len() {
+        Err(Refusal::MalformedDecision)
+    } else {
+        Ok(())
+    }
+}
+
+/// `effect` carrying a decision's wording: its question, and each
+/// option as `option.{n}`.
+fn worded(effect: Effect, question: &Text, options: &[Text]) -> Effect {
+    options
+        .iter()
+        .enumerate()
+        .fold(effect.with("question", question), |e, (n, o)| {
+            e.with(&format!("option.{n}"), o)
+        })
 }
 
 /// The points of the standard that a question and its options fail.
@@ -1788,21 +1807,19 @@ fn rewrite(
     if *by != state.decisions[&decision].by {
         return Err(Refusal::RewriteIsForTheRaiser(decision));
     }
-    let options = wording.options.len();
-    if options < 2 || wording.recommended >= options {
-        return Err(Refusal::MalformedDecision);
-    }
+    shaped(wording.options, wording.recommended)?;
     written_for_the_person(by, wording_faults(wording.question, wording.options))?;
+    let options = wording.options.len();
     let explained = case_effect(decision, by, options, &case)?;
-    let rewritten = wording.options.iter().enumerate().fold(
+    let rewritten = worded(
         Effect::new(Structure::DecisionRewritten {
             decision,
             by: by.clone(),
             options,
             recommended: wording.recommended,
-        })
-        .with("question", wording.question),
-        |e, (n, o)| e.with(&format!("option.{n}"), o),
+        }),
+        wording.question,
+        wording.options,
     );
     Ok(vec![rewritten, explained])
 }
