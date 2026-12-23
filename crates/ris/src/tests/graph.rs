@@ -8,16 +8,17 @@ fn a_rework_is_drawn_apart_from_a_dependency_and_a_decision() {
     let after = Node::Item(ItemId(2));
     let fix = Node::Item(ItemId(3));
     let d = Node::Decision(DecisionId(1));
-    let mut edges = BTreeMap::new();
-    edges.insert(merged, vec![(after, Kind::Met), (fix, Kind::Reworks)]);
-    edges.insert(d, vec![(fix, Kind::Informs)]);
+    let edges = BTreeMap::from([
+        (merged, vec![(after, Kind::Met), (fix, Kind::Reworks)]),
+        (d, vec![(fix, Kind::Informs)]),
+    ]);
     let g = Graph {
         nodes: [merged, after, fix, d].into_iter().collect(),
         edges,
         whole: false,
     };
     assert_eq!(
-        g.lines(&|n| format!("{n}  x")),
+        g.lines(&|n| format!("{}  x", n.text())),
         vec![
             "D-1  x",
             "└╌╌ I-3  x",
@@ -37,16 +38,17 @@ fn a_cycle_is_drawn_with_every_node_and_edge() {
     let b = Node::Item(ItemId(6));
     let c = Node::Item(ItemId(7));
     let d = Node::Decision(DecisionId(1));
-    let mut edges = BTreeMap::new();
-    edges.insert(a, vec![(b, Kind::Blocks)]);
-    edges.insert(b, vec![(a, Kind::Blocks)]);
-    edges.insert(d, vec![(c, Kind::Blocks)]);
+    let edges = BTreeMap::from([
+        (a, vec![(b, Kind::Blocks)]),
+        (b, vec![(a, Kind::Blocks)]),
+        (d, vec![(c, Kind::Blocks)]),
+    ]);
     let g = Graph {
         nodes: [a, b, c, d].into_iter().collect(),
         edges,
         whole: false,
     };
-    let lines = g.lines(&|n| format!("{n}  x"));
+    let lines = g.lines(&|n| format!("{}  x", n.text()));
     assert_eq!(
         lines,
         vec![

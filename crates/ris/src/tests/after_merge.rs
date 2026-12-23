@@ -39,10 +39,9 @@ fn project(name: &str) -> Project {
     p
 }
 
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone: the project's way to append takes it mutably.
+/// Record `command` in `p`'s log, as a write that stands alone.
 fn run(p: &Project, command: &Command) {
-    Project::open(&p.root).unwrap().run(command).unwrap();
+    p.run(command).unwrap();
 }
 
 fn commit(name: &str) -> CommitHash {
@@ -67,7 +66,7 @@ fn merged(p: &Project, made: &str) -> ItemId {
             reworks: ris_core::command::Rework::Unstated,
         },
     );
-    let item = *p.load().unwrap().state.items.keys().last().unwrap();
+    let item = *p.load().unwrap().state.items.last().unwrap().0;
     let rook = AgentName("rook".to_owned());
     run(
         p,

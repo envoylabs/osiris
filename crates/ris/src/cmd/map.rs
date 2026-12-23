@@ -23,7 +23,8 @@ pub(crate) fn range_anywhere(
     steps: bool,
 ) -> Result<Output, CliError> {
     let range = ris::map::git_range(cwd, spec)?;
-    let map = ris::map::build_range(cwd, &ris::config::MapConfig::default(), &range)?;
+    let syntaxes = ris::colour::Syntaxes::load();
+    let map = ris::map::build_range(cwd, &ris::config::MapConfig::default(), &range, &syntaxes)?;
     match (html, list) {
         (Some(file), _) => ris::map::output(map, Show::Write(file)),
         (None, true) => ris::map::output(map, Show::List { steps }),
@@ -44,13 +45,16 @@ pub(crate) fn map(
     steps: bool,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
+    let syntaxes = ris::colour::Syntaxes::load();
     let map = match phase {
         Some(MapTarget::Range(spec)) => {
             let range = ris::map::git_range(&p.work, spec)?;
-            ris::map::build_range(&p.work, &p.config.map, &range)?
+            ris::map::build_range(&p.work, &p.config.map, &range, &syntaxes)?
         }
-        Some(MapTarget::Phase(id)) => ris::map::build(p, &l, &ris::map::range(p, &l, Some(*id))?)?,
-        None => ris::map::build(p, &l, &ris::map::range(p, &l, None)?)?,
+        Some(MapTarget::Phase(id)) => {
+            ris::map::build(p, &l, &ris::map::range(p, &l, Some(*id))?, &syntaxes)?
+        }
+        None => ris::map::build(p, &l, &ris::map::range(p, &l, None)?, &syntaxes)?,
     };
     let terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
     let live = cfg!(feature = "window") && of_the_open_phase(&l, phase);
@@ -132,13 +136,8 @@ pub(crate) fn window(actor: &Actor, file: &Path) -> Result<Output, CliError> {
     }
     #[cfg(feature = "window")]
     {
-        use std::io::Write;
+        use super::ui::say;
         let page = std::fs::read_to_string(file)?;
-        // A reader that has gone is not this command's failure.
-        let say = |line: &str| {
-            let mut out = std::io::stdout();
-            let _ = writeln!(out, "{line}").and_then(|()| out.flush());
-        };
         let Err(why) = ris_window::show("ris map", page, || say(ris::map::SHOWN));
         say(&why);
         Err(CliError::Other(why))

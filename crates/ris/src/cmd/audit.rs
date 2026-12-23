@@ -10,7 +10,7 @@ use ris_core::primitives::{ReviewKind, RiskLevel};
 
 use super::agent_only;
 
-pub(crate) fn pick(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+pub(crate) fn pick(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
     let l = p.load()?;
     let phase = l
@@ -65,7 +65,7 @@ pub(crate) fn pick(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
 }
 
 pub(crate) fn finding(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     pick: u64,
     place: usize,
@@ -117,19 +117,24 @@ pub(crate) fn finding(
 }
 
 /// `ris audit`: the review queue, the open phase's items or with `all`
-/// every phase's.
-pub(crate) fn queue(p: &Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
+/// every phase's, written with `styling`.
+pub(crate) fn queue(
+    p: &Project,
+    actor: &Actor,
+    all: bool,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
     let l = p.load()?;
     let scope = render::Scope::of(&l, all);
     let due = l.spot_check_due.filter(|_| {
         !all
             && matches!(actor, Actor::Agent(name) if p.config.agents.get(&name.0).is_some_and(|a| a.role == ris::config::Role::Auditor))
     });
-    Ok(render::audit_queue(&l, actor, scope, due))
+    Ok(render::audit_queue(&l, actor, scope, due, styling))
 }
 
 /// `ris audit <item>`: record that the seat reviewed it.
-pub(crate) fn record(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
+pub(crate) fn record(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
     p.run(&Command::Audit {
         item,
@@ -145,7 +150,7 @@ pub(crate) fn record(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Out
 /// that kind over the open phase's whole change set, at the tip of its
 /// work now, with the items it `raised` for what it found.
 pub(crate) fn review(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     kind: ReviewKind,
     raised: &[ItemId],
@@ -225,10 +230,10 @@ fn changed_on_map(map: &schema::Map, open: PhaseId, path: &str) -> Result<(), Cl
     )))
 }
 
-/// `ris audit --file <path> --risk <level> --why <reason>`: record the
+/// `ris audit --file <path> --risk <level> --reason <why>`: record the
 /// seat's judgement of a file the open phase changed, for the map.
 pub(crate) fn risk(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     path: &str,
     level: Option<RiskLevel>,
@@ -237,7 +242,7 @@ pub(crate) fn risk(
     let (Some(level), Some(why)) = (level, why) else {
         return Err(CliError::Other(
             "a risk judgement needs a level and a reason\n  \
-             next: `ris audit --file <path> --risk <low|medium|high> --why \"<one line>\"`"
+             next: `ris audit --file <path> --risk <low|medium|high> --reason \"<one line>\"`"
                 .into(),
         ));
     };

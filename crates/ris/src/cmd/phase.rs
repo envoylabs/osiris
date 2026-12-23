@@ -4,9 +4,10 @@
 use std::path::Path;
 
 use ris::checks;
-use ris::project::{CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::{self, Output};
 use ris::schema;
+use ris::style::Styling;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::ReviewKind;
@@ -22,7 +23,7 @@ const DOCS_GOAL: &str = "Docs describe the system as built: the README, the quic
 /// tagged for it (or with their tags moved on), its docs item, and what
 /// the seats would lack to run its checks.
 pub(crate) fn open(
-    p: &mut Project,
+    p: &Project,
     goal: &str,
     move_on: bool,
     given: Option<&str>,
@@ -51,40 +52,39 @@ pub(crate) fn open(
         .map(|i| i.id)
         .collect();
     // Before the open, so each push is recorded in the phase it ends.
-    let look = ris::push::look(p)?;
-    let (l, _) = p.run(&command)?;
+    let (look, appended) = ris::push::look(p)?;
+    let (l, _, appended) = p.run_after(&appended, &command)?;
     let phase = l.state.open_phase().expect("just opened").id;
-    let mut text = match &branch {
+    let opened = match &branch {
         Some(b) => format!("opened {phase} on branch {b}"),
         None => format!("opened {phase}"),
     };
-    text.push_str(&said_of_tagged(&l, phase, &tagged, move_on));
-    for line in look
+    let of_tagged = said_of_tagged(&l, phase, &tagged, move_on);
+    let pushes: String = look
         .recorded
         .iter()
         .map(render::push::recorded)
         .chain(look.not_read.as_deref().map(render::push::not_read))
-    {
-        text.push_str(&format!("\n  {line}"));
-    }
+        .map(|line| format!("\n  {line}"))
+        .collect();
+    let docs = add_docs_item(p, &appended)?;
+    let of_docs = docs.map_or_else(String::new, |id| {
+        format!("\n  {id} brings the docs up to date; close waits for it")
+    });
+    // Said now, so the configuration is fixed before `ris
+    // up`, which refuses to start seats until it is.
+    let missing = preflight(p);
+    let lacking = if missing.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", ris::preflight::render(&missing))
+    };
+    let text = format!("{opened}{of_tagged}{pushes}{of_docs}{lacking}");
     let (brought_in, moved_on) = if move_on {
         (Vec::new(), tagged)
     } else {
         (tagged, Vec::new())
     };
-    let docs = add_docs_item(p)?;
-    if let Some(id) = docs {
-        text.push_str(&format!(
-            "\n  {id} brings the docs up to date; close waits for it"
-        ));
-    }
-    // Said now, so the configuration is fixed before `ris
-    // up`, which refuses to start seats until it is.
-    let missing = preflight(p);
-    if !missing.is_empty() {
-        text.push('\n');
-        text.push_str(&ris::preflight::render(&missing));
-    }
     Ok(Output::of(
         text,
         &schema::PhaseOpened {
@@ -119,11 +119,7 @@ fn refuse_empty_denylist(config: &ris::config::Config) -> Result<(), CliError> {
 
 /// `ris phase pushed`: record by hand when a closed phase's work was
 /// pushed, at `at` (RFC 3339) or now.
-pub(crate) fn pushed(
-    p: &mut Project,
-    phase: PhaseId,
-    at: Option<&str>,
-) -> Result<Output, CliError> {
+pub(crate) fn pushed(p: &Project, phase: PhaseId, at: Option<&str>) -> Result<Output, CliError> {
     let pushed_at = ris::push::hand_time(at).map_err(CliError::Other)?;
     let source = ris_core::primitives::PushSource::ByHand;
     let (l, _) = p.run(&Command::PhasePushed {
@@ -142,7 +138,7 @@ fn said_of_tagged(l: &Loaded, phase: PhaseId, tagged: &[ItemId], move_on: bool) 
     if tagged.is_empty() {
         return String::new();
     }
-    let mut text = if move_on {
+    let head = if move_on {
         format!(
             "\n  {} item(s) tagged for it moved on to {}:",
             tagged.len(),
@@ -151,54 +147,64 @@ fn said_of_tagged(l: &Loaded, phase: PhaseId, tagged: &[ItemId], move_on: bool) 
     } else {
         format!("\n  {} item(s) tagged for it are in it:", tagged.len())
     };
-    for id in tagged {
-        text.push_str(&format!(
-            "\n    {id} {}",
-            l.text(l.state.items[id].at, "goal")
-        ));
-    }
-    text
+    let items: String = tagged
+        .iter()
+        .map(|id| format!("\n    {id} {}", l.text(l.state.items[id].at, "goal")))
+        .collect();
+    format!("{head}{items}")
 }
 
 /// The standing rule: every phase ends with the docs describing what
 /// it built. Adds the item that holds the close to it, where the
-/// project has `docs_item` on, and returns it.
-fn add_docs_item(p: &mut Project) -> Result<Option<ItemId>, CliError> {
+/// project has `docs_item` on, and returns it. `appended` is what the
+/// process has appended before, the phase's opening among it.
+fn add_docs_item(p: &Project, appended: &Appended) -> Result<Option<ItemId>, CliError> {
     if !p.config.docs_item {
         return Ok(None);
     }
-    let (l, _) = p.run(&Command::ItemAdd {
-        goal: p.text("goal", DOCS_GOAL)?,
-        checks: p.checks.for_item(None),
-        depends_on: Vec::new(),
-        tag: ris_core::command::Tag::Open,
-        carries: Vec::new(),
-        reworks: ris_core::command::Rework::Unstated,
-    })?;
-    Ok(Some(*l.state.items.keys().last().expect("just added")))
+    let (l, _, _) = p.run_after(
+        appended,
+        &Command::ItemAdd {
+            goal: p.text("goal", DOCS_GOAL)?,
+            checks: p.checks.for_item(None),
+            depends_on: Vec::new(),
+            tag: ris_core::command::Tag::Open,
+            carries: Vec::new(),
+            reworks: ris_core::command::Rework::Unstated,
+        },
+    )?;
+    Ok(Some(*l.state.items.last().expect("just added").0))
 }
 
 /// `ris phase review`: the phase's state as `ris summary` gives it,
 /// printed first, then the walk of the open decisions and the change
-/// set, and the review recorded at the tip.
-pub(crate) fn review(p: &mut Project, actor: &Actor, json: bool) -> Result<Output, CliError> {
+/// set, and the review recorded at the tip, written with `styling`.
+pub(crate) fn review(
+    p: &Project,
+    actor: &Actor,
+    json: bool,
+    styling: Styling,
+) -> Result<Output, CliError> {
     let state = if json {
         String::new()
     } else {
-        super::view::summary_with(p, actor, false, Vec::new())?.text
+        super::view::summary_with(p, &Appended::none(), actor, false, Vec::new(), styling)?.text
     };
-    ris::review::run(p, actor, &state, !json, &mut std::io::stdout())
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
+    ris::review::run(p, actor, &state, !json, &mut std::io::stdout(), styling)
 }
 
 /// `ris phase close`: refuse unless the docs item is merged and the
 /// phase reviewed at its tip (or closed `unreviewed`), put the phase's
-/// work on the main line or find it there, and record the close.
+/// work on the main line or find it there, and record the close. The
+/// report it ends with is written with `styling`.
 pub(crate) fn close(
-    p: &mut Project,
+    p: &Project,
     unreviewed: bool,
     skip: &[ReviewKind],
     skip_spot: bool,
     merged_at: Option<&str>,
+    styling: Styling,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
     let phase = l
@@ -242,18 +248,24 @@ pub(crate) fn close(
     let closing = closing_of(p, &l, phase_id, &goal, merged_at)?;
     // The kinds the close goes without are recorded with it, once the
     // closing merge is made and nothing can refuse the close.
-    if !skipped_reviews.is_empty() {
-        p.run(&Command::SkipReviews {
+    let appended = if skipped_reviews.is_empty() {
+        Appended::none()
+    } else {
+        let skip = Command::SkipReviews {
             kinds: skipped_reviews.clone(),
-        })?;
-    }
-    let (l, events) = p.run(&match &closing.on_main {
-        Some(on) => Command::PhaseCloseMerged {
-            first: ris_core::ids::CommitHash(on.first.clone()),
-            last: ris_core::ids::CommitHash(on.last.clone()),
+        };
+        p.run_after(&Appended::none(), &skip)?.2
+    };
+    let (l, events, _) = p.run_after(
+        &appended,
+        &match &closing.on_main {
+            Some(on) => Command::PhaseCloseMerged {
+                first: ris_core::ids::CommitHash(on.first.clone()),
+                last: ris_core::ids::CommitHash(on.last.clone()),
+            },
+            None => Command::PhaseClose,
         },
-        None => Command::PhaseClose,
-    })?;
+    )?;
     let closing = drop_merged_branch(p, closing);
     // The close, then one event for each item it untagged.
     let closed = events.first().expect("close emits its event first");
@@ -273,7 +285,7 @@ pub(crate) fn close(
         String::new()
     };
     let without = ris::reviews::closed_without(&skipped_reviews);
-    let (text, phase) = render::report_data(&l);
+    let (text, phase) = render::report_data(&l, styling);
     Ok(Output::of(
         format!(
             "{text}\n{closing}{left}{without}\n{phase_id}'s change set stays readable: `ris map {phase_id}`, or `ris map {phase_id} --html <file>`"
@@ -326,7 +338,7 @@ struct Closing {
 /// for on the main line; otherwise it is made here, and `merged_at`,
 /// which names a merge made elsewhere, is refused.
 fn closing_of(
-    p: &mut Project,
+    p: &Project,
     l: &Loaded,
     phase: PhaseId,
     goal: &str,
@@ -396,16 +408,15 @@ fn not_on_main(phase: PhaseId, branch: &str, main: &str) -> String {
 /// merge elsewhere left behind goes, as the closing merge made here
 /// removes its own. Returns the closing's line, saying so.
 fn drop_merged_branch(p: &Project, closing: Closing) -> String {
-    let mut line = closing.line;
-    if let Some(branch) = &closing.drop {
-        line.push_str(&match git(&p.root, &["branch", "--quiet", "-D", branch]) {
+    let dropped = closing.drop.as_ref().map_or_else(String::new, |branch| {
+        match git(&p.root, &["branch", "--quiet", "-D", branch]) {
             Ok(_) => format!("; {branch} deleted"),
             Err(_) => format!(
                 "; {branch} is left in place: it could not be deleted (a branch checked out is not)"
             ),
-        });
-    }
-    line
+        }
+    });
+    format!("{}{dropped}", closing.line)
 }
 
 /// The close of a phase whose closing merge is left to the git server
@@ -488,7 +499,7 @@ fn merged_elsewhere(
 /// open. `named` is the phase's branch by name. Returns a line saying
 /// what happened.
 fn closing_merge(
-    p: &mut Project,
+    p: &Project,
     phase: PhaseId,
     goal: &str,
     named: String,
@@ -636,14 +647,17 @@ fn merged_line(
 /// The full checks on the merged result, in the main worktree: the
 /// names of those that fail.
 fn failing_checks(p: &Project) -> Result<Vec<String>, CliError> {
-    let mut failed = Vec::new();
-    for (name, check) in &p.checks.checks {
-        let (passed, _) = checks::run_check_quietly(&p.root, check)?;
-        if !passed {
-            failed.push(name.clone());
-        }
-    }
-    Ok(failed)
+    let ran = p
+        .checks
+        .checks
+        .iter()
+        .map(|(name, check)| Ok((name, checks::run_check_quietly(&p.root, check)?.0)))
+        .collect::<Result<Vec<_>, CliError>>()?;
+    Ok(ran
+        .into_iter()
+        .filter(|(_, passed)| !passed)
+        .map(|(name, _)| name.clone())
+        .collect())
 }
 
 /// Render again each rendered rules file in the merged tree at `root`,
@@ -654,8 +668,10 @@ fn render_rules_into_merge(root: &Path) -> Result<Vec<(String, String)>, String>
     if rendered.is_empty() {
         return Ok(rendered);
     }
-    let mut add = vec!["add", "--"];
-    add.extend(rendered.iter().map(|(to, _)| to.as_str()));
+    let add: Vec<&str> = ["add", "--"]
+        .into_iter()
+        .chain(rendered.iter().map(|(to, _)| to.as_str()))
+        .collect();
     git(root, &add)?;
     git(root, &["commit", "--quiet", "--amend", "--no-edit"])?;
     Ok(rendered)

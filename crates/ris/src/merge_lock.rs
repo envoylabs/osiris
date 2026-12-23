@@ -88,6 +88,7 @@ pub struct Held {
 }
 
 impl Drop for Held {
+    // Mutable by interface: `std::ops::Drop::drop` takes `&mut self`.
     fn drop(&mut self) {
         // A record left behind names no one once its lock is free, so a
         // failure to remove it misleads no reader.

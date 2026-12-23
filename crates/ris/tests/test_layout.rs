@@ -5,191 +5,75 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::common;
 
-/// Every `.rs` file under `dir`, leaving out `tests` directories, whose
-/// files are the tests themselves.
-fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            if path.file_name().is_some_and(|n| n != "tests") {
-                sources(&path, found);
-            }
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            found.push(path);
+/// A positive test identifier in the cfg token tree, outside not groups.
+fn gates_tests(node: tree_sitter::Node, text: &str) -> bool {
+    match node.kind() {
+        "identifier" => &text[node.byte_range()] == "test",
+        "token_tree" => {
+            !node
+                .prev_named_sibling()
+                .is_some_and(|n| &text[n.byte_range()] == "not")
+                && (0..)
+                    .map_while(|i| node.named_child(i))
+                    .any(|n| gates_tests(n, text))
         }
+        _ => false,
     }
 }
 
-/// The index just past the bracket that closes the one opening `text`,
-/// which starts with `open`; strings are stepped over.
-fn past_close(text: &str, open: char, close: char) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (i, c) in text.char_indices() {
-        if in_string {
-            match c {
-                _ if escaped => escaped = false,
-                '\\' => escaped = true,
-                '"' => in_string = false,
-                _ => {}
-            }
-        } else if c == '"' {
-            in_string = true;
-        } else if c == open {
-            depth += 1;
-        } else if c == close {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i + close.len_utf8());
-            }
-        }
-    }
-    None
-}
-
-/// Whether a `cfg` predicate holds under test: it names `test` outside
-/// any `not(..)` and outside any string, so `all(test, unix)` and
-/// `any(test, debug_assertions)` do, and `not(test)` and
-/// `feature = "test"` do not.
-fn gates_tests(predicate: &str) -> bool {
-    // Blank out strings, then every `not(..)` group.
-    let mut plain = String::new();
-    let mut in_string = false;
-    for c in predicate.chars() {
-        if c == '"' {
-            in_string = !in_string;
-            plain.push(' ');
-        } else {
-            plain.push(if in_string { ' ' } else { c });
-        }
-    }
-    while let Some(at) = plain.find("not(") {
-        let end = past_close(&plain[at + 3..], '(', ')').map_or(plain.len(), |n| at + 3 + n);
-        plain.replace_range(at..end, " ");
-    }
-    plain
-        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|word| word == "test")
-}
-
-/// The lines of `text` that open a module with a body under a `cfg`
-/// attribute that holds under test: `#[cfg(test)]`, or one that names
-/// `test` among other conditions. The module may follow on the
-/// attribute's own line or after other attributes and comments, and
-/// may carry a visibility.
 fn inline_test_modules(text: &str) -> Vec<usize> {
-    let mut hits = Vec::new();
-    let mut from = 0;
-    while let Some(found) = text[from..].find("#[cfg(") {
-        let at = from + found;
-        from = at + 1;
-        let Some(end) = past_close(&text[at + 1..], '[', ']').map(|n| at + 1 + n) else {
-            continue;
-        };
-        // Inside the brackets: `cfg(<predicate>)`.
-        if !gates_tests(&text[at + 6..end - 2]) {
-            continue;
-        }
-        // Past any further attributes and comment lines, to the item.
-        let mut item = end;
-        loop {
-            let rest = &text[item..];
-            let skipped = rest.len() - rest.trim_start().len();
-            let rest = &rest[skipped..];
-            if rest.starts_with("#[") {
-                match past_close(&rest[1..], '[', ']') {
-                    Some(n) => item += skipped + 1 + n,
-                    None => break,
-                }
-            } else if rest.starts_with("//") {
-                item += skipped + rest.find('\n').unwrap_or(rest.len());
-            } else {
-                item += skipped;
-                break;
-            }
-        }
-        let mut decl = &text[item..];
-        if let Some(rest) = decl.strip_prefix("pub") {
-            let rest = rest.trim_start();
-            decl = match rest.starts_with('(') {
-                true => past_close(rest, '(', ')').map_or(rest, |n| &rest[n..]),
-                false => rest,
-            }
-            .trim_start();
-        }
-        let Some(body) = decl.strip_prefix("mod ") else {
-            continue;
-        };
-        // A body before any `;` is an inline module; `mod name;` is a
-        // declaration of a file.
-        let end = body.find(';');
-        if body
-            .find('{')
-            .is_some_and(|open| end.is_none_or(|end| open < end))
-        {
-            hits.push(text[..item].matches('\n').count() + 1);
-        }
-    }
-    hits
+    let tree = common::parse_rust(text);
+    common::nodes(tree.root_node())
+        .into_iter()
+        .filter(|node| {
+            node.kind() == "mod_item"
+                && node.child_by_field_name("body").is_some()
+                && std::iter::successors(node.prev_named_sibling(), |n| n.prev_named_sibling())
+                    .take_while(|n| {
+                        matches!(
+                            n.kind(),
+                            "attribute_item" | "line_comment" | "block_comment"
+                        )
+                    })
+                    .filter_map(|n| n.named_child(0))
+                    .any(|attr| {
+                        attr.kind() == "attribute"
+                            && attr
+                                .named_child(0)
+                                .is_some_and(|name| &text[name.byte_range()] == "cfg")
+                            && attr
+                                .child_by_field_name("arguments")
+                                .is_some_and(|args| gates_tests(args, text))
+                    })
+        })
+        .map(|node| node.start_position().row + 1)
+        .collect()
 }
 
 #[test]
 fn no_source_file_holds_an_inline_test_module() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let mut files = Vec::new();
-    for entry in fs::read_dir(&crates).unwrap() {
-        let src = entry.unwrap().path().join("src");
-        if src.is_dir() {
-            sources(&src, &mut files);
-        }
-    }
+    let files = common::crate_sources().behaviour;
     assert!(
         files.len() >= 20,
         "only {} source files found; is the workspace there?",
         files.len()
     );
-    let mut inline = Vec::new();
-    for file in &files {
-        let text = fs::read_to_string(file).unwrap();
-        for line in inline_test_modules(&text) {
-            let name = file.strip_prefix(&crates).unwrap_or(file);
-            inline.push(format!("{}:{line}", name.display()));
-        }
-    }
+    let sources = common::read_from(&common::workspace_root(), &files);
+    let inline = common::places(&sources, inline_test_modules);
     assert!(
         inline.is_empty(),
         "inline test modules, which belong in a file under tests/ beside the source: {inline:?}"
     );
 }
 
-/// Every `.rs` file in a `tests` directory under `dir`, at any depth.
-fn unit_test_files(dir: &Path, in_tests: bool, found: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            let tests = in_tests || path.file_name().is_some_and(|n| n == "tests");
-            unit_test_files(&path, tests, found);
-        } else if in_tests && path.extension().is_some_and(|e| e == "rs") {
-            found.push(path);
-        }
-    }
-}
-
 #[test]
 fn the_map_leaves_out_every_unit_test_file_by_default() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut files = Vec::new();
-    for entry in fs::read_dir(root.join("crates")).unwrap() {
-        let src = entry.unwrap().path().join("src");
-        if src.is_dir() {
-            unit_test_files(&src, false, &mut files);
-        }
-    }
+    let root = common::workspace_root();
+    let files = common::crate_sources().unit_tests;
     assert!(
         files.len() >= 20,
         "only {} unit test files found; is the workspace there?",
@@ -197,10 +81,7 @@ fn the_map_leaves_out_every_unit_test_file_by_default() {
     );
     let patterns = ris::config::default_map_tests();
     for file in &files {
-        // As git names it: relative to the repository root, `/` between segments.
-        let rel = file.strip_prefix(&root).unwrap();
-        let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
-        let path = parts.join("/");
+        let path = common::named_from(&root, file);
         assert!(
             patterns.iter().any(|p| ris::map::glob(p, &path)),
             "{path} is a unit test file the map's default tests pattern misses"

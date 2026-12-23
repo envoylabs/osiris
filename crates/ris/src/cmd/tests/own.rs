@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
-use ris_core::command::{Command, Tag};
+use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 
 /// The seat named `name`, as the one who acts.
@@ -53,35 +53,58 @@ mod scratch;
 /// `p` opened again with `seats`, a configuration's `[agents.<name>]`
 /// tables, as its seats in place of those `ris init` writes.
 pub(crate) fn seated(p: &Project, seats: &str) -> Project {
-    std::fs::write(
-        p.root.join(".osiris/config.toml"),
-        format!("denylist = [\"example client\"]\ndocs_item = false\n{seats}"),
-    )
-    .expect("the configuration is written");
-    Project::open(&p.root).expect("the project opens")
-}
-
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone, as the shell writes (`cmd::supervise::record`): the
-/// project's way to append takes it mutably.
-pub(crate) fn run(p: &Project, command: &Command) {
-    Project::open(&p.root)
-        .expect("the project opens")
-        .run(command)
-        .expect("the command applies");
-}
-
-/// `ris phase open <goal>` in `p`.
-pub(crate) fn open(p: &Project, goal: &str) {
-    let goal = p.text("goal", goal).unwrap();
-    run(
+    with_file(
         p,
-        &Command::PhaseOpen {
-            goal,
-            move_on: false,
-            branch: None,
-        },
-    );
+        "config.toml",
+        &format!("denylist = [\"example client\"]\ndocs_item = false\n{seats}"),
+    )
+}
+
+#[path = "../../tests/project_writes.rs"]
+mod writes;
+pub(crate) use writes::{add, add_for, open, run, with_file};
+
+/// Reopen with passing build and test checks.
+pub(crate) fn with_build_and_test(p: &Project) -> Project {
+    with_file(
+        p,
+        "checks.toml",
+        "[checks.build]\ncommand = \"true\"\n\n[checks.test]\ncommand = \"true\"\n",
+    )
+}
+
+/// The kind of event no build of ris has and the write that plants one
+/// after a command's own, from the file the tests that run `ris` as a
+/// process use too, so that both are stated once.
+#[path = "../../tests/newer_kind.rs"]
+mod newer_kind;
+
+/// Have a newer ris write to `p`'s log right after the next event of
+/// `event` that is stored there (`newer_kind::plant_after_next`): what a
+/// command meets that writes `event` and then reads or writes again.
+pub(crate) fn newer_writes_after(p: &Project, event: &str) {
+    newer_kind::plant_after_next(&p.root.join(ris::project::DIR).join("store.sqlite"), event);
+}
+
+/// Hold that a command stopped at the event a newer ris wrote
+/// ([`newer_writes_after`]) naming `events`, by kind and in order, as
+/// what it had appended: how a command stops whose read or write was
+/// given what its process had appended. One given an older record fails
+/// as a command that has appended nothing does, which is handed to a
+/// newer ris and run again from its start; that is a failure here.
+pub(crate) fn stopped_having_appended<T>(result: Result<T, CliError>, events: &[&str]) {
+    match result {
+        Err(CliError::Interrupted { kind, recorded, .. }) => {
+            assert_eq!(kind, newer_kind::KIND);
+            let kinds: Vec<&str> = recorded
+                .iter()
+                .map(|named| named.split(' ').next().unwrap_or_default())
+                .collect();
+            assert_eq!(kinds, events, "{recorded:?}");
+        }
+        Err(e) => panic!("expected the command to stop naming what it appended, got {e:?}"),
+        Ok(_) => panic!("expected the command to stop at the event a newer ris wrote"),
+    }
 }
 
 /// A repository the machine's git configuration does not reach, from
@@ -192,25 +215,4 @@ pub(crate) fn merged(p: &Project, item: u32, commit: &str) {
     ] {
         run(p, &command);
     }
-}
-
-/// `ris item add <goal>` in `p`, in the open phase.
-pub(crate) fn add(p: &Project, goal: &str) {
-    add_for(p, goal, Tag::Open);
-}
-
-/// `ris item add <goal>` in `p`, tagged as `tag` says.
-pub(crate) fn add_for(p: &Project, goal: &str, tag: Tag) {
-    let goal = p.text("goal", goal).unwrap();
-    run(
-        p,
-        &Command::ItemAdd {
-            goal,
-            checks: Vec::new(),
-            depends_on: Vec::new(),
-            tag,
-            carries: Vec::new(),
-            reworks: ris_core::command::Rework::Unstated,
-        },
-    );
 }

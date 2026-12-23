@@ -1,5 +1,63 @@
 use super::*;
 use crate::config::Role;
+use crate::written::{add, loaded, open};
+use ris_core::command::Tag;
+
+/// A line is added to an exclude file once, after a newline the file
+/// lacked, and not at all where the file holds it already.
+#[test]
+fn each_line_is_added_once_and_only_where_missing() {
+    assert_eq!(with_lines("", &["a", "b", "a"]), "a\nb\n");
+    assert_eq!(with_lines("x", &["a"]), "x\na\n");
+    assert_eq!(with_lines("x\n", &["a"]), "x\na\n");
+    assert_eq!(with_lines("x\n  a \n", &["a"]), "x\n  a \n");
+    assert_eq!(with_lines("x", &["x"]), "x");
+}
+
+/// Every event of a log is placed in the phase open at it: none before
+/// the first opens and none between a close and the next open, and an
+/// event that opens or closes a phase counts as after its own change.
+#[test]
+fn each_event_is_placed_in_the_phase_open_at_it() {
+    let l = loaded([
+        add("before any phase", Tag::None),
+        open("the first"),
+        add("in the first", Tag::None),
+        Command::PhaseClose,
+        add("between", Tag::None),
+        open("the second"),
+        add("in the second", Tag::None),
+    ]);
+    use ris_core::event::Structure;
+    let open = phases_open(&l.log);
+    // The events the commands are about, by what they record: the
+    // other events a command writes beside them are not looked at.
+    let placed: Vec<(String, Option<PhaseId>)> = l
+        .log
+        .iter()
+        .filter_map(|e| {
+            let what = match &e.structure {
+                Structure::ItemAdded { item, .. } => item.to_string(),
+                Structure::PhaseOpened { .. } => "opened".to_owned(),
+                Structure::PhaseClosed { .. } => "closed".to_owned(),
+                _ => return None,
+            };
+            Some((what, open_at(&open, e.seq)))
+        })
+        .collect();
+    let (p1, p2) = (Some(PhaseId(1)), Some(PhaseId(2)));
+    let expected = [
+        ("I-1", None),
+        ("opened", p1),
+        ("I-2", p1),
+        ("closed", None),
+        ("I-3", None),
+        ("opened", p2),
+        ("I-4", p2),
+    ]
+    .map(|(what, phase)| (what.to_owned(), phase));
+    assert_eq!(placed, expected);
+}
 
 /// Each role's refusal names its own next step: only an auditor is
 /// pointed at the review queue, only an advisor at what it may do.
@@ -238,4 +296,65 @@ fn the_rules_put_the_follow_up_queue_in_the_loop() {
     ] {
         assert!(said.contains(part), "the rules do not say: {part}");
     }
+}
+
+/// A record of one appended event, the `seq`th of a log.
+fn appended_one(seq: u64) -> Appended {
+    let hash = ris_core::ids::Hash::default();
+    Appended::none().with(&[Event {
+        seq,
+        version: 1,
+        prev: hash,
+        at: 0,
+        structure: ris_core::event::Structure::SetupFault {
+            seat: ris_core::ids::AgentName("heron".into()),
+        },
+        text_hash: hash,
+        salt: None,
+        text: None,
+        hash,
+    }])
+}
+
+/// The numbers of the events in a record, oldest first.
+fn seqs(appended: &Appended) -> Vec<u64> {
+    appended.0.iter().map(|e| e.seq).collect()
+}
+
+#[test]
+fn each_step_is_given_what_the_one_before_appended_and_what_they_made_is_in_order() {
+    let step = |appended: &Appended, x: u64| {
+        let after = appended.with(&appended_one(x).0);
+        Ok::<_, String>((seqs(appended), after))
+    };
+    let (made, appended) = try_each_after(&appended_one(1), [2, 3], step).unwrap();
+    assert_eq!(made, vec![vec![1], vec![1, 2]]);
+    assert_eq!(seqs(&appended), vec![1, 2, 3]);
+}
+
+#[test]
+fn with_nothing_to_step_over_the_record_is_as_it_was() {
+    let step = |appended: &Appended, (): ()| Ok::<_, String>(((), appended.clone()));
+    let (made, appended) = try_each_after(&appended_one(1), [], step).unwrap();
+    assert!(made.is_empty());
+    assert_eq!(seqs(&appended), vec![1]);
+}
+
+#[test]
+fn the_first_step_that_fails_ends_the_steps() {
+    let step = |appended: &Appended, x: u64| match x {
+        2 => Err(format!("failed at {x}")),
+        3 => panic!("a step ran after one failed"),
+        _ => Ok((x, appended.clone())),
+    };
+    let ended = try_each_after(&Appended::none(), [1, 2, 3], step);
+    assert_eq!(ended, Err("failed at 2".to_owned()));
+}
+
+#[test]
+fn a_step_that_cannot_fail_is_given_what_the_one_before_appended() {
+    let step = |appended: &Appended, x: u64| (seqs(appended), appended.with(&appended_one(x).0));
+    let (made, appended) = each_after(&appended_one(1), [2, 3], step);
+    assert_eq!(made, vec![vec![1], vec![1, 2]]);
+    assert_eq!(seqs(&appended), vec![1, 2, 3]);
 }

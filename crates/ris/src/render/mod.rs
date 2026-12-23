@@ -39,6 +39,7 @@ pub use work::{Firsts, work_page};
 
 use std::collections::BTreeMap;
 
+use itertools::Itertools;
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::{
     Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
@@ -50,7 +51,7 @@ use serde_json::{Value, json};
 
 use crate::project::Loaded;
 use crate::schema;
-use crate::style;
+use crate::style::Styling;
 
 /// One command's output.
 pub struct Output {
@@ -163,7 +164,12 @@ pub(crate) fn shown_state(l: &Loaded, i: &Item) -> &'static str {
 }
 
 fn item_json(l: &Loaded, i: &Item) -> schema::Item {
-    let mut v = schema::Item {
+    let (evidence, commit) = match &i.state {
+        ItemState::Done { evidence } => (Some(evidence.clone()), None),
+        ItemState::Merged { evidence, commit } => (Some(evidence.clone()), Some(commit.clone())),
+        _ => (None, None),
+    };
+    schema::Item {
         id: i.id,
         phase: i.phase,
         goal: l.text(i.at, "goal").to_owned(),
@@ -171,13 +177,28 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         checks: i.checks.clone(),
         depends_on: i.depends_on.clone(),
         audited_by: i.audited_by.clone(),
-        agent: None,
-        blocked_on: None,
-        evidence: None,
-        commit: None,
-        superseded_by: None,
-        retired_reason: None,
-        waiting_on: None,
+        agent: match &i.state {
+            ItemState::Claimed { agent } => Some(agent.clone()),
+            _ => None,
+        },
+        blocked_on: match &i.state {
+            ItemState::Blocked { on } => Some(on.clone()),
+            _ => None,
+        },
+        evidence,
+        commit,
+        superseded_by: match &i.state {
+            ItemState::Superseded { by } => Some(*by),
+            _ => None,
+        },
+        retired_reason: match &i.state {
+            ItemState::Retired { at } => Some(l.text(*at, "reason").to_owned()),
+            _ => None,
+        },
+        waiting_on: match &i.state {
+            ItemState::Ready => Some(l.state.unlanded_dependencies(i)).filter(|w| !w.is_empty()),
+            _ => None,
+        },
         carries: i.carries.clone(),
         reworks: i.reworks,
         reworked_by: None,
@@ -186,28 +207,20 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         messages: None,
         tokens: None,
         metrics: None,
-    };
-    match &i.state {
-        ItemState::Claimed { agent } => v.agent = Some(agent.clone()),
-        ItemState::Blocked { on } => v.blocked_on = Some(on.clone()),
-        ItemState::Done { evidence } => v.evidence = Some(evidence.clone()),
-        ItemState::Merged { evidence, commit } => {
-            v.evidence = Some(evidence.clone());
-            v.commit = Some(commit.clone());
-        }
-        ItemState::Superseded { by } => v.superseded_by = Some(*by),
-        ItemState::Retired { at } => v.retired_reason = Some(l.text(*at, "reason").to_owned()),
-        ItemState::Ready => {
-            let waiting = l.state.unlanded_dependencies(i);
-            if !waiting.is_empty() {
-                v.waiting_on = Some(waiting);
-            }
-        }
     }
-    v
 }
 
-fn item_line(l: &Loaded, i: &Item) -> String {
+/// `heading` and then `lines`; nothing where there are no lines.
+fn listed(heading: &str, lines: impl Iterator<Item = String>) -> String {
+    let body: String = lines.collect();
+    if body.is_empty() {
+        String::new()
+    } else {
+        format!("{heading}{body}")
+    }
+}
+
+fn item_line(l: &Loaded, i: &Item, styling: Styling) -> String {
     let who = match &i.state {
         ItemState::Claimed { agent } => format!(" ({agent})"),
         ItemState::Merged { commit, .. } => format!(" ({})", short(&commit.0)),
@@ -219,7 +232,7 @@ fn item_line(l: &Loaded, i: &Item) -> String {
         "{:<5} {}{} {}{}",
         i.id.to_string(),
         // Styled before padding: the style matches the bare word.
-        style::state(state),
+        styling.state(state),
         " ".repeat(8usize.saturating_sub(state.len())),
         l.text(i.at, "goal"),
         who
@@ -241,19 +254,21 @@ fn ahead_of_the_person(l: &Loaded) -> Vec<(ris_core::ids::ItemId, ris_core::ids:
             _ => None,
         })
         .collect();
-    let mut out = Vec::new();
-    for a in l.state.actions.values() {
-        let done_at = match a.state {
-            ActionState::Done { at, .. } => at,
-            ActionState::Open => u64::MAX,
-        };
-        for i in &a.informs {
-            if merged_at.get(i).is_some_and(|m| *m < done_at) {
-                out.push((*i, a.id));
-            }
-        }
-    }
-    out
+    let merged_at = &merged_at;
+    l.state
+        .actions
+        .values()
+        .flat_map(|a| {
+            let done_at = match a.state {
+                ActionState::Done { at, .. } => at,
+                ActionState::Open => u64::MAX,
+            };
+            a.informs
+                .iter()
+                .filter(move |i| merged_at.get(*i).is_some_and(|m| *m < done_at))
+                .map(|i| (*i, a.id))
+        })
+        .collect()
 }
 
 /// A decision's class, as a word.
@@ -322,14 +337,13 @@ fn phase_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
 /// Items counted by the state shown for each, in the order of the
 /// state's words: `2 merged, 1 ready`. Empty for no items.
 fn state_counts<'a>(l: &Loaded, items: impl IntoIterator<Item = &'a Item>) -> String {
-    let mut counts = std::collections::BTreeMap::new();
-    for i in items {
-        *counts.entry(shown_state(l, i)).or_insert(0usize) += 1;
-    }
-    counts
-        .iter()
+    items
+        .into_iter()
+        .map(|i| shown_state(l, i))
+        .counts()
+        .into_iter()
+        .sorted()
         .map(|(k, v)| format!("{v} {k}"))
-        .collect::<Vec<_>>()
         .join(", ")
 }
 
@@ -343,46 +357,57 @@ fn comma_list<T: ToString>(v: &[T]) -> String {
 
 /// A person action in full, for the inbox and `ris show`.
 fn action_block(l: &Loaded, a: &Action) -> String {
-    let mut s = format!(
+    let head = format!(
         "{} {}  (raised by {})\n     done when: {}\n",
         a.id,
         l.text(a.at, "what"),
         a.by,
         l.text(a.at, "done_when")
     );
-    if !a.blocks.is_empty() {
-        s.push_str(&format!("     blocks: {}\n", comma_list(&a.blocks)));
-    }
-    if !a.informs.is_empty() {
-        s.push_str(&format!("     informs: {}\n", comma_list(&a.informs)));
-    }
-    if let Some(at) = a.check {
-        s.push_str(&format!(
+    let blocks =
+        (!a.blocks.is_empty()).then(|| format!("     blocks: {}\n", comma_list(&a.blocks)));
+    let informs =
+        (!a.informs.is_empty()).then(|| format!("     informs: {}\n", comma_list(&a.informs)));
+    let check = a.check.map(|at| {
+        format!(
             "     check: {} (passes when it is done)\n",
             l.text(at, "check")
-        ));
-    }
-    match &a.state {
-        ActionState::Open => s.push_str(&format!(
-            "     open; when done: ris action done {} --note \"...\" or --evidence <file>\n",
+        )
+    });
+    let state = match &a.state {
+        ActionState::Open => format!(
+            "     open; when done: ris action done {} --reason \"...\" or --evidence <file>\n",
             a.id
-        )),
-        ActionState::Done { at, evidence } => {
-            s.push_str("     done");
-            if let Some(n) = l.log_text(*at, "note") {
-                s.push_str(&format!(": {n}"));
+        ),
+        ActionState::Done { at, evidence } => format!(
+            "     done{}{}\n",
+            l.log_text(*at, "note")
+                .map(|n| format!(": {n}"))
+                .unwrap_or_default(),
+            if evidence.is_empty() {
+                String::new()
+            } else {
+                format!(" (evidence {})", comma_list(evidence))
             }
-            if !evidence.is_empty() {
-                s.push_str(&format!(" (evidence {})", comma_list(evidence)));
-            }
-            s.push('\n');
-        }
-    }
-    s
+        ),
+    };
+    std::iter::once(head)
+        .chain(blocks)
+        .chain(informs)
+        .chain(check)
+        .chain([state])
+        .collect()
 }
 
 fn action_json(l: &Loaded, a: &Action) -> schema::Action {
-    let mut v = schema::Action {
+    let (note, evidence) = match &a.state {
+        ActionState::Done { at, evidence } => (
+            Some(l.log_text(*at, "note").map(str::to_owned)),
+            Some(evidence.clone()),
+        ),
+        ActionState::Open => (None, None),
+    };
+    schema::Action {
         id: a.id,
         by: a.by.clone(),
         what: l.text(a.at, "what").to_owned(),
@@ -394,18 +419,17 @@ fn action_json(l: &Loaded, a: &Action) -> schema::Action {
             ActionState::Done { .. } => "done",
         },
         check: a.check.map(|at| l.text(at, "check").to_owned()),
-        note: None,
-        evidence: None,
-    };
-    if let ActionState::Done { at, evidence } = &a.state {
-        v.note = Some(l.log_text(*at, "note").map(str::to_owned));
-        v.evidence = Some(evidence.clone());
+        note,
+        evidence,
     }
-    v
 }
 
 fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
-    let mut v = schema::Decision {
+    let taken = match &d.state {
+        DecisionState::Taken { by, chosen, at } => Some((by, *chosen, *at)),
+        _ => None,
+    };
+    schema::Decision {
         id: d.id,
         class: d.class,
         by: d.by.clone(),
@@ -424,23 +448,16 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
             _ => None,
         },
         explained: d.explained.is_some(),
-        taken_by: None,
-        chosen: None,
-        rationale: None,
-        other: None,
+        taken_by: taken.map(|(by, ..)| by.clone()),
+        chosen: taken.map(|(_, chosen, _)| chosen),
+        rationale: taken.map(|(.., at)| l.text(at, "rationale").to_owned()),
+        other: taken
+            .filter(|(_, chosen, _)| *chosen >= d.options)
+            .map(|(.., at)| l.text(at, "other").to_owned()),
         raised_at_event: None,
         carried_by: l.state.carried_by(d.id).to_vec(),
         follow_up: follow_up_json(l, &d.follow_up),
-    };
-    if let DecisionState::Taken { by, chosen, at } = &d.state {
-        v.taken_by = Some(by.clone());
-        v.chosen = Some(*chosen);
-        v.rationale = Some(l.text(*at, "rationale").to_owned());
-        if *chosen >= d.options {
-            v.other = Some(l.text(*at, "other").to_owned());
-        }
     }
-    v
 }
 
 /// `ris decision follow-ups`: the taken substantive decisions nothing
@@ -448,46 +465,47 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
 /// its question, its answer and who is following it up.
 pub fn follow_ups(l: &Loaded) -> Output {
     let queue = l.state.follow_ups();
-    let mut s = String::new();
-    if queue.is_empty() {
-        s.push_str("no follow-ups: every taken decision has what follows from it recorded\n");
-    }
-    for d in &queue {
-        s.push_str(&format!(
-            "{}{}  {}\n",
-            d.id,
-            d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
-            l.text(d.worded, "question")
-        ));
-        if let DecisionState::Taken { by, chosen, at } = &d.state {
-            let answer = if *chosen >= d.options {
-                l.text(*at, "other")
-            } else {
-                l.text(d.worded, &format!("option.{chosen}"))
-            };
-            s.push_str(&format!("   answer ({by}): {answer}\n"));
-        }
-        match &d.follow_up {
-            FollowUp::Held { by, .. } => s.push_str(&format!("   followed up by {by}\n")),
-            _ => s.push_str(&format!(
-                "   no one is following it up; `ris decision follow {}` takes it\n",
-                d.id
-            )),
-        }
-    }
-    if !queue.is_empty() {
-        s.push_str(
-            "`ris eli5 D-n` gives one in full; add what carries it out with \
+    let s = if queue.is_empty() {
+        "no follow-ups: every taken decision has what follows from it recorded\n".to_owned()
+    } else {
+        let entries: String = queue.iter().map(|d| follow_up_entry(l, d)).collect();
+        format!(
+            "{entries}`ris eli5 D-n` gives one in full; add what carries it out with \
              `ris item add --carries D-n`, then `ris decision followed D-n --item I-n`, \
-             or `--none \"<why>\"`\n",
-        );
-    }
+             or `--none --reason \"<why>\"`\n"
+        )
+    };
     Output::of(
         s.trim_end(),
         &schema::FollowUps {
             follow_ups: queue.iter().map(|d| decision_json(l, d)).collect(),
         },
     )
+}
+
+/// A decision in the follow-up queue as `ris decision follow-ups` lists
+/// it: its question, its answer and who is following it up.
+fn follow_up_entry(l: &Loaded, d: &Decision) -> String {
+    let question = format!(
+        "{}{}  {}\n",
+        d.id,
+        d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
+        l.text(d.worded, "question")
+    );
+    let answer = match &d.state {
+        DecisionState::Taken { by, chosen, at } => {
+            format!("   answer ({by}): {}\n", answer_text(l, d, *chosen, *at))
+        }
+        _ => String::new(),
+    };
+    let follower = match &d.follow_up {
+        FollowUp::Held { by, .. } => format!("   followed up by {by}\n"),
+        _ => format!(
+            "   no one is following it up; `ris decision follow {}` takes it\n",
+            d.id
+        ),
+    };
+    format!("{question}{answer}{follower}")
 }
 
 /// Whether a seat that follows decisions up is running among `seats`:
@@ -566,153 +584,158 @@ pub(crate) fn follow_up_json(l: &Loaded, f: &FollowUp) -> Option<schema::FollowU
 /// A decision's follow-up and the items that carry it, as the lines
 /// under it in its block; nothing for a decision with neither.
 fn follow_up_lines(l: &Loaded, d: &Decision) -> String {
-    let mut s = String::new();
     let carried = l.state.carried_by(d.id);
-    if !carried.is_empty() {
-        s.push_str(&format!("     carried out by: {}\n", comma_list(carried)));
-    }
-    match &d.follow_up {
-        FollowUp::Unrecorded => {}
-        FollowUp::Queued => s.push_str(&format!(
+    let carried_line = if carried.is_empty() {
+        String::new()
+    } else {
+        format!("     carried out by: {}\n", comma_list(carried))
+    };
+    let follow_up = match &d.follow_up {
+        FollowUp::Unrecorded => String::new(),
+        FollowUp::Queued => format!(
             "     follow-up: queued, nothing follows from it yet; `ris decision follow {}` takes it\n",
             d.id
-        )),
-        FollowUp::Held { by, .. } => {
-            s.push_str(&format!("     follow-up: held by {by}\n"));
-        }
-        FollowUp::Done { by, items, at } if items.is_empty() => s.push_str(&format!(
+        ),
+        FollowUp::Held { by, .. } => format!("     follow-up: held by {by}\n"),
+        FollowUp::Done { by, items, at } if items.is_empty() => format!(
             "     follow-up: none needed, recorded by {by}: {}\n",
             l.text(*at, "why")
-        )),
-        FollowUp::Done { by, items, .. } => s.push_str(&format!(
-            "     follow-up: {}, recorded by {by}\n",
-            comma_list(items)
-        )),
+        ),
+        FollowUp::Done { by, items, .. } => {
+            format!("     follow-up: {}, recorded by {by}\n", comma_list(items))
+        }
+    };
+    format!("{carried_line}{follow_up}")
+}
+
+/// The answer a taken decision was given, `chosen` at the event `at`:
+/// the option's text, or the person's own answer for a choice past the
+/// options.
+fn answer_text<'a>(l: &'a Loaded, d: &Decision, chosen: usize, at: u64) -> &'a str {
+    if chosen >= d.options {
+        l.text(at, "other")
+    } else {
+        l.text(d.worded, &format!("option.{chosen}"))
     }
-    s
 }
 
 /// `ris eli5`: the full case for a decision. The question, then each
 /// option with its points for and against, the recommendation and why,
 /// and how to answer. Without an explanation, says so and who can give
 /// one.
-pub fn eli5(l: &Loaded, d: &Decision) -> Output {
-    let (mut text, case) = eli5_case(l, d);
-    let done = |text: String| Output::of(text, &case);
-    if d.explained.is_none() {
-        text.push_str(&format!(
+pub fn eli5(l: &Loaded, d: &Decision, styling: Styling) -> Output {
+    let (text, case) = eli5_case(l, d, styling);
+    let next = if d.explained.is_none() {
+        format!(
             "  next: ask {} for one (`ris decision explain {}`), or decide from the above\n",
             match &d.by {
                 Actor::Person => "yourself".to_owned(),
                 Actor::Agent(a) => a.to_string(),
             },
             d.id
-        ));
-        return done(text);
-    }
-    match &d.state {
-        DecisionState::Open => text.push_str(&format!(
-            "--\nanswer:  ris decide {0} --choose <option number> --rationale \"...\"\n     or  ris decide {0} --other \"your own answer\" --rationale \"...\"\n unclear:  ris decision send-back {0} \"what is unclear\"",
-            d.id
-        )),
-        _ => {
-            text.push_str("--\n");
-            text.push_str(decision_block(l, d).lines().last().unwrap_or("").trim());
+        )
+    } else {
+        match &d.state {
+            DecisionState::Open => format!(
+                "--\nanswer:  ris decide {0} --choose <option number> --reason \"...\"\n     or  ris decide {0} --other \"your own answer\" --reason \"...\"\n unclear:  ris decision send-back {0} --reason \"what is unclear\"",
+                d.id
+            ),
+            _ => format!(
+                "--\n{}",
+                decision_block(l, d, styling)
+                    .lines()
+                    .last()
+                    .unwrap_or("")
+                    .trim()
+            ),
         }
-    }
-    done(text)
+    };
+    Output::of(format!("{text}{next}"), &case)
 }
 
 /// A decision's case and nothing else, as text and as data: what
 /// `ris eli5` prints without the lines on how to answer, which
 /// `ris decide` shows before its prompt. Without an explanation, the
 /// decision and a line saying none is recorded.
-pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
+pub fn eli5_case(l: &Loaded, d: &Decision, styling: Styling) -> (String, schema::Case) {
+    let case = case(l, d);
     let class = class_name(d.class);
-    let mut s = format!("{} [{class}] {}\n", d.id, l.text(d.worded, "question"));
-    if let Some(i) = d.about {
-        s.push_str(&format!("about {i}; raised by {}\n", d.by));
-    } else {
-        s.push_str(&format!("raised by {}\n", d.by));
-    }
-    let Some(e) = &d.explained else {
-        s.push('\n');
-        s.push_str(&decision_block(l, d));
-        s.push_str("\nno explanation recorded\n");
+    let raised = match d.about {
+        Some(i) => format!("about {i}; raised by {}\n", d.by),
+        None => format!("raised by {}\n", d.by),
+    };
+    let head = format!(
+        "{} [{class}] {}\n{raised}",
+        d.id,
+        l.text(d.worded, "question")
+    );
+    let Some(explanation) = &case.explanation else {
         return (
-            s,
-            schema::Case {
-                decision: decision_json(l, d),
-                explanation: None,
-            },
+            format!(
+                "{head}\n{}\nno explanation recorded\n",
+                decision_block(l, d, styling)
+            ),
+            case,
         );
     };
-    s.push_str(&format!("\n{}\n", l.text(e.at, "summary")));
-    let mut options = Vec::new();
-    for n in 0..d.options {
-        let pros: Vec<&str> = (0..e.pros[n])
-            .map(|k| l.text(e.at, &format!("option.{n}.pro.{k}")))
-            .collect();
-        let cons: Vec<&str> = (0..e.cons[n])
-            .map(|k| l.text(e.at, &format!("option.{n}.con.{k}")))
-            .collect();
-        let mark = if n == d.recommended {
-            style::recommended("* recommended")
-        } else {
-            String::new()
-        };
-        s.push_str(&format!(
-            "\n{n}: {}  {mark}\n",
-            l.text(d.worded, &format!("option.{n}"))
-        ));
-        for p in &pros {
-            s.push_str(&format!("   + {p}\n"));
-        }
-        for c in &cons {
-            s.push_str(&format!("   - {c}\n"));
-        }
-        options.push(schema::ExplainedOption {
-            option: n,
-            text: l.text(d.worded, &format!("option.{n}")).to_owned(),
-            pros: pros.iter().map(|p| (*p).to_owned()).collect(),
-            cons: cons.iter().map(|c| (*c).to_owned()).collect(),
-        });
+    let options_text: String = explanation
+        .options
+        .iter()
+        .map(|o| {
+            let mark = if o.option == d.recommended {
+                styling.recommended("* recommended")
+            } else {
+                String::new()
+            };
+            let pros: String = o.pros.iter().map(|p| format!("   + {p}\n")).collect();
+            let cons: String = o.cons.iter().map(|c| format!("   - {c}\n")).collect();
+            format!("\n{}: {}  {mark}\n{pros}{cons}", o.option, o.text)
+        })
+        .collect();
+    let taken = match &d.state {
+        DecisionState::Taken { by, chosen, at } => format!(
+            "\ntaken by {by}: {chosen}: {}. {}\n{}",
+            answer_text(l, d, *chosen, *at),
+            l.text(*at, "rationale"),
+            follow_up_lines(l, d)
+        ),
+        _ => String::new(),
+    };
+    let s = format!(
+        "{head}\n{}\n{options_text}\nwhy {}: {}\nexplained by {}\n{taken}",
+        explanation.summary, d.recommended, explanation.why, explanation.by
+    );
+    (s, case)
+}
+
+/// A decision's case as data alone: what `ris eli5 --json` gives, and
+/// what the text of [`eli5_case`] is written from.
+pub fn case(l: &Loaded, d: &Decision) -> schema::Case {
+    schema::Case {
+        decision: decision_json(l, d),
+        explanation: d.explained.as_ref().map(|e| schema::Explanation {
+            by: e.by.clone(),
+            summary: l.text(e.at, "summary").to_owned(),
+            options: (0..d.options)
+                .map(|n| schema::ExplainedOption {
+                    option: n,
+                    text: l.text(d.worded, &format!("option.{n}")).to_owned(),
+                    pros: (0..e.pros[n])
+                        .map(|k| l.text(e.at, &format!("option.{n}.pro.{k}")).to_owned())
+                        .collect(),
+                    cons: (0..e.cons[n])
+                        .map(|k| l.text(e.at, &format!("option.{n}.con.{k}")).to_owned())
+                        .collect(),
+                })
+                .collect(),
+            why: l.text(e.at, "why").to_owned(),
+        }),
     }
-    s.push_str(&format!(
-        "\nwhy {}: {}\n",
-        d.recommended,
-        l.text(e.at, "why")
-    ));
-    s.push_str(&format!("explained by {}\n", e.by));
-    if let DecisionState::Taken { by, chosen, at } = &d.state {
-        let answer = if *chosen >= d.options {
-            l.text(*at, "other")
-        } else {
-            l.text(d.worded, &format!("option.{chosen}"))
-        };
-        s.push_str(&format!(
-            "\ntaken by {by}: {chosen}: {answer}. {}\n",
-            l.text(*at, "rationale")
-        ));
-        s.push_str(&follow_up_lines(l, d));
-    }
-    (
-        s,
-        schema::Case {
-            decision: decision_json(l, d),
-            explanation: Some(schema::Explanation {
-                by: e.by.clone(),
-                summary: l.text(e.at, "summary").to_owned(),
-                options,
-                why: l.text(e.at, "why").to_owned(),
-            }),
-        },
-    )
 }
 
 /// A decision in full: question, options, recommendation, outcome.
-fn decision_block(l: &Loaded, d: &Decision) -> String {
-    let mut s = format!(
+fn decision_block(l: &Loaded, d: &Decision, styling: Styling) -> String {
+    let head = format!(
         "{} [{}] {}{}\n",
         d.id,
         class_name(d.class),
@@ -721,44 +744,43 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
             .map(|i| format!("  (about {i})"))
             .unwrap_or_default()
     );
-    for n in 0..d.options {
-        let mark = if n == d.recommended {
-            style::recommended("*")
-        } else {
-            " ".to_owned()
-        };
-        s.push_str(&format!(
-            "   {mark} {n}: {}\n",
-            l.text(d.worded, &format!("option.{n}"))
-        ));
-    }
-    match &d.state {
-        DecisionState::SentBack { by, at } => s.push_str(&format!(
+    let options: String = (0..d.options)
+        .map(|n| {
+            let mark = if n == d.recommended {
+                styling.recommended("*")
+            } else {
+                " ".to_owned()
+            };
+            format!(
+                "   {mark} {n}: {}\n",
+                l.text(d.worded, &format!("option.{n}"))
+            )
+        })
+        .collect();
+    let outcome = match &d.state {
+        DecisionState::SentBack { by, at } => format!(
             "     sent back by {by} to {}, to be written again: {}\n",
             d.by,
             l.text(*at, "why")
-        )),
-        DecisionState::Open if d.explained.is_some() => s.push_str(&format!(
+        ),
+        DecisionState::Open if d.explained.is_some() => format!(
             "     open; * marks the recommendation; the full case: ris eli5 {}\n",
             d.id
-        )),
-        DecisionState::Open => s.push_str("     open; * marks the recommendation\n"),
-        DecisionState::Taken { by, chosen, at } if *chosen >= d.options => {
-            s.push_str(&format!(
-                "   {} {chosen}: {}\n     taken by {by}: {chosen}, outside the offered options. {}\n",
-                style::other("+"),
-                l.text(*at, "other"),
-                l.text(*at, "rationale")
-            ));
-        }
-        DecisionState::Taken { by, chosen, at } => s.push_str(&format!(
+        ),
+        DecisionState::Open => "     open; * marks the recommendation\n".to_owned(),
+        DecisionState::Taken { by, chosen, at } if *chosen >= d.options => format!(
+            "   {} {chosen}: {}\n     taken by {by}: {chosen}, outside the offered options. {}\n",
+            styling.other("+"),
+            l.text(*at, "other"),
+            l.text(*at, "rationale")
+        ),
+        DecisionState::Taken { by, chosen, at } => format!(
             "     taken by {by}: {chosen}. {}\n",
             l.text(*at, "rationale")
-        )),
-        DecisionState::Superseded(by) => s.push_str(&format!("     superseded by {by}\n")),
-    }
-    s.push_str(&follow_up_lines(l, d));
-    s
+        ),
+        DecisionState::Superseded(by) => format!("     superseded by {by}\n"),
+    };
+    format!("{head}{options}{outcome}{}", follow_up_lines(l, d))
 }
 
 /// Where a decision stands, in a few words: what was chosen, once it is
@@ -767,12 +789,7 @@ fn decision_standing(l: &Loaded, d: &Decision) -> String {
     match &d.state {
         DecisionState::Open => "open".to_owned(),
         DecisionState::SentBack { .. } => format!("sent back to {} to be written again", d.by),
-        DecisionState::Taken { chosen, at, .. } if *chosen >= d.options => {
-            l.text(*at, "other").to_owned()
-        }
-        DecisionState::Taken { chosen, .. } => {
-            l.text(d.worded, &format!("option.{chosen}")).to_owned()
-        }
+        DecisionState::Taken { chosen, at, .. } => answer_text(l, d, *chosen, *at).to_owned(),
         DecisionState::Superseded(by) => format!("superseded by {by}"),
     }
 }
@@ -872,26 +889,30 @@ pub fn binding_words(
 /// the open phase's items, since it may claim no other. The person sees
 /// those first and then the backlog, the items carried over from
 /// earlier phases, which they bring in with `ris item bring-in`.
-pub fn ready(l: &Loaded, actor: &Actor) -> Output {
+pub fn ready(l: &Loaded, actor: &Actor, styling: Styling) -> Output {
     let scope = match actor {
         Actor::Person => Scope::All,
         Actor::Agent(_) => Scope::of(l, false),
     };
-    let (text, data) = ready_in(l, scope);
+    let (text, data) = ready_in(l, scope, styling);
     Output::of(text, &data)
 }
 
 /// What may be claimed now, within `scope`.
-fn ready_in(l: &Loaded, scope: Scope) -> (String, schema::Ready) {
+fn ready_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, schema::Ready) {
     let open = l.state.open_phase().map(|p| p.id);
-    let mut items: Vec<&Item> = l.state.ready().filter(|i| scope.item(i)).collect();
-    items.sort_by_key(|i| open.is_none() || i.phase != open);
+    let items: Vec<&Item> = l
+        .state
+        .ready()
+        .filter(|i| scope.item(i))
+        .sorted_by_key(|i| open.is_none() || i.phase != open)
+        .collect();
     let text = if items.is_empty() {
         "nothing ready".to_owned()
     } else {
         items
             .iter()
-            .map(|i| item_line(l, i))
+            .map(|i| item_line(l, i, styling))
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -906,9 +927,9 @@ fn ready_in(l: &Loaded, scope: Scope) -> (String, schema::Ready) {
 /// What the person's inbox ends with: how to act, and what the ids mean.
 const PERSON_FOOTER: &str = "\
 --
-answer:  ris decide D-n --choose <option number> --rationale \"...\"
-     or  ris decide D-n --other \"your own answer\" --rationale \"...\"
-   and   ris action done A-n --note \"what happened\" (or --evidence <file>)
+answer:  ris decide D-n --choose <option number> --reason \"...\"
+     or  ris decide D-n --other \"your own answer\" --reason \"...\"
+   and   ris action done A-n --reason \"what happened\" (or --evidence <file>)
 look:    ris eli5 D-n (a decision's full case)    ris show <id>    ris ready    ris report
 ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<hash> evidence
 ";
@@ -920,15 +941,16 @@ ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<has
 /// `checks` is what running the person's action checks did before
 /// this, which goes ahead of the text and into the data. `held` is what
 /// the shell read of the items a seat has in hand ([`Held`]).
-pub fn inbox(l: &Loaded, actor: &Actor, every: bool, checks: Vec<String>, held: &Held) -> Output {
-    let (text, mut data) = inbox_in(l, actor, Scope::All, every, held);
-    let text = with_checks(text, &checks);
-    match &mut data {
-        schema::Inbox::Person { checks: c, .. } | schema::Inbox::Seat { checks: c, .. } => {
-            *c = Some(checks);
-        }
-    }
-    Output::of(text, &data)
+pub fn inbox(
+    l: &Loaded,
+    actor: &Actor,
+    every: bool,
+    checks: Vec<String>,
+    held: &Held,
+    styling: Styling,
+) -> Output {
+    let (text, data) = inbox_in(l, actor, Scope::All, every, Some(&checks), held, styling);
+    Output::of(with_checks(text, &checks), &data)
 }
 
 /// `text` with what the person's action checks did ahead of it.
@@ -943,13 +965,16 @@ fn with_checks(text: String, checks: &[String]) -> String {
 /// The inbox with the person's decisions limited to `scope`. Held items
 /// and person actions are not phase work and always show; a seat's
 /// messages are its current ones, or with `every` all of them.
-/// `held` is as `inbox` takes it.
+/// `held` is as `inbox` takes it, and `checks` goes into the data as it
+/// is: none where the inbox is part of another command's.
 fn inbox_in(
     l: &Loaded,
     actor: &Actor,
     scope: Scope,
     every: bool,
+    checks: Option<&[String]>,
     held: &Held,
+    styling: Styling,
 ) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
@@ -958,14 +983,13 @@ fn inbox_in(
                 .open_decisions()
                 .filter(|d| d.class == DecisionClass::Substantive && scope.decision(l, d))
                 .collect();
-            let mut text = if open.is_empty() {
+            let decisions = if open.is_empty() {
                 "no decisions waiting\n".to_owned()
             } else {
-                let mut s = style::heading(&format!("{} decision(s) waiting", open.len())) + "\n";
-                for d in &open {
-                    s.push_str(&decision_block(l, d));
-                }
-                s
+                listed(
+                    &(styling.heading(&format!("{} decision(s) waiting", open.len())) + "\n"),
+                    open.iter().map(|d| decision_block(l, d, styling)),
+                )
             };
             let actions: Vec<&Action> = l
                 .state
@@ -973,27 +997,32 @@ fn inbox_in(
                 .values()
                 .filter(|a| a.state == ActionState::Open)
                 .collect();
-            if !actions.is_empty() {
-                text.push_str(&format!(
+            let actions_text = listed(
+                &format!(
                     "\n{}\n",
-                    style::heading(&format!("{} action(s) for you", actions.len()))
-                ));
-                for a in &actions {
-                    text.push_str(&action_block(l, a));
-                }
-            }
-            text.push_str(&style::dim(PERSON_FOOTER));
-            let text = text.trim_end().to_owned();
+                    styling.heading(&format!("{} action(s) for you", actions.len()))
+                ),
+                actions.iter().map(|a| action_block(l, a)),
+            );
+            // The footer is trimmed before it is dimmed, so that no
+            // newline is left inside the style, where the trim below
+            // would not reach it.
+            let text = format!(
+                "{decisions}{actions_text}{}",
+                styling.dim(PERSON_FOOTER.trim_end())
+            )
+            .trim_end()
+            .to_owned();
             (
                 text,
                 schema::Inbox::Person {
                     decisions: open.iter().map(|d| decision_json(l, d)).collect(),
                     actions: actions.iter().map(|a| action_json(l, a)).collect(),
-                    checks: None,
+                    checks: checks.map(<[String]>::to_vec),
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name, every, held),
+        Actor::Agent(name) => agent_inbox(l, name, every, checks, held, styling),
     }
 }
 
@@ -1065,7 +1094,7 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
         "{} sent back by {by} as unclear{}: {}\n  as it stands: {}\n  next: write it again, \
          question, options and case, with `ris decision rewrite {} --question \"...\" \
          --option \"...\" --option \"...\" --recommend <n> --summary \"...\" --pro \"<n>: ...\" \
-         --con \"<n>: ...\" --why \"...\"`; `ris eli5 {}` shows it in full\n",
+         --con \"<n>: ...\" --reason \"...\"`; `ris eli5 {}` shows it in full\n",
         d.id,
         d.about.map(|i| format!(" (about {i})")).unwrap_or_default(),
         l.text(*at, "why"),
@@ -1080,8 +1109,15 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
 /// each with the person's line, then its current messages, newest first,
 /// then one line counting the earlier ones and naming the flag that
 /// shows them; with `every`, the earlier ones follow, newest first, in
-/// place of the count.
-fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (String, schema::Inbox) {
+/// place of the count. `checks` is as `inbox_in` takes it.
+fn agent_inbox(
+    l: &Loaded,
+    name: &AgentName,
+    every: bool,
+    checks: Option<&[String]>,
+    read: &Held,
+    styling: Styling,
+) -> (String, schema::Inbox) {
     let held: Vec<&Item> = l.state.in_hand(name).collect();
     let raiser = Actor::Agent(name.clone());
     let sent_back: Vec<&Decision> = l.state.sent_back_to(&raiser).collect();
@@ -1091,35 +1127,36 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (Strin
         .rev()
         .copied()
         .partition(|m| is_current(l, m));
-    let mut s = String::new();
     // What failed of a hand-over comes first: it is what the seat was
     // started for.
-    for (item, why) in held.iter().filter_map(|i| read.failed.get_key_value(&i.id)) {
-        s.push_str(&format!(
-            "{item}: its hand-over did not land; its work said:\n{}\n",
-            why.lines()
-                .map(|line| format!("  {line}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ));
-    }
+    let failed: String = held
+        .iter()
+        .filter_map(|i| read.failed.get_key_value(&i.id))
+        .map(|(item, why)| {
+            format!(
+                "{item}: its hand-over did not land; its work said:\n{}\n",
+                why.lines().map(|line| format!("  {line}")).join("\n")
+            )
+        })
+        .collect();
     // Then a decision sent back: the seat is started for it too.
-    for d in &sent_back {
-        s.push_str(&sent_back_lines(l, d));
-    }
-    if held.is_empty() {
-        s.push_str("holding nothing; see `ris ready`\n");
+    let rewrite: String = sent_back.iter().map(|d| sent_back_lines(l, d)).collect();
+    let holding = if held.is_empty() {
+        "holding nothing; see `ris ready`\n".to_owned()
     } else {
-        for i in &held {
-            s.push_str(&format!(
-                "holding {}\n  next: {}\n",
-                item_line(l, i),
-                next_for_held(i, read)
-            ));
-        }
-        s.push_str("finish what you hold before you claim another\n");
-    }
-    let line = |m: &Message| {
+        let lines: String = held
+            .iter()
+            .map(|i| {
+                format!(
+                    "holding {}\n  next: {}\n",
+                    item_line(l, i, styling),
+                    next_for_held(i, read)
+                )
+            })
+            .collect();
+        format!("{lines}finish what you hold before you claim another\n")
+    };
+    let line = |m: &&Message| {
         format!(
             "{} {:?} from {}{}: {}\n",
             m.id,
@@ -1133,25 +1170,28 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (Strin
         Some(p) => format!("about no open item and sent before {} opened", p.id),
         None => "about no open item".to_owned(),
     };
-    if messages.is_empty() {
-        s.push_str("no messages");
+    let none = if messages.is_empty() {
+        "no messages"
     } else if current.is_empty() {
-        s.push_str("no current messages\n");
-    }
-    for m in &current {
-        s.push_str(&line(m));
-    }
-    if !earlier.is_empty() && every {
-        s.push_str(&format!("earlier, {which}:\n"));
-        for m in &earlier {
-            s.push_str(&line(m));
-        }
+        "no current messages\n"
+    } else {
+        ""
+    };
+    let current_lines: String = current.iter().map(line).collect();
+    let earlier_lines = if !earlier.is_empty() && every {
+        format!(
+            "earlier, {which}:\n{}",
+            earlier.iter().map(line).collect::<String>()
+        )
     } else if !earlier.is_empty() {
-        s.push_str(&format!(
+        format!(
             "{} earlier message(s), {which}: `ris inbox --all` shows them",
             earlier.len()
-        ));
-    }
+        )
+    } else {
+        String::new()
+    };
+    let s = format!("{failed}{rewrite}{holding}{none}{current_lines}{earlier_lines}");
     (
         s.trim_end().to_owned(),
         schema::Inbox::Seat {
@@ -1167,7 +1207,7 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (Strin
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
             current: current.iter().map(|m| m.id).collect(),
             earlier: earlier.len(),
-            checks: None,
+            checks: checks.map(<[String]>::to_vec),
         },
     )
 }
@@ -1190,6 +1230,7 @@ pub fn audit_queue(
     actor: &Actor,
     scope: Scope,
     due: Option<ris_core::ids::PhaseId>,
+    styling: Styling,
 ) -> Output {
     let queue: Vec<&Item> = l
         .state
@@ -1251,7 +1292,7 @@ pub fn audit_queue(
     } else {
         queue
             .iter()
-            .map(|i| item_line(l, i))
+            .map(|i| item_line(l, i, styling))
             .collect::<Vec<_>>()
             .join("\n")
             + "\n--\nreview: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n \"...\"; then ris audit I-n"
@@ -1471,24 +1512,28 @@ mod actions_tests;
 #[path = "tests/follow_ups.rs"]
 mod follow_ups_tests;
 
+#[cfg(test)]
+#[path = "tests/styling.rs"]
+mod styling_tests;
+
 pub fn spot_pick(pick: &crate::schema::SpotPick) -> String {
-    let mut lines = vec![format!(
+    let head = format!(
         "spot check {} at {}: {} place(s)",
         pick.pick.unwrap_or_default(),
         pick.commit.as_deref().unwrap_or("unknown"),
         pick.places.len()
-    )];
-    for (index, place) in pick.places.iter().enumerate() {
-        lines.push(format!(
+    );
+    let places = pick.places.iter().enumerate().map(|(index, place)| {
+        format!(
             "  {}. {}:{}-{} {}",
             index + 1,
             place.path,
             place.start,
             place.end,
             place.function
-        ));
-    }
-    lines.join("\n")
+        )
+    });
+    std::iter::once(head).chain(places).join("\n")
 }
 
 pub fn spot_review(
@@ -1496,37 +1541,43 @@ pub fn spot_review(
     phase: ris_core::ids::PhaseId,
 ) -> Result<(Vec<schema::SpotPick>, Vec<schema::SpotFinding>), crate::project::CliError> {
     use ris_core::event::Structure;
-    let mut picks = Vec::new();
-    let mut findings = Vec::new();
-    for event in &l.log {
-        match &event.structure {
-            Structure::SpotPicked { phase: p, tip, .. } if *p == phase => {
-                picks.push(schema::SpotPick {
-                    phase,
-                    pick: Some(event.seq),
-                    commit: Some(tip.0.clone()),
-                    places: crate::spot::recorded(l, event.seq)?,
-                    off: false,
-                });
-            }
+    let picks = l
+        .log
+        .iter()
+        .filter_map(|event| match &event.structure {
+            Structure::SpotPicked { phase: p, tip, .. } if *p == phase => Some((event.seq, tip)),
+            _ => None,
+        })
+        .map(|(seq, tip)| {
+            Ok(schema::SpotPick {
+                phase,
+                pick: Some(seq),
+                commit: Some(tip.0.clone()),
+                places: crate::spot::recorded(l, seq)?,
+                off: false,
+            })
+        })
+        .collect::<Result<Vec<_>, crate::project::CliError>>()?;
+    let findings = l
+        .log
+        .iter()
+        .filter_map(|event| match &event.structure {
             Structure::SpotFinding {
                 phase: p,
                 pick,
                 place,
                 about,
                 item,
-            } if *p == phase => {
-                findings.push(schema::SpotFinding {
-                    pick: *pick,
-                    place: *place,
-                    about: *about,
-                    item: *item,
-                    phase: about.map(|_| phase),
-                    goal: l.text(l.state.items[item].at, "goal").to_owned(),
-                });
-            }
-            _ => {}
-        }
-    }
+            } if *p == phase => Some(schema::SpotFinding {
+                pick: *pick,
+                place: *place,
+                about: *about,
+                item: *item,
+                phase: about.map(|_| phase),
+                goal: l.text(l.state.items[item].at, "goal").to_owned(),
+            }),
+            _ => None,
+        })
+        .collect();
     Ok((picks, findings))
 }

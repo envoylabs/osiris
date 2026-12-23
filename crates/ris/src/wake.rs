@@ -31,8 +31,8 @@
 //! changed is this module's alone.
 
 use std::cell::RefCell;
+use std::ops::ControlFlow::{Break, Continue};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -69,9 +69,10 @@ pub fn log_moved(root: &Path) {
 /// check and the wait is missed.
 pub struct Change {
     /// `None` where the system would not give one, and the wait is by
-    /// [`SAFETY`] alone. In a cell because notify's `Watcher::watch`
-    /// and `Watcher::unwatch` take `&mut self` ([`Change::watching`]);
-    /// nothing else of a subscription changes once it is made.
+    /// [`SAFETY`] alone. Nothing else of a subscription changes once it
+    /// is made.
+    // Mutable by interface: `notify::Watcher::watch` and
+    // `notify::Watcher::unwatch` take `&mut self` ([`Change::watching`]).
     watcher: Option<RefCell<RecommendedWatcher>>,
     notices: Receiver<()>,
     followed: Vec<PathBuf>,
@@ -90,6 +91,8 @@ impl Change {
             }
         })
         .ok()
+        // Mutable by interface: `notify::Watcher::watch` and
+        // `notify::Watcher::unwatch` take `&mut self` ([`Change::watching`]).
         .map(RefCell::new);
         let change = Self {
             watcher,
@@ -158,9 +161,8 @@ impl Change {
         let Some(watcher) = &self.watcher else {
             return;
         };
-        // notify's `Watcher::unwatch` and `Watcher::watch` take
-        // `&mut self`: these two borrows are the mutable references
-        // that interface demands, and the only ones here.
+        // These two borrows are the mutable references the watcher's
+        // interface demands (`Change::watcher`), and the only ones here.
         if afresh {
             let _ = watcher.borrow_mut().unwatch(path);
         }
@@ -208,23 +210,24 @@ pub fn until<T>(
 }
 
 /// Pass `state` through `look` now and after each change to `paths`,
-/// and at least every `every`, until `stop` is set: the loop a window's
+/// and at least every `every`, until `stop` says to: the loop a window's
 /// follower runs, each look given what the look before it left.
 pub fn follow<S>(
     paths: &[PathBuf],
     every: Duration,
-    stop: &AtomicBool,
+    stop: impl Fn() -> bool,
     state: S,
     look: impl Fn(S) -> S,
 ) {
     let change = Change::watch(paths);
-    std::iter::repeat(())
-        .take_while(|()| !stop.load(Ordering::Relaxed))
-        .fold(state, |state, ()| {
-            let next = look(state);
-            change.wait(Some(Instant::now() + every));
-            next
-        });
+    crate::repeat::until_break(state, |state| {
+        if stop() {
+            return Break(());
+        }
+        let next = look(state);
+        change.wait(Some(Instant::now() + every));
+        Continue(next)
+    });
 }
 
 #[cfg(test)]

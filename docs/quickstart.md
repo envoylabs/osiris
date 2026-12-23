@@ -688,10 +688,16 @@ limit, a setup fault or a pause is not followed by a wait. Set
 start` is one run, in the foreground.
 
 The supervisor keeps nothing of its own: killed and started again with
-`ris up`, it carries on from the log. It ends by itself once nothing is
-left that it could do until the next `ris up`: no seat running, none
-brought up and not started, and none that can wait for work. `ris
-status` says whether it is running, and `ris summary` says so where it
+`ris up`, it carries on from the log. It exits when it has no action
+to take, no seat is due, the merge queue is empty and no after-merge
+checks are running. A seat still needs the supervisor if the log shows
+a running session, the seat is idle after being brought up, it is
+waiting for more work, or ris is still running its work. When the last
+builder stops after `ris done`, look in `ris status` for the item's
+checks and merge. These run without an agent and keep the supervisor up.
+Once the merge lands, check the after-merge results and the auditor's
+phase reviews there. `ris status` says whether the supervisor is
+running, and `ris summary` says so where it
 is not while a seat is due to run, since nothing is started then; `ris
 up` brings it back. When a newer ris is installed while it runs, it
 hands itself over to that one on meeting an event only the newer one
@@ -805,6 +811,11 @@ times to ship summed over its items, failed checks, refused merges and
 findings, rework within the phase and after it, decisions raised and
 taken by class, your steps by kind, and the reviews done and skipped.
 Then it gives a row for each of its items with that item's own numbers.
+Time to done runs from adding an item to the latest time its checks
+passed and ris recorded it done. Time to
+merge runs from adding it to its merge. Two items worked in parallel
+can cover the same hours, so their times can add up to more than the
+duration of the phase.
 Each number has its unit beside it: a time in hours, minutes and
 seconds, a spend in dollars, and the exact number in the cell's
 tooltip. What `ris` cannot measure reads "not known", with why. The
@@ -935,9 +946,9 @@ ris summary                            # the phase in one picture: its state, ea
 ris decide                             # each queued decision's case, then pick with one key, or o for your own answer
 ris map                                # the phase's change set drawn over the source files, as one page in a window or the browser
 ris eli5 D-3                           # one decision's full case
-ris decide D-3 --choose 1 --rationale "..."
-ris decision send-back D-3 "what is unclear"   # back to the seat that raised it, to be written again
-ris action done A-2 --note "what happened"
+ris decide D-3 --choose 1 --reason "..."
+ris decision send-back D-3 --reason "what is unclear"   # back to the seat that raised it, to be written again
+ris action done A-2 --reason "what happened"
 ```
 
 Review comes once the seats have run out of work, or whenever you
@@ -951,7 +962,7 @@ the seats that have stopped.
 A decision you cannot answer because it is unclear (its question names
 code you would have to read, or its options do not say what each would
 do) goes back to the seat that raised it: `ris decision send-back D-n
-"what is unclear"`. It leaves your queue, the item it set aside stays
+--reason "what is unclear"`. It leaves your queue, the item it set aside stays
 aside, and the seat finds it first in its `ris inbox` with your line; a
 seat waiting for work is started for it. The seat writes it again, the
 question, the options and the case together (`ris decision rewrite`),
@@ -1049,7 +1060,7 @@ medium, filled for high, none for low. `ris` computes the level from
 what it can count (the file touches the outside, is a contract, the
 size of its diff, how many files depend on it), and an auditor seat
 records its own judgement as it reviews, with one line of why
-(`ris audit --file <path> --risk <level> --why "..."`); the judgement
+(`ris audit --file <path> --risk <level> --reason "..."`); the judgement
 stands where there is one, and hovering shows both and the reasons.
 `ris map`, run by you at a terminal, writes one page to
 `.osiris/map.html` (which git ignores), replacing the last one, opens

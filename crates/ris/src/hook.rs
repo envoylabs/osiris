@@ -37,12 +37,12 @@
 //! and cannot decide (limits or input it cannot read), it refuses; it
 //! cannot refuse when it is not run.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config::Role;
+use crate::config::{Role, normalize};
 use crate::shell::{self, Unreadable};
 
 /// What a seat is held to, as the hook is given it.
@@ -516,28 +516,16 @@ fn placed(file: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     } else {
         cwd?.join(file)
     };
-    Some(tidy(&whole))
-}
-
-/// `path` with `.` and `..` worked out, reading no file system.
-fn tidy(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
+    Some(normalize(&whole))
 }
 
 /// Whether `path` is a protected file, is inside a protected directory,
 /// or is inside a directory with a closed name.
 fn is_protected(limits: &Limits, path: &Path) -> bool {
-    limits.protected.iter().any(|p| path.starts_with(tidy(p)))
+    limits
+        .protected
+        .iter()
+        .any(|p| path.starts_with(normalize(p)))
         || path.components().any(|part| {
             part.as_os_str()
                 .to_str()

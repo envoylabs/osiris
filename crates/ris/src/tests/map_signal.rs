@@ -7,6 +7,8 @@
 //! `get` matched to every call of any `get`, 27 on the command's
 //! dispatcher, which calls everything, and 15 on the git helper.
 
+use itertools::Itertools;
+
 use super::*;
 
 /// What the marks of a phase's map come to.
@@ -33,17 +35,15 @@ fn measure(map: &crate::schema::Map) -> Measure {
         .iter()
         .flat_map(|n| n.functions.iter().flatten())
         .collect();
-    let mut by_target: BTreeMap<(String, bool), usize> = BTreeMap::new();
-    for s in changed.iter().flat_map(|f| &f.steps) {
-        *by_target
-            .entry((format!("{} ({})", s.function, s.path), s.wide))
-            .or_default() += 1;
-    }
-    let mut targets: Vec<(usize, String, bool)> = by_target
+    let targets: Vec<(usize, String, bool)> = changed
+        .iter()
+        .flat_map(|f| &f.steps)
+        .map(|s| (format!("{} ({})", s.function, s.path), s.wide))
+        .counts()
         .into_iter()
         .map(|((target, wide), n)| (n, target, wide))
+        .sorted_by(|a, b| b.cmp(a))
         .collect();
-    targets.sort_by(|a, b| b.cmp(a));
     let list = |steps: bool| {
         let text = output(map.clone(), Show::List { steps }).unwrap().text;
         let on_steps = text
@@ -173,9 +173,17 @@ fn a_known_phase_still_holds_marked_lines_inside_functions() {
     println!("P-12: {n} marked line(s) inside functions");
     assert!(n >= 10, "P-12's map marks lines inside functions: {n}");
     // The falsifier: the same map with its marks taken away is caught.
-    let mut emptied = map.clone();
-    for node in &mut emptied.nodes {
-        node.marks = None;
-    }
+    let emptied = crate::schema::Map {
+        nodes: map
+            .nodes
+            .iter()
+            .cloned()
+            .map(|node| crate::map::Node {
+                marks: None,
+                ..node
+            })
+            .collect(),
+        ..map.clone()
+    };
     assert_eq!(marks_in_functions(&emptied), 0);
 }

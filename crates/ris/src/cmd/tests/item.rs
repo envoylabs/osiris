@@ -13,14 +13,11 @@ use crate::cmd::own::{self, add, merged, open, run};
 
 #[test]
 fn superseding_says_which_item_replaced_which() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("item-supersede");
+    let p = own::project("item-supersede");
     open(&p, "supersede");
     add(&p, "the old goal");
     add(&p, "the new goal");
-    let out = supersede(&mut p, &Actor::Person, ItemId(1), ItemId(2)).unwrap();
+    let out = supersede(&p, &Actor::Person, ItemId(1), ItemId(2)).unwrap();
     assert_eq!(out.text, "I-1 superseded by I-2");
 }
 
@@ -29,21 +26,18 @@ fn superseding_says_which_item_replaced_which() {
 /// the role the configuration gives it.
 #[test]
 fn a_claim_s_brief_names_the_rules_file_that_is_there_and_the_seat_s_role() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("item-claim");
+    let p = own::project("item-claim");
     open(&p, "the phase goal");
     add(&p, "the base");
     let heron = Actor::Agent(AgentName("heron".to_owned()));
-    let out = claim(&mut p, &heron, ItemId(1)).unwrap();
+    let out = claim(&p, &heron, ItemId(1)).unwrap();
     assert!(out.text.starts_with("claimed I-1\n"), "{}", out.text);
     assert_eq!(out.json["rules"]["path"], "OSIRIS.md");
     assert_eq!(out.json["project"]["role"], "lead");
 
-    release(&mut p, &heron, ItemId(1)).unwrap();
+    release(&p, &heron, ItemId(1)).unwrap();
     std::fs::remove_file(p.root.join("OSIRIS.md")).unwrap();
-    let out = claim(&mut p, &heron, ItemId(1)).unwrap();
+    let out = claim(&p, &heron, ItemId(1)).unwrap();
     assert!(out.text.contains("rules:   `ris rules`"), "{}", out.text);
     assert!(!out.text.contains("OSIRIS.md"), "{}", out.text);
 }
@@ -66,28 +60,20 @@ fn item_add(args: &[&str]) -> crate::ItemAdd {
 fn an_item_is_added_and_tagged_saying_where_it_is_and_only_a_planner_names_a_later_phase() {
     use ris::project::CliError;
     let seat = |name: &str| Actor::Agent(AgentName(name.to_owned()));
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::seated(
+    let p = own::seated(
         &own::project("item-tag"),
         "[agents.heron]\nrole = \"lead\"\n\
          [agents.wren]\nrole = \"auditor\"\n\
          [agents.kite]\nrole = \"advisor\"\n",
     );
-    let out = super::add(&mut p, &Actor::Person, &item_add(&["someday"])).unwrap();
+    let out = super::add(&p, &Actor::Person, &item_add(&["someday"])).unwrap();
     assert_eq!(
         out.text,
         "added I-1 with no phase (the backlog)\n  \
          next: tag it for a phase with `ris item phase I-1 <P-n>`"
     );
     assert!(out.json["phase"].is_null(), "{}", out.json);
-    let out = super::add(
-        &mut p,
-        &Actor::Person,
-        &item_add(&["first", "--phase", "P-1"]),
-    )
-    .unwrap();
+    let out = super::add(&p, &Actor::Person, &item_add(&["first", "--phase", "P-1"])).unwrap();
     assert_eq!(
         out.text,
         "added I-2, tagged for P-1, which has it when it opens"
@@ -96,53 +82,36 @@ fn an_item_is_added_and_tagged_saying_where_it_is_and_only_a_planner_names_a_lat
         (&out.json["item"], &out.json["phase"]),
         (&"I-2".into(), &"P-1".into())
     );
-    super::add(
-        &mut p,
-        &seat("kite"),
-        &item_add(&["second", "--phase", "P-2"]),
-    )
-    .unwrap();
+    super::add(&p, &seat("kite"), &item_add(&["second", "--phase", "P-2"])).unwrap();
 
     for name in ["heron", "wren"] {
-        let refused = super::add(&mut p, &seat(name), &item_add(&["mine", "--phase", "P-1"])).err();
+        let refused = super::add(&p, &seat(name), &item_add(&["mine", "--phase", "P-1"])).err();
         assert!(
             matches!(&refused, Some(CliError::RoleForbids { what, .. }) if *what == ris::project::PLANS_PHASES),
             "{name}: {refused:?}"
         );
         for args in [&["found on the way"][..], &["a gap", "--phase", "none"]] {
-            let out = super::add(&mut p, &seat(name), &item_add(args)).unwrap();
+            let out = super::add(&p, &seat(name), &item_add(args)).unwrap();
             assert!(out.json["phase"].is_null(), "{name}: {}", out.json);
         }
     }
 
-    let out = super::tag(&mut p, &seat("kite"), ItemId(1), Some(PhaseId(2))).unwrap();
+    let out = super::tag(&p, &seat("kite"), ItemId(1), Some(PhaseId(2))).unwrap();
     assert_eq!(out.text, "I-1 tagged for P-2, which has it when it opens");
     assert_eq!(
         (&out.json["item"], &out.json["phase"]),
         (&"I-1".into(), &"P-2".into())
     );
-    let out = super::tag(&mut p, &seat("kite"), ItemId(1), None).unwrap();
+    let out = super::tag(&p, &seat("kite"), ItemId(1), None).unwrap();
     assert_eq!(out.text, "I-1 has no phase (the backlog)");
     assert!(out.json["phase"].is_null(), "{}", out.json);
 
     // With P-1 open, a writing seat names it, and still no later one.
     open(&p, "the first");
-    let out = super::add(
-        &mut p,
-        &seat("heron"),
-        &item_add(&["here", "--phase", "P-1"]),
-    )
-    .unwrap();
+    let out = super::add(&p, &seat("heron"), &item_add(&["here", "--phase", "P-1"])).unwrap();
     assert_eq!(out.text, "added I-8");
-    assert!(
-        super::add(
-            &mut p,
-            &seat("heron"),
-            &item_add(&["there", "--phase", "P-2"])
-        )
-        .is_err()
-    );
-    let out = super::tag(&mut p, &Actor::Person, ItemId(1), Some(PhaseId(1))).unwrap();
+    assert!(super::add(&p, &seat("heron"), &item_add(&["there", "--phase", "P-2"])).is_err());
+    let out = super::tag(&p, &Actor::Person, ItemId(1), Some(PhaseId(1))).unwrap();
     assert_eq!(out.text, "I-1 is in P-1, the open phase");
     std::fs::remove_dir_all(&p.root).unwrap();
 }
@@ -168,10 +137,7 @@ fn add_saying(goal: &str, reworks: Option<ItemId>, no_rework: bool) -> crate::It
 /// link.
 #[test]
 fn an_item_naming_a_finding_about_merged_work_is_added_with_either_flag() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("item-rework");
+    let p = own::project("item-rework");
     open(&p, "rework");
     add(&p, "the merged work");
     merged(&p, 1, "abc");
@@ -188,7 +154,7 @@ fn an_item_naming_a_finding_about_merged_work_is_added_with_either_flag() {
         },
     );
     let goal = "Fix what M-1 found.";
-    let refused = super::add(&mut p, &Actor::Person, &add_saying(goal, None, false)).err();
+    let refused = super::add(&p, &Actor::Person, &add_saying(goal, None, false)).err();
     assert!(
         matches!(
             refused,
@@ -199,12 +165,12 @@ fn an_item_naming_a_finding_about_merged_work_is_added_with_either_flag() {
         "{refused:?}"
     );
     super::add(
-        &mut p,
+        &p,
         &Actor::Person,
         &add_saying(goal, Some(ItemId(1)), false),
     )
     .unwrap();
-    super::add(&mut p, &Actor::Person, &add_saying(goal, None, true)).unwrap();
+    super::add(&p, &Actor::Person, &add_saying(goal, None, true)).unwrap();
     let items = p.load().unwrap().state.items;
     assert_eq!(items[&ItemId(2)].reworks, Some(ItemId(1)));
     assert_eq!(items[&ItemId(3)].reworks, None);
@@ -215,15 +181,7 @@ fn an_item_naming_a_finding_about_merged_work_is_added_with_either_flag() {
 #[test]
 fn an_item_added_naming_no_checks_gets_every_declared_check_and_no_checks_none() {
     let made = own::project("item-checks");
-    std::fs::write(
-        made.root.join(".osiris/checks.toml"),
-        "[checks.build]\ncommand = \"true\"\n\n[checks.test]\ncommand = \"true\"\n",
-    )
-    .unwrap();
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = ris::project::Project::open(&made.root).unwrap();
+    let p = own::with_build_and_test(&made);
     open(&p, "checks");
     let adding = |goal: &str, checks: &[&str], no_checks: bool| crate::ItemAdd {
         checks: checks.iter().map(|c| (*c).to_owned()).collect(),
@@ -235,7 +193,7 @@ fn an_item_added_naming_no_checks_gets_every_declared_check_and_no_checks_none()
         adding("one", &["test"], false),
         adding("by hand, none", &[], true),
     ] {
-        super::add(&mut p, &Actor::Person, &a).unwrap();
+        super::add(&p, &Actor::Person, &a).unwrap();
     }
     let checks: Vec<Vec<String>> = p
         .load()
@@ -259,15 +217,12 @@ fn an_item_added_naming_no_checks_gets_every_declared_check_and_no_checks_none()
 /// were given.
 #[test]
 fn retiring_names_each_item_once_in_the_order_given() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("item-retire");
+    let p = own::project("item-retire");
     open(&p, "retire");
     add(&p, "base");
     add(&p, "built on base");
     let items = [ItemId(1), ItemId(2), ItemId(1)];
-    let out = retire(&mut p, &Actor::Person, &items, "the client dropped it").unwrap();
+    let out = retire(&p, &Actor::Person, &items, "the client dropped it").unwrap();
     assert_eq!(out.text, "retired I-1, I-2");
     assert_eq!(out.json["items"], serde_json::json!(["I-1", "I-2"]));
 }
@@ -354,15 +309,12 @@ fn blame_names_a_commit_and_a_place_is_a_path_and_a_line() {
 /// the open P-2, and the command's data says so.
 #[test]
 fn bringing_in_names_the_item_and_the_phase_it_is_now_in() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("item-bring-in");
+    let p = own::project("item-bring-in");
     open(&p, "first");
     add(&p, "old work");
     run(&p, &Command::PhaseClose);
     open(&p, "second");
-    let out = bring_in(&mut p, &Actor::Person, ItemId(1)).unwrap();
+    let out = bring_in(&p, &Actor::Person, ItemId(1)).unwrap();
     assert_eq!(out.json["item"], "I-1");
     assert_eq!(out.json["phase"], "P-2");
 }

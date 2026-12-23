@@ -48,6 +48,7 @@ fn a_watcher_sees_what_another_process_appends() {
     // A running watcher sees only what comes after it started. A replay
     // with `--once`, and a start beyond the log, are `cmd::log::watch`'s,
     // tested beside it.
+    // Mutable by interface: `std::process::Child` Child::kill requires a mutable child handle.
     let mut child = ris_command(&dir, Some("person"))
         .args(["watch", "--interval-ms", "20"])
         .stdout(Stdio::piped())

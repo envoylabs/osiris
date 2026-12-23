@@ -7,7 +7,7 @@
 
 use std::io::Write;
 
-use crate::project::{CliError, Loaded, Project};
+use crate::project::{Appended, CliError, Loaded, Project};
 use crate::render::Output;
 use crate::schema;
 use ris_core::command::Command;
@@ -57,15 +57,17 @@ fn short(sha: &str) -> &str {
 }
 
 /// Run the review. `state` is the phase's state as `ris summary` gives
-/// it, printed first; `out` is where the review writes as it goes.
-/// With `walk` false (the `--json` form), the decisions are not walked:
+/// it, printed first; `out` is where the review writes as it goes, and
+/// `styling` how the decisions it walks are written there. With `walk` false (the `--json` form), the decisions are not walked:
 /// those open are listed in the data.
 pub fn run(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     state: &str,
     walk: bool,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
+    styling: crate::style::Styling,
 ) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(Refusal::ReviewIsForThePerson));
@@ -99,18 +101,22 @@ pub fn run(
     }
     // The decisions, as `ris decide` walks them.
     let before = crate::decide::queue(&l);
-    if walk && !before.is_empty() {
+    // What the process has appended in taking decisions.
+    let appended = if walk && !before.is_empty() {
         writeln!(out, "the open decisions, one at a time:")?;
-        let walked = crate::decide::walk_stdin_to(p, actor, out)?;
+        let (walked, appended) = crate::decide::walk_stdin_to(p, actor, out, styling)?;
         writeln!(out, "{}\n", walked.text.trim())?;
-    }
-    let open = crate::decide::queue(&p.load()?);
-    let taken = before.into_iter().filter(|d| !open.contains(d)).collect();
+        appended
+    } else {
+        Appended::none()
+    };
     // The change set, ranked by risk.
-    let l = p.load()?;
+    let l = p.load_after(&appended)?;
+    let open = crate::decide::queue(&l);
+    let taken = before.into_iter().filter(|d| !open.contains(d)).collect();
     let (map, tip, list) = match crate::map::range(p, &l, Some(phase)) {
         Ok(range) => {
-            let map = crate::map::build(p, &l, &range)?;
+            let map = crate::map::build(p, &l, &range, &crate::colour::Syntaxes::load())?;
             // The one-step marks as a count: `ris map --list --steps`
             // names each, and the list's last lines say so.
             let list =
@@ -123,53 +129,62 @@ pub fn run(
             format!("no change set to show: {}", e.to_string().trim()),
         ),
     };
-    p.run(&Command::PhaseReview {
-        by: actor.clone(),
-        tip: tip.clone(),
-    })?;
+    let (_, _, appended) = p.run_after(
+        &appended,
+        &Command::PhaseReview {
+            by: actor.clone(),
+            tip: tip.clone(),
+        },
+    )?;
     let at = tip
         .as_ref()
         .map_or(String::new(), |c| format!(" at {}", short(&c.0)));
-    let l = p.load()?;
+    let l = p.load_after(&appended)?;
     let reviews = crate::reviews::standing(&l, phase);
     let raised = crate::reviews::raised(&l, phase);
     let spot_check = crate::spot::standing(&l, phase);
     let after_merge =
         crate::after_merge::standing(&l, phase, &p.checks.after_merge(), tip.as_ref());
-    let mut text = format!(
-        "{list}\n\n{}\n{}\n{}\nreviewed {phase}{at}",
-        crate::reviews::block(&reviews, &raised),
-        spot_check.line(),
-        crate::render::after_merge::lines(&after_merge)
-            .iter()
-            .map(|line| format!("{line}\n"))
-            .collect::<String>()
-    );
     let (spot_checks, spot_findings) = crate::render::spot_review(&l, phase)?;
-    for pick in &spot_checks {
-        text.push_str(&format!("\n{}", crate::render::spot_pick(pick)));
-    }
-    for finding in &spot_findings {
-        let destination = finding
-            .phase
-            .map_or_else(|| "backlog".into(), |p| p.to_string());
-        text.push_str(&format!(
-            "\n  pick {} place {}: {} in {destination}: {}",
-            finding.pick, finding.place, finding.item, finding.goal
-        ));
-    }
-    if !open.is_empty() {
-        text.push_str(&format!(
+    let picks: String = spot_checks
+        .iter()
+        .map(|pick| format!("\n{}", crate::render::spot_pick(pick)))
+        .collect();
+    let findings: String = spot_findings
+        .iter()
+        .map(|finding| {
+            let destination = finding
+                .phase
+                .map_or_else(|| "backlog".into(), |p| p.to_string());
+            format!(
+                "\n  pick {} place {}: {} in {destination}: {}",
+                finding.pick, finding.place, finding.item, finding.goal
+            )
+        })
+        .collect();
+    let still_open = if open.is_empty() {
+        String::new()
+    } else {
+        format!(
             "; {} substantive decision(s) still open: `ris decide` takes them",
             open.len()
-        ));
-    }
+        )
+    };
     // Where the closing merge is left to the git server, the close
     // waits for it: say which branch to push. Nothing is pushed here.
     let to_push = (!p.config.merge_on_close)
         .then(|| crate::status::phase_branch(p, &l))
         .flatten();
-    text.push_str(&next(phase, to_push.as_deref(), &p.config.main_line));
+    let text = format!(
+        "{list}\n\n{}\n{}\n{}\nreviewed {phase}{at}{picks}{findings}{still_open}{}",
+        crate::reviews::block(&reviews, &raised),
+        spot_check.line(),
+        crate::render::after_merge::lines(&after_merge)
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>(),
+        next(phase, to_push.as_deref(), &p.config.main_line)
+    );
     Ok(Output::of(
         text,
         &schema::PhaseReviewed {

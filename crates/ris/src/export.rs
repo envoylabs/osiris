@@ -25,44 +25,46 @@ pub struct PhaseFile {
 
 /// Split the log at each phase close into one file per closed phase.
 pub fn phase_files(log: &[Event]) -> Result<Vec<PhaseFile>, CliError> {
-    let mut files = Vec::new();
-    let mut start = 0;
-    for (i, e) in log.iter().enumerate() {
-        if let Structure::PhaseClosed { phase, .. } = &e.structure {
-            let mut contents = String::new();
-            for ev in &log[start..=i] {
-                contents.push_str(
-                    &serde_json::to_string(ev).map_err(|e| CliError::Other(e.to_string()))?,
-                );
-                contents.push('\n');
-            }
-            files.push(PhaseFile {
-                name: format!("{phase}.jsonl"),
-                contents,
-            });
-            start = i + 1;
-        }
-    }
-    Ok(files)
+    let closes: Vec<(usize, String)> = log
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match &e.structure {
+            Structure::PhaseClosed { phase, .. } => Some((i, format!("{phase}.jsonl"))),
+            _ => None,
+        })
+        .collect();
+    let starts = std::iter::once(0).chain(closes.iter().map(|(i, _)| i + 1));
+    closes
+        .iter()
+        .zip(starts)
+        .map(|((end, name), start)| {
+            let lines = log[start..=*end]
+                .iter()
+                .map(|ev| {
+                    serde_json::to_string(ev)
+                        .map(|line| format!("{line}\n"))
+                        .map_err(|e| CliError::Other(e.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(PhaseFile {
+                name: name.clone(),
+                contents: lines.concat(),
+            })
+        })
+        .collect()
 }
 
 /// Every text field in `log` that fails the scan, as `event seq: field`.
 pub fn rescan(log: &[Event], policy: &Policy) -> Vec<String> {
-    let mut hits = Vec::new();
-    for e in log {
-        if let Some(text) = &e.text {
-            for (field, t) in text {
-                if let Some(category) = scan(t.as_str(), policy) {
-                    hits.push(format!(
-                        "event {} `{field}`: {}",
-                        e.seq,
-                        category.description()
-                    ));
-                }
-            }
-        }
-    }
-    hits
+    log.iter()
+        .flat_map(|e| {
+            e.text.iter().flatten().filter_map(move |(field, t)| {
+                scan(t.as_str(), policy).map(|category| {
+                    format!("event {} `{field}`: {}", e.seq, category.description())
+                })
+            })
+        })
+        .collect()
 }
 
 /// Write the files into `dir`. Returns how many were new.
@@ -80,13 +82,12 @@ pub fn write(dir: &Path, files: &[PhaseFile]) -> Result<usize, CliError> {
             )));
         }
     }
-    let mut new = 0;
-    for f in files {
-        let path = dir.join(&f.name);
-        if !path.exists() {
-            fs::write(&path, &f.contents)?;
-            new += 1;
-        }
-    }
-    Ok(new)
+    let fresh: Vec<&PhaseFile> = files
+        .iter()
+        .filter(|f| !dir.join(&f.name).exists())
+        .collect();
+    fresh
+        .iter()
+        .try_for_each(|f| fs::write(dir.join(&f.name), &f.contents))?;
+    Ok(fresh.len())
 }

@@ -20,14 +20,15 @@
 //!   command that exited with an error, a refused `ris claim` among
 //!   them).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
+use itertools::Itertools;
 use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::Value;
 
 use super::tool_uses_in;
-use crate::adapter::{ItemCall, Used, item_calls, json_lines};
+use crate::adapter::{ItemCall, Used, item_calls, json_lines, once_by_id};
 
 /// What a run used and how large it was, from its whole output `text`,
 /// with its tokens given to the items it worked (`shares`), the items
@@ -106,44 +107,80 @@ struct Walk<'a> {
 /// one (`item_calls`) succeeded, as its result shows
 /// (`ItemCall::succeeded`).
 fn walk<'a>(records: &'a [Value], holding: &BTreeSet<ItemId>) -> Walk<'a> {
-    let mut seen = BTreeSet::new();
-    let mut calls: BTreeMap<&str, Vec<ItemCall>> = BTreeMap::new();
-    let mut open = holding.clone();
-    let mut walk = Walk {
-        messages: Vec::new(),
-        results: Vec::new(),
+    let of_type = |kind: &'a str| {
+        records
+            .iter()
+            .enumerate()
+            .filter(move |(_, v)| v["type"] == kind)
     };
-    for v in records {
-        match v["type"].as_str() {
-            Some("assistant") => {
-                let m = &v["message"];
-                calls.extend(calling_uses(m));
-                if m["id"].as_str().is_none_or(|id| seen.insert(id)) {
-                    walk.messages.push(Message {
-                        model: m["model"].as_str(),
-                        usage: Some(&m["usage"]).filter(|u| u.is_object()),
-                        items: open.clone(),
-                        stretch: walk.results.len(),
-                    });
+    let changes = item_changes(of_type("assistant"), of_type("user"));
+    let results: Vec<usize> = of_type("result").map(|(at, _)| at).collect();
+    let open_at = |at: usize| -> BTreeSet<ItemId> {
+        changes
+            .iter()
+            .take_while(|(changed, _)| *changed < at)
+            .fold(holding.clone(), |open, (_, call)| {
+                if call.starts() {
+                    open.into_iter().chain([call.item()]).collect()
+                } else {
+                    open.into_iter().filter(|i| *i != call.item()).collect()
                 }
+            })
+    };
+    let messages = once_by_id(of_type("assistant"), |(_, v)| v["message"]["id"].as_str())
+        .map(|(at, v)| {
+            let m = &v["message"];
+            Message {
+                model: m["model"].as_str(),
+                usage: Some(&m["usage"]).filter(|u| u.is_object()),
+                items: open_at(at),
+                stretch: results.partition_point(|r| *r < at),
             }
-            Some("user") => {
-                for (id, output, flagged) in tool_results(&v["message"]) {
-                    let made = calls.get(id).into_iter().flatten();
-                    for call in made.filter(|c| c.succeeded(&output, flagged)) {
-                        if call.starts() {
-                            open.insert(call.item());
-                        } else {
-                            open.remove(&call.item());
-                        }
-                    }
-                }
-            }
-            Some("result") => walk.results.push(v),
-            _ => {}
-        }
+        })
+        .collect();
+    Walk {
+        messages,
+        results: results.iter().map(|at| &records[*at]).collect(),
     }
-    walk
+}
+
+/// The item calls that succeeded, in order, each with the position of
+/// the `user` line whose result shows it: a call is one an `assistant`
+/// line before that line made, by the tool use's id, the last line before
+/// it that made it where several did.
+fn item_changes<'a>(
+    assistant: impl Iterator<Item = (usize, &'a Value)>,
+    user: impl Iterator<Item = (usize, &'a Value)>,
+) -> Vec<(usize, ItemCall)> {
+    let ordered: Vec<(usize, &str, Vec<ItemCall>)> = assistant
+        .flat_map(|(at, v)| {
+            calling_uses(&v["message"])
+                .into_iter()
+                .map(move |(id, made)| (at, id, made))
+        })
+        .collect();
+    let made_before = |id: &str, at: usize| {
+        ordered
+            .iter()
+            .rev()
+            .find(|(made_at, made_id, _)| *made_id == id && *made_at < at)
+            .map(|(_, _, made)| made.as_slice())
+    };
+    user.flat_map(|(at, v)| {
+        tool_results(&v["message"])
+            .into_iter()
+            .flat_map(|(id, output, flagged)| {
+                made_before(id, at)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(move |c| c.succeeded(&output, flagged))
+                    .collect::<Vec<_>>()
+            })
+            .map(move |call| (at, call))
+            .collect::<Vec<_>>()
+    })
+    .collect()
 }
 
 /// The item calls among a message's tool uses, by the use's id: the
@@ -227,26 +264,33 @@ fn closing_models(by_model: &serde_json::Map<String, Value>) -> Vec<(Option<Stri
 /// a usage, models in the order first seen, with no output tokens and
 /// no spend.
 fn message_models(messages: &[Message]) -> Vec<(Option<String>, ModelTokens)> {
-    let mut models: Vec<(Option<String>, ModelTokens)> = Vec::new();
-    for (model, usage) in messages.iter().filter_map(|m| Some((m.model, m.usage?))) {
-        let name = model.map(str::to_owned);
-        let at = match models.iter().position(|(n, _)| *n == name) {
-            Some(at) => at,
-            None => {
-                models.push((name, ModelTokens::default()));
-                models.len() - 1
-            }
-        };
-        add_prompt(&mut models[at].1, usage);
-    }
-    models
+    let used: Vec<(Option<&str>, &Value)> = messages
+        .iter()
+        .filter_map(|m| Some((m.model, m.usage?)))
+        .collect();
+    used.iter()
+        .map(|(model, _)| *model)
+        .unique()
+        .map(|model| {
+            let tokens = used
+                .iter()
+                .filter(|(m, _)| *m == model)
+                .fold(ModelTokens::default(), |t, (_, usage)| {
+                    with_prompt(t, usage)
+                });
+            (model.map(str::to_owned), tokens)
+        })
+        .collect()
 }
 
-/// A message's input, cache read and cache write tokens, added to `t`.
-fn add_prompt(t: &mut ModelTokens, usage: &Value) {
-    t.input += count(usage, "input_tokens");
-    t.cache_read += count(usage, "cache_read_input_tokens");
-    t.cache_write += count(usage, "cache_creation_input_tokens");
+/// `t` with a message's input, cache read and cache write tokens added.
+fn with_prompt(t: ModelTokens, usage: &Value) -> ModelTokens {
+    ModelTokens {
+        input: t.input + count(usage, "input_tokens"),
+        cache_read: t.cache_read + count(usage, "cache_read_input_tokens"),
+        cache_write: t.cache_write + count(usage, "cache_creation_input_tokens"),
+        ..t
+    }
 }
 
 /// Who a stretch's output tokens and spend go to, from its messages:
@@ -284,52 +328,91 @@ fn shares(walk: &Walk, models: &[(Option<String>, ModelTokens)], partial: bool) 
             ..ModelTokens::default()
         })
         .collect();
-    let mut shares: BTreeMap<ShareTo, Vec<ModelTokens>> = BTreeMap::new();
     let counted = |m: &&Message| partial || m.stretch < walk.results.len();
-    for m in walk.messages.iter().filter(counted) {
-        if let (Some(usage), Some(n)) = (m.usage, at(m.model)) {
-            let share = shares
-                .entry(ShareTo::of(&m.items))
-                .or_insert_with(|| empty.clone());
-            add_prompt(&mut share[n], usage);
-        }
-    }
-    if !partial {
-        add_stretches(&mut shares, walk, models, &empty);
-    }
-    shares
-        .into_iter()
-        .map(|(to, models)| Share { to, models })
+    let prompts: Vec<(ShareTo, usize, &Value)> = walk
+        .messages
+        .iter()
+        .filter(counted)
+        .filter_map(|m| Some((ShareTo::of(&m.items), at(m.model)?, m.usage?)))
+        .collect();
+    let stretches: Vec<ShareTo> = if partial {
+        Vec::new()
+    } else {
+        (0..walk.results.len())
+            .map(|j| {
+                let messages: Vec<&Message> =
+                    walk.messages.iter().filter(|m| m.stretch == j).collect();
+                stretch_to(&messages)
+            })
+            .collect()
+    };
+    let owns: Vec<Vec<(u64, u64)>> = models
+        .iter()
+        .map(|(name, _)| stretch_owns(&walk.results, name.as_deref().unwrap_or_default()))
+        .collect();
+    let tos: BTreeSet<&ShareTo> = prompts
+        .iter()
+        .map(|(to, ..)| to)
+        .chain(&stretches)
+        .collect();
+    tos.into_iter()
+        .map(|to| {
+            let models = empty
+                .iter()
+                .enumerate()
+                .map(|(n, zero)| {
+                    let prompted = prompts
+                        .iter()
+                        .filter(|(by, at, _)| by == to && *at == n)
+                        .fold(zero.clone(), |t, (_, _, usage)| with_prompt(t, usage));
+                    stretches
+                        .iter()
+                        .zip(&owns[n])
+                        .filter(|(by, _)| *by == to)
+                        .fold(prompted, |t, (_, own)| with_stretch(t, *own))
+                })
+                .collect();
+            Share {
+                to: to.clone(),
+                models,
+            }
+        })
         .collect()
 }
 
-/// Each stretch's output tokens and spend, its result's less the one's
-/// before it, added to the share `stretch_to` gives it.
-fn add_stretches(
-    shares: &mut BTreeMap<ShareTo, Vec<ModelTokens>>,
-    walk: &Walk,
-    models: &[(Option<String>, ModelTokens)],
-    empty: &[ModelTokens],
-) {
-    let mut before: Vec<(u64, u64)> = vec![(0, 0); models.len()];
-    for (j, result) in walk.results.iter().enumerate() {
-        let messages: Vec<&Message> = walk.messages.iter().filter(|m| m.stretch == j).collect();
-        let share = shares
-            .entry(stretch_to(&messages))
-            .or_insert_with(|| empty.to_vec());
-        for (n, (name, _)) in models.iter().enumerate() {
-            let u = &result["modelUsage"][name.as_deref().unwrap_or_default()];
-            let now = (
-                u["outputTokens"].as_u64().unwrap_or(before[n].0),
-                nano_usd(&u["costUSD"]).unwrap_or(before[n].1),
-            );
-            let t = &mut share[n];
-            t.output = t.output.map(|o| o + now.0.saturating_sub(before[n].0));
-            t.spend_nano_usd = t
-                .spend_nano_usd
-                .map(|s| s + now.1.saturating_sub(before[n].1));
-            before[n] = now;
-        }
+/// Each stretch's own output tokens and spend for the model `name`: its
+/// result's totals less the totals of the result before it. A result
+/// that gives no total for the model leaves it as the one before it,
+/// and before the first result it is zero.
+fn stretch_owns(results: &[&Value], name: &str) -> Vec<(u64, u64)> {
+    let totals: Vec<(u64, u64)> = (0..results.len())
+        .map(|j| {
+            let upto = || results[..=j].iter().rev().map(|r| &r["modelUsage"][name]);
+            (
+                upto().find_map(|u| u["outputTokens"].as_u64()).unwrap_or(0),
+                upto().find_map(|u| nano_usd(&u["costUSD"])).unwrap_or(0),
+            )
+        })
+        .collect();
+    std::iter::once(&(0, 0))
+        .chain(&totals)
+        .zip(&totals)
+        .map(|(before, now)| {
+            (
+                now.0.saturating_sub(before.0),
+                now.1.saturating_sub(before.1),
+            )
+        })
+        .collect()
+}
+
+/// `t` with a stretch's own output tokens and spend added, where `t`
+/// has an output and a spend.
+fn with_stretch(t: ModelTokens, (output, spend): (u64, u64)) -> ModelTokens {
+    ModelTokens {
+        output: t.output.map(|o| o + output),
+        spend_nano_usd: t.spend_nano_usd.map(|s| s + spend),
+        ..t
     }
 }
 

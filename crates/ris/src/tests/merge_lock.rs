@@ -13,6 +13,8 @@ impl Root {
 }
 
 impl Drop for Root {
+    // Mutable by interface: `std::ops::Drop::drop` takes the value it
+    // drops through `&mut self`.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }

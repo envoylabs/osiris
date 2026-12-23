@@ -30,6 +30,12 @@ fn limits(role: Role, extra: &[&str]) -> Limits {
 
 /// A shell command as the tool gives it to the hook.
 fn bash(command: &str) -> Value {
+    bash_of(json!(command))
+}
+
+/// A shell command as the tool gives it to the hook, whatever form its
+/// command takes: a string, or a list of arguments.
+fn bash_of(command: Value) -> Value {
     json!({
         "session_id": "s", "cwd": "/repo-rook", "hook_event_name": "PreToolUse",
         "tool_name": "Bash", "tool_use_id": "t",
@@ -245,13 +251,13 @@ fn a_command_wrapped_in_a_shell_is_judged_by_what_is_inside() {
     assert!(!allowed(&builder, &bash("bash script.sh")));
 
     // A command given as a list of arguments is those words.
-    let mut call = bash("");
-    call["tool_input"]["command"] = json!(["bash", "-lc", "ris claim I-7"]);
-    assert!(allowed(&builder, &call));
-    call["tool_input"]["command"] = json!(["git", "commit", "-m", "it's (done)"]);
-    assert!(allowed(&builder, &call));
-    call["tool_input"]["command"] = json!(["curl", "example.org"]);
-    assert!(!allowed(&builder, &call));
+    let call = |words: &[&str]| bash_of(json!(words));
+    assert!(allowed(&builder, &call(&["bash", "-lc", "ris claim I-7"])));
+    assert!(allowed(
+        &builder,
+        &call(&["git", "commit", "-m", "it's (done)"])
+    ));
+    assert!(!allowed(&builder, &call(&["curl", "example.org"])));
 }
 
 #[test]
@@ -341,8 +347,15 @@ fn a_writing_seat_edits_files_and_never_one_that_sets_its_limits() {
     // relative one with nowhere to put it.
     let said = why(&builder, &patch("nothing here"));
     assert!(said.contains("could not read which files"), "{said}");
-    let mut nowhere = patch("*** Add File: src/new.rs\n+x");
-    nowhere.as_object_mut().unwrap().remove("cwd");
+    let nowhere = Value::Object(
+        patch("*** Add File: src/new.rs\n+x")
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(key, _)| key.as_str() != "cwd")
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    );
     assert!(why(&builder, &nowhere).contains("could not tell where"));
 }
 
@@ -362,8 +375,15 @@ fn a_seat_that_does_not_write_the_tree_edits_nothing() {
 
 #[test]
 fn the_limits_survive_the_command_line_as_one_plain_word() {
-    let mut held = limits(Role::Lead, &["Bash(it's \"odd\" *)"]);
-    held.protected.push(PathBuf::from("/a dir/with 'quotes'"));
+    let plain = limits(Role::Lead, &["Bash(it's \"odd\" *)"]);
+    let held = Limits {
+        protected: [
+            plain.protected.clone(),
+            vec![PathBuf::from("/a dir/with 'quotes'")],
+        ]
+        .concat(),
+        ..plain
+    };
     let word = held.encoded();
     assert!(word.chars().all(|c| c.is_ascii_hexdigit()), "{word}");
     assert_eq!(Limits::decoded(&word), Some(held));

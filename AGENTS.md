@@ -158,7 +158,7 @@ The test is the cost of reversing, not whether reversal is possible.
   contract or format, such as a new event or a new JSON key): decide
   and log it.
   ```
-  ris decision raise --about I-7 --question "..." --option a --option b --recommend 0 --rationale "..."
+  ris decision raise --about I-7 --question "..." --option a --option b --recommend 0 --reason "..."
   ```
 - **Substantive** (expensive to reverse: removing, renaming or changing
   the meaning of something in a contract or a data or wire format, a
@@ -173,7 +173,7 @@ The test is the cost of reversing, not whether reversal is possible.
   ```
   ris decision explain D-4 --summary "what is asked, what happens today, what happens under each option" \
     --pro "0: ..." --con "0: ..." --pro "1: ..." --con "1: ..." \
-    --why "why the recommendation is the recommendation"
+    --reason "why the recommendation is the recommendation"
   ```
   Every option gets at least one point for or against.
   Adding a dependency is substantive. Prefer an existing library to
@@ -198,7 +198,7 @@ run a search, look a thing up). Where you cannot reach what would check
 a fact, that is a setup fault (Person actions), not a decision.
 
 The person may send a queued decision back as unclear (`ris decision
-send-back D-4 "what is unclear"`). It leaves their queue, the item it
+send-back D-4 --reason "what is unclear"`). It leaves their queue, the item it
 set aside stays aside, and `ris inbox` shows it to the seat that raised
 it, with the person's line, first among what that seat has to do. That
 seat writes it again in its place, question, options and case
@@ -206,7 +206,7 @@ together, as the skill says, answering the line:
 
 ```
 ris decision rewrite D-4 --question "..." --option "..." --option "..." --recommend 1 \
-  --summary "..." --pro "0: ..." --con "1: ..." --why "..."
+  --summary "..." --pro "0: ..." --con "1: ..." --reason "..."
 ```
 
 It keeps its number and is back in the person's queue; the wording it
@@ -226,7 +226,7 @@ ris decision follow D-4         # take one no seat is following up
 ris eli5 D-4                    # the decision in full
 ris item add --carries D-4 "..."  # each item it needs that ris does not hold yet
 ris decision followed D-4 --item I-9      # record them
-ris decision followed D-4 --none "why"    # or that the answer needs nothing built
+ris decision followed D-4 --none --reason "why"    # or that the answer needs nothing built
 ```
 
 Before adding an item, check what is already in `ris` for the decision
@@ -350,7 +350,7 @@ the auditor, and `ris audit` lists the failure first, with the merges
 since the check last passed, one of which is at fault. The auditor
 reads the failure (`ris show E-n`), finds the merge at fault, records
 a higher risk for the files it changed (`ris audit --file <path>
---risk high --why "..."`), and sends its author the finding (`ris send
+--risk high --reason "..."`), and sends its author the finding (`ris send
 <author> --kind finding --about I-n "..."`); where the cause is not one
 merge, it adds an item for it (`ris item add "..."`). A later run that
 passes takes the failure off the list.
@@ -434,7 +434,7 @@ As it reads the phase's diffs, an auditor records how closely the
 person should read each changed file, for the map (`ris map`):
 
 ```
-ris audit --file src/store.rs --risk high --why "writes the store with no lock"
+ris audit --file src/store.rs --risk high --reason "writes the store with no lock"
 ```
 
 The level is `low`, `medium` or `high`, the reason one line, and the
@@ -597,7 +597,22 @@ declared mutable, a mutable reference in a signature the code writes,
 and a value changed through a cell, a lock or an atomic. Mutation used
 casually leads to bugs, and in a language whose values are immutable
 unless marked otherwise, each mark is a sign that something was reached
-for and not chosen. What the standard library offers only as a change
+for and not chosen.
+
+Mutation is a value changing after a reader could have seen it. A value
+set once and only read after is not mutation: a `LazyLock` or a
+`LazyCell`, and a `OnceLock` or a `OnceCell` filled by `get_or_init`,
+hold a value fixed by an expression and worked out on first read. Every
+reader sees the same value, so it is a constant that is computed late,
+it needs no justification, and the check on mutation does not count
+these four types. A lazily computed static is not removed to satisfy
+the rule. One case stays a fault, under a different rule: a once cell
+filled by `set` from a place away from its definition is a hidden
+input, whose readers depend on the order things run in. That breaks the
+rule on simple code and not the rule on mutation, is found by review
+and not by the check, and is put right by passing the value in.
+
+What the standard library offers only as a change
 in place (sorting a list, grouping into a map, keeping each once) the
 code does with the `itertools` crate, from an iterator to a value:
 `sorted`, `sorted_by_key`, `into_group_map`, `unique`, `dedup`.
@@ -621,11 +636,11 @@ directly above the declaration the place is part of:
 
 `crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
 included, and fails on a place with neither, and on a benchmark named
-that is no file under a `benches` directory. It keeps one list of the
-files written before the rule and not yet brought in line, which it
-does not hold to the rule. A file comes off the list when it is brought
-in line, and the test fails while the list names a file that would
-pass; new files are never added to it.
+that is no file under a `benches` directory.
+
+To check the source during a change, run
+`cargo test -p ris --test integration mutation::the_workspace_justifies_each_mutation`
+from the workspace.
 
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):

@@ -9,10 +9,11 @@ fn assert_well_formed<K: Copy + PartialEq + Eq + std::hash::Hash + std::fmt::Deb
     all_states: &[K],
     terminal: &[K],
 ) {
-    let mut seen = HashSet::new();
-    for (state, command, _) in table {
+    for (i, (state, command, _)) in table.iter().enumerate() {
         assert!(
-            seen.insert((*state, *command)),
+            table[..i]
+                .iter()
+                .all(|(s, c, _)| (s, c) != (state, command)),
             "duplicate entry for {state:?} + {command:?}"
         );
         assert!(all_states.contains(state), "{state:?} is not a known state");

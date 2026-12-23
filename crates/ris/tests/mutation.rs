@@ -8,15 +8,17 @@
 //! code's own with one of those names is taken for one. What a macro is
 //! given is tokens and no tree, where a type cannot be told from an
 //! expression: `&mut` there is judged from the tokens after it
-//! (`is_a_place_in_tokens` states how), so a reference type written
-//! there is passed over where its tokens read as a borrow of a binding
-//! (`&mut Vec<u8>`, `&mut dyn Write`), and is otherwise reported as a
-//! mutable reference to a value made in place (`&mut [u8]`, `&mut u8`,
-//! `&mut std::fmt::Formatter`), which it is not. The test
-//! `a_borrow_given_to_a_macro_is_read_from_its_tokens` runs each of
-//! these examples. A borrow of a name that is a constant or a unit
-//! struct (`&mut NAME`) borrows a value made in place, and is passed
-//! over as a name. A method that takes a mutable `self`, called on a
+//! (`is_a_type_in_tokens` and `is_a_place_in_tokens` state how). A name
+//! that begins with a capital letter is taken for a type, so `&mut
+//! Vec<u8>`, `&mut dyn Write` and `&mut std::fmt::Formatter` are
+//! reported as mutable references, and so is a borrow of a constant or
+//! a unit struct there (`&mut NAME`), which borrows a value made in
+//! place. A reference type with no such name (`&mut [u8]`, `&mut u8`)
+//! is reported as a mutable reference to a value made in place, which
+//! it is not. The test `a_borrow_given_to_a_macro_is_read_from_its_tokens`
+//! runs each of these examples. Outside a macro, a
+//! borrow of a constant or a unit struct is passed over as a name. A
+//! method that takes a mutable `self`, called on a
 //! value made in place (`Command::new(..).arg(..)`), writes no `mut`
 //! and is not seen. A passing test covers neither of those two: the
 //! borrow of a constant or a unit struct, and the method called on a
@@ -26,8 +28,7 @@
 
 use crate::common;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::BTreeMap;
 
 use itertools::Itertools;
 
@@ -52,17 +53,14 @@ field, the loop or the match arm).
 /// The types of the standard library through which a value is changed
 /// behind a shared reference: its cells and its locks. Its atomics are
 /// every name that begins with [`ATOMIC`].
-const CELLS_AND_LOCKS: &[&str] = &[
-    "Cell",
-    "RefCell",
-    "UnsafeCell",
-    "OnceCell",
-    "LazyCell",
-    "Mutex",
-    "RwLock",
-    "OnceLock",
-    "LazyLock",
-];
+///
+/// Its set-once types (`OnceCell`, `LazyCell`, `OnceLock`, `LazyLock`)
+/// are not among them: mutation is a value changing after a reader
+/// could have seen it, and a value set once and only read after never
+/// does. A once cell filled by `set` away from its definition is a
+/// hidden input, a fault under the rule on simple code that a review
+/// finds and this check does not.
+const CELLS_AND_LOCKS: &[&str] = &["Cell", "RefCell", "UnsafeCell", "Mutex", "RwLock"];
 
 /// How the name of each atomic of the standard library begins.
 const ATOMIC: &str = "Atomic";
@@ -81,154 +79,6 @@ const DECLARES: &[&str] = &[
     "const_item",
     "field_declaration",
     "type_item",
-];
-
-/// The files not yet brought in line with the rule: each holds a place
-/// that mutates with no justification, and is not held to the rule
-/// until the item that brings its area in line takes it off. A file
-/// named here that holds to the rule fails the test, so the list only
-/// shrinks.
-const NOT_YET: &[&str] = &[
-    "crates/ris-core/src/command.rs",
-    "crates/ris-core/src/event.rs",
-    "crates/ris-core/src/ids.rs",
-    "crates/ris-core/src/primitives.rs",
-    "crates/ris-core/src/refusal.rs",
-    "crates/ris-core/src/rules.rs",
-    "crates/ris-core/src/schema.rs",
-    "crates/ris-core/src/state.rs",
-    "crates/ris-core/src/store.rs",
-    "crates/ris-core/src/tests/command.rs",
-    "crates/ris-core/src/tests/event.rs",
-    "crates/ris-core/src/tests/ids.rs",
-    "crates/ris-core/src/tests/schema.rs",
-    "crates/ris-core/src/tests/transitions.rs",
-    "crates/ris-core/src/text.rs",
-    "crates/ris-store-sqlite/src/lib.rs",
-    "crates/ris-store-sqlite/src/tests/lib.rs",
-    "crates/ris-window/src/tests/lib.rs",
-    "crates/ris/src/adapter.rs",
-    "crates/ris/src/adapter/claude.rs",
-    "crates/ris/src/adapter/claude/tests/usage.rs",
-    "crates/ris/src/adapter/claude/usage.rs",
-    "crates/ris/src/adapter/codex.rs",
-    "crates/ris/src/adapter/codex/events.rs",
-    "crates/ris/src/adapter/codex/tests/events.rs",
-    "crates/ris/src/adapter/tests/claude.rs",
-    "crates/ris/src/backlog.rs",
-    "crates/ris/src/checks.rs",
-    "crates/ris/src/cmd/action.rs",
-    "crates/ris/src/cmd/audit.rs",
-    "crates/ris/src/cmd/check.rs",
-    "crates/ris/src/cmd/decision.rs",
-    "crates/ris/src/cmd/hook.rs",
-    "crates/ris/src/cmd/item.rs",
-    "crates/ris/src/cmd/log.rs",
-    "crates/ris/src/cmd/logs.rs",
-    "crates/ris/src/cmd/map.rs",
-    "crates/ris/src/cmd/merge.rs",
-    "crates/ris/src/cmd/message.rs",
-    "crates/ris/src/cmd/phase.rs",
-    "crates/ris/src/cmd/seat.rs",
-    "crates/ris/src/cmd/setup.rs",
-    "crates/ris/src/cmd/skill.rs",
-    "crates/ris/src/cmd/tests/merge.rs",
-    "crates/ris/src/cmd/tests/seat.rs",
-    "crates/ris/src/cmd/tests/up.rs",
-    "crates/ris/src/cmd/ui.rs",
-    "crates/ris/src/cmd/up.rs",
-    "crates/ris/src/cmd/view.rs",
-    "crates/ris/src/colour.rs",
-    "crates/ris/src/config.rs",
-    "crates/ris/src/connect.rs",
-    "crates/ris/src/decide.rs",
-    "crates/ris/src/decisions.rs",
-    "crates/ris/src/drill.rs",
-    "crates/ris/src/exits.rs",
-    "crates/ris/src/export.rs",
-    "crates/ris/src/graph.rs",
-    "crates/ris/src/hook.rs",
-    "crates/ris/src/import.rs",
-    "crates/ris/src/install.rs",
-    "crates/ris/src/log_follower.rs",
-    "crates/ris/src/main.rs",
-    "crates/ris/src/map.rs",
-    "crates/ris/src/map_live.rs",
-    "crates/ris/src/merge_lock.rs",
-    "crates/ris/src/metrics_view.rs",
-    "crates/ris/src/newer.rs",
-    "crates/ris/src/preflight.rs",
-    "crates/ris/src/progress.rs",
-    "crates/ris/src/project.rs",
-    "crates/ris/src/push.rs",
-    "crates/ris/src/render/backlog.rs",
-    "crates/ris/src/render/brief.rs",
-    "crates/ris/src/render/decisions.rs",
-    "crates/ris/src/render/mod.rs",
-    "crates/ris/src/render/progress.rs",
-    "crates/ris/src/render/report.rs",
-    "crates/ris/src/render/show.rs",
-    "crates/ris/src/render/summary.rs",
-    "crates/ris/src/render/tests/metrics.rs",
-    "crates/ris/src/render/tests/progress_page.rs",
-    "crates/ris/src/render/tests/rule.rs",
-    "crates/ris/src/render/tests/work_page.rs",
-    "crates/ris/src/render/work.rs",
-    "crates/ris/src/review.rs",
-    "crates/ris/src/rules_file.rs",
-    "crates/ris/src/runner.rs",
-    "crates/ris/src/schema.rs",
-    "crates/ris/src/shell.rs",
-    "crates/ris/src/skills.rs",
-    "crates/ris/src/status.rs",
-    "crates/ris/src/steps.rs",
-    "crates/ris/src/style.rs",
-    "crates/ris/src/syntax.rs",
-    "crates/ris/src/tests/colour.rs",
-    "crates/ris/src/tests/decide.rs",
-    "crates/ris/src/tests/evidence.rs",
-    "crates/ris/src/tests/follow.rs",
-    "crates/ris/src/tests/graph.rs",
-    "crates/ris/src/tests/hook.rs",
-    "crates/ris/src/tests/log_follower.rs",
-    "crates/ris/src/tests/log_wait.rs",
-    "crates/ris/src/tests/main.rs",
-    "crates/ris/src/tests/map.rs",
-    "crates/ris/src/tests/map_page.rs",
-    "crates/ris/src/tests/map_signal.rs",
-    "crates/ris/src/tests/merge_lock.rs",
-    "crates/ris/src/tests/page_stand_in.rs",
-    "crates/ris/src/tests/preflight.rs",
-    "crates/ris/src/tests/progress.rs",
-    "crates/ris/src/tests/push.rs",
-    "crates/ris/src/tests/rules_file.rs",
-    "crates/ris/src/tests/runner.rs",
-    "crates/ris/src/tests/schema.rs",
-    "crates/ris/src/tests/status.rs",
-    "crates/ris/src/tests/steps.rs",
-    "crates/ris/src/tests/style.rs",
-    "crates/ris/src/tests/syntax.rs",
-    "crates/ris/src/tests/wait.rs",
-    "crates/ris/src/tests/wake.rs",
-    "crates/ris/src/tests/whole.rs",
-    "crates/ris/src/wake.rs",
-    "crates/ris/src/work.rs",
-    "crates/ris/tests/bounded_waits.rs",
-    "crates/ris/tests/cold_start.rs",
-    "crates/ris/tests/common/mod.rs",
-    "crates/ris/tests/common/ris.rs",
-    "crates/ris/tests/common/run.rs",
-    "crates/ris/tests/install.rs",
-    "crates/ris/tests/map_live.rs",
-    "crates/ris/tests/newer_log.rs",
-    "crates/ris/tests/one_runner.rs",
-    "crates/ris/tests/runner_codex.rs",
-    "crates/ris/tests/schema.rs",
-    "crates/ris/tests/scripted_phase.rs",
-    "crates/ris/tests/test_layout.rs",
-    "crates/ris/tests/up.rs",
-    "crates/ris/tests/wait_for_work.rs",
-    "crates/ris/tests/watch.rs",
 ];
 
 /// A place where the code mutates, or holds what can be mutated.
@@ -261,27 +111,66 @@ fn is_a_place(node: tree_sitter::Node) -> bool {
     }
 }
 
+/// The tokens after the `mut` at `node`, in what a macro is given, up
+/// to the next comma or semicolon.
+fn tokens_after(node: tree_sitter::Node) -> Vec<tree_sitter::Node> {
+    std::iter::successors(node.next_sibling(), |n| n.next_sibling())
+        .take_while(|n| !matches!(n.kind(), "," | ";"))
+        .collect()
+}
+
+/// Whether the token `n` makes a value: a macro's `!`, or a group in
+/// round or curly brackets (a call's arguments, a struct's fields).
+fn makes_a_value(n: &tree_sitter::Node, source: &str) -> bool {
+    match n.kind() {
+        "token_tree" => !source[n.byte_range()].starts_with('['),
+        "!" => true,
+        _ => false,
+    }
+}
+
 /// Whether the tokens after the `mut` at `node`, in what a macro is
 /// given, are a place that begins at a binding ([`is_a_place`]), as far
-/// as tokens show it: up to the next comma or semicolon they begin with
-/// a name, `self` or a dereference, and hold no path, no macro and no
-/// group in round or curly brackets. A name is what the grammar reads
-/// as one in a macro's tokens: `dyn` is, and a primitive type such as
-/// `u8` is not.
+/// as tokens show it: they begin with a name, `self` or a dereference,
+/// and hold no path and nothing that makes a value. A name is what the
+/// grammar reads as one in a macro's tokens: `dyn` is, and a primitive
+/// type such as `u8` is not.
 fn is_a_place_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
-    let tokens: Vec<tree_sitter::Node> =
-        std::iter::successors(node.next_sibling(), |n| n.next_sibling())
-            .take_while(|n| !matches!(n.kind(), "," | ";"))
-            .collect();
-    let makes = |n: &tree_sitter::Node| match n.kind() {
-        "token_tree" => !source[n.byte_range()].starts_with('['),
-        "::" | "!" => true,
-        _ => false,
-    };
+    let tokens = tokens_after(node);
     tokens
         .first()
         .is_some_and(|first| matches!(first.kind(), "identifier" | "self" | "*"))
-        && !tokens.iter().any(makes)
+        && !tokens
+            .iter()
+            .any(|n| n.kind() == "::" || makes_a_value(n, source))
+}
+
+/// Whether the tokens after the `mut` at `node`, in what a macro is
+/// given, are a type, as far as tokens show it: they begin with a run of
+/// names and `::` whose last name begins with a capital letter, as a
+/// type's does and a binding's does not (`Vec<u8>`, `dyn Write`,
+/// `std::fmt::Formatter`), and hold nothing that makes a value.
+fn is_a_type_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
+    let tokens = tokens_after(node);
+    let last_name = tokens
+        .iter()
+        .take_while(|n| matches!(n.kind(), "identifier" | "::"))
+        .last();
+    last_name.is_some_and(|n| {
+        n.kind() == "identifier"
+            && source[n.byte_range()].starts_with(|c: char| c.is_ascii_uppercase())
+    }) && !tokens.iter().any(|n| makes_a_value(n, source))
+}
+
+/// A macro's tokens spell a reference with `&` and an optional lifetime
+/// (an apostrophe and a name) before `mut`.
+fn borrows_in_tokens(node: tree_sitter::Node) -> bool {
+    let before: Vec<_> = std::iter::successors(node.prev_sibling(), |n| n.prev_sibling())
+        .filter(|n| !n.is_extra())
+        .take(3)
+        .map(|n| n.kind())
+        .collect();
+    matches!(before.as_slice(), ["&", ..] | ["identifier", "'", "&"])
 }
 
 /// What the `mut` at `node` declares, or nothing where it borrows a
@@ -291,15 +180,27 @@ fn is_a_place_in_tokens(node: tree_sitter::Node, source: &str) -> bool {
 /// declaration, and is found here.
 fn declares(node: tree_sitter::Node, source: &str) -> Option<&'static str> {
     let parent = node.parent()?;
-    let borrows = |n: tree_sitter::Node| n.prev_sibling().is_some_and(|p| p.kind() == "&");
     const IN_PLACE: &str = "a mutable reference to a value made in place";
     match parent.kind() {
         "reference_expression" if parent.child_by_field_name("value").is_some_and(is_a_place) => {
             None
         }
         "reference_expression" => Some(IN_PLACE),
-        "token_tree" if borrows(node) && is_a_place_in_tokens(node, source) => None,
-        "token_tree" if borrows(node) => Some(IN_PLACE),
+        "token_tree" if borrows_in_tokens(node) => {
+            let after = std::iter::successors(node.next_sibling(), |n| n.next_sibling())
+                .filter(|n| !n.is_extra())
+                .map(|n| n.kind());
+            let receiver = after.take(2).collect::<Vec<_>>();
+            if matches!(receiver.as_slice(), ["self", ")" | ","])
+                || is_a_type_in_tokens(node, source)
+            {
+                Some("a mutable reference")
+            } else if is_a_place_in_tokens(node, source) {
+                None
+            } else {
+                Some(IN_PLACE)
+            }
+        }
         "token_tree" => Some("a `mut` in what a macro is given"),
         "reference_type" | "pointer_type" => Some("a mutable reference"),
         "self_parameter" if source[parent.byte_range()].starts_with('&') => {
@@ -494,51 +395,20 @@ fn unjustified(source: &str, in_repository: &dyn Fn(&str) -> bool) -> Vec<String
         .collect()
 }
 
-/// What is wrong in `files`, path to text, given the list `not_yet` of
-/// those not held to the rule: each unjustified place in a file the
-/// list does not name, and each name on the list that is no file or is
-/// a file with nothing wrong in it.
-fn faults(
-    files: &BTreeMap<String, String>,
-    not_yet: &[&str],
-    in_repository: &dyn Fn(&str) -> bool,
-) -> Vec<String> {
-    let listed: BTreeSet<&str> = not_yet.iter().copied().collect();
-    let places = files
-        .iter()
-        .filter(|(path, _)| !listed.contains(path.as_str()))
-        .flat_map(|(path, text)| {
-            unjustified(text, in_repository)
-                .into_iter()
-                .map(move |fault| format!("{path}:{fault}"))
-        });
-    let names = listed.iter().filter_map(|name| match files.get(*name) {
-        None => Some(format!(
-            "{name}: the list of files not yet in line names it, and it is not a file that is read"
-        )),
-        Some(text) if unjustified(text, in_repository).is_empty() => Some(format!(
-            "{name}: the list of files not yet in line names it, and it holds to the rule: take it off the list"
-        )),
-        Some(_) => None,
-    });
-    places.chain(names).collect()
+/// Each unjustified mutation in the supplied sources, with its path and line.
+fn faults(files: &BTreeMap<String, String>, in_repository: &dyn Fn(&str) -> bool) -> Vec<String> {
+    common::places(files, |text| unjustified(text, in_repository))
 }
 
-/// The workspace's Rust source at `root`, path from the root to text:
-/// every `.rs` file of every crate, its tests among them.
-fn workspace(root: &Path) -> BTreeMap<String, String> {
-    common::rust_sources(&root.join("crates"))
-        .into_iter()
-        .map(|path| {
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy())
-                .join("/");
-            (name, std::fs::read_to_string(&path).unwrap())
-        })
-        .collect()
+/// The workspace's Rust source, path from the workspace root to text:
+/// every `.rs` file of each crate the workspace names, its tests and
+/// benchmarks among them.
+fn workspace() -> BTreeMap<String, String> {
+    let sources = common::workspace_crates()
+        .iter()
+        .flat_map(|krate| common::rust_sources(krate))
+        .collect::<Vec<_>>();
+    common::read_from(&common::workspace_root(), &sources)
 }
 
 /// A benchmark that is in the repository, for the planted sources.
@@ -642,6 +512,59 @@ fn body(o: Option<u8>) {
     );
 }
 
+/// A value set once and only read after is no mutation: a lazily
+/// computed static and a once cell filled by `get_or_init`, of either
+/// kind, pass with no comment.
+#[test]
+fn a_value_set_once_is_not_a_mutation() {
+    let planted = r#"
+static WORDS: LazyLock<Vec<String>> = LazyLock::new(|| vec![String::new()]);
+fn schema() -> &'static str {
+    static SCHEMA: OnceLock<String> = OnceLock::new();
+    SCHEMA.get_or_init(String::new)
+}
+fn local() -> usize {
+    let top = std::cell::OnceCell::new();
+    let late = std::cell::LazyCell::new(|| 1);
+    *top.get_or_init(|| 2) + *late
+}
+"#;
+    assert_eq!(unjustified(planted, &kept), [""; 0]);
+}
+
+/// A cell, a lock and an atomic whose value changes after it is made
+/// are each still found with no justification beside them.
+#[test]
+fn a_cell_a_lock_and_an_atomic_are_still_found() {
+    let planted = "\
+static A: Cell<u8> = Cell::new(0);
+static B: RefCell<u8> = RefCell::new(0);
+static C: Mutex<u8> = Mutex::new(0);
+static D: RwLock<u8> = RwLock::new(0);
+static E: AtomicBool = AtomicBool::new(false);
+static F: UnsafeCell<u8> = UnsafeCell::new(0);
+";
+    let found: Vec<String> = unjustified(planted, &kept)
+        .into_iter()
+        .map(|fault| {
+            fault
+                .trim_end_matches(" has no justification beside it")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "1: a use of `Cell`",
+            "2: a use of `RefCell`",
+            "3: a use of `Mutex`",
+            "4: a use of `RwLock`",
+            "5: a use of `AtomicBool`",
+            "6: a use of `UnsafeCell`",
+        ]
+    );
+}
+
 /// A borrow in what a macro is given is read from its tokens, and each
 /// example the opening comment gives is read as the comment says: the
 /// first list is passed over and the second is found.
@@ -650,15 +573,12 @@ fn a_borrow_given_to_a_macro_is_read_from_its_tokens() {
     let found = |tokens: &str| {
         !unjustified(&format!("fn f() {{\n    given!({tokens});\n}}\n"), &kept).is_empty()
     };
-    let passed_over = [
-        "&mut y",
-        "&mut y.field[0]",
-        "&mut self.field",
-        "&mut *r",
+    let passed_over = ["&mut y", "&mut y.field[0]", "&mut self.field", "&mut *r"];
+    let reported = [
         "&mut Vec<u8>",
         "&mut dyn Write",
-    ];
-    let reported = [
+        "&mut SchemaGenerator",
+        "&mut NAME",
         "&mut make()",
         "&mut Vec::new()",
         "&mut [u8]",
@@ -673,6 +593,48 @@ fn a_borrow_given_to_a_macro_is_read_from_its_tokens() {
         (wrongly_found, wrongly_passed),
         (Vec::new(), Vec::new()),
         "found where it should be passed over, and passed over where it should be found"
+    );
+}
+
+/// A mutable reference to a type in a signature a macro writes is found
+/// as a mutable reference, as it is outside a macro: here the shape of
+/// an impl of schemars' `JsonSchema` written by `macro_rules!`.
+#[test]
+fn a_mutable_reference_in_a_signature_a_macro_writes_is_found() {
+    let source = "\
+macro_rules! string_schema {
+    ($type:ty) => {
+        impl JsonSchema for $type {
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({ \"type\": \"string\" })
+            }
+        }
+    };
+}
+";
+    assert_eq!(
+        unjustified(source, &kept),
+        vec!["4: a mutable reference has no justification beside it".to_owned()]
+    );
+}
+
+#[test]
+fn a_macro_receiver_is_reported_and_a_field_borrow_is_passed_over() {
+    let source = "\
+macro_rules! methods {
+    () => { impl T {
+        fn bump(&mut self) {
+            take(&mut self.x);
+        }
+        fn borrow<'a>(&'a mut self, n: usize) {}
+    } };
+}";
+    assert_eq!(
+        unjustified(source, &kept),
+        [
+            "3: a mutable reference has no justification beside it",
+            "6: a mutable reference has no justification beside it",
+        ]
     );
 }
 
@@ -758,13 +720,11 @@ fn body(child: Child) {
     );
 }
 
-/// The list of files not yet in line only shrinks: a file it names is
-/// not held to the rule, and a name on it fails where the file has
-/// nothing to justify or is not there. A file it does not name is held.
+/// Each file with a fault appears in the report, including test files.
 #[test]
-fn the_list_names_only_files_with_something_to_justify() {
+fn faults_report_every_file_with_an_unjustified_mutation() {
     let files: BTreeMap<String, String> = [
-        ("crates/a/src/old.rs", "fn f() { let mut n = 0; }\n"),
+        ("crates/a/tests/check.rs", "fn f() { let mut n = 0; }\n"),
         ("crates/a/src/new.rs", "fn f() { let mut n = 0; }\n"),
         ("crates/a/src/clean.rs", "fn f() { let n = 0; }\n"),
     ]
@@ -772,36 +732,20 @@ fn the_list_names_only_files_with_something_to_justify() {
     .map(|(path, text)| (path.to_owned(), text.to_owned()))
     .collect();
     assert_eq!(
-        faults(&files, &["crates/a/src/old.rs"], &kept),
-        ["crates/a/src/new.rs:1: a binding declared mutable has no justification beside it"]
-    );
-    assert_eq!(
-        faults(
-            &files,
-            &[
-                "crates/a/src/old.rs",
-                "crates/a/src/new.rs",
-                "crates/a/src/clean.rs",
-                "crates/a/src/gone.rs",
-            ],
-            &kept
-        ),
+        faults(&files, &kept),
         [
-            "crates/a/src/clean.rs: the list of files not yet in line names it, \
-             and it holds to the rule: take it off the list",
-            "crates/a/src/gone.rs: the list of files not yet in line names it, \
-             and it is not a file that is read",
+            "crates/a/src/new.rs:1: a binding declared mutable has no justification beside it",
+            "crates/a/tests/check.rs:1: a binding declared mutable has no justification beside it",
         ]
     );
 }
 
-/// The workspace's own source holds to the rule, outside the files the
-/// list names, and the list names nothing it should not.
+/// Every workspace source file holds to the rule.
 #[test]
 fn the_workspace_justifies_each_mutation() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let files = workspace(&root);
-    let found = faults(&files, NOT_YET, &|path| root.join(path).is_file());
+    let root = common::workspace_root();
+    let files = workspace();
+    let found = faults(&files, &|path| root.join(path).is_file());
     assert!(
         found.is_empty(),
         "{} places break the rule on mutation (docs/project-rules.md):\n{}\n\n{ALLOWED}",

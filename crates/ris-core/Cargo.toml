@@ -16,7 +16,16 @@ serde_json.workspace = true
 sha2.workspace = true
 regex.workspace = true
 toml.workspace = true
+derive_more.workspace = true
+itertools.workspace = true
+rpds.workspace = true
 schemars = { workspace = true, optional = true }
+
+# Each benchmark is a program of its own that prints what it measured;
+# a place that mutates for speed names the one that measured it.
+[[bench]]
+name = "fold"
+harness = false
 
 [features]
 # JSON Schema for the serialised types, for the shell's `--json`

@@ -135,6 +135,8 @@ impl SqliteStore {
     }
 
     fn insert_on(conn: &Connection, events: &[Event]) -> Result<(), StoreError> {
+        // Mutable by interface: `rusqlite::Statement::execute` takes the
+        // prepared statement through `&mut self`.
         let mut insert = conn
             .prepare_cached(
                 "INSERT INTO events
@@ -142,7 +144,7 @@ impl SqliteStore {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )
             .map_err(backend)?;
-        for e in events {
+        events.iter().try_for_each(|e| {
             let structure = serde_json::to_string(&e.structure).map_err(backend)?;
             let text = match &e.text {
                 Some(t) => Some(serde_json::to_string(t).map_err(backend)?),
@@ -160,54 +162,52 @@ impl SqliteStore {
                     text,
                     e.hash.0.as_slice(),
                 ])
-                .map_err(backend)?;
-        }
-        Ok(())
+                .map(|_| ())
+                .map_err(backend)
+        })
     }
 
     fn read_from_on(conn: &Connection, from: u64) -> Result<Vec<Event>, StoreError> {
+        // Mutable by interface: `rusqlite::Statement::query_map` takes the
+        // prepared statement through `&mut self`.
         let mut stmt = conn
             .prepare_cached(
                 "SELECT seq, version, prev, at, structure, text_hash, salt, text, hash
                  FROM events WHERE seq >= ?1 ORDER BY seq",
             )
             .map_err(backend)?;
-        let rows = stmt
-            .query_map(params![from as i64], row_to_event)
-            .map_err(backend)?;
-        let mut events = Vec::new();
-        for row in rows {
-            events.push(row.map_err(backend)??);
-        }
-        Ok(events)
+        stmt.query_map(params![from as i64], row_to_event)
+            .map_err(backend)?
+            .map(|row| row.map_err(backend)?)
+            .collect()
     }
 
     /// The log as stored, the structure kept as its stored text, for an
     /// upgrade to verify against the old chain.
     fn read_raw_on(conn: &Connection) -> Result<Vec<ris_core::RawEvent>, StoreError> {
+        // Mutable by interface: `rusqlite::Statement::query_map` takes the
+        // prepared statement through `&mut self`.
         let mut stmt = conn
             .prepare(
                 "SELECT seq, version, prev, at, structure, text_hash, salt, text, hash
                  FROM events ORDER BY seq",
             )
             .map_err(backend)?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, Vec<u8>>(2)?,
-                    r.get::<_, i64>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Vec<u8>>(5)?,
-                    r.get::<_, Option<Vec<u8>>>(6)?,
-                    r.get::<_, Option<String>>(7)?,
-                    r.get::<_, Vec<u8>>(8)?,
-                ))
-            })
-            .map_err(backend)?;
-        let mut out = Vec::new();
-        for row in rows {
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, Vec<u8>>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Vec<u8>>(5)?,
+                r.get::<_, Option<Vec<u8>>>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Vec<u8>>(8)?,
+            ))
+        })
+        .map_err(backend)?
+        .map(|row| {
             let (seq, version, prev, at, structure, text_hash, salt, text, hash) =
                 row.map_err(backend)?;
             let salt = match salt {
@@ -220,7 +220,7 @@ impl SqliteStore {
                 Some(t) => Some(serde_json::from_str(&t).map_err(backend)?),
                 None => None,
             };
-            out.push(ris_core::RawEvent {
+            Ok(ris_core::RawEvent {
                 seq: seq as u64,
                 version: version as u16,
                 prev: hash_from(&prev)?,
@@ -230,9 +230,9 @@ impl SqliteStore {
                 salt,
                 text,
                 hash: hash_from(&hash)?,
-            });
-        }
-        Ok(out)
+            })
+        })
+        .collect()
     }
 
     fn head_on(conn: &Connection) -> Result<(u64, Hash), StoreError> {
@@ -313,14 +313,19 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Event, StoreEr
 }
 
 impl Store for SqliteStore {
-    fn append(&mut self, events: &[Event]) -> Result<(), StoreError> {
+    fn append(&self, events: &[Event]) -> Result<(), StoreError> {
         if events.is_empty() {
             return Ok(());
         }
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(backend)?;
+        // `Transaction::new_unchecked` takes the connection shared and
+        // fails at run time if a transaction is already open on it. None
+        // is: every transaction this store opens ends within the call
+        // that opened it.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(backend)?;
         let (len, head) = Self::head_on(&tx)?;
         check_follows(len, head, events)?;
         Self::insert_on(&tx, events)?;

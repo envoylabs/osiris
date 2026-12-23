@@ -30,11 +30,10 @@ fn project(name: &str) -> Project {
     p
 }
 
-/// Record `command` in `p`'s log, through the project opened for this
-/// write alone, as the supervisor writes (`cmd::supervise::record`):
-/// the project's way to append takes it mutably.
+/// Record `command` in `p`'s log as a write that stands alone, as the
+/// supervisor writes (`Project::run`).
 fn run(p: &Project, command: &Command) -> Result<(), crate::project::CliError> {
-    Project::open(&p.root)?.run(command).map(|_| ())
+    p.run(command).map(|_| ())
 }
 
 fn name(seat: &str) -> AgentName {
@@ -118,6 +117,19 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
     Command::Resume { seats, actor }
 }
 
+/// What the outside answers where a test says nothing of it: every run's
+/// process alive, no checks or merge of a seat's running, no latest run
+/// stopped, the process of every merge in the line alive, and no check
+/// that runs after merges. A test names only the answers it is about,
+/// and takes the rest from here (`..QUIET`).
+const QUIET: Looks<'static> = Looks {
+    alive: &|_| true,
+    working: &|_| false,
+    stopped: &|_, _| None,
+    merging: &|_| true,
+    after_merge: AfterMerge::NONE,
+};
+
 /// The plan with every run's process `alive` or not and every latest
 /// run stopped for `stopped`, for the log as `p` holds it.
 fn plan_of(
@@ -135,10 +147,8 @@ fn plan_of(
         happened,
         &Looks {
             alive: &|_| alive,
-            working: &|_| false,
             stopped: &|_, _| stopped,
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -280,11 +290,8 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
             stopped: &at_stop,
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     );
     assert_eq!(plan.acts, start(Rule::NewWork));
@@ -404,15 +411,14 @@ fn configured(name: &str) -> Project {
     let p = project(name);
     let config = p.root.join(crate::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
-        &config,
-        format!(
+    crate::project::writes::with_file(
+        &p,
+        "config.toml",
+        &format!(
             "{}\n\n[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n",
             text.trim_end()
         ),
     )
-    .unwrap();
-    Project::open(&p.root).unwrap()
 }
 
 /// A run of `seat` that starts and finishes normally, with the file its
@@ -451,11 +457,8 @@ fn status_plan(p: &Project) -> Plan {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
             stopped: &crate::status::stop_reason_in(p),
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -542,9 +545,7 @@ fn acts_ending(p: &Project, alive: bool, working: bool) -> Vec<Act> {
         &Looks {
             alive: &|_| alive,
             working: &|_| working,
-            stopped: &|_, _| None,
-            merging: &|_| true,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
     .acts
@@ -583,9 +584,7 @@ fn a_seat_brought_down_at_once_is_ended_by_no_act_and_its_gone_run_is_recorded()
             &Looks {
                 alive: &|_| false,
                 working: &|_| working,
-                stopped: &|_, _| None,
-                merging: &|_| true,
-                after_merge: AfterMerge::NONE,
+                ..QUIET
             },
         )
     };
@@ -711,12 +710,11 @@ fn plan_working(p: &Project, working: bool) -> Plan {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
             working: &|_| working,
             stopped: &|_, _| Some("holding"),
             // A hand-over's merge is made by its work.
             merging: &|_| working,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -820,6 +818,97 @@ fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
     assert!(plan_working(&p, false).acts.is_empty(), "the merge alone");
     send(&p, "rook", Some(1));
     assert_eq!(plan_working(&p, false).acts, hand_start(Wake::Told));
+}
+
+/// The plan after `happened`, with rook's run stopped for `stopped`, its
+/// checks or merge `working` or not, and the process of a merge in the
+/// line `merging` or not.
+fn plan_handed(
+    p: &Project,
+    happened: Happened,
+    stopped: &'static str,
+    working: bool,
+    merging: bool,
+) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            alive: &|_| false,
+            working: &|_| working,
+            stopped: &|_, _| Some(stopped),
+            merging: &|_| merging,
+            ..QUIET
+        },
+    )
+}
+
+/// The supervisor stays while a hand-over's work is open, its seat
+/// stopped: while the item's checks run, and while its merge waits in
+/// the line or is made; it ends once that work has ended and nothing new
+/// is in a queue. The seat's run ended as one that waits for nothing
+/// (`ended`), so that only the work keeps it.
+#[test]
+fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
+    let p = handed_over("ends-after-work", 0);
+    for happened in [Happened::Log, Happened::Time] {
+        let checks_run = plan_handed(&p, happened, "ended", true, false);
+        assert!(!checks_run.end, "{happened:?}: {checks_run:?}");
+        assert_eq!(checks_run.look_again, Some(RUN_LOOK), "{happened:?}");
+    }
+    finish(&p);
+    run(
+        &p,
+        &Command::MergeAsked {
+            item: ItemId(1),
+            seat: name("rook"),
+        },
+    )
+    .unwrap();
+    for happened in [Happened::Log, Happened::Time] {
+        // Seen by the line alone, whether or not the seat's work is read
+        // as running.
+        let in_line = plan_handed(&p, happened, "ended", false, true);
+        assert!(!in_line.end, "{happened:?}: {in_line:?}");
+        assert!(in_line.acts.is_empty(), "{happened:?}: {in_line:?}");
+    }
+    run(
+        &p,
+        &Command::Merge {
+            item: ItemId(1),
+            commit: CommitHash("abc".to_owned()),
+        },
+    )
+    .unwrap();
+    assert!(!plan_handed(&p, Happened::Log, "ended", true, false).end);
+    let ended = plan_handed(&p, Happened::Log, "ended", false, false);
+    assert!(ended.acts.is_empty() && ended.end, "{ended:?}");
+    // A seat that stopped as one that waits keeps it, its queue empty.
+    assert!(!plan_handed(&p, Happened::Log, "holding", false, false).end);
+}
+
+/// The seats with something in their queue and no run: a builder with an
+/// item ready, and not while it runs or is paused.
+#[test]
+fn a_seat_with_no_run_is_queued_with_what_its_queue_holds() {
+    let p = project("queued");
+    let queued = |p: &Project| crate::status::queued(&p.load().unwrap(), &rook());
+    assert_eq!(queued(&p), vec![]);
+    add_item(&p, "the work");
+    let rook_has = vec![crate::status::Queued {
+        seat: "rook".to_owned(),
+        queue: vec!["I-1".to_owned()],
+    }];
+    assert_eq!(queued(&p), rook_has);
+    run_start(&p, "rook");
+    assert_eq!(queued(&p), vec![], "it runs");
+    run_stop(&p, "rook");
+    assert_eq!(queued(&p), rook_has);
+    person(&p, pause, "rook");
+    assert_eq!(queued(&p), vec![], "it is paused");
 }
 
 #[test]
@@ -1089,11 +1178,8 @@ fn plan_merging(p: &Project, happened: Happened, merging: bool) -> Plan {
         SpotScope::Off,
         happened,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
-            stopped: &|_, _| None,
             merging: &|_| merging,
-            after_merge: AfterMerge::NONE,
+            ..QUIET
         },
     )
 }
@@ -1152,11 +1238,8 @@ fn after_plan(p: &Project, seats: &[Seat], after_merge: AfterMerge) -> Plan {
         SpotScope::Off,
         Happened::Log,
         &Looks {
-            alive: &|_| true,
-            working: &|_| false,
-            stopped: &|_, _| None,
-            merging: &|_| true,
             after_merge,
+            ..QUIET
         },
     )
 }

@@ -1,7 +1,7 @@
 //! `ris report`: the phase as the person reads it, and its tally.
 
 use ris_core::command::report_hash;
-use ris_core::ids::{Hash, PhaseId};
+use ris_core::ids::{Hash, ItemId, PhaseId};
 use ris_core::primitives::{Decision, DecisionClass, DecisionState, Item, ItemState, PhaseState};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -12,27 +12,27 @@ use super::{
 };
 use crate::project::Loaded;
 use crate::schema;
-use crate::style;
+use crate::style::Styling;
 
 /// `ris report`: the phase as the person reads it. Substantive
 /// decisions in full, mechanical ones one line each, items by state,
 /// and the chain head.
-pub fn report(l: &Loaded) -> Output {
-    let (text, data) = report_data(l);
+pub fn report(l: &Loaded, styling: Styling) -> Output {
+    let (text, data) = report_data(l, styling);
     Output::of(text, &data)
 }
 
 /// The report as text and as data, for a command that carries it
 /// inside its own (`ris phase close`).
-pub fn report_data(l: &Loaded) -> (String, schema::Report) {
-    report_in(l, Scope::All)
+pub fn report_data(l: &Loaded, styling: Styling) -> (String, schema::Report) {
+    report_in(l, Scope::All, styling)
 }
 
 /// The report with its items and decisions limited to `scope`. Under
 /// [`Scope::All`] it lists the latest phase's items and every item
 /// still in motion from earlier ones, and every decision.
-pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
-    let Some(phase) = l.state.phases.values().last() else {
+pub(super) fn report_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, schema::Report) {
+    let Some((_, phase)) = l.state.phases.last() else {
         return (
             "no phase yet".to_owned(),
             schema::Report::NoPhase { phase: () },
@@ -59,26 +59,28 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
         .values()
         .filter(|d| scope.decision(l, d))
         .partition(|d| d.class == DecisionClass::Substantive);
-    let mut s = phase_line(l, phase);
     let spot_check = crate::spot::totals(l, phase.id)
         .map(|(places, items)| schema::SpotTotals { places, items });
-    if let Some(t) = &spot_check {
-        s.push_str(&format!(
-            "spot check: {} place(s), {} finding item(s)\n",
-            t.places, t.items
-        ));
-    }
-    s.push_str(&branch_line(l, phase));
-    s.push_str(&format!(
-        "items: {}\n",
-        state_counts(l, items.iter().copied())
-    ));
-    for i in &items {
-        s.push_str(&format!("  {}\n", item_line(l, i)));
-    }
+    let spot_line = spot_check
+        .as_ref()
+        .map(|t| {
+            format!(
+                "spot check: {} place(s), {} finding item(s)\n",
+                t.places, t.items
+            )
+        })
+        .unwrap_or_default();
+    let items_part = format!(
+        "items: {}\n{}",
+        state_counts(l, items.iter().copied()),
+        items
+            .iter()
+            .map(|i| format!("  {}\n", item_line(l, i, styling)))
+            .collect::<String>()
+    );
     let open = matches!(phase.state, PhaseState::Open);
     let t = tally(l, phase.id);
-    s.push_str(&format!(
+    let tally_line = format!(
         "{}: opened with {}, {} planned, {} merged, {} {}\n",
         phase.id,
         t.opened_with,
@@ -90,7 +92,7 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
         } else {
             "carried over"
         }
-    ));
+    );
     let outside = l
         .state
         .decisions
@@ -98,24 +100,23 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
         .filter(|d| scope.decision(l, d))
         .filter(|d| matches!(&d.state, DecisionState::Taken { chosen, .. } if *chosen >= d.options))
         .count();
-    if !substantive.is_empty() {
-        s.push_str(&style::heading(&format!(
-            "substantive decisions ({outside} answered outside the offered options):"
-        )));
-        s.push('\n');
-        for d in &substantive {
-            for line in decision_block(l, d).lines() {
-                s.push_str(&format!("  {line}\n"));
-            }
-        }
-    }
-    if !mechanical.is_empty() {
-        s.push_str(&style::heading("mechanical decisions (check the class):"));
-        s.push('\n');
-        for d in &mechanical {
-            s.push_str(&format!("  {}\n", decision_line(l, d)));
-        }
-    }
+    let substantive_part = section(
+        styling,
+        &format!("substantive decisions ({outside} answered outside the offered options):"),
+        substantive.iter().flat_map(|d| {
+            decision_block(l, d, styling)
+                .lines()
+                .map(|line| format!("  {line}\n"))
+                .collect::<Vec<_>>()
+        }),
+    );
+    let mechanical_part = section(
+        styling,
+        "mechanical decisions (check the class):",
+        mechanical
+            .iter()
+            .map(|d| format!("  {}\n", decision_line(l, d))),
+    );
     let failed: Vec<String> = items
         .iter()
         .flat_map(|i| {
@@ -125,12 +126,11 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
                 .map(move |r| format!("  {} {} failed ({})", i.id, r.check, r.evidence))
         })
         .collect();
-    if !failed.is_empty() {
-        s.push_str(&style::heading("failed checks:"));
-        s.push('\n');
-        s.push_str(&failed.join("\n"));
-        s.push('\n');
-    }
+    let failed_part = section(
+        styling,
+        "failed checks:",
+        failed.iter().map(|line| format!("{line}\n")),
+    );
     // The report's hash is taken over the previous report and the log
     // head, never over this rendering, so removing text later does not
     // break the chain of reports.
@@ -144,33 +144,32 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
         .collect();
     let audited = finished.iter().filter(|i| !i.audited_by.is_empty()).count();
     let ahead = ahead_of_the_person(l);
-    if !ahead.is_empty() {
-        s.push_str(&style::heading("merged ahead of the person:"));
-        s.push('\n');
-        for (item, action) in &ahead {
-            s.push_str(&format!(
+    let ahead_part = section(
+        styling,
+        "merged ahead of the person:",
+        ahead.iter().map(|(item, action)| {
+            format!(
                 "  {item} merged before {action} was done: {}\n",
                 l.text(l.state.actions[action].at, "what")
-            ));
-        }
-    }
-    s.push_str(&format!(
-        "audited: {audited} of {} done or merged\n",
-        finished.len()
-    ));
+            )
+        }),
+    );
+    let audited_line = format!("audited: {audited} of {} done or merged\n", finished.len());
     let retired = l
         .state
         .items
         .values()
         .filter(|i| matches!(i.state, ItemState::Retired { .. }))
         .count();
-    if retired > 0 {
-        s.push_str(&format!(
+    let retired_line = if retired > 0 {
+        format!(
             "retired: {retired} item{}, out of the work for good\n",
             if retired == 1 { "" } else { "s" }
-        ));
-    }
-    s.push_str(&format!(
+        )
+    } else {
+        String::new()
+    };
+    let tail = format!(
         "messages: {}\nlog: {} events, head {}\nreport: {}{}\nprevious report: {}",
         l.state.messages.len(),
         l.state.len,
@@ -182,7 +181,22 @@ pub(super) fn report_in(l: &Loaded, scope: Scope) -> (String, schema::Report) {
             ""
         },
         previous_report(l, phase.id)
-    ));
+    );
+    let s = [
+        phase_line(l, phase),
+        spot_line,
+        branch_line(l, phase),
+        items_part,
+        tally_line,
+        substantive_part,
+        mechanical_part,
+        failed_part,
+        ahead_part,
+        audited_line,
+        retired_line,
+        tail,
+    ]
+    .concat();
     (
         s,
         schema::Report::Phase(Box::new(schema::PhaseReport {
@@ -260,14 +274,16 @@ pub fn tally(l: &Loaded, phase: PhaseId) -> Tally {
         Some(added_in) => added_in <= phase,
         None => i.at < closed,
     });
-    let (mut planned, mut carried_over) = (0, 0);
-    for i in items {
-        planned += usize::from(i.added_in == Some(phase));
-        carried_over += usize::from(!matches!(
+    let (planned, carried_over) = items.fold((0, 0), |(planned, carried_over), i| {
+        let unsettled = !matches!(
             i.state,
             ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
-        ));
-    }
+        );
+        (
+            planned + usize::from(i.added_in == Some(phase)),
+            carried_over + usize::from(unsettled),
+        )
+    });
     Tally {
         opened_with: opened_with(l, phase),
         planned,
@@ -299,16 +315,33 @@ fn opened_with(l: &Loaded, phase: PhaseId) -> usize {
     };
     let tagged: std::collections::BTreeSet<_> = before.tagged(phase).map(|i| i.id).collect();
     let next = Some(PhaseId(phase.0.saturating_add(1)));
-    let mut unmoved = tagged.clone();
-    for e in l.log.iter().skip(at + 1) {
-        match &e.structure {
+    // The run of moves straight after the open, each of a tagged item to
+    // the next phase; a second move of an item ends it.
+    let moves: Vec<ItemId> = l
+        .log
+        .iter()
+        .skip(at + 1)
+        .map_while(|e| match &e.structure {
             Structure::ItemScoped {
                 item, phase: to, ..
-            } if *to == next && unmoved.remove(item) => {}
-            _ => break,
-        }
+            } if *to == next && tagged.contains(item) => Some(*item),
+            _ => None,
+        })
+        .collect();
+    let moved = (0..moves.len())
+        .take_while(|n| !moves[..*n].contains(&moves[*n]))
+        .count();
+    if moved == tagged.len() {
+        0
+    } else {
+        tagged.len()
     }
-    if unmoved.is_empty() { 0 } else { tagged.len() }
+}
+
+/// A titled part of the report: its heading on a line of its own, then
+/// `lines`, each ending in a newline; nothing where there are no lines.
+fn section(styling: Styling, title: &str, lines: impl Iterator<Item = String>) -> String {
+    super::listed(&format!("{}\n", styling.heading(title)), lines)
 }
 
 /// The report hash of the phase closed before `phase`, or zero.

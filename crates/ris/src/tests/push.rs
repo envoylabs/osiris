@@ -57,12 +57,10 @@ fn a_remote_and_branch_named_in_the_configuration_are_read_without_an_upstream()
 #[test]
 fn with_the_key_off_nothing_is_read_or_recorded() {
     let dir = crate::scratch::dir("push-off");
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so `look`, which may record, takes its
-    // project so.
-    let mut p = Project::init(&dir, false).unwrap();
+    let p = Project::init(&dir, false).unwrap();
     assert_eq!(p.config.push.record, PushRecord::Off);
-    let look = look(&mut p).unwrap();
+    let (look, appended) = look(&p).unwrap();
+    assert_eq!(appended, crate::project::Appended::none());
     assert!(look.recorded.is_empty());
     assert_eq!(look.not_read, None);
     let _ = std::fs::remove_dir_all(&dir);
@@ -124,13 +122,11 @@ fn the_walk_stops_at_the_first_entry_without_the_commit() {
         entry("b", 200, false),
         entry("a", 100, false),
     ];
-    let mut asked = Vec::new();
     let found = arrival(&reflog, |at| {
-        asked.push(at.to_owned());
+        assert_ne!(at, "a", "the older entries are not read");
         at == "c"
     });
     assert_eq!(found, Some((300_000, PushSource::Pushed)));
-    assert_eq!(asked, ["c", "b"], "the older entries are not read");
 }
 
 #[test]

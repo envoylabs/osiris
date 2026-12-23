@@ -60,11 +60,29 @@ pub struct RunSizes {
     pub median: Measure<f64>,
 }
 
+/// What a phase's total of its items' times to a point covers.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct Covers {
+    /// How many of the phase's items the sum is over.
+    pub items: usize,
+    /// How many it leaves out, by reason: `retired`, `superseded`,
+    /// `not_finished`, `not_merged`, or `no_time` for an item that
+    /// reached the point with no event time to measure by. A reason no
+    /// item has is not listed.
+    pub left_out: BTreeMap<String, usize>,
+}
+
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Totals {
     pub output_tokens: Measure<u64>,
+    /// The sum over the phase's items that have finished; not known
+    /// only where none has.
     pub to_done_ms: Measure<u64>,
+    pub to_done_covers: Covers,
+    /// The sum over the phase's items that have merged; not known only
+    /// where none has.
     pub to_merge_ms: Measure<u64>,
+    pub to_merge_covers: Covers,
     pub to_phase_close_ms: Measure<u64>,
     pub to_push_ms: Measure<u64>,
     pub failed_checks: usize,

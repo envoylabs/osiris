@@ -16,6 +16,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use itertools::Itertools;
 use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage};
 
@@ -34,6 +35,19 @@ pub mod codex;
 pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Value> + '_ {
     text.lines()
         .filter_map(|line| serde_json::from_str(line).ok())
+}
+
+/// `records` each once by the id `id` reads of it, the first that
+/// carries it, in order; a record with no id is one of its own. Both
+/// tools print a record again as it changes, under the id it had.
+pub fn once_by_id<'a, T>(
+    records: impl Iterator<Item = T>,
+    id: impl Fn(&T) -> Option<&'a str>,
+) -> impl Iterator<Item = T> {
+    records
+        .enumerate()
+        .unique_by(move |(at, record)| id(record).ok_or(*at))
+        .map(|(_, record)| record)
 }
 
 /// What every adapter is given to start a seat's agent, the same for
@@ -198,10 +212,10 @@ pub fn item_calls(line: &str) -> Vec<ItemCall> {
             if program != "ris" && !program.ends_with("/ris") {
                 return None;
             }
-            let mut rest = args.iter().map(String::as_str);
-            let verb = rest.find(|a| !a.starts_with('-'))?;
-            let item = rest.find_map(|a| a.parse::<ItemId>().ok())?;
-            match verb {
+            let start = args.iter().position(|arg| !arg.starts_with('-'))?;
+            let (verb, rest) = args[start..].split_first()?;
+            let item = rest.iter().find_map(|arg| arg.parse::<ItemId>().ok())?;
+            match verb.as_str() {
                 "claim" => Some(ItemCall::Claim(item)),
                 "merge" => Some(ItemCall::Merge(item)),
                 "release" => Some(ItemCall::Release(item)),
@@ -405,13 +419,10 @@ pub fn reading(seat: &AgentConfig, recorded: Option<&str>) -> &'static dyn Adapt
 /// once. Seats on different tools share one tree, so what protects one
 /// tool's rules files protects every tool's.
 pub fn rules_files() -> Vec<&'static str> {
-    let mut out = Vec::new();
-    for name in ALL.iter().flat_map(|a| a.rules_files().iter().copied()) {
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out
+    ALL.iter()
+        .flat_map(|a| a.rules_files().iter().copied())
+        .unique()
+        .collect()
 }
 
 #[cfg(test)]

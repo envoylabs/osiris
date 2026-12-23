@@ -53,9 +53,11 @@ pub(crate) fn hold(p: &Project, actor: &Actor, view: View) -> Result<Output, Cli
 }
 
 /// A line of output. A reader that has gone is not this command's
-/// failure: `ris ui` reads the first line and leaves.
-fn say(line: &str) {
+/// failure: what started the command reads the first line and leaves.
+pub(super) fn say(line: &str) {
     use std::io::Write;
+    // Mutable by interface: `std::io::Write` writes and flushes through
+    // `&mut self`.
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
@@ -69,28 +71,23 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
     let Some(_lock) = ris::ui::take(&ris::ui::lock_file(p))? else {
         return Err(CliError::Other(ris::ui::ALREADY_OPEN.to_owned()));
     };
-    let mut follower = ris::progress::Follower::new(Project::open(&p.root)?);
-    let Some(first) = follower.look(ris::progress::Moment::now())? else {
+    let (follower, first) =
+        ris::progress::Follower::new(Project::open(&p.root)?).looked(ris::progress::Moment::now());
+    let Some(first) = first? else {
         unreachable!("the first look builds the document");
     };
     let latest = follower.latest();
-    std::thread::spawn(move || {
-        let never = std::sync::atomic::AtomicBool::new(false);
-        ris::progress::follow(follower, ris::progress::EVERY, &never);
-    });
+    std::thread::spawn(move || ris::progress::follow(follower, ris::progress::EVERY, || false));
     // The map of the open phase, followed the same way on a thread of
     // its own. A first build that fails is not this command's failure:
     // the map's view says why, and the progress is shown all the same.
-    let mut map = ris::map_live::Follower::new(Project::open(&p.root)?);
-    let _ = map.look(ris::progress::Moment::now());
+    let (map, _) =
+        ris::map_live::Follower::new(Project::open(&p.root)?).looked(ris::progress::Moment::now());
     let latest_map = map.latest();
     let Some(first_map) = latest_map.document() else {
         unreachable!("the first look leaves a document, built or not");
     };
-    std::thread::spawn(move || {
-        let never = std::sync::atomic::AtomicBool::new(false);
-        ris::map_live::follow(map, ris::progress::EVERY, &never);
-    });
+    std::thread::spawn(move || ris::map_live::follow(map, ris::progress::EVERY, || false));
     // The items outside the open phase, the decisions taken and the
     // measurements, each built from the log alone and followed the same
     // way.
@@ -138,19 +135,16 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
 /// why not, and what the window hands the page from then on. A first
 /// look that fails is not this command's failure: the view says why.
 #[cfg(feature = "window")]
-fn follow_log<D>(mut follower: ris::log_follower::Follower<D>) -> (D, ris::progress::Latest<D>)
+fn follow_log<D>(follower: ris::log_follower::Follower<D>) -> (D, ris::progress::Latest<D>)
 where
     D: ris::progress::Followed + Clone + Send + 'static,
 {
-    let _ = follower.look(ris::progress::Moment::now());
+    let (follower, _) = follower.looked(ris::progress::Moment::now());
     let latest = follower.latest();
     let Some(first) = latest.document() else {
         unreachable!("the first look leaves a document, built or not");
     };
-    std::thread::spawn(move || {
-        let never = std::sync::atomic::AtomicBool::new(false);
-        ris::log_follower::follow(follower, ris::progress::EVERY, &never);
-    });
+    std::thread::spawn(move || ris::log_follower::follow(follower, ris::progress::EVERY, || false));
     (first, latest)
 }
 

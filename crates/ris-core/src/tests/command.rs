@@ -30,7 +30,12 @@ const AT: u64 = 1_700_000_000_000;
 struct Harness {
     state: State,
     log: Vec<Event>,
-    n: u8,
+}
+
+/// The salt the harness gives the event sealed at `seq`: one of its own
+/// for each event, wrapping after 255.
+fn salt_at(seq: u64) -> Salt {
+    Salt([seq.to_le_bytes()[0]; 16])
 }
 
 impl Harness {
@@ -38,31 +43,19 @@ impl Harness {
         Self {
             state: State::default(),
             log: Vec::new(),
-            n: 0,
         }
     }
 
     /// The harness once `effects` are sealed onto its log, as a value:
-    /// each event is given the next salt in turn, and the state is the
+    /// each event is given the salt of its `seq`, and the state is the
     /// fold of the log. Every place in this file that seals does it
     /// here, so a log is the same however a test came by it.
     fn sealed(&self, effects: Vec<Effect>) -> Harness {
-        effects.into_iter().fold(
-            Harness {
-                state: State::fold(&self.log).unwrap(),
-                log: self.log.clone(),
-                n: self.n,
-            },
-            |h, effect| {
-                let n = h.n.wrapping_add(1);
-                let log = [h.log, seal(&h.state, vec![effect], AT, || Salt([n; 16]))].concat();
-                Harness {
-                    state: State::fold(&log).unwrap(),
-                    log,
-                    n,
-                }
-            },
-        )
+        let log = [self.log.clone(), seal(&self.state, effects, AT, salt_at)].concat();
+        Harness {
+            state: State::fold(&log).unwrap(),
+            log,
+        }
     }
 
     /// The harness once `c` is applied to it, as a value, or the
@@ -72,42 +65,48 @@ impl Harness {
         apply(&self.state, c).map(|effects| self.sealed(effects))
     }
 
-    fn run(&mut self, c: Command) -> Result<(), Refusal> {
-        *self = self.after(&c)?;
-        Ok(())
+    /// What the core answers `c` on this harness: nothing, or the
+    /// refusal. This harness is left as it was.
+    fn answer(&self, c: &Command) -> Result<(), Refusal> {
+        self.after(c).map(|_| ())
     }
 
-    fn must(&mut self, c: Command) {
-        let kind = c.kind();
-        self.run(c)
-            .unwrap_or_else(|r| panic!("{kind:?} refused: {r}"));
+    /// The harness once `c` is applied to it, or this harness as it was
+    /// where the core refuses `c`.
+    fn tried(self, c: &Command) -> Harness {
+        self.after(c).unwrap_or(self)
+    }
+
+    /// The harness once `c` is applied to it, as a value, for a command
+    /// the test holds the core to apply: a refusal fails the test.
+    fn must(&self, c: Command) -> Harness {
+        self.after(&c)
+            .unwrap_or_else(|r| panic!("{:?} refused: {r}", c.kind()))
     }
 }
 
 fn with_phase_and_item() -> Harness {
-    let mut h = Harness::new();
-    h.must(Command::PhaseOpen {
-        goal: t("slice"),
-        move_on: false,
-        branch: None,
-    });
-    h.must(Command::ItemAdd {
-        tag: crate::command::Tag::Open,
-        goal: t("an item"),
-        checks: vec![CheckId("test".into())],
-        depends_on: vec![],
-        carries: vec![],
-        reworks: Rework::Unstated,
-    });
-    h
+    Harness::new()
+        .must(Command::PhaseOpen {
+            goal: t("slice"),
+            move_on: false,
+            branch: None,
+        })
+        .must(Command::ItemAdd {
+            tag: crate::command::Tag::Open,
+            goal: t("an item"),
+            checks: vec![CheckId("test".into())],
+            depends_on: vec![],
+            carries: vec![],
+            reworks: Rework::Unstated,
+        })
 }
 
 /// Drive an item into each state kind, for the table test.
 fn item_in(kind: ItemStateKind) -> Harness {
-    let mut h = with_phase_and_item();
     let item = ItemId(1);
     // I-2 is there to replace I-1 for the Supersede rows.
-    h.must(Command::ItemAdd {
+    let ready = with_phase_and_item().must(Command::ItemAdd {
         tag: crate::command::Tag::Open,
         goal: t("a replacement"),
         checks: vec![],
@@ -115,24 +114,25 @@ fn item_in(kind: ItemStateKind) -> Harness {
         carries: vec![],
         reworks: Rework::Unstated,
     });
-    if kind == ItemStateKind::Ready {
-        return h;
-    }
-    if kind == ItemStateKind::Superseded {
-        h.must(supersede(item, ItemId(2), Actor::Person));
-        return h;
-    }
-    if kind == ItemStateKind::Retired {
-        h.must(retire(&[1], Actor::Person));
-        return h;
-    }
-    h.must(Command::Claim {
-        item,
-        agent: agent("heron"),
-    });
-    match kind {
-        ItemStateKind::Claimed => {}
-        ItemStateKind::Blocked => h.must(Command::DecisionRaise {
+    let claimed = || {
+        ready.must(Command::Claim {
+            item,
+            agent: agent("heron"),
+        })
+    };
+    let done = || {
+        claimed().must(Command::Done {
+            item,
+            by: agent("heron"),
+            evidence: vec![evidence(1)],
+        })
+    };
+    let h = match kind {
+        ItemStateKind::Ready => ready,
+        ItemStateKind::Superseded => ready.must(supersede(item, ItemId(2), Actor::Person)),
+        ItemStateKind::Retired => ready.must(retire(&[1], Actor::Person)),
+        ItemStateKind::Claimed => claimed(),
+        ItemStateKind::Blocked => claimed().must(Command::DecisionRaise {
             by: Actor::Agent(agent("heron")),
             about: Some(item),
             class: DecisionClass::Substantive,
@@ -141,21 +141,12 @@ fn item_in(kind: ItemStateKind) -> Harness {
             recommended: 0,
             rationale: t(""),
         }),
-        ItemStateKind::Done | ItemStateKind::Merged => {
-            h.must(Command::Done {
-                item,
-                by: agent("heron"),
-                evidence: vec![evidence(1)],
-            });
-            if kind == ItemStateKind::Merged {
-                h.must(Command::Merge {
-                    item,
-                    commit: CommitHash("abc".into()),
-                });
-            }
-        }
-        _ => unreachable!(),
-    }
+        ItemStateKind::Done => done(),
+        ItemStateKind::Merged => done().must(Command::Merge {
+            item,
+            commit: CommitHash("abc".into()),
+        }),
+    };
     assert_eq!(item_state_kind(&h.state.items[&item].state), kind);
     h
 }
@@ -272,6 +263,8 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::SetupFault
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
+        | CommandKind::SupervisorStarted
+        | CommandKind::SupervisorEnded
         | CommandKind::MergeLeft
         | CommandKind::WorkBegin
         | CommandKind::PhasePushed
@@ -295,33 +288,30 @@ fn apply_follows_the_item_table() {
             let Some(command) = item_command(command_kind) else {
                 continue;
             };
-            let mut h = item_in(state_kind);
-            if command_kind == CommandKind::BringIn {
-                h.must(Command::PhaseClose);
-                h.must(Command::PhaseOpen {
-                    goal: t("next"),
-                    move_on: false,
-                    branch: None,
-                });
-            }
+            let h = if command_kind == CommandKind::BringIn {
+                item_in(state_kind)
+                    .must(Command::PhaseClose)
+                    .must(Command::PhaseOpen {
+                        goal: t("next"),
+                        move_on: false,
+                        branch: None,
+                    })
+            } else {
+                item_in(state_kind)
+            };
             let expected = transitions::lookup(transitions::ITEM, state_kind, command_kind);
-            let result = h.run(command);
+            let result = h.after(&command);
+            let kind_after = |h: Harness| item_state_kind(&h.state.items[&ItemId(1)].state);
             match expected {
-                None => assert!(
-                    matches!(result, Err(Refusal::IllegalItemTransition { .. })),
-                    "{state_kind:?} + {command_kind:?}: expected a refusal, got {result:?}"
-                ),
-                Some(Move::Stay) => {
-                    result.unwrap();
-                    assert_eq!(
-                        item_state_kind(&h.state.items[&ItemId(1)].state),
-                        state_kind
-                    );
+                None => {
+                    let result = result.map(|_| ());
+                    assert!(
+                        matches!(result, Err(Refusal::IllegalItemTransition { .. })),
+                        "{state_kind:?} + {command_kind:?}: expected a refusal, got {result:?}"
+                    )
                 }
-                Some(Move::To(next)) => {
-                    result.unwrap();
-                    assert_eq!(item_state_kind(&h.state.items[&ItemId(1)].state), next);
-                }
+                Some(Move::Stay) => assert_eq!(kind_after(result.unwrap()), state_kind),
+                Some(Move::To(next)) => assert_eq!(kind_after(result.unwrap()), next),
             }
         }
     }
@@ -330,33 +320,32 @@ fn apply_follows_the_item_table() {
 /// I-1 added in P-1, then P-1 closed and P-2 opened: I-1 lost its tag
 /// at the close and is in the backlog, and I-2 is P-2's own.
 fn backlog_item() -> Harness {
-    let mut h = with_phase_and_item();
-    h.must(Command::PhaseClose);
-    h.must(Command::PhaseOpen {
-        goal: t("next"),
-        move_on: false,
-        branch: None,
-    });
-    h.must(Command::ItemAdd {
-        tag: crate::command::Tag::Open,
-        goal: t("the phase's own"),
-        checks: vec![],
-        depends_on: vec![],
-        carries: vec![],
-        reworks: Rework::Unstated,
-    });
-    h
+    with_phase_and_item()
+        .must(Command::PhaseClose)
+        .must(Command::PhaseOpen {
+            goal: t("next"),
+            move_on: false,
+            branch: None,
+        })
+        .must(Command::ItemAdd {
+            tag: crate::command::Tag::Open,
+            goal: t("the phase's own"),
+            checks: vec![],
+            depends_on: vec![],
+            carries: vec![],
+            reworks: Rework::Unstated,
+        })
 }
 
 #[test]
 fn an_agent_claims_only_the_open_phases_items() {
-    let mut h = backlog_item();
+    let h = backlog_item();
     let claim = |item| Command::Claim {
         item,
         agent: agent("heron"),
     };
     assert_eq!(
-        h.run(claim(ItemId(1))),
+        h.answer(&claim(ItemId(1))),
         Err(Refusal::NotInOpenPhase {
             item: ItemId(1),
             phase: None,
@@ -364,23 +353,23 @@ fn an_agent_claims_only_the_open_phases_items() {
     );
     h.must(claim(ItemId(2)));
     // With no phase open, nothing is claimed.
-    let mut h = backlog_item();
-    h.must(Command::PhaseClose);
-    assert_eq!(h.run(claim(ItemId(2))), Err(Refusal::NoOpenPhase));
+    let h = backlog_item();
+    let h = h.must(Command::PhaseClose);
+    assert_eq!(h.answer(&claim(ItemId(2))), Err(Refusal::NoOpenPhase));
 }
 
 #[test]
 fn the_person_brings_a_backlog_item_into_the_open_phase() {
-    let mut h = backlog_item();
+    let h = backlog_item();
     let bring = |actor| Command::BringIn {
         item: ItemId(1),
         actor,
     };
     assert_eq!(
-        h.run(bring(Actor::Agent(agent("heron")))),
+        h.answer(&bring(Actor::Agent(agent("heron")))),
         Err(Refusal::BringInIsForThePerson(ItemId(1)))
     );
-    h.must(bring(Actor::Person));
+    let h = h.must(bring(Actor::Person));
     assert!(matches!(
         h.log.last().unwrap().structure,
         Structure::ItemScoped {
@@ -395,37 +384,37 @@ fn the_person_brings_a_backlog_item_into_the_open_phase() {
     // Once in, it is not brought in twice, and is claimed like the
     // phase's own.
     assert_eq!(
-        h.run(bring(Actor::Person)),
+        h.answer(&bring(Actor::Person)),
         Err(Refusal::AlreadyInOpenPhase(ItemId(1)))
     );
-    h.must(Command::Claim {
+    let h = h.must(Command::Claim {
         item: ItemId(1),
         agent: agent("heron"),
     });
     // Started work is not moved.
-    h.must(Command::PhaseClose);
-    h.must(Command::PhaseOpen {
+    let h = h.must(Command::PhaseClose);
+    let h = h.must(Command::PhaseOpen {
         goal: t("third"),
         move_on: false,
         branch: None,
     });
     assert!(matches!(
-        h.run(bring(Actor::Person)),
+        h.answer(&bring(Actor::Person)),
         Err(Refusal::IllegalItemTransition {
             state: "claimed",
             ..
         })
     ));
     // With no phase open there is nothing to bring it into.
-    let mut h = backlog_item();
-    h.must(Command::PhaseClose);
-    assert_eq!(h.run(bring(Actor::Person)), Err(Refusal::NoOpenPhase));
+    let h = backlog_item();
+    let h = h.must(Command::PhaseClose);
+    assert_eq!(h.answer(&bring(Actor::Person)), Err(Refusal::NoOpenPhase));
 }
 
 #[test]
 fn a_brought_in_item_folds_the_same_from_the_log() {
-    let mut h = backlog_item();
-    h.must(Command::BringIn {
+    let h = backlog_item();
+    let h = h.must(Command::BringIn {
         item: ItemId(1),
         actor: Actor::Person,
     });
@@ -434,7 +423,7 @@ fn a_brought_in_item_folds_the_same_from_the_log() {
 
 #[test]
 fn decide_unblocks_the_item_and_follows_the_decision_table() {
-    let mut h = item_in(ItemStateKind::Blocked);
+    let h = item_in(ItemStateKind::Blocked);
     let decide = |by: Actor| Command::Decide {
         decision: DecisionId(1),
         by,
@@ -443,10 +432,10 @@ fn decide_unblocks_the_item_and_follows_the_decision_table() {
     };
     // Substantive: the person's to take.
     assert_eq!(
-        h.run(decide(Actor::Agent(agent("heron")))),
+        h.answer(&decide(Actor::Agent(agent("heron")))),
         Err(Refusal::SubstantiveIsForThePerson(DecisionId(1)))
     );
-    h.must(decide(Actor::Person));
+    let h = h.must(decide(Actor::Person));
     assert_eq!(h.state.items[&ItemId(1)].state, ItemState::Ready);
     assert!(matches!(
         h.state.decisions[&DecisionId(1)].state,
@@ -454,7 +443,7 @@ fn decide_unblocks_the_item_and_follows_the_decision_table() {
     ));
     // Taken is terminal.
     assert!(matches!(
-        h.run(decide(Actor::Person)),
+        h.answer(&decide(Actor::Person)),
         Err(Refusal::IllegalDecisionTransition { state: "taken", .. })
     ));
     assert_eq!(
@@ -470,7 +459,7 @@ fn decide_unblocks_the_item_and_follows_the_decision_table() {
 #[test]
 fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
     // D-1 is heron's substantive decision on I-1, with two options.
-    let mut h = item_in(ItemStateKind::Blocked);
+    let h = item_in(ItemStateKind::Blocked);
     let explain =
         |by: Actor, pros: Vec<(usize, Text)>, cons: Vec<(usize, Text)>| Command::Explain {
             decision: DecisionId(1),
@@ -483,11 +472,11 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
     let full = || (vec![(0, t("simple")), (0, t("fast"))], vec![(1, t("slow"))]);
     let (p, c) = full();
     assert_eq!(
-        h.run(explain(Actor::Agent(agent("wren")), p, c)),
+        h.answer(&explain(Actor::Agent(agent("wren")), p, c)),
         Err(Refusal::NotTheRaiser(DecisionId(1)))
     );
     assert_eq!(
-        h.run(explain(
+        h.answer(&explain(
             Actor::Agent(agent("heron")),
             vec![(0, t("simple"))],
             vec![]
@@ -498,12 +487,12 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
         "option 1 has neither a pro nor a con"
     );
     assert_eq!(
-        h.run(explain(Actor::Person, vec![(0, t("simple"))], vec![])),
+        h.answer(&explain(Actor::Person, vec![(0, t("simple"))], vec![])),
         Err(Refusal::ThinExplanation(DecisionId(1))),
         "the person's own case is thin, and not held to the standard"
     );
     assert!(matches!(
-        h.run(explain(
+        h.answer(&explain(
             Actor::Agent(agent("heron")),
             vec![(2, t("x"))],
             vec![(0, t("y")), (1, t("z"))]
@@ -511,11 +500,11 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
         Err(Refusal::NoSuchOption { chosen: 2, .. })
     ));
     let (p, c) = full();
-    h.must(explain(Actor::Agent(agent("heron")), p, c));
+    let h = h.must(explain(Actor::Agent(agent("heron")), p, c));
     let e = h.state.decisions[&DecisionId(1)].explained.clone().unwrap();
     assert_eq!((e.pros, e.cons), (vec![2, 0], vec![0, 1]));
     let (p, c) = full();
-    h.must(explain(Actor::Person, p, c));
+    let h = h.must(explain(Actor::Person, p, c));
     // Explaining changes nothing about the decision or its item.
     assert_eq!(h.state.decisions[&DecisionId(1)].state, DecisionState::Open);
     assert!(matches!(
@@ -523,7 +512,7 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
         ItemState::Blocked { .. }
     ));
     // Once taken, it is history: no more explaining.
-    h.must(Command::Decide {
+    let h = h.must(Command::Decide {
         decision: DecisionId(1),
         by: Actor::Person,
         chosen: Choice::Option(0),
@@ -531,7 +520,7 @@ fn an_open_decision_is_explained_by_its_raiser_or_the_person() {
     });
     let (p, c) = full();
     assert!(matches!(
-        h.run(explain(Actor::Person, p, c)),
+        h.answer(&explain(Actor::Person, p, c)),
         Err(Refusal::IllegalDecisionTransition { state: "taken", .. })
     ));
 }
@@ -586,23 +575,23 @@ fn rewrite(by: Actor) -> Command {
 fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
     // D-1 is heron's substantive decision on I-1, "which?", options a
     // and b.
-    let mut h = item_in(ItemStateKind::Blocked);
+    let h = item_in(ItemStateKind::Blocked);
     let heron = Actor::Agent(agent("heron"));
     assert_eq!(
-        h.run(send_back(heron.clone(), "unclear")),
+        h.answer(&send_back(heron.clone(), "unclear")),
         Err(Refusal::SendBackIsForThePerson(DecisionId(1)))
     );
     assert_eq!(
-        h.run(send_back(Actor::Person, "  ")),
+        h.answer(&send_back(Actor::Person, "  ")),
         Err(Refusal::SendBackNeedsReason(DecisionId(1)))
     );
     // Open decisions can only be sent back: there is nothing to write
     // again yet.
     assert!(matches!(
-        h.run(rewrite(heron.clone())),
+        h.answer(&rewrite(heron.clone())),
         Err(Refusal::IllegalDecisionTransition { state: "open", .. })
     ));
-    h.must(send_back(Actor::Person, "what is a and what is b?"));
+    let h = h.must(send_back(Actor::Person, "what is a and what is b?"));
     let d = &h.state.decisions[&DecisionId(1)];
     assert!(matches!(
         d.state,
@@ -626,7 +615,7 @@ fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
         ItemState::Blocked { .. }
     ));
     assert!(matches!(
-        h.run(Command::Decide {
+        h.answer(&Command::Decide {
             decision: DecisionId(1),
             by: Actor::Person,
             chosen: Choice::Option(0),
@@ -639,7 +628,7 @@ fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
     ));
     // Not sent back twice.
     assert!(matches!(
-        h.run(send_back(Actor::Person, "again")),
+        h.answer(&send_back(Actor::Person, "again")),
         Err(Refusal::IllegalDecisionTransition {
             state: "sent_back",
             ..
@@ -648,11 +637,11 @@ fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
     // Only its raiser writes it again: not another seat, nor the person.
     for other in [Actor::Agent(agent("wren")), Actor::Person] {
         assert_eq!(
-            h.run(rewrite(other)),
+            h.answer(&rewrite(other)),
             Err(Refusal::RewriteIsForTheRaiser(DecisionId(1)))
         );
     }
-    h.must(rewrite(heron.clone()));
+    let h = h.must(rewrite(heron.clone()));
     let d = h.state.decisions[&DecisionId(1)].clone();
     assert_eq!(d.state, DecisionState::Open);
     assert_eq!((d.options, d.recommended), (3, 2));
@@ -685,7 +674,7 @@ fn the_person_sends_a_decision_back_and_its_raiser_writes_it_again() {
     assert_eq!(text(d.at, "option.1").as_deref(), Some("b"));
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
     // Taken now as any open one is.
-    h.must(Command::Decide {
+    let h = h.must(Command::Decide {
         decision: DecisionId(1),
         by: Actor::Person,
         chosen: Choice::Option(2),
@@ -749,9 +738,9 @@ fn a_decision_written_again_is_held_to_what_a_raised_one_is() {
 
 #[test]
 fn an_answer_outside_the_options_is_recorded_as_one_more() {
-    let mut h = item_in(ItemStateKind::Blocked);
+    let h = item_in(ItemStateKind::Blocked);
     assert_eq!(
-        h.run(Command::Decide {
+        h.answer(&Command::Decide {
             decision: DecisionId(1),
             by: Actor::Person,
             chosen: Choice::Option(2),
@@ -763,7 +752,7 @@ fn an_answer_outside_the_options_is_recorded_as_one_more() {
             options: 2
         })
     );
-    h.must(Command::Decide {
+    let h = h.must(Command::Decide {
         decision: DecisionId(1),
         by: Actor::Person,
         chosen: Choice::Other(t("neither: do c")),
@@ -781,9 +770,9 @@ fn an_answer_outside_the_options_is_recorded_as_one_more() {
 
 #[test]
 fn a_mechanical_decision_is_taken_at_once_by_its_raiser() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     let before = h.log.len();
-    h.must(item_command(CommandKind::RaiseMechanical).unwrap());
+    let h = h.must(item_command(CommandKind::RaiseMechanical).unwrap());
     let d = &h.state.decisions[&DecisionId(1)];
     assert!(matches!(
         d.state,
@@ -802,9 +791,9 @@ fn a_mechanical_decision_is_taken_at_once_by_its_raiser() {
 
 #[test]
 fn a_second_claim_is_refused_and_only_the_holder_finishes() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     assert!(matches!(
-        h.run(Command::Claim {
+        h.answer(&Command::Claim {
             item: ItemId(1),
             agent: agent("wren")
         }),
@@ -815,7 +804,7 @@ fn a_second_claim_is_refused_and_only_the_holder_finishes() {
         })
     ));
     assert_eq!(
-        h.run(Command::Done {
+        h.answer(&Command::Done {
             item: ItemId(1),
             by: agent("wren"),
             evidence: vec![evidence(1)],
@@ -826,7 +815,7 @@ fn a_second_claim_is_refused_and_only_the_holder_finishes() {
         })
     );
     assert_eq!(
-        h.run(Command::Done {
+        h.answer(&Command::Done {
             item: ItemId(1),
             by: agent("heron"),
             evidence: vec![],
@@ -837,22 +826,22 @@ fn a_second_claim_is_refused_and_only_the_holder_finishes() {
 
 #[test]
 fn an_auditor_reviews_others_work_once() {
-    let mut h = item_in(ItemStateKind::Merged);
+    let h = item_in(ItemStateKind::Merged);
     assert_eq!(
-        h.run(Command::Audit {
+        h.answer(&Command::Audit {
             item: ItemId(1),
             by: agent("heron"),
         }),
         Err(Refusal::AuditOwnWork(ItemId(1))),
         "heron wrote it"
     );
-    h.must(Command::Audit {
+    let h = h.must(Command::Audit {
         item: ItemId(1),
         by: agent("wren"),
     });
     assert_eq!(h.state.items[&ItemId(1)].audited_by, vec![agent("wren")]);
     assert_eq!(
-        h.run(Command::Audit {
+        h.answer(&Command::Audit {
             item: ItemId(1),
             by: agent("wren"),
         }),
@@ -865,9 +854,9 @@ fn an_auditor_reviews_others_work_once() {
 
 #[test]
 fn a_claim_is_released_by_its_holder_or_the_person_only() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     assert_eq!(
-        h.run(Command::Release {
+        h.answer(&Command::Release {
             item: ItemId(1),
             by: Actor::Agent(agent("wren")),
         }),
@@ -876,7 +865,7 @@ fn a_claim_is_released_by_its_holder_or_the_person_only() {
             holder: agent("heron")
         })
     );
-    h.must(Command::Release {
+    let h = h.must(Command::Release {
         item: ItemId(1),
         by: Actor::Person,
     });
@@ -893,28 +882,28 @@ fn supersede(item: ItemId, by: ItemId, actor: Actor) -> Command {
 
 #[test]
 fn only_the_person_supersedes_and_only_with_a_live_item() {
-    let mut h = item_in(ItemStateKind::Ready);
+    let h = item_in(ItemStateKind::Ready);
     let heron = Actor::Agent(agent("heron"));
     assert_eq!(
-        h.run(supersede(ItemId(1), ItemId(2), heron)),
+        h.answer(&supersede(ItemId(1), ItemId(2), heron)),
         Err(Refusal::SupersedeIsForThePerson(ItemId(1)))
     );
     assert_eq!(
-        h.run(supersede(ItemId(1), ItemId(1), Actor::Person)),
+        h.answer(&supersede(ItemId(1), ItemId(1), Actor::Person)),
         Err(Refusal::NotAReplacement {
             item: ItemId(1),
             by: ItemId(1)
         })
     );
     assert_eq!(
-        h.run(supersede(ItemId(1), ItemId(9), Actor::Person)),
+        h.answer(&supersede(ItemId(1), ItemId(9), Actor::Person)),
         Err(Refusal::UnknownItem(ItemId(9)))
     );
-    h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
+    let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(h.state.ready().count(), 1, "the superseded item left ready");
     // A chain cannot loop back: I-2 cannot be replaced by I-1.
     assert_eq!(
-        h.run(supersede(ItemId(2), ItemId(1), Actor::Person)),
+        h.answer(&supersede(ItemId(2), ItemId(1), Actor::Person)),
         Err(Refusal::NotAReplacement {
             item: ItemId(2),
             by: ItemId(1)
@@ -1011,8 +1000,8 @@ fn a_superseded_item_is_not_claimed_or_replaced_again_and_replaces_nothing() {
 
 #[test]
 fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
-    let mut h = item_in(ItemStateKind::Ready);
-    h.must(Command::ItemAdd {
+    let h = item_in(ItemStateKind::Ready);
+    let h = h.must(Command::ItemAdd {
         tag: crate::command::Tag::Open,
         goal: t("depends on the first"),
         checks: vec![],
@@ -1020,9 +1009,9 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
         carries: vec![],
         reworks: Rework::Unstated,
     });
-    h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
+    let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
-        h.run(Command::Claim {
+        h.answer(&Command::Claim {
             item: ItemId(3),
             agent: agent("wren")
         }),
@@ -1031,16 +1020,16 @@ fn a_dependency_on_a_superseded_item_waits_on_its_replacement() {
             waiting_on: vec![ItemId(2)]
         })
     );
-    h.must(Command::Claim {
+    let h = h.must(Command::Claim {
         item: ItemId(2),
         agent: agent("heron"),
     });
-    h.must(Command::Done {
+    let h = h.must(Command::Done {
         item: ItemId(2),
         by: agent("heron"),
         evidence: vec![evidence(1)],
     });
-    h.must(Command::Merge {
+    let h = h.must(Command::Merge {
         item: ItemId(2),
         commit: CommitHash("abc".into()),
     });
@@ -1060,13 +1049,13 @@ fn retire(items: &[u32], actor: Actor) -> Command {
 
 #[test]
 fn only_the_person_retires_with_a_reason_and_a_merged_item_stands() {
-    let mut h = item_in(ItemStateKind::Merged);
+    let h = item_in(ItemStateKind::Merged);
     assert_eq!(
-        h.run(retire(&[2], Actor::Agent(agent("heron")))),
+        h.answer(&retire(&[2], Actor::Agent(agent("heron")))),
         Err(Refusal::RetireIsForThePerson)
     );
     assert_eq!(
-        h.run(Command::Retire {
+        h.answer(&Command::Retire {
             items: vec![ItemId(2)],
             reason: t(" "),
             actor: Actor::Person,
@@ -1074,12 +1063,12 @@ fn only_the_person_retires_with_a_reason_and_a_merged_item_stands() {
         Err(Refusal::RetireNeedsReason)
     );
     assert_eq!(
-        h.run(retire(&[], Actor::Person)),
+        h.answer(&retire(&[], Actor::Person)),
         Err(Refusal::NothingToRetire)
     );
     // The merged I-1 named beside the ready I-2 refuses both.
     assert!(matches!(
-        h.run(retire(&[2, 1], Actor::Person)),
+        h.answer(&retire(&[2, 1], Actor::Person)),
         Err(Refusal::IllegalItemTransition {
             item: ItemId(1),
             state: "merged",
@@ -1090,7 +1079,7 @@ fn only_the_person_retires_with_a_reason_and_a_merged_item_stands() {
         item_state_kind(&h.state.items[&ItemId(2)].state),
         ItemStateKind::Ready
     );
-    h.must(retire(&[2, 2], Actor::Person));
+    let h = h.must(retire(&[2, 2], Actor::Person));
     let e = h.log.last().unwrap();
     assert_eq!(
         e.structure,
@@ -1108,8 +1097,8 @@ fn only_the_person_retires_with_a_reason_and_a_merged_item_stands() {
 #[test]
 fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
     // I-3 depends on I-1, which I-2 replaces: I-3 waits on I-2.
-    let mut h = item_in(ItemStateKind::Ready);
-    h.must(Command::ItemAdd {
+    let h = item_in(ItemStateKind::Ready);
+    let h = h.must(Command::ItemAdd {
         tag: crate::command::Tag::Open,
         goal: t("depends on the first"),
         checks: vec![],
@@ -1117,20 +1106,20 @@ fn an_item_waited_on_through_a_replacement_is_retired_only_with_its_waiter() {
         carries: vec![],
         reworks: Rework::Unstated,
     });
-    h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
+    let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(
-        h.run(retire(&[2], Actor::Person)),
+        h.answer(&retire(&[2], Actor::Person)),
         Err(Refusal::RetireWaitedOn {
             item: ItemId(2),
             waiting: vec![ItemId(3)]
         })
     );
-    h.must(retire(&[2, 3], Actor::Person));
+    let h = h.must(retire(&[2, 3], Actor::Person));
     assert_eq!(h.state.ready().count(), 0);
     // Nothing new may wait on it, directly or through what it replaced.
     for dep in [ItemId(1), ItemId(2)] {
         assert_eq!(
-            h.run(Command::ItemAdd {
+            h.answer(&Command::ItemAdd {
                 tag: crate::command::Tag::Open,
                 goal: t("late"),
                 checks: vec![],
@@ -1213,137 +1202,182 @@ fn a_retired_item_is_neither_brought_in_nor_tagged() {
     }
 }
 
+/// A linear congruential generator, as a value: enough to vary a
+/// history, and the same on every run. Each draw gives the generator
+/// after it beside what was drawn.
+#[derive(Clone, Copy)]
+struct Rng(u64);
+
+impl Rng {
+    /// A number below `n`, or 0 where `n` is 0.
+    fn below(self, n: u32) -> (u32, Rng) {
+        let rng = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (((rng >> 33) % u64::from(n.max(1))) as u32, Rng(rng))
+    }
+
+    /// One of the first `items` items.
+    fn item(self, items: u32) -> (ItemId, Rng) {
+        let (n, rng) = self.below(items);
+        (ItemId(n + 1), rng)
+    }
+
+    /// Fewer than `most` of the first `items` items: how many is drawn
+    /// first, then each in turn.
+    fn some_items(self, most: u32, items: u32) -> (Vec<ItemId>, Rng) {
+        let (count, rng) = self.below(most);
+        (0..count).fold((Vec::new(), rng), |(drawn, rng), _| {
+            let (item, rng) = rng.item(items);
+            ([drawn, vec![item]].concat(), rng)
+        })
+    }
+}
+
+/// The harness after one more command of the pseudo-random history
+/// `rng` draws, and the generator after it: an add, a dependency, a
+/// decision, a replacement, an action, a merge or a rework. A command
+/// the core refuses leaves the harness as it was.
+fn random_step(h: Harness, rng: Rng) -> (Harness, Rng) {
+    let items = h.state.items.size() as u32;
+    let (arm, rng) = rng.below(8);
+    match arm {
+        0 | 1 => {
+            let (drawn, rng) = if items == 0 {
+                (vec![], rng)
+            } else {
+                rng.some_items(3, items)
+            };
+            // Each once, in id order.
+            let depends_on = drawn
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let added = h.must(Command::ItemAdd {
+                tag: crate::command::Tag::Open,
+                goal: t("an item"),
+                checks: vec![],
+                depends_on,
+                carries: vec![],
+                reworks: Rework::Unstated,
+            });
+            (added, rng)
+        }
+        2 if items > 0 => {
+            let (item, rng) = rng.item(items);
+            let agent = agent("heron");
+            let claimed = h.after(&Command::Claim {
+                item,
+                agent: agent.clone(),
+            });
+            let released = match claimed {
+                Ok(claimed) => claimed
+                    .must(Command::DecisionRaise {
+                        by: Actor::Agent(agent.clone()),
+                        about: Some(item),
+                        class: DecisionClass::Mechanical,
+                        question: t("q"),
+                        options: vec![t("a"), t("b")],
+                        recommended: 0,
+                        rationale: t("r"),
+                    })
+                    .must(Command::Release {
+                        item,
+                        by: Actor::Agent(agent),
+                    }),
+                Err(_) => h,
+            };
+            (released, rng)
+        }
+        3 if items > 1 => {
+            // Refused when the pair is not allowed; either
+            // way the index must still match.
+            let (item, rng) = rng.item(items);
+            let (by, rng) = rng.item(items);
+            (h.tried(&supersede(item, by, Actor::Person)), rng)
+        }
+        4 if items > 0 => {
+            // Refused when an item cannot take it.
+            let (blocks, rng) = rng.some_items(2, items);
+            let (informs, rng) = rng.some_items(3, items);
+            let raised = h.tried(&Command::RaiseAction {
+                by: Actor::Person,
+                what: t("do it"),
+                done_when: t("done"),
+                blocks,
+                informs,
+            });
+            (raised, rng)
+        }
+        5 if !h.state.actions.is_empty() => {
+            let (n, rng) = rng.below(h.state.actions.size() as u32);
+            let done = h.tried(&Command::ActionDone {
+                action: crate::ids::ActionId(n + 1),
+                by: Actor::Person,
+                evidence: vec![],
+                note: Some(t("did it")),
+            });
+            (done, rng)
+        }
+        6 if items > 0 => {
+            // Merged where it can be, so that it can be reworked.
+            let (item, rng) = rng.item(items);
+            let by = agent("heron");
+            let merged = h
+                .tried(&Command::Claim {
+                    item,
+                    agent: by.clone(),
+                })
+                .tried(&Command::Done {
+                    item,
+                    by,
+                    evidence: vec![evidence(1)],
+                })
+                .tried(&Command::Merge {
+                    item,
+                    commit: CommitHash(format!("c{item}")),
+                });
+            (merged, rng)
+        }
+        7 if items > 0 => {
+            // Refused unless the item it names has merged.
+            let (item, rng) = rng.item(items);
+            (h.tried(&rework_of(item)), rng)
+        }
+        _ => (h, rng),
+    }
+}
+
 /// The reverse index is a second copy of facts the log already
 /// holds, so it is checked against a full scan after every command
 /// of a long pseudo-random history of adds, dependencies, decisions
 /// and replacements, and against a fresh fold of the log.
 #[test]
 fn the_reverse_index_always_matches_a_scan() {
-    let mut reworked = 0;
-    for seed in 1..=20u64 {
-        let mut rng = seed;
-        let mut next = |n: u32| {
-            // A linear congruential generator: enough to vary the
-            // history, and the same on every run.
-            rng = rng
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((rng >> 33) % u64::from(n.max(1))) as u32
-        };
-        let mut h = Harness::new();
-        h.must(Command::PhaseOpen {
-            goal: t("index"),
-            move_on: false,
-            branch: None,
-        });
-        for _ in 0..100 {
-            let items = h.state.items.len() as u32;
-            match next(8) {
-                0 | 1 => {
-                    let depends_on = if items == 0 {
-                        vec![]
-                    } else {
-                        (0..next(3)).map(|_| ItemId(next(items) + 1)).collect()
-                    };
-                    let mut depends_on: Vec<ItemId> = depends_on;
-                    depends_on.sort();
-                    depends_on.dedup();
-                    h.must(Command::ItemAdd {
-                        tag: crate::command::Tag::Open,
-                        goal: t("an item"),
-                        checks: vec![],
-                        depends_on,
-                        carries: vec![],
-                        reworks: Rework::Unstated,
-                    });
-                }
-                2 if items > 0 => {
-                    let item = ItemId(next(items) + 1);
-                    let agent = agent("heron");
-                    if h.run(Command::Claim {
-                        item,
-                        agent: agent.clone(),
-                    })
-                    .is_ok()
-                    {
-                        h.must(Command::DecisionRaise {
-                            by: Actor::Agent(agent.clone()),
-                            about: Some(item),
-                            class: DecisionClass::Mechanical,
-                            question: t("q"),
-                            options: vec![t("a"), t("b")],
-                            recommended: 0,
-                            rationale: t("r"),
-                        });
-                        h.must(Command::Release {
-                            item,
-                            by: Actor::Agent(agent),
-                        });
-                    }
-                }
-                3 if items > 1 => {
-                    // Refused when the pair is not allowed; either
-                    // way the index must still match.
-                    let _ = h.run(supersede(
-                        ItemId(next(items) + 1),
-                        ItemId(next(items) + 1),
-                        Actor::Person,
-                    ));
-                }
-                4 if items > 0 => {
-                    // Refused when an item cannot take it.
-                    let _ = h.run(Command::RaiseAction {
-                        by: Actor::Person,
-                        what: t("do it"),
-                        done_when: t("done"),
-                        blocks: (0..next(2)).map(|_| ItemId(next(items) + 1)).collect(),
-                        informs: (0..next(3)).map(|_| ItemId(next(items) + 1)).collect(),
-                    });
-                }
-                5 if !h.state.actions.is_empty() => {
-                    let n = h.state.actions.len() as u32;
-                    let _ = h.run(Command::ActionDone {
-                        action: crate::ids::ActionId(next(n) + 1),
-                        by: Actor::Person,
-                        evidence: vec![],
-                        note: Some(t("did it")),
-                    });
-                }
-                6 if items > 0 => {
-                    // Merged where it can be, so that it can be reworked.
-                    let item = ItemId(next(items) + 1);
-                    let by = agent("heron");
-                    let _ = h.run(Command::Claim {
-                        item,
-                        agent: by.clone(),
-                    });
-                    let _ = h.run(Command::Done {
-                        item,
-                        by,
-                        evidence: vec![evidence(1)],
-                    });
-                    let _ = h.run(Command::Merge {
-                        item,
-                        commit: CommitHash(format!("c{item}")),
-                    });
-                }
-                7 if items > 0 => {
-                    // Refused unless the item it names has merged.
-                    let _ = h.run(rework_of(ItemId(next(items) + 1)));
-                }
-                _ => {}
-            }
-            assert_eq!(h.state.check_index(), Ok(()), "seed {seed}");
-        }
-        assert!(
-            !h.state.index.replaced.is_empty()
-                && !h.state.index.dependents.is_empty()
-                && !h.state.index.actions_about.is_empty(),
-            "seed {seed} exercised too little"
-        );
-        reworked += h.state.index.reworked_by.len();
-        assert_eq!(State::fold(&h.log).unwrap(), h.state, "seed {seed}");
-    }
+    let reworked: usize = (1..=20u64)
+        .map(|seed| {
+            let opened = Harness::new().must(Command::PhaseOpen {
+                goal: t("index"),
+                move_on: false,
+                branch: None,
+            });
+            let (h, _) = (0..100).fold((opened, Rng(seed)), |(h, rng), _| {
+                let (h, rng) = random_step(h, rng);
+                assert_eq!(h.state.check_index(), Ok(()), "seed {seed}");
+                (h, rng)
+            });
+            assert!(
+                !h.state.index.replaced.is_empty()
+                    && !h.state.index.dependents.is_empty()
+                    && !h.state.index.actions_about.is_empty(),
+                "seed {seed} exercised too little"
+            );
+            assert_eq!(State::fold(&h.log).unwrap(), h.state, "seed {seed}");
+            h.state.index.reworked_by.size()
+        })
+        .sum();
     assert!(reworked > 0, "no history reworked an item");
 }
 
@@ -1354,18 +1388,21 @@ fn the_reverse_index_always_matches_a_scan() {
 /// followed `reworks` would hold the item back here.
 #[test]
 fn ready_and_the_dependency_walk_ignore_the_rework_link() {
-    let mut h = item_in(ItemStateKind::Ready);
-    h.must(unlinked_item());
-    let fix = *h.state.items.keys().last().unwrap();
-    h.state.items.get_mut(&fix).unwrap().reworks = Some(ItemId(1));
-    assert!(matches!(h.state.items[&ItemId(1)].state, ItemState::Ready));
-    assert!(h.state.ready().any(|i| i.id == fix));
-    assert!(
-        h.state
-            .unlanded_dependencies(&h.state.items[&fix])
-            .is_empty()
-    );
-    assert!(!h.state.dependents(ItemId(1)).contains(&fix));
+    let h = item_in(ItemStateKind::Ready);
+    let h = h.must(unlinked_item());
+    let fix = *h.state.items.last().unwrap().0;
+    let linked = crate::primitives::Item {
+        reworks: Some(ItemId(1)),
+        ..h.state.items[&fix].clone()
+    };
+    let state = State {
+        items: h.state.items.insert(fix, linked),
+        ..h.state
+    };
+    assert!(matches!(state.items[&ItemId(1)].state, ItemState::Ready));
+    assert!(state.ready().any(|i| i.id == fix));
+    assert!(state.unlanded_dependencies(&state.items[&fix]).is_empty());
+    assert!(!state.dependents(ItemId(1)).contains(&fix));
 }
 
 /// An item added with no link of any kind.
@@ -1382,16 +1419,22 @@ fn unlinked_item() -> Command {
 
 #[test]
 fn a_wrong_index_is_caught() {
-    let mut h = item_in(ItemStateKind::Ready);
-    h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
+    let h = item_in(ItemStateKind::Ready);
+    let h = h.must(supersede(ItemId(1), ItemId(2), Actor::Person));
     assert_eq!(h.state.check_index(), Ok(()));
-    h.state.index.replaced.clear();
-    assert!(h.state.check_index().is_err());
+    let wrong = State {
+        index: crate::state::Index {
+            replaced: Default::default(),
+            ..h.state.index.clone()
+        },
+        ..h.state
+    };
+    assert!(wrong.check_index().is_err());
 }
 
 #[test]
 fn a_paused_seat_finishes_what_it_holds_and_takes_nothing_new() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     let heron = agent("heron");
     let pause = |actor| Command::Pause {
         seats: vec![agent("heron"), agent("wren")],
@@ -1399,40 +1442,40 @@ fn a_paused_seat_finishes_what_it_holds_and_takes_nothing_new() {
         actor,
     };
     assert_eq!(
-        h.run(pause(Actor::Agent(heron.clone()))),
+        h.answer(&pause(Actor::Agent(heron.clone()))),
         Err(Refusal::SeatControlIsForThePerson)
     );
-    h.must(pause(Actor::Person));
+    let h = h.must(pause(Actor::Person));
     // What it holds, it finishes.
-    h.must(Command::Done {
+    let h = h.must(Command::Done {
         item: ItemId(1),
         by: heron.clone(),
         evidence: vec![evidence(1)],
     });
-    h.must(Command::Merge {
+    let h = h.must(Command::Merge {
         item: ItemId(1),
         commit: CommitHash("abc".into()),
     });
     // Nothing new: no claim, and no audit for the paused auditor.
     assert_eq!(
-        h.run(Command::Claim {
+        h.answer(&Command::Claim {
             item: ItemId(2),
             agent: heron.clone()
         }),
         Err(Refusal::SeatPaused(heron.clone()))
     );
     assert_eq!(
-        h.run(Command::Audit {
+        h.answer(&Command::Audit {
             item: ItemId(1),
             by: agent("wren")
         }),
         Err(Refusal::SeatPaused(agent("wren")))
     );
-    h.must(Command::Resume {
+    let h = h.must(Command::Resume {
         seats: vec![heron.clone()],
         actor: Actor::Person,
     });
-    h.must(Command::Claim {
+    let h = h.must(Command::Claim {
         item: ItemId(2),
         agent: heron,
     });
@@ -1442,7 +1485,7 @@ fn a_paused_seat_finishes_what_it_holds_and_takes_nothing_new() {
 
 #[test]
 fn a_pause_says_how_far_the_seat_goes_and_a_resume_forgets_it() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     let heron = agent("heron");
     let pause = |at| Command::Pause {
         seats: vec![agent("heron")],
@@ -1450,14 +1493,14 @@ fn a_pause_says_how_far_the_seat_goes_and_a_resume_forgets_it() {
         actor: Actor::Person,
     };
     assert_eq!(h.state.stop_at(&heron), None);
-    h.must(pause(StopAt::Commit));
+    let h = h.must(pause(StopAt::Commit));
     assert_eq!(h.state.stop_at(&heron), Some(StopAt::Commit));
-    h.must(pause(StopAt::Now));
+    let h = h.must(pause(StopAt::Now));
     assert_eq!(h.state.stop_at(&heron), Some(StopAt::Now));
-    h.must(pause(StopAt::Claim));
+    let h = h.must(pause(StopAt::Claim));
     assert_eq!(h.state.stop_at(&heron), Some(StopAt::Claim));
-    h.must(pause(StopAt::Commit));
-    h.must(Command::Resume {
+    let h = h.must(pause(StopAt::Commit));
+    let h = h.must(Command::Resume {
         seats: vec![heron.clone()],
         actor: Actor::Person,
     });
@@ -1471,7 +1514,7 @@ fn a_pause_says_how_far_the_seat_goes_and_a_resume_forgets_it() {
 /// merge may start.
 #[test]
 fn a_merge_waits_for_up_only_while_its_seat_is_paused_at_its_commit() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     let heron = agent("heron");
     assert_eq!(merge_may_start(&h.state, &heron, ItemId(1)), Ok(()));
     let pause = |at| Command::Pause {
@@ -1479,7 +1522,7 @@ fn a_merge_waits_for_up_only_while_its_seat_is_paused_at_its_commit() {
         at,
         actor: Actor::Person,
     };
-    h.must(pause(StopAt::Commit));
+    let h = h.must(pause(StopAt::Commit));
     let refused = merge_may_start(&h.state, &heron, ItemId(1)).unwrap_err();
     assert_eq!(
         refused,
@@ -1493,26 +1536,27 @@ fn a_merge_waits_for_up_only_while_its_seat_is_paused_at_its_commit() {
         "refused: heron is paused by the person at its commit: the commit of I-1 is kept, and \
          its merge waits for `ris up heron`"
     );
-    for at in [StopAt::Claim, StopAt::Now] {
-        h.must(pause(at));
+    [StopAt::Claim, StopAt::Now].into_iter().fold(h, |h, at| {
+        let h = h.must(pause(at));
         assert_eq!(
             merge_may_start(&h.state, &heron, ItemId(1)),
             Ok(()),
             "{at:?}"
         );
-    }
+        h
+    });
 }
 
 #[test]
 fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     let heron = agent("heron");
-    h.must(Command::Pause {
+    let h = h.must(Command::Pause {
         seats: vec![heron.clone()],
         at: StopAt::Commit,
         actor: Actor::Person,
     });
-    h.must(Command::Up {
+    let h = h.must(Command::Up {
         seats: vec![heron.clone()],
         finish: true,
         actor: Actor::Person,
@@ -1521,7 +1565,7 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
     // supervisor to start it.
     assert_eq!(h.state.stop_at(&heron), None);
     assert!(h.state.brought_up.contains(&heron));
-    h.must(Command::RunStart {
+    let h = h.must(Command::RunStart {
         seat: heron.clone(),
         actor: Actor::Person,
         runner: t("claude"),
@@ -1530,19 +1574,19 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
         process: None,
     });
     // What it holds it finishes; nothing new does it take.
-    h.must(Command::Done {
+    let h = h.must(Command::Done {
         item: ItemId(1),
         by: heron.clone(),
         evidence: vec![evidence(1)],
     });
     assert_eq!(
-        h.run(Command::Claim {
+        h.answer(&Command::Claim {
             item: ItemId(2),
             agent: heron.clone()
         }),
         Err(Refusal::SeatPaused(heron.clone()))
     );
-    h.must(Command::RunStop {
+    let h = h.must(Command::RunStop {
         seat: heron.clone(),
         actor: Actor::Person,
         status: Some(0),
@@ -1551,11 +1595,11 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
     assert_eq!(h.state.stop_at(&heron), Some(StopAt::Claim));
     assert!(h.state.finishing.is_empty());
     // A plain bringing up after a resume lets it take work again.
-    h.must(Command::Resume {
+    let h = h.must(Command::Resume {
         seats: vec![heron.clone()],
         actor: Actor::Person,
     });
-    h.must(Command::Up {
+    let h = h.must(Command::Up {
         seats: vec![heron.clone()],
         finish: false,
         actor: Actor::Person,
@@ -1566,7 +1610,7 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
 
 #[test]
 fn a_person_action_blocks_or_informs_and_only_the_person_does_it() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     let heron = Actor::Agent(agent("heron"));
     let raise = |by: Actor, blocks: Vec<ItemId>, informs: Vec<ItemId>| Command::RaiseAction {
         by,
@@ -1579,13 +1623,13 @@ fn a_person_action_blocks_or_informs_and_only_the_person_does_it() {
     let before = h.log.len();
     for (blocks, informs) in [(vec![ItemId(1)], vec![]), (vec![], vec![ItemId(2)])] {
         assert_eq!(
-            h.run(raise(heron.clone(), blocks, informs)),
+            h.answer(&raise(heron.clone(), blocks, informs)),
             Err(Refusal::RaiseActionIsForThePerson)
         );
     }
     assert_eq!(h.log.len(), before);
     assert_eq!(
-        h.run(Command::RaiseAction {
+        h.answer(&Command::RaiseAction {
             by: Actor::Person,
             what: t(" "),
             done_when: t("x"),
@@ -1595,7 +1639,7 @@ fn a_person_action_blocks_or_informs_and_only_the_person_does_it() {
         Err(Refusal::MalformedAction)
     );
     // The person raises it: I-1 (claimed) is set aside, I-2 proceeds.
-    h.must(raise(Actor::Person, vec![ItemId(1)], vec![ItemId(2)]));
+    let h = h.must(raise(Actor::Person, vec![ItemId(1)], vec![ItemId(2)]));
     let a = crate::ids::ActionId(1);
     assert_eq!(
         h.state.items[&ItemId(1)].state,
@@ -1606,7 +1650,7 @@ fn a_person_action_blocks_or_informs_and_only_the_person_does_it() {
     assert_eq!(h.state.items[&ItemId(2)].state, ItemState::Ready);
     assert_eq!(h.state.actions_about(ItemId(2)), &[a]);
     // A second action also blocks I-1: both must clear.
-    h.must(Command::RaiseAction {
+    let h = h.must(Command::RaiseAction {
         by: Actor::Person,
         what: t("run the trial"),
         done_when: t("the transcript is attached"),
@@ -1620,23 +1664,23 @@ fn a_person_action_blocks_or_informs_and_only_the_person_does_it() {
         note: note.map(t),
     };
     assert_eq!(
-        h.run(done(a, heron, Some("done"))),
+        h.answer(&done(a, heron, Some("done"))),
         Err(Refusal::ActionIsForThePerson(a))
     );
     assert_eq!(
-        h.run(done(a, Actor::Person, None)),
+        h.answer(&done(a, Actor::Person, None)),
         Err(Refusal::ActionNeedsResult(a))
     );
-    h.must(done(a, Actor::Person, Some("rook added")));
+    let h = h.must(done(a, Actor::Person, Some("rook added")));
     assert!(matches!(
         h.state.items[&ItemId(1)].state,
         ItemState::Blocked { .. }
     ));
     assert!(matches!(
-        h.run(done(a, Actor::Person, Some("again"))),
+        h.answer(&done(a, Actor::Person, Some("again"))),
         Err(Refusal::IllegalActionTransition { .. })
     ));
-    h.must(done(crate::ids::ActionId(2), Actor::Person, Some("ran it")));
+    let h = h.must(done(crate::ids::ActionId(2), Actor::Person, Some("ran it")));
     assert_eq!(h.state.items[&ItemId(1)].state, ItemState::Ready);
     assert_eq!(h.state.check_index(), Ok(()));
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
@@ -1677,8 +1721,8 @@ fn a_decision_and_an_action_together_must_both_clear() {
     let d = DecisionId(1);
     for decision_first in [true, false] {
         // I-1 is claimed and set aside on D-1, a substantive decision.
-        let mut h = item_in(ItemStateKind::Blocked);
-        h.must(Command::RaiseAction {
+        let h = item_in(ItemStateKind::Blocked);
+        let h = h.must(Command::RaiseAction {
             by: Actor::Person,
             what: t("run the trial"),
             done_when: t("the transcript is attached"),
@@ -1708,13 +1752,13 @@ fn a_decision_and_an_action_together_must_both_clear() {
         } else {
             (done, decide, Blocker::Decision(d))
         };
-        h.must(first);
+        let h = h.must(first);
         assert_eq!(
             h.state.items[&ItemId(1)].state,
             ItemState::Blocked { on: vec![left] },
             "decision first: {decision_first}"
         );
-        h.must(second);
+        let h = h.must(second);
         assert_eq!(h.state.items[&ItemId(1)].state, ItemState::Ready);
         assert_eq!(h.state.check_index(), Ok(()));
         assert_eq!(State::fold(&h.log).unwrap(), h.state);
@@ -1723,7 +1767,7 @@ fn a_decision_and_an_action_together_must_both_clear() {
 
 #[test]
 fn a_worker_that_began_is_recorded_for_an_item_the_log_holds_in_any_state() {
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     let begin = |item, kind| Command::WorkBegin {
         item: ItemId(item),
         kind,
@@ -1733,7 +1777,7 @@ fn a_worker_that_began_is_recorded_for_an_item_the_log_holds_in_any_state() {
     // I-1 is ready: the command the worker goes on to run refuses what
     // it refuses, and the worker is in the log whichever it is.
     let before = h.state.clone();
-    h.must(begin(1, WorkKind::Done));
+    let h = h.must(begin(1, WorkKind::Done));
     assert_eq!(
         h.log.last().unwrap().structure,
         Structure::WorkBegun {
@@ -1743,9 +1787,9 @@ fn a_worker_that_began_is_recorded_for_an_item_the_log_holds_in_any_state() {
             process: Process { id: 41, group: 40 },
         }
     );
-    h.must(begin(1, WorkKind::Merge));
+    let h = h.must(begin(1, WorkKind::Merge));
     assert_eq!(
-        h.run(begin(99, WorkKind::Done)),
+        h.answer(&begin(99, WorkKind::Done)),
         Err(Refusal::UnknownItem(ItemId(99)))
     );
     // Nothing in the state depends on it but the length of the log.
@@ -1755,7 +1799,7 @@ fn a_worker_that_began_is_recorded_for_an_item_the_log_holds_in_any_state() {
 
 #[test]
 fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     let start = |actor| Command::RunStart {
         seat: agent("rook"),
         actor,
@@ -1765,10 +1809,10 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         process: Some(Process { id: 41, group: 41 }),
     };
     assert_eq!(
-        h.run(start(Actor::Agent(agent("heron")))),
+        h.answer(&start(Actor::Agent(agent("heron")))),
         Err(Refusal::SeatControlIsForThePerson)
     );
-    h.must(start(Actor::Person));
+    let h = h.must(start(Actor::Person));
     // The event records what the run was given, and nothing it was not.
     let started = h.log.last().unwrap();
     let said = |field| started.text_field(field).map(|t| t.as_str().to_owned());
@@ -1784,7 +1828,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         }
     ));
     assert!(matches!(
-        h.run(start(Actor::Person)),
+        h.answer(&start(Actor::Person)),
         Err(Refusal::AlreadyRunning { .. })
     ));
     let stop = Command::RunStop {
@@ -1793,15 +1837,15 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         status: Some(0),
         usage: None,
     };
-    h.must(stop.clone());
-    assert_eq!(h.run(stop), Err(Refusal::NotRunning(agent("rook"))));
-    h.must(Command::Pause {
+    let h = h.must(stop.clone());
+    assert_eq!(h.answer(&stop), Err(Refusal::NotRunning(agent("rook"))));
+    let h = h.must(Command::Pause {
         seats: vec![agent("rook")],
         at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(
-        h.run(start(Actor::Person)),
+        h.answer(&start(Actor::Person)),
         Err(Refusal::SeatPaused(agent("rook")))
     );
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
@@ -1809,31 +1853,32 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
 
 #[test]
 fn a_run_start_names_the_items_its_seat_holds() {
-    let mut h = with_phase_and_item();
-    for goal in ["second", "third", "fourth"] {
-        h.must(Command::ItemAdd {
-            tag: crate::command::Tag::Open,
-            goal: t(goal),
-            checks: vec![CheckId("test".into())],
-            depends_on: vec![],
-            carries: vec![],
-            reworks: Rework::Unstated,
+    let h = ["second", "third", "fourth"]
+        .into_iter()
+        .fold(with_phase_and_item(), |h, goal| {
+            h.must(Command::ItemAdd {
+                tag: crate::command::Tag::Open,
+                goal: t(goal),
+                checks: vec![CheckId("test".into())],
+                depends_on: vec![],
+                carries: vec![],
+                reworks: Rework::Unstated,
+            })
         });
-    }
     let claim = |n, by| Command::Claim {
         item: ItemId(n),
         agent: agent(by),
     };
     // rook holds I-1, claimed, and I-2, done and not merged; I-3 is
     // another seat's, and I-4 nobody's.
-    h.must(claim(1, "rook"));
-    h.must(claim(2, "rook"));
-    h.must(Command::Done {
+    let h = h.must(claim(1, "rook"));
+    let h = h.must(claim(2, "rook"));
+    let h = h.must(Command::Done {
         item: ItemId(2),
         by: agent("rook"),
         evidence: vec![evidence(1)],
     });
-    h.must(claim(3, "heron"));
+    let h = h.must(claim(3, "heron"));
     let start = |seat| Command::RunStart {
         seat: agent(seat),
         actor: Actor::Person,
@@ -1846,17 +1891,17 @@ fn a_run_start_names_the_items_its_seat_holds() {
         Structure::RunStarted { holding, .. } => holding.clone(),
         other => panic!("not a run's start: {other:?}"),
     };
-    h.must(start("rook"));
+    let h = h.must(start("rook"));
     assert_eq!(holding(&h), [ItemId(1), ItemId(2)]);
-    h.must(start("kite"));
+    let h = h.must(start("kite"));
     assert_eq!(holding(&h), [], "a seat that holds nothing names none");
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
 #[test]
 fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
-    let mut h = with_phase_and_item();
-    h.must(Command::RunStart {
+    let h = with_phase_and_item();
+    let h = h.must(Command::RunStart {
         seat: agent("rook"),
         actor: Actor::Person,
         runner: t("claude"),
@@ -1883,7 +1928,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         shares: vec![],
     };
     let before = h.log.len();
-    h.must(Command::RunStop {
+    let h = h.must(Command::RunStop {
         seat: agent("rook"),
         actor: Actor::Person,
         status: Some(0),
@@ -1920,8 +1965,8 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
 
 #[test]
 fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
-    let mut h = with_phase_and_item();
-    h.must(Command::RunStart {
+    let h = with_phase_and_item();
+    let h = h.must(Command::RunStart {
         seat: agent("rook"),
         actor: Actor::Person,
         runner: t("claude"),
@@ -1947,7 +1992,7 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         ],
     );
     let before = h.log.len();
-    h.must(Command::RunStop {
+    let h = h.must(Command::RunStop {
         seat: agent("rook"),
         actor: Actor::Person,
         status: Some(0),
@@ -1997,11 +2042,11 @@ fn a_seat_has_in_hand_what_it_claimed_and_what_it_finished_until_the_merge() {
 #[test]
 fn a_done_item_of_a_closed_phase_is_not_in_hand() {
     let heron = agent("heron");
-    let mut h = item_in(ItemStateKind::Done);
+    let h = item_in(ItemStateKind::Done);
     assert_eq!(h.state.held_by(&heron), [ItemId(1)]);
-    h.must(Command::PhaseClose);
+    let h = h.must(Command::PhaseClose);
     assert!(h.state.held_by(&heron).is_empty(), "with no phase open");
-    h.must(Command::PhaseOpen {
+    let h = h.must(Command::PhaseOpen {
         goal: t("next"),
         move_on: false,
         branch: None,
@@ -2027,9 +2072,9 @@ fn rework_of(reworked: ItemId) -> Command {
 
 #[test]
 fn an_item_names_the_merged_work_it_reworks_and_is_not_held_back() {
-    let mut h = item_in(ItemStateKind::Merged);
-    h.must(rework_of(ItemId(1)));
-    let rework = *h.state.items.keys().last().unwrap();
+    let h = item_in(ItemStateKind::Merged);
+    let h = h.must(rework_of(ItemId(1)));
+    let rework = *h.state.items.last().unwrap().0;
     assert_eq!(h.state.items[&rework].reworks, Some(ItemId(1)));
     assert!(h.state.items[&rework].depends_on.is_empty());
     assert_eq!(h.state.reworked_by(ItemId(1)), [rework]);
@@ -2048,16 +2093,16 @@ fn reworking_an_item_that_has_not_merged_is_refused() {
         ItemStateKind::Claimed,
         ItemStateKind::Done,
     ] {
-        let mut h = item_in(kind);
+        let h = item_in(kind);
         assert_eq!(
-            h.run(rework_of(ItemId(1))),
+            h.answer(&rework_of(ItemId(1))),
             Err(Refusal::ReworksUnmerged(ItemId(1))),
             "{kind:?}"
         );
     }
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     assert_eq!(
-        h.run(rework_of(ItemId(9))),
+        h.answer(&rework_of(ItemId(9))),
         Err(Refusal::UnknownItem(ItemId(9)))
     );
 }
@@ -2065,21 +2110,21 @@ fn reworking_an_item_that_has_not_merged_is_refused() {
 /// I-1 merged and I-2 ready, with three messages from an auditor: M-1 a
 /// finding about I-1, M-2 a question about I-1, M-3 a finding about I-2.
 fn findings_sent() -> Harness {
-    let mut h = item_in(ItemStateKind::Merged);
-    for (kind, about) in [
+    [
         (MessageKind::Finding, 1),
         (MessageKind::Question, 1),
         (MessageKind::Finding, 2),
-    ] {
+    ]
+    .into_iter()
+    .fold(item_in(ItemStateKind::Merged), |h, (kind, about)| {
         h.must(Command::MessageSend {
             from: Actor::Agent(agent("wren")),
             to: agent("heron"),
             kind,
             about: Some(ItemId(about)),
             body: t("what was seen"),
-        });
-    }
-    h
+        })
+    })
 }
 
 /// An item with `goal`, saying `reworks` of the work it corrects.
@@ -2096,9 +2141,9 @@ fn add_saying(goal: &str, reworks: Rework) -> Command {
 
 #[test]
 fn an_item_naming_a_finding_about_merged_work_says_whether_it_reworks_it() {
-    let mut h = findings_sent();
+    let h = findings_sent();
     assert_eq!(
-        h.run(add_saying("Fix what M-1 found.", Rework::Unstated)),
+        h.answer(&add_saying("Fix what M-1 found.", Rework::Unstated)),
         Err(Refusal::FindingNotReworked {
             message: MessageId(1),
             item: ItemId(1)
@@ -2106,17 +2151,17 @@ fn an_item_naming_a_finding_about_merged_work_says_whether_it_reworks_it() {
     );
     // The first id the goal names that is such a finding is the one named.
     assert_eq!(
-        h.run(add_saying("M-2, M-3 and M-1", Rework::Unstated)),
+        h.answer(&add_saying("M-2, M-3 and M-1", Rework::Unstated)),
         Err(Refusal::FindingNotReworked {
             message: MessageId(1),
             item: ItemId(1)
         })
     );
-    h.must(add_saying("Fix what M-1 found.", Rework::Of(ItemId(1))));
-    let reworking = *h.state.items.keys().last().unwrap();
+    let h = h.must(add_saying("Fix what M-1 found.", Rework::Of(ItemId(1))));
+    let reworking = *h.state.items.last().unwrap().0;
     assert_eq!(h.state.items[&reworking].reworks, Some(ItemId(1)));
-    h.must(add_saying("Test what M-1 found.", Rework::Disclaimed));
-    let disclaiming = *h.state.items.keys().last().unwrap();
+    let h = h.must(add_saying("Test what M-1 found.", Rework::Disclaimed));
+    let disclaiming = *h.state.items.last().unwrap().0;
     assert_ne!(disclaiming, reworking);
     assert_eq!(h.state.items[&disclaiming].reworks, None);
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
@@ -2153,35 +2198,40 @@ fn a_spot_finding_citing_a_finding_about_merged_work_reworks_only_what_it_is_abo
     // ris audit --pick has no --reworks or --no-rework, so the rule an
     // item add keeps cannot refuse it: it reworks the item --about names
     // where that has merged, and otherwise nothing.
-    let mut h = findings_sent();
-    h.must(first_spot_pick());
+    let h = findings_sent();
+    let h = h.must(first_spot_pick());
     let pick = h.log.last().unwrap().seq;
-    for (about, reworks) in [
+    let h = [
         (None, None),
         (Some(ItemId(2)), None),
         (Some(ItemId(1)), Some(ItemId(1))),
-    ] {
-        h.must(spot_finding(pick, about, "Read again what M-1 found."));
-        let added = *h.state.items.keys().last().unwrap();
+    ]
+    .into_iter()
+    .fold(h, |h, (about, reworks)| {
+        let h = h.must(spot_finding(pick, about, "Read again what M-1 found."));
+        let added = *h.state.items.last().unwrap().0;
         assert_eq!(h.state.items[&added].reworks, reworks, "{about:?}");
-    }
+        h
+    });
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
 #[test]
 fn an_item_naming_no_finding_about_merged_work_is_added_as_before() {
-    let mut h = findings_sent();
-    for goal in [
+    [
         "a question about merged work: M-2",
         "a finding about work not merged: M-3",
         "a message the log does not hold: M-9",
         "the input form of a finding's id, m1",
         "Fix: a finding, with no id",
-    ] {
-        h.must(add_saying(goal, Rework::Unstated));
-        let added = *h.state.items.keys().last().unwrap();
+    ]
+    .into_iter()
+    .fold(findings_sent(), |h, goal| {
+        let h = h.must(add_saying(goal, Rework::Unstated));
+        let added = *h.state.items.last().unwrap().0;
         assert_eq!(h.state.items[&added].reworks, None, "{goal}");
-    }
+        h
+    });
 }
 
 #[test]
@@ -2254,8 +2304,8 @@ fn a_run_used_event_with_no_name_left_out_serialises_as_before() {
 
 #[test]
 fn dependencies_must_merge_before_a_claim() {
-    let mut h = with_phase_and_item();
-    h.must(Command::ItemAdd {
+    let h = with_phase_and_item();
+    let h = h.must(Command::ItemAdd {
         tag: crate::command::Tag::Open,
         goal: t("second"),
         checks: vec![],
@@ -2265,7 +2315,7 @@ fn dependencies_must_merge_before_a_claim() {
     });
     assert_eq!(h.state.ready().count(), 1);
     assert_eq!(
-        h.run(Command::Claim {
+        h.answer(&Command::Claim {
             item: ItemId(2),
             agent: agent("wren")
         }),
@@ -2274,16 +2324,16 @@ fn dependencies_must_merge_before_a_claim() {
             waiting_on: vec![ItemId(1)]
         })
     );
-    h.must(Command::Claim {
+    let h = h.must(Command::Claim {
         item: ItemId(1),
         agent: agent("heron"),
     });
-    h.must(Command::Done {
+    let h = h.must(Command::Done {
         item: ItemId(1),
         by: agent("heron"),
         evidence: vec![evidence(1)],
     });
-    h.must(Command::Merge {
+    let h = h.must(Command::Merge {
         item: ItemId(1),
         commit: CommitHash("abc".into()),
     });
@@ -2295,15 +2345,15 @@ fn dependencies_must_merge_before_a_claim() {
 
 #[test]
 fn phases_follow_their_table() {
-    let mut h = Harness::new();
-    assert_eq!(h.run(Command::PhaseClose), Err(Refusal::NoOpenPhase));
-    h.must(Command::PhaseOpen {
+    let h = Harness::new();
+    assert_eq!(h.answer(&Command::PhaseClose), Err(Refusal::NoOpenPhase));
+    let h = h.must(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
     assert_eq!(
-        h.run(Command::PhaseOpen {
+        h.answer(&Command::PhaseOpen {
             goal: t("two"),
             move_on: false,
             branch: None,
@@ -2311,13 +2361,13 @@ fn phases_follow_their_table() {
         Err(Refusal::PhaseAlreadyOpen)
     );
     let head_before_close = h.state.head;
-    h.must(Command::PhaseClose);
+    let h = h.must(Command::PhaseClose);
     let PhaseState::Closed { report } = h.state.phases[&PhaseId(1)].state else {
         panic!("phase should be closed");
     };
     assert_eq!(report, report_hash(&Hash::ZERO, &head_before_close));
     assert_eq!(h.state.last_report, report);
-    h.must(Command::PhaseOpen {
+    let h = h.must(Command::PhaseOpen {
         goal: t("two"),
         move_on: false,
         branch: None,
@@ -2342,17 +2392,17 @@ fn a_review_stands_until_the_phase_merges_again() {
         by,
         tip: Some(CommitHash(tip.into())),
     };
-    let mut h = Harness::new();
+    let h = Harness::new();
     assert_eq!(
-        h.run(review(Actor::Person, "a1")),
+        h.answer(&review(Actor::Person, "a1")),
         Err(Refusal::NoOpenPhase)
     );
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     assert_eq!(
-        h.run(review(Actor::Agent(agent("heron")), "a1")),
+        h.answer(&review(Actor::Agent(agent("heron")), "a1")),
         Err(Refusal::ReviewIsForThePerson)
     );
-    h.must(review(Actor::Person, "a1"));
+    let h = h.must(review(Actor::Person, "a1"));
     let r = &h.state.reviews[&PhaseId(1)];
     assert_eq!(r.tip, Some(CommitHash("a1".into())));
     assert!(matches!(
@@ -2364,23 +2414,23 @@ fn a_review_stands_until_the_phase_merges_again() {
     ));
     assert_eq!(r.at, h.state.len);
     // Reviewed again, the later one stands.
-    h.must(review(Actor::Person, "b2"));
+    let h = h.must(review(Actor::Person, "b2"));
     assert_eq!(
         h.state.reviews[&PhaseId(1)].tip,
         Some(CommitHash("b2".into()))
     );
     // A merge moves the phase on: the review no longer covers it.
-    h.must(Command::Claim {
+    let h = h.must(Command::Claim {
         item: ItemId(1),
         agent: agent("heron"),
     });
-    h.must(Command::Done {
+    let h = h.must(Command::Done {
         item: ItemId(1),
         by: agent("heron"),
         evidence: vec![evidence(1)],
     });
     assert!(h.state.reviews.contains_key(&PhaseId(1)));
-    h.must(Command::Merge {
+    let h = h.must(Command::Merge {
         item: ItemId(1),
         commit: CommitHash("c3".into()),
     });
@@ -2416,30 +2466,30 @@ fn phases(h: &Harness, item: u32) -> (Option<PhaseId>, Option<PhaseId>) {
 #[test]
 fn an_item_is_added_with_no_phase_open_and_has_none() {
     // Before any phase, and between two.
-    let mut h = Harness::new();
-    h.must(add(Tag::Open));
+    let h = Harness::new();
+    let h = h.must(add(Tag::Open));
     assert_eq!(phases(&h, 1), (None, None));
     assert!(matches!(
         h.log.last().unwrap().structure,
         Structure::ItemAdded { phase: None, .. }
     ));
-    h.must(Command::PhaseOpen {
+    let h = h.must(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
-    h.must(Command::PhaseClose);
-    h.must(add(Tag::Open));
+    let h = h.must(Command::PhaseClose);
+    let h = h.must(add(Tag::Open));
     assert_eq!(phases(&h, 2), (None, None));
     // Neither is in the phase that opens next: nothing tagged them.
-    h.must(Command::PhaseOpen {
+    let h = h.must(Command::PhaseOpen {
         goal: t("two"),
         move_on: false,
         branch: None,
     });
     assert_eq!(phases(&h, 1), (None, None));
     assert_eq!(
-        h.run(Command::Claim {
+        h.answer(&Command::Claim {
             item: ItemId(1),
             agent: agent("heron"),
         }),
@@ -2453,113 +2503,112 @@ fn an_item_is_added_with_no_phase_open_and_has_none() {
 
 #[test]
 fn an_item_is_added_tagged_for_the_open_phase_a_later_one_or_none() {
-    let mut h = Harness::new();
-    h.must(Command::PhaseOpen {
+    let h = Harness::new();
+    let h = h.must(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
-    h.must(Command::PhaseClose);
-    h.must(Command::PhaseOpen {
+    let h = h.must(Command::PhaseClose);
+    let h = h.must(Command::PhaseOpen {
         goal: t("two"),
         move_on: false,
         branch: None,
     });
     // Where it was added is the open phase, whatever the tag.
-    h.must(add(Tag::Phase(PhaseId(2))));
+    let h = h.must(add(Tag::Phase(PhaseId(2))));
     assert_eq!(phases(&h, 1), (Some(PhaseId(2)), Some(PhaseId(2))));
-    h.must(add(Tag::Phase(PhaseId(4))));
+    let h = h.must(add(Tag::Phase(PhaseId(4))));
     assert_eq!(phases(&h, 2), (Some(PhaseId(4)), Some(PhaseId(2))));
-    h.must(add(Tag::None));
+    let h = h.must(add(Tag::None));
     assert_eq!(phases(&h, 3), (None, Some(PhaseId(2))));
     // A closed phase takes no more items.
     assert_eq!(
-        h.run(add(Tag::Phase(PhaseId(1)))),
+        h.answer(&add(Tag::Phase(PhaseId(1)))),
         Err(Refusal::PhaseIsClosed(PhaseId(1)))
     );
     // With none open, the phase that was open last is closed too.
-    h.must(Command::PhaseClose);
+    let h = h.must(Command::PhaseClose);
     assert_eq!(
-        h.run(add(Tag::Phase(PhaseId(2)))),
+        h.answer(&add(Tag::Phase(PhaseId(2)))),
         Err(Refusal::PhaseIsClosed(PhaseId(2)))
     );
-    h.must(add(Tag::Phase(PhaseId(3))));
+    let h = h.must(add(Tag::Phase(PhaseId(3))));
     assert_eq!(phases(&h, 4), (Some(PhaseId(3)), None));
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
 #[test]
 fn an_unstarted_item_is_tagged_and_the_open_phase_is_the_persons() {
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     let seat = || Actor::Agent(agent("kestrel"));
-    h.must(add(Tag::None));
+    let h = h.must(add(Tag::None));
     // Into the open phase, or out of it: the person's only.
     assert_eq!(
-        h.run(tag(1, Some(2), seat())),
+        h.answer(&tag(1, Some(2), seat())),
         Err(Refusal::ScopeIsForThePerson(ItemId(1)))
     );
     assert_eq!(
-        h.run(tag(2, Some(1), seat())),
+        h.answer(&tag(2, Some(1), seat())),
         Err(Refusal::ScopeIsForThePerson(ItemId(2)))
     );
     // Between a later phase and none, a seat may.
-    h.must(tag(2, Some(3), seat()));
+    let h = h.must(tag(2, Some(3), seat()));
     assert_eq!(phases(&h, 2), (Some(PhaseId(3)), Some(PhaseId(1))));
     assert_eq!(
-        h.run(tag(2, Some(3), seat())),
+        h.answer(&tag(2, Some(3), seat())),
         Err(Refusal::AlreadyTagged {
             item: ItemId(2),
             phase: Some(PhaseId(3)),
         })
     );
-    h.must(tag(2, None, seat()));
+    let h = h.must(tag(2, None, seat()));
     assert_eq!(
-        h.run(tag(2, None, Actor::Person)),
+        h.answer(&tag(2, None, Actor::Person)),
         Err(Refusal::AlreadyTagged {
             item: ItemId(2),
             phase: None,
         })
     );
-    h.must(tag(1, Some(2), Actor::Person));
-    h.must(tag(1, Some(1), Actor::Person));
+    let h = h.must(tag(1, Some(2), Actor::Person));
+    let h = h.must(tag(1, Some(1), Actor::Person));
     assert_eq!(
-        h.run(tag(9, None, Actor::Person)),
+        h.answer(&tag(9, None, Actor::Person)),
         Err(Refusal::UnknownItem(ItemId(9)))
     );
     // Started work keeps its tag.
-    h.must(Command::Claim {
+    let h = h.must(Command::Claim {
         item: ItemId(1),
         agent: agent("heron"),
     });
     assert!(matches!(
-        h.run(tag(1, None, Actor::Person)),
+        h.answer(&tag(1, None, Actor::Person)),
         Err(Refusal::IllegalItemTransition {
             state: "claimed",
             ..
         })
     ));
     // With no phase open, a seat tags for the next one.
-    h.must(Command::PhaseClose);
+    let h = h.must(Command::PhaseClose);
     assert_eq!(
-        h.run(tag(2, Some(1), Actor::Person)),
+        h.answer(&tag(2, Some(1), Actor::Person)),
         Err(Refusal::PhaseIsClosed(PhaseId(1)))
     );
-    h.must(tag(2, Some(2), seat()));
+    let h = h.must(tag(2, Some(2), seat()));
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
 #[test]
 fn a_phase_opens_with_the_items_tagged_for_it_or_moves_their_tags_on() {
     let plan = || {
-        let mut h = Harness::new();
-        h.must(add(Tag::Phase(PhaseId(1))));
-        h.must(add(Tag::Phase(PhaseId(2))));
-        h.must(add(Tag::None));
-        h
+        Harness::new()
+            .must(add(Tag::Phase(PhaseId(1))))
+            .must(add(Tag::Phase(PhaseId(2))))
+            .must(add(Tag::None))
     };
-    let mut h = plan();
+    let h = plan();
     let before = h.log.len();
-    h.must(Command::PhaseOpen {
+    let h = h.must(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
@@ -2567,20 +2616,20 @@ fn a_phase_opens_with_the_items_tagged_for_it_or_moves_their_tags_on() {
     // Opening writes nothing about the items: the tag already says it.
     assert_eq!(h.log.len(), before + 1);
     assert_eq!(phases(&h, 1).0, Some(PhaseId(1)));
-    h.must(Command::Claim {
+    let h = h.must(Command::Claim {
         item: ItemId(1),
         agent: agent("heron"),
     });
     assert!(
-        h.run(Command::Claim {
+        h.answer(&Command::Claim {
             item: ItemId(2),
             agent: agent("wren")
         })
         .is_err()
     );
 
-    let mut h = plan();
-    h.must(Command::PhaseOpen {
+    let h = plan();
+    let h = h.must(Command::PhaseOpen {
         goal: t("one"),
         move_on: true,
         branch: None,
@@ -2595,11 +2644,11 @@ fn a_phase_opens_with_the_items_tagged_for_it_or_moves_their_tags_on() {
 
 #[test]
 fn closing_a_phase_clears_the_tag_of_what_has_not_merged() {
-    let mut h = item_in(ItemStateKind::Merged);
+    let h = item_in(ItemStateKind::Merged);
     // I-1 merged; I-2 is ready; I-3 is tagged for a later phase.
-    h.must(add(Tag::Phase(PhaseId(3))));
+    let h = h.must(add(Tag::Phase(PhaseId(3))));
     let head_before_close = h.state.head;
-    h.must(Command::PhaseClose);
+    let h = h.must(Command::PhaseClose);
     assert_eq!(phases(&h, 1), (Some(PhaseId(1)), Some(PhaseId(1))));
     assert_eq!(phases(&h, 2), (None, Some(PhaseId(1))));
     assert_eq!(phases(&h, 3), (Some(PhaseId(3)), Some(PhaseId(1))));
@@ -2652,12 +2701,12 @@ fn a_phase_closes_holding_an_item_set_aside_on_an_open_decision() {
 
 #[test]
 fn the_report_hash_follows_the_log_not_the_rendering() {
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     let before = report_hash(&Hash::ZERO, &h.state.head);
     // The same log head gives the same hash however it is rendered.
     assert_eq!(before, report_hash(&Hash::ZERO, &h.state.head));
     // One more event changes it.
-    h.must(item_command(CommandKind::RaiseMechanical).unwrap());
+    let h = h.must(item_command(CommandKind::RaiseMechanical).unwrap());
     let after = report_hash(&Hash::ZERO, &h.state.head);
     assert_ne!(before, after);
     // Removing text from the log does not: the head is unchanged.
@@ -2669,7 +2718,7 @@ fn the_report_hash_follows_the_log_not_the_rendering() {
 
 #[test]
 fn messages_go_to_another_agent() {
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     let send = |from: Actor, to: &str| Command::MessageSend {
         from,
         to: agent(to),
@@ -2678,11 +2727,11 @@ fn messages_go_to_another_agent() {
         body: t("is the interface settled?"),
     };
     assert_eq!(
-        h.run(send(Actor::Agent(agent("heron")), "heron")),
+        h.answer(&send(Actor::Agent(agent("heron")), "heron")),
         Err(Refusal::MessageToSelf)
     );
-    h.must(send(Actor::Agent(agent("wren")), "heron"));
-    h.must(send(Actor::Person, "heron"));
+    let h = h.must(send(Actor::Agent(agent("wren")), "heron"));
+    let h = h.must(send(Actor::Person, "heron"));
     assert_eq!(h.state.messages.len(), 2);
 }
 
@@ -2708,23 +2757,23 @@ fn a_review_of_a_kind_is_recorded_for_the_open_phase_and_stays_after_a_merge() {
         tip: Some(CommitHash(tip.into())),
         raised: vec![],
     };
-    let mut h = Harness::new();
+    let h = Harness::new();
     assert_eq!(
-        h.run(record(ReviewKind::Code, "a1")),
+        h.answer(&record(ReviewKind::Code, "a1")),
         Err(Refusal::NoOpenPhase)
     );
 
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     assert_eq!(h.state.reviews_missing(PhaseId(1)), ReviewKind::ALL);
-    h.must(record(ReviewKind::Code, "a1"));
-    h.must(record(ReviewKind::Security, "a1"));
+    let h = h.must(record(ReviewKind::Code, "a1"));
+    let h = h.must(record(ReviewKind::Security, "a1"));
     assert_eq!(
         h.state.reviews_missing(PhaseId(1)),
         vec![ReviewKind::Simplify]
     );
     // Recorded again, the later record stands beside the earlier and is
     // the one read.
-    h.must(record(ReviewKind::Code, "b2"));
+    let h = h.must(record(ReviewKind::Code, "b2"));
     assert_eq!(h.state.kind_reviews[&PhaseId(1)].len(), 3);
     let latest = h.state.kind_review(PhaseId(1), ReviewKind::Code).unwrap();
     assert_eq!(latest.tip, Some(CommitHash("b2".into())));
@@ -2737,34 +2786,37 @@ fn a_review_of_a_kind_is_recorded_for_the_open_phase_and_stays_after_a_merge() {
         tip: None,
         raised: vec![ItemId(item)],
     };
-    assert_eq!(h.run(raising(99)), Err(Refusal::UnknownItem(ItemId(99))));
-    h.must(raising(1));
+    assert_eq!(
+        h.answer(&raising(99)),
+        Err(Refusal::UnknownItem(ItemId(99)))
+    );
+    let h = h.must(raising(1));
     let simplify = h.state.kind_review(PhaseId(1), ReviewKind::Simplify);
     assert_eq!(simplify.unwrap().raised, vec![ItemId(1)]);
     assert!(h.state.reviews_missing(PhaseId(1)).is_empty());
 
     // A paused seat records nothing.
-    h.must(Command::Pause {
+    let h = h.must(Command::Pause {
         seats: vec![agent("wren")],
         at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(
-        h.run(record(ReviewKind::Simplify, "b2")),
+        h.answer(&record(ReviewKind::Simplify, "b2")),
         Err(Refusal::SeatPaused(agent("wren")))
     );
 }
 
 #[test]
 fn the_kinds_a_close_goes_without_are_recorded_before_it() {
-    let mut h = Harness::new();
+    let h = Harness::new();
     let skip = || Command::SkipReviews {
         kinds: vec![ReviewKind::Simplify, ReviewKind::Security],
     };
-    assert_eq!(h.run(skip()), Err(Refusal::NoOpenPhase));
+    assert_eq!(h.answer(&skip()), Err(Refusal::NoOpenPhase));
 
-    let mut h = with_phase_and_item();
-    h.must(skip());
+    let h = with_phase_and_item();
+    let h = h.must(skip());
     assert_eq!(
         h.state.skipped_reviews[&PhaseId(1)],
         vec![ReviewKind::Simplify, ReviewKind::Security]
@@ -2782,12 +2834,12 @@ fn a_risk_judgement_is_recorded_against_the_open_phase() {
         why: t("writes the store with no lock"),
     };
     // With no phase open there is no change set to judge.
-    let mut h = Harness::new();
-    assert_eq!(h.run(judge(RiskLevel::High)), Err(Refusal::NoOpenPhase));
+    let h = Harness::new();
+    assert_eq!(h.answer(&judge(RiskLevel::High)), Err(Refusal::NoOpenPhase));
 
-    let mut h = with_phase_and_item();
-    h.must(judge(RiskLevel::Medium));
-    h.must(judge(RiskLevel::High));
+    let h = with_phase_and_item();
+    let h = h.must(judge(RiskLevel::Medium));
+    let h = h.must(judge(RiskLevel::High));
     // Both are kept, oldest first; which stands for a path is the
     // reader's to say, since the path is text the fold does not read.
     let seqs = h.state.risks[&PhaseId(1)].clone();
@@ -2805,13 +2857,13 @@ fn a_risk_judgement_is_recorded_against_the_open_phase() {
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 
     // A paused seat records none.
-    h.must(Command::Pause {
+    let h = h.must(Command::Pause {
         seats: vec![agent("wren")],
         at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(
-        h.run(judge(RiskLevel::Low)),
+        h.answer(&judge(RiskLevel::Low)),
         Err(Refusal::SeatPaused(agent("wren")))
     );
     assert!(RiskLevel::High > RiskLevel::Medium && RiskLevel::Medium > RiskLevel::Low);
@@ -2819,8 +2871,8 @@ fn a_risk_judgement_is_recorded_against_the_open_phase() {
 
 #[test]
 fn fold_of_the_log_equals_the_live_state_and_ignores_text() {
-    let mut h = item_in(ItemStateKind::Merged);
-    h.must(Command::PhaseClose);
+    let h = item_in(ItemStateKind::Merged);
+    let h = h.must(Command::PhaseClose);
     let replayed = State::fold(&h.log).unwrap();
     assert_eq!(replayed, h.state);
     let stripped: Vec<Event> = h.log.iter().cloned().map(Event::redacted).collect();
@@ -2870,8 +2922,8 @@ fn record(decision: u32, by: Actor, items: &[u32], why: Option<&str>) -> Command
 }
 
 /// The harness gives each event of a command a salt of its own, in
-/// turn, whichever way the command is applied: as a value by `after`,
-/// which `run` is written with.
+/// turn, whichever way the command is applied: `must`, `tried` and
+/// `answer` are each written with `after`.
 #[test]
 fn the_harness_gives_each_event_of_one_command_the_next_salt() {
     let before = with_phase_and_item()
@@ -2887,11 +2939,14 @@ fn the_harness_gives_each_event_of_one_command_the_next_salt() {
     assert!(salts.len() > 1, "taking a decision is several events");
     assert_eq!(
         salts,
-        (1..=salts.len())
-            .map(|i| Some(Salt([before.n.wrapping_add(i as u8); 16])))
+        (before.log.len() + 1..=taken.log.len())
+            .map(|seq| Some(salt_at(seq as u64)))
             .collect::<Vec<_>>()
     );
-    assert_eq!(taken.n, before.n.wrapping_add(salts.len() as u8));
+    assert!(
+        salts.iter().map(|s| s.map(|s| s.0)).all_unique(),
+        "each event of the command has a salt of its own"
+    );
     assert_eq!(taken.state.head, taken.log.last().unwrap().hash);
     assert_eq!(before.log, taken.log[..before.log.len()]);
 }
@@ -2899,8 +2954,8 @@ fn the_harness_gives_each_event_of_one_command_the_next_salt() {
 #[test]
 fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
     // I-1 is blocked on D-1.
-    let mut h = item_in(ItemStateKind::Blocked);
-    h.must(Command::ItemAdd {
+    let h = item_in(ItemStateKind::Blocked);
+    let h = h.must(Command::ItemAdd {
         tag: Tag::Open,
         goal: t("carry it out"),
         checks: vec![],
@@ -2911,7 +2966,7 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
     assert_eq!(h.state.items[&ItemId(3)].carries, vec![DecisionId(1)]);
     assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(3)]);
     assert_eq!(
-        h.run(Command::ItemAdd {
+        h.answer(&Command::ItemAdd {
             tag: Tag::Open,
             goal: t("for nothing"),
             checks: vec![],
@@ -2926,8 +2981,8 @@ fn an_item_added_for_a_decision_carries_it_and_is_shown_under_it() {
 
 #[test]
 fn a_decision_about_a_waiting_item_answered_by_an_option_is_carried_by_it() {
-    let mut h = item_in(ItemStateKind::Blocked);
-    h.must(take(1, Choice::Option(1)));
+    let h = item_in(ItemStateKind::Blocked);
+    let h = h.must(take(1, Choice::Option(1)));
     assert!(queue(&h).is_empty());
     assert_eq!(
         h.state.decisions[&DecisionId(1)].follow_up,
@@ -2945,31 +3000,38 @@ fn a_decision_about_a_waiting_item_answered_by_an_option_is_carried_by_it() {
 #[test]
 fn a_decision_with_no_item_in_the_work_or_answered_outside_its_options_is_queued() {
     // About no item.
-    let mut h = with_phase_and_item();
-    h.must(substantive(None));
-    h.must(take(1, Choice::Option(0)));
+    let h = with_phase_and_item();
+    let h = h.must(substantive(None));
+    let h = h.must(take(1, Choice::Option(0)));
     assert_eq!(queue(&h), vec![DecisionId(1)]);
 
     // About a waiting item, answered in the person's own words.
-    let mut h = item_in(ItemStateKind::Blocked);
-    h.must(take(1, Choice::Other(t("neither way"))));
+    let h = item_in(ItemStateKind::Blocked);
+    let h = h.must(take(1, Choice::Other(t("neither way"))));
     assert_eq!(queue(&h), vec![DecisionId(1)]);
     assert!(h.state.carried_by(DecisionId(1)).is_empty());
 
     // About an item the person retired while it waited.
-    let mut h = item_in(ItemStateKind::Blocked);
-    h.must(retire(&[1], Actor::Person));
-    h.must(take(1, Choice::Option(0)));
+    let h = item_in(ItemStateKind::Blocked);
+    let h = h.must(retire(&[1], Actor::Person));
+    let h = h.must(take(1, Choice::Option(0)));
     assert_eq!(queue(&h), vec![DecisionId(1)]);
 
     // About a merged item. The log cannot take a decision about an
     // item that merged while it was open, so the deciding function is
     // called on a state that has one.
-    let mut h = item_in(ItemStateKind::Merged);
-    h.must(substantive(None));
-    h.state.decisions.get_mut(&DecisionId(1)).unwrap().about = Some(ItemId(1));
+    let h = item_in(ItemStateKind::Merged);
+    let h = h.must(substantive(None));
+    let about_merged = crate::primitives::Decision {
+        about: Some(ItemId(1)),
+        ..h.state.decisions[&DecisionId(1)].clone()
+    };
+    let state = State {
+        decisions: h.state.decisions.insert(DecisionId(1), about_merged),
+        ..h.state
+    };
     assert_eq!(
-        follow_up_on_taking(&h.state, DecisionId(1), &Actor::Person, true).structure,
+        follow_up_on_taking(&state, DecisionId(1), &Actor::Person, true).structure,
         Structure::FollowUpQueued {
             decision: DecisionId(1)
         }
@@ -2978,11 +3040,11 @@ fn a_decision_with_no_item_in_the_work_or_answered_outside_its_options_is_queued
 
 #[test]
 fn the_queue_is_oldest_taken_first() {
-    let mut h = with_phase_and_item();
-    h.must(substantive(None));
-    h.must(substantive(None));
-    h.must(take(2, Choice::Option(0)));
-    h.must(take(1, Choice::Option(0)));
+    let h = with_phase_and_item();
+    let h = h.must(substantive(None));
+    let h = h.must(substantive(None));
+    let h = h.must(take(2, Choice::Option(0)));
+    let h = h.must(take(1, Choice::Option(0)));
     assert_eq!(queue(&h), vec![DecisionId(2), DecisionId(1)]);
 }
 
@@ -2990,10 +3052,10 @@ fn the_queue_is_oldest_taken_first() {
 fn a_second_seat_is_refused_a_follow_up_the_first_holds() {
     let heron = Actor::Agent(agent("heron"));
     let wren = Actor::Agent(agent("wren"));
-    let mut h = with_phase_and_item();
-    h.must(substantive(None));
-    h.must(take(1, Choice::Option(0)));
-    h.must(Command::FollowUpTake {
+    let h = with_phase_and_item();
+    let h = h.must(substantive(None));
+    let h = h.must(take(1, Choice::Option(0)));
+    let h = h.must(Command::FollowUpTake {
         decision: DecisionId(1),
         by: heron.clone(),
     });
@@ -3002,18 +3064,18 @@ fn a_second_seat_is_refused_a_follow_up_the_first_holds() {
         holder: heron.clone(),
     };
     assert_eq!(
-        h.run(Command::FollowUpTake {
+        h.answer(&Command::FollowUpTake {
             decision: DecisionId(1),
             by: wren.clone(),
         }),
         Err(held.clone())
     );
     assert_eq!(
-        h.run(record(1, wren.clone(), &[1], None)),
+        h.answer(&record(1, wren.clone(), &[1], None)),
         Err(held.clone())
     );
     assert_eq!(
-        h.run(Command::FollowUpReturn {
+        h.answer(&Command::FollowUpReturn {
             decision: DecisionId(1),
             by: wren.clone(),
         }),
@@ -3022,23 +3084,23 @@ fn a_second_seat_is_refused_a_follow_up_the_first_holds() {
     // Still in the queue while held, with its holder.
     assert_eq!(queue(&h), vec![DecisionId(1)]);
     // Given back, another seat takes it.
-    h.must(Command::FollowUpReturn {
+    let h = h.must(Command::FollowUpReturn {
         decision: DecisionId(1),
         by: heron,
     });
     assert_eq!(
-        h.run(Command::FollowUpReturn {
+        h.answer(&Command::FollowUpReturn {
             decision: DecisionId(1),
             by: wren.clone(),
         }),
         Err(Refusal::FollowUpNotHeld(DecisionId(1)))
     );
-    h.must(Command::FollowUpTake {
+    let h = h.must(Command::FollowUpTake {
         decision: DecisionId(1),
         by: wren,
     });
     // The person records it whoever holds it.
-    h.must(record(1, Actor::Person, &[1], None));
+    let h = h.must(record(1, Actor::Person, &[1], None));
     assert!(queue(&h).is_empty());
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
@@ -3046,31 +3108,31 @@ fn a_second_seat_is_refused_a_follow_up_the_first_holds() {
 #[test]
 fn recording_items_or_that_none_is_needed_takes_a_decision_out_of_the_queue() {
     let heron = Actor::Agent(agent("heron"));
-    let mut h = with_phase_and_item();
-    h.must(substantive(None));
-    h.must(substantive(None));
-    h.must(take(1, Choice::Option(0)));
-    h.must(take(2, Choice::Option(1)));
+    let h = with_phase_and_item();
+    let h = h.must(substantive(None));
+    let h = h.must(substantive(None));
+    let h = h.must(take(1, Choice::Option(0)));
+    let h = h.must(take(2, Choice::Option(1)));
     assert_eq!(queue(&h), vec![DecisionId(1), DecisionId(2)]);
 
-    h.must(Command::FollowUpTake {
+    let h = h.must(Command::FollowUpTake {
         decision: DecisionId(1),
         by: heron.clone(),
     });
     assert_eq!(
-        h.run(record(1, heron.clone(), &[7], None)),
+        h.answer(&record(1, heron.clone(), &[7], None)),
         Err(Refusal::UnknownItem(ItemId(7)))
     );
-    h.must(record(1, heron.clone(), &[1], None));
+    let h = h.must(record(1, heron.clone(), &[1], None));
     assert_eq!(queue(&h), vec![DecisionId(2)]);
     assert_eq!(h.state.carried_by(DecisionId(1)), &[ItemId(1)]);
 
     // Recorded without being held first: nobody else holds it.
     assert_eq!(
-        h.run(record(2, heron.clone(), &[], Some("  "))),
+        h.answer(&record(2, heron.clone(), &[], Some("  "))),
         Err(Refusal::FollowUpNeedsReason(DecisionId(2)))
     );
-    h.must(record(
+    let h = h.must(record(
         2,
         heron.clone(),
         &[],
@@ -3082,11 +3144,11 @@ fn recording_items_or_that_none_is_needed_takes_a_decision_out_of_the_queue() {
         "the code already does it"
     );
     assert_eq!(
-        h.run(record(2, heron.clone(), &[1], None)),
+        h.answer(&record(2, heron.clone(), &[1], None)),
         Err(Refusal::AlreadyFollowedUp(DecisionId(2)))
     );
     assert_eq!(
-        h.run(Command::FollowUpTake {
+        h.answer(&Command::FollowUpTake {
             decision: DecisionId(2),
             by: heron,
         }),
@@ -3101,18 +3163,18 @@ fn recording_items_or_that_none_is_needed_takes_a_decision_out_of_the_queue() {
 #[test]
 fn only_a_taken_substantive_decision_has_a_follow_up_and_a_paused_seat_takes_none() {
     let heron = Actor::Agent(agent("heron"));
-    let mut h = item_in(ItemStateKind::Claimed);
+    let h = item_in(ItemStateKind::Claimed);
     // Open.
-    h.must(substantive(None));
+    let h = h.must(substantive(None));
     assert_eq!(
-        h.run(Command::FollowUpTake {
+        h.answer(&Command::FollowUpTake {
             decision: DecisionId(1),
             by: heron.clone(),
         }),
         Err(Refusal::NoFollowUp(DecisionId(1)))
     );
     // Mechanical, taken as raised.
-    h.must(Command::DecisionRaise {
+    let h = h.must(Command::DecisionRaise {
         by: heron.clone(),
         about: Some(ItemId(1)),
         class: DecisionClass::Mechanical,
@@ -3123,17 +3185,17 @@ fn only_a_taken_substantive_decision_has_a_follow_up_and_a_paused_seat_takes_non
     });
     assert!(queue(&h).is_empty());
     assert_eq!(
-        h.run(record(2, heron.clone(), &[1], None)),
+        h.answer(&record(2, heron.clone(), &[1], None)),
         Err(Refusal::NoFollowUp(DecisionId(2)))
     );
-    h.must(take(1, Choice::Option(0)));
-    h.must(Command::Pause {
+    let h = h.must(take(1, Choice::Option(0)));
+    let h = h.must(Command::Pause {
         seats: vec![agent("heron")],
         at: StopAt::Claim,
         actor: Actor::Person,
     });
     assert_eq!(
-        h.run(Command::FollowUpTake {
+        h.answer(&Command::FollowUpTake {
             decision: DecisionId(1),
             by: heron,
         }),
@@ -3143,8 +3205,8 @@ fn only_a_taken_substantive_decision_has_a_follow_up_and_a_paused_seat_takes_non
 
 #[test]
 fn a_decision_taken_before_follow_ups_were_recorded_is_not_queued() {
-    let mut h = with_phase_and_item();
-    h.must(substantive(None));
+    let h = with_phase_and_item();
+    let h = h.must(substantive(None));
     // Taken as a ris that recorded no follow-ups took it: the same
     // events, without the follow-up.
     let effects: Vec<Effect> = apply(&h.state, &take(1, Choice::Option(0)))
@@ -3152,20 +3214,20 @@ fn a_decision_taken_before_follow_ups_were_recorded_is_not_queued() {
         .into_iter()
         .filter(|e| !matches!(e.structure, Structure::FollowUpQueued { .. }))
         .collect();
-    h = h.sealed(effects);
+    let h = h.sealed(effects);
     // A later decision is queued; the earlier one is not.
-    h.must(substantive(None));
-    h.must(take(2, Choice::Option(0)));
+    let h = h.must(substantive(None));
+    let h = h.must(take(2, Choice::Option(0)));
     assert_eq!(queue(&h), vec![DecisionId(2)]);
     assert_eq!(
-        h.run(Command::FollowUpTake {
+        h.answer(&Command::FollowUpTake {
             decision: DecisionId(1),
             by: Actor::Agent(agent("heron")),
         }),
         Err(Refusal::AlreadyFollowedUp(DecisionId(1)))
     );
     // What followed from it may still be recorded.
-    h.must(record(1, Actor::Person, &[1], None));
+    let h = h.must(record(1, Actor::Person, &[1], None));
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
 }
 
@@ -3179,17 +3241,17 @@ fn pushed(phase: u32, at: u64, source: PushSource) -> Command {
 
 #[test]
 fn a_closed_phase_s_push_is_recorded_once() {
-    let mut h = with_phase_and_item();
+    let h = with_phase_and_item();
     assert_eq!(
-        h.run(pushed(2, 5, PushSource::Pushed)),
+        h.answer(&pushed(2, 5, PushSource::Pushed)),
         Err(Refusal::UnknownPhase(PhaseId(2)))
     );
     assert_eq!(
-        h.run(pushed(1, 5, PushSource::Pushed)),
+        h.answer(&pushed(1, 5, PushSource::Pushed)),
         Err(Refusal::PhaseNotClosed(PhaseId(1)))
     );
-    h.must(Command::PhaseClose);
-    h.must(pushed(1, 5, PushSource::Fetched));
+    let h = h.must(Command::PhaseClose);
+    let h = h.must(pushed(1, 5, PushSource::Fetched));
     assert_eq!(
         h.state.pushed[&PhaseId(1)],
         crate::state::Pushed {
@@ -3198,7 +3260,7 @@ fn a_closed_phase_s_push_is_recorded_once() {
         }
     );
     assert_eq!(
-        h.run(pushed(1, 9, PushSource::ByHand)),
+        h.answer(&pushed(1, 9, PushSource::ByHand)),
         Err(Refusal::PushRecorded(PhaseId(1)))
     );
     assert_eq!(h.state.pushed[&PhaseId(1)].at, 5, "the first record stands");
@@ -3225,7 +3287,7 @@ fn a_substantive_decision_a_seat_raises_is_held_to_how_one_is_written() {
     let heron = Actor::Agent(agent("heron"));
     let unclear = raised_unclear(heron.clone(), Some(ItemId(1)), DecisionClass::Substantive);
     assert_eq!(
-        h.after(&unclear).map(|_| ()),
+        h.answer(&unclear),
         Err(Refusal::NotAsADecisionIsWritten {
             faults: vec![
                 fault("question", Point::OneSentence),
@@ -3273,7 +3335,7 @@ fn a_case_a_seat_attaches_says_what_happens_today() {
     };
     let heron = Actor::Agent(agent("heron"));
     assert_eq!(
-        h.after(&case(heron.clone(), "which way")).map(|_| ()),
+        h.answer(&case(heron.clone(), "which way")),
         Err(Refusal::NotAsADecisionIsWritten {
             faults: vec![fault("summary", Point::Today)]
         })
@@ -3316,7 +3378,7 @@ fn a_decision_written_again_is_held_to_how_one_is_written() {
         why,
     };
     assert_eq!(
-        sent_back.after(&named).map(|_| ()),
+        sent_back.answer(&named),
         Err(Refusal::NotAsADecisionIsWritten {
             faults: vec![
                 fault("question", Point::NoId),
@@ -3359,13 +3421,13 @@ fn an_auditor_s_reading_of_a_decision_is_of_the_case_it_has() {
     // D-1 is heron's substantive decision on I-1, with no case yet.
     let h = item_in(ItemStateKind::Blocked);
     assert_eq!(
-        h.after(&reading("wren", &[])).map(|_| ()),
+        h.answer(&reading("wren", &[])),
         Err(Refusal::NoCaseToRead(DecisionId(1)))
     );
     let explained = h.after(&case_of_d1()).unwrap();
     assert_eq!(explained.state.decisions[&DecisionId(1)].reading(), None);
     assert_eq!(
-        explained.after(&reading("heron", &[])).map(|_| ()),
+        explained.answer(&reading("heron", &[])),
         Err(Refusal::ReadOwnDecision(DecisionId(1)))
     );
 
@@ -3422,7 +3484,7 @@ fn a_failed_reading_goes_to_the_raiser_as_a_finding_about_the_decision_s_item() 
         },
     };
     assert_eq!(
-        explained.after(&pointless).map(|_| ()),
+        explained.answer(&pointless),
         Err(Refusal::FailedReadingNamesNoPoint(DecisionId(1)))
     );
 }
@@ -3442,7 +3504,7 @@ fn a_reading_is_of_an_open_decision_a_seat_wrote() {
         })
         .unwrap();
     assert!(matches!(
-        taken.after(&reading("wren", &[])).map(|_| ()),
+        taken.answer(&reading("wren", &[])),
         Err(Refusal::IllegalDecisionTransition { .. })
     ));
     // The person's own is held to no standard: D-2 is theirs.
@@ -3458,12 +3520,11 @@ fn a_reading_is_of_an_open_decision_a_seat_wrote() {
         })
         .unwrap();
     assert_eq!(
-        own.after(&Command::ReadDecision {
+        own.answer(&Command::ReadDecision {
             decision: DecisionId(2),
             by: agent("wren"),
             verdict: Verdict::Passed,
-        })
-        .map(|_| ()),
+        }),
         Err(Refusal::ReadIsOfASeatsDecision(DecisionId(2)))
     );
 }

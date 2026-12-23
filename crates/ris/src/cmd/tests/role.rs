@@ -122,7 +122,7 @@ const ADVISOR_REFUSED: &[&[&str]] = &[
     &["merge", "I-1"],
     &["release", "I-1"],
     &["audit", "I-1"],
-    &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+    &["decide", "D-1", "--choose", "0", "--reason", "r"],
     &[
         "decision",
         "raise",
@@ -186,7 +186,7 @@ fn an_advisor_adds_sends_and_raises_and_is_refused_the_rest() {
             "0: a",
             "--con",
             "1: b",
-            "--why",
+            "--reason",
             "w",
         ],
         &["show", "I-1"],

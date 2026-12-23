@@ -4,8 +4,6 @@
 //! one that runs the follower on its thread waits for what it looks for.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
@@ -23,7 +21,7 @@ fn project(name: &str) -> PathBuf {
 
 /// Open the next phase, through a handle of its own on the store.
 fn open_phase(root: &Path) {
-    let mut p = Project::open(root).unwrap();
+    let p = Project::open(root).unwrap();
     let goal = p.text("goal", "follow the work").unwrap();
     p.run(&Command::PhaseOpen {
         goal,
@@ -71,28 +69,33 @@ fn the_document_is_built_again_when_what_is_seen_moves_or_it_is_stale() {
 #[test]
 fn a_change_in_the_store_reaches_what_the_window_hands_the_page() {
     let root = project("change");
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
     let t = Moment::now();
 
     // The first look builds the document: no phase is open yet, and the
     // phase that opens next is named.
-    assert!(follower.look(t).unwrap().is_some());
+    let (follower, built) = follower.looked(t);
+    assert!(built.unwrap().is_some());
     assert_eq!(phase(&latest.get()), Value::Null);
     let doc: Value = serde_json::from_str(&latest.get()).unwrap();
     assert_eq!(doc["next_phase"]["phase"], "P-1");
 
     // Nothing has moved: nothing is built.
-    assert!(follower.look(t + second(1)).unwrap().is_none());
+    let (follower, built) = follower.looked(t + second(1));
+    assert!(built.unwrap().is_none());
 
     // A phase opens: the next look builds, and the window hands it on.
     open_phase(&root);
-    assert!(follower.look(t + second(2)).unwrap().is_some());
+    let (follower, built) = follower.looked(t + second(2));
+    assert!(built.unwrap().is_some());
     assert_eq!(phase(&latest.get()), "P-1");
-    assert!(follower.look(t + second(3)).unwrap().is_none());
+    let (follower, built) = follower.looked(t + second(3));
+    assert!(built.unwrap().is_none());
 
     // Left alone for long enough, it is built again all the same.
-    assert!(follower.look(t + second(3) + STALE).unwrap().is_some());
+    let (_, built) = follower.looked(t + second(3) + STALE);
+    assert!(built.unwrap().is_some());
 }
 
 /// The seat `kite` in a document, with its role and whether it is
@@ -131,19 +134,22 @@ fn configure(root: &Path, written: &str, seats: &str) {
 fn a_change_to_the_configuration_reaches_the_document_with_no_new_follower() {
     let root = project("config");
     let written = std::fs::read_to_string(root.join(".osiris/config.toml")).unwrap();
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
     let t = Moment::now();
-    assert!(follower.look(t).unwrap().is_some());
+    let (follower, built) = follower.looked(t);
+    assert!(built.unwrap().is_some());
     assert_eq!(kite(&latest), None);
     assert!(!unreadable(&latest));
 
     // A seat added after the follower was made is listed at the next
     // look, though nothing in the store moved.
     configure(&root, &written, "[agents.kite]\nrole = \"builder\"\n");
-    assert!(follower.look(t + second(1)).unwrap().is_some());
+    let (follower, built) = follower.looked(t + second(1));
+    assert!(built.unwrap().is_some());
     assert_eq!(kite(&latest), Some(("builder".into(), false)));
-    assert!(follower.look(t + second(2)).unwrap().is_none(), "read once");
+    let (follower, built) = follower.looked(t + second(2));
+    assert!(built.unwrap().is_none(), "read once");
 
     // Its binding changed: the next document has it as it now is.
     configure(
@@ -151,51 +157,59 @@ fn a_change_to_the_configuration_reaches_the_document_with_no_new_follower() {
         &written,
         "[agents.kite]\nrole = \"auditor\"\nstart = false\n",
     );
-    assert!(follower.look(t + second(3)).unwrap().is_some());
+    let (follower, built) = follower.looked(t + second(3));
+    assert!(built.unwrap().is_some());
     assert_eq!(kite(&latest), Some(("auditor".into(), true)));
 
     // A configuration that does not parse leaves the seats as they were
     // and marks the document, with nothing from the file in it.
     configure(&root, &written, "[agents.kite\nrole = \"secret-ish\"\n");
-    assert!(follower.look(t + second(4)).unwrap().is_some());
+    let (follower, built) = follower.looked(t + second(4));
+    assert!(built.unwrap().is_some());
     assert_eq!(kite(&latest), Some(("auditor".into(), true)));
     assert!(unreadable(&latest));
     assert!(!latest.get().contains("secret-ish"));
-    assert!(follower.look(t + second(5)).unwrap().is_none());
+    let (follower, built) = follower.looked(t + second(5));
+    assert!(built.unwrap().is_none());
 
     // Put right, it is read again and the mark goes.
     configure(&root, &written, "[agents.kite]\nrole = \"builder\"\n");
-    assert!(follower.look(t + second(6)).unwrap().is_some());
+    let (follower, built) = follower.looked(t + second(6));
+    assert!(built.unwrap().is_some());
     assert_eq!(kite(&latest), Some(("builder".into(), false)));
     assert!(!unreadable(&latest));
 
     // A file that cannot be read as text at all (bytes that are not
     // UTF-8) is taken as one that does not parse: the look succeeds,
     // the seats stay as they were, and the document is marked.
-    let mut bytes = written.clone().into_bytes();
-    bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    let bytes = [written.as_bytes(), &[0xff, 0xfe, b'\n']].concat();
     std::fs::write(root.join(".osiris/config.toml"), bytes).unwrap();
-    assert!(follower.look(t + second(7)).unwrap().is_some());
+    let (follower, built) = follower.looked(t + second(7));
+    assert!(built.unwrap().is_some());
     assert_eq!(kite(&latest), Some(("builder".into(), false)));
     assert!(unreadable(&latest));
-    assert!(follower.look(t + second(8)).unwrap().is_none(), "said once");
+    let (follower, built) = follower.looked(t + second(8));
+    assert!(built.unwrap().is_none(), "said once");
     configure(&root, &written, "[agents.kite]\nrole = \"builder\"\n");
-    assert!(follower.look(t + second(9)).unwrap().is_some());
+    let (_, built) = follower.looked(t + second(9));
+    assert!(built.unwrap().is_some());
     assert!(!unreadable(&latest));
 }
 
 #[test]
 fn a_change_to_the_checks_file_alone_is_read_again() {
     let root = project("checks");
-    let mut p = Project::open(&root).unwrap();
-    let mut reread = Reread::new(&p);
-    assert!(!reread.look(&mut p), "nothing changed");
+    let p = Project::open(&root).unwrap();
+    let reread = Reread::new(&p);
+    let (reread, p, changed) = reread.looked(p);
+    assert!(!changed, "nothing changed");
     std::fs::write(
         root.join(".osiris/checks.toml"),
         "[checks.ok]\ncommand = \"true\"\n",
     )
     .unwrap();
-    assert!(reread.look(&mut p));
+    let (reread, p, changed) = reread.looked(p);
+    assert!(changed);
     assert!(p.checks.checks.contains_key("ok"));
     assert!(!reread.unreadable);
 }
@@ -208,10 +222,11 @@ fn a_change_to_the_checks_file_alone_is_read_again() {
 #[test]
 fn a_document_stale_by_the_wall_clock_is_built_again() {
     let root = project("wall");
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
     let t = Moment::now();
-    assert!(follower.look(t).unwrap().is_some());
+    let (follower, built) = follower.looked(t);
+    assert!(built.unwrap().is_some());
     assert_eq!(handed(&latest)["built_at"], t.wall);
 
     // A second on by the monotonic clock and almost STALE on by the wall
@@ -221,7 +236,8 @@ fn a_document_stale_by_the_wall_clock_is_built_again() {
         mono: t.mono + second(1),
         wall: t.wall + almost.as_millis() as u64,
     };
-    assert!(follower.look(near).unwrap().is_none());
+    let (follower, built) = follower.looked(near);
+    assert!(built.unwrap().is_none());
 
     // A second more on the monotonic clock, past STALE on the wall
     // clock: built again, at that wall-clock time.
@@ -229,7 +245,8 @@ fn a_document_stale_by_the_wall_clock_is_built_again() {
         mono: t.mono + second(2),
         wall: t.wall + (STALE + second(1)).as_millis() as u64,
     };
-    assert!(follower.look(woke).unwrap().is_some());
+    let (_, built) = follower.looked(woke);
+    assert!(built.unwrap().is_some());
     assert_eq!(handed(&latest)["built_at"], woke.wall);
 }
 
@@ -258,7 +275,7 @@ fn a_running_seat_s_output_growing_builds_the_document_again() {
     open_phase(&root);
     // heron's agent starts. With no run lock to say otherwise, its run
     // counts as alive.
-    let mut p = Project::open(&root).unwrap();
+    let p = Project::open(&root).unwrap();
     let runner = p.text("runner", "a stand-in").unwrap();
     p.run(&Command::RunStart {
         seat: AgentName("heron".to_owned()),
@@ -274,18 +291,21 @@ fn a_running_seat_s_output_growing_builds_the_document_again() {
     let output = runs.join("heron-1.jsonl");
     std::fs::write(&output, "{\"type\":\"system\"}\n").unwrap();
 
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let follower = Follower::new(Project::open(&root).unwrap());
     let t = Moment::now();
-    assert!(follower.look(t).unwrap().is_some());
+    let (follower, built) = follower.looked(t);
+    assert!(built.unwrap().is_some());
     // heron is running now, so its output is watched from here: seen
     // for the first time, it counts as a move once.
-    assert!(follower.look(t + second(1)).unwrap().is_some());
-    assert!(follower.look(t + second(2)).unwrap().is_none());
+    let (follower, built) = follower.looked(t + second(1));
+    assert!(built.unwrap().is_some());
+    let (follower, built) = follower.looked(t + second(2));
+    assert!(built.unwrap().is_none());
 
-    let mut more = std::fs::read_to_string(&output).unwrap();
-    more.push_str("{\"type\":\"assistant\"}\n");
-    std::fs::write(&output, more).unwrap();
-    let doc = follower.look(t + second(3)).unwrap().expect("built again");
+    let before = std::fs::read_to_string(&output).unwrap();
+    std::fs::write(&output, format!("{before}{{\"type\":\"assistant\"}}\n")).unwrap();
+    let (_, built) = follower.looked(t + second(3));
+    let doc = built.unwrap().expect("built again");
     assert_eq!(
         doc.phase_state.expect("a phase").running,
         [AgentName("heron".to_owned())]
@@ -304,7 +324,7 @@ fn handed(latest: &Latest) -> Value {
 fn break_the_log(root: &Path) {
     use ris_core::store::Store;
     let path = root.join(crate::project::DIR).join("store.sqlite");
-    let mut store = ris_store_sqlite::SqliteStore::open(&path).unwrap();
+    let store = ris_store_sqlite::SqliteStore::open(&path).unwrap();
     let last = store.read_all().unwrap().pop().expect("an event");
     let bad = ris_core::event::Event {
         seq: last.seq + 1,
@@ -319,27 +339,28 @@ fn break_the_log(root: &Path) {
 fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
     let root = project("failing");
     open_phase(&root);
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
     let t = Moment::now();
-    assert!(follower.look(t).unwrap().is_some());
+    let (follower, looked) = follower.looked(t);
+    assert!(looked.unwrap().is_some());
     let built = handed(&latest);
     assert_eq!(built["look_error"], Value::Null);
     assert!(built["built_at"].is_u64(), "{built}");
     assert_eq!(built["stale_after_seconds"], STALE_AFTER.as_secs());
 
     break_the_log(&root);
-    let why = follower.look(t + second(1)).unwrap_err().to_string();
+    let (follower, looked) = follower.looked(t + second(1));
+    let why = looked.unwrap_err().to_string();
     let now = handed(&latest);
     assert_eq!(now["look_error"], why.as_str());
     // The rest is the document built before, built_at and all.
-    let mut rest = now.clone();
-    rest["look_error"] = Value::Null;
+    let rest = crate::page_stand_in::with(&now, "look_error", Value::Null);
     assert_eq!(rest, built);
 
     // Looks go on failing, past the time a document is built again
     // regardless, and the document still says so.
-    assert!(follower.look(t + second(2) + STALE).is_err());
+    assert!(follower.looked(t + second(2) + STALE).1.is_err());
     assert_eq!(handed(&latest)["built_at"], built["built_at"]);
     assert_eq!(handed(&latest)["look_error"], why.as_str());
 }
@@ -347,21 +368,24 @@ fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
 #[test]
 fn a_look_that_succeeds_clears_a_failure_before_it() {
     let root = project("recovers");
-    let mut follower = Follower::new(Project::open(&root).unwrap());
+    let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
     let t = Moment::now();
-    assert!(follower.look(t).unwrap().is_some());
+    let (follower, built) = follower.looked(t);
+    assert!(built.unwrap().is_some());
 
     // A look that finds nothing moved, after one that failed.
     latest.failed("the store is busy".to_owned());
     assert_eq!(handed(&latest)["look_error"], "the store is busy");
-    assert!(follower.look(t + second(1)).unwrap().is_none());
+    let (follower, built) = follower.looked(t + second(1));
+    assert!(built.unwrap().is_none());
     assert_eq!(handed(&latest)["look_error"], Value::Null);
 
     // A look that builds, after one that failed.
     latest.failed("the store is busy".to_owned());
     open_phase(&root);
-    assert!(follower.look(t + second(2)).unwrap().is_some());
+    let (_, built) = follower.looked(t + second(2));
+    assert!(built.unwrap().is_some());
     let doc = handed(&latest);
     assert_eq!(doc["look_error"], Value::Null);
     assert_eq!(doc["phase"]["id"], "P-1");
@@ -372,11 +396,16 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
     let root = project("thread");
     let follower = Follower::new(Project::open(&root).unwrap());
     let latest = follower.latest();
-    let stop = Arc::new(AtomicBool::new(false));
-    let running = {
-        let stop = Arc::clone(&stop);
-        std::thread::spawn(move || follow(follower, Duration::from_millis(10), &stop))
-    };
+    // The follower stops once the document it hands out shows the phase
+    // open, which is what the test looks for: no signal of the test's
+    // own is shared with its thread, only the `Latest` it is given.
+    let watched = follower.latest();
+    let running = std::thread::spawn(move || {
+        follow(follower, Duration::from_millis(10), || {
+            let doc = watched.get();
+            !doc.is_empty() && phase(&doc) == "P-1"
+        })
+    });
     // Wait for what is looked for, with the deadline only a broken
     // follower reaches (`crate::until`).
     use crate::until::until;
@@ -388,6 +417,6 @@ fn the_follower_on_its_thread_carries_a_change_to_the_window() {
     until("the follower saw the phase open", &|| {
         phase(&latest.get()) == "P-1"
     });
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    until("the follower stopped", &|| running.is_finished());
     running.join().unwrap();
 }

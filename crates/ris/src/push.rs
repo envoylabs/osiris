@@ -15,7 +15,7 @@ use ris_core::primitives::{PhaseState, PushSource};
 use crate::config::{Config, PushRecord};
 use crate::map::{closing_merge, git_line};
 use crate::onmain::is_ancestor;
-use crate::project::{CliError, Loaded, Project, now_millis};
+use crate::project::{Appended, CliError, Loaded, Project, now_millis};
 use crate::schema::PushRecorded;
 
 /// One move of a remote-tracking branch, as its reflog has it.
@@ -38,10 +38,9 @@ pub const REFLOG_FORMAT: &str = "--format=%H%x09%gd%x09%gs";
 pub fn reflog_entries(text: &str) -> Vec<Entry> {
     text.lines()
         .filter_map(|line| {
-            let mut parts = line.splitn(3, '\t');
-            let commit = parts.next()?.to_owned();
-            let selector = parts.next()?;
-            let message = parts.next().unwrap_or("");
+            let (commit, rest) = line.split_once('\t')?;
+            let (selector, message) = rest.split_once('\t').unwrap_or((rest, ""));
+            let commit = commit.to_owned();
             let at_secs = selector
                 .rsplit_once("@{")?
                 .1
@@ -63,10 +62,7 @@ pub fn reflog_entries(text: &str) -> Vec<Entry> {
 /// holds it, in milliseconds, and whether a push or a fetch made it.
 /// None where every entry holds it, so the entry that brought it is no
 /// longer in the reflog, or there is none.
-pub fn arrival(
-    entries: &[Entry],
-    mut holds: impl FnMut(&str) -> bool,
-) -> Option<(u64, PushSource)> {
+pub fn arrival(entries: &[Entry], holds: impl Fn(&str) -> bool) -> Option<(u64, PushSource)> {
     let first_without = entries.iter().position(|e| !holds(&e.commit))?;
     let brought = entries.get(first_without.checked_sub(1)?)?;
     let source = if brought.by_push {
@@ -146,19 +142,24 @@ pub struct Look {
 /// found, or whose arrival the reflog no longer shows: a time ris made
 /// up for it would be wrong, and could not be put right after. Such a
 /// phase is recorded by hand with `ris phase pushed`, or not at all.
-pub fn look(p: &mut Project) -> Result<Look, CliError> {
+///
+/// The look is where its command's writes begin, so it starts from a
+/// process that has appended nothing, and gives back what the process
+/// has appended once each push is recorded.
+pub fn look(p: &Project) -> Result<(Look, Appended), CliError> {
     if p.config.push.record == PushRecord::Off {
-        return Ok(Look::default());
+        return Ok((Look::default(), Appended::none()));
     }
     let dir = p.work.clone();
     let Some(branch) = tracking_ref(&dir, &p.config) else {
-        return Ok(Look {
+        let look = Look {
             recorded: Vec::new(),
             not_read: Some(format!(
                 "{} has no upstream, and [push] names no remote and branch",
                 p.config.main_line
             )),
-        });
+        };
+        return Ok((look, Appended::none()));
     };
     let l = p.load()?;
     let waiting: Vec<(PhaseId, String)> = l
@@ -180,21 +181,27 @@ pub fn look(p: &mut Project) -> Result<Look, CliError> {
                 .map(|(pushed_at, source)| (phase, pushed_at, source))
         })
         .collect();
-    let recorded = arrived
-        .into_iter()
-        .map(|(phase, pushed_at, source)| {
-            p.run(&Command::PhasePushed {
-                phase,
-                pushed_at,
-                source,
-            })?;
-            Ok(recorded(&l, phase, Some(branch.clone()), pushed_at, source))
-        })
-        .collect::<Result<_, CliError>>()?;
-    Ok(Look {
+    let (recorded, appended) = crate::project::try_each_after(
+        &Appended::none(),
+        arrived,
+        |appended, (phase, pushed_at, source)| {
+            let (_, _, appended) = p.run_after(
+                appended,
+                &Command::PhasePushed {
+                    phase,
+                    pushed_at,
+                    source,
+                },
+            )?;
+            let push = recorded(&l, phase, Some(branch.clone()), pushed_at, source);
+            Ok::<_, CliError>((push, appended))
+        },
+    )?;
+    let look = Look {
         recorded,
         not_read: None,
-    })
+    };
+    Ok((look, appended))
 }
 
 /// The time a push recorded by hand is given, `at` as [`parse_time`]

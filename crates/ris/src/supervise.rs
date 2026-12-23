@@ -437,7 +437,7 @@ fn started_holding(log: &[Event], seat: &AgentName, stop: u64) -> (u64, Vec<Item
 }
 
 /// Whether the seat is neither running nor paused.
-fn idle(l: &Loaded, seat: &AgentName) -> bool {
+pub fn idle(l: &Loaded, seat: &AgentName) -> bool {
     !l.state.running.contains_key(seat) && !l.state.paused.contains(seat)
 }
 

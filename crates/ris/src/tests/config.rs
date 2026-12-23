@@ -645,6 +645,21 @@ fn a_path_is_shown_relative_without_its_prefix() {
 }
 
 #[test]
+fn a_path_is_normalized_without_reading_the_filesystem() {
+    let root = std::path::MAIN_SEPARATOR_STR;
+    let at_root = |p: &str| normalize(&Path::new(root).join(p));
+    assert_eq!(at_root("a/./b/../c"), Path::new(root).join("a/c"));
+    // A `..` at the root stays at the root.
+    assert_eq!(at_root(".."), Path::new(root));
+    assert_eq!(at_root("../a"), Path::new(root).join("a"));
+    // A `..` with no name before it is kept, after another one too.
+    assert_eq!(normalize(Path::new("../a")), Path::new("../a"));
+    assert_eq!(normalize(Path::new("../..")), Path::new("../.."));
+    assert_eq!(normalize(Path::new("a/../..")), Path::new(".."));
+    assert_eq!(normalize(Path::new("a/..")), Path::new(""));
+}
+
+#[test]
 fn a_denylisted_agent_name_is_refused() {
     let c = Config::parse(
         "denylist = [\"Example Person\"]\n[agents.\"example person\"]\nrole = \"lead\"\n",

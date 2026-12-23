@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ris::adapter::{Adapter, Inputs};
 use ris::config::{AgentConfig, Change, ChecksConfig, ListChange, RunnerConfig};
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, ModelName, RunUsed};
@@ -21,8 +21,9 @@ use super::git::git;
 /// `before`, what the file held, and record that the person's `command`
 /// changed it, by the command's name alone, so the person's steps can be
 /// counted. A command that changes nothing writes and records nothing.
+/// The record is its command's one write to the log.
 fn change_config(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     path: &Path,
     (before, after): (&str, &str),
@@ -55,7 +56,7 @@ fn person_only(actor: &Actor, command: &str) -> Result<(), CliError> {
 /// reasoning level and whether it loads the person's setup where
 /// `given` names them. The person's.
 pub(crate) fn add(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     name: &str,
     role: &str,
@@ -83,10 +84,8 @@ pub(crate) fn add(
         format!("`ris worktree {name}`, then start it there with RIS_AGENT={name}")
     };
     let b = bound(&out, name)?;
-    let mut said = format!("seat {name} added, {}\n  next: {next}", b.words());
-    if let Some(note) = &b.reads_nothing {
-        said.push_str(&format!("\n{note}"));
-    }
+    let note = noted(b.reads_nothing.as_deref());
+    let said = format!("seat {name} added, {}\n  next: {next}{note}", b.words());
     Ok(Output::of(
         said,
         &schema::SeatAdded {
@@ -105,7 +104,7 @@ pub(crate) fn add(
 /// of a seat already in `.osiris/config.toml`, its lines alone. The
 /// person's.
 pub(crate) fn set(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     seat: &str,
     change: &Change,
@@ -124,21 +123,16 @@ pub(crate) fn set(
         .map_err(|e| CliError::Other(format!("refused: {e}")))?;
     change_config(p, actor, &path, (&text, &out), ConfigCommand::SeatSet)?;
     let b = bound(&out, seat)?;
-    let mut said = format!(
-        "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts",
+    let alone: String = [("read", &b.allow_read), ("write", &b.allow_write)]
+        .into_iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(name, list)| format!("\n{seat} alone may {name} with: {}", list.join(", ")))
+        .collect();
+    let note = noted(b.reads_nothing.as_deref());
+    let said = format!(
+        "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts{alone}{note}",
         b.words()
     );
-    for (name, list) in [("read", &b.allow_read), ("write", &b.allow_write)] {
-        if !list.is_empty() {
-            said.push_str(&format!(
-                "\n{seat} alone may {name} with: {}",
-                list.join(", ")
-            ));
-        }
-    }
-    if let Some(note) = &b.reads_nothing {
-        said.push_str(&format!("\n{note}"));
-    }
     Ok(Output::of(
         said,
         &schema::SeatBound {
@@ -159,7 +153,7 @@ pub(crate) fn set(
 /// on a tool that reads by shell command still have nothing to read
 /// with. The person's.
 pub(crate) fn allow(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     read: &ListChange,
     write: &ListChange,
@@ -190,17 +184,23 @@ pub(crate) fn allow(
             l.join(", ")
         }
     };
-    let mut said = format!(
-        "every seat may read with: {}\nevery writing seat may write with: {}",
+    let notes: String = config
+        .agents
+        .keys()
+        .map(|seat| noted(reads_nothing(&config, seat).as_deref()))
+        .collect();
+    let said = format!(
+        "every seat may read with: {}\nevery writing seat may write with: {}{notes}",
         shown(&read),
         shown(&write)
     );
-    for seat in config.agents.keys() {
-        if let Some(note) = reads_nothing(&config, seat) {
-            said.push_str(&format!("\n{note}"));
-        }
-    }
     Ok(Output::of(said, &schema::Allowed { read, write }))
+}
+
+/// A `note` as a line of its own under what a command says, or nothing
+/// where there is none.
+pub(crate) fn noted(note: Option<&str>) -> String {
+    note.map_or_else(String::new, |note| format!("\n{note}"))
 }
 
 /// What is said of `seat` when it is on a tool that reads by shell
@@ -262,7 +262,7 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
 /// `ris seat name-runners`: write `runner = "claude"` into every seat's
 /// binding in `.osiris/config.toml` that names no runner, which is how
 /// such a binding is read, and change nothing else. The person's.
-pub(crate) fn name_runners(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     person_only(actor, "name-runners")?;
     let path = p.root.join(ris::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&path)?;
@@ -295,7 +295,7 @@ pub(crate) fn name_runners(p: &mut Project, actor: &Actor) -> Result<Output, Cli
 
 /// `ris seat stopped`: record that a seat's agent stopped when its
 /// process is gone without ris seeing it end.
-pub(crate) fn stopped(p: &mut Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
+pub(crate) fn stopped(p: &Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
     let usage = gone_run_used(p, &p.load()?, seat);
     p.run(&Command::RunStop {
         seat: AgentName(seat.to_owned()),
@@ -315,7 +315,7 @@ pub(crate) fn stopped(p: &mut Project, actor: &Actor, seat: &str) -> Result<Outp
 /// named every seat in the configuration. `pause` says which of the
 /// two it is.
 pub(crate) fn set_paused(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     seat: Option<&str>,
     pause: bool,
@@ -325,7 +325,7 @@ pub(crate) fn set_paused(
         Some(name) => return Err(CliError::UnknownAgent(name.to_owned())),
         None => p.config.agents.keys().cloned().map(AgentName).collect(),
     };
-    let (l, _) = p.run(&if pause {
+    let command = if pause {
         Command::Pause {
             seats: seats.clone(),
             at: ris_core::primitives::StopAt::Claim,
@@ -336,7 +336,8 @@ pub(crate) fn set_paused(
             seats: seats.clone(),
             actor: actor.clone(),
         }
-    })?;
+    };
+    let (l, _) = p.run(&command)?;
     let names: Vec<String> = seats.iter().map(ToString::to_string).collect();
     let holding: Vec<String> = seats
         .iter()
@@ -348,10 +349,12 @@ pub(crate) fn set_paused(
         })
         .collect();
     let verb = if pause { "paused" } else { "resumed" };
-    let mut text = format!("{verb}: {}", names.join(", "));
-    if !holding.is_empty() {
-        text.push_str(&format!("\n  {}", holding.join("; ")));
-    }
+    let finishes = if holding.is_empty() {
+        String::new()
+    } else {
+        format!("\n  {}", holding.join("; "))
+    };
+    let text = format!("{verb}: {}{finishes}", names.join(", "));
     Ok(Output::of(
         text,
         &schema::SeatsSet {
@@ -363,7 +366,7 @@ pub(crate) fn set_paused(
 }
 
 /// `ris seat fault`: a seat reports what its setup does not let it do.
-pub(crate) fn fault(p: &mut Project, actor: &Actor, what: &str) -> Result<Output, CliError> {
+pub(crate) fn fault(p: &Project, actor: &Actor, what: &str) -> Result<Output, CliError> {
     let seat = agent_only(actor)?;
     let what = p.text("what", what)?;
     p.run(&Command::SetupFault {
@@ -383,30 +386,31 @@ pub(crate) fn fault(p: &mut Project, actor: &Actor, what: &str) -> Result<Output
 /// deciders and message parties. A name in the log is never reused.
 pub(crate) fn names_in_log(state: &ris_core::state::State) -> Vec<String> {
     use ris_core::primitives::{DecisionState, ItemState};
-    let mut actors: Vec<&Actor> = Vec::new();
-    for d in state.decisions.values() {
-        actors.push(&d.by);
-        if let DecisionState::Taken { by, .. } = &d.state {
-            actors.push(by);
-        }
-    }
-    actors.extend(state.messages.iter().map(|m| &m.from));
-    let mut names: std::collections::BTreeSet<String> = actors
-        .into_iter()
+    let deciders = state.decisions.values().flat_map(|d| {
+        let taken_by = match &d.state {
+            DecisionState::Taken { by, .. } => Some(by),
+            _ => None,
+        };
+        std::iter::once(&d.by).chain(taken_by)
+    });
+    let actors = deciders
+        .chain(state.messages.iter().map(|m| &m.from))
         .filter_map(|a| match a {
-            Actor::Agent(n) => Some(n.0.clone()),
+            Actor::Agent(n) => Some(&n.0),
             Actor::Person => None,
-        })
+        });
+    let of_items = state.items.values().flat_map(|i| {
+        let claimant = match &i.state {
+            ItemState::Claimed { agent } => Some(agent),
+            _ => None,
+        };
+        i.author.iter().chain(&i.audited_by).chain(claimant)
+    });
+    let names: BTreeSet<&String> = actors
+        .chain(state.messages.iter().map(|m| &m.to.0))
+        .chain(of_items.map(|a| &a.0))
         .collect();
-    names.extend(state.messages.iter().map(|m| m.to.0.clone()));
-    for i in state.items.values() {
-        names.extend(i.author.iter().map(|a| a.0.clone()));
-        names.extend(i.audited_by.iter().map(|a| a.0.clone()));
-        if let ItemState::Claimed { agent } = &i.state {
-            names.insert(agent.0.clone());
-        }
-    }
-    names.into_iter().collect()
+    names.into_iter().cloned().collect()
 }
 
 /// Refused, before anything runs, when a seat that loads the person's
@@ -441,7 +445,7 @@ fn refuse_setup_undoing_limits(
 /// process in turn meets an event of a kind it does not know after a run
 /// has begun, it hands itself over the same way.
 pub(crate) fn start(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     seat: &str,
     quiet: bool,
@@ -486,7 +490,7 @@ impl Ran {
 /// holds it, as the older ris could not record it; a run that another
 /// process now holds is left to that process.
 fn taken_over(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     seat: &str,
     status: Option<i32>,
@@ -547,7 +551,7 @@ fn carry_on_args(seat: &str, quiet: bool, status: Option<i32>) -> Vec<String> {
 
 /// One run of a seat's agent through the runner, its start and stop
 /// recorded around it.
-fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran, CliError> {
+fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran, CliError> {
     let cfg = p
         .config
         .agents
@@ -617,18 +621,21 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
         )));
     };
     let name = AgentName(seat.to_owned());
-    let (l, _) = p.run(&Command::RunStart {
-        seat: name.clone(),
-        actor: actor.clone(),
-        runner: p.text("runner", adapter.name())?,
-        model: cfg
-            .model
-            .as_deref()
-            .map(|m| p.text("model", m))
-            .transpose()?,
-        reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
-        process: Some(ris::process::own()),
-    })?;
+    let (l, _, started) = p.run_after(
+        &Appended::none(),
+        &Command::RunStart {
+            seat: name.clone(),
+            actor: actor.clone(),
+            runner: p.text("runner", adapter.name())?,
+            model: cfg
+                .model
+                .as_deref()
+                .map(|m| p.text("model", m))
+                .transpose()?,
+            reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
+            process: Some(ris::process::own()),
+        },
+    )?;
     let at = l.state.running[&name];
     ris::process::end_on_stop(&p.root, &name, ris::process::Ends::Run);
     let log = ris::runner::run_file(&p.runs_dir(), seat, at);
@@ -637,12 +644,15 @@ fn start_once(p: &mut Project, actor: &Actor, seat: &str, quiet: bool) -> Result
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
     let status = result.as_ref().ok().copied().flatten();
     let usage = run_used(p, adapter, &log, &held_at_start(&l, at));
-    p.run(&Command::RunStop {
-        seat: name,
-        actor: actor.clone(),
-        status,
-        usage,
-    })
+    p.run_after(
+        &started,
+        &Command::RunStop {
+            seat: name,
+            actor: actor.clone(),
+            status,
+            usage,
+        },
+    )
     .map_err(|e| handed_on(e, seat, quiet, status))?;
     ris::lock::let_go(held)?;
     let status = result.map_err(|e| {
@@ -690,16 +700,19 @@ fn agent_args(
     checks: &ChecksConfig,
     places: &Places,
 ) -> Vec<String> {
-    let mut write: Vec<String> = ris::runner::writable(places.root, cfg.role, places.git)
+    let write: Vec<String> = ris::runner::writable(places.root, cfg.role, places.git)
         .iter()
         .map(|w| w.display().to_string())
+        .chain(runner.write.iter().cloned())
         .collect();
-    write.extend(runner.write.iter().cloned());
     let allowed = runner.allowed(cfg);
-    let mut protected = ris::runner::protected(places.root, places.rules, places.dir);
-    if let Some(g) = places.git {
-        protected.extend(ris::runner::git_protected(g, places.dir));
-    }
+    let git_protected = places
+        .git
+        .map(|g| ris::runner::git_protected(g, places.dir));
+    let protected: Vec<_> = ris::runner::protected(places.root, places.rules, places.dir)
+        .into_iter()
+        .chain(git_protected.into_iter().flatten())
+        .collect();
     let prompt = match places.rebase {
         Some(r) => format!(
             "{} {}",
@@ -775,16 +788,13 @@ pub(crate) fn record_gone_stop(
     seat: &str,
 ) -> Result<(), CliError> {
     let usage = gone_run_used(p, l, seat);
-    match super::supervise::record(
-        &p.root,
-        &Command::RunStop {
-            seat: AgentName(seat.to_owned()),
-            actor: actor.clone(),
-            status: None,
-            usage,
-        },
-    ) {
-        Ok(()) => Ok(()),
+    match p.run(&Command::RunStop {
+        seat: AgentName(seat.to_owned()),
+        actor: actor.clone(),
+        status: None,
+        usage,
+    }) {
+        Ok(_) => Ok(()),
         // `l` was read before this: the run recorded its own stop since,
         // on its way out, and there is nothing left to record.
         Err(CliError::Refused(ris_core::Refusal::NotRunning(_))) => Ok(()),

@@ -66,9 +66,11 @@ fn a_text_names_the_ids_written_in_their_display_form_as_words() {
 
 #[test]
 fn hashes_display_as_lowercase_hex() {
-    let mut bytes = [0u8; 32];
-    bytes[0] = 0xab;
-    bytes[31] = 0x01;
+    let bytes: [u8; 32] = std::array::from_fn(|i| match i {
+        0 => 0xab,
+        31 => 0x01,
+        _ => 0,
+    });
     let hex = Hash(bytes).to_hex();
     assert_eq!(hex.len(), 64);
     assert!(hex.starts_with("ab00"));

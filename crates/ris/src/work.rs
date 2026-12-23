@@ -45,6 +45,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
 use ris_core::ids::{Actor, ItemId};
 
 use crate::project::{CliError, DIR, PERSON};
@@ -238,7 +239,7 @@ pub fn running(root: &Path) -> Vec<Running> {
     let Ok(entries) = fs::read_dir(root_dir(root)) else {
         return Vec::new();
     };
-    let mut all: Vec<Running> = entries
+    entries
         .flatten()
         .filter_map(|e| {
             let (item, kind) = parse_name(&e.file_name().to_string_lossy())?;
@@ -251,9 +252,8 @@ pub fn running(root: &Path) -> Vec<Running> {
                 dir,
             })
         })
-        .collect();
-    all.sort_by_key(|r| (r.item, r.kind.word()));
-    all
+        .sorted_by_key(|r| (r.item, r.kind.word()))
+        .collect()
 }
 
 #[cfg(test)]

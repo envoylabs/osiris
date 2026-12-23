@@ -110,7 +110,16 @@ is `plugins and MCP servers: not named in this tool's output`.
   process that starts the seats stands: `alive`, and `due` (a seat is
   running, brought up by `ris up` and not started yet, or waiting for
   more work, which nothing acts on while it is not alive; `ris up`
-  starts it). `next_phase` is `null`
+  starts it). When the supervisor is down and the log holds a `supervisor_ended`
+  event, `supervisor.last_end` gives the latest such event’s `reason`. Its value
+  is `nothing_left`, `another_alive`, `handed_over`, or an object with `error`
+  set to the CLI error kind. The installed ris records a handover when it takes
+  over. While down, `supervisor.latest_run` identifies the most recent lock owner
+  by its `started` event sequence and gives its matching `end`, or `null` if
+  it ended without a record. An exit by a competing supervisor still updates
+  `last_end`. Logs without a recorded start omit `latest_run`.
+  If an error prevents the log write itself, the supervisor reports the
+  failed write on its error output. `next_phase` is `null`
   with a phase open; with none open it is the `phase` that opens next
   and the `items` tagged for it. `phase_state` is where the open
   phase stands, `null` with no phase open: `line` (the one line the
@@ -302,7 +311,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   `kind_reviewed` event carrying the same five; a kind recorded again
   stands beside the earlier record, and the later is the one read.
   With
-  `--file <path> --risk <low|medium|high> --why "<one line>"`, an auditor's risk
+  `--file <path> --risk <low|medium|high> --reason "<one line>"`, an auditor's risk
   judgement of a file the open phase changed, recorded: `phase`,
   `path`, `level` and `seat`. The map document carries it (below).
   An auditor's queue includes `spot_check_due` with the open phase ID
@@ -540,7 +549,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   null). A client shows each and answers with
   `ris decide D-n --choose <k>`, or with
   `ris decide D-n --other "<an answer that is none of the options>"`,
-  which it should always offer; `--rationale` is optional. Either
+  which it should always offer; `--reason` is optional. Either
   gives `decision`; `unblocked`, the items the decision alone had
   set aside; `carried_by`, the items recorded as carrying it out as it
   was taken (the item it is about, when that is still in the work and
@@ -549,7 +558,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   it. An answer outside the options is recorded as one more
   option: `chosen` is its number, one past those offered, and `other`
   its text.
-- `ris decision send-back D-n "<what is unclear>"`, the person's only,
+- `ris decision send-back D-n --reason "<what is unclear>"`, the person's only,
   and `ris decision rewrite D-n`, its raiser's only, each give
   `decision`. Send-back moves an open decision to the state
   `sent_back`: it is out of `ris decide`'s `queue` and of
@@ -557,7 +566,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   record then carries `sent_back`, with `by` and `why`, what the person
   found unclear; the key is absent in any other state. Rewrite takes
   `--question`, the `--option`s and `--recommend` as `ris decision
-  raise` does, and the case (`--summary`, `--pro`, `--con`, `--why`)
+  raise` does, and the case (`--summary`, `--pro`, `--con`, `--reason`)
   as `ris decision explain` does, the case required since the old one
   answered the old wording, and moves it back to `open` under its
   number. Send-back is
@@ -639,7 +648,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   queued and held decisions, oldest taken first, each a decision
   record. `ris decision follow D-n` (event `follow_up_taken`), `ris
   decision unfollow D-n` (`follow_up_returned`) and `ris decision
-  followed D-n --item I-n ...` or `--none "<why>"` (`followed_up`, its
+  followed D-n --item I-n ...` or `--none --reason "<why>"` (`followed_up`, its
   text part carrying `why` when no item is named) each give `decision`
   and its `follow_up` as it now stands. Any seat may follow a decision
   up, the advisor included, and so may the person, who may also record
@@ -759,6 +768,11 @@ Run IDs are log sequence numbers, and `run_count` counts them. Token rows identi
 exact and shared usage. A measurement of the form `{"unknown":"…"}`
 gives the reason its value is unavailable.
 
+For an item handed over more than once, `to_done_ms` uses the latest
+`item_done` event, recorded after the item's checks pass. Both
+`to_done_ms` and `to_merge_ms` include time
+the item spent waiting to be claimed.
+
 A conflict, failed combined-tree check, invalid commit or confidentiality
 scan refusal records a `merge_refused` event for the item. Its reason is
 `conflict`, `check`, `commit_form` or `scan`. Counts cover refusals of
@@ -824,6 +838,18 @@ holds the words `spot check`, which `ris skill` does not take. The
 `review_items` rows link each item to the kinds that
 raised it and report its current state. Usage notes identify incomplete reports. Omitting
 the ID selects the open phase or the most recently closed phase.
+In `totals`, `to_done_ms` and `to_merge_ms` are each the sum over the
+phase's items that have that time: an item still in the work, and a
+retired or superseded one, which will never finish or merge, are left
+out of the sum and do not make it unknown. The total is unknown only
+where no item of the phase has the time. `to_done_covers` and
+`to_merge_covers` say what each sum covers: `items`, how many items it
+is over, and `left_out`, how many it leaves out by reason (`retired`,
+`superseded`, `not_finished`, `not_merged`, or `no_time` for an item
+that reached the point with no event time to measure by), naming only
+the reasons some item has. A retired item with a time keeps it in the
+sum. Each item's own `to_done_ms` and `to_merge_ms` are as `ris metrics
+I-n` gives them.
 `close_to_push_ms` runs from the phase's close to its push; where the
 work reached the remote before the close was recorded (merged there and
 fetched before `ris phase close`, or recorded by hand at an earlier

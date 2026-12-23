@@ -7,6 +7,7 @@
 
 use std::cmp::Reverse;
 
+use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 use ris_core::primitives::{DecisionClass, Item, ItemState, MessageKind};
@@ -164,7 +165,7 @@ pub(crate) fn goal_start(goal: &str) -> String {
 /// Every failed run of a check on `items`, newest first, each saying
 /// whether a later run of the same check on the same item passed.
 fn failed_checks(l: &Loaded, items: &[&Item]) -> Vec<schema::FailedRun> {
-    let mut runs: Vec<(u64, schema::FailedRun)> = items
+    items
         .iter()
         .flat_map(|i| {
             i.check_runs
@@ -184,9 +185,9 @@ fn failed_checks(l: &Loaded, items: &[&Item]) -> Vec<schema::FailedRun> {
                     (r.at, run)
                 })
         })
-        .collect();
-    runs.sort_by_key(|(seq, _)| Reverse(*seq));
-    runs.into_iter().map(|(_, run)| run).collect()
+        .sorted_by_key(|(seq, _)| Reverse(*seq))
+        .map(|(_, run)| run)
+        .collect()
 }
 
 /// An event as the page lists it, when it is one the page shows: a

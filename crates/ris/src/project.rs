@@ -6,6 +6,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
 use ris_core::command::{Command, apply, seal};
 use ris_core::event::{Event, Salt};
 use ris_core::ids::{Actor, AgentName, PhaseId};
@@ -61,18 +62,26 @@ pub fn exclude_locally(root: &Path, lines: &[&str]) -> Result<(), CliError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut existing = fs::read_to_string(&path).unwrap_or_default();
-    for line in lines {
-        if !existing.lines().any(|l| l.trim() == *line) {
-            if !existing.is_empty() && !existing.ends_with('\n') {
-                existing.push('\n');
-            }
-            existing.push_str(line);
-            existing.push('\n');
-        }
-    }
-    fs::write(&path, existing)?;
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    fs::write(&path, with_lines(&existing, lines))?;
     Ok(())
+}
+
+/// `text` with each of `lines` it does not hold yet added at its end,
+/// once, each on a line of its own.
+fn with_lines(text: &str, lines: &[&str]) -> String {
+    let added: String = lines
+        .iter()
+        .filter(|line| !text.lines().any(|l| l.trim() == **line))
+        .unique()
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let sep = if added.is_empty() || text.is_empty() || text.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    format!("{text}{sep}{added}")
 }
 
 /// What a seat that is not an advisor is refused when it tags an item
@@ -166,6 +175,30 @@ pub enum CliError {
 }
 
 impl CliError {
+    /// The stable kind used in command failures and supervisor exit records.
+    pub fn kind(&self) -> crate::schema::ErrorKind {
+        use crate::schema::ErrorKind;
+        match self.cause() {
+            CliError::Refused(_) => ErrorKind::Refused,
+            CliError::Leak { .. } => ErrorKind::Leak,
+            CliError::RoleForbids { .. } => ErrorKind::RoleForbids,
+            CliError::CheckFailed { .. } => ErrorKind::CheckFailed,
+            CliError::ChecksFailed { .. } => ErrorKind::ChecksFailed,
+            CliError::NotAProject(_) => ErrorKind::NotAProject,
+            CliError::AlreadyAProject(_) => ErrorKind::AlreadyAProject,
+            CliError::Config(_) => ErrorKind::Config,
+            CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
+            CliError::NoActor(_) => ErrorKind::NoActor,
+            CliError::Contended => ErrorKind::Contended,
+            CliError::Store(_) | CliError::HandOver { .. } | CliError::Interrupted { .. } => {
+                ErrorKind::Store
+            }
+            CliError::Io(_) => ErrorKind::Io,
+            // `cause` gives no error of this kind.
+            CliError::Other(_) | CliError::Next { .. } => ErrorKind::Other,
+        }
+    }
+
     /// The error itself: what a next step was added to
     /// ([`CliError::Next`]), and any other error as it is.
     pub fn cause(&self) -> &CliError {
@@ -198,6 +231,8 @@ impl CliError {
 }
 
 impl std::fmt::Display for CliError {
+    // Mutable by interface: `std::fmt::Display::fmt` hands its
+    // implementer the formatter through `&mut`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(r) => write!(f, "{r}\n  next: {}", r.next_step()),
@@ -406,6 +441,28 @@ impl Loaded {
     }
 }
 
+/// Where in `log` the open phase changes: the sequence number of each
+/// event that opens or closes a phase, in order, with the phase open
+/// from that event on (none after a close).
+pub fn phases_open(log: &[Event]) -> Vec<(u64, Option<PhaseId>)> {
+    use ris_core::event::Structure;
+    log.iter()
+        .filter_map(|e| match e.structure {
+            Structure::PhaseOpened { phase } => Some((e.seq, Some(phase))),
+            Structure::PhaseClosed { .. } => Some((e.seq, None)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The phase open at the event `seq`, by the changes `open` lists
+/// ([`phases_open`]); none before the first phase opens. An event that
+/// opens or closes a phase counts as after its own change.
+pub fn open_at(open: &[(u64, Option<PhaseId>)], seq: u64) -> Option<PhaseId> {
+    let before = open.partition_point(|(at, _)| *at <= seq);
+    before.checked_sub(1).and_then(|n| open[n].1)
+}
+
 /// The name a phase's branch takes when it is given none.
 pub fn default_phase_branch(phase: PhaseId) -> String {
     format!("phase/{phase}")
@@ -459,10 +516,63 @@ pub struct Project {
     pub policy: Policy,
     pub evidence: EvidenceStore,
     store: SqliteStore,
-    /// The events this process has appended: with any, a read that
-    /// meets a kind this build does not know fails as
-    /// [`CliError::Interrupted`].
-    appended: Vec<Event>,
+}
+
+/// The events a process has appended to the log, oldest first. The
+/// project does not hold it: a project is where the store is and how it
+/// is configured, and never changes once opened, while this is what one
+/// process has done. A command starts with [`Appended::none`]; each
+/// write ([`Project::run_after`]) is given the record and gives back a new
+/// one with its own events after it, and each read that can follow a
+/// write is given the newest ([`Project::load_after`]). With any event
+/// in it, a read that meets a kind this build does not know fails as
+/// [`CliError::Interrupted`] and names what was appended; with none,
+/// the command is handed to a newer ris (`crate::newer`), which is
+/// right only where nothing was written. So a read given an older
+/// record than the newest would have the command run twice.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Appended(Vec<Event>);
+
+impl Appended {
+    /// The record of a process that has appended nothing.
+    pub fn none() -> Self {
+        Self(Vec::new())
+    }
+
+    /// This record with `events` appended after it.
+    fn with(&self, events: &[Event]) -> Self {
+        Self(self.0.iter().chain(events).cloned().collect())
+    }
+}
+
+/// One step for each of `xs`, in order, each given what the process has
+/// appended so far and giving what it made with what the process has
+/// appended after it: what the steps made, in order, and what the
+/// process has appended once all ran, `appended` being what it had
+/// before.
+pub fn each_after<X, T>(
+    appended: &Appended,
+    xs: impl IntoIterator<Item = X>,
+    step: impl Fn(&Appended, X) -> (T, Appended),
+) -> (Vec<T>, Appended) {
+    try_each_after(appended, xs, |appended, x| {
+        Ok::<_, std::convert::Infallible>(step(appended, x))
+    })
+    .unwrap_or_else(|never| match never {})
+}
+
+/// [`each_after`] for a step that can fail: the first failure ends the
+/// steps and is given back.
+pub fn try_each_after<X, T, E>(
+    appended: &Appended,
+    xs: impl IntoIterator<Item = X>,
+    step: impl Fn(&Appended, X) -> Result<(T, Appended), E>,
+) -> Result<(Vec<T>, Appended), E> {
+    xs.into_iter()
+        .try_fold((Vec::new(), appended.clone()), |(made, appended), x| {
+            let (one, appended) = step(&appended, x)?;
+            Ok((made.into_iter().chain([one]).collect(), appended))
+        })
 }
 
 impl Project {
@@ -493,12 +603,8 @@ impl Project {
             let root = PathBuf::from(root);
             return root.join(DIR).is_dir().then_some(root);
         }
-        let mut dir = Some(start);
-        while let Some(d) = dir {
-            if d.join(DIR).is_dir() {
-                return Some(d.to_path_buf());
-            }
-            dir = d.parent();
+        if let Some(found) = start.ancestors().find(|d| d.join(DIR).is_dir()) {
+            return Some(found.to_path_buf());
         }
         let common = git_path(
             start,
@@ -571,20 +677,26 @@ impl Project {
             policy,
             evidence,
             store,
-            appended: Vec::new(),
         })
     }
 
     /// Take in the configuration and the checks file as `text` holds
-    /// them, as a process that keeps the project open reads them again.
-    /// Where they do not parse, the project keeps what it had, and the
-    /// error says why.
-    pub fn reconfigure(&mut self, text: &ConfigText) -> Result<(), CliError> {
-        let (config, checks) = text.parse()?;
-        self.policy = config.policy();
-        self.config = config;
-        self.checks = checks;
-        Ok(())
+    /// them, as a process that keeps the project open reads them again:
+    /// the project with them, and whether they parsed. Where they do
+    /// not, the project keeps what it had, and the error says why.
+    pub fn reconfigured(self, text: &ConfigText) -> (Self, Result<(), CliError>) {
+        match text.parse() {
+            Ok((config, checks)) => {
+                let p = Self {
+                    policy: config.policy(),
+                    config,
+                    checks,
+                    ..self
+                };
+                (p, Ok(()))
+            }
+            Err(e) => (self, Err(e)),
+        }
     }
 
     /// Where the project keeps its runs: each run's output, and the
@@ -613,49 +725,56 @@ impl Project {
     }
 
     /// The events from `from` on, unverified: the caller verifies them
-    /// against the head it holds.
+    /// against the head it holds. For a process that has appended
+    /// nothing, as [`Project::load`] is.
     pub fn read_from(&self, from: u64) -> Result<Vec<Event>, CliError> {
-        self.store.read_from(from).map_err(|e| self.unread(e))
+        Ok(self.store.read_from(from)?)
     }
 
-    /// A failure `e` to read the log, as this process fails with it: an
-    /// event of a kind this build does not know, met once the process
-    /// has appended, is [`CliError::Interrupted`], naming what it
-    /// appended.
-    fn unread(&self, e: StoreError) -> CliError {
-        match e {
-            StoreError::UnknownKind { seq, kind } if !self.appended.is_empty() => {
-                CliError::Interrupted {
-                    kind,
-                    seq,
-                    recorded: self.appended.iter().map(crate::newer::recorded).collect(),
-                }
-            }
-            e => e.into(),
-        }
-    }
-
-    /// Verify, fold and index the log.
+    /// Verify, fold and index the log, in a process that has appended
+    /// nothing. A read that can follow a write is
+    /// [`Project::load_after`].
     pub fn load(&self) -> Result<Loaded, CliError> {
-        let log = self.store.read_all().map_err(|e| self.unread(e))?;
+        self.load_after(&Appended::none())
+    }
+
+    /// Verify, fold and index the log, in a process that has appended
+    /// `appended`.
+    pub fn load_after(&self, appended: &Appended) -> Result<Loaded, CliError> {
+        let log = self.store.read_all().map_err(|e| unread(appended, e))?;
         ris_core::event::verify(&log).map_err(StoreError::Corrupt)?;
         let state = State::fold(&log).map_err(StoreError::Inconsistent)?;
         Ok(Loaded::new(log, state, self.config.spot_check.scope))
     }
 
-    /// Apply a command and append its events, retrying when another
-    /// writer gets in first. Returns the state after, and the events.
-    pub fn run(&mut self, command: &Command) -> Result<(Loaded, Vec<Event>), CliError> {
+    /// Apply a standalone command and return the state and events it produced.
+    /// For a sequence of writes, carry the record through [`Project::run_after`].
+    pub fn run(&self, command: &Command) -> Result<(Loaded, Vec<Event>), CliError> {
+        self.run_after(&Appended::none(), command)
+            .map(|(loaded, events, _)| (loaded, events))
+    }
+
+    /// Apply a command and append its events, in a process that has
+    /// appended `appended`, retrying when another writer gets in first.
+    /// Returns the state after, the events, and the record of what the
+    /// process has appended now: `appended` with the events after it.
+    /// Where the command is refused or the write fails, `appended` is
+    /// still the record.
+    pub fn run_after(
+        &self,
+        appended: &Appended,
+        command: &Command,
+    ) -> Result<(Loaded, Vec<Event>, Appended), CliError> {
         for _ in 0..20 {
-            let loaded = self.load()?;
+            let loaded = self.load_after(appended)?;
             let effects = apply(&loaded.state, command)?;
-            let events = seal(&loaded.state, effects, now_millis(), fresh_salt);
+            let events = seal(&loaded.state, effects, now_millis(), |_| fresh_salt());
             match self.store.append(&events) {
                 Ok(()) => {
                     crate::wake::log_moved(&self.root);
-                    self.appended.extend(events.iter().cloned());
-                    let after = self.after_append(loaded, &events)?;
-                    return Ok((after, events));
+                    let appended = appended.with(&events);
+                    let after = self.after_append(&appended, loaded, &events)?;
+                    return Ok((after, events, appended));
                 }
                 Err(StoreError::Conflict { .. }) => continue,
                 Err(e) => return Err(e.into()),
@@ -664,15 +783,21 @@ impl Project {
         Err(CliError::Contended)
     }
 
-    /// The state after a command's `events` were appended to `before`.
+    /// The state after a command's `events` were appended to `before`,
+    /// in a process that has now appended `appended`.
     /// Read again from the log where this build can; where the log has
     /// since gained an event of a kind it does not know, which a newer
     /// ris wrote, the state is `before` with the command's own events,
     /// and a line says so. The command goes on from there and is never
     /// handed over (`crate::newer`): its events are in the log, and
     /// running it again would make them twice.
-    fn after_append(&self, before: Loaded, events: &[Event]) -> Result<Loaded, CliError> {
-        match self.load() {
+    fn after_append(
+        &self,
+        appended: &Appended,
+        before: Loaded,
+        events: &[Event],
+    ) -> Result<Loaded, CliError> {
+        match self.load_after(appended) {
             Err(CliError::Interrupted { seq, kind, .. }) => {
                 eprintln!("{}", crate::newer::appended_unread(&kind, seq));
                 with_own(before, events, self.config.spot_check.scope)
@@ -684,6 +809,21 @@ impl Project {
     /// The chain head, for display.
     pub fn head(&self) -> Result<(u64, ris_core::ids::Hash), CliError> {
         Ok(self.store.head()?)
+    }
+}
+
+/// A failure `e` to read the log, as a process that has appended
+/// `appended` fails with it: an event of a kind this build does not
+/// know, met once the process has appended, is
+/// [`CliError::Interrupted`], naming what it appended.
+fn unread(appended: &Appended, e: StoreError) -> CliError {
+    match e {
+        StoreError::UnknownKind { seq, kind } if !appended.0.is_empty() => CliError::Interrupted {
+            kind,
+            seq,
+            recorded: appended.0.iter().map(crate::newer::recorded).collect(),
+        },
+        e => e.into(),
     }
 }
 
@@ -767,11 +907,18 @@ pub fn now_millis() -> u64 {
 
 /// Sixteen bytes from the operating system's random source.
 fn fresh_salt() -> Salt {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("the OS random source is available");
-    Salt(bytes)
+    let half = || getrandom::u64().expect("the OS random source is available");
+    let bytes = [half().to_le_bytes(), half().to_le_bytes()].concat();
+    Salt(
+        bytes
+            .try_into()
+            .expect("two halves of eight bytes are sixteen"),
+    )
 }
 
 #[cfg(test)]
 #[path = "tests/project.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests/project_writes.rs"]
+pub(crate) mod writes;

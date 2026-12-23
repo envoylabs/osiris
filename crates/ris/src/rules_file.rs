@@ -28,6 +28,8 @@ pub fn seed(dir: &Path, source: &Path) -> Result<bool, CliError> {
         fs::create_dir_all(parent)?;
     }
     match fs::File::create_new(path) {
+        // Mutable by interface: `std::io::Write::write_all` writes
+        // through `&mut self`.
         Ok(mut file) => {
             file.write_all(include_bytes!("starter-rules.md"))?;
             Ok(true)
@@ -164,22 +166,20 @@ pub fn stale(dir: &Path, source: &Path, to: &Path) -> Result<Option<String>, Cli
 /// changed. A file that names another file, or a source outside `dir`,
 /// is left as it is.
 pub fn rerender(dir: &Path) -> Result<Vec<(String, String)>, CliError> {
-    let mut changed = Vec::new();
-    for name in crate::adapter::rules_files() {
-        let Some((source, to)) = std::fs::read_to_string(dir.join(name))
-            .ok()
-            .and_then(|text| sources(&text))
-        else {
-            continue;
-        };
-        if to != *name || named(Path::new(&source)).is_err() {
-            continue;
-        }
-        if write(dir, Path::new(&source), Path::new(&to))? {
-            changed.push((to, source));
-        }
-    }
-    Ok(changed)
+    let changed = crate::adapter::rules_files()
+        .iter()
+        .filter_map(|name| {
+            let (source, to) = std::fs::read_to_string(dir.join(name))
+                .ok()
+                .and_then(|text| sources(&text))?;
+            (to == *name && named(Path::new(&source)).is_ok()).then_some((source, to))
+        })
+        .map(|(source, to)| {
+            write(dir, Path::new(&source), Path::new(&to))
+                .map(|rendered| rendered.then_some((to, source)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(changed.into_iter().flatten().collect())
 }
 
 #[cfg(test)]

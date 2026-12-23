@@ -3,7 +3,6 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -30,6 +29,8 @@ fn noticed(change: &Change, what: &str) {
 }
 
 fn append(path: &std::path::Path, text: &str) {
+    // Mutable by interface: `std::io::Write::write_all` writes through
+    // `&mut self`.
     let mut f = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -119,23 +120,18 @@ fn a_followed_file_made_later_or_made_again_is_noticed() {
 }
 
 /// With nothing changing, a wait with a deadline ends at the deadline,
-/// having checked its condition at least once. The deadline's length is
-/// what this checks, so the test waits it out.
+/// with nothing found. The deadline's length is what this checks, so the
+/// test waits it out. That the wait checks its condition when it begins
+/// is held by `a_condition_already_met_returns_at_once`.
 #[test]
 fn with_nothing_changing_a_wait_ends_at_its_deadline() {
     let dir = scratch("deadline");
-    let checks = AtomicUsize::new(0);
     let wait = Duration::from_millis(300);
     let started = Instant::now();
-    let got = until(&[dir], Some(started + wait), || {
-        checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(None::<()>)
-    })
-    .unwrap();
+    let got = until(&[dir], Some(started + wait), || Ok(None::<()>)).unwrap();
     assert_eq!(got, None);
     assert!(started.elapsed() >= wait);
     assert!(started.elapsed() < crate::until::DEADLINE, "the wait ended");
-    assert!(checks.into_inner() >= 1);
 }
 
 /// What is true when the wait begins is found by the check made once

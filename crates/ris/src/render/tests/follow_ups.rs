@@ -15,6 +15,7 @@ use ris_core::primitives::DecisionClass;
 use super::{follow_up_ref, follow_ups, progress, report, show, summary, taken_follow_up};
 use crate::config::Role;
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{
     add, after, agent, carrying, claim, decide, follow, followed, loaded, never_run, open, raise,
     unfollow,
@@ -49,7 +50,7 @@ fn taken() -> Loaded {
 
 /// `ris show <id>` as the person reads it.
 fn shown(l: &Loaded, id: &str) -> super::Output {
-    show(l, id, &Actor::Person).unwrap()
+    show(l, id, &Actor::Person, Styling::PLAIN).unwrap()
 }
 
 /// The ids `ris decision follow-ups --json` lists.
@@ -182,7 +183,7 @@ fn the_report_says_what_follows_from_each_substantive_decision() {
             followed(4, agent("wren"), &[], Some("nothing to build")),
         ],
     );
-    let report = report(&l).text;
+    let report = report(&l, Styling::PLAIN).text;
     let block = |id: &str| -> String {
         let start = report.find(&format!("  {id} [substantive]")).unwrap();
         let rest = &report[start + 2..];
@@ -219,7 +220,14 @@ fn the_report_says_what_follows_from_each_substantive_decision() {
 fn the_summary_and_the_progress_document_count_the_follow_ups_waiting() {
     let seats = &[("heron", Role::Lead), ("wren", Role::Auditor)];
     let counted = |l: &Loaded| {
-        let out = summary(l, &Actor::Person, false, Vec::new(), never_run(l, seats));
+        let out = summary(
+            l,
+            &Actor::Person,
+            false,
+            Vec::new(),
+            never_run(l, seats),
+            Styling::PLAIN,
+        );
         let progress = progress(l, &[], Vec::new(), false, &[], 7);
         (
             out.json["phase_state"]["follow_ups"].as_u64().unwrap(),

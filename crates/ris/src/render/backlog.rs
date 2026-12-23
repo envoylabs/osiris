@@ -5,9 +5,8 @@
 //! same code ([`crate::graph::Graph`]). Built from the loaded log alone,
 //! with no call to git.
 
-use std::collections::BTreeMap;
-
-use ris_core::ids::{ItemId, PhaseId};
+use itertools::Itertools;
+use ris_core::ids::PhaseId;
 use ris_core::primitives::{Item, ItemState};
 
 use super::progress::{goal_start, waits_on};
@@ -83,29 +82,19 @@ fn backlog_item(l: &Loaded, i: &Item, open: Option<PhaseId>) -> schema::BacklogI
 /// The items by the phase they wait for, later phases in order and then
 /// none, each drawn as the summary's tree of those items.
 fn groups(l: &Loaded, waiting: &[&Item]) -> Vec<schema::BacklogGroup> {
-    let mut by_phase: BTreeMap<PhaseId, Vec<ItemId>> = BTreeMap::new();
-    let mut none = Vec::new();
-    for i in waiting {
-        match i.phase {
-            Some(p) => by_phase.entry(p).or_default().push(i.id),
-            None => none.push(i.id),
-        }
-    }
-    let mut out: Vec<(Option<PhaseId>, Vec<ItemId>)> = by_phase
+    waiting
+        .iter()
+        .map(|i| (i.phase, i.id))
+        .into_group_map()
         .into_iter()
-        .map(|(p, items)| (Some(p), items))
-        .collect();
-    if !none.is_empty() {
-        out.push((None, none));
-    }
-    out.into_iter()
+        .sorted_by_key(|(phase, _)| (phase.is_none(), *phase))
         .map(|(phase, items)| schema::BacklogGroup {
             phase,
             lines: Graph::of_items(l, items)
                 .rows()
                 .into_iter()
                 .map(|r| schema::TreeLine {
-                    id: r.node.to_string(),
+                    id: r.node.text(),
                     branch: r.branch,
                     above: r.above,
                 })

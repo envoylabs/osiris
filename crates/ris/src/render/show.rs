@@ -1,29 +1,31 @@
 //! `ris show <id>`: one record in full.
 
+use itertools::Itertools;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::{Decision, Item, ItemState, ModelTokens, PhaseState, ShareTo};
 
 use super::{
     Output, action_block, action_json, blocker_id, comma_list, decision_block, decision_json,
-    decision_line, item_json, item_line, message_json, message_line, messages_about, phase_line,
-    phase_state_name, shown_state,
+    decision_line, item_json, item_line, listed, message_json, message_line, messages_about,
+    phase_line, phase_state_name, shown_state,
 };
 use crate::project::Loaded;
 use crate::schema;
-use crate::style;
+use crate::schema::metrics::ItemMetrics;
+use crate::style::Styling;
 
 /// `ris show <id>`: one record in full, as `reader` sees it. `id` is an
 /// item, decision, phase or message id; anything else is an error
 /// naming the forms.
-pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
+pub fn show(l: &Loaded, id: &str, reader: &Actor, styling: Styling) -> Result<Output, String> {
     if let Ok(item) = id.parse::<ris_core::ids::ItemId>() {
         let i = l
             .state
             .items
             .get(&item)
             .ok_or_else(|| format!("no item {item}"))?;
-        return Ok(show_item(l, i, reader));
+        return Ok(show_item(l, i, reader, styling));
     }
     if let Ok(decision) = id.parse::<ris_core::ids::DecisionId>() {
         let d = l
@@ -36,7 +38,7 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
             ..decision_json(l, d)
         };
         return Ok(Output::of(
-            decision_block(l, d).trim_end(),
+            decision_block(l, d, styling).trim_end(),
             &schema::Show::Decision(Box::new(data)),
         ));
     }
@@ -63,13 +65,18 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
             .values()
             .filter(|i| i.phase == Some(phase))
             .collect();
-        let mut s = phase_line(l, p);
-        for i in &items {
-            s.push_str(&format!("  {}\n", item_line(l, i)));
-        }
-        if let PhaseState::Closed { report } = p.state {
-            s.push_str(&format!("report {report}\n"));
-        }
+        let report = match p.state {
+            PhaseState::Closed { report } => format!("report {report}\n"),
+            PhaseState::Open => String::new(),
+        };
+        let s = std::iter::once(phase_line(l, p))
+            .chain(
+                items
+                    .iter()
+                    .map(|i| format!("  {}\n", item_line(l, i, styling))),
+            )
+            .chain([report])
+            .collect::<String>();
         return Ok(Output::of(
             s.trim_end(),
             &schema::Show::Phase(schema::Phase {
@@ -107,8 +114,8 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
 
 /// An item in full, with the messages about it that `reader` did not
 /// send.
-fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
-    let mut s = format!(
+fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
+    let head = format!(
         "{} {}  ({})\n  {}\n",
         i.id,
         shown_state(l, i),
@@ -118,17 +125,17 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
         },
         l.text(i.at, "goal")
     );
-    s.push_str(&format!(
+    let checks = format!(
         "  checks: {}\n",
         if i.checks.is_empty() {
             "none".to_owned()
         } else {
             comma_list(&i.checks)
         }
-    ));
-    if !i.depends_on.is_empty() {
+    );
+    let depends = (!i.depends_on.is_empty()).then(|| {
         let waiting = l.state.unlanded_dependencies(i);
-        s.push_str(&format!(
+        format!(
             "  depends on: {}{}\n",
             comma_list(&i.depends_on),
             if waiting.is_empty() {
@@ -136,94 +143,117 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
             } else {
                 format!(" (waiting on {})", comma_list(&waiting))
             }
-        ));
-    }
-    if !i.carries.is_empty() {
-        s.push_str(&format!("  carries out: {}\n", comma_list(&i.carries)));
-    }
-    if let Some(r) = i.reworks {
-        s.push_str(&format!("  reworks: {r}\n"));
-    }
+        )
+    });
+    let carries =
+        (!i.carries.is_empty()).then(|| format!("  carries out: {}\n", comma_list(&i.carries)));
+    let reworks = i.reworks.map(|r| format!("  reworks: {r}\n"));
     let reworked_by = l.state.reworked_by(i.id);
-    if !reworked_by.is_empty() {
-        s.push_str(&format!("  reworked by: {}\n", comma_list(reworked_by)));
-    }
-    match &i.state {
-        ItemState::Claimed { agent } => s.push_str(&format!("  held by: {agent}\n")),
-        ItemState::Blocked { on } => s.push_str(&format!(
-            "  blocked on: {}\n",
-            on.iter().map(blocker_id).collect::<Vec<_>>().join(", ")
-        )),
-        ItemState::Done { evidence } | ItemState::Merged { evidence, .. } => {
-            s.push_str(&format!("  evidence: {}\n", comma_list(evidence)));
-            if let ItemState::Merged { commit, .. } = &i.state {
-                s.push_str(&format!("  commit: {commit}\n"));
-            }
-        }
-        ItemState::Superseded { by } => s.push_str(&format!("  superseded by: {by}\n")),
-        ItemState::Retired { at } => {
-            s.push_str(&format!("  retired: {}\n", l.text(*at, "reason")));
-        }
-        ItemState::Ready => {}
-    }
-    if !i.audited_by.is_empty() {
-        s.push_str(&format!("  audited by: {}\n", comma_list(&i.audited_by)));
-    }
+    let reworked =
+        (!reworked_by.is_empty()).then(|| format!("  reworked by: {}\n", comma_list(reworked_by)));
+    let audited = (!i.audited_by.is_empty())
+        .then(|| format!("  audited by: {}\n", comma_list(&i.audited_by)));
     let decisions: Vec<&Decision> = l
         .state
         .decisions
         .values()
         .filter(|d| d.about == Some(i.id))
         .collect();
-    if !decisions.is_empty() {
-        s.push_str("  decisions:\n");
-        for d in &decisions {
-            s.push_str(&format!("    {}\n", decision_line(l, d)));
-        }
-    }
+    let decisions_part = listed(
+        "  decisions:\n",
+        decisions
+            .iter()
+            .map(|d| format!("    {}\n", decision_line(l, d))),
+    );
     let messages = messages_about(l, i.id, reader);
-    if !messages.is_empty() {
-        s.push_str("  messages, newest first; `ris show M-n` gives one in full:\n");
-        for m in &messages {
-            s.push_str(&format!("    {}\n", message_line(l, m)));
-        }
-    }
-    if !i.check_runs.is_empty() {
-        s.push_str("  check runs:\n");
-        for r in &i.check_runs {
-            s.push_str(&format!(
+    let messages_part = listed(
+        "  messages, newest first; `ris show M-n` gives one in full:\n",
+        messages
+            .iter()
+            .map(|m| format!("    {}\n", message_line(l, m))),
+    );
+    let runs_part = listed(
+        "  check runs:\n",
+        i.check_runs.iter().map(|r| {
+            format!(
                 "    {} {} ({})\n",
                 r.check,
                 if r.passed {
-                    style::passed("passed")
+                    styling.passed("passed")
                 } else {
-                    style::failed("FAILED")
+                    styling.failed("FAILED")
                 },
                 r.evidence
-            ));
-        }
-    }
-    let mut data = item_json(l, i);
-    data.reworked_by = Some(reworked_by.to_vec());
-    data.decisions = Some(decisions.iter().map(|d| decision_json(l, d)).collect());
-    data.check_runs = Some(
-        i.check_runs
-            .iter()
-            .map(|r| schema::CheckRun {
-                check: r.check.clone(),
-                passed: r.passed,
-                evidence: r.evidence,
-            })
-            .collect(),
+            )
+        }),
     );
-    data.messages = Some(messages.iter().map(|m| message_json(l, m)).collect());
     let tokens = item_tokens(l, i.id);
-    s.push_str(&tokens_block(&tokens));
-    let mut metrics = super::metrics::item_metrics(l, i, tokens);
-    data.tokens = metrics.tokens.take();
-    s.push_str(&super::metrics::item_text(&metrics));
-    data.metrics = Some(metrics);
+    let tokens_part = tokens_block(&tokens);
+    let whole = super::metrics::item_metrics(l, i, tokens);
+    // The tokens are given beside the metrics, not inside them.
+    let item_tokens = whole.tokens;
+    let metrics = ItemMetrics {
+        tokens: None,
+        ..whole
+    };
+    let s: String = [head, checks]
+        .into_iter()
+        .chain(depends)
+        .chain(carries)
+        .chain(reworks)
+        .chain(reworked)
+        .chain(state_lines(l, &i.state))
+        .chain(audited)
+        .chain([
+            decisions_part,
+            messages_part,
+            runs_part,
+            tokens_part,
+            super::metrics::item_text(&metrics),
+        ])
+        .collect();
+    let data = schema::Item {
+        reworked_by: Some(reworked_by.to_vec()),
+        decisions: Some(decisions.iter().map(|d| decision_json(l, d)).collect()),
+        check_runs: Some(
+            i.check_runs
+                .iter()
+                .map(|r| schema::CheckRun {
+                    check: r.check.clone(),
+                    passed: r.passed,
+                    evidence: r.evidence,
+                })
+                .collect(),
+        ),
+        messages: Some(messages.iter().map(|m| message_json(l, m)).collect()),
+        tokens: item_tokens,
+        metrics: Some(metrics),
+        ..item_json(l, i)
+    };
     Output::of(s.trim_end(), &schema::Show::Item(Box::new(data)))
+}
+
+/// What an item's state adds to `ris show`: who holds it, what it is
+/// blocked on, its evidence and commit, what superseded it, or why it
+/// was retired.
+fn state_lines(l: &Loaded, state: &ItemState) -> Vec<String> {
+    match state {
+        ItemState::Claimed { agent } => vec![format!("  held by: {agent}\n")],
+        ItemState::Blocked { on } => vec![format!(
+            "  blocked on: {}\n",
+            on.iter().map(blocker_id).collect::<Vec<_>>().join(", ")
+        )],
+        ItemState::Done { evidence } => vec![format!("  evidence: {}\n", comma_list(evidence))],
+        ItemState::Merged {
+            evidence, commit, ..
+        } => vec![
+            format!("  evidence: {}\n", comma_list(evidence)),
+            format!("  commit: {commit}\n"),
+        ],
+        ItemState::Superseded { by } => vec![format!("  superseded by: {by}\n")],
+        ItemState::Retired { at } => vec![format!("  retired: {}\n", l.text(*at, "reason"))],
+        ItemState::Ready => Vec::new(),
+    }
 }
 
 /// What the runs that worked `item` used on it, as their `run_used`
@@ -231,67 +261,95 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
 /// each with the tokens exactly the item's and those shared with other
 /// work, summed over the runs.
 pub(super) fn item_tokens(l: &Loaded, item: ItemId) -> Vec<schema::ItemTokens> {
-    let mut rows: Vec<TokensRow> = Vec::new();
-    for e in &l.log {
-        let Structure::RunUsed { seat, usage, .. } = &e.structure else {
-            continue;
-        };
-        for share in &usage.shares {
-            let across = match &share.to {
-                ShareTo::Item(i) if *i == item => None,
-                ShareTo::Shared(items) if items.contains(&item) => Some(items),
-                _ => continue,
+    let used = item_uses(l, item);
+    used.iter()
+        .map(|u| (u.seat, u.model))
+        .unique()
+        .map(|(seat, model)| {
+            let mine: Vec<&ItemUse> = used
+                .iter()
+                .filter(|u| u.seat == seat && u.model == model)
+                .collect();
+            let sum = |across: Option<&Vec<ItemId>>| {
+                mine.iter()
+                    .filter(|u| u.across == across)
+                    .map(|u| u.tokens.clone())
+                    .reduce(|sum, t| sum.plus(&t))
             };
-            for (n, tokens) in share.models.iter().enumerate() {
-                let model = l.log_text(e.seq, &format!("model.{n}"));
-                let row = match rows
-                    .iter()
-                    .position(|r| r.seat == *seat && r.model == model)
-                {
-                    Some(at) => &mut rows[at],
-                    None => {
-                        rows.push(TokensRow {
-                            seat: seat.clone(),
-                            model,
-                            exact: None,
-                            shared: Vec::new(),
-                        });
-                        rows.last_mut().expect("just pushed")
-                    }
-                };
-                row.add(across, tokens);
+            let shared = mine
+                .iter()
+                .filter_map(|u| u.across)
+                .unique()
+                .filter_map(|items| Some((items.clone(), sum(Some(items))?)))
+                .collect();
+            TokensRow {
+                seat: seat.clone(),
+                model,
+                exact: sum(None),
+                shared,
             }
-        }
-    }
-    rows.into_iter().map(TokensRow::into_json).collect()
+            .into_json()
+        })
+        .collect()
 }
 
-/// One seat's and model's tokens on an item while they are summed.
+/// A run's use of tokens on an item: by one seat and one model, given
+/// to the item alone or shared `across` several items' work.
+struct ItemUse<'a> {
+    seat: &'a AgentName,
+    model: Option<&'a str>,
+    /// `None` for tokens exactly the item's.
+    across: Option<&'a Vec<ItemId>>,
+    tokens: &'a ModelTokens,
+}
+
+/// Each use of tokens on `item` the `run_used` events give, in the
+/// order of the log.
+fn item_uses(l: &Loaded, item: ItemId) -> Vec<ItemUse<'_>> {
+    l.log
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::RunUsed { seat, usage, .. } => Some((e.seq, seat, usage)),
+            _ => None,
+        })
+        .flat_map(|(seq, seat, usage)| {
+            usage
+                .shares
+                .iter()
+                .filter_map(move |share| {
+                    let across = match &share.to {
+                        ShareTo::Item(i) if *i == item => None,
+                        ShareTo::Shared(items) if items.contains(&item) => Some(items),
+                        _ => return None,
+                    };
+                    Some((share, across))
+                })
+                .flat_map(move |(share, across)| {
+                    share
+                        .models
+                        .iter()
+                        .enumerate()
+                        .map(move |(n, tokens)| ItemUse {
+                            seat,
+                            model: l.log_text(seq, &format!("model.{n}")),
+                            across,
+                            tokens,
+                        })
+                })
+        })
+        .collect()
+}
+
+/// One seat's and model's tokens on an item, summed.
 struct TokensRow<'a> {
     seat: AgentName,
     model: Option<&'a str>,
-    /// `None` until a run gives the item some exactly.
+    /// `None` where no run gave the item any exactly.
     exact: Option<ModelTokens>,
     shared: Vec<(Vec<ItemId>, ModelTokens)>,
 }
 
 impl TokensRow<'_> {
-    /// `tokens` added: to the exact sum, or, used `across` several
-    /// items' work, to the sum for those items.
-    fn add(&mut self, across: Option<&Vec<ItemId>>, tokens: &ModelTokens) {
-        let Some(items) = across else {
-            match &mut self.exact {
-                Some(t) => t.add(tokens),
-                None => self.exact = Some(tokens.clone()),
-            }
-            return;
-        };
-        match self.shared.iter_mut().find(|(i, _)| i == items) {
-            Some((_, t)) => t.add(tokens),
-            None => self.shared.push((items.clone(), tokens.clone())),
-        }
-    }
-
     /// The row as `ris show --json` gives it: an item no run gave any
     /// tokens exactly has none of the kinds the tool reported, which
     /// the tokens it shared show, and nothing known of the kinds it did
@@ -328,23 +386,26 @@ fn tokens_block(rows: &[schema::ItemTokens]) -> String {
     if rows.is_empty() {
         return String::new();
     }
-    let mut s = "  tokens, by seat and model, summed over the runs that worked it:\n".to_owned();
-    for r in rows {
-        s.push_str(&format!(
+    let lines = rows.iter().flat_map(|r| {
+        std::iter::once(format!(
             "    {} {}: {}\n",
             r.seat,
             r.model.as_deref().unwrap_or("(model not named)"),
             crate::runner::tokens_words(&r.exact)
-        ));
-        for shared in &r.shared {
-            s.push_str(&format!(
+        ))
+        .chain(r.shared.iter().map(|shared| {
+            format!(
                 "      not divided, used across {} and given to none: {}\n",
                 across_words(&shared.items),
                 crate::runner::tokens_words(&shared.tokens)
-            ));
-        }
-    }
-    s
+            )
+        }))
+    });
+    std::iter::once(
+        "  tokens, by seat and model, summed over the runs that worked it:\n".to_owned(),
+    )
+    .chain(lines)
+    .collect()
 }
 
 /// The work a share of tokens was used across, in words: the items, and

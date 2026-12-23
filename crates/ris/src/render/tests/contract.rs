@@ -19,6 +19,7 @@ use crate::built_from_a_log::COMMANDS;
 use crate::config::Role;
 use crate::page_schema::validate_data;
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{
     action_check, action_done, add, after, agent, claim, depending, done, follow, followed, loaded,
     never_run, open, raise, raise_action, retire, seat, send_back, supersede, text, unfollow,
@@ -37,24 +38,40 @@ type Data = (&'static str, Value);
 
 /// `ris show <id>` as the person reads it.
 fn shown(l: &Loaded, id: &str) -> Value {
-    show(l, id, &Actor::Person)
+    show(l, id, &Actor::Person, Styling::PLAIN)
         .unwrap_or_else(|e| panic!("ris show {id}: {e}"))
         .json
 }
 
 /// `ris inbox` as `actor` reads it.
 fn inbox_of(l: &Loaded, actor: &Actor) -> Value {
-    inbox(l, actor, false, Vec::new(), &Held::default()).json
+    inbox(
+        l,
+        actor,
+        false,
+        Vec::new(),
+        &Held::default(),
+        Styling::PLAIN,
+    )
+    .json
 }
 
 /// `ris eli5 D-<n>`.
 fn eli5_of(l: &Loaded, n: u32) -> Value {
-    eli5(l, &l.state.decisions[&DecisionId(n)]).json
+    eli5(l, &l.state.decisions[&DecisionId(n)], Styling::PLAIN).json
 }
 
 /// `ris summary` as `actor`, with `--all` where `all`.
 fn summary_of(l: &Loaded, actor: &Actor, all: bool) -> Value {
-    super::summary(l, actor, all, Vec::new(), never_run(l, SEATS)).json
+    super::summary(
+        l,
+        actor,
+        all,
+        Vec::new(),
+        never_run(l, SEATS),
+        Styling::PLAIN,
+    )
+    .json
 }
 
 /// heron's `ris release I-<item>`.
@@ -133,9 +150,9 @@ fn every_view() -> Vec<Data> {
         claim(1, "heron"),
     ]);
     let first: Vec<Data> = vec![
-        ("report", report(&claimed).json),
-        ("ready", ready(&claimed, &person).json),
-        ("ready", ready(&claimed, &heron).json),
+        ("report", report(&claimed, Styling::PLAIN).json),
+        ("ready", ready(&claimed, &person, Styling::PLAIN).json),
+        ("ready", ready(&claimed, &heron, Styling::PLAIN).json),
     ];
 
     // One decision taken as it is raised, one for the person with its
@@ -260,7 +277,14 @@ fn every_view() -> Vec<Data> {
             },
         ],
     );
-    let audit = audit_queue(&merged, &agent("wren"), Scope::Open(Some(PhaseId(1))), None).json;
+    let audit = audit_queue(
+        &merged,
+        &agent("wren"),
+        Scope::Open(Some(PhaseId(1))),
+        None,
+        Styling::PLAIN,
+    )
+    .json;
     assert_eq!(audit["queue"][0]["id"], "I-1", "{audit}");
     let seventh: Vec<Data> = vec![
         ("audit", audit),
@@ -282,7 +306,7 @@ fn every_view() -> Vec<Data> {
         ("summary", summary_of(&audited, &person, false)),
         ("summary", summary_of(&audited, &person, true)),
         ("summary", summary_of(&audited, &heron, false)),
-        ("report", report(&audited).json),
+        ("report", report(&audited, Styling::PLAIN).json),
     ];
     let closed = after(
         audited,
@@ -299,12 +323,12 @@ fn every_view() -> Vec<Data> {
             },
         ],
     );
-    let ninth: Vec<Data> = vec![("report", report(&closed).json)];
+    let ninth: Vec<Data> = vec![("report", report(&closed, Styling::PLAIN).json)];
 
     // A next phase, and an item from the backlog brought into it, tagged
     // for a later phase and for none, then retired.
     let next = after(closed, [open("the next")]);
-    let backlog = ready(&next, &person).json;
+    let backlog = ready(&next, &person, Styling::PLAIN).json;
     assert_eq!(backlog["ready"][0]["id"], "I-3", "{backlog}");
     let tagged = after(
         next,
@@ -322,7 +346,10 @@ fn every_view() -> Vec<Data> {
     let retired = after(tagged, [retire(3, "not wanted")]);
     let gone = shown(&retired, "I-3");
     assert_eq!(gone["retired_reason"], "not wanted", "{gone}");
-    let last: Vec<Data> = vec![("show", gone), ("report", report(&retired).json)];
+    let last: Vec<Data> = vec![
+        ("show", gone),
+        ("report", report(&retired, Styling::PLAIN).json),
+    ];
 
     [
         first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, last,
@@ -372,7 +399,7 @@ fn the_keys_of_the_data_a_client_reads_most_are_pinned() {
         ),
     ]);
     let pinned: [(&str, Value, &[&str]); 7] = [
-        ("ready", ready(&l, &person).json, &["ready"]),
+        ("ready", ready(&l, &person, Styling::PLAIN).json, &["ready"]),
         (
             "inbox",
             inbox_of(&l, &person),
@@ -397,7 +424,7 @@ fn the_keys_of_the_data_a_client_reads_most_are_pinned() {
         ),
         (
             "report",
-            report(&l).json,
+            report(&l, Styling::PLAIN).json,
             &[
                 "answered_outside_options",
                 "items",

@@ -10,7 +10,6 @@
 //! head has moved, and otherwise once every [`STALE`], so that its age
 //! on the page says the window is still following.
 
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ris_core::ids::Hash;
@@ -66,44 +65,51 @@ impl<D: Followed> Follower<D> {
     ///
     /// The head is read before the build, so a change that lands while
     /// the document is being built is seen at the next look.
-    pub fn look(&mut self, now: Moment) -> Result<bool, CliError> {
-        let looked = self.look_at(now);
-        match &looked {
-            Ok(true) => {}
-            Ok(false) => self.latest.succeeded(),
+    ///
+    /// The follower as it is after the look, with what the look gave.
+    pub fn looked(self, now: Moment) -> (Self, Result<bool, CliError>) {
+        match self.built_at(now) {
+            Ok(Some(head)) => {
+                let built = Some((head, now));
+                (Self { built, ..self }, Ok(true))
+            }
+            Ok(None) => {
+                self.latest.succeeded();
+                (self, Ok(false))
+            }
             Err(e) => {
-                let unread = self.unread;
-                self.latest.begin(|| unread(now.wall));
+                self.latest.begin(|| (self.unread)(now.wall));
                 self.latest.failed(e.to_string());
+                (self, Err(e))
             }
         }
-        looked
     }
 
-    fn look_at(&mut self, now: Moment) -> Result<bool, CliError> {
+    /// Build the document at `now` where it is [`due`], and hand it to
+    /// what the window is given: the log's head it was built at, or
+    /// `None` where it was not due.
+    fn built_at(&self, now: Moment) -> Result<Option<(u64, Hash)>, CliError> {
         let head = self.p.head()?;
         let age = self
             .built
             .as_ref()
             .map_or(Duration::MAX, |(_, at)| now.since(*at));
         if !due(self.built.as_ref().map(|(h, _)| h), &head, age) {
-            return Ok(false);
+            return Ok(None);
         }
         let doc = (self.build)(&self.p.load()?, now.wall);
         self.latest.set(doc);
-        self.built = Some((head, now));
-        Ok(true)
+        Ok(Some(head))
     }
 }
 
 /// Look at the log when it changes, and at least every `every`, until
-/// `stop` is set. A look that fails is passed over: the document stays
+/// `stop` says to. A look that fails is passed over: the document stays
 /// as it was, naming why, until a look succeeds.
-pub fn follow<D: Followed>(follower: Follower<D>, every: Duration, stop: &AtomicBool) {
+pub fn follow<D: Followed>(follower: Follower<D>, every: Duration, stop: impl Fn() -> bool) {
     let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
-        let _ = follower.look(Moment::now());
-        follower
+    crate::wake::follow(&paths, every, stop, follower, |follower| {
+        follower.looked(Moment::now()).0
     });
 }
 

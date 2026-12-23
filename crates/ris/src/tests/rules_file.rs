@@ -5,11 +5,10 @@ use super::*;
 #[test]
 fn the_rendered_file_is_the_template_then_the_projects_part() {
     let out = render("docs/own.md", "AGENTS.md", "\n# Here\n\nOur own rule.\n\n");
-    let mut lines = out.lines();
-    let first = lines.next().unwrap();
+    let first = out.lines().next().unwrap();
     assert!(first.starts_with("<!-- Rendered by `ris rules --render docs/own.md --to AGENTS.md`"));
     assert!(first.ends_with("-->"), "{first}");
-    assert_eq!(lines.next(), Some(""));
+    assert_eq!(out.lines().nth(1), Some(""));
     // The template whole, then the part, one blank line between, and
     // one newline at the end.
     let body = out.split_once("-->\n\n").unwrap().1;

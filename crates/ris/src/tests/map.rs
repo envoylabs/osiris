@@ -475,13 +475,14 @@ fn a_changed_function_one_step_from_an_effect_triggers_or_feeds_it() {
              serde_json::to_string();\n}\n",
         ),
     ]);
-    let mut files = BTreeMap::new();
-    for (path, text) in &tree {
-        if let Some(p) = crate::syntax::parse("rust", path, text).filter(|_| path.ends_with(".rs"))
-        {
-            files.insert(path.clone(), ("rust", p));
-        }
-    }
+    let files: BTreeMap<String, (&'static str, crate::syntax::Parsed)> = tree
+        .iter()
+        .filter_map(|(path, text)| {
+            crate::syntax::parse("rust", path, text)
+                .filter(|_| path.ends_with(".rs"))
+                .map(|p| (path.clone(), ("rust", p)))
+        })
+        .collect();
     let locals = Locals::of(&tree, &files);
     assert!(locals.rust_packages.contains("fixture"));
     let graph = Graph::new(&files, &locals, &crate::config::MapConfig::default());
@@ -619,35 +620,38 @@ fn dispatcher(
     Tree,
     BTreeMap<String, (&'static str, crate::syntax::Parsed)>,
 ) {
-    let mut files = vec![(
-        "Cargo.toml".to_owned(),
-        "[package]\nname = \"fixture\"\n".to_owned(),
-    )];
     let calls: String = (0..leaves)
         .map(|n| format!("    crate::leaf_{n}::work();\n"))
         .collect();
-    files.push((
-        "src/main.rs".to_owned(),
-        format!(
-            "pub fn run() {{\n    std::fs::write(\"x\", b\"\").unwrap();\n{calls}}}\n\
-             pub fn helper() {{\n    std::fs::write(\"y\", b\"\").unwrap();\n}}\n"
+    let fixed = [
+        (
+            "Cargo.toml".to_owned(),
+            "[package]\nname = \"fixture\"\n".to_owned(),
         ),
-    ));
-    for n in 0..leaves {
+        (
+            "src/main.rs".to_owned(),
+            format!(
+                "pub fn run() {{\n    std::fs::write(\"x\", b\"\").unwrap();\n{calls}}}\n\
+                 pub fn helper() {{\n    std::fs::write(\"y\", b\"\").unwrap();\n}}\n"
+            ),
+        ),
+    ];
+    let leaf = |n: usize| {
         let body = if n == 0 { "    crate::helper();\n" } else { "" };
-        files.push((
+        (
             format!("src/leaf_{n}.rs"),
             format!("pub fn work() {{\n{body}}}\n"),
-        ));
-    }
-    let tree: Tree = files.into_iter().collect();
-    let mut parsed = BTreeMap::new();
-    for (path, text) in &tree {
-        if path.ends_with(".rs") {
+        )
+    };
+    let tree: Tree = fixed.into_iter().chain((0..leaves).map(leaf)).collect();
+    let parsed = tree
+        .iter()
+        .filter(|(path, _)| path.ends_with(".rs"))
+        .map(|(path, text)| {
             let p = crate::syntax::parse("rust", path, text).unwrap();
-            parsed.insert(path.clone(), ("rust", p));
-        }
-    }
+            (path.clone(), ("rust", p))
+        })
+        .collect();
     (tree, parsed)
 }
 
@@ -721,11 +725,14 @@ fn a_function_most_of_the_repository_is_called_by_is_wide_and_its_steps_do_not_c
     assert_eq!(said(&steps), [("feeds", "run".to_owned(), false)]);
 
     // Nine of twenty files is at the floor and under half.
-    let (tree, mut files) = dispatcher(9);
-    for n in 0..10 {
-        let p = crate::syntax::parse("rust", "x.rs", "pub fn idle() {}\n").unwrap();
-        files.insert(format!("src/other_{n}.rs"), ("rust", p));
-    }
+    let (tree, files) = dispatcher(9);
+    let files: BTreeMap<String, (&'static str, crate::syntax::Parsed)> = files
+        .into_iter()
+        .chain((0..10).map(|n| {
+            let p = crate::syntax::parse("rust", "x.rs", "pub fn idle() {}\n").unwrap();
+            (format!("src/other_{n}.rs"), ("rust", p))
+        }))
+        .collect();
     let graph = Graph::new(
         &files,
         &Locals::of(&tree, &files),
@@ -1486,4 +1493,15 @@ fn the_page_embeds_the_document_and_the_vendored_build_cannot_end_its_script() {
     let end = start + html[start..].find("</script>").unwrap();
     let back: serde_json::Value = serde_json::from_str(&html[start..end]).unwrap();
     assert_eq!(back, doc);
+}
+
+/// The syntax definitions are slow to load, so a build of the map is
+/// handed them and loads none: the map's source calls the load nowhere,
+/// and the follower's calls it once, where a follower is made, for every
+/// build it then does.
+#[test]
+fn a_build_of_the_map_is_handed_the_syntaxes_and_loads_none() {
+    const LOAD: &str = "Syntaxes::load()";
+    assert_eq!(include_str!("../map.rs").matches(LOAD).count(), 0);
+    assert_eq!(include_str!("../map_live.rs").matches(LOAD).count(), 1);
 }

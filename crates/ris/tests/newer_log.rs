@@ -32,8 +32,12 @@ const AGENT: &str = "\
     while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
     echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}'\nexit 0\n";
 
-/// The kind of the planted event: one no build of ris has.
-const KIND: &str = "a_kind_no_build_has";
+/// The kind of the planted event and the write that plants it after a
+/// command's own, from the file the tests of a command's own function
+/// use too, so that both are stated once.
+#[path = "../src/tests/newer_kind.rs"]
+mod newer_kind;
+use newer_kind::KIND;
 
 /// The configuration every [`Rig`] starts from: the seat rook, whose
 /// agent is the stand-in, and no `[install]`.
@@ -150,22 +154,9 @@ impl Rig {
             .unwrap() as u64
     }
 
-    /// Have the store append an event of [`KIND`] right after the next
-    /// event of `event` it stores, in the same write: as a newer ris
-    /// would where it appended between a command's append and the read
-    /// that follows it, which no test can time from outside.
+    /// [`newer_kind::plant_after_next`] in this rig's store.
     fn plant_after_next(&self, event: &str) {
-        self.store()
-            .execute_batch(&format!(
-                "CREATE TRIGGER plant_after AFTER INSERT ON events
-                 WHEN NEW.structure LIKE '%\"event\":\"{event}\"%'
-                 BEGIN
-                   INSERT INTO events (seq, version, prev, at, structure, text_hash, salt, text, hash)
-                   VALUES (NEW.seq + 1, NEW.version, NEW.hash, NEW.at, '{{\"event\":\"{KIND}\"}}',
-                           NEW.text_hash, NULL, NULL, NEW.hash);
-                 END;"
-            ))
-            .unwrap();
+        newer_kind::plant_after_next(&self.repo.join(".osiris/store.sqlite"), event);
     }
 
     /// How many stored events are of `event`, read from the store, since
@@ -232,6 +223,7 @@ impl Rig {
 
 /// No agent outlives its test.
 impl Drop for Rig {
+    // Mutable by interface: `Drop::drop` requires a mutable receiver.
     fn drop(&mut self) {
         let _ = fs::write(self.repo.join(".osiris/stop-rook"), "");
     }
@@ -425,11 +417,19 @@ fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program()
     common::until("rook's run started", || {
         !rig.events("run_started").is_empty()
     });
+    let started = rig.events("supervisor_started")[0]["seq"].as_u64().unwrap();
     let seq = rig.plant();
     // The supervisor, woken by the planted event, gives way to the
     // installed ris too, with its own arguments: it carries on from the
     // log.
-    assert_eq!(rig.handed_over("supervise"), ["--handed-over", "supervise"]);
+    assert_eq!(
+        rig.handed_over("supervise"),
+        [
+            "--handed-over",
+            "supervise",
+            &format!("--started={started}")
+        ]
+    );
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
     let handed = rig.handed_over("seat");
     assert_eq!(

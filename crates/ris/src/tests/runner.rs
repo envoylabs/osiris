@@ -1,3 +1,5 @@
+use itertools::Itertools;
+
 use super::*;
 
 use crate::adapter::claude::{Claude, deny_edits};
@@ -63,21 +65,20 @@ fn the_latest_run_is_the_highest_numbered() {
 fn a_line_written_in_two_parts_is_read_once_whole() {
     let line = r#"{"type":"result","subtype":"success"}"#;
     let (half, rest) = line.split_at(10);
-    let mut file = String::from("first\n");
-    file.push_str(half);
-    let (got, at) = lines_from(&file, 0, false);
+    // The file as it stands after each write.
+    let first = format!("first\n{half}");
+    let (got, at) = lines_from(&first, 0, false);
     assert_eq!(got, ["first"]);
     assert_eq!(at, 6);
-    file.push_str(rest);
-    file.push('\n');
-    let (got, at) = lines_from(&file, at, false);
+    let whole = format!("{first}{rest}\n");
+    let (got, at) = lines_from(&whole, at, false);
     assert_eq!(got, [line]);
-    assert_eq!(at, file.len());
-    assert_eq!(lines_from(&file, at, false), (vec![], file.len()));
+    assert_eq!(at, whole.len());
+    assert_eq!(lines_from(&whole, at, false), (vec![], whole.len()));
     // The writer stopped mid-line: the end is read as it is.
-    file.push_str("cut");
-    assert_eq!(lines_from(&file, at, false).0, Vec::<&str>::new());
-    assert_eq!(lines_from(&file, at, true), (vec!["cut"], file.len()));
+    let cut = format!("{whole}cut");
+    assert_eq!(lines_from(&cut, at, false).0, Vec::<&str>::new());
+    assert_eq!(lines_from(&cut, at, true), (vec!["cut"], cut.len()));
 }
 
 /// The model a run's output names, beside what its binding asked for
@@ -115,8 +116,7 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     let init = r#"{"type":"system","subtype":"init","model":"claude-fable-5-2","plugins":[{"name":"notes","path":"cache/notes"}],"mcp_servers":[]}"#;
     let said =
         r#"{"type":"assistant","message":{"content":[{"type":"text","text":"claiming I-3"}]}}"#;
-    let mut named = false;
-    let first = shown_lines(&Claude, &[init, said], Some(None), &mut named);
+    let (first, named) = shown_lines(&Claude, &[init, said], Some(None), false);
     assert_eq!(
         first,
         [
@@ -126,36 +126,31 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
         ]
     );
     assert!(named);
-    let later = shown_lines(&Claude, &[said], Some(None), &mut named);
+    let (later, _) = shown_lines(&Claude, &[said], Some(None), named);
     assert_eq!(later, ["claiming I-3"]);
 
     // A run whose output names none shows only its lines, and leaves
     // the top to be shown should a later line name it.
-    let mut named = false;
-    assert_eq!(
-        shown_lines(&Claude, &[said], Some(Some("opus")), &mut named),
-        ["claiming I-3"]
-    );
+    let (shown, named) = shown_lines(&Claude, &[said], Some(Some("opus")), false);
+    assert_eq!(shown, ["claiming I-3"]);
     assert!(!named);
-    assert_eq!(
-        shown_lines(&Claude, &[], None, &mut named),
-        Vec::<String>::new()
-    );
+    let (shown, named) = shown_lines(&Claude, &[], None, named);
+    assert_eq!(shown, Vec::<String>::new());
     assert!(!named);
 
     // The other tool's output names neither, and says so once.
     let codex = crate::adapter::named(Some("codex")).unwrap();
     let ran = r#"{"type":"item.completed","item":{"id":"0","type":"agent_message","text":"done"}}"#;
-    let mut named = false;
+    let (shown, named) = shown_lines(codex, &[ran], Some(None), false);
     assert_eq!(
-        shown_lines(codex, &[ran], Some(None), &mut named),
+        shown,
         [
             "plugins and MCP servers: not named in this tool's output",
             "done"
         ]
     );
     assert!(named);
-    assert_eq!(shown_lines(codex, &[ran], Some(None), &mut named), ["done"]);
+    assert_eq!(shown_lines(codex, &[ran], Some(None), named).0, ["done"]);
 }
 
 /// The setup line names each plugin and MCP server, or none of either.
@@ -204,8 +199,7 @@ fn the_files_that_set_limits_are_denied_by_absolute_path() {
         }
     }
     assert!(p.contains(&PathBuf::from("/r/.osiris/OSIRIS.md")));
-    let mut unique = p.clone();
-    unique.dedup();
+    let unique: Vec<_> = p.iter().cloned().dedup().collect();
     assert_eq!(unique, p, "each path once");
 }
 

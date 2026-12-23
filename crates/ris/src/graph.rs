@@ -31,6 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use itertools::Itertools;
 use ris_core::ids::{ActionId, DecisionId, ItemId};
 use ris_core::primitives::{ActionState, Blocker, ItemState};
 
@@ -50,12 +51,13 @@ pub enum Node {
     Item(ItemId),
 }
 
-impl std::fmt::Display for Node {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Node {
+    /// The node's id as it is written: `D-4`, `A-2`, `I-7`.
+    pub fn text(&self) -> String {
         match self {
-            Self::Decision(d) => d.fmt(f),
-            Self::Action(a) => a.fmt(f),
-            Self::Item(i) => i.fmt(f),
+            Self::Decision(d) => d.to_string(),
+            Self::Action(a) => a.to_string(),
+            Self::Item(i) => i.to_string(),
         }
     }
 }
@@ -120,28 +122,25 @@ impl Graph {
         let nodes: BTreeSet<Node> = if whole {
             phase_nodes(l, scope)
         } else {
-            let mut nodes = BTreeSet::new();
-            nodes.extend(s.pending_decisions().map(|d| Node::Decision(d.id)));
-            nodes.extend(
-                s.actions
-                    .values()
-                    .filter(|a| a.state == ActionState::Open)
-                    .map(|a| Node::Action(a.id)),
-            );
-            nodes.extend(
-                s.items
-                    .values()
-                    .filter(|i| {
-                        !matches!(
-                            i.state,
-                            ItemState::Merged { .. }
-                                | ItemState::Superseded { .. }
-                                | ItemState::Retired { .. }
-                        )
-                    })
-                    .map(|i| Node::Item(i.id)),
-            );
-            nodes
+            let decisions = s.pending_decisions().map(|d| Node::Decision(d.id));
+            let actions = s
+                .actions
+                .values()
+                .filter(|a| a.state == ActionState::Open)
+                .map(|a| Node::Action(a.id));
+            let items = s
+                .items
+                .values()
+                .filter(|i| {
+                    !matches!(
+                        i.state,
+                        ItemState::Merged { .. }
+                            | ItemState::Superseded { .. }
+                            | ItemState::Retired { .. }
+                    )
+                })
+                .map(|i| Node::Item(i.id));
+            decisions.chain(actions).chain(items).collect()
         };
         Self::linking(l, nodes, whole)
     }
@@ -155,57 +154,21 @@ impl Graph {
 
     /// `nodes` with the links among them; `whole` as [`Graph::whole`].
     fn linking(l: &Loaded, nodes: BTreeSet<Node>, whole: bool) -> Self {
-        let s = &l.state;
-        let mut edges: BTreeMap<Node, Vec<(Node, Kind)>> = BTreeMap::new();
-        for &n in &nodes {
-            let Node::Item(item) = n else { continue };
-            // What this item stands for: itself and what it replaced.
-            for source in s.lineage(item) {
-                for a in s.actions_about(source) {
-                    if !nodes.contains(&Node::Action(*a)) {
-                        continue;
-                    }
-                    let blocked = matches!(
-                        &s.items[&item].state,
-                        ItemState::Blocked { on } if on.contains(&Blocker::Action(*a))
-                    );
-                    let kind = if blocked { Kind::Blocks } else { Kind::Informs };
-                    edges.entry(Node::Action(*a)).or_default().push((n, kind));
-                }
-                for d in s.decisions_about(source) {
-                    if !nodes.contains(&Node::Decision(*d)) {
-                        continue;
-                    }
-                    let blocked = matches!(
-                        &s.items[&item].state,
-                        ItemState::Blocked { on } if on.contains(&Blocker::Decision(*d))
-                    );
-                    let kind = if blocked { Kind::Blocks } else { Kind::Informs };
-                    edges.entry(Node::Decision(*d)).or_default().push((n, kind));
-                }
-            }
-            for dep in &s.items[&item].depends_on {
-                let dep = s.current(*dep);
-                let from = Node::Item(dep);
-                if nodes.contains(&from) {
-                    let kind = match s.items[&dep].state {
-                        ItemState::Merged { .. } => Kind::Met,
-                        _ => Kind::Blocks,
-                    };
-                    edges.entry(from).or_default().push((n, kind));
-                }
-            }
-            if let Some(reworked) = s.items[&item].reworks {
-                let from = Node::Item(s.current(reworked));
-                if nodes.contains(&from) {
-                    edges.entry(from).or_default().push((n, Kind::Reworks));
-                }
-            }
-        }
-        for children in edges.values_mut() {
-            children.sort();
-            children.dedup();
-        }
+        let edges = nodes
+            .iter()
+            .filter_map(|n| match n {
+                Node::Item(item) => Some(*item),
+                _ => None,
+            })
+            .flat_map(|item| {
+                links_to(l, &nodes, item)
+                    .into_iter()
+                    .map(move |(from, kind)| (from, (Node::Item(item), kind)))
+            })
+            .into_group_map()
+            .into_iter()
+            .map(|(from, children)| (from, children.into_iter().sorted().dedup().collect()))
+            .collect();
         Self {
             nodes,
             edges,
@@ -224,11 +187,8 @@ impl Graph {
     }
 
     fn linked(&self) -> BTreeSet<Node> {
-        let mut out: BTreeSet<Node> = self.edges.keys().copied().collect();
-        for children in self.edges.values() {
-            out.extend(children.iter().map(|(c, _)| *c));
-        }
-        out
+        let children = self.edges.values().flatten().map(|(child, _)| *child);
+        self.edges.keys().copied().chain(children).collect()
     }
 
     /// The tree as lines, with what was left out counted.
@@ -241,20 +201,22 @@ impl Graph {
             return "no links between open decisions and unmerged items".into();
         }
         let lines = self.lines(&|n| label(l, n));
-        let mut out: Vec<String> = lines.iter().take(MAX_LINES).cloned().collect();
-        if lines.len() > MAX_LINES {
-            out.push(format!(
+        let more = (lines.len() > MAX_LINES).then(|| {
+            format!(
                 "and {} more line(s): ris --json summary has the whole graph",
                 lines.len() - MAX_LINES
-            ));
-        }
+            )
+        });
         let unlinked = self.nodes.len() - linked.len();
-        if !self.whole && unlinked > 0 {
-            out.push(format!(
-                "{unlinked} open decision(s) and unmerged item(s) have no links"
-            ));
-        }
-        out.join("\n")
+        let loose = (!self.whole && unlinked > 0)
+            .then(|| format!("{unlinked} open decision(s) and unmerged item(s) have no links"));
+        lines
+            .iter()
+            .take(MAX_LINES)
+            .cloned()
+            .chain(more)
+            .chain(loose)
+            .join("\n")
     }
 
     /// Every drawn line, uncut in number, each node labelled by `label`
@@ -264,7 +226,7 @@ impl Graph {
             .iter()
             .map(|r| {
                 let text = if r.above {
-                    format!("{}  (above)", r.node)
+                    format!("{}  (above)", r.node.text())
                 } else {
                     label(r.node)
                 };
@@ -285,28 +247,31 @@ impl Graph {
             .values()
             .flat_map(|c| c.iter().map(|(n, _)| *n))
             .collect();
-        let mut rows = Vec::new();
-        let mut drawn = BTreeSet::new();
-        for &root in linked.iter().filter(|n| !has_parent.contains(n)) {
-            self.walk(root, None, "", true, &mut drawn, &mut rows);
-        }
-        for &node in &linked {
-            if !drawn.contains(&node) {
-                self.walk(node, None, "", true, &mut drawn, &mut rows);
+        // The rows so far and the nodes drawn in them, with `node` walked
+        // as a root where no row has drawn it yet.
+        let walked = |(rows, drawn): (Vec<Row>, BTreeSet<Node>), node: &Node| {
+            if drawn.contains(node) {
+                return (rows, drawn);
             }
-        }
-        rows
+            let (below, drawn) = self.walk(*node, None, "", true, &drawn);
+            (rows.into_iter().chain(below).collect(), drawn)
+        };
+        let roots = linked.iter().filter(|n| !has_parent.contains(n));
+        let from_roots = roots.fold((Vec::new(), BTreeSet::new()), walked);
+        linked.iter().fold(from_roots, walked).0
     }
 
+    /// The row of `node` and the rows of what hangs below it, with the
+    /// nodes drawn once it is walked: `drawn` holds those drawn before
+    /// it.
     fn walk(
         &self,
         node: Node,
         via: Option<Kind>,
         prefix: &str,
         last: bool,
-        drawn: &mut BTreeSet<Node>,
-        rows: &mut Vec<Row>,
-    ) {
+        drawn: &BTreeSet<Node>,
+    ) -> (Vec<Row>, BTreeSet<Node>) {
         let (branch, carry) = match (via, last) {
             (None, _) => ("", ""),
             (Some(Kind::Blocks | Kind::Met), false) => ("├── ", "│   "),
@@ -316,27 +281,26 @@ impl Graph {
             (Some(Kind::Reworks), false) => ("├┈┈ ", "│   "),
             (Some(Kind::Reworks), true) => ("└┈┈ ", "    "),
         };
-        let above = !drawn.insert(node);
-        rows.push(Row {
+        let above = drawn.contains(&node);
+        let row = Row {
             node,
             branch: format!("{prefix}{branch}"),
             above,
-        });
+        };
         if above {
-            return;
+            return (vec![row], drawn.clone());
         }
+        let drawn: BTreeSet<Node> = drawn.iter().copied().chain([node]).collect();
         let children = self.edges.get(&node).cloned().unwrap_or_default();
         let next = format!("{prefix}{carry}");
-        for (k, (child, kind)) in children.iter().enumerate() {
-            self.walk(
-                *child,
-                Some(*kind),
-                &next,
-                k + 1 == children.len(),
-                drawn,
-                rows,
-            );
-        }
+        children
+            .iter()
+            .enumerate()
+            .fold((vec![row], drawn), |(rows, drawn), (k, (child, kind))| {
+                let last = k + 1 == children.len();
+                let (below, drawn) = self.walk(*child, Some(*kind), &next, last, &drawn);
+                (rows.into_iter().chain(below).collect(), drawn)
+            })
     }
 
     /// Nodes and edges for `--json`.
@@ -345,7 +309,7 @@ impl Graph {
             .shown()
             .iter()
             .map(|n| crate::schema::GraphNode {
-                id: n.to_string(),
+                id: n.text(),
                 state: state(l, *n),
                 phase: match n {
                     Node::Item(i) => l.state.items[i].phase,
@@ -360,8 +324,8 @@ impl Graph {
                 children
                     .iter()
                     .map(move |(to, kind)| crate::schema::GraphEdge {
-                        from: from.to_string(),
-                        to: to.to_string(),
+                        from: from.text(),
+                        to: to.text(),
                         kind: kind.word(),
                     })
             })
@@ -390,8 +354,7 @@ fn state(l: &Loaded, n: Node) -> &'static str {
 /// attached to any of those. Nothing, with no phase open.
 fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
     let s = &l.state;
-    let mut nodes = BTreeSet::new();
-    let mut queue: Vec<ItemId> = s
+    let own: BTreeSet<ItemId> = s
         .items
         .values()
         .filter(|i| {
@@ -403,27 +366,86 @@ fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
         })
         .map(|i| i.id)
         .collect();
-    nodes.extend(queue.iter().map(|i| Node::Item(*i)));
-    while let Some(item) = queue.pop() {
-        for dep in s.unlanded_dependencies(&s.items[&item]) {
-            if s.items.contains_key(&dep) && nodes.insert(Node::Item(dep)) {
-                queue.push(dep);
-            }
-        }
-        for source in s.lineage(item) {
-            for d in s.decisions_about(source) {
-                if s.decisions[d].state.is_pending() {
-                    nodes.insert(Node::Decision(*d));
-                }
-            }
-            for a in s.actions_about(source) {
-                if s.actions[a].state == ActionState::Open {
-                    nodes.insert(Node::Action(*a));
-                }
-            }
-        }
-    }
-    nodes
+    // The phase's items and what they wait on, step by step: each step
+    // holds the items it newly reached and every item reached so far,
+    // and the last holds them all.
+    let waited_on = |reached: &BTreeSet<ItemId>, seen: &BTreeSet<ItemId>| -> BTreeSet<ItemId> {
+        reached
+            .iter()
+            .flat_map(|item| s.unlanded_dependencies(&s.items[item]))
+            .filter(|dep| s.items.contains_key(dep) && !seen.contains(dep))
+            .collect()
+    };
+    let items = std::iter::successors(Some((own.clone(), own)), |(reached, seen)| {
+        let next = waited_on(reached, seen);
+        let seen = seen.union(&next).copied().collect();
+        (!next.is_empty()).then_some((next, seen))
+    })
+    .last()
+    .map(|(_, seen)| seen)
+    .unwrap_or_default();
+    let sources = || items.iter().flat_map(|item| s.lineage(*item));
+    let decisions = sources()
+        .flat_map(|source| s.decisions_about(source).iter().copied().collect_vec())
+        .filter(|d| s.decisions[d].state.is_pending())
+        .map(Node::Decision);
+    let actions = sources()
+        .flat_map(|source| s.actions_about(source).iter().copied().collect_vec())
+        .filter(|a| s.actions[a].state == ActionState::Open)
+        .map(Node::Action);
+    items
+        .iter()
+        .copied()
+        .map(Node::Item)
+        .chain(decisions)
+        .chain(actions)
+        .collect()
+}
+
+/// What links to `item` from among `nodes`, each with how hard the link
+/// is: the person actions and the decisions about it or about what it
+/// replaced, the items it depends on, and the item it reworks.
+fn links_to(l: &Loaded, nodes: &BTreeSet<Node>, item: ItemId) -> Vec<(Node, Kind)> {
+    let s = &l.state;
+    let held = |blocker: Blocker| {
+        let blocked = matches!(
+            &s.items[&item].state,
+            ItemState::Blocked { on } if on.contains(&blocker)
+        );
+        if blocked { Kind::Blocks } else { Kind::Informs }
+    };
+    // What this item stands for: itself and what it replaced.
+    let about = s.lineage(item).into_iter().flat_map(|source| {
+        let actions = s
+            .actions_about(source)
+            .iter()
+            .map(|a| (Node::Action(*a), held(Blocker::Action(*a))));
+        let decisions = s
+            .decisions_about(source)
+            .iter()
+            .map(|d| (Node::Decision(*d), held(Blocker::Decision(*d))));
+        actions.chain(decisions).collect_vec()
+    });
+    let depended_on = s.items[&item]
+        .depends_on
+        .iter()
+        .map(|dep| s.current(*dep))
+        .filter(|dep| nodes.contains(&Node::Item(*dep)))
+        .map(|dep| {
+            let kind = match s.items[&dep].state {
+                ItemState::Merged { .. } => Kind::Met,
+                _ => Kind::Blocks,
+            };
+            (Node::Item(dep), kind)
+        });
+    let reworked = s.items[&item]
+        .reworks
+        .map(|reworked| (Node::Item(s.current(reworked)), Kind::Reworks));
+    about
+        .chain(depended_on)
+        .chain(reworked)
+        .filter(|(from, _)| nodes.contains(from))
+        .collect()
 }
 
 /// A node's line: id, state, who holds a claimed item, the phase of an
@@ -434,23 +456,30 @@ fn label(l: &Loaded, n: Node) -> String {
         Node::Action(a) => l.text(l.state.actions[&a].at, "what"),
         Node::Item(i) => l.text(l.state.items[&i].at, "goal"),
     };
-    let mut note = String::new();
-    if let Node::Item(i) = n {
-        let item = &l.state.items[&i];
-        if let ItemState::Claimed { agent } = &item.state {
-            note.push_str(&format!(" ({agent})"));
-        }
-        if l.state
-            .open_phase()
-            .is_some_and(|p| Some(p.id) != item.phase)
-        {
-            note.push_str(&match item.phase {
-                Some(phase) => format!(" [{phase}]"),
-                None => " [no phase]".to_owned(),
-            });
-        }
-    }
-    format!("{n}  {}{note}  {text}", state(l, n))
+    let note = match n {
+        Node::Item(i) => item_note(l, &l.state.items[&i]),
+        _ => String::new(),
+    };
+    format!("{}  {}{note}  {text}", n.text(), state(l, n))
+}
+
+/// What an item's line says after its state: who holds it, where it is
+/// claimed, and its phase, where that is not the open one.
+fn item_note(l: &Loaded, item: &ris_core::primitives::Item) -> String {
+    let holder = match &item.state {
+        ItemState::Claimed { agent } => format!(" ({agent})"),
+        _ => String::new(),
+    };
+    let elsewhere = l
+        .state
+        .open_phase()
+        .is_some_and(|p| Some(p.id) != item.phase);
+    let phase = match item.phase {
+        _ if !elsewhere => String::new(),
+        Some(phase) => format!(" [{phase}]"),
+        None => " [no phase]".to_owned(),
+    };
+    format!("{holder}{phase}")
 }
 
 /// At most `width` characters, ending in `…` when cut.
@@ -458,9 +487,8 @@ pub(crate) fn cut(s: &str, width: usize) -> String {
     if s.chars().count() <= width {
         return s.to_owned();
     }
-    let mut out: String = s.chars().take(width - 1).collect();
-    out.push('…');
-    out
+    let kept: String = s.chars().take(width - 1).collect();
+    format!("{kept}…")
 }
 
 #[cfg(test)]

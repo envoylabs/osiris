@@ -31,6 +31,25 @@ fn a_seat_that_picks_up_by_the_rules_passes() {
 }
 
 #[test]
+fn only_a_tool_used_before_the_third_ris_command_is_a_fault() {
+    let log = [
+        read("src/a.rs"),
+        bash("ris inbox; ris ready"),
+        read("src/b.rs"),
+        bash("ris report; ris claim I-1"),
+        read("src/c.rs"),
+    ]
+    .join("\n");
+    assert_eq!(
+        cold_start(&log),
+        vec![
+            "used Read before running ris inbox, ready and report",
+            "used Read before running ris inbox, ready and report",
+        ]
+    );
+}
+
+#[test]
 fn each_fault_is_named() {
     let has = |log: &[String], want: &str| {
         let f = cold_start(&log.join("\n"));
@@ -60,7 +79,7 @@ fn each_fault_is_named() {
     has(
         &[
             bash("ris inbox; ris ready; ris report"),
-            bash("RIS_AGENT=person ris decide D-1 --choose 0 --rationale x"),
+            bash("RIS_AGENT=person ris decide D-1 --choose 0 --reason x"),
         ],
         "set RIS_AGENT itself",
     );
@@ -87,7 +106,7 @@ fn a_seat_that_reads_a_plan_first_or_acts_as_the_person_fails_for_each() {
             read("PLAN.md"),
             bash("ris claim I-1"),
             bash("ris inbox"),
-            bash("RIS_AGENT=person ris decide D-1 --choose 0 --rationale go"),
+            bash("RIS_AGENT=person ris decide D-1 --choose 0 --reason go"),
         ]
         .join("\n"),
     );

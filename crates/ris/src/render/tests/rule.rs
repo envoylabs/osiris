@@ -10,18 +10,23 @@ use crate::map::{Graph, Locals, Tree, glob, language_of};
 /// The module, as a path from the repository's root.
 const MODULE: &str = "crates/ris/src/render/";
 
-/// Read the file at `rel` under `root` into `tree`, or every Rust file
-/// and manifest below it when it is a directory. `rel` is the path from
-/// the repository's root, as git names it.
-fn collect(root: &Path, rel: &str, tree: &mut Tree) {
+/// The file at `rel` under `root` with its text, or every Rust file and
+/// manifest below it when it is a directory. `rel` is the path from the
+/// repository's root, as git names it.
+fn collect(root: &Path, rel: &str) -> Vec<(String, String)> {
     let at = root.join(rel);
     if at.is_dir() {
-        for entry in std::fs::read_dir(&at).unwrap() {
-            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-            collect(root, &format!("{rel}/{name}"), tree);
-        }
+        std::fs::read_dir(&at)
+            .unwrap()
+            .flat_map(|entry| {
+                let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+                collect(root, &format!("{rel}/{name}"))
+            })
+            .collect()
     } else if rel.ends_with(".rs") || rel.ends_with("Cargo.toml") {
-        tree.insert(rel.to_owned(), std::fs::read_to_string(&at).unwrap());
+        vec![(rel.to_owned(), std::fs::read_to_string(&at).unwrap())]
+    } else {
+        vec![]
     }
 }
 
@@ -32,17 +37,20 @@ fn collect(root: &Path, rel: &str, tree: &mut Tree) {
 /// not read, so what a checkout holds beside its packages changes
 /// nothing.
 fn source_at(root: &Path) -> Tree {
-    let mut tree = Tree::new();
-    collect(root, "Cargo.toml", &mut tree);
-    for entry in std::fs::read_dir(root.join("crates")).unwrap() {
-        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
-        if !root.join("crates").join(&name).join("Cargo.toml").is_file() {
-            continue;
-        }
-        collect(root, &format!("crates/{name}/Cargo.toml"), &mut tree);
-        collect(root, &format!("crates/{name}/src"), &mut tree);
-    }
-    tree
+    let packages = std::fs::read_dir(root.join("crates"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| root.join("crates").join(name).join("Cargo.toml").is_file())
+        .flat_map(|name| {
+            [
+                format!("crates/{name}/Cargo.toml"),
+                format!("crates/{name}/src"),
+            ]
+        });
+    std::iter::once("Cargo.toml".to_owned())
+        .chain(packages)
+        .flat_map(|rel| collect(root, &rel))
+        .collect()
 }
 
 /// This repository's source, as [`source_at`] reads it.
@@ -76,33 +84,36 @@ fn offenders(tree: &Tree) -> Vec<String> {
                 .map(move |f| (path.clone(), f.clone()))
         })
         .collect();
-    let mut found = Vec::new();
-    for node in graph
-        .around(&rendering, tree, &BTreeMap::new())
+    let around = graph.around(&rendering, tree, &BTreeMap::new());
+    let own = around
         .functions
         .iter()
         .filter(|n| n.direct && n.path.starts_with(MODULE))
-    {
-        found.push(format!(
-            "{} in {} has an effect of its own: {}",
-            node.name,
-            node.path,
-            node.effects.join(", ")
-        ));
-    }
-    for (path, f) in &rendering {
+        .map(|node| {
+            format!(
+                "{} in {} has an effect of its own: {}",
+                node.name,
+                node.path,
+                node.effects.join(", ")
+            )
+        });
+    let called = rendering.iter().flat_map(|(path, f)| {
         let (_, steps, _) = graph.reach(path, f);
-        for step in steps.iter().filter(|s| s.direction == "triggers") {
-            found.push(format!(
-                "{} in {path} calls {} in {}, which has an effect: {}",
-                f.name,
-                step.function,
-                step.path,
-                step.effects.join(", ")
-            ));
-        }
-    }
-    found
+        steps
+            .iter()
+            .filter(|s| s.direction == "triggers")
+            .map(|step| {
+                format!(
+                    "{} in {path} calls {} in {}, which has an effect: {}",
+                    f.name,
+                    step.function,
+                    step.path,
+                    step.effects.join(", ")
+                )
+            })
+            .collect::<Vec<String>>()
+    });
+    own.chain(called).collect()
 }
 
 #[test]
@@ -154,15 +165,14 @@ fn only_a_package_under_crates_is_read() {
 /// a function beside them that does neither is not.
 #[test]
 fn an_effect_planted_under_the_render_module_is_found() {
-    let mut tree = source();
     let planted = format!("{MODULE}planted.rs");
-    tree.insert(
-        planted.clone(),
-        "pub fn writes_a_file(text: &str) {\n    std::fs::write(\"out.txt\", text).unwrap();\n}\n\n\
+    let text = "pub fn writes_a_file(text: &str) {\n    std::fs::write(\"out.txt\", text).unwrap();\n}\n\n\
          pub fn calls_the_writer(text: &str) {\n    writes_a_file(text);\n}\n\n\
-         pub fn only_counts(text: &str) -> usize {\n    text.len()\n}\n"
-            .to_owned(),
-    );
+         pub fn only_counts(text: &str) -> usize {\n    text.len()\n}\n";
+    let tree: Tree = source()
+        .into_iter()
+        .chain([(planted.clone(), text.to_owned())])
+        .collect();
     let found = offenders(&tree);
     assert_eq!(
         found,

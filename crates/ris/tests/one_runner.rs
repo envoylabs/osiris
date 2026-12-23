@@ -38,12 +38,9 @@ fn names_it(node: tree_sitter::Node, source: &str) -> bool {
 /// identifier `RIS`, alone or as the last part of a path, whose last
 /// part is an identifier of its own in the tree.
 fn holds_the_constant(node: tree_sitter::Node, source: &str) -> bool {
-    let is_it = node.kind() == "identifier" && &source[node.byte_range()] == "RIS";
-    let mut cursor = node.walk();
-    is_it
-        || node
-            .named_children(&mut cursor)
-            .any(|c| holds_the_constant(c, source))
+    common::nodes(node)
+        .into_iter()
+        .any(|child| child.kind() == "identifier" && &source[child.byte_range()] == "RIS")
 }
 
 /// The lines of `source` that name the program under test outside the
@@ -51,17 +48,11 @@ fn holds_the_constant(node: tree_sitter::Node, source: &str) -> bool {
 /// and is not read.
 fn names_the_program(source: &str) -> Vec<usize> {
     let tree = common::parse_rust(source);
-    let mut cursor = tree.walk();
-    let mut stack = vec![tree.root_node()];
-    let mut found = Vec::new();
-    while let Some(node) = stack.pop() {
-        if names_it(node, source) {
-            found.push(node.start_position().row + 1);
-        }
-        stack.extend(node.children(&mut cursor));
-    }
-    found.sort_unstable();
-    found
+    common::nodes(tree.root_node())
+        .into_iter()
+        .filter(|node| names_it(*node, source))
+        .map(|node| node.start_position().row + 1)
+        .collect()
 }
 
 /// The reading finds each place the program is named, and passes over
@@ -99,21 +90,14 @@ fn c(dir: &Path) {
 
 #[test]
 fn no_test_runs_ris_outside_the_helper() {
-    let tests = common::tests_dir();
-    let helper = tests.join("common").join("ris.rs");
-    let files = common::test_sources();
-    assert!(files.len() > 1, "the test sources are read");
-    let found: Vec<String> = files
-        .iter()
-        .filter(|f| **f != helper)
-        .flat_map(|file| {
-            let source = std::fs::read_to_string(file).unwrap();
-            let name = file.strip_prefix(&tests).unwrap().display().to_string();
-            names_the_program(&source)
-                .into_iter()
-                .map(move |line| format!("tests/{name}:{line}"))
-        })
-        .collect();
+    let sources = common::read_test_sources();
+    assert!(sources.len() > 1, "the test sources are read");
+    let found = common::places(
+        sources
+            .iter()
+            .filter(|(name, _)| *name != "tests/common/ris.rs"),
+        names_the_program,
+    );
     assert!(
         found.is_empty(),
         "builds a command for the program under test; run it with \

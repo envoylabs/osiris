@@ -26,8 +26,8 @@
 
 use std::collections::BTreeSet;
 
-use ris_core::ids::{Actor, ItemId};
-use ris_core::primitives::{Decision, DecisionState, ItemState};
+use ris_core::ids::{ActionId, Actor, ItemId};
+use ris_core::primitives::{ActionState, Decision, DecisionState, ItemState};
 use sha2::{Digest, Sha256};
 
 use crate::project::Loaded;
@@ -68,48 +68,55 @@ pub fn brief(
         .state
         .open_phase()
         .or_else(|| i.phase.and_then(|p| l.state.phases.get(&p)))
-        .or_else(|| l.state.phases.values().last())
+        .or_else(|| l.state.phases.last().map(|(_, p)| p))
         .expect("an item is claimed in an open phase");
     let phase_goal = l.text(phase.at, "goal");
     let goal = l.text(i.at, "goal");
     let checks: Vec<String> = i.checks.iter().map(ToString::to_string).collect();
 
-    let mut head = String::new();
-    head.push_str(&match rules.path {
+    let rules_line = match rules.path {
         Some(path) => format!("rules:   {path} ({rules_hash}), loaded by your rules file\n"),
         None => format!("rules:   `ris rules` ({rules_hash}); no rules file in this project\n"),
-    });
-    head.push_str(&format!(
-        "project: {} {phase_goal}\n         you are {role}\n",
+    };
+    let checks_listed = if checks.is_empty() {
+        "none".to_owned()
+    } else {
+        checks.join(", ")
+    };
+    let head = format!(
+        "{rules_line}project: {} {phase_goal}\n         you are {role}\n\
+         item:    {item} {goal}\n  checks: {checks_listed}\n",
         phase.id
-    ));
-    head.push_str(&format!("item:    {item} {goal}\n"));
-    head.push_str(&format!(
-        "  checks: {}\n",
-        if checks.is_empty() {
-            "none".to_owned()
-        } else {
-            checks.join(", ")
-        }
-    ));
+    );
     // Each dependency with its whole goal, and with only the start of it
     // for a brief that would otherwise pass the cap.
-    let mut deps_whole = String::new();
-    let mut deps_start = String::new();
-    let mut deps_json = Vec::new();
-    for d in &i.depends_on {
-        let dep = &l.state.items[d];
-        let state = state_word(&dep.state);
-        let dep_goal = l.text(dep.at, "goal");
-        deps_whole.push_str(&format!("  depends on {d} ({state}): {dep_goal}\n"));
-        let start = super::progress::goal_start(dep_goal);
-        deps_start.push_str(&if start == dep_goal {
-            format!("  depends on {d} ({state}): {dep_goal}\n")
-        } else {
-            format!("  depends on {d} ({state}): {start} (in full: ris show {d})\n")
-        });
-        deps_json.push(schema::BriefDependency { item: *d, state });
-    }
+    let deps: Vec<(&ItemId, &'static str, &str)> = i
+        .depends_on
+        .iter()
+        .map(|d| {
+            let dep = &l.state.items[d];
+            (d, state_word(&dep.state), l.text(dep.at, "goal"))
+        })
+        .collect();
+    let deps_whole: String = deps
+        .iter()
+        .map(|(d, state, dep_goal)| format!("  depends on {d} ({state}): {dep_goal}\n"))
+        .collect();
+    let deps_start: String = deps
+        .iter()
+        .map(|(d, state, dep_goal)| {
+            let start = super::progress::goal_start(dep_goal);
+            if start == *dep_goal {
+                format!("  depends on {d} ({state}): {dep_goal}\n")
+            } else {
+                format!("  depends on {d} ({state}): {start} (in full: ris show {d})\n")
+            }
+        })
+        .collect();
+    let deps_json: Vec<schema::BriefDependency> = deps
+        .iter()
+        .map(|(d, state, _)| schema::BriefDependency { item: **d, state })
+        .collect();
 
     // Decisions raised about this item or what it depends on, newest
     // first, so a cut drops the oldest.
@@ -126,8 +133,7 @@ pub fn brief(
         .flat_map(|t| l.state.decisions_about(*t))
         .copied()
         .collect();
-    let mut decisions: Vec<&Decision> = ids.iter().map(|d| &l.state.decisions[d]).collect();
-    decisions.reverse();
+    let decisions: Vec<&Decision> = ids.iter().rev().map(|d| &l.state.decisions[d]).collect();
 
     // Person actions that touch the item, and whether it waits on them.
     let actions: BTreeSet<_> = touching
@@ -135,73 +141,40 @@ pub fn brief(
         .flat_map(|t| l.state.actions_about(*t))
         .copied()
         .collect();
-    let mut actions_text = String::new();
-    let mut actions_json = Vec::new();
-    if !actions.is_empty() {
-        actions_text.push_str("  person actions:\n");
-    }
-    for a in &actions {
-        let act = &l.state.actions[a];
-        let how = if act.blocks.iter().any(|b| touching.contains(b)) {
-            "blocks"
-        } else {
-            "informs"
-        };
-        let state = match &act.state {
-            ris_core::primitives::ActionState::Open => "open".to_owned(),
-            ris_core::primitives::ActionState::Done { at, .. } => match l.log_text(*at, "note") {
-                Some(n) => format!("done: {n}"),
-                None => "done".to_owned(),
-            },
-        };
-        actions_text.push_str(&format!(
-            "  {a} ({how}) {} → {state}\n",
-            l.text(act.at, "what")
-        ));
-        actions_json.push(schema::BriefAction { id: *a, kind: how });
-    }
+    let action_lines: Vec<(String, schema::BriefAction)> = actions
+        .iter()
+        .map(|a| action_line(l, *a, &touching))
+        .collect();
+    let actions_text: String = (!actions.is_empty())
+        .then_some("  person actions:\n")
+        .into_iter()
+        .chain(action_lines.iter().map(|(line, _)| line.as_str()))
+        .collect();
+    let actions_json: Vec<schema::BriefAction> =
+        action_lines.into_iter().map(|(_, json)| json).collect();
 
     // What other seats and the person said about the item, newest
     // first: a handoff about it is read where the work starts.
     let about = super::messages_about(l, item, reader);
     let listed = &about[..about.len().min(BRIEF_MESSAGES)];
-    let mut messages_text = String::new();
-    if !listed.is_empty() {
-        messages_text.push_str("  messages, newest first; `ris show M-n` gives one in full:\n");
-    }
-    for m in listed {
-        messages_text.push_str(&format!("  {}\n", super::message_line(l, m)));
-    }
-    if about.len() > listed.len() {
-        messages_text.push_str(&format!(
+    let older = (about.len() > listed.len()).then(|| {
+        format!(
             "  and {} older message(s): ris show {item}\n",
             about.len() - listed.len()
-        ));
-    }
+        )
+    });
+    let messages_text: String = (!listed.is_empty())
+        .then(|| "  messages, newest first; `ris show M-n` gives one in full:\n".to_owned())
+        .into_iter()
+        .chain(
+            listed
+                .iter()
+                .map(|m| format!("  {}\n", super::message_line(l, m))),
+        )
+        .chain(older)
+        .collect();
 
-    let mut lines = Vec::new();
-    let mut decisions_json = Vec::new();
-    for d in &decisions {
-        let answer = match &d.state {
-            DecisionState::Open => "waiting for the person".to_owned(),
-            DecisionState::SentBack { .. } => super::decision_standing(l, d),
-            DecisionState::Taken { at, .. } => format!(
-                "{} ({})",
-                super::decision_standing(l, d),
-                l.text(*at, "rationale")
-            ),
-            DecisionState::Superseded(by) => format!("see {by}"),
-        };
-        lines.push(format!(
-            "  {} {} → {answer}\n",
-            d.id,
-            l.text(d.worded, "question")
-        ));
-        decisions_json.push(schema::BriefDecision {
-            id: d.id,
-            state: d.state.name(),
-        });
-    }
+    let lines: Vec<String> = decisions.iter().map(|d| decision_line(l, d)).collect();
 
     let (text, kept) = fit(&Parts {
         item,
@@ -213,7 +186,14 @@ pub fn brief(
         decisions: &lines,
     });
 
-    decisions_json.truncate(kept);
+    let decisions_json = decisions
+        .iter()
+        .take(kept)
+        .map(|d| schema::BriefDecision {
+            id: d.id,
+            state: d.state.name(),
+        })
+        .collect();
     let data = schema::Brief {
         rules: schema::BriefRules {
             path: rules.path.map(str::to_owned),
@@ -242,6 +222,47 @@ pub fn brief(
         messages_left_out: about.len() - listed.len(),
     };
     (text.trim_end().to_owned(), data)
+}
+
+/// A person action that touches the item, as the brief lists it, and
+/// whether the item waits on it: it blocks where it blocks one of
+/// `touching`, the item and what it stands for, and otherwise informs.
+fn action_line(
+    l: &Loaded,
+    a: ActionId,
+    touching: &BTreeSet<ItemId>,
+) -> (String, schema::BriefAction) {
+    let act = &l.state.actions[&a];
+    let how = if act.blocks.iter().any(|b| touching.contains(b)) {
+        "blocks"
+    } else {
+        "informs"
+    };
+    let state = match &act.state {
+        ActionState::Open => "open".to_owned(),
+        ActionState::Done { at, .. } => match l.log_text(*at, "note") {
+            Some(n) => format!("done: {n}"),
+            None => "done".to_owned(),
+        },
+    };
+    let line = format!("  {a} ({how}) {} → {state}\n", l.text(act.at, "what"));
+    (line, schema::BriefAction { id: a, kind: how })
+}
+
+/// A decision that touches the item, as the brief lists it: its question
+/// and where it stands.
+fn decision_line(l: &Loaded, d: &Decision) -> String {
+    let answer = match &d.state {
+        DecisionState::Open => "waiting for the person".to_owned(),
+        DecisionState::SentBack { .. } => super::decision_standing(l, d),
+        DecisionState::Taken { at, .. } => format!(
+            "{} ({})",
+            super::decision_standing(l, d),
+            l.text(*at, "rationale")
+        ),
+        DecisionState::Superseded(by) => format!("see {by}"),
+    };
+    format!("  {} {} → {answer}\n", d.id, l.text(d.worded, "question"))
 }
 
 /// The parts of a brief's text, in the order it prints them.
@@ -297,37 +318,37 @@ fn fit(parts: &Parts) -> (String, usize) {
         header.len() + more(parts.decisions.len()).len()
     };
     let kept_room = parts.messages.len() + pointer;
-    let mut text = format!("{}{deps}{}", parts.head, parts.actions);
-    if text.len() + kept_room > BRIEF_MAX {
+    let whole_above = format!("{}{deps}{}", parts.head, parts.actions);
+    let above = if whole_above.len() + kept_room > BRIEF_MAX {
         // Only the parts never shortened reach here: a goal of the item's
         // own or of the project long enough to fill the cap, or many
         // person actions. Cut their end at a character boundary rather
         // than refuse the claim, leaving the kept room after it.
-        let mut cut = BRIEF_MAX.saturating_sub(kept_room + 4);
-        while !text.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        text.truncate(cut);
-        text.push_str("...\n");
-    }
-    text.push_str(parts.messages);
+        let cut = (0..=BRIEF_MAX.saturating_sub(kept_room + 4))
+            .rev()
+            .find(|c| whole_above.is_char_boundary(*c))
+            .unwrap_or(0);
+        format!("{}...\n", &whole_above[..cut])
+    } else {
+        whole_above
+    };
 
-    let mut kept = 0;
-    if !parts.decisions.is_empty() {
-        text.push_str(header);
-        for (n, line) in parts.decisions.iter().enumerate() {
-            let left = parts.decisions.len() - n - 1;
-            let tail = if left > 0 { more(left).len() } else { 0 };
-            if text.len() + line.len() + tail > BRIEF_MAX {
-                break;
-            }
-            text.push_str(line);
-            kept += 1;
-        }
-        if kept < parts.decisions.len() {
-            text.push_str(&more(parts.decisions.len() - kept));
-        }
-    }
+    // A decision is listed where it, those before it and the pointer to
+    // those after it all fit.
+    let start = above.len() + parts.messages.len() + header.len();
+    let fits = |n: &usize| {
+        let left = parts.decisions.len() - n - 1;
+        let tail = if left > 0 { more(left).len() } else { 0 };
+        let lines: usize = parts.decisions[..=*n].iter().map(String::len).sum();
+        start + lines + tail <= BRIEF_MAX
+    };
+    let kept = (0..parts.decisions.len()).take_while(fits).count();
+    let left_out = (kept < parts.decisions.len()).then(|| more(parts.decisions.len() - kept));
+    let text = [above.as_str(), parts.messages, header]
+        .into_iter()
+        .chain(parts.decisions[..kept].iter().map(String::as_str))
+        .chain(left_out.as_deref())
+        .collect();
     (text, kept)
 }
 

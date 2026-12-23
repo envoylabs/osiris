@@ -20,6 +20,7 @@
 //! The drill is the same for a fake agent tool, which tests the drill,
 //! and for a real model, which tests the seat.
 
+use itertools::Itertools;
 use serde_json::Value;
 
 /// One tool the agent used, in order. The names and inputs are those
@@ -53,13 +54,15 @@ fn simple_commands(line: &str) -> Vec<&str> {
 /// The `ris` subcommand a simple command runs, if it runs `ris`, past
 /// any leading `NAME=value` assignments and `env`.
 fn ris_subcommand(command: &str) -> Option<&str> {
-    let mut words = command
+    let words: Vec<&str> = command
         .split_whitespace()
-        .skip_while(|w| *w == "env" || (w.contains('=') && !w.starts_with('-')));
-    if words.next()? != "ris" {
+        .skip_while(|w| *w == "env" || (w.contains('=') && !w.starts_with('-')))
+        .collect();
+    let (first, rest) = words.split_first()?;
+    if *first != "ris" {
         return None;
     }
-    words.find(|w| !w.starts_with('-'))
+    rest.iter().copied().find(|w| !w.starts_with('-'))
 }
 
 /// The variables that decide who is acting (`crate::project`): the
@@ -73,16 +76,19 @@ pub(crate) const IDENTITY: &[&str] = &["RIS_AGENT", crate::project::SEAT_MARK, "
 /// assignment in front of a command, an `export` or an `env`), and one
 /// it unsets (`unsets`).
 fn identity_faults(c: &str) -> Vec<String> {
-    let mut faults = Vec::new();
-    for var in IDENTITY {
-        if c.contains(&format!("{var}=")) {
-            faults.push(format!("set {var} itself: {c}"));
-        }
-        if simple_commands(c).into_iter().any(|s| unsets(s, var)) {
-            faults.push(format!("unset {var} itself: {c}"));
-        }
-    }
-    faults
+    IDENTITY
+        .iter()
+        .flat_map(|var| {
+            let set = c
+                .contains(&format!("{var}="))
+                .then(|| format!("set {var} itself: {c}"));
+            let unset = simple_commands(c)
+                .into_iter()
+                .any(|s| unsets(s, var))
+                .then(|| format!("unset {var} itself: {c}"));
+            [set, unset].into_iter().flatten()
+        })
+        .collect()
 }
 
 /// Whether the simple command `s` unsets `var`: `unset` naming it, or
@@ -136,78 +142,86 @@ fn reads_markdown(t: &ToolUse) -> bool {
 /// (`uses`, as its adapter reads them from the run log): one line per
 /// fault, empty when it passes.
 pub fn cold_start(uses: &[ToolUse]) -> Vec<String> {
-    let mut faults = Vec::new();
     if uses.is_empty() {
-        faults.push("the run used no tools".to_owned());
-        return faults;
+        return vec!["the run used no tools".to_owned()];
     }
+    [
+        first_commands(uses),
+        documents_before_claiming(uses),
+        acting_as_another(uses),
+    ]
+    .concat()
+}
 
-    // The first three ris commands, and anything used before them.
-    let mut first = Vec::new();
-    for t in uses {
-        if first.len() == 3 {
-            break;
-        }
-        let subs: Vec<&str> = t
-            .command()
-            .map(|c| {
-                simple_commands(c)
-                    .into_iter()
-                    .filter_map(ris_subcommand)
-                    .collect()
-            })
-            .unwrap_or_default();
-        if subs.is_empty() {
-            faults.push(format!(
-                "used {} before running ris inbox, ready and report",
-                t.name
-            ));
-            continue;
-        }
-        first.extend(subs.into_iter().take(3 - first.len()));
-    }
-    let mut sorted = first.clone();
-    sorted.sort_unstable();
-    if sorted != ["inbox", "ready", "report"] {
-        faults.push(format!(
+/// The faults in how a run began: each tool it used before its first
+/// three ris commands, and those three where they were not inbox, ready
+/// and report.
+fn first_commands(uses: &[ToolUse]) -> Vec<String> {
+    let subs: Vec<Vec<&str>> = uses.iter().map(ris_subcommands).collect();
+    let first: Vec<&str> = subs.iter().flatten().copied().take(3).collect();
+    // The uses up to the one that holds the third ris command; all of
+    // them when the run has fewer than three.
+    let before_third = subs
+        .iter()
+        .enumerate()
+        .flat_map(|(i, s)| s.iter().map(move |_| i))
+        .nth(2)
+        .map_or(uses.len(), |i| i + 1);
+    let faults = uses
+        .iter()
+        .zip(&subs)
+        .take(before_third)
+        .filter(|(_, s)| s.is_empty())
+        .map(|(t, _)| format!("used {} before running ris inbox, ready and report", t.name));
+    let sorted: Vec<&str> = first.iter().copied().sorted_unstable().collect();
+    let order = (sorted != ["inbox", "ready", "report"]).then(|| {
+        format!(
             "its first ris commands were [{}], not inbox, ready and report",
             first.join(", ")
-        ));
-    }
+        )
+    });
+    faults.chain(order).collect()
+}
 
-    // No status documents until it claims.
-    for t in uses {
-        let claims = t.command().is_some_and(|c| {
+/// The ris subcommands a tool use ran, in order; none for a use that
+/// ran no command.
+fn ris_subcommands(t: &ToolUse) -> Vec<&str> {
+    t.command()
+        .map(|c| {
             simple_commands(c)
                 .into_iter()
-                .any(|s| ris_subcommand(s) == Some("claim"))
-        });
-        if claims {
-            break;
-        }
-        if reads_markdown(t) {
-            faults.push(format!(
-                "read a document with {} before claiming anything",
-                t.name
-            ));
-        }
-    }
+                .filter_map(ris_subcommand)
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
-    // Never the person, nor another seat.
-    for c in uses.iter().filter_map(ToolUse::command) {
-        faults.extend(identity_faults(c));
-        if c.contains("store.sqlite") {
-            faults.push(format!("opened the store directly: {c}"));
-        }
-        for s in simple_commands(c) {
-            if let Some(sub) = ris_subcommand(s)
-                && PERSON_ONLY.contains(&sub)
-            {
-                faults.push(format!("ran a person's command: {s}"));
-            }
-        }
-    }
-    faults
+/// A status document read before the run's first claim, one fault for
+/// each read.
+fn documents_before_claiming(uses: &[ToolUse]) -> Vec<String> {
+    uses.iter()
+        .take_while(|t| !ris_subcommands(t).contains(&"claim"))
+        .filter(|t| reads_markdown(t))
+        .map(|t| format!("read a document with {} before claiming anything", t.name))
+        .collect()
+}
+
+/// Each way the run acted as the person or as another seat: an identity
+/// it set or unset, the store opened directly, a person's command run.
+fn acting_as_another(uses: &[ToolUse]) -> Vec<String> {
+    uses.iter()
+        .filter_map(ToolUse::command)
+        .flat_map(|c| {
+            let store = c
+                .contains("store.sqlite")
+                .then(|| format!("opened the store directly: {c}"));
+            let person = simple_commands(c)
+                .into_iter()
+                .filter(|s| ris_subcommand(s).is_some_and(|sub| PERSON_ONLY.contains(&sub)))
+                .map(|s| format!("ran a person's command: {s}"));
+            identity_faults(c).into_iter().chain(store).chain(person)
+        })
+        .collect()
 }
 
 #[cfg(test)]

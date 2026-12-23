@@ -13,16 +13,15 @@
 //! milliseconds; materialised views arrive with the daemon if they are
 //! ever needed.
 
-use std::fmt;
-
 use crate::event::{ChainError, Event};
 use crate::ids::Hash;
 use crate::state::{FoldError, State};
 
 /// Why the store could not do what was asked.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, derive_more::Display)]
 pub enum StoreError {
     /// The events do not follow the stored head. Reload and retry.
+    #[display("the log moved on (now {len} events); reload and retry")]
     Conflict {
         /// The store's length when the append was refused.
         len: u64,
@@ -30,31 +29,20 @@ pub enum StoreError {
     },
     /// The stored log does not verify. Nothing is appended to a log in
     /// this condition.
+    #[display("the log does not verify: {_0}")]
     Corrupt(ChainError),
     /// The stored log verifies but refers to things it never created.
+    #[display("the log is inconsistent: {_0}")]
     Inconsistent(FoldError),
     /// The engine failed: I/O, locking, a schema this build cannot read.
+    #[display("store: {_0}")]
     Backend(String),
     /// Event `seq` is of a kind this build does not know
     /// ([`crate::event::known_kind`]): a newer build wrote it.
+    #[display(
+        "event {seq} of the log is of a kind this ris does not know (`{kind}`): a newer ris wrote it"
+    )]
     UnknownKind { seq: u64, kind: String },
-}
-
-impl fmt::Display for StoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Conflict { len, .. } => {
-                write!(f, "the log moved on (now {len} events); reload and retry")
-            }
-            Self::Corrupt(e) => write!(f, "the log does not verify: {e}"),
-            Self::Inconsistent(e) => write!(f, "the log is inconsistent: {e}"),
-            Self::Backend(e) => write!(f, "store: {e}"),
-            Self::UnknownKind { seq, kind } => write!(
-                f,
-                "event {seq} of the log is of a kind this ris does not know (`{kind}`): a newer ris wrote it"
-            ),
-        }
-    }
 }
 
 impl std::error::Error for StoreError {}
@@ -75,8 +63,9 @@ impl From<FoldError> for StoreError {
 pub trait Store {
     /// Append `events` atomically. They must be contiguous, start at
     /// `len + 1`, and the first must link to the stored head; otherwise
-    /// [`StoreError::Conflict`]. An empty append is a no-op.
-    fn append(&mut self, events: &[Event]) -> Result<(), StoreError>;
+    /// [`StoreError::Conflict`]. An empty append is a no-op. The store
+    /// is taken shared: what changes is the engine's, behind it.
+    fn append(&self, events: &[Event]) -> Result<(), StoreError>;
 
     /// Every event with `seq >= from`, in order.
     fn read_from(&self, from: u64) -> Result<Vec<Event>, StoreError>;
@@ -101,18 +90,16 @@ pub trait Store {
 /// Check that `events` could follow `(len, head)`: the pure part of an
 /// append's precondition, for adapters to call inside their transaction.
 pub fn check_follows(len: u64, head: Hash, events: &[Event]) -> Result<(), StoreError> {
-    let Some(first) = events.first() else {
-        return Ok(());
-    };
-    if first.seq != len + 1 || first.prev != head {
-        return Err(StoreError::Conflict { len, head });
+    // Each event follows the one before it, and the first follows the head.
+    let prevs = std::iter::once(head).chain(events.iter().map(|e| e.hash));
+    let follows = events
+        .iter()
+        .zip(prevs)
+        .enumerate()
+        .all(|(i, (e, prev))| e.seq == len + 1 + i as u64 && e.prev == prev);
+    if follows {
+        Ok(())
+    } else {
+        Err(StoreError::Conflict { len, head })
     }
-    let mut prev = head;
-    for (i, e) in events.iter().enumerate() {
-        if e.seq != len + 1 + i as u64 || e.prev != prev {
-            return Err(StoreError::Conflict { len, head });
-        }
-        prev = e.hash;
-    }
-    Ok(())
 }

@@ -202,6 +202,12 @@
       return k.replace(/_/g, " ") + " " + UNITS[unit](map[k]);
     }).join(", ")));
   };
+  // What the sum above covers: how many items it is over, and those it
+  // leaves out by reason.
+  var covers = function (box, c) {
+    sum(box, "items summed", c.items, "count");
+    byKind(box, "left out", c.left_out, "count");
+  };
   // A list of ids, or `none`.
   var ids = function (list) { return list && list.length ? list.join(" ") : "none"; };
 
@@ -268,7 +274,9 @@
     sum(box, "largest prompt, median", m.largest_prompt.median, "tokens");
     add(box, el("h3", "", "times to ship, summed over the items"));
     sum(box, "to done", m.totals.to_done_ms, "ms");
+    covers(box, m.totals.to_done_covers);
     sum(box, "to merge", m.totals.to_merge_ms, "ms");
+    covers(box, m.totals.to_merge_covers);
     sum(box, "to the phase's close", m.totals.to_phase_close_ms, "ms");
     sum(box, "to the push", m.totals.to_push_ms, "ms");
     add(box, el("h3", "", "the push"));

@@ -96,6 +96,7 @@ impl Scratch {
 }
 
 impl Drop for Scratch {
+    // Mutable by interface: `Drop::drop` requires a mutable receiver.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.base);
     }

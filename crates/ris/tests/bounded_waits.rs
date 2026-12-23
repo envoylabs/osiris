@@ -35,6 +35,7 @@ fn ended(pid: i32) -> bool {
 /// A stand-in that never ends: it prints a line, starts a child of its
 /// own that never ends either, writes both ids to `pids`, and waits.
 fn never_ending(pids: &Path) -> Command {
+    // Mutable by interface: `Command::arg` takes a mutable receiver.
     let mut c = Command::new("sh");
     c.arg("-c")
         .arg("echo started; sleep 100000 & echo $$ $! > \"$1\"; wait")
@@ -211,18 +212,14 @@ fn b() {
 
 #[test]
 fn no_test_waits_on_a_child_process_outside_the_helper() {
-    let tests = common::tests_dir();
-    let helper = tests.join("common").join("run.rs");
-    let files = common::test_sources();
-    assert!(files.len() > 1, "the test sources are read");
-    let mut found = Vec::new();
-    for file in files.iter().filter(|f| **f != helper) {
-        let source = fs::read_to_string(file).unwrap();
-        for line in unbounded_waits(&source) {
-            let name = file.strip_prefix(&tests).unwrap().display();
-            found.push(format!("tests/{name}:{line}"));
-        }
-    }
+    let sources = common::read_test_sources();
+    assert!(sources.len() > 1, "the test sources are read");
+    let found = common::places(
+        sources
+            .iter()
+            .filter(|(name, _)| *name != "tests/common/run.rs"),
+        unbounded_waits,
+    );
     assert!(
         found.is_empty(),
         "waits on a child process with no bound; use common::Run, common::finish, \

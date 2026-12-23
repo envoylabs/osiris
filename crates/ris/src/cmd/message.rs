@@ -2,27 +2,33 @@
 
 use std::collections::BTreeMap;
 
-use ris::project::{CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project};
 use ris::render::{self, Output};
 use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, ItemId};
 use ris_core::primitives::{ItemState, MessageKind};
 
-use super::action::close_checked;
+use super::action::{close_checked, lines};
 use super::git::git;
 
 /// `ris inbox`: the person's decision queue, or an agent's items and
 /// current messages, with `all` every message. The person's runs the
-/// checks of their open actions first.
-pub(crate) fn inbox(p: &mut Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
-    let closed = close_checked(p, actor)?;
-    let l = p.load()?;
+/// checks of their open actions first. Written with `styling`.
+pub(crate) fn inbox(
+    p: &Project,
+    actor: &Actor,
+    all: bool,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
+    let (runs, appended) = close_checked(p, &Appended::none(), actor)?;
+    let closed = lines(runs);
+    let l = p.load_after(&appended)?;
     let held = match actor {
         Actor::Agent(seat) => held(p, &l, seat),
         Actor::Person => render::Held::default(),
     };
-    Ok(render::inbox(&l, actor, all, closed, &held))
+    Ok(render::inbox(&l, actor, all, closed, &held, styling))
 }
 
 /// What the inbox of `seat` shows of the items it has in hand, read from
@@ -116,7 +122,7 @@ pub(crate) fn committed(
 
 /// `ris send`: a typed message to one seat.
 pub(crate) fn send(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     to: &str,
     kind: MessageKind,

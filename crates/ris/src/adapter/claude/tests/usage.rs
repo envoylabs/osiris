@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde_json::json;
 
 use super::*;
@@ -394,6 +396,37 @@ fn a_merge_and_a_claim_in_one_command_line_are_both_taken() {
     assert_eq!(shares[&ShareTo::Item(ItemId(2))][0].input, 1, "c");
 }
 
+/// A tool use id that two `assistant` lines make: each result takes the
+/// calls of the last line that made the id before it, so the claim
+/// applies at the first result and the release at the second.
+#[test]
+fn a_result_takes_the_calls_of_the_last_line_before_it_that_made_its_use() {
+    let release_by_the_same_use = json!({
+        "type": "assistant",
+        "message": {
+            "id": "y",
+            "model": "opus",
+            "content": [{"type": "tool_use", "id": "x-use", "name": "Bash",
+                         "input": {"command": "ris release I-1"}}],
+            "usage": {"input_tokens": 1, "output_tokens": 1,
+                      "cache_read_input_tokens": 10, "cache_creation_input_tokens": 0}
+        }
+    })
+    .to_string();
+    let run = [
+        message_line("x", "opus", [1, 1, 10, 0], Some("ris claim I-1")),
+        tool_result("x", false),
+        message_line("b", "opus", [1, 1, 10, 0], None),
+        release_by_the_same_use,
+        tool_result("x", false),
+        message_line("c", "opus", [1, 1, 10, 0], None),
+        result_line(1, "opus", [4, 4, 40, 0], 0.1),
+    ];
+    let shares = shares_of(&run);
+    assert_eq!(shares[&ShareTo::Item(ItemId(1))][0].input, 2, "b and y");
+    assert_eq!(shares[&ShareTo::Overhead][0].input, 2, "x and c");
+}
+
 #[test]
 fn work_on_two_items_at_once_is_shared_between_them() {
     let run = [
@@ -414,8 +447,11 @@ fn work_on_two_items_at_once_is_shared_between_them() {
 
 #[test]
 fn messages_after_the_last_result_are_in_no_share() {
-    let mut run = two_items();
-    run.push(message_line("h", "opus", [9, 9, 90, 9], None));
+    let run = [
+        two_items(),
+        vec![message_line("h", "opus", [9, 9, 90, 9], None)],
+    ]
+    .concat();
     let used = holding_nothing(&run.join("\n")).unwrap();
     assert_eq!(summed(&shares_of(&run)), used.usage.models[0]);
 }

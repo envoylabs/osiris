@@ -2,8 +2,6 @@
 //! call of a seat it has no list of allowed commands for. The deciding
 //! is `ris::hook`'s; this reads the call and prints the answer.
 
-use std::io::Read;
-
 use ris::hook::{self, Verdict};
 use ris::render::Output;
 use ris::schema;
@@ -14,9 +12,8 @@ use ris::schema;
 /// is; a refusal is still a successful run, since the answer is what
 /// the tool reads.
 pub(crate) fn hook(limits: &str) -> Output {
-    let mut call = String::new();
-    let verdict = match std::io::stdin().read_to_string(&mut call) {
-        Ok(_) => hook::respond(limits, &call),
+    let verdict = match std::io::read_to_string(std::io::stdin()) {
+        Ok(call) => hook::respond(limits, &call),
         Err(_) => Verdict::Refused(
             "refused by osiris: the hook could not read the tool call it was given".into(),
         ),

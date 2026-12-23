@@ -20,19 +20,19 @@
 //! A change to the project's configuration, which names the main line
 //! and the map's settings, builds it again too.
 
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ris_core::event::Structure;
 use ris_core::ids::{Hash, PhaseId};
 
+use crate::colour::Syntaxes;
 use crate::progress::{Followed, Latest, Moment, Reread, STALE, STALE_AFTER};
 use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
 impl Followed for schema::MapLive {
-    fn look_error(&mut self) -> &mut Option<String> {
-        &mut self.look_error
+    fn with_look_error(self, look_error: Option<String>) -> Self {
+        Self { look_error, ..self }
     }
 }
 
@@ -109,21 +109,28 @@ fn no_map(built_at: u64) -> schema::MapLive {
 
 /// The document for the work as `l` has it, built at `built_at`: the
 /// open phase's map with what it was computed from, or with no phase
-/// open the form that says so.
-pub fn document(p: &Project, l: &Loaded, built_at: u64) -> Result<schema::MapLive, CliError> {
-    let mut doc = no_map(built_at);
+/// open the form that says so. The map's code is coloured by
+/// `syntaxes`, which the caller loads once for every document it builds.
+pub fn document(
+    p: &Project,
+    l: &Loaded,
+    built_at: u64,
+    syntaxes: &Syntaxes,
+) -> Result<schema::MapLive, CliError> {
     let Some(open) = l.state.open_phase() else {
-        return Ok(doc);
+        return Ok(no_map(built_at));
     };
     let range = crate::map::range(p, l, Some(open.id))?;
-    let map = crate::map::build(p, l, &range)?;
+    let map = crate::map::build(p, l, &range, syntaxes)?;
     let merge = merged_at(l, &map.tip);
-    doc.open = true;
-    doc.tip_item = merge.map(|(item, _)| item);
-    doc.tip_merged_at = merge.map(|(_, at)| at);
-    doc.judged_at = judged_at(l, open.id);
-    doc.map = Some(map);
-    Ok(doc)
+    Ok(schema::MapLive {
+        open: true,
+        tip_item: merge.map(|(item, _)| item),
+        tip_merged_at: merge.map(|(_, at)| at),
+        judged_at: judged_at(l, open.id),
+        map: Some(map),
+        ..no_map(built_at)
+    })
 }
 
 /// The item whose merge the log records at `commit`, and when it was
@@ -164,6 +171,9 @@ pub struct Follower {
     /// The configuration as last read, which names the main line and
     /// the map's settings; taken in when it changes.
     config: Reread,
+    /// The syntax definitions the map's code is coloured by, loaded
+    /// once when the follower is made and read by every build.
+    syntaxes: Syntaxes,
 }
 
 impl Follower {
@@ -171,6 +181,7 @@ impl Follower {
     pub fn new(p: Project) -> Self {
         Self {
             config: Reread::new(&p),
+            syntaxes: Syntaxes::load(),
             p,
             latest: Latest::default(),
             read: None,
@@ -186,8 +197,9 @@ impl Follower {
 
     /// One look at the work, at `now`: the document is built again when
     /// what it shows has changed, and the first look always builds it.
-    /// Whether it was built. A look that fails, or a build, leaves the
-    /// document as it was, naming why, until a look succeeds.
+    /// The follower as it is after the look, and whether the document
+    /// was built. A look that fails, or a build, leaves the document as
+    /// it was, naming why, until a look succeeds.
     ///
     /// A look that finds the document still the map says so in it
     /// (`looked_at`), though no oftener than every [`STALE`]: the page
@@ -198,25 +210,30 @@ impl Follower {
     /// The time since it last said so is the longer of the two clocks'
     /// ([`Moment::since`]), as the page reads the document's age by the
     /// wall clock.
-    pub fn look(&mut self, now: Moment) -> Result<bool, CliError> {
-        let looked = self.look_at(now);
-        match &looked {
-            Ok(true) => self.said = Some(now),
+    pub fn looked(self, now: Moment) -> (Self, Result<bool, CliError>) {
+        let (follower, looked) = self.looked_at(now);
+        let said = match &looked {
+            Ok(true) => Some(now),
             Ok(false) => {
-                self.latest.succeeded();
-                if self.said.is_none_or(|at| now.since(at) >= STALE) {
-                    self.latest.amend(|doc| doc.looked_at = now.wall);
-                    self.said = Some(now);
+                follower.latest.succeeded();
+                let due = follower.said.is_none_or(|at| now.since(at) >= STALE);
+                if due {
+                    follower.latest.amend(|doc| schema::MapLive {
+                        looked_at: now.wall,
+                        ..doc
+                    });
                 }
+                due.then_some(now).or(follower.said)
             }
             Err(e) => {
                 // A first build that fails still leaves a document, with
                 // no map, to say why.
-                self.latest.begin(|| no_map(now.wall));
-                self.latest.failed(e.to_string());
+                follower.latest.begin(|| no_map(now.wall));
+                follower.latest.failed(e.to_string());
+                follower.said
             }
-        }
-        looked
+        };
+        (Self { said, ..follower }, looked)
     }
 
     /// What is seen is read before the build, so a change that lands
@@ -224,50 +241,70 @@ impl Follower {
     /// that fails is not counted as built: the next look tries again.
     /// A changed configuration is taken in and builds the map again;
     /// one that cannot be read or parsed leaves the last good one.
-    fn look_at(&mut self, now: Moment) -> Result<bool, CliError> {
-        if self.config.look(&mut self.p) {
-            self.built = None;
+    fn looked_at(self, now: Moment) -> (Self, Result<bool, CliError>) {
+        let (config, p, changed) = self.config.looked(self.p);
+        let follower = Self {
+            config,
+            p,
+            built: self.built.filter(|_| !changed),
+            ..self
+        };
+        let read = match follower.read() {
+            Ok(read) => read,
+            Err(e) => return (follower, Err(e)),
+        };
+        let seen = follower.seen(&read.1);
+        let follower = Self {
+            read: Some(read),
+            ..follower
+        };
+        if follower.built.as_ref() == Some(&seen) {
+            return (follower, Ok(false));
         }
-        let seen = self.seen()?;
-        if self.built.as_ref() == Some(&seen) {
-            return Ok(false);
+        let built = follower
+            .p
+            .load()
+            .and_then(|l| document(&follower.p, &l, now.wall, &follower.syntaxes));
+        match built {
+            Ok(doc) => {
+                follower.latest.set(doc);
+                let built = Some(seen);
+                (Self { built, ..follower }, Ok(true))
+            }
+            Err(e) => (follower, Err(e)),
         }
-        let doc = document(&self.p, &self.p.load()?, now.wall)?;
-        self.latest.set(doc);
-        self.built = Some(seen);
-        Ok(true)
     }
 
-    /// What a map built now would show. The log is read only when its
-    /// head has moved since it was last read.
-    fn seen(&mut self) -> Result<Shown, CliError> {
+    /// The log's head, and what the log says of the open phase: as last
+    /// read while the head has not moved since, and read again when it
+    /// has.
+    fn read(&self) -> Result<((u64, Hash), Phase), CliError> {
         let head = self.p.head()?;
-        if self.read.as_ref().map(|(at, _)| at) != Some(&head) {
-            let phase = phase_of(&self.p.load()?);
-            self.read = Some((head, phase));
+        match &self.read {
+            Some((at, phase)) if *at == head => Ok((head, phase.clone())),
+            _ => Ok((head, phase_of(&self.p.load()?))),
         }
-        let phase = self
-            .read
-            .as_ref()
-            .map(|(_, p)| p.clone())
-            .unwrap_or_default();
-        Ok(Shown {
+    }
+
+    /// What a map built now would show, the log saying `phase` of the
+    /// open phase.
+    fn seen(&self, phase: &Phase) -> Shown {
+        Shown {
             phase: phase.id,
             tip: phase.branch.as_deref().and_then(|b| tip_of(&self.p, b)),
             judged: phase.judged,
-        })
+        }
     }
 }
 
 /// Look at the work when the log changes, and at least every `every`,
-/// until `stop` is set. A look that fails is passed over: the document
+/// until `stop` says to. A look that fails is passed over: the document
 /// stays as it was, naming why, until a look succeeds. A merge moves
 /// the branch's tip before the log records it; the log's change brings
 /// the look that sees both.
-pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
+pub fn follow(follower: Follower, every: Duration, stop: impl Fn() -> bool) {
     let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
-        let _ = follower.look(Moment::now());
-        follower
+    crate::wake::follow(&paths, every, stop, follower, |follower| {
+        follower.looked(Moment::now()).0
     });
 }

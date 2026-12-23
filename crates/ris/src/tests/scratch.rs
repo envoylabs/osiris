@@ -1,5 +1,6 @@
-//! A directory of a test's own, stated once for the library's tests and
-//! the program's (`cmd/tests/own.rs`), so that every test that makes
+//! A directory of a test's own, stated once for the library's tests, the
+//! program's (`cmd/tests/own.rs`) and those of `ris-window`
+//! (`crates/ris-window/src/tests/lib.rs`), so that every test that makes
 //! files starts from an empty directory named in its canonical form.
 
 use std::path::PathBuf;

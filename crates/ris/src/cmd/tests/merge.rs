@@ -114,16 +114,11 @@ fn a_rebase_is_refused_on_a_conflict_or_a_rules_file_the_seat_cannot_write() {
 
     // No conflict, and no rules file rewritten: it goes ahead, and
     // nothing is asked about what the seat may write.
-    let asked = std::cell::Cell::new(false);
-    let recording = |_: &str| {
-        asked.set(true);
-        false
-    };
+    let never = |file: &str| -> bool { panic!("asked whether the seat may write {file}") };
     assert_eq!(
-        rebase(RebaseOutlook::Clean { rules: Vec::new() }, &recording),
+        rebase(RebaseOutlook::Clean { rules: Vec::new() }, &never),
         None
     );
-    assert!(!asked.get());
 
     // Rules files the seat can write: it goes ahead.
     let clean = || RebaseOutlook::Clean {
@@ -310,8 +305,7 @@ fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
     let p = own::project("merge-recorded-full");
     own::git_repo(&p);
     // No checks: what is shown is what the merge records, not a check.
-    std::fs::write(p.root.join(".osiris/checks.toml"), "").unwrap();
-    let p = ris::project::Project::open(&p.root).unwrap();
+    let p = own::with_file(&p, "checks.toml", "");
     own::open(&p, "a phase");
     own::add(&p, "a note");
     let item = ItemId(1);
@@ -335,10 +329,9 @@ fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
     std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
     let full = own::commit(&p, &["notes.txt"], "a note\n\nItem: I-1\nAgent: heron");
 
-    // Mutable by interface: `super::merge` takes the project as
-    // `ris::project::Project::run` does, to append to the store.
-    let mut opened = ris::project::Project::open(&p.root).unwrap();
-    super::merge(&mut opened, item, Some(&full[..7]), None).expect("the merge lands");
+    let none = ris::project::Appended::none();
+    let plain = ris::style::Styling::PLAIN;
+    super::merge(&p, &none, item, Some(&full[..7]), None, plain).expect("the merge lands");
     let recorded: Vec<String> = p
         .load()
         .unwrap()

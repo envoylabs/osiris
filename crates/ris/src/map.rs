@@ -29,6 +29,7 @@ use std::process::{Command, Stdio};
 
 use crate::project::{CliError, Loaded, Project};
 use crate::render::Output;
+use itertools::Itertools;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, PhaseId};
 use ris_core::primitives::{PhaseState, RiskLevel};
@@ -236,32 +237,52 @@ pub struct Changes {
 /// The lines a unified diff (as `git diff` writes it) added and where
 /// it removed lines, read from its hunks.
 pub fn changes(diff: &str) -> Changes {
-    let mut out = Changes::default();
-    let mut now: Option<u64> = None;
-    for line in diff.lines() {
-        if let Some(rest) = line.strip_prefix("@@ ") {
-            // `@@ -old[,n] +new[,n] @@`
-            now = rest
-                .split_whitespace()
-                .find_map(|part| part.strip_prefix('+'))
-                .and_then(|n| n.split(',').next())
-                .and_then(|n| n.parse().ok());
-            continue;
-        }
-        let Some(at) = now.as_mut() else {
-            continue;
-        };
-        match line.chars().next() {
-            Some('+') => {
-                out.added.insert(*at);
-                *at += 1;
-            }
-            Some('-') => *out.removed.entry(*at).or_default() += 1,
-            Some('\\') => {}
-            _ => *at += 1,
-        }
+    let lines: Vec<&str> = diff.lines().collect();
+    // The tip's line each line of the diff is at, each made from the one
+    // before it: none before the first hunk.
+    let at = std::iter::successors(Some((0, None)), |(i, now)| {
+        lines.get(*i).map(|line| (i + 1, tip_after(*now, line)))
+    })
+    .map(|(_, now)| now);
+    let placed: Vec<(&str, u64)> = lines
+        .iter()
+        .zip(at)
+        .filter(|(line, _)| !line.starts_with("@@ "))
+        .filter_map(|(line, now)| Some((*line, now?)))
+        .collect();
+    let at_each = |sign: char| {
+        placed
+            .iter()
+            .filter(move |(line, _)| line.starts_with(sign))
+            .map(|(_, at)| *at)
+    };
+    Changes {
+        added: at_each('+').collect(),
+        removed: at_each('-')
+            .counts()
+            .into_iter()
+            .map(|(at, lines)| (at, lines as u64))
+            .collect(),
     }
-    out
+}
+
+/// The tip's line that the line after `line` is at, where `line` is at
+/// `now`: a hunk's header says it, an added or unchanged line moves it on
+/// by one, and a removed line or git's remark on a file's last newline
+/// leaves it.
+fn tip_after(now: Option<u64>, line: &str) -> Option<u64> {
+    if let Some(rest) = line.strip_prefix("@@ ") {
+        // `@@ -old[,n] +new[,n] @@`
+        return rest
+            .split_whitespace()
+            .find_map(|part| part.strip_prefix('+'))
+            .and_then(|n| n.split(',').next())
+            .and_then(|n| n.parse().ok());
+    }
+    match line.chars().next() {
+        Some('-' | '\\') => now,
+        _ => now.map(|at| at + 1),
+    }
 }
 
 /// For a function of the file: the functions it calls, its steps to an
@@ -277,17 +298,18 @@ pub fn inside(
     patterns: &[(String, &'static str)],
     reach: &Reach<'_>,
 ) -> (Vec<ChangedFunction>, Vec<Mark>) {
-    let mut sites: BTreeSet<(u64, &'static str)> = BTreeSet::new();
-    for r in &parsed.references {
-        for (pattern, kind) in patterns {
-            if crate::syntax::matches(pattern, &r.name) {
-                sites.insert((r.line, kind));
-            }
-        }
-    }
+    let sites: BTreeSet<(u64, &'static str)> = parsed
+        .references
+        .iter()
+        .flat_map(|r| {
+            patterns
+                .iter()
+                .filter(|(pattern, _)| crate::syntax::matches(pattern, &r.name))
+                .map(|(_, kind)| (r.line, *kind))
+        })
+        .collect();
     let within = |f: &crate::syntax::Function, line: u64| f.start <= line && line <= f.end;
-    let mut functions = Vec::new();
-    for f in &parsed.functions {
+    let changed = |f: &crate::syntax::Function| {
         let added = changes.added.iter().filter(|l| within(f, **l)).count() as u64;
         let removed: u64 = changes
             .removed
@@ -296,7 +318,7 @@ pub fn inside(
             .map(|(_, n)| n)
             .sum();
         if added + removed == 0 {
-            continue;
+            return None;
         }
         let effects: Vec<&'static str> = sites
             .iter()
@@ -306,7 +328,7 @@ pub fn inside(
             .into_iter()
             .collect();
         let (calls, steps, wide) = reach(f);
-        functions.push(ChangedFunction {
+        Some(ChangedFunction {
             name: f.name.clone(),
             start: f.start,
             end: f.end,
@@ -318,8 +340,9 @@ pub fn inside(
             effects,
             calls,
             steps,
-        });
-    }
+        })
+    };
+    let functions: Vec<ChangedFunction> = parsed.functions.iter().filter_map(changed).collect();
     let marks = sites
         .iter()
         .filter_map(|(line, kind)| {
@@ -463,24 +486,21 @@ impl Locals {
         tree: &Tree,
         files: &BTreeMap<String, (&'static str, crate::syntax::Parsed)>,
     ) -> Self {
-        let mut out = Locals {
+        let of_language =
+            |language: &'static str| files.iter().filter(move |(_, (l, _))| *l == language);
+        Locals {
             // A package's name as code names it, with `_` for `-`.
             rust_packages: Rust::packages(tree)
                 .into_keys()
                 .map(|n| n.replace('-', "_"))
                 .collect(),
-            ..Locals::default()
-        };
-        for (path, (language, parsed)) in files {
-            match *language {
-                "go" => {
-                    out.go_dirs.insert(parent(path).to_owned());
-                }
-                "clojure" => out.clojure_namespaces.extend(parsed.namespace.clone()),
-                _ => {}
-            }
+            go_dirs: of_language("go")
+                .map(|(path, _)| parent(path).to_owned())
+                .collect(),
+            clojure_namespaces: of_language("clojure")
+                .filter_map(|(_, (_, parsed))| parsed.namespace.clone())
+                .collect(),
         }
-        out
     }
 
     /// Whether a call from `language` into `module` stays in the
@@ -673,80 +693,108 @@ impl Graph {
         locals: &Locals,
         config: &crate::config::MapConfig,
     ) -> Self {
-        let mut known = Vec::new();
-        for (path, (language, parsed)) in files {
-            let patterns = config.effects_for(language);
-            for f in &parsed.functions {
-                let sites: BTreeSet<Site> = parsed
-                    .references
+        let known: Vec<Known> = files
+            .iter()
+            .flat_map(|(path, (language, parsed))| {
+                let patterns = config.effects_for(language);
+                parsed
+                    .functions
                     .iter()
-                    .filter(|r| f.start <= r.line && r.line <= f.end)
-                    .flat_map(|r| {
-                        patterns
+                    .map(|f| {
+                        let sites: BTreeSet<Site> = parsed
+                            .references
                             .iter()
-                            .filter(|(p, _)| crate::syntax::matches(p, &r.name))
-                            .map(|(_, kind)| Site { line: r.line, kind })
+                            .filter(|r| f.start <= r.line && r.line <= f.end)
+                            .flat_map(|r| {
+                                patterns
+                                    .iter()
+                                    .filter(|(p, _)| crate::syntax::matches(p, &r.name))
+                                    .map(|(_, kind)| Site { line: r.line, kind })
+                            })
+                            .collect();
+                        let effects: BTreeSet<&'static str> =
+                            sites.iter().map(|s| s.kind).collect();
+                        Known {
+                            path: path.clone(),
+                            language,
+                            function: f.clone(),
+                            effects: effects.into_iter().collect(),
+                            sites: sites.into_iter().collect(),
+                        }
                     })
-                    .collect();
-                let effects: BTreeSet<&'static str> = sites.iter().map(|s| s.kind).collect();
-                known.push(Known {
-                    path: path.clone(),
-                    language,
-                    function: f.clone(),
-                    effects: effects.into_iter().collect(),
-                    sites: sites.into_iter().collect(),
-                });
-            }
-        }
+                    .collect_vec()
+            })
+            .collect();
         // Each function under its whole name: a method under its type
         // and name, never under its name alone.
-        let mut by_name: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
-        for (i, k) in known.iter().enumerate() {
-            by_name
-                .entry((k.language, k.function.name.as_str()))
-                .or_default()
-                .push(i);
-        }
-        let mut in_file: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        for (i, k) in known.iter().enumerate() {
-            in_file.entry(k.path.as_str()).or_default().push(i);
-        }
-        let mut calls: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-        let mut callers: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-        for (path, (language, parsed)) in files {
-            let here = in_file.get(path.as_str()).map_or(&[][..], Vec::as_slice);
-            for call in &parsed.calls {
-                if !locals.is_local(language, call.module.as_deref()) {
-                    continue;
-                }
-                // The innermost function the call is in.
-                let Some(from) = here
+        let by_name: BTreeMap<(&str, &str), Vec<usize>> = known
+            .iter()
+            .enumerate()
+            .map(|(i, k)| ((k.language, k.function.name.as_str()), i))
+            .into_group_map()
+            .into_iter()
+            .collect();
+        let in_file: BTreeMap<&str, Vec<usize>> = known
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k.path.as_str(), i))
+            .into_group_map()
+            .into_iter()
+            .collect();
+        // Each call the text resolves, from the function it is in to a
+        // function it means.
+        let resolved = |path: &str, language: &'static str, call: &crate::syntax::Call| {
+            let here = in_file.get(path).map_or(&[][..], Vec::as_slice);
+            // The innermost function the call is in.
+            let from = here
+                .iter()
+                .copied()
+                .filter(|i| {
+                    let f = &known[*i].function;
+                    f.start <= call.line && call.line <= f.end
+                })
+                .max_by_key(|i| {
+                    let f = &known[*i].function;
+                    (f.start, std::cmp::Reverse(f.end))
+                })?;
+            let named = by_name
+                .get(&(language, call.name.as_str()))
+                .map_or(&[][..], Vec::as_slice);
+            let paths: Vec<&str> = named.iter().map(|i| known[*i].path.as_str()).collect();
+            let to = meant(language, call, path, &paths, locals)
+                .into_iter()
+                .map(|at| named[at])
+                .filter(|to| *to != from)
+                .map(|to| (from, to))
+                .collect_vec();
+            Some(to)
+        };
+        let edges: Vec<(usize, usize)> = files
+            .iter()
+            .flat_map(|(path, (language, parsed))| {
+                parsed
+                    .calls
                     .iter()
-                    .copied()
-                    .filter(|i| {
-                        let f = &known[*i].function;
-                        f.start <= call.line && call.line <= f.end
-                    })
-                    .max_by_key(|i| {
-                        let f = &known[*i].function;
-                        (f.start, std::cmp::Reverse(f.end))
-                    })
-                else {
-                    continue;
-                };
-                let named = by_name
-                    .get(&(*language, call.name.as_str()))
-                    .map_or(&[][..], Vec::as_slice);
-                let paths: Vec<&str> = named.iter().map(|i| known[*i].path.as_str()).collect();
-                for at in meant(language, call, path, &paths, locals) {
-                    let to = named[at];
-                    if to != from {
-                        calls.entry(from).or_default().insert(to);
-                        callers.entry(to).or_default().insert(from);
-                    }
-                }
-            }
-        }
+                    .filter(|call| locals.is_local(language, call.module.as_deref()))
+                    .filter_map(|call| resolved(path, language, call))
+                    .flatten()
+                    .collect_vec()
+            })
+            .collect();
+        let calls: BTreeMap<usize, BTreeSet<usize>> = edges
+            .iter()
+            .copied()
+            .into_grouping_map()
+            .collect::<BTreeSet<usize>>()
+            .into_iter()
+            .collect();
+        let callers: BTreeMap<usize, BTreeSet<usize>> = edges
+            .iter()
+            .map(|(from, to)| (*to, *from))
+            .into_grouping_map()
+            .collect::<BTreeSet<usize>>()
+            .into_iter()
+            .collect();
         // A function is wide when what it calls, or what calls it, lies
         // in most of the files that hold functions.
         let files_with_functions = in_file.len();
@@ -812,7 +860,7 @@ impl Graph {
             .flat_map(|i| neighbours(*i))
             .filter(|i| !full.contains(i))
             .collect();
-        let mut functions: Vec<CallNode> = full
+        let functions: Vec<CallNode> = full
             .iter()
             .chain(&named)
             .map(|i| {
@@ -853,8 +901,8 @@ impl Graph {
                     callers: ids(self.callers.get(i)),
                 }
             })
+            .sorted_by(|a, b| (&a.path, a.start).cmp(&(&b.path, b.start)))
             .collect();
-        functions.sort_by(|a, b| (&a.path, a.start).cmp(&(&b.path, b.start)));
         CallGraph { functions }
     }
 
@@ -985,9 +1033,8 @@ pub fn computed_risk(
 /// step from it; nor does any step of a function that is `wide` itself,
 /// which is one step from most.
 pub fn function_risk(effects: &[&'static str], lines: u64, steps: &[Step], wide: bool) -> Computed {
-    let (mut points, mut signals) = tally(effects, false, lines, 0);
-    if !wide && steps.iter().any(|s| !s.wide) {
-        points += 1;
+    let (points, signals) = tally(effects, false, lines, 0);
+    let reach = (!wide && steps.iter().any(|s| !s.wide)).then(|| {
         let said: Vec<String> = steps
             .iter()
             .filter(|s| !s.wide)
@@ -1000,14 +1047,14 @@ pub fn function_risk(effects: &[&'static str], lines: u64, steps: &[Step], wide:
                 )
             })
             .collect();
-        signals.push(Signal {
+        Signal {
             signal: "reach",
             reason: format!("one step from an effect: {}", said.join("; ")),
-        });
-    }
+        }
+    });
     Computed {
-        level: level_of(points),
-        signals,
+        level: level_of(points + u32::from(reach.is_some())),
+        signals: signals.into_iter().chain(reach).collect(),
     }
 }
 
@@ -1027,41 +1074,46 @@ fn tally(
     lines: u64,
     dependents: usize,
 ) -> (u32, Vec<Signal>) {
-    let mut points = 0;
-    let mut signals = Vec::new();
-    let mut count = |n: u32, signal: &'static str, reason: String| {
-        points += n;
-        signals.push(Signal { signal, reason });
-    };
-    if !external.is_empty() {
-        count(
+    // A signal that counts, with its points.
+    let counted = |n: u32, signal: &'static str, reason: String| (n, Signal { signal, reason });
+    let outside = (!external.is_empty()).then(|| {
+        counted(
             1,
             "outside",
             format!("touches the outside: {}", external.join(", ")),
-        );
-    }
-    if contract {
-        count(2, "contract", "a contract or format".to_owned());
-    }
-    if lines >= LARGE_DIFF {
-        count(2, "diff", format!("a large change: {lines} lines"));
+        )
+    });
+    let contract = contract.then(|| counted(2, "contract", "a contract or format".to_owned()));
+    let diff = if lines >= LARGE_DIFF {
+        Some(counted(2, "diff", format!("a large change: {lines} lines")))
     } else if lines >= SIZEABLE_DIFF {
-        count(1, "diff", format!("a sizeable change: {lines} lines"));
-    }
-    if dependents >= MANY_DEPENDENTS {
-        count(
-            2,
-            "dependents",
-            format!("{dependents} other files depend on it"),
-        );
-    } else if dependents >= SOME_DEPENDENTS {
-        count(
+        Some(counted(
             1,
+            "diff",
+            format!("a sizeable change: {lines} lines"),
+        ))
+    } else {
+        None
+    };
+    let depended_on = |n: u32| {
+        counted(
+            n,
             "dependents",
             format!("{dependents} other files depend on it"),
-        );
-    }
-    (points, signals)
+        )
+    };
+    let dependents = if dependents >= MANY_DEPENDENTS {
+        Some(depended_on(2))
+    } else if dependents >= SOME_DEPENDENTS {
+        Some(depended_on(1))
+    } else {
+        None
+    };
+    let (points, signals): (Vec<u32>, Vec<Signal>) = [outside, contract, diff, dependents]
+        .into_iter()
+        .flatten()
+        .unzip();
+    (points.into_iter().sum(), signals)
 }
 
 /// A level as the document and the text spell it.
@@ -1149,37 +1201,76 @@ pub fn document(
     let is_test = |path: &str| !is_contract(path) && config.tests.iter().any(|t| glob(t, path));
     let on_map = |path: &str| language_of(path).is_some() || is_contract(path);
     let is_node = |path: &str| on_map(path) && !is_test(path);
-    let mut scans: BTreeMap<String, Scan> = BTreeMap::new();
-    for language in LANGUAGES {
-        scans.extend(language.scan(tree));
-    }
+    let scans: BTreeMap<String, Scan> = LANGUAGES
+        .iter()
+        .flat_map(|language| language.scan(tree))
+        .collect();
     // The tip's files, then what the phase deleted.
     let names: BTreeSet<&str> = paths
         .iter()
         .map(String::as_str)
         .chain(diff.keys().map(String::as_str))
         .collect();
-    let mut tests = crate::schema::MapTests::default();
-    for path in names.iter().filter(|p| on_map(p) && is_test(p)) {
-        tests.files += 1;
-        if let Some((_, added, removed)) = diff.get(*path) {
-            tests.changed += 1;
-            tests.added += added;
-            tests.removed += removed;
-        }
-    }
-    let mut nodes: Vec<Node> = names
+    let test_files: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|p| on_map(p) && is_test(p))
+        .collect();
+    let test_changes: Vec<&(&'static str, u64, u64)> =
+        test_files.iter().filter_map(|p| diff.get(*p)).collect();
+    let tests = crate::schema::MapTests {
+        files: test_files.len(),
+        changed: test_changes.len(),
+        added: test_changes.iter().map(|(_, added, _)| added).sum(),
+        removed: test_changes.iter().map(|(_, _, removed)| removed).sum(),
+    };
+    let known: BTreeSet<&str> = names.iter().copied().filter(|p| is_node(p)).collect();
+    let edges: BTreeSet<Edge> = scans
+        .iter()
+        .filter(|(from, _)| known.contains(from.as_str()))
+        .flat_map(|(from, scan)| {
+            scan.edges
+                .iter()
+                .filter(move |(to, _)| from != to)
+                .map(move |(to, kind)| Edge {
+                    from: from.clone(),
+                    to: to.clone(),
+                    kind,
+                })
+        })
+        .filter(|edge| known.contains(edge.to.as_str()))
+        .collect();
+    // A file's dependents are the files with an edge to it, each once
+    // however many kinds of line name it.
+    let dependents: BTreeMap<&str, usize> = edges
+        .iter()
+        .map(|e| (e.to.as_str(), e.from.as_str()))
+        .into_grouping_map()
+        .collect::<BTreeSet<&str>>()
         .into_iter()
-        .filter(|p| is_node(p))
+        .map(|(to, from)| (to, from.len()))
+        .collect();
+    let nodes: Vec<Node> = known
+        .iter()
         .map(|path| {
-            let (status, added, removed) = diff.get(path).copied().unwrap_or(("unchanged", 0, 0));
+            let (status, added, removed) = diff.get(*path).copied().unwrap_or(("unchanged", 0, 0));
             let external: Vec<&'static str> = scans
-                .get(path)
+                .get(*path)
                 .map(|s| s.external.iter().copied().collect())
                 .unwrap_or_default();
             let contract = is_contract(path);
+            let dependents = dependents.get(path).copied().unwrap_or(0);
+            let risk = (status != "unchanged").then(|| {
+                let computed = computed_risk(&external, contract, added + removed, dependents);
+                let judged = judged.get(*path).cloned();
+                Risk {
+                    level: judged.as_ref().map_or(computed.level, |j| j.level),
+                    computed,
+                    judged,
+                }
+            });
             Node {
-                path: path.to_owned(),
+                path: (*path).to_owned(),
                 language: language_of(path),
                 status,
                 added,
@@ -1187,47 +1278,13 @@ pub fn document(
                 weight: weight(added, removed, contract || !external.is_empty()),
                 external,
                 contract,
-                dependents: 0,
-                risk: None,
+                dependents,
+                risk,
                 functions: None,
                 marks: None,
             }
         })
         .collect();
-    let mut edges = BTreeSet::new();
-    {
-        let known: BTreeSet<&str> = nodes.iter().map(|n| n.path.as_str()).collect();
-        for (from, scan) in &scans {
-            for (to, kind) in &scan.edges {
-                if from != to && known.contains(from.as_str()) && known.contains(to.as_str()) {
-                    edges.insert(Edge {
-                        from: from.clone(),
-                        to: to.clone(),
-                        kind,
-                    });
-                }
-            }
-        }
-    }
-    // A file's dependents are the files with an edge to it, each once
-    // however many kinds of line name it.
-    let mut dependents: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for e in &edges {
-        dependents.entry(&e.to).or_default().insert(&e.from);
-    }
-    for n in &mut nodes {
-        n.dependents = dependents.get(n.path.as_str()).map_or(0, BTreeSet::len);
-        if n.status != "unchanged" {
-            let computed =
-                computed_risk(&n.external, n.contract, n.added + n.removed, n.dependents);
-            let judged = judged.get(&n.path).cloned();
-            n.risk = Some(Risk {
-                level: judged.as_ref().map_or(computed.level, |j| j.level),
-                computed,
-                judged,
-            });
-        }
-    }
     let changed: Vec<&Node> = nodes.iter().filter(|n| n.status != "unchanged").collect();
     let ranked = ranked(&nodes);
     crate::schema::Map {
@@ -1259,15 +1316,18 @@ pub fn document(
 /// first: the highest risk level that stands, then the heaviest, then
 /// by path.
 pub fn ranked(nodes: &[Node]) -> Vec<String> {
-    let mut changed: Vec<&Node> = nodes.iter().filter(|n| n.status != "unchanged").collect();
-    changed.sort_by(|a, b| {
-        let level = |n: &Node| n.risk.as_ref().map(|r| r.level);
-        level(b)
-            .cmp(&level(a))
-            .then(b.weight.total_cmp(&a.weight))
-            .then(a.path.cmp(&b.path))
-    });
-    changed.into_iter().map(|n| n.path.clone()).collect()
+    let level = |n: &Node| n.risk.as_ref().map(|r| r.level);
+    nodes
+        .iter()
+        .filter(|n| n.status != "unchanged")
+        .sorted_by(|a, b| {
+            level(b)
+                .cmp(&level(a))
+                .then(b.weight.total_cmp(&a.weight))
+                .then(a.path.cmp(&b.path))
+        })
+        .map(|n| n.path.clone())
+        .collect()
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -1468,10 +1528,11 @@ pub fn git_range(dir: &Path, spec: &str) -> Result<Range, CliError> {
 /// The contents of `paths` at `commit`, through one `git cat-file`.
 /// A path that is not a blob there, or is not UTF-8, is left out.
 fn read_blobs(dir: &Path, commit: &str, paths: &[&str]) -> Result<Tree, CliError> {
-    let mut tree = Tree::new();
     if paths.is_empty() {
-        return Ok(tree);
+        return Ok(Tree::new());
     }
+    // Mutable by interface: `std::process::Child` gives up its pipes and
+    // is waited on through `&mut`.
     let mut child = Command::new("git")
         .args(["cat-file", "--batch"])
         .current_dir(dir)
@@ -1479,6 +1540,8 @@ fn read_blobs(dir: &Path, commit: &str, paths: &[&str]) -> Result<Tree, CliError
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
+    // Mutable by interface: `std::io::Write::write_all` takes the pipe
+    // it writes to through `&mut self`.
     let mut stdin = child.stdin.take().expect("piped");
     let request: String = paths.iter().map(|p| format!("{commit}:{p}\n")).collect();
     // Written from its own thread: git answers as it reads, and both
@@ -1486,65 +1549,88 @@ fn read_blobs(dir: &Path, commit: &str, paths: &[&str]) -> Result<Tree, CliError
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(request.as_bytes());
     });
+    // Mutable by interface: `std::io::Read::read_to_end` fills the
+    // buffer it is handed through `&mut`.
     let mut out = Vec::new();
     child.stdout.take().expect("piped").read_to_end(&mut out)?;
     let _ = writer.join();
     child.wait()?;
-    let mut rest = &out[..];
-    for path in paths {
-        let Some(end) = rest.iter().position(|b| *b == b'\n') else {
-            break;
-        };
-        let header = String::from_utf8_lossy(&rest[..end]).into_owned();
-        rest = &rest[end + 1..];
-        // `<sha> <type> <size>`, or `<name> missing`.
-        let mut parts = header.rsplitn(3, ' ');
-        let size = parts.next().and_then(|s| s.parse::<usize>().ok());
-        let kind = parts.next();
-        let Some(size) = size else { continue };
-        if rest.len() < size + 1 {
-            break;
-        }
-        if kind == Some("blob")
-            && let Ok(text) = std::str::from_utf8(&rest[..size])
-        {
-            tree.insert((*path).to_owned(), text.to_owned());
-        }
-        rest = &rest[size + 1..];
+    Ok(blobs(&out, paths))
+}
+
+/// The answer of `git cat-file --batch` at the head of `rest`: the
+/// text of the blob it holds, where it holds one that is UTF-8, and
+/// what follows the answer. `None` where `rest` holds no whole answer.
+fn answer(rest: &[u8]) -> Option<(Option<&str>, &[u8])> {
+    let end = rest.iter().position(|b| *b == b'\n')?;
+    let header = String::from_utf8_lossy(&rest[..end]);
+    let after = &rest[end + 1..];
+    // `<sha> <type> <size>`, or `<name> missing`.
+    let parts: Vec<&str> = header.rsplitn(3, ' ').collect();
+    let Some(size) = parts.first().and_then(|s| s.parse::<usize>().ok()) else {
+        return Some((None, after));
+    };
+    if after.len() < size + 1 {
+        return None;
     }
-    Ok(tree)
+    let text = std::str::from_utf8(&after[..size])
+        .ok()
+        .filter(|_| parts.get(1) == Some(&"blob"));
+    Some((text, &after[size + 1..]))
+}
+
+/// The contents of `paths` from what `git cat-file --batch` answered
+/// when asked for them in that order.
+fn blobs(out: &[u8], paths: &[&str]) -> Tree {
+    let answers = std::iter::successors(answer(out), |(_, rest)| answer(rest));
+    paths
+        .iter()
+        .zip(answers)
+        .filter_map(|(path, (text, _))| Some(((*path).to_owned(), text?.to_owned())))
+        .collect()
 }
 
 /// What auditors recorded for `phase`, by path: the latest judgement of
 /// each file. One whose text has been removed is left out, since the
 /// file it was about is in that text.
 pub fn judgements(l: &Loaded, phase: Option<PhaseId>) -> BTreeMap<String, Judged> {
-    let mut out = BTreeMap::new();
     let seqs = phase.and_then(|id| l.state.risks.get(&id));
-    for seq in seqs.into_iter().flatten() {
-        let Some(Structure::RiskJudged { seat, level, .. }) = l.event(*seq).map(|e| &e.structure)
-        else {
-            continue;
-        };
-        let (Some(path), Some(why)) = (l.log_text(*seq, "path"), l.log_text(*seq, "why")) else {
-            continue;
-        };
-        out.insert(
-            path.to_owned(),
-            Judged {
+    seqs.into_iter()
+        .flatten()
+        .filter_map(|seq| {
+            let Some(Structure::RiskJudged { seat, level, .. }) =
+                l.event(*seq).map(|e| &e.structure)
+            else {
+                return None;
+            };
+            let (path, why) = (l.log_text(*seq, "path")?, l.log_text(*seq, "why")?);
+            let judged = Judged {
                 level: *level,
                 why: why.to_owned(),
                 seat: seat.0.clone(),
-            },
-        );
-    }
-    out
+            };
+            Some((path.to_owned(), judged))
+        })
+        .collect()
 }
 
 /// The graph document for `range`, read from git, with each changed
-/// file's diff.
-pub fn build(p: &Project, l: &Loaded, range: &Range) -> Result<crate::schema::Map, CliError> {
-    build_in(&p.work, &p.config.map, &judgements(l, range.phase), range)
+/// file's diff, its code coloured by `syntaxes`. The definitions are
+/// slow to load, so what builds a map loads them once
+/// ([`crate::colour::Syntaxes::load`]) and hands them to each build.
+pub fn build(
+    p: &Project,
+    l: &Loaded,
+    range: &Range,
+    syntaxes: &crate::colour::Syntaxes,
+) -> Result<crate::schema::Map, CliError> {
+    build_in(
+        &p.work,
+        &p.config.map,
+        &judgements(l, range.phase),
+        range,
+        syntaxes,
+    )
 }
 
 /// The graph document for a git range ([`git_range`]) of the
@@ -1553,8 +1639,9 @@ pub fn build_range(
     dir: &Path,
     config: &crate::config::MapConfig,
     range: &Range,
+    syntaxes: &crate::colour::Syntaxes,
 ) -> Result<crate::schema::Map, CliError> {
-    build_in(dir, config, &BTreeMap::new(), range)
+    build_in(dir, config, &BTreeMap::new(), range, syntaxes)
 }
 
 /// [`build`] over the repository at `dir`, given what was `judged`:
@@ -1564,18 +1651,23 @@ fn build_in(
     config: &crate::config::MapConfig,
     judged: &BTreeMap<String, Judged>,
     range: &Range,
+    syntaxes: &crate::colour::Syntaxes,
 ) -> Result<crate::schema::Map, CliError> {
-    let (mut map, tree) = read(dir, config, judged, range)?;
-    if let Some(base) = &range.base {
-        for node in map.nodes.iter().filter(|n| n.status != "unchanged") {
-            map.diffs.insert(
-                node.path.clone(),
-                unified_diff(dir, base, &range.tip, &node.path)?,
-            );
-        }
-    }
-    let map = annotate(map, &tree, config);
-    let colours = colours(dir, range, &map)?;
+    let (map, tree) = read(dir, config, judged, range)?;
+    let diffs = match &range.base {
+        Some(base) => map
+            .nodes
+            .iter()
+            .filter(|n| n.status != "unchanged")
+            .map(|node| {
+                let diff = unified_diff(dir, base, &range.tip, &node.path)?;
+                Ok((node.path.clone(), diff))
+            })
+            .collect::<Result<BTreeMap<String, String>, CliError>>()?,
+        None => BTreeMap::new(),
+    };
+    let map = annotate(crate::schema::Map { diffs, ..map }, &tree, config);
+    let colours = colours(dir, range, &map, syntaxes)?;
     Ok(crate::schema::Map { colours, ..map })
 }
 
@@ -1589,6 +1681,7 @@ fn colours(
     dir: &Path,
     range: &Range,
     map: &crate::schema::Map,
+    syntaxes: &crate::colour::Syntaxes,
 ) -> Result<BTreeMap<String, crate::colour::LineColours>, CliError> {
     let Some(base) = &range.base else {
         return Ok(BTreeMap::new());
@@ -1603,12 +1696,12 @@ fn colours(
         .keys()
         .map(String::as_str)
         .chain(shown.map(|f| f.path.as_str()))
-        .filter(|path| crate::colour::known(path))
+        .filter(|path| syntaxes.known(path))
         .collect();
     let paths: Vec<&str> = paths.into_iter().collect();
     let old = read_blobs(dir, base, &paths)?;
     let new = read_blobs(dir, &range.tip, &paths)?;
-    Ok(crate::colour::of_map(map, &old, &new))
+    Ok(syntaxes.of_map(map, &old, &new))
 }
 
 /// The graph document for `range` without its diffs: the nodes, the
@@ -1647,43 +1740,62 @@ pub(crate) fn read(
         })
         .collect();
     let tree = read_blobs(dir, &range.tip, &wanted)?;
-    let mut diff: BTreeMap<String, (&'static str, u64, u64)> = BTreeMap::new();
-    if let Some(base) = &range.base {
-        let records = |args: &[&str]| -> Result<Vec<String>, CliError> {
-            let mut all = vec!["diff", "--no-renames", "-z"];
-            all.extend_from_slice(args);
-            all.extend_from_slice(&[base.as_str(), range.tip.as_str()]);
-            Ok(git(dir, &all)
-                .map_err(CliError::Other)?
-                .split(|b| *b == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| String::from_utf8_lossy(s).into_owned())
-                .collect())
-        };
-        // `<status>`, then the path, each its own record.
-        for pair in records(&["--name-status"])?.chunks(2) {
-            if let [status, path] = pair {
+    let diff = match &range.base {
+        Some(base) => {
+            let records = |args: &[&str]| -> Result<Vec<String>, CliError> {
+                let all: Vec<&str> = ["diff", "--no-renames", "-z"]
+                    .into_iter()
+                    .chain(args.iter().copied())
+                    .chain([base.as_str(), range.tip.as_str()])
+                    .collect();
+                Ok(git(dir, &all)
+                    .map_err(CliError::Other)?
+                    .split(|b| *b == 0)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| String::from_utf8_lossy(s).into_owned())
+                    .collect())
+            };
+            let statuses = records(&["--name-status"])?;
+            changed_files(&statuses, &records(&["--numstat"])?)
+        }
+        None => BTreeMap::new(),
+    };
+    let map = document(range, &paths, &tree, &diff, config, judged);
+    Ok((map, tree))
+}
+
+/// Each changed path's status and the lines it added and removed, from
+/// the records of `git diff -z --name-status` and of `git diff -z
+/// --numstat` over one range.
+fn changed_files(
+    statuses: &[String],
+    counts: &[String],
+) -> BTreeMap<String, (&'static str, u64, u64)> {
+    // `<added>\t<removed>\t<path>`; a binary file's counts are `-`.
+    let counted: BTreeMap<&str, (u64, u64)> = counts
+        .iter()
+        .filter_map(|record| {
+            let parts: Vec<&str> = record.splitn(3, '\t').collect();
+            let count = |at: usize| parts.get(at).and_then(|n| n.parse().ok()).unwrap_or(0);
+            Some((*parts.get(2)?, (count(0), count(1))))
+        })
+        .collect();
+    // `<status>`, then the path, each its own record.
+    statuses
+        .chunks(2)
+        .filter_map(|pair| match pair {
+            [status, path] => {
                 let status = match status.as_str() {
                     "A" => "added",
                     "D" => "deleted",
                     _ => "modified",
                 };
-                diff.insert(path.clone(), (status, 0, 0));
+                let (added, removed) = counted.get(path.as_str()).copied().unwrap_or((0, 0));
+                Some((path.clone(), (status, added, removed)))
             }
-        }
-        // `<added>\t<removed>\t<path>`; a binary file's counts are `-`.
-        for record in records(&["--numstat"])? {
-            let mut parts = record.splitn(3, '\t');
-            let added = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-            let removed = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-            if let Some(entry) = parts.next().and_then(|path| diff.get_mut(path)) {
-                entry.1 = added;
-                entry.2 = removed;
-            }
-        }
-    }
-    let map = document(range, &paths, &tree, &diff, config, judged);
-    Ok((map, tree))
+            _ => None,
+        })
+        .collect()
 }
 
 /// One file's unified diff between two commits, as git writes it: the
@@ -1881,29 +1993,36 @@ impl Opener {
     /// reported. A program that stays is left running once it says the
     /// page is shown.
     pub fn start(&self, file: Option<&Path>) -> Result<(), String> {
-        let mut command = Command::new(&self.program);
-        command
-            .args(&self.args)
-            .args(file)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
         let started =
             |e: std::io::Error| format!("`{}` could not be started: {}", self.program, e.kind());
+        // The program started, with what it prints going to `stdout`.
+        let spawned = |stdout: Stdio| {
+            Command::new(&self.program)
+                .args(&self.args)
+                .args(file)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .stdout(stdout)
+                .spawn()
+                .map_err(started)
+        };
         if !self.stays {
-            let status = command.stdout(Stdio::null()).status().map_err(started)?;
-            return if status.success() {
+            let ended = spawned(Stdio::null())?
+                .wait_with_output()
+                .map_err(started)?;
+            return if ended.status.success() {
                 Ok(())
             } else {
                 Err(format!("`{}` reported a failure", self.program))
             };
         }
-        let mut child = command.stdout(Stdio::piped()).spawn().map_err(started)?;
-        let mut line = String::new();
-        if let Some(out) = child.stdout.take() {
-            // Its first line, or the end of its output when it ends
-            // with none: a wait for the window, never for its closing.
-            let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(out), &mut line);
-        }
+        // Its first line, or the end of its output when it ends with
+        // none: a wait for the window, never for its closing.
+        let line = spawned(Stdio::piped())?
+            .stdout
+            .and_then(|out| std::io::BufRead::lines(std::io::BufReader::new(out)).next())
+            .and_then(Result::ok)
+            .unwrap_or_default();
         match line.trim() {
             SHOWN => Ok(()),
             "" => Err(format!("`{}` ended with the page not shown", self.program)),
@@ -1926,7 +2045,7 @@ fn listed(
     listing: Option<bool>,
 ) -> (String, bool) {
     let t = &doc["totals"];
-    let mut text = format!(
+    let totals = format!(
         "{}: {} of {} source file(s) changed (+{} -{}), {} touch the outside or are contracts\n",
         doc["phase"]
             .as_str()
@@ -1938,12 +2057,11 @@ fn listed(
         t["removed"],
         t["outside"],
     );
-    text.push_str(&format!("{}\n", tests_line(tests)));
-    if doc["base"].is_null() {
-        text.push_str(
-            "where the work left the main line is not known, so no file carries a diff\n",
-        );
-    }
+    let no_base = if doc["base"].is_null() {
+        "where the work left the main line is not known, so no file carries a diff\n"
+    } else {
+        ""
+    };
     // Where to look first, in the document's own order.
     let by_path: BTreeMap<&str, &serde_json::Value> = doc["nodes"]
         .as_array()
@@ -1956,43 +2074,54 @@ fn listed(
         .into_iter()
         .flatten()
         .filter_map(|p| by_path.get(p.as_str()?).copied());
-    let mut folded = false;
-    for n in changed {
-        text.push_str(&file_line(n));
-        let judged = &n["risk"]["judged"];
-        let computed = &n["risk"]["computed"];
-        if let Some(steps) = listing {
-            text.push_str(&reasons(judged, computed));
-            text.push_str(&marked_lines(&n["marks"]));
-            let said = one_step(&n["functions"], steps);
-            folded |= !steps && !said.is_empty();
-            text.push_str(&said);
-        } else if !judged.is_null() {
-            text.push_str(&format!(
-                "         judged {} by {}: {} (computed: {})\n",
-                judged["level"].as_str().unwrap_or(""),
-                judged["seat"].as_str().unwrap_or(""),
-                judged["why"].as_str().unwrap_or(""),
-                computed["level"].as_str().unwrap_or(""),
-            ));
-        }
-    }
-    (text, folded)
+    // Each file's lines, and whether its functions one step from an
+    // effect were folded under a count.
+    let files: Vec<(String, bool)> = changed
+        .map(|n| {
+            let own = file_line(n);
+            let judged = &n["risk"]["judged"];
+            let computed = &n["risk"]["computed"];
+            match listing {
+                Some(steps) => {
+                    let said = one_step(&n["functions"], steps);
+                    let under =
+                        format!("{}{}", reasons(judged, computed), marked_lines(&n["marks"]));
+                    let folded = !steps && !said.is_empty();
+                    (format!("{own}{under}{said}"), folded)
+                }
+                None if !judged.is_null() => {
+                    let judgement = format!(
+                        "         judged {} by {}: {} (computed: {})\n",
+                        judged["level"].as_str().unwrap_or(""),
+                        judged["seat"].as_str().unwrap_or(""),
+                        judged["why"].as_str().unwrap_or(""),
+                        computed["level"].as_str().unwrap_or(""),
+                    );
+                    (format!("{own}{judgement}"), false)
+                }
+                None => (own, false),
+            }
+        })
+        .collect();
+    let text = format!(
+        "{totals}{}\n{no_base}{}",
+        tests_line(tests),
+        files.iter().map(|(lines, _)| lines.as_str()).join("")
+    );
+    (text, files.iter().any(|(_, folded)| *folded))
 }
 
 /// A changed file's own line in the text: its level, its lines added
 /// and removed, its path, its status when that is not `modified`, and
 /// what it touches outside or that it is a contract.
 fn file_line(n: &serde_json::Value) -> String {
-    let mut marks: Vec<&str> = n["external"]
+    let marks: Vec<&str> = n["external"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|e| e.as_str())
+        .chain((n["contract"] == true).then_some("contract"))
         .collect();
-    if n["contract"] == true {
-        marks.push("contract");
-    }
     format!(
         "  {:<6} {:>6} {:<6} {}{}{}\n",
         n["risk"]["level"].as_str().unwrap_or(""),
@@ -2022,25 +2151,27 @@ pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
         Show::List { steps } => Some(steps),
         _ => None,
     };
-    let (mut text, folded) = listed(&doc, &map.totals.tests, listing);
-    match show {
+    let (text, folded) = listed(&doc, &map.totals.tests, listing);
+    // What is said after the list, once the page is written and opened
+    // where `show` asks for that.
+    let after = match show {
         Show::List { .. } => {
-            if folded {
-                text.push_str(
-                    "  next: `ris map --list --steps` names each one step from an effect\n",
-                );
-            }
-            text.push_str(
-                "  next: `ris map` draws the same files as a graph beside this list, \
-                 each with its diff",
-            );
+            let steps = if folded {
+                "  next: `ris map --list --steps` names each one step from an effect\n"
+            } else {
+                ""
+            };
+            format!(
+                "{steps}  next: `ris map` draws the same files as a graph beside this list, \
+                 each with its diff"
+            )
         }
         Show::Write(path) => {
             std::fs::write(path, page(&doc))?;
-            text.push_str(&format!(
+            format!(
                 "wrote {}\n  next: open it in a browser; it needs no network",
                 path.display()
-            ));
+            )
         }
         Show::Open {
             file,
@@ -2050,42 +2181,45 @@ pub fn output(map: crate::schema::Map, show: Show) -> Result<Output, CliError> {
             std::fs::write(file, page(&doc))?;
             let place = opener.place();
             match opener.open(file) {
-                Ok(()) => text.push_str(&format!("wrote {shown} and opened it in {place}")),
-                Err(why) => text.push_str(&format!(
+                Ok(()) => format!("wrote {shown} and opened it in {place}"),
+                Err(why) => format!(
                     "wrote {shown}; it did not open in {place}: {why}\n  \
                      next: open that file in a browser yourself; it needs no network"
-                )),
+                ),
             }
         }
-        Show::Window(said) => text.push_str(said),
-        Show::Text => text.push_str(
-            "  next: `ris map --html map.html` draws it as a page; \
-             the person's `ris map` at a terminal opens it",
-        ),
-    }
-    Ok(Output::of(text, &map))
+        Show::Window(said) => said.to_owned(),
+        Show::Text => "  next: `ris map --html map.html` draws it as a page; \
+                       the person's `ris map` at a terminal opens it"
+            .to_owned(),
+    };
+    Ok(Output::of(format!("{text}{after}"), &map))
 }
 
 /// A changed file's marked lines, indented under its reasons: each line
 /// that touches the outside, the function it sits in and that
 /// function's level, which is the line's.
 fn marked_lines(marks: &serde_json::Value) -> String {
-    let mut out = String::new();
-    for m in marks.as_array().into_iter().flatten() {
-        out.push_str(&format!(
-            "         line {}: {}",
-            m["line"],
-            m["kind"].as_str().unwrap_or("")
-        ));
-        if let Some(f) = m["function"].as_str() {
-            out.push_str(&format!(" in {f}"));
-        }
-        if let Some(level) = m["risk"].as_str() {
-            out.push_str(&format!(" ({level})"));
-        }
-        out.push('\n');
-    }
-    out
+    marks
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let function = m["function"]
+                .as_str()
+                .map(|f| format!(" in {f}"))
+                .unwrap_or_default();
+            let level = m["risk"]
+                .as_str()
+                .map(|level| format!(" ({level})"))
+                .unwrap_or_default();
+            format!(
+                "         line {}: {}{function}{level}\n",
+                m["line"],
+                m["kind"].as_str().unwrap_or("")
+            )
+        })
+        .collect()
 }
 
 /// A changed file's functions one step from an effect, indented under
@@ -2098,54 +2232,56 @@ fn marked_lines(marks: &serde_json::Value) -> String {
 /// functions it is one step from, and one the file's functions are one
 /// step from with how many of them are.
 fn one_step(functions: &serde_json::Value, each: bool) -> String {
-    let mut out = String::new();
-    // By wide function reached: the direction, and how many functions.
-    let mut wide: BTreeMap<(String, String, String, String), usize> = BTreeMap::new();
+    use serde_json::Value;
+    let all = || functions.as_array().into_iter().flatten();
+    let is_wide = |of: &Value| of["wide"] == true;
+    fn name(f: &Value) -> &str {
+        f["name"].as_str().unwrap_or("")
+    }
     // The file's own wide functions, each with how many steps it has.
-    let mut own: Vec<(&str, usize)> = Vec::new();
-    let mut narrow = 0;
-    for f in functions.as_array().into_iter().flatten() {
-        if f["wide"] == true {
-            let steps = f["steps"].as_array().map_or(0, Vec::len);
-            if steps > 0 {
-                own.push((f["name"].as_str().unwrap_or(""), steps));
-            }
-            continue;
-        }
-        for s in f["steps"].as_array().into_iter().flatten() {
-            let word = |key: &str| s[key].as_str().unwrap_or("").to_owned();
-            let effects: Vec<&str> = s["effects"]
+    let own: Vec<(&str, usize)> = all()
+        .filter(|f| is_wide(f))
+        .map(|f| (name(f), f["steps"].as_array().map_or(0, Vec::len)))
+        .filter(|(_, steps)| *steps > 0)
+        .collect();
+    // Each step of a function that is not wide, with the function's name.
+    let steps: Vec<(&str, &Value)> = all()
+        .filter(|f| !is_wide(f))
+        .flat_map(|f| {
+            f["steps"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|e| e.as_str())
-                .collect();
-            if s["wide"] == true {
-                *wide
-                    .entry((
-                        word("path"),
-                        word("function"),
-                        word("direction"),
-                        effects.join(", "),
-                    ))
-                    .or_default() += 1;
-                continue;
-            }
-            narrow += 1;
-            if each {
-                out.push_str(&format!(
-                    "         {} {} {} via {} ({})\n",
-                    f["name"].as_str().unwrap_or(""),
-                    word("direction"),
-                    effects.join(", "),
-                    word("function"),
-                    word("path"),
-                ));
-            }
-        }
-    }
+                .map(move |s| (name(f), s))
+        })
+        .collect();
+    let word = |s: &Value, key: &str| s[key].as_str().unwrap_or("").to_owned();
+    let effects = |s: &Value| {
+        s["effects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str())
+            .join(", ")
+    };
+    // By wide function reached: the direction, and how many functions.
+    let wide: BTreeMap<(String, String, String, String), usize> = steps
+        .iter()
+        .filter(|(_, s)| is_wide(s))
+        .map(|(_, s)| {
+            (
+                word(s, "path"),
+                word(s, "function"),
+                word(s, "direction"),
+                effects(s),
+            )
+        })
+        .counts()
+        .into_iter()
+        .collect();
+    let narrow: Vec<&(&str, &Value)> = steps.iter().filter(|(_, s)| !is_wide(s)).collect();
     if !each {
-        let marks = narrow + wide.len() + own.len();
+        let marks = narrow.len() + wide.len() + own.len();
         return if marks == 0 {
             String::new()
         } else {
@@ -2153,59 +2289,70 @@ fn one_step(functions: &serde_json::Value, each: bool) -> String {
         };
     }
     let plural = |n: usize| if n == 1 { "" } else { "s" };
-    for (name, n) in own {
-        out.push_str(&format!(
+    let each_narrow = narrow.iter().map(|(function, s)| {
+        format!(
+            "         {function} {} {} via {} ({})\n",
+            word(s, "direction"),
+            effects(s),
+            word(s, "function"),
+            word(s, "path"),
+        )
+    });
+    let each_own = own.iter().map(|(name, n)| {
+        format!(
             "         {name}, which most of the repository calls or is called by, \
              is one step from {n} function{} with an effect\n",
-            plural(n),
-        ));
-    }
-    for ((path, function, direction, effects), n) in wide {
-        // `triggers` and `feeds`, said of several functions at once.
-        let verb = match (direction.as_str(), n) {
-            ("triggers", 1) => "triggers",
-            ("triggers", _) => "trigger",
-            (_, 1) => "feeds",
-            _ => "feed",
-        };
-        out.push_str(&format!(
-            "         {n} function{} {verb} {effects} via {function} ({path}), \
+            plural(*n),
+        )
+    });
+    let each_wide = wide
+        .iter()
+        .map(|((path, function, direction, effects), n)| {
+            // `triggers` and `feeds`, said of several functions at once.
+            let verb = match (direction.as_str(), n) {
+                ("triggers", 1) => "triggers",
+                ("triggers", _) => "trigger",
+                (_, 1) => "feeds",
+                _ => "feed",
+            };
+            format!(
+                "         {n} function{} {verb} {effects} via {function} ({path}), \
              which most of the repository calls or is called by\n",
-            plural(n),
-        ));
-    }
-    out
+                plural(*n),
+            )
+        });
+    each_narrow.chain(each_own).chain(each_wide).collect()
 }
 
 /// A changed file's reasons, indented under its row: the judgement and
 /// its why where one is recorded, then the computed level with the
 /// signals that gave it, as the page's pane says them.
 fn reasons(judged: &serde_json::Value, computed: &serde_json::Value) -> String {
-    let mut out = String::new();
-    if !judged.is_null() {
-        out.push_str(&format!(
+    let judgement = if judged.is_null() {
+        String::new()
+    } else {
+        format!(
             "         judged {} by {}: {}\n",
             judged["level"].as_str().unwrap_or(""),
             judged["seat"].as_str().unwrap_or(""),
             judged["why"].as_str().unwrap_or(""),
-        ));
-    }
+        )
+    };
     let signals: Vec<&str> = computed["signals"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|s| s["reason"].as_str())
         .collect();
-    out.push_str(&format!(
-        "         computed {}: {}\n",
+    format!(
+        "{judgement}         computed {}: {}\n",
         computed["level"].as_str().unwrap_or(""),
         if signals.is_empty() {
             "no signal counts".to_owned()
         } else {
             signals.join("; ")
         }
-    ));
-    out
+    )
 }
 
 /// Rust: `mod` lines, `use` lines and qualified paths, by scanning.
@@ -2263,94 +2410,93 @@ enum Tok {
 /// and character literals dropped.
 fn tokens(text: &str) -> Vec<Tok> {
     let c: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    // Skip a string body from just after its opening quote.
-    let string = |mut i: usize| {
-        while i < c.len() && c[i] != '"' {
-            i += if c[i] == '\\' { 2 } else { 1 };
+    // What is at each place the reading comes to, each place given by
+    // what was read before it.
+    std::iter::successors(Some((None, 0)), |(_, i)| {
+        (*i < c.len()).then(|| token_at(&c, *i))
+    })
+    .filter_map(|(token, _)| token)
+    .collect()
+}
+
+/// The first index from `from` on at which `c` holds a character that
+/// `ends` says ends a run, or the length of `c` where none does.
+fn run_end(c: &[char], from: usize, ends: impl Fn(char) -> bool) -> usize {
+    (from..c.len())
+        .find(|i| ends(c[*i]))
+        .unwrap_or(c.len().max(from))
+}
+
+/// The index after the block comment whose text begins at `from`, just
+/// inside its `/*`: block comments nest.
+fn after_block_comment(c: &[char], from: usize) -> usize {
+    let within = std::iter::successors(Some((from, 1usize)), |&(i, depth)| {
+        if i >= c.len() || depth == 0 {
+            return None;
         }
-        i + 1
-    };
-    while i < c.len() {
-        let ch = c[i];
-        let next = c.get(i + 1).copied();
-        if ch == '/' && next == Some('/') {
-            while i < c.len() && c[i] != '\n' {
-                i += 1;
-            }
-        } else if ch == '/' && next == Some('*') {
-            let mut depth = 1;
-            i += 2;
-            while i < c.len() && depth > 0 {
-                if c[i] == '/' && c.get(i + 1) == Some(&'*') {
-                    depth += 1;
-                    i += 2;
-                } else if c[i] == '*' && c.get(i + 1) == Some(&'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-        } else if ch == '"' {
-            i = string(i + 1);
-        } else if ch == '\'' {
-            // A character literal, or a lifetime's tick.
-            if next == Some('\\') {
-                // The tick, the backslash and what it escapes, then
-                // on to the closing tick ('\u{1F}' is longer).
-                i += 3;
-                while i < c.len() && c[i] != '\'' {
-                    i += 1;
-                }
-                i += 1;
-            } else if c.get(i + 2) == Some(&'\'') {
-                i += 3;
-            } else {
-                i += 1;
-            }
-        } else if ch.is_alphabetic() || ch == '_' {
-            let start = i;
-            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
-                i += 1;
-            }
-            let word: String = c[start..i].iter().collect();
-            // A raw string: r"..", r#".."#, br#".."#.
-            if word == "r" || word == "br" {
-                let mut hashes = 0;
-                while c.get(i + hashes) == Some(&'#') {
-                    hashes += 1;
-                }
-                if c.get(i + hashes) == Some(&'"') {
-                    i += hashes + 1;
-                    while i < c.len() {
-                        if c[i] == '"' && (1..=hashes).all(|h| c.get(i + h) == Some(&'#')) {
-                            break;
-                        }
-                        i += 1;
-                    }
-                    i += hashes + 1;
-                    continue;
-                }
-                if word == "r" && hashes == 1 {
-                    // A raw identifier, r#name: the name follows.
-                    i += 1;
-                    continue;
-                }
-            }
-            out.push(Tok::Ident(word));
-        } else if ch == ':' && next == Some(':') {
-            out.push(Tok::Sep);
-            i += 2;
-        } else {
-            if !ch.is_whitespace() {
-                out.push(Tok::Punct(ch));
-            }
-            i += 1;
-        }
+        let two = (c[i], c.get(i + 1).copied());
+        Some(match two {
+            ('/', Some('*')) => (i + 2, depth + 1),
+            ('*', Some('/')) => (i + 2, depth - 1),
+            _ => (i + 1, depth),
+        })
+    });
+    within.last().map_or(from, |(i, _)| i)
+}
+
+/// The index after the string whose body begins at `from`, just after
+/// its opening quote: a backslash takes the character after it.
+fn after_string(c: &[char], from: usize) -> usize {
+    let body = std::iter::successors(Some(from), |&i| {
+        (i < c.len() && c[i] != '"').then(|| i + if c[i] == '\\' { 2 } else { 1 })
+    });
+    body.last().unwrap_or(from) + 1
+}
+
+/// The token of Rust source at `c[i]`, where what is there is one, and
+/// the index the reading goes on from: a comment, a string, a character
+/// literal and white space are passed over and give none.
+fn token_at(c: &[char], i: usize) -> (Option<Tok>, usize) {
+    let ch = c[i];
+    let next = c.get(i + 1).copied();
+    match (ch, next) {
+        ('/', Some('/')) => (None, run_end(c, i, |ch| ch == '\n')),
+        ('/', Some('*')) => (None, after_block_comment(c, i + 2)),
+        ('"', _) => (None, after_string(c, i + 1)),
+        // A character literal, or a lifetime's tick. For an escape: the
+        // tick, the backslash and what it escapes, then on to the
+        // closing tick ('\u{1F}' is longer).
+        ('\'', Some('\\')) => (None, run_end(c, i + 3, |ch| ch == '\'') + 1),
+        ('\'', _) if c.get(i + 2) == Some(&'\'') => (None, i + 3),
+        ('\'', _) => (None, i + 1),
+        _ if ch.is_alphabetic() || ch == '_' => word_at(c, i),
+        (':', Some(':')) => (Some(Tok::Sep), i + 2),
+        _ => ((!ch.is_whitespace()).then_some(Tok::Punct(ch)), i + 1),
     }
-    out
+}
+
+/// [`token_at`] for the word that begins at `c[i]`: an identifier,
+/// unless the word opens a raw string (`r".."`, `r#".."#`, `br#".."#`),
+/// which is passed over, or a raw identifier (`r#name`), whose name
+/// follows as a word of its own.
+fn word_at(c: &[char], i: usize) -> (Option<Tok>, usize) {
+    let end = run_end(c, i, |ch| !(ch.is_alphanumeric() || ch == '_'));
+    let word: String = c[i..end].iter().collect();
+    if word != "r" && word != "br" {
+        return (Some(Tok::Ident(word)), end);
+    }
+    let hashes = run_end(c, end, |ch| ch != '#') - end;
+    if c.get(end + hashes) == Some(&'"') {
+        let body = end + hashes + 1;
+        let closes =
+            |at: &usize| c[*at] == '"' && (1..=hashes).all(|h| c.get(at + h) == Some(&'#'));
+        let close = (body..c.len()).find(closes).unwrap_or(c.len().max(body));
+        return (None, close + hashes + 1);
+    }
+    if word == "r" && hashes == 1 {
+        return (None, end + 1);
+    }
+    (Some(Tok::Ident(word)), end)
 }
 
 /// What a Rust file names: its `mod` lines, and every path of two or
@@ -2361,108 +2507,150 @@ struct Names {
     paths: Vec<(Vec<String>, usize)>,
 }
 
-/// One `use` tree from `t[i]`, each leaf pushed under `prefix`; the
-/// index after it. Stops before the `,`, `}` or `;` that ends it.
-fn use_tree(t: &[Tok], mut i: usize, mut prefix: Vec<String>, out: &mut Vec<Vec<String>>) -> usize {
-    loop {
-        match t.get(i) {
-            Some(Tok::Ident(word)) if word == "as" => i += 2,
-            Some(Tok::Ident(word)) => {
-                prefix.push(word.clone());
-                i += 1;
-            }
-            Some(Tok::Sep) => i += 1,
-            Some(Tok::Punct('{')) => {
-                i += 1;
-                loop {
-                    match t.get(i) {
-                        Some(Tok::Punct('}')) => {
-                            i += 1;
-                            break;
-                        }
-                        Some(Tok::Punct(',')) => i += 1,
-                        None => break,
-                        _ => {
-                            let after = use_tree(t, i, prefix.clone(), out);
-                            // A token no tree takes: step over it.
-                            i = if after == i { i + 1 } else { after };
-                        }
-                    }
-                }
-                return i;
-            }
-            Some(Tok::Punct('*')) => {
-                out.push(prefix);
-                return i + 1;
-            }
-            _ => {
-                out.push(prefix);
-                return i;
-            }
+/// The leaves of one `use` tree from `t[i]`, each under `prefix`, and
+/// the index after the tree. Stops before the `,`, `}` or `;` that ends
+/// it.
+fn use_tree(t: &[Tok], i: usize, prefix: Vec<String>) -> (Vec<Vec<String>>, usize) {
+    match t.get(i) {
+        Some(Tok::Ident(word)) if word == "as" => use_tree(t, i + 2, prefix),
+        Some(Tok::Ident(word)) => {
+            let longer = prefix.into_iter().chain([word.clone()]).collect();
+            use_tree(t, i + 1, longer)
         }
+        Some(Tok::Sep) => use_tree(t, i + 1, prefix),
+        Some(Tok::Punct('{')) => use_list(t, i + 1, &prefix),
+        Some(Tok::Punct('*')) => (vec![prefix], i + 1),
+        _ => (vec![prefix], i),
+    }
+}
+
+/// The leaves of the trees of a `use` list from `t[i]`, just inside its
+/// `{`, each under `prefix`, and the index after the list's `}`.
+fn use_list(t: &[Tok], i: usize, prefix: &[String]) -> (Vec<Vec<String>>, usize) {
+    // The leaves of what the list holds at `at`, and the index after
+    // it; nothing where the list ends there.
+    let held_at = |at: usize| match t.get(at) {
+        Some(Tok::Punct('}')) | None => None,
+        Some(Tok::Punct(',')) => Some((Vec::new(), at + 1)),
+        _ => {
+            let (leaves, after) = use_tree(t, at, prefix.to_vec());
+            // A token no tree takes: step over it.
+            Some((leaves, if after == at { at + 1 } else { after }))
+        }
+    };
+    let held: Vec<(Vec<Vec<String>>, usize)> =
+        std::iter::successors(held_at(i), |(_, at)| held_at(*at)).collect();
+    let end = held.last().map_or(i, |(_, at)| *at);
+    let closed = t.get(end) == Some(&Tok::Punct('}'));
+    let leaves = held.into_iter().flat_map(|(leaves, _)| leaves).collect();
+    (leaves, end + usize::from(closed))
+}
+
+/// One thing a Rust file names.
+enum Named {
+    /// A `mod` line outside any inline module.
+    Mod(String),
+    /// A path, with how many inline modules enclose it.
+    Path(Vec<String>, usize),
+}
+
+/// Where the reading of a file's tokens stands.
+struct Place {
+    /// The token it is at.
+    i: usize,
+    /// How many braces are open.
+    depth: usize,
+    /// The brace depths at which an inline module opened.
+    inline: Vec<usize>,
+}
+
+/// What the tokens `t` name at `place`, and the place the reading goes
+/// on from.
+fn named_at(t: &[Tok], place: &Place) -> (Vec<Named>, Place) {
+    let Place { i, depth, inline } = place;
+    let (i, depth) = (*i, *depth);
+    let on_at = |i: usize| Place {
+        i,
+        depth,
+        inline: inline.clone(),
+    };
+    match &t[i] {
+        Tok::Punct('{') => (
+            Vec::new(),
+            Place {
+                depth: depth + 1,
+                ..on_at(i + 1)
+            },
+        ),
+        Tok::Punct('}') => {
+            let closes = inline.last() == Some(&depth);
+            let on = Place {
+                i: i + 1,
+                depth: depth.saturating_sub(1),
+                inline: inline[..inline.len() - usize::from(closes)].to_vec(),
+            };
+            (Vec::new(), on)
+        }
+        Tok::Ident(word) if word == "mod" => match (t.get(i + 1), t.get(i + 2)) {
+            (Some(Tok::Ident(name)), Some(Tok::Punct(';'))) => {
+                let named = inline.is_empty().then(|| Named::Mod(name.clone()));
+                (named.into_iter().collect(), on_at(i + 3))
+            }
+            (Some(Tok::Ident(_)), Some(Tok::Punct('{'))) => {
+                let on = Place {
+                    i: i + 3,
+                    depth: depth + 1,
+                    inline: inline.iter().copied().chain([depth + 1]).collect(),
+                };
+                (Vec::new(), on)
+            }
+            _ => (Vec::new(), on_at(i + 1)),
+        },
+        // `use<..>` is a capture list in a type, not an import.
+        Tok::Ident(word) if word == "use" && t.get(i + 1) != Some(&Tok::Punct('<')) => {
+            let (leaves, after) = use_tree(t, i + 1, Vec::new());
+            let paths = leaves
+                .into_iter()
+                .filter(|p| !p.is_empty())
+                .map(|p| Named::Path(p, inline.len()));
+            (paths.collect(), on_at(after))
+        }
+        Tok::Ident(first) => {
+            // The identifiers that follow it, each after a `::`.
+            let rest: Vec<String> = (i + 1..)
+                .step_by(2)
+                .map_while(|j| match (t.get(j), t.get(j + 1)) {
+                    (Some(Tok::Sep), Some(Tok::Ident(next))) => Some(next.clone()),
+                    _ => None,
+                })
+                .collect();
+            let after = i + 1 + 2 * rest.len();
+            let path: Vec<String> = std::iter::once(first.clone()).chain(rest).collect();
+            let named = (path.len() > 1).then_some(Named::Path(path, inline.len()));
+            (named.into_iter().collect(), on_at(after))
+        }
+        _ => (Vec::new(), on_at(i + 1)),
     }
 }
 
 fn names(text: &str) -> Names {
     let t = tokens(text);
-    let mut found = Names::default();
-    // Brace depths at which an inline module opened.
-    let mut inline: Vec<usize> = Vec::new();
-    let mut depth = 0usize;
-    let mut i = 0;
-    while i < t.len() {
-        match &t[i] {
-            Tok::Punct('{') => {
-                depth += 1;
-                i += 1;
-            }
-            Tok::Punct('}') => {
-                if inline.last() == Some(&depth) {
-                    inline.pop();
-                }
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            Tok::Ident(word) if word == "mod" => match (t.get(i + 1), t.get(i + 2)) {
-                (Some(Tok::Ident(name)), Some(Tok::Punct(';'))) => {
-                    if inline.is_empty() {
-                        found.mods.push(name.clone());
-                    }
-                    i += 3;
-                }
-                (Some(Tok::Ident(_)), Some(Tok::Punct('{'))) => {
-                    depth += 1;
-                    inline.push(depth);
-                    i += 3;
-                }
-                _ => i += 1,
-            },
-            // `use<..>` is a capture list in a type, not an import.
-            Tok::Ident(word) if word == "use" && t.get(i + 1) != Some(&Tok::Punct('<')) => {
-                let mut leaves = Vec::new();
-                i = use_tree(&t, i + 1, Vec::new(), &mut leaves);
-                found.paths.extend(
-                    leaves
-                        .into_iter()
-                        .filter(|p| !p.is_empty())
-                        .map(|p| (p, inline.len())),
-                );
-            }
-            Tok::Ident(first) => {
-                let mut path = vec![first.clone()];
-                i += 1;
-                while let (Some(Tok::Sep), Some(Tok::Ident(next))) = (t.get(i), t.get(i + 1)) {
-                    path.push(next.clone());
-                    i += 2;
-                }
-                if path.len() > 1 {
-                    found.paths.push((path, inline.len()));
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    found
+    let start = Place {
+        i: 0,
+        depth: 0,
+        inline: Vec::new(),
+    };
+    // What is named at each place the reading comes to, each place
+    // given by what was read before it.
+    let (mods, paths) = std::iter::successors(Some((Vec::new(), start)), |(_, place)| {
+        (place.i < t.len()).then(|| named_at(&t, place))
+    })
+    .flat_map(|(named, _)| named)
+    .partition_map(|named| match named {
+        Named::Mod(name) => itertools::Either::Left(name),
+        Named::Path(path, inline) => itertools::Either::Right((path, inline)),
+    });
+    Names { mods, paths }
 }
 
 fn parent(path: &str) -> &str {
@@ -2489,38 +2677,31 @@ struct Package {
 impl Rust {
     /// Package names (as code spells them, `_` for `-`) to packages.
     fn packages(tree: &Tree) -> BTreeMap<String, Package> {
-        let mut out = BTreeMap::new();
-        for (path, text) in tree {
-            if path.rsplit('/').next() != Some("Cargo.toml") {
-                continue;
-            }
-            let Ok(manifest) = text.parse::<toml::Table>() else {
-                continue;
-            };
-            let Some(name) = manifest
-                .get("package")
-                .and_then(|p| p.get("name"))
-                .and_then(|n| n.as_str())
-            else {
-                continue;
-            };
-            let lib = manifest.get("lib");
-            let name = lib
-                .and_then(|l| l.get("name"))
-                .and_then(|n| n.as_str())
-                .unwrap_or(name)
-                .replace('-', "_");
-            let dir = parent(path).to_owned();
-            let root = lib
-                .and_then(|l| l.get("path"))
-                .and_then(|p| p.as_str())
-                .map(|p| join(&dir, p))
-                .into_iter()
-                .chain([join(&dir, "src/lib.rs"), join(&dir, "src/main.rs")])
-                .find(|f| tree.contains_key(f));
-            out.insert(name, Package { dir, root });
-        }
-        out
+        tree.iter()
+            .filter(|(path, _)| path.rsplit('/').next() == Some("Cargo.toml"))
+            .filter_map(|(path, text)| {
+                let manifest = text.parse::<toml::Table>().ok()?;
+                let name = manifest
+                    .get("package")
+                    .and_then(|p| p.get("name"))
+                    .and_then(|n| n.as_str())?;
+                let lib = manifest.get("lib");
+                let name = lib
+                    .and_then(|l| l.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or(name)
+                    .replace('-', "_");
+                let dir = parent(path).to_owned();
+                let root = lib
+                    .and_then(|l| l.get("path"))
+                    .and_then(|p| p.as_str())
+                    .map(|p| join(&dir, p))
+                    .into_iter()
+                    .chain([join(&dir, "src/lib.rs"), join(&dir, "src/main.rs")])
+                    .find(|f| tree.contains_key(f));
+                Some((name, Package { dir, root }))
+            })
+            .collect()
     }
 
     /// The directory a file's child modules live in. A crate root, a
@@ -2555,21 +2736,22 @@ impl Rust {
     /// Walk `segments` down from `dir` as far as files go: the deepest
     /// module file reached, if any.
     fn descend(dir: &str, segments: &[String], tree: &Tree) -> Option<String> {
-        let mut dir = dir.to_owned();
-        let mut found = None;
-        for s in segments {
-            let file = join(&dir, &format!("{s}.rs"));
-            let nested = join(&dir, &format!("{s}/mod.rs"));
-            if tree.contains_key(&file) {
-                found = Some(file);
-            } else if tree.contains_key(&nested) {
-                found = Some(nested);
-            } else {
-                break;
-            }
-            dir = join(&dir, s);
-        }
-        found
+        segments
+            .iter()
+            .enumerate()
+            .map_while(|(at, s)| {
+                // The directory the segments before this one lead to.
+                let dir = segments[..at]
+                    .iter()
+                    .fold(dir.to_owned(), |dir, s| join(&dir, s));
+                [
+                    join(&dir, &format!("{s}.rs")),
+                    join(&dir, &format!("{s}/mod.rs")),
+                ]
+                .into_iter()
+                .find(|file| tree.contains_key(file))
+            })
+            .last()
     }
 }
 
@@ -2584,84 +2766,102 @@ impl Language for Rust {
 
     fn scan(&self, tree: &Tree) -> BTreeMap<String, Scan> {
         let packages = Self::packages(tree);
-        let mut out = BTreeMap::new();
-        for (file, text) in tree {
-            if language_of(file) != Some(self.name()) {
-                continue;
+        tree.iter()
+            .filter(|(file, _)| language_of(file) == Some(self.name()))
+            .map(|(file, text)| (file.clone(), Self::scan_file(file, text, tree, &packages)))
+            .collect()
+    }
+}
+
+impl Rust {
+    /// What the Rust file `file`, whose text is `text`, connects to in
+    /// `tree` and touches outside, `packages` being the tree's.
+    fn scan_file(
+        file: &str,
+        text: &str,
+        tree: &Tree,
+        packages: &BTreeMap<String, Package>,
+    ) -> Scan {
+        // The package whose directory holds the file, the deepest.
+        let package = packages
+            .values()
+            .filter(|p| p.dir.is_empty() || file.starts_with(&format!("{}/", p.dir)))
+            .max_by_key(|p| p.dir.len());
+        let src = package.map(|p| join(&p.dir, "src"));
+        let here = Self::child_dir(file, src.as_deref());
+        // `crate::` is the package's source for a file in it, and the
+        // file itself for one that is its own crate (a test, an example,
+        // a build script).
+        let crate_dir = match &src {
+            Some(src)
+                if file.starts_with(&format!("{src}/"))
+                    && !file.starts_with(&format!("{src}/bin/")) =>
+            {
+                src.clone()
             }
-            // The package whose directory holds the file, the deepest.
-            let package = packages
-                .values()
-                .filter(|p| p.dir.is_empty() || file.starts_with(&format!("{}/", p.dir)))
-                .max_by_key(|p| p.dir.len());
-            let src = package.map(|p| join(&p.dir, "src"));
-            let here = Self::child_dir(file, src.as_deref());
-            // `crate::` is the package's source for a file in it, and
-            // the file itself for one that is its own crate (a test, an
-            // example, a build script).
-            let crate_dir = match &src {
-                Some(src)
-                    if file.starts_with(&format!("{src}/"))
-                        && !file.starts_with(&format!("{src}/bin/")) =>
-                {
-                    src.clone()
+            _ => here.clone(),
+        };
+        let found = names(text);
+        let mods = found
+            .mods
+            .iter()
+            .filter_map(|name| Self::descend(&here, std::slice::from_ref(name), tree))
+            .map(|to| (to, "mod"));
+        // The file a path leads to, where it leads to one.
+        let used = |path: &[String], inline: usize| -> Option<String> {
+            let supers = path.iter().take_while(|s| *s == "super").count();
+            match path[0].as_str() {
+                // Inside an inline module `self` is that module, which
+                // is no file.
+                "self" if inline == 0 => Self::descend(&here, &path[1..], tree),
+                "self" => None,
+                // Each `super` first leaves an inline module, then
+                // climbs a directory.
+                "super" if supers < inline => None,
+                "super" => {
+                    let dir = (inline..supers).fold(here.clone(), |dir, _| parent(&dir).to_owned());
+                    Self::descend(&dir, &path[supers..], tree).or_else(|| {
+                        (supers > inline)
+                            .then(|| Self::module_file(&dir, tree))
+                            .flatten()
+                    })
                 }
-                _ => here.clone(),
-            };
-            let found = names(text);
-            let mut scan = Scan::default();
-            for name in &found.mods {
-                if let Some(to) = Self::descend(&here, std::slice::from_ref(name), tree) {
-                    scan.edges.insert((to, "mod"));
-                }
+                "crate" => Self::descend(&crate_dir, &path[1..], tree)
+                    .or_else(|| Self::module_file(&crate_dir, tree)),
+                name => packages.get(name).and_then(|p| {
+                    Self::descend(&join(&p.dir, "src"), &path[1..], tree).or_else(|| p.root.clone())
+                }),
             }
-            for (path, inline) in &found.paths {
-                for (prefix, kind) in RUST_OUTSIDE {
-                    if path.len() >= prefix.len() && path.iter().zip(*prefix).all(|(a, b)| a == b) {
-                        scan.external.insert(*kind);
-                    }
-                }
-                for (whole, kind) in RUST_OUTSIDE_WHOLE {
-                    if path.iter().map(String::as_str).eq(whole.iter().copied()) {
-                        scan.external.insert(*kind);
-                    }
-                }
-                let supers = path.iter().take_while(|s| *s == "super").count();
-                let to = match path[0].as_str() {
-                    // Inside an inline module `self` is that module,
-                    // which is no file.
-                    "self" if *inline == 0 => Self::descend(&here, &path[1..], tree),
-                    "self" => None,
-                    // Each `super` first leaves an inline module, then
-                    // climbs a directory.
-                    "super" if supers < *inline => None,
-                    "super" => {
-                        let mut dir = here.clone();
-                        for _ in *inline..supers {
-                            dir = parent(&dir).to_owned();
-                        }
-                        Self::descend(&dir, &path[supers..], tree).or_else(|| {
-                            (supers > *inline)
-                                .then(|| Self::module_file(&dir, tree))
-                                .flatten()
-                        })
-                    }
-                    "crate" => Self::descend(&crate_dir, &path[1..], tree)
-                        .or_else(|| Self::module_file(&crate_dir, tree)),
-                    name => packages.get(name).and_then(|p| {
-                        Self::descend(&join(&p.dir, "src"), &path[1..], tree)
-                            .or_else(|| p.root.clone())
-                    }),
-                };
-                if let Some(to) = to
-                    && to != *file
-                {
-                    scan.edges.insert((to, "use"));
-                }
-            }
-            out.insert(file.clone(), scan);
+        };
+        let uses = found
+            .paths
+            .iter()
+            .filter_map(|(path, inline)| used(path, *inline))
+            .filter(|to| to != file)
+            .map(|to| (to, "use"));
+        // The kinds of effect a path means: by a prefix of it, or by
+        // the whole of it.
+        let outside = |path: &[String]| {
+            let by_prefix = RUST_OUTSIDE
+                .iter()
+                .filter(|(prefix, _)| {
+                    path.len() >= prefix.len() && path.iter().zip(*prefix).all(|(a, b)| a == b)
+                })
+                .map(|(_, kind)| *kind);
+            let by_whole = RUST_OUTSIDE_WHOLE
+                .iter()
+                .filter(|(whole, _)| path.iter().map(String::as_str).eq(whole.iter().copied()))
+                .map(|(_, kind)| *kind);
+            by_prefix.chain(by_whole).collect_vec()
+        };
+        Scan {
+            edges: mods.chain(uses).collect(),
+            external: found
+                .paths
+                .iter()
+                .flat_map(|(path, _)| outside(path))
+                .collect(),
         }
-        out
     }
 }
 

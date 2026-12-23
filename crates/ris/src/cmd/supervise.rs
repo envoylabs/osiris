@@ -17,7 +17,7 @@
 //! itself over to the installed ris (`ris::newer`) on meeting an event
 //! of a kind it does not know, which then carries on from the log.
 
-use std::ops::ControlFlow;
+use std::ops::ControlFlow::{Break, Continue};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::Instant;
@@ -30,6 +30,7 @@ use ris::supervise::{Act, AfterMerge, Happened, Looks, Plan};
 use ris_core::command::Command;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName};
+use ris_core::primitives::SupervisorEnd;
 
 /// The arguments the supervisor is started with, and carries on with
 /// when it hands itself over.
@@ -38,31 +39,91 @@ pub(crate) const ARGS: [&str; 1] = ["supervise"];
 /// `ris supervise`: be the project's supervisor until the log cannot be
 /// read or a newer ris takes over; at once where another supervisor is
 /// alive.
-pub(crate) fn supervise(p: &Project, actor: &Actor) -> Result<Output, CliError> {
+pub(crate) fn supervise(
+    p: &Project,
+    actor: &Actor,
+    handed_over: bool,
+    previous: Option<u64>,
+) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(
             ris_core::Refusal::SeatControlIsForThePerson,
         ));
     }
-    std::fs::create_dir_all(p.runs_dir())?;
+    // The supervisor resumes its loop on hand-over, so its writes stand alone.
+    if handed_over {
+        p.run(&Command::SupervisorEnded {
+            started: previous,
+            reason: SupervisorEnd::HandedOver,
+        })?;
+    }
     let lock = ris::status::supervisor_lock_file(p);
-    // Each round owns the lock and looks while there is something to do;
-    // the rounds end once a last look finds nothing, or another
-    // supervisor holds the lock.
-    let ended = (0..)
-        .map(|n| round(actor, &lock, &p.root, n))
-        .find_map(|round| match round {
-            Ok(Round::Again) => None,
-            other => Some(other),
-        })
-        .expect("the rounds end only by finding an end")?;
-    let (text, why) = ended_said(&ended);
+    let (started, result) = rounds(p, &lock, &|held, n| round(actor, held, &p.root, n));
+    let ended = result.map_err(|error| handed_on(error, started));
+    if let Some(reason) = end_record(&ended)
+        && let Err(error) = p.run(&Command::SupervisorEnded { started, reason })
+    {
+        if ended.is_ok() {
+            return Err(error);
+        }
+        eprintln!("supervisor: could not record exit {reason:?}: {error}");
+    }
+    let (text, why) = ended_said(&ended?);
     Ok(Output::of(
         text.to_owned(),
         &schema::Supervised {
             ended: why.to_owned(),
         },
     ))
+}
+
+/// Take the supervisor's lock for a round and record the round's start
+/// under it: the lock held and the start's place in the log, or nothing
+/// where another supervisor holds the lock. Every round takes its lock
+/// here, so each time the lock is taken the log holds a start for it,
+/// later than the start of any supervisor that held the lock before, and
+/// `ris::status` can tell the newest owner's end from an earlier one's.
+fn round_lock(p: &Project, lock: &Path) -> Result<Option<(std::fs::File, u64)>, CliError> {
+    std::fs::create_dir_all(p.runs_dir())?;
+    let Some(held) = ris::lock::own(lock)? else {
+        return Ok(None);
+    };
+    let (_, events) = p.run(&Command::SupervisorStarted)?;
+    Ok(Some((held, events[0].seq)))
+}
+
+/// A handover is recorded by the installed ris after exec succeeds: this build
+/// cannot append to the newer log. A continuing round has no exit to record.
+fn end_record(result: &Result<Round, CliError>) -> Option<SupervisorEnd> {
+    match result {
+        Ok(Round::Again) | Err(CliError::HandOver { .. }) => None,
+        Ok(Round::Ended) => Some(SupervisorEnd::NothingLeft),
+        Ok(Round::Another) => Some(SupervisorEnd::AnotherAlive),
+        Err(error) => Some(SupervisorEnd::Error(error.kind())),
+    }
+}
+
+/// The supervisor's rounds, each under a lock of its own ([`round_lock`])
+/// and run by `round`, which is given the lock held and the round's
+/// number from 0, until one does not end by carrying on: how that round
+/// ended, with the start recorded for it, which is the start its end
+/// names; no start where the round took no lock.
+fn rounds(
+    p: &Project,
+    lock: &Path,
+    round: &dyn Fn(std::fs::File, u64) -> Result<Round, CliError>,
+) -> (Option<u64>, Result<Round, CliError>) {
+    ris::repeat::until_break(0, |n| {
+        let ended = match round_lock(p, lock) {
+            Ok(Some((held, started))) => (Some(started), round(held, n)),
+            Ok(None) => (None, Ok(Round::Another)),
+            Err(error) => (None, Err(error)),
+        };
+        match ended.1 {
+            Ok(Round::Again) => Continue(n + 1),
+            _ => Break(ended),
+        }
+    })
 }
 
 /// Why the supervisor ends when nothing is left for it, stated once for
@@ -107,13 +168,10 @@ enum Round {
     Another,
 }
 
-/// Round `n`, the first (0) or one after a carry-on: own the `lock`, look
+/// Round `n`, the first (0) or one after a carry-on: with the lock held, look
 /// at the project in `root` and act while there is something to do, then
 /// the step after the looks ([`after_looks`]).
-fn round(actor: &Actor, lock: &Path, root: &Path, n: u64) -> Result<Round, CliError> {
-    let Some(held) = ris::lock::own(lock)? else {
-        return Ok(Round::Another);
-    };
+fn round(actor: &Actor, held: std::fs::File, root: &Path, n: u64) -> Result<Round, CliError> {
     if let Some(line) = owned_said(n) {
         say(line);
     }
@@ -144,23 +202,17 @@ fn after_looks(
 /// The supervisor's last look at the project in `root`: whether
 /// something is left that it could do.
 fn last_look(root: &Path) -> Result<bool, CliError> {
-    let look = Look::of(root, Happened::Log).map_err(handed_on)?;
+    let look = Look::of(root, Happened::Log)?;
     Ok(!plan_of(&look).end)
 }
 
 /// Look at the project in `root` and act, each look giving the next,
 /// until one finds nothing left that the supervisor could do, or fails.
 fn look_while_due(actor: &Actor, root: &Path) -> Result<(), CliError> {
-    let first = Look::of(root, Happened::Log).map_err(handed_on)?;
-    let ended = std::iter::repeat(()).try_fold(first, |look, ()| match next_look(actor, look) {
-        Ok(Some(next)) => ControlFlow::Continue(next),
-        Ok(None) => ControlFlow::Break(Ok(())),
-        Err(e) => ControlFlow::Break(Err(handed_on(e))),
-    });
-    match ended {
-        ControlFlow::Continue(_) => unreachable!("the looks end only by a break"),
-        ControlFlow::Break(result) => result,
-    }
+    let first = Look::of(root, Happened::Log)?;
+    ris::repeat::try_until_break(first, |look| {
+        next_look(actor, look).map(|next| next.map_or(Break(()), Continue))
+    })
 }
 
 /// One look at the project: the project, its configuration as it was
@@ -244,14 +296,6 @@ fn plan_of(look: &Look) -> Plan {
     )
 }
 
-/// Record `command` in the log of the project in `root`. The project's
-/// way to append (`Project::run`) takes the project mutably; it is
-/// opened for this write alone, so that the supervisor holds no mutable
-/// value of its own.
-pub(crate) fn record(root: &Path, command: &Command) -> Result<(), CliError> {
-    Project::open(root)?.run(command).map(|_| ())
-}
-
 /// Do `act`, with the log as `l` held it when the act was planned: the
 /// line that says what came of it. A failure that is the seat's alone (a
 /// refusal, a start that could not be made) is in the line and the
@@ -261,8 +305,8 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<String, C
         Act::LeaveLine(asked, rule) => (
             &asked.seat,
             rule,
-            record(&p.root, &Command::MergeLeft { item: asked.item })
-                .map(|()| ris::render::merge_line::gone(asked.item, &asked.seat)),
+            p.run(&Command::MergeLeft { item: asked.item })
+                .map(|_| ris::render::merge_line::gone(asked.item, &asked.seat)),
         ),
         Act::RunAfterMerge => {
             return Ok(match start_after_merge(p) {
@@ -346,13 +390,10 @@ fn start(p: &Project, seat: &AgentName, from: u64) -> Result<String, CliError> {
                         ),
                     )
                 })?;
-            record(
-                &p.root,
-                &Command::SetupFault {
-                    seat: seat.clone(),
-                    what,
-                },
-            )?;
+            p.run(&Command::SetupFault {
+                seat: seat.clone(),
+                what,
+            })?;
             Ok(format!("failed to start: {first}"))
         }
     }
@@ -363,10 +404,9 @@ fn start(p: &Project, seat: &AgentName, from: u64) -> Result<String, CliError> {
 // Mutable by interface: `std::process::Child` is waited on, by
 // `try_wait`, through `&mut self`.
 fn begun(p: &Project, seat: &AgentName, from: u64, child: &mut Child) -> Result<Begun, CliError> {
-    std::iter::repeat(())
-        .map(|()| begun_at_a_look(p, seat, from, child))
-        .find_map(Result::transpose)
-        .expect("the looks end only when one finds")
+    ris::repeat::try_until_break(child, |child| {
+        begun_at_a_look(p, seat, from, child).map(|begun| begun.map_or(Continue(child), Break))
+    })
 }
 
 /// One look at whether `seat`'s run has started after event `from`, or
@@ -437,7 +477,7 @@ pub(crate) fn spawn(p: &Project, args: &[&str], out: &Path) -> Result<Child, Cli
 /// arguments it was started with ([`ARGS`]): it carries on from the log,
 /// and what this one appended is not appended again. Any other error is
 /// `e`.
-fn handed_on(e: CliError) -> CliError {
+fn handed_on(e: CliError, started: Option<u64>) -> CliError {
     if matches!(e, CliError::HandOver { .. }) {
         return e;
     }
@@ -447,7 +487,11 @@ fn handed_on(e: CliError) -> CliError {
     CliError::HandOver {
         kind,
         seq,
-        args: ARGS.iter().map(|a| (*a).to_owned()).collect(),
+        args: ARGS
+            .iter()
+            .map(|a| (*a).to_owned())
+            .chain(started.map(|seq| format!("--started={seq}")))
+            .collect(),
     }
 }
 

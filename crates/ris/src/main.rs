@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use itertools::{Either, Itertools};
 use ris_core::ids::{Actor, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::MessageKind;
 use serde_json::json;
@@ -20,6 +21,7 @@ use serde_json::json;
 use ris::project::{CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
+use ris::style::Styling;
 
 mod cmd;
 
@@ -97,6 +99,46 @@ fn command() -> clap::Command {
     ))
 }
 
+/// The flags that once gave a command's reason under another name. The
+/// text that justifies a command is given by one flag, `--reason`, on
+/// every command that takes one, and its help begins with "Why"; no old
+/// spelling is kept as a second name.
+const OLD_REASON_FLAGS: &[&str] = &["--rationale", "--why", "--note"];
+
+/// The one line that refuses an old spelling of a command's reason,
+/// where `e`, clap's refusal of `args`, is of one: a flag of
+/// `OLD_REASON_FLAGS`, a text typed after `--none`, which once carried
+/// it, or the text `ris decision send-back` once took with no flag.
+fn old_reason_spelling(e: &clap::Error, args: &[String]) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let unknown = match e.get(ContextKind::InvalidArg) {
+        Some(ContextValue::String(unknown)) if e.kind() == ErrorKind::UnknownArgument => unknown,
+        _ => return None,
+    };
+    if OLD_REASON_FLAGS.contains(&unknown.as_str()) {
+        Some(format!(
+            "refused: `{unknown}` is no longer a flag: a command's reason is given with `--reason \"...\"`"
+        ))
+    } else if unknown.starts_with('-') {
+        None
+    } else if args
+        .windows(2)
+        .any(|w| w[0] == "--none" && w[1] == *unknown)
+    {
+        Some(
+            "refused: `--none` takes no text: say why nothing follows with `--none --reason \"...\"`"
+                .to_owned(),
+        )
+    } else if args.iter().any(|a| a == "send-back") {
+        Some(
+            "refused: `ris decision send-back D-n` takes what is unclear with `--reason \"...\"`"
+                .to_owned(),
+        )
+    } else {
+        None
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Create .osiris/ in the current directory, and OSIRIS.md if absent.
@@ -145,7 +187,11 @@ enum Cmd {
     /// over the log: `ris up` starts it in the background where none is
     /// alive. Not run by hand.
     #[command(hide = true)]
-    Supervise,
+    Supervise {
+        /// Start event of the process handing supervision to this build.
+        #[arg(long, hide = true, requires = "handed_over")]
+        started: Option<u64>,
+    },
     /// A seat's latest run output, as text. With no seat, every seat's,
     /// each line prefixed with its seat.
     Logs {
@@ -245,14 +291,14 @@ enum Cmd {
         /// A file the open phase changed, as `ris map` lists it: record
         /// your judgement of its risk. Again for the same file, the
         /// later one stands.
-        #[arg(long, value_name = "PATH", requires_all = ["risk", "why"], conflicts_with_all = ["item", "all"])]
+        #[arg(long, value_name = "PATH", requires_all = ["risk", "reason"], conflicts_with_all = ["item", "all"])]
         file: Option<String>,
         /// The level you judge the file's change to be.
         #[arg(long, value_enum, value_name = "LEVEL", requires = "file")]
         risk: Option<Level>,
-        /// One line of why.
+        /// Why you judge it so, in one line.
         #[arg(long, requires = "file")]
-        why: Option<String>,
+        reason: Option<String>,
         /// Record an auditor's review of the open phase. For spot-check,
         /// read the places from the phase's pick and record findings first.
         #[arg(long, value_enum, value_name = "KIND", conflicts_with_all = ["item", "all", "file", "spot_check", "finding"])]
@@ -279,7 +325,7 @@ enum Cmd {
     /// Take a queued decision: one of its options, or your own answer.
     /// With no decision, walk the queue of open substantive decisions,
     /// one per screen: a key picks an option, o gives your own answer,
-    /// Enter skips the rationale.
+    /// Enter skips the reason.
     /// With --json and no decision, print the queue.
     Decide {
         decision: Option<DecisionId>,
@@ -291,7 +337,7 @@ enum Cmd {
         other: Option<String>,
         /// Why; optional.
         #[arg(long, requires = "decision", default_value = "")]
-        rationale: String,
+        reason: String,
     },
     /// Run the project's checks here, recording nothing.
     Check {
@@ -663,16 +709,16 @@ enum ActionCmd {
         #[arg(long)]
         command: String,
     },
-    /// Record a person action done, with evidence or a note. The
+    /// Record a person action done, with evidence or a reason. The
     /// person's only.
     Done {
         action: ris_core::ids::ActionId,
         /// A file to attach as evidence. Repeatable.
         #[arg(long = "evidence")]
         evidence: Vec<PathBuf>,
-        /// What happened, in a sentence.
+        /// Why it counts as done: what happened, in a sentence.
         #[arg(long)]
-        note: Option<String>,
+        reason: Option<String>,
     },
 }
 
@@ -887,8 +933,9 @@ enum DecisionCmd {
     /// it again (`ris decision rewrite`). The person's.
     SendBack {
         decision: DecisionId,
-        /// What is unclear, in your words.
-        unclear: String,
+        /// Why it goes back: what is unclear, in your words.
+        #[arg(long)]
+        reason: String,
     },
     /// Write a decision the person sent back to you again, in its
     /// place: its question, its options and recommendation, and its
@@ -927,9 +974,12 @@ struct DecisionFollowed {
     /// An item that carries the decision out. Repeatable.
     #[arg(long = "item", required_unless_present = "none")]
     items: Vec<ItemId>,
-    /// Nothing is to be queued for it: why, in one line.
+    /// Nothing is to be queued for it; `--reason` says why.
+    #[arg(long, conflicts_with = "items", requires = "reason")]
+    none: bool,
+    /// Why nothing is to be queued for it, in one line.
     #[arg(long, conflicts_with = "items")]
-    none: Option<String>,
+    reason: Option<String>,
 }
 
 #[derive(Args)]
@@ -992,7 +1042,7 @@ struct DecisionCase {
     cons: Vec<String>,
     /// Why the recommended option is the recommendation.
     #[arg(long)]
-    why: String,
+    reason: String,
 }
 
 #[derive(Args)]
@@ -1007,7 +1057,7 @@ struct DecisionRaise {
     substantive: bool,
     /// Why the recommendation holds. Required for a mechanical decision.
     #[arg(long, default_value = "")]
-    rationale: String,
+    reason: String,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1070,6 +1120,8 @@ impl From<Kind> for MessageKind {
 /// ends the program quietly rather than with a panic.
 fn emit(line: &str) {
     use std::io::Write;
+    // Mutable by interface: `std::io::Write` writes and flushes through
+    // `&mut self`.
     let mut out = std::io::stdout().lock();
     if let Err(e) = writeln!(out, "{line}").and_then(|()| out.flush()) {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
@@ -1084,37 +1136,18 @@ fn emit(line: &str) {
 /// step when there is one, and the details a client can act on.
 fn error_envelope(e: &CliError) -> serde_json::Value {
     let text = e.to_string();
-    let (mut message, mut next) = (Vec::new(), Vec::new());
-    for line in text.lines() {
-        match line.trim_start().strip_prefix("next:") {
-            Some(n) => next.push(n.trim().to_owned()),
-            None => message.push(line),
-        }
-    }
-    use ris::schema::ErrorKind;
+    let (next, message): (Vec<&str>, Vec<&str>) =
+        text.lines()
+            .partition_map(|line| match line.trim_start().strip_prefix("next:") {
+                Some(n) => Either::Left(n.trim()),
+                None => Either::Right(line),
+            });
+
     // The text holds a next step that was added to the error; its kind
     // and its details are those of the error it was added to.
     let e = e.cause();
-    let mut error = schema::Error {
-        kind: match e {
-            CliError::Refused(_) => ErrorKind::Refused,
-            CliError::Leak { .. } => ErrorKind::Leak,
-            CliError::RoleForbids { .. } => ErrorKind::RoleForbids,
-            CliError::CheckFailed { .. } => ErrorKind::CheckFailed,
-            CliError::ChecksFailed { .. } => ErrorKind::ChecksFailed,
-            CliError::NotAProject(_) => ErrorKind::NotAProject,
-            CliError::AlreadyAProject(_) => ErrorKind::AlreadyAProject,
-            CliError::Config(_) => ErrorKind::Config,
-            CliError::UnknownAgent(_) | CliError::UnknownSeatMark(_) => ErrorKind::UnknownAgent,
-            CliError::NoActor(_) => ErrorKind::NoActor,
-            CliError::Contended => ErrorKind::Contended,
-            CliError::Store(_) | CliError::HandOver { .. } | CliError::Interrupted { .. } => {
-                ErrorKind::Store
-            }
-            CliError::Io(_) => ErrorKind::Io,
-            // `cause` gives no error of this kind.
-            CliError::Other(_) | CliError::Next { .. } => ErrorKind::Other,
-        },
+    let base = schema::Error {
+        kind: e.kind(),
         message: message.join("\n"),
         next: (!next.is_empty()).then(|| next.join("; ")),
         refusal: None,
@@ -1126,14 +1159,15 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
         seat: None,
         role: None,
     };
-    match e {
-        CliError::Refused(r) => {
-            error.next = Some(r.next_step());
-            error.refusal = Some(r.clone());
-        }
-        CliError::Leak { what, hits } => {
-            error.scanned = Some(what.to_string());
-            error.hits = Some(
+    let error = match e {
+        CliError::Refused(r) => schema::Error {
+            next: Some(r.next_step()),
+            refusal: Some(r.clone()),
+            ..base
+        },
+        CliError::Leak { what, hits } => schema::Error {
+            scanned: Some(what.to_string()),
+            hits: Some(
                 hits.iter()
                     .map(|h| schema::Hit {
                         file: h.file.clone(),
@@ -1141,17 +1175,18 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
                         category: h.category.description().to_owned(),
                     })
                     .collect(),
-            );
-        }
+            ),
+            ..base
+        },
         CliError::ChecksFailed {
             item,
             stage,
             failed,
             ..
-        } => {
-            error.item = Some(item.to_string());
-            error.stage = Some(stage.to_string());
-            error.failed = Some(
+        } => schema::Error {
+            item: Some(item.to_string()),
+            stage: Some(stage.to_string()),
+            failed: Some(
                 failed
                     .iter()
                     .map(|(check, evidence)| schema::FailedCheck {
@@ -1159,23 +1194,46 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
                         evidence: evidence.to_string(),
                     })
                     .collect(),
-            );
-        }
-        CliError::RoleForbids { seat, role, .. } => {
-            error.seat = Some(seat.clone());
-            error.role = Some(*role);
-        }
-        _ => {}
-    }
+            ),
+            ..base
+        },
+        CliError::RoleForbids { seat, role, .. } => schema::Error {
+            seat: Some(seat.clone()),
+            role: Some(*role),
+            ..base
+        },
+        _ => base,
+    };
     json!({ "format": render::JSON_FORMAT, "ok": false, "error": error })
 }
 
 fn main() -> ExitCode {
+    // Mutable by interface: `clap::Command::try_get_matches_from_mut` and
+    // `clap::Error::format` take the command through `&mut`.
     let mut command = command();
-    let matches = command.get_matches_mut();
+    let typed: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let matches = command
+        .try_get_matches_from_mut(&typed)
+        .unwrap_or_else(|e| {
+            let args: Vec<String> = typed
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            match old_reason_spelling(&e, &args) {
+                Some(line) => {
+                    eprintln!("{line}");
+                    std::process::exit(2)
+                }
+                None => e.exit(),
+            }
+        });
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut command).exit());
-    ris::style::init(cli.json);
-    let code = finish(&cli, run(&cli).map_err(|e| hand_over(&cli, e)));
+    let styling = Styling::for_stdout(cli.json);
+    let code = finish(
+        &cli,
+        styling,
+        run(&cli, styling).map_err(|e| hand_over(&cli, e)),
+    );
     if let Some(dir) = &cli.work_in {
         use std::io::Write;
         let _ = std::io::stdout().flush();
@@ -1247,14 +1305,14 @@ fn installed_program() -> Option<PathBuf> {
 
 /// Print what a command gave, its output or its failure, and the exit
 /// code it ends with.
-fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
+fn finish(cli: &Cli, styling: Styling, ran: Result<Output, CliError>) -> u8 {
     let printed = printed(cli.json, &ran);
     printed.stdout.iter().for_each(|line| emit(line));
     if let Some(text) = printed.stderr {
         // Colour the leading "refused:" when styling is on.
         match text.strip_prefix("refused:") {
-            Some(rest) if ris::style::on() => {
-                eprintln!("{}{rest}", ris::style::failed("refused:"));
+            Some(rest) if styling.on() => {
+                eprintln!("{}{rest}", styling.failed("refused:"));
             }
             _ => eprintln!("{text}"),
         }
@@ -1313,24 +1371,22 @@ fn exit_code(e: &CliError) -> u8 {
 }
 
 /// The dispatch: find the project and who is asking, from the working
-/// directory and the environment, and run the command as them.
-fn run(cli: &Cli) -> Result<Output, CliError> {
+/// directory and the environment, and run the command as them, what it
+/// prints in colour written with `styling`.
+fn run(cli: &Cli, styling: Styling) -> Result<Output, CliError> {
     let cwd = std::env::current_dir()?;
     if let Some(out) = run_anywhere(&cli.command, &cwd) {
         return out;
     }
     let p = Project::find(&cwd)?;
     let actor = p.actor()?;
-    run_as(cli, p, &actor)
+    run_as(cli, p, &actor, styling)
 }
 
 /// The command `cli` run by `actor` in `p`: refuse what the seat's role
 /// rules out before anything else, and call the function named for the
-/// command.
-// Mutable by interface: `ris::project::Project::run` appends to the
-// store through `&mut self`, and the commands dispatched here take the
-// project so.
-fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> {
+/// command, handing `styling` to each that prints in colour.
+fn run_as(cli: &Cli, p: Project, actor: &Actor, styling: Styling) -> Result<Output, CliError> {
     cmd::role::forbidden_by_role(&p, actor, &cli.command)?;
     if let Cmd::Window { file } = &cli.command {
         return cmd::map::window(actor, file);
@@ -1352,7 +1408,7 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
         );
         cmd::install::catch_up(&p, cfg, closing)?;
     }
-    let (p, json) = (&mut p, cli.json);
+    let (p, json) = (&p, cli.json);
 
     match &cli.command {
         Cmd::Init { .. } | Cmd::Schema | Cmd::Window { .. } => unreachable!(),
@@ -1382,23 +1438,25 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             at_commit,
             now,
         } => cmd::up::down(p, actor, seats, cmd::up::stop_at(*at_commit, *now)),
-        Cmd::Supervise => cmd::supervise::supervise(p, actor),
+        Cmd::Supervise { started } => {
+            cmd::supervise::supervise(p, actor, cli.handed_over, *started)
+        }
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),
-            None => cmd::logs::logs_all(p, *follow, json),
+            None => cmd::logs::logs_all(p, *follow, json, styling),
         },
         Cmd::Seat { action } => seat(p, actor, json, action),
-        Cmd::Phase { action } => phase(p, actor, json, action),
+        Cmd::Phase { action } => phase(p, actor, json, action, styling),
         Cmd::Item { action } => item(p, actor, action),
-        Cmd::Ready => Ok(render::ready(&p.load()?, actor)),
+        Cmd::Ready => Ok(render::ready(&p.load()?, actor, styling)),
         Cmd::Claim { item } => cmd::item::claim(p, actor, *item),
         Cmd::Release { item } => cmd::item::release(p, actor, *item),
-        Cmd::Eli5 { decision } => cmd::decision::eli5(p, *decision),
+        Cmd::Eli5 { decision } => cmd::decision::eli5(p, *decision, styling),
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
             DecisionCmd::Raise(d) => cmd::decision::raise(p, actor, d),
-            DecisionCmd::SendBack { decision, unclear } => {
-                cmd::decision::send_back(p, actor, *decision, unclear)
+            DecisionCmd::SendBack { decision, reason } => {
+                cmd::decision::send_back(p, actor, *decision, reason)
             }
             DecisionCmd::Rewrite(r) => cmd::decision::rewrite(p, actor, r),
             DecisionCmd::Read(r) => cmd::decision::read(p, actor, r),
@@ -1411,12 +1469,12 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             decision,
             choose,
             other,
-            rationale,
+            reason,
         } => match decision {
             Some(decision) => {
-                cmd::decision::decide(p, actor, *decision, *choose, other.as_deref(), rationale)
+                cmd::decision::decide(p, actor, *decision, *choose, other.as_deref(), reason)
             }
-            None => cmd::decision::queue(p, actor, json),
+            None => cmd::decision::queue(p, actor, json, styling),
         },
         // Done and merge hand the item over and return; the worker started
         // for it does the work here (`ris::work`).
@@ -1426,13 +1484,14 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
         }
         Cmd::Done { item, evidence } => {
             cmd::work::begun(p, actor, *item, ris::work::Kind::Done)?;
-            cmd::check::carry(p, actor, *item, evidence)
+            cmd::check::carry(p, actor, *item, evidence, styling)
         }
         Cmd::Merge { item, commit } => {
             cmd::work::begun(p, actor, *item, ris::work::Kind::Merge)?;
-            cmd::merge::merge(p, *item, commit.as_deref(), None)
+            let none = ris::project::Appended::none();
+            cmd::merge::merge(p, &none, *item, commit.as_deref(), None, styling)
         }
-        Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::Check { names } => cmd::check::check(p, names, styling),
         Cmd::Tool { name: None, .. } => cmd::tool::list(p),
         Cmd::Tool {
             name: Some(name),
@@ -1467,29 +1526,29 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             all,
             file: None,
             ..
-        } => cmd::audit::queue(p, actor, *all),
+        } => cmd::audit::queue(p, actor, *all, styling),
         Cmd::Audit {
             item: Some(item), ..
         } => cmd::audit::record(p, actor, *item),
         Cmd::Audit {
             file: Some(path),
             risk,
-            why,
+            reason,
             ..
-        } => cmd::audit::risk(p, actor, path, risk.map(Into::into), why.as_deref()),
-        Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all),
+        } => cmd::audit::risk(p, actor, path, risk.map(Into::into), reason.as_deref()),
+        Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all, styling),
         Cmd::Send {
             to,
             kind,
             about,
             body,
         } => cmd::message::send(p, actor, to, (*kind).into(), *about, body),
-        Cmd::Show { id } => cmd::view::show(p, actor, id),
+        Cmd::Show { id } => cmd::view::show(p, actor, id, styling),
         Cmd::Metrics { id } => cmd::view::metrics(p, id.as_deref()),
         Cmd::Action { action } => person_action(p, actor, action),
-        Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
+        Cmd::Summary { all } => cmd::view::summary(p, actor, *all, styling),
         Cmd::Ui { view, .. } => cmd::ui::ui(p, actor, window_view(view)),
-        Cmd::Report => Ok(render::report(&p.load()?)),
+        Cmd::Report => Ok(render::report(&p.load()?, styling)),
         Cmd::Map {
             phase,
             html,
@@ -1560,7 +1619,7 @@ fn run_anywhere(command: &Cmd, cwd: &Path) -> Option<Result<Output, CliError>> {
 }
 
 /// `ris seat <action>`.
-fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Output, CliError> {
+fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Output, CliError> {
     match action {
         SeatCmd::Add {
             name,
@@ -1624,10 +1683,11 @@ fn seat(p: &mut Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<
 
 /// `ris phase <action>`.
 fn phase(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     json: bool,
     action: &PhaseCmd,
+    styling: Styling,
 ) -> Result<Output, CliError> {
     match action {
         PhaseCmd::Open {
@@ -1635,7 +1695,7 @@ fn phase(
             move_on,
             branch,
         } => cmd::phase::open(p, goal, *move_on, branch.as_deref()),
-        PhaseCmd::Review => cmd::phase::review(p, actor, json),
+        PhaseCmd::Review => cmd::phase::review(p, actor, json, styling),
         PhaseCmd::Close {
             unreviewed,
             merged_at,
@@ -1655,6 +1715,7 @@ fn phase(
                 &skip,
                 *skip_reviews || *skip_spot_check,
                 merged_at.as_deref(),
+                styling,
             )
         }
         PhaseCmd::Pushed { phase, at } => cmd::phase::pushed(p, *phase, at.as_deref()),
@@ -1662,7 +1723,7 @@ fn phase(
 }
 
 /// `ris item <action>`.
-fn item(p: &mut Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError> {
+fn item(p: &Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliError> {
     match action {
         ItemCmd::Add(a) => cmd::item::add(p, actor, a),
         ItemCmd::Phase { item, phase } => cmd::item::tag(p, actor, *item, phase.0),
@@ -1674,7 +1735,7 @@ fn item(p: &mut Project, actor: &Actor, action: &ItemCmd) -> Result<Output, CliE
 }
 
 /// `ris action <action>`.
-fn person_action(p: &mut Project, actor: &Actor, action: &ActionCmd) -> Result<Output, CliError> {
+fn person_action(p: &Project, actor: &Actor, action: &ActionCmd) -> Result<Output, CliError> {
     match action {
         ActionCmd::Raise {
             what,
@@ -1686,8 +1747,8 @@ fn person_action(p: &mut Project, actor: &Actor, action: &ActionCmd) -> Result<O
         ActionCmd::Done {
             action,
             evidence,
-            note,
-        } => cmd::action::done(p, actor, *action, evidence, note.as_deref()),
+            reason,
+        } => cmd::action::done(p, actor, *action, evidence, reason.as_deref()),
         ActionCmd::Check { action, command } => cmd::action::check(p, actor, *action, command),
     }
 }

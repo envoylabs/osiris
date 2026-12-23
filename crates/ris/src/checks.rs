@@ -138,6 +138,9 @@ pub fn run_limited(
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
+    // Mutable by interface: `std::process::Child` gives up its pipes, by
+    // `take`, and is waited on and killed, by `try_wait`, `kill` and
+    // `wait`, through `&mut self`.
     let mut child = Command::new("sh")
         .args(["-c", command])
         .current_dir(dir)
@@ -149,12 +152,14 @@ pub fn run_limited(
     // Read both pipes as the command runs, so a command that prints a
     // lot does not stall on a full pipe and look like a hang.
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut buf);
-            }
-            buf
+        std::thread::spawn(move || -> Vec<u8> {
+            pipe.map(|p| {
+                std::io::BufReader::new(p)
+                    .bytes()
+                    .map_while(Result::ok)
+                    .collect()
+            })
+            .unwrap_or_default()
         })
     };
     let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
@@ -177,8 +182,11 @@ pub fn run_limited(
         let _ = child.wait();
         return Ok(Limited::TimedOut { kill_fault });
     };
-    let mut bytes = out.join().unwrap_or_default();
-    bytes.extend(err.join().unwrap_or_default());
+    let bytes = [
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    ]
+    .concat();
     Ok(Limited::Finished(status.success(), bytes))
 }
 

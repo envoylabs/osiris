@@ -74,7 +74,7 @@ fn a_group_of_1_or_that_is_no_process_id_is_never_ended() {
 fn state_after(command: &Command) -> State {
     let empty = State::default();
     let effects = apply(&empty, command).unwrap();
-    State::fold(&seal(&empty, effects, 1, || Salt([1; 16]))).unwrap()
+    State::fold(&seal(&empty, effects, 1, |_| Salt([1; 16]))).unwrap()
 }
 
 fn pause(seat: &str, at: StopAt) -> Command {

@@ -90,7 +90,22 @@ declared mutable, a mutable reference in a signature the code writes,
 and a value changed through a cell, a lock or an atomic. Mutation used
 casually leads to bugs, and in a language whose values are immutable
 unless marked otherwise, each mark is a sign that something was reached
-for and not chosen. What the standard library offers only as a change
+for and not chosen.
+
+Mutation is a value changing after a reader could have seen it. A value
+set once and only read after is not mutation: a `LazyLock` or a
+`LazyCell`, and a `OnceLock` or a `OnceCell` filled by `get_or_init`,
+hold a value fixed by an expression and worked out on first read. Every
+reader sees the same value, so it is a constant that is computed late,
+it needs no justification, and the check on mutation does not count
+these four types. A lazily computed static is not removed to satisfy
+the rule. One case stays a fault, under a different rule: a once cell
+filled by `set` from a place away from its definition is a hidden
+input, whose readers depend on the order things run in. That breaks the
+rule on simple code and not the rule on mutation, is found by review
+and not by the check, and is put right by passing the value in.
+
+What the standard library offers only as a change
 in place (sorting a list, grouping into a map, keeping each once) the
 code does with the `itertools` crate, from an iterator to a value:
 `sorted`, `sorted_by_key`, `into_group_map`, `unique`, `dedup`.
@@ -114,11 +129,11 @@ directly above the declaration the place is part of:
 
 `crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
 included, and fails on a place with neither, and on a benchmark named
-that is no file under a `benches` directory. It keeps one list of the
-files written before the rule and not yet brought in line, which it
-does not hold to the rule. A file comes off the list when it is brought
-in line, and the test fails while the list names a file that would
-pass; new files are never added to it.
+that is no file under a `benches` directory.
+
+To check the source during a change, run
+`cargo test -p ris --test integration mutation::the_workspace_justifies_each_mutation`
+from the workspace.
 
 The code keeps the core's split between working out and doing, in the
 command line as well as the core (`PLAN.md`, Architecture):

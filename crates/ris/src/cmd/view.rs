@@ -1,11 +1,12 @@
 //! Reading the work: `ris show` and `ris summary`.
 
-use ris::project::{CliError, Project};
+use ris::project::{Appended, CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
+use ris::style::Styling;
 use ris_core::ids::{Actor, ItemId, PhaseId};
 
-use super::action::close_checked;
+use super::action::{close_checked, lines};
 
 pub(crate) fn metrics(p: &Project, id: Option<&str>) -> Result<Output, CliError> {
     let l = p.load()?;
@@ -35,8 +36,13 @@ pub(crate) fn metrics(p: &Project, id: Option<&str>) -> Result<Output, CliError>
 }
 
 /// `ris show <id>`: one record in full, as `actor` reads it, or one
-/// piece of evidence.
-pub(crate) fn show(p: &Project, actor: &Actor, id: &str) -> Result<Output, CliError> {
+/// piece of evidence. A record is written with `styling`.
+pub(crate) fn show(
+    p: &Project,
+    actor: &Actor,
+    id: &str,
+    styling: Styling,
+) -> Result<Output, CliError> {
     // Evidence: E-<hex> or E<hex>, the full hash or a unique
     // prefix of at least 8 characters. The stored output is
     // printed as it is.
@@ -46,7 +52,7 @@ pub(crate) fn show(p: &Project, actor: &Actor, id: &str) -> Result<Output, CliEr
         .filter(|h| h.len() >= 8 && h.chars().all(|c| c.is_ascii_hexdigit()));
     match hex {
         Some(hex) => show_evidence(p, &hex.to_ascii_lowercase()),
-        None => render::show(&p.load()?, id, actor).map_err(CliError::Other),
+        None => render::show(&p.load()?, id, actor, styling).map_err(CliError::Other),
     }
 }
 
@@ -87,26 +93,35 @@ fn show_evidence(p: &Project, hex: &str) -> Result<Output, CliError> {
 /// `ris summary`: one picture of the open phase, or with `all` of
 /// every phase's work. The person's runs the checks of their open
 /// actions first.
-pub(crate) fn summary(p: &mut Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
-    let closed = close_checked(p, actor)?;
-    summary_with(p, actor, all, closed)
-}
-
-/// The summary as the work stands, with `closed` the lines of the
-/// person actions whose checks have just closed them.
-pub(crate) fn summary_with(
+pub(crate) fn summary(
     p: &Project,
     actor: &Actor,
     all: bool,
-    closed: Vec<String>,
+    styling: Styling,
 ) -> Result<Output, CliError> {
-    let l = p.load()?;
+    let (runs, appended) = close_checked(p, &Appended::none(), actor)?;
+    summary_with(p, &appended, actor, all, lines(runs), styling)
+}
+
+/// The summary as the work stands, with `closed` the lines of the
+/// person actions whose checks have just closed them, in a process that
+/// has appended `appended`, written with `styling`.
+pub(crate) fn summary_with(
+    p: &Project,
+    appended: &Appended,
+    actor: &Actor,
+    all: bool,
+    closed: Vec<String>,
+    styling: Styling,
+) -> Result<Output, CliError> {
+    let l = p.load_after(appended)?;
     Ok(render::summary(
         &l,
         actor,
         all,
         closed,
         ris::status::reads(p, &l),
+        styling,
     ))
 }
 

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
@@ -115,16 +116,18 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         allow_write: Vec::new(),
         start: true,
     };
-    let mut runner = RunnerConfig::default();
-    runner.write.push("cache/of/the/build".to_owned());
-    runner.network.push("crates.example".to_owned());
-    runner
-        .allow
-        .insert("builder".to_owned(), vec!["Bash(make:*)".to_owned()]);
-    runner.allow.insert(
-        "auditor".to_owned(),
-        vec!["Bash(only-an-auditor:*)".to_owned()],
-    );
+    let runner = RunnerConfig {
+        write: vec!["cache/of/the/build".to_owned()],
+        network: vec!["crates.example".to_owned()],
+        allow: BTreeMap::from([
+            ("builder".to_owned(), vec!["Bash(make:*)".to_owned()]),
+            (
+                "auditor".to_owned(),
+                vec!["Bash(only-an-auditor:*)".to_owned()],
+            ),
+        ]),
+        ..RunnerConfig::default()
+    };
     let git = GitDirs {
         common: PathBuf::from("repo/.git"),
         own: Some(PathBuf::from("repo/.git/worktrees/rook")),
@@ -320,10 +323,10 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
         rebase: None,
     };
     let checks = ChecksConfig::default();
-    let mut runner = RunnerConfig::default();
-    runner
-        .allow
-        .insert("read".to_owned(), vec!["Bash(cat *)".to_owned()]);
+    let runner = RunnerConfig {
+        allow: BTreeMap::from([("read".to_owned(), vec!["Bash(cat *)".to_owned()])]),
+        ..RunnerConfig::default()
+    };
     // What a run is allowed, as its command line carries it.
     let allowed = |args: &[String]| -> String {
         match args.iter().position(|a| a == "--allowedTools") {
@@ -456,10 +459,7 @@ fn a_hand_over_already_made_keeps_its_own_arguments() {
 
 /// `ris seat <args>` as `agent` in `p`, parsed as the command line parses
 /// it and run as `ris` runs it: what it gives, and its words.
-// Mutable by interface: `ris::project::Project::run` appends to the
-// store through `&mut self`, so `crate::seat`, which writes, takes its
-// project so.
-fn seat_said(p: &mut ris::project::Project, agent: &str, args: &[&str]) -> Result<String, String> {
+fn seat_said(p: &ris::project::Project, agent: &str, args: &[&str]) -> Result<String, String> {
     use ris_core::ids::{Actor, AgentName};
     let cli = crate::Cli::try_parse_from(["ris", "seat"].iter().chain(args))
         .unwrap_or_else(|e| panic!("ris seat {}: {e}", args.join(" ")));
@@ -504,10 +504,7 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
     use crate::cmd::own;
     use ris_core::command::Command;
     use ris_core::ids::{Actor, AgentName};
-    // Mutable by interface: `ris::project::Project::run` appends to the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("seat-fault");
+    let p = own::project("seat-fault");
     own::open(&p, "faults");
     // heron is a seat of the template's.
     let heron = AgentName("heron".to_owned());
@@ -519,11 +516,11 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
             .faults
     };
     assert!(
-        super::fault(&mut p, &Actor::Person, "x").is_err(),
+        super::fault(&p, &Actor::Person, "x").is_err(),
         "a seat's only"
     );
     let said = super::fault(
-        &mut p,
+        &p,
         &Actor::Agent(heron.clone()),
         "the build cannot reach the mirror host",
     )
@@ -557,11 +554,8 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
 #[test]
 fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
     use crate::cmd::own;
-    // Mutable by interface: `ris::project::Project::run` appends to the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("seat-add");
-    let out = seat_said(&mut p, "person", &["add", "rook", "--role", "builder"]).unwrap();
+    let p = own::project("seat-add");
+    let out = seat_said(&p, "person", &["add", "rook", "--role", "builder"]).unwrap();
     assert!(out.contains("seat rook added"), "{out}");
     let text = config_of(&p.root);
     assert!(text.contains("# osiris configuration"), "comments kept");
@@ -570,9 +564,9 @@ fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
         "{text}"
     );
     let was = config_of(&p.root);
-    let said = seat_said(&mut p, "heron", &["add", "kite", "--role", "lead"]).unwrap_err();
+    let said = seat_said(&p, "heron", &["add", "kite", "--role", "lead"]).unwrap_err();
     assert!(said.contains("the person's"), "{said}");
-    assert!(seat_said(&mut p, "person", &["add", "rook", "--role", "lead"]).is_err());
+    assert!(seat_said(&p, "person", &["add", "rook", "--role", "lead"]).is_err());
     assert!(
         crate::Cli::try_parse_from(["ris", "seat", "add", "kite", "--role", "boss"]).is_err(),
         "a role there is none of is refused by the command line"
@@ -598,7 +592,7 @@ fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
         ),
     )
     .unwrap();
-    let said = seat_said(&mut p, "person", &["add", "rook", "--role", "auditor"]).unwrap_err();
+    let said = seat_said(&p, "person", &["add", "rook", "--role", "auditor"]).unwrap_err();
     assert!(said.contains("never given to another seat"), "{said}");
 }
 
@@ -610,15 +604,12 @@ fn the_person_adds_seats_and_a_name_in_the_log_is_never_reused() {
 #[test]
 fn the_person_binds_a_seat_to_its_runner_and_model() {
     use crate::cmd::own;
-    // Mutable by interface: `ris::project::Project::run` appends to the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("seat-bind");
+    let p = own::project("seat-bind");
     let root = p.root.clone();
     let read = || config_of(&root);
 
     let out = seat_said(
-        &mut p,
+        &p,
         "person",
         &[
             "add",
@@ -652,7 +643,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
     // refused, naming those there are, and nothing is written.
     let was = read();
     let said = seat_said(
-        &mut p,
+        &p,
         "person",
         &["add", "owl", "--role", "builder", "--reasoning", "ultra"],
     )
@@ -662,7 +653,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         "{said}"
     );
     let said = seat_said(
-        &mut p,
+        &p,
         "person",
         &["add", "kite", "--role", "builder", "--runner", "cursor"],
     )
@@ -689,7 +680,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         .unwrap();
     assert_eq!(kite.runner, "claude");
     let was = read();
-    let out = seat_said(&mut p, "person", &["name-runners"]).unwrap();
+    let out = seat_said(&p, "person", &["name-runners"]).unwrap();
     assert!(
         out.contains("runner = \"claude\" written for kite"),
         "{out}"
@@ -701,13 +692,13 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
             "[agents.kite]\nrole = \"auditor\"\nrunner = \"claude\"\n"
         )
     );
-    let out = seat_said(&mut p, "person", &["name-runners"]).unwrap();
+    let out = seat_said(&p, "person", &["name-runners"]).unwrap();
     assert!(out.contains("nothing changed"), "{out}");
 
     // Set: one seat's lines change, and nothing else.
     let was = read();
     let out = seat_said(
-        &mut p,
+        &p,
         "person",
         &["set", "finch", "--runner", "claude", "--default-model"],
     )
@@ -727,7 +718,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         )
     );
     let was = read();
-    let out = seat_said(&mut p, "person", &["set", "finch", "--reasoning", "high"]).unwrap();
+    let out = seat_said(&p, "person", &["set", "finch", "--reasoning", "high"]).unwrap();
     assert!(out.contains("reasoning high"), "{out}");
     assert_eq!(
         read(),
@@ -736,12 +727,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
     // Whether it loads the person's setup: written as a boolean, said in
     // the reply, and read so by status.
     let was = read();
-    let out = seat_said(
-        &mut p,
-        "person",
-        &["set", "finch", "--person-setup", "false"],
-    )
-    .unwrap();
+    let out = seat_said(&p, "person", &["set", "finch", "--person-setup", "false"]).unwrap();
     assert!(
         out.contains("on claude without the person's setup"),
         "{out}"
@@ -765,7 +751,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         &["set", "finch", "--runner", "cursor"],
         &["set", "finch", "--reasoning", "ultra"],
     ] {
-        assert!(seat_said(&mut p, "person", args).is_err(), "{args:?}");
+        assert!(seat_said(&p, "person", args).is_err(), "{args:?}");
     }
     assert_eq!(read(), was, "a refused set writes nothing");
 
@@ -775,7 +761,7 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
         &["set", "finch", "--runner", "codex"],
         &["name-runners"],
     ] {
-        let said = seat_said(&mut p, "heron", args).unwrap_err();
+        let said = seat_said(&p, "heron", args).unwrap_err();
         assert!(said.contains("the person's"), "{said}");
     }
     assert_eq!(read(), was);
@@ -790,15 +776,12 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
 #[test]
 fn the_person_lists_what_seats_may_read_and_write_with() {
     use crate::cmd::own;
-    // Mutable by interface: `ris::project::Project::run` appends to the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("seat-lists");
+    let p = own::project("seat-lists");
     let root = p.root.clone();
     let read = || config_of(&root);
 
     let out = seat_said(
-        &mut p,
+        &p,
         "person",
         &["add", "finch", "--role", "builder", "--runner", "codex"],
     )
@@ -813,7 +796,7 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
     // Its own lists: each key alone, after its last key.
     let was = read();
     let out = seat_said(
-        &mut p,
+        &p,
         "person",
         &[
             "set",
@@ -842,7 +825,7 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
     );
     let was = read();
     seat_said(
-        &mut p,
+        &p,
         "person",
         &["set", "finch", "--remove-write", "Bash(just *)"],
     )
@@ -854,12 +837,7 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
 
     // An auditor never writes: refused, and nothing is written.
     let was = read();
-    let said = seat_said(
-        &mut p,
-        "person",
-        &["set", "wren", "--add-write", "Bash(rm *)"],
-    )
-    .unwrap_err();
+    let said = seat_said(&p, "person", &["set", "wren", "--add-write", "Bash(rm *)"]).unwrap_err();
     assert!(
         said.contains("seat wren is an auditor, which never writes"),
         "{said}"
@@ -869,7 +847,7 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
     // Every seat's: the file has no [runner.allow] (the template's is a
     // comment), so the table is added at its end and nothing else moves.
     let was = read();
-    let out = seat_said(&mut p, "person", &["allow", "--add-read", "Bash(rg *)"]).unwrap();
+    let out = seat_said(&p, "person", &["allow", "--add-read", "Bash(rg *)"]).unwrap();
     assert!(
         out.contains("every seat may read with: Bash(rg *)"),
         "{out}"
@@ -882,7 +860,7 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
         )
     );
     let was = read();
-    seat_said(&mut p, "person", &["allow", "--add-write", "Bash(make *)"]).unwrap();
+    seat_said(&p, "person", &["allow", "--add-write", "Bash(make *)"]).unwrap();
     assert_eq!(
         read(),
         was.replace(
@@ -896,7 +874,7 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
         &["allow", "--add-read", "Bash(curl *)"][..],
         &["set", "finch", "--add-read", "Bash(curl *)"],
     ] {
-        let said = seat_said(&mut p, "heron", args).unwrap_err();
+        let said = seat_said(&p, "heron", args).unwrap_err();
         assert!(said.contains("the person's"), "{said}");
     }
     assert_eq!(read(), was);
@@ -908,20 +886,17 @@ fn the_person_lists_what_seats_may_read_and_write_with() {
 #[test]
 fn a_change_to_the_configuration_is_recorded_and_no_change_is_not() {
     use crate::cmd::own;
-    // Mutable by interface: `ris::project::Project::run` appends to the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("seat-changed");
+    let p = own::project("seat-changed");
     let root = p.root.clone();
-    seat_said(&mut p, "person", &["add", "rook", "--role", "builder"]).unwrap();
-    seat_said(&mut p, "person", &["set", "rook", "--model", "some-model"]).unwrap();
-    seat_said(&mut p, "person", &["allow", "--add-read", "Bash(cat *)"]).unwrap();
+    seat_said(&p, "person", &["add", "rook", "--role", "builder"]).unwrap();
+    seat_said(&p, "person", &["set", "rook", "--model", "some-model"]).unwrap();
+    seat_said(&p, "person", &["allow", "--add-read", "Bash(cat *)"]).unwrap();
     assert_eq!(config_changes(&p), ["seat_add", "seat_set", "seat_allow"]);
 
     // The same again changes nothing in the file, and records nothing.
     let was = config_of(&root);
-    seat_said(&mut p, "person", &["set", "rook", "--model", "some-model"]).unwrap();
-    seat_said(&mut p, "person", &["allow", "--add-read", "Bash(cat *)"]).unwrap();
+    seat_said(&p, "person", &["set", "rook", "--model", "some-model"]).unwrap();
+    seat_said(&p, "person", &["allow", "--add-read", "Bash(cat *)"]).unwrap();
     assert_eq!(config_of(&root), was);
     assert_eq!(config_changes(&p).len(), 3);
 }
@@ -935,10 +910,7 @@ fn a_pause_names_what_each_seat_finishes_and_refuses_an_unknown_seat() {
     use ris_core::command::Command;
     use ris_core::ids::{Actor, AgentName, ItemId};
 
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("seat-pause");
+    let p = own::project("seat-pause");
     open(&p, "pause");
     add(&p, "one");
     run(
@@ -948,12 +920,12 @@ fn a_pause_names_what_each_seat_finishes_and_refuses_an_unknown_seat() {
             agent: AgentName("heron".to_owned()),
         },
     );
-    let unknown = super::set_paused(&mut p, &Actor::Person, Some("nobody"), true).err();
+    let unknown = super::set_paused(&p, &Actor::Person, Some("nobody"), true).err();
     assert!(
         matches!(&unknown, Some(CliError::UnknownAgent(name)) if name == "nobody"),
         "{unknown:?}"
     );
-    let out = super::set_paused(&mut p, &Actor::Person, None, true).unwrap();
+    let out = super::set_paused(&p, &Actor::Person, None, true).unwrap();
     assert_eq!(out.text, "paused: heron, wren\n  heron finishes I-1");
     assert_eq!(
         out.json["finishing"],
@@ -971,7 +943,7 @@ fn a_pause_names_what_each_seat_finishes_and_refuses_an_unknown_seat() {
         paused(&p),
         [("heron".to_owned(), true), ("wren".to_owned(), true)]
     );
-    super::set_paused(&mut p, &Actor::Person, Some("heron"), false).unwrap();
+    super::set_paused(&p, &Actor::Person, Some("heron"), false).unwrap();
     assert_eq!(
         paused(&p),
         [("heron".to_owned(), false), ("wren".to_owned(), true)]

@@ -1751,24 +1751,7 @@ pub struct Error {
     pub role: Option<Role>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ErrorKind {
-    Refused,
-    Leak,
-    RoleForbids,
-    CheckFailed,
-    ChecksFailed,
-    NotAProject,
-    AlreadyAProject,
-    Config,
-    UnknownAgent,
-    NoActor,
-    Contended,
-    Store,
-    Io,
-    Other,
-}
+pub use ris_core::primitives::ErrorKind;
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Hit {
@@ -2062,6 +2045,8 @@ pub struct ProgressEvent {
 /// Every command, as its subcommand path, with the schema of its
 /// `data`. A stream's entry is the data of one line. A command not
 /// listed here has no schema, which a test refuses.
+// Mutable by interface: `schemars::SchemaGenerator::subschema_for` takes
+// the generator through `&mut self`, as it gathers the definitions.
 pub fn commands(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
     vec![
         ("init", g.subschema_for::<Init>()),
@@ -2150,6 +2135,8 @@ pub fn data_name(command: &str) -> String {
 /// schema. Each is under `$defs` as `page.<name>`. A page's document is
 /// not an envelope: it is built for the page, not printed by a
 /// command.
+// Mutable by interface: `schemars::SchemaGenerator::subschema_for` takes
+// the generator through `&mut self`, as it gathers the definitions.
 pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
     vec![
         ("progress", g.subschema_for::<Progress>()),
@@ -2162,48 +2149,56 @@ pub fn pages(g: &mut SchemaGenerator) -> Vec<(&'static str, Schema)> {
 
 /// The JSON Schema of the `--json` contract, format 1.
 pub fn document() -> Value {
+    // Mutable by interface: `schemars::SchemaGenerator::subschema_for`
+    // and `take_definitions` take the generator through `&mut self`.
     let mut g = SchemaSettings::draft2020_12()
         .for_serialize()
         .into_generator();
     let commands = commands(&mut g);
     let pages = pages(&mut g);
     let error = g.subschema_for::<Error>();
-    let mut defs = g.take_definitions(true);
-    let mut any = Vec::new();
-    for (command, schema) in commands {
-        let name = data_name(command);
-        any.push(json!({ "$ref": format!("#/$defs/{name}") }));
-        defs.insert(name, schema.to_value());
-    }
-    for (page, schema) in pages {
-        defs.insert(format!("page.{page}"), schema.to_value());
-    }
-    defs.insert(
-        "envelope.success".to_owned(),
-        json!({
-            "description": "A successful outcome. `data` is the command's own: `#/$defs/data.<command>`.",
-            "type": "object",
-            "properties": {
-                "format": { "const": JSON_FORMAT },
-                "ok": { "const": true },
-                "data": { "anyOf": any },
-            },
-            "required": ["format", "ok", "data"],
-        }),
-    );
-    defs.insert(
-        "envelope.failure".to_owned(),
-        json!({
-            "description": "A failure. The exit status is not zero.",
-            "type": "object",
-            "properties": {
-                "format": { "const": JSON_FORMAT },
-                "ok": { "const": false },
-                "error": error,
-            },
-            "required": ["format", "ok", "error"],
-        }),
-    );
+    let gathered = g.take_definitions(true);
+    let data: Vec<(String, Value)> = commands
+        .into_iter()
+        .map(|(command, schema)| (data_name(command), schema.to_value()))
+        .collect();
+    let any: Vec<Value> = data
+        .iter()
+        .map(|(name, _)| json!({ "$ref": format!("#/$defs/{name}") }))
+        .collect();
+    let drawn = pages
+        .into_iter()
+        .map(|(page, schema)| (format!("page.{page}"), schema.to_value()));
+    let success = json!({
+        "description": "A successful outcome. `data` is the command's own: `#/$defs/data.<command>`.",
+        "type": "object",
+        "properties": {
+            "format": { "const": JSON_FORMAT },
+            "ok": { "const": true },
+            "data": { "anyOf": any },
+        },
+        "required": ["format", "ok", "data"],
+    });
+    let failure = json!({
+        "description": "A failure. The exit status is not zero.",
+        "type": "object",
+        "properties": {
+            "format": { "const": JSON_FORMAT },
+            "ok": { "const": false },
+            "error": error,
+        },
+        "required": ["format", "ok", "error"],
+    });
+    let envelopes = [
+        ("envelope.success".to_owned(), success),
+        ("envelope.failure".to_owned(), failure),
+    ];
+    let defs: serde_json::Map<String, Value> = gathered
+        .into_iter()
+        .chain(data)
+        .chain(drawn)
+        .chain(envelopes)
+        .collect();
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": format!("ris --json, format {JSON_FORMAT}"),
@@ -2224,9 +2219,8 @@ pub fn document() -> Value {
 /// The document as it is committed and printed: indented, with a final
 /// newline.
 pub fn text() -> String {
-    let mut s = serde_json::to_string_pretty(&document()).expect("a JSON value");
-    s.push('\n');
-    s
+    let s = serde_json::to_string_pretty(&document()).expect("a JSON value");
+    format!("{s}\n")
 }
 
 #[cfg(test)]

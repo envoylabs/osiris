@@ -19,21 +19,21 @@ use crate::{
     DecisionWording,
 };
 
-/// `ris eli5`: a decision's full case.
-pub(crate) fn eli5(p: &Project, decision: DecisionId) -> Result<Output, CliError> {
+/// `ris eli5`: a decision's full case, written with `styling`.
+pub(crate) fn eli5(
+    p: &Project,
+    decision: DecisionId,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
     let l = p.load()?;
     let d = l.state.decisions.get(&decision).ok_or(CliError::Refused(
         ris_core::Refusal::UnknownDecision(decision),
     ))?;
-    Ok(render::eli5(&l, d))
+    Ok(render::eli5(&l, d, styling))
 }
 
 /// `ris decision explain`: attach the full case to an open decision.
-pub(crate) fn explain(
-    p: &mut Project,
-    actor: &Actor,
-    e: &DecisionExplain,
-) -> Result<Output, CliError> {
+pub(crate) fn explain(p: &Project, actor: &Actor, e: &DecisionExplain) -> Result<Output, CliError> {
     let case = case(p, &e.case)?;
     p.run(&Command::Explain {
         decision: e.decision,
@@ -68,7 +68,7 @@ fn case(p: &Project, c: &DecisionCase) -> Result<Case, CliError> {
         summary: p.text("summary", &c.summary)?,
         pros: points(p, "pro", &c.pros)?,
         cons: points(p, "con", &c.cons)?,
-        why: p.text("why", &c.why)?,
+        why: p.text("why", &c.reason)?,
     })
 }
 
@@ -87,7 +87,7 @@ fn wording(p: &Project, w: &DecisionWording) -> Result<(Text, Vec<Text>), CliErr
 /// `ris decision send-back`: the person sends an open decision back to
 /// its raiser as unclear.
 pub(crate) fn send_back(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     decision: DecisionId,
     unclear: &str,
@@ -110,11 +110,7 @@ pub(crate) fn send_back(
 
 /// `ris decision rewrite`: the raiser writes a decision sent back to it
 /// again, and it is back in the person's queue.
-pub(crate) fn rewrite(
-    p: &mut Project,
-    actor: &Actor,
-    r: &DecisionRewrite,
-) -> Result<Output, CliError> {
+pub(crate) fn rewrite(p: &Project, actor: &Actor, r: &DecisionRewrite) -> Result<Output, CliError> {
     let (question, options) = wording(p, &r.wording)?;
     let case = case(p, &r.case)?;
     p.run(&Command::Rewrite {
@@ -159,19 +155,19 @@ fn points(p: &Project, field: &str, list: &[String]) -> Result<Vec<(usize, Text)
 
 /// `ris decision raise`: a mechanical decision is taken at once; a
 /// substantive one is queued for the person and sets its item aside.
-pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result<Output, CliError> {
+pub(crate) fn raise(p: &Project, actor: &Actor, d: &DecisionRaise) -> Result<Output, CliError> {
     let class = if d.substantive {
         DecisionClass::Substantive
     } else {
         DecisionClass::Mechanical
     };
-    if class == DecisionClass::Mechanical && d.rationale.trim().is_empty() {
+    if class == DecisionClass::Mechanical && d.reason.trim().is_empty() {
         return Err(CliError::Other(
-            "a mechanical decision needs --rationale: it is taken at once".into(),
+            "a mechanical decision needs --reason: it is taken at once".into(),
         ));
     }
     let (question, options) = wording(p, &d.wording)?;
-    let rationale = p.text("rationale", &d.rationale)?;
+    let rationale = p.text("rationale", &d.reason)?;
     let raised = p.run(&Command::DecisionRaise {
         by: actor.clone(),
         about: d.about,
@@ -187,7 +183,7 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
         }
         raised => raised?,
     };
-    let id = *l.state.decisions.keys().last().expect("just raised");
+    let id = *l.state.decisions.last().expect("just raised").0;
     let text = match class {
         DecisionClass::Mechanical => format!("{id} taken: option {}", d.wording.recommend),
         DecisionClass::Substantive => format!(
@@ -203,8 +199,9 @@ pub(crate) fn raise(p: &mut Project, actor: &Actor, d: &DecisionRaise) -> Result
 /// The refusal of a decision `actor` raised, for the `faults` in how it
 /// is written, once the log records that it was refused: the record is
 /// what `ris metrics` counts. Where the record cannot be written, that
-/// failure is the error.
-fn refused_as_written(p: &mut Project, actor: &Actor, faults: Vec<Fault>) -> CliError {
+/// failure is the error. The raise was refused, so the process has
+/// appended nothing before this write.
+fn refused_as_written(p: &Project, actor: &Actor, faults: Vec<Fault>) -> CliError {
     let recorded = p.run(&Command::RaiseRefused {
         by: actor.clone(),
         points: faults.iter().map(|fault| fault.point).unique().collect(),
@@ -218,7 +215,7 @@ fn refused_as_written(p: &mut Project, actor: &Actor, faults: Vec<Fault>) -> Cli
 /// `ris decision read`: an auditor records its reading of a queued
 /// decision, passed or with the points it fails; a failed one goes to
 /// the decision's raiser as a finding.
-pub(crate) fn read(p: &mut Project, actor: &Actor, r: &DecisionRead) -> Result<Output, CliError> {
+pub(crate) fn read(p: &Project, actor: &Actor, r: &DecisionRead) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
     let verdict = match &r.finding {
         Some(finding) => Verdict::Failed {
@@ -273,11 +270,7 @@ pub(crate) fn follow_ups(p: &Project) -> Result<Output, CliError> {
 }
 
 /// `ris decision follow`: take a decision's follow-up.
-pub(crate) fn follow(
-    p: &mut Project,
-    actor: &Actor,
-    decision: DecisionId,
-) -> Result<Output, CliError> {
+pub(crate) fn follow(p: &Project, actor: &Actor, decision: DecisionId) -> Result<Output, CliError> {
     let (l, _) = p.run(&Command::FollowUpTake {
         decision,
         by: actor.clone(),
@@ -288,14 +281,14 @@ pub(crate) fn follow(
         format!(
             "{decision} follow-up taken; `ris eli5 {decision}` gives it in full\n  \
              next: add what carries it out with `ris item add --carries {decision}`, then \
-             `ris decision followed {decision} --item I-n`, or `--none \"<why>\"`"
+             `ris decision followed {decision} --item I-n`, or `--none --reason \"<why>\"`"
         ),
     ))
 }
 
 /// `ris decision unfollow`: give a held follow-up back to the queue.
 pub(crate) fn unfollow(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     decision: DecisionId,
 ) -> Result<Output, CliError> {
@@ -313,11 +306,11 @@ pub(crate) fn unfollow(
 /// `ris decision followed`: record the items that carry a decision
 /// out, or that none is needed and why.
 pub(crate) fn followed(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     f: &DecisionFollowed,
 ) -> Result<Output, CliError> {
-    let why = f.none.as_deref().map(|w| p.text("why", w)).transpose()?;
+    let why = f.reason.as_deref().map(|w| p.text("why", w)).transpose()?;
     let (l, _) = p.run(&Command::FollowUpRecord {
         decision: f.decision,
         by: actor.clone(),
@@ -337,19 +330,24 @@ pub(crate) fn followed(
 }
 
 /// `ris decide` with no decision: walk the queue of open substantive
-/// decisions, or with `json` print it.
-pub(crate) fn queue(p: &mut Project, actor: &Actor, json: bool) -> Result<Output, CliError> {
+/// decisions, written with `styling`, or with `json` print it.
+pub(crate) fn queue(
+    p: &Project,
+    actor: &Actor,
+    json: bool,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
     if json {
         Ok(ris::decide::queue_output(&p.load()?))
     } else {
-        ris::decide::walk_stdin(p, actor)
+        ris::decide::walk_stdin(p, actor, styling)
     }
 }
 
 /// `ris decide <decision>`: take it, as one of its options (`choose`)
 /// or as an answer of the person's own (`other`).
 pub(crate) fn decide(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     decision: DecisionId,
     choose: Option<usize>,

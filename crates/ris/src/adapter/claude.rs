@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use ris_core::ids::ItemId;
 
+use itertools::Itertools;
 use serde_json::{Value, json};
 
 use super::{Adapter, Inputs, Used, json_lines};
@@ -149,27 +150,29 @@ pub fn tool_names() -> Vec<&'static str> {
 /// The tool permissions for a role: the built-in list, the project's
 /// check commands for a writing seat, then the configured additions.
 pub fn allowlist(role: Role, checks: &ChecksConfig, extra: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = READ.iter().map(|s| (*s).to_owned()).collect();
-    match role {
-        Role::Lead | Role::Builder => {
-            out.extend(WRITE.iter().map(|s| (*s).to_owned()));
-            out.extend(
+    let own: Vec<String> = match role {
+        Role::Lead | Role::Builder => READ
+            .iter()
+            .chain(WRITE)
+            .map(|s| (*s).to_owned())
+            .chain(
                 checks
                     .checks
                     .values()
                     .map(|c| format!("Bash({})", c.command)),
-            );
-        }
-        Role::Auditor => out.extend(AUDIT.iter().map(|s| (*s).to_owned())),
+            )
+            .collect(),
+        Role::Auditor => READ.iter().chain(AUDIT).map(|s| (*s).to_owned()).collect(),
         // Reading and `ris` only: everything it does goes through ris.
-        Role::Advisor => {}
-    }
-    for e in extra {
-        if !out.contains(e) {
-            out.push(e.clone());
-        }
-    }
-    out
+        Role::Advisor => READ.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let added: Vec<String> = extra
+        .iter()
+        .filter(|e| !own.contains(e))
+        .unique()
+        .cloned()
+        .collect();
+    own.into_iter().chain(added).collect()
 }
 
 /// Claude Code's sandbox settings, as JSON: on, with no way out,
@@ -229,7 +232,9 @@ pub fn claude_args(
     reasoning: &str,
     person_setup: bool,
 ) -> Vec<String> {
-    let mut args: Vec<String> = [
+    let allowed = allow.join(",");
+    let denied = deny.join(",");
+    let fixed = [
         "-p",
         prompt,
         "--output-format",
@@ -240,27 +245,24 @@ pub fn claude_args(
         "--permission-prompts",
         "none",
         "--allowedTools",
-    ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect();
-    args.push(allow.join(","));
-    if !deny.is_empty() {
-        args.push("--disallowedTools".into());
-        args.push(deny.join(","));
-    }
-    args.push("--settings".into());
-    args.push(settings.to_owned());
-    if let Some(m) = model {
-        args.push("--model".into());
-        args.push(m.to_owned());
-    }
-    args.push("--effort".into());
-    args.push(reasoning.to_owned());
-    if !person_setup {
-        args.extend(WITHOUT_PERSON_SETUP.iter().map(|a| (*a).to_owned()));
-    }
-    args
+        &allowed,
+    ];
+    let deny_args = (!deny.is_empty()).then_some(["--disallowedTools", &denied]);
+    let model_args = model.map(|m| ["--model", m]);
+    let setup_args: &[&str] = if person_setup {
+        &[]
+    } else {
+        WITHOUT_PERSON_SETUP
+    };
+    fixed
+        .into_iter()
+        .chain(deny_args.into_iter().flatten())
+        .chain(["--settings", settings])
+        .chain(model_args.into_iter().flatten())
+        .chain(["--effort", reasoning])
+        .chain(setup_args.iter().copied())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// One line of a run's output as text: Claude Code's stream JSON turned

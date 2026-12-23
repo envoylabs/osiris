@@ -30,7 +30,10 @@ pub use run::{Run, Spawned, describe, exited, finish, finish_within, stop};
 #[allow(unused_imports)]
 pub use seat::{run_described, until_seats};
 #[allow(unused_imports)]
-pub use sources::{Call, Called, calls, nodes, parse_rust, rust_sources, test_sources, tests_dir};
+pub use sources::{
+    Call, Called, calls, crate_sources, found_in, named_from, nodes, parse_rust, places, read_from,
+    read_test_sources, rust_sources, tests_dir, workspace_crates, workspace_root,
+};
 #[allow(unused_imports)]
 pub use stand_in::stand_in;
 

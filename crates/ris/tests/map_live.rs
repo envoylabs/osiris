@@ -148,11 +148,25 @@ fn latest(follower: &Follower) -> Value {
     doc
 }
 
-/// One look that succeeds: whether it built the document.
-fn built(follower: &mut Follower) -> bool {
+/// One look that succeeds: the follower after it, and whether it built
+/// the document.
+fn looked(follower: Follower) -> (Follower, bool) {
+    let (follower, built) = follower.looked(Moment::now());
+    (follower, built.unwrap_or_else(|e| panic!("a look: {e}")))
+}
+
+/// The follower after a look that built the document.
+fn built(follower: Follower) -> Follower {
+    let (follower, built) = looked(follower);
+    assert!(built, "the look built nothing");
     follower
-        .look(Moment::now())
-        .unwrap_or_else(|e| panic!("a look: {e}"))
+}
+
+/// The follower after a look that built nothing, which is `why`.
+fn unbuilt(follower: Follower, why: &str) -> Follower {
+    let (follower, built) = looked(follower);
+    assert!(!built, "{why}");
+    follower
 }
 
 /// The document says when it was last looked at and found still the
@@ -161,9 +175,10 @@ fn built(follower: &mut Follower) -> bool {
 #[test]
 fn a_look_that_builds_nothing_still_says_the_document_was_looked_at() {
     let dir = setup("looked");
-    let mut follower = Follower::new(Project::open(&dir).unwrap());
+    let follower = Follower::new(Project::open(&dir).unwrap());
     let t = Moment::now();
-    assert!(follower.look(t).unwrap());
+    let (follower, built) = follower.looked(t);
+    assert!(built.unwrap());
     let first = latest(&follower);
     assert_eq!(first["looked_at"], first["built_at"]);
     assert_eq!(
@@ -173,20 +188,19 @@ fn a_look_that_builds_nothing_still_says_the_document_was_looked_at() {
 
     // Soon after, nothing is said: the page is handed the same text.
     let handed = follower.latest().get();
-    assert!(!follower.look(t + Duration::from_secs(1)).unwrap());
+    let (follower, built) = follower.looked(t + Duration::from_secs(1));
+    assert!(!built.unwrap());
     assert_eq!(follower.latest().get(), handed);
 
     // Once the bound has passed, a look says so, and builds nothing.
-    assert!(!follower.look(t + ris::progress::STALE).unwrap());
+    let (follower, built) = follower.looked(t + ris::progress::STALE);
+    assert!(!built.unwrap());
     let later = latest(&follower);
     assert!(later["looked_at"].as_u64() >= first["looked_at"].as_u64());
     assert_eq!(later["built_at"], first["built_at"]);
     let handed = follower.latest().get();
-    assert!(
-        !follower
-            .look(t + ris::progress::STALE + Duration::from_secs(1))
-            .unwrap()
-    );
+    let (follower, built) = follower.looked(t + ris::progress::STALE + Duration::from_secs(1));
+    assert!(!built.unwrap());
     assert_eq!(follower.latest().get(), handed);
 }
 
@@ -199,28 +213,31 @@ fn a_changed_main_line_reaches_the_map_with_no_new_follower() {
     let dir = setup("main-line");
     open_phase(&dir, "the work");
     merge_an_item(&dir, 1, "work.rs");
-    let mut follower = Follower::new(Project::open(&dir).unwrap());
-    assert!(built(&mut follower));
+    let follower = Follower::new(Project::open(&dir).unwrap());
+    let follower = built(follower);
     let before = latest(&follower);
     assert_eq!(before["totals"]["changed"], 1, "{before}");
     assert_eq!(before["base"], git(&dir, &["rev-parse", "main"]));
-    assert!(!built(&mut follower), "nothing has changed");
+    let follower = unbuilt(follower, "nothing has changed");
 
     git(&dir, &["branch", "trunk", "phase/P-1"]);
     let config = dir.join(".osiris/config.toml");
     let written = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("main_line = \"trunk\"\n{written}")).unwrap();
-    assert!(built(&mut follower), "a changed main line builds the map");
+    let follower = built(follower);
     let after = latest(&follower);
     assert_eq!(after["base"], git(&dir, &["rev-parse", "trunk"]));
     assert_eq!(after["totals"]["changed"], 0, "{after}");
-    assert!(!built(&mut follower), "read once");
+    let follower = unbuilt(follower, "read once");
 
     // Bytes that are not UTF-8: the map keeps the last good main line.
-    let mut bytes = format!("main_line = \"main\"\n{written}").into_bytes();
-    bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    let bytes = [
+        format!("main_line = \"main\"\n{written}").as_bytes(),
+        &[0xff, 0xfe, b'\n'],
+    ]
+    .concat();
     fs::write(&config, bytes).unwrap();
-    built(&mut follower);
+    let (follower, _) = looked(follower);
     assert_eq!(
         latest(&follower)["base"],
         git(&dir, &["rev-parse", "trunk"])
@@ -230,23 +247,23 @@ fn a_changed_main_line_reaches_the_map_with_no_new_follower() {
 #[test]
 fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     let dir = setup("follow");
-    let mut follower = Follower::new(Project::open(&dir).unwrap());
+    let follower = Follower::new(Project::open(&dir).unwrap());
 
     // No phase is open: the first look builds a document that says so
     // and holds no map.
-    assert!(built(&mut follower));
+    let follower = built(follower);
     let none = latest(&follower);
     assert_eq!(none["open"], false);
     for key in ["phase", "tip", "nodes", "diffs"] {
         assert!(none.get(key).is_none(), "{key} with no phase open: {none}");
     }
     assert!(none["built_at"].as_u64().unwrap() > 0);
-    assert!(!built(&mut follower), "nothing has changed");
+    let follower = unbuilt(follower, "nothing has changed");
 
     // A phase opens: it is followed, at its branch's tip, which no merge
     // put there.
     open_phase(&dir, "the work");
-    assert!(built(&mut follower));
+    let follower = built(follower);
     let opened = latest(&follower);
     assert_eq!(opened["open"], true);
     assert_eq!(opened["phase"], "P-1");
@@ -259,7 +276,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
 
     // A merge moves the document to the new tip and names its item.
     merge_an_item(&dir, 1, "work.rs");
-    assert!(built(&mut follower));
+    let follower = built(follower);
     let merged = latest(&follower);
     let tip = git(&dir, &["rev-parse", "phase/P-1"]);
     assert_ne!(merged["tip"], opened["tip"]);
@@ -267,7 +284,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
     assert_eq!(merged["tip_item"], "I-1");
     assert_eq!(merged["tip_merged_at"], merge_recorded_at(&dir, "I-1"));
     assert_eq!(merged["totals"]["changed"], 1, "{merged}");
-    assert!(!built(&mut follower));
+    let follower = unbuilt(follower, "nothing the map shows has changed");
 
     // A claim and a message move the log and not the map: nothing is
     // built, and the document the page is handed is the same text.
@@ -280,7 +297,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
             agent: heron(),
         },
     );
-    assert!(!built(&mut follower), "a claim does not rebuild the map");
+    let follower = unbuilt(follower, "a claim does not rebuild the map");
     record(
         &dir,
         &Step::MessageSend {
@@ -291,7 +308,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
             body: text(&dir, "how is it going?"),
         },
     );
-    assert!(!built(&mut follower), "a message does not rebuild the map");
+    let follower = unbuilt(follower, "a message does not rebuild the map");
     assert_eq!(follower.latest().get(), before);
 
     // A recorded judgement rebuilds it with the tip unchanged, and the
@@ -305,7 +322,7 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
             why: text(&dir, "read it first"),
         },
     );
-    assert!(built(&mut follower));
+    let follower = built(follower);
     let judged = latest(&follower);
     assert_eq!(judged["tip"], tip.as_str());
     assert_eq!(judged["tip_item"], "I-1");
@@ -316,11 +333,11 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
         "the judgement is on the map"
     );
     assert!(!merged.to_string().contains("read it first"));
-    assert!(!built(&mut follower));
+    let follower = unbuilt(follower, "nothing the map shows has changed");
 
     // The phase closes: the document says none is open, and holds no map.
     record(&dir, &Step::PhaseClose);
-    assert!(built(&mut follower));
+    let follower = built(follower);
     let closed = latest(&follower);
     assert_eq!(closed["open"], false);
     assert!(closed.get("nodes").is_none(), "{closed}");
@@ -330,29 +347,29 @@ fn the_map_is_built_again_only_when_what_it_shows_has_changed() {
 fn a_failed_build_keeps_the_last_document_and_carries_the_error() {
     let dir = setup("failed");
     open_phase(&dir, "the work");
-    let mut follower = Follower::new(Project::open(&dir).unwrap());
-    assert!(built(&mut follower));
+    let follower = Follower::new(Project::open(&dir).unwrap());
+    let follower = built(follower);
     let good = latest(&follower);
     assert_eq!(good["look_error"], Value::Null);
 
     // The repository is put out of git's reach: the map cannot be built.
     let (there, away) = (dir.join(".git"), dir.join("git-away"));
     fs::rename(&there, &away).unwrap();
-    let failed = follower
-        .look(Moment::now())
-        .expect_err("no map without a repository");
+    let (follower, failed) = follower.looked(Moment::now());
+    let failed = failed.expect_err("no map without a repository");
     let kept = latest(&follower);
     assert_eq!(kept["look_error"], failed.to_string().as_str());
     assert_eq!(kept["tip"], good["tip"], "the last document stands");
     assert_eq!(kept["built_at"], good["built_at"]);
     assert_eq!(kept["nodes"], good["nodes"]);
     // It fails again while the cause stands, and still carries why.
-    assert!(follower.look(Moment::now()).is_err());
+    let (follower, again) = follower.looked(Moment::now());
+    assert!(again.is_err());
     assert_ne!(latest(&follower)["look_error"], Value::Null);
 
     // The repository back as it was: what the document shows is what is
     // there, so nothing is built, and the error no longer stands.
     fs::rename(&away, &there).unwrap();
-    assert!(!built(&mut follower));
+    let follower = unbuilt(follower, "nothing the map shows has changed");
     assert_eq!(latest(&follower), good);
 }

@@ -300,7 +300,7 @@ fn the_map_of_a_phase_is_read_from_git_while_it_is_open_and_once_it_is_closed() 
             "src/store.rs",
             "--risk",
             "high",
-            "--why",
+            "--reason",
             "why",
         ],
     );
@@ -320,7 +320,7 @@ fn the_map_of_a_phase_is_read_from_git_while_it_is_open_and_once_it_is_closed() 
             "src/net.rs",
             "--risk",
             "high",
-            "--why",
+            "--reason",
             "opens a socket with no timeout",
         ],
     );

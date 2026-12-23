@@ -1286,6 +1286,16 @@
           "type": "string"
         },
         {
+          "const": "SupervisorStarted",
+          "description": "Recording a supervisor taking the lock for its first round.",
+          "type": "string"
+        },
+        {
+          "const": "SupervisorEnded",
+          "description": "Recording the reason a supervisor exited.",
+          "type": "string"
+        },
+        {
           "const": "WorkBegin",
           "description": "Recording that a worker began an item's checks or its merge.",
           "type": "string"
@@ -1475,6 +1485,31 @@
           "type": "string"
         }
       ]
+    },
+    "Covers": {
+      "description": "What a phase's total of its items' times to a point covers.",
+      "properties": {
+        "items": {
+          "description": "How many of the phase's items the sum is over.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "How many it leaves out, by reason: `retired`, `superseded`,\n`not_finished`, `not_merged`, or `no_time` for an item that\nreached the point with no event time to measure by. A reason no\nitem has is not listed.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "items",
+        "left_out"
+      ],
+      "type": "object"
     },
     "Decide": {
       "anyOf": [
@@ -5181,6 +5216,26 @@
       ],
       "type": "string"
     },
+    "Queued": {
+      "description": "A seat with something in its queue and no run.",
+      "properties": {
+        "queue": {
+          "description": "What is in its queue, by id or review kind, as\n`crate::wait::queue` lists it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "seat": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seat",
+        "queue"
+      ],
+      "type": "object"
+    },
     "RaisedByReview": {
       "description": "An item a review of the phase added for what it found.",
       "properties": {
@@ -8277,6 +8332,47 @@
         },
         {
           "additionalProperties": false,
+          "description": "A supervisor acquired the lock for its first round.",
+          "properties": {
+            "event": {
+              "const": "supervisor_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A supervisor ended for the recorded reason.",
+          "properties": {
+            "event": {
+              "const": "supervisor_ended",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/SupervisorEnd"
+            },
+            "started": {
+              "description": "Sequence of this supervisor's start, when recorded.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A merge that was asked for left the line of merges with the\nmerge neither made nor refused for a recorded reason: its process\nis gone, or it could not be set up.",
           "properties": {
             "event": {
@@ -9552,11 +9648,92 @@
         "due": {
           "description": "A seat is due to run or waits to be started again, which no one\ndoes while the supervisor is not alive: one is running, brought\nup and not started yet, waits for more work, or has checks or a\nmerge running.",
           "type": "boolean"
+        },
+        "last_end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SupervisorEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest recorded exit when the supervisor is down."
+        },
+        "latest_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SupervisorRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest recorded lock owner while down, with its own exit if recorded."
+        },
+        "queued": {
+          "description": "The seats the supervisor starts that neither run nor are paused\nand have something in their queue, in the configuration's order:\nwork that waits for a seat to be started, which `ris up` starts.",
+          "items": {
+            "$ref": "#/$defs/Queued"
+          },
+          "type": "array"
         }
       },
       "required": [
         "alive",
-        "due"
+        "due",
+        "queued"
+      ],
+      "type": "object"
+    },
+    "SupervisorEnd": {
+      "description": "Why a supervisor process ended.",
+      "oneOf": [
+        {
+          "enum": [
+            "nothing_left",
+            "another_alive",
+            "handed_over"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "error": {
+              "$ref": "#/$defs/ErrorKind"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SupervisorRun": {
+      "properties": {
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SupervisorEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The matching exit, or null if none was recorded."
+        },
+        "started": {
+          "description": "Sequence of the owner's start event.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "started",
+        "end"
       ],
       "type": "object"
     },
@@ -9781,11 +9958,19 @@
           "minimum": 0,
           "type": "integer"
         },
+        "to_done_covers": {
+          "$ref": "#/$defs/Covers"
+        },
         "to_done_ms": {
-          "$ref": "#/$defs/Measure"
+          "$ref": "#/$defs/Measure",
+          "description": "The sum over the phase's items that have finished; not known\nonly where none has."
+        },
+        "to_merge_covers": {
+          "$ref": "#/$defs/Covers"
         },
         "to_merge_ms": {
-          "$ref": "#/$defs/Measure"
+          "$ref": "#/$defs/Measure",
+          "description": "The sum over the phase's items that have merged; not known only\nwhere none has."
         },
         "to_phase_close_ms": {
           "$ref": "#/$defs/Measure"
@@ -9797,7 +9982,9 @@
       "required": [
         "output_tokens",
         "to_done_ms",
+        "to_done_covers",
         "to_merge_ms",
+        "to_merge_covers",
         "to_phase_close_ms",
         "to_push_ms",
         "failed_checks",

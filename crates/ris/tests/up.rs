@@ -174,6 +174,7 @@ fn lock_owned(path: &std::path::Path) -> bool {
 /// A failing test must not leave agents running in the background:
 /// they would outlive it and slow every later run.
 impl Drop for Rig {
+    // Mutable by interface: `Drop::drop` requires a mutable receiver.
     fn drop(&mut self) {
         self.stop_all();
     }
@@ -285,12 +286,13 @@ const WAITING_AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
 #[test]
 fn a_wait_ends_as_soon_as_its_condition_holds() {
     let start = Instant::now();
-    let mut looks = 0;
+    // Mutable by interface: `Iterator::next` takes a mutable iterator
+    // to supply the next scripted answer when the wait calls its predicate.
+    let mut answers = [false, false, true].into_iter();
     common::until("the third look", || {
-        looks += 1;
-        looks == 3
+        answers.next().expect("looked past success")
     });
-    assert_eq!(looks, 3);
+    assert_eq!(answers.len(), 0, "returned before the third look");
     assert!(start.elapsed() < common::DEADLINE);
 }
 
@@ -715,10 +717,8 @@ fn a_supervisor_started_again_records_a_run_that_ended_without_it_and_starts_the
     // gone and a seat as due, which `supervisor_line` says is left
     // unstarted.
     let v: Value = serde_json::from_slice(&rig.ris(None, &["--json", "status"]).stdout).unwrap();
-    assert_eq!(
-        v["data"]["supervisor"],
-        serde_json::json!({"alive": false, "due": true})
-    );
+    assert_eq!(v["data"]["supervisor"]["alive"], false);
+    assert_eq!(v["data"]["supervisor"]["due"], true);
 
     // Up starts a supervisor again, which records the run's stop and
     // starts the seat it was brought up.
@@ -808,10 +808,8 @@ fn summary_says_when_no_seat_is_running() {
     assert_eq!(rook["running"], false, "{rook}");
     assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
     assert_eq!(rook["next"], "ris up rook", "{rook}");
-    assert_eq!(
-        v["data"]["supervisor"],
-        serde_json::json!({"alive": false, "due": true})
-    );
+    assert_eq!(v["data"]["supervisor"]["alive"], false);
+    assert_eq!(v["data"]["supervisor"]["due"], true);
 }
 
 /// A run whose agent tool cannot be run is reported as stopped, with
@@ -1290,11 +1288,8 @@ fn forge(repo: &std::path::Path, structures: Vec<Structure>) {
     // Stamped with the time of the log's head, so that the test reads no
     // clock: the entries follow it, as a seat's would.
     let at = l.log.last().map_or(0, |e| e.at);
-    let events = seal(&l.state, effects, at, || Salt([7; 16]));
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`.
-    let mut store =
-        ris_store_sqlite::SqliteStore::open(&repo.join(".osiris/store.sqlite")).unwrap();
+    let events = seal(&l.state, effects, at, |_| Salt([7; 16]));
+    let store = ris_store_sqlite::SqliteStore::open(&repo.join(".osiris/store.sqlite")).unwrap();
     store.append(&events).unwrap();
 }
 

@@ -97,7 +97,7 @@ pub fn failed_lines(failed: &[schema::AfterMergeRun]) -> String {
         .join("\n");
     format!(
         "{each}\n  next: read the failure (`ris show E-n`) and find the merge at fault among those named; \
-         record a higher risk for its files (`ris audit --file <path> --risk high --why \"...\"`) and send \
+         record a higher risk for its files (`ris audit --file <path> --risk high --reason \"...\"`) and send \
          its author the finding (`ris send <author> --kind finding --about I-n \"...\"`); where no one merge \
          is the cause, add an item for it (`ris item add \"...\"`)"
     )

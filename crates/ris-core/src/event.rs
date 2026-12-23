@@ -48,7 +48,17 @@ use crate::text::Text;
 pub const FORMAT_VERSION: u16 = 3;
 
 /// Random bytes the shell supplies for each event's text hash. Deleted
-/// with the text, so a short text cannot be recovered by guessing.
+/// with the text, so a short text cannot be recovered by guessing. Its
+/// schema is the stored string's, as for the ids (`crate::ids`).
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(
+        with = "String",
+        description = "An event's salt: 32 lowercase hex characters.",
+        extend("pattern" = "^[0-9a-f]{32}$")
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Salt(pub [u8; 16]);
 
@@ -197,6 +207,15 @@ pub enum Structure {
     MergeAsked {
         item: ItemId,
         seat: AgentName,
+    },
+    /// A supervisor acquired the lock for its first round.
+    SupervisorStarted,
+    /// A supervisor ended for the recorded reason.
+    SupervisorEnded {
+        /// Sequence of this supervisor's start, when recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<u64>,
+        reason: crate::primitives::SupervisorEnd,
     },
     /// A merge that was asked for left the line of merges with the
     /// merge neither made nor refused for a recorded reason: its process
@@ -566,10 +585,12 @@ impl Event {
     }
 
     /// Remove the text and its salt. The chain hash is unchanged.
-    pub fn redacted(mut self) -> Self {
-        self.salt = None;
-        self.text = None;
-        self
+    pub fn redacted(self) -> Self {
+        Self {
+            salt: None,
+            text: None,
+            ..self
+        }
     }
 
     /// One text field, if the event still has its text.
@@ -588,12 +609,12 @@ fn canonical<T: Serialize>(value: &T) -> Vec<u8> {
 }
 
 fn digest(domain: &str, parts: &[&[u8]]) -> Hash {
-    let mut h = Sha256::new();
-    h.update(domain.as_bytes());
-    for part in parts {
-        h.update((part.len() as u64).to_be_bytes());
-        h.update(part);
-    }
+    let h = parts
+        .iter()
+        .fold(Sha256::new_with_prefix(domain.as_bytes()), |h, part| {
+            h.chain_update((part.len() as u64).to_be_bytes())
+                .chain_update(part)
+        });
     Hash(h.finalize().into())
 }
 
@@ -646,18 +667,14 @@ fn hash_raw(e: &RawEvent) -> Option<Hash> {
 
 /// `PhaseOpened` to `phase_opened`.
 fn snake(s: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
+    s.chars()
+        .enumerate()
+        .flat_map(|(i, c)| {
+            let gap = (i > 0 && c.is_ascii_uppercase()).then_some('_');
+            gap.into_iter()
+                .chain(std::iter::once(c.to_ascii_lowercase()))
+        })
+        .collect()
 }
 
 /// A version-1 or version-2 structure, as stored, in version 3's form.
@@ -682,11 +699,11 @@ fn structure_from_old(json: &str) -> Option<Structure> {
             _ => None,
         }
     };
-    let mut v: Value = serde_json::from_str(json).ok()?;
-    let o = v.as_object_mut()?;
-    let event = o.get("event")?.as_str()?.to_owned();
-    for (k, val) in o.iter_mut() {
-        let new = match k.as_str() {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let o = v.as_object()?;
+    let event = o.get("event")?.as_str()?;
+    let new = |k: &str, val: &Value| -> Option<Value> {
+        Some(match k {
             "event" => json!(snake(val.as_str()?)),
             "phase" => id("P", val)?,
             "item" => id("I", val)?,
@@ -723,10 +740,13 @@ fn structure_from_old(json: &str) -> Option<Structure> {
                     .collect::<Option<_>>()?,
             ),
             _ => val.clone(),
-        };
-        *val = new;
-    }
-    serde_json::from_value(v).ok()
+        })
+    };
+    let upgraded = o
+        .iter()
+        .map(|(k, val)| Some((k.clone(), new(k, val)?)))
+        .collect::<Option<serde_json::Map<_, _>>>()?;
+    serde_json::from_value(Value::Object(upgraded)).ok()
 }
 
 /// Rechain a version-1 or version-2 log under the current format. The
@@ -737,66 +757,105 @@ fn structure_from_old(json: &str) -> Option<Structure> {
 /// chain and recomputed over the new one. Every hash changes: this is
 /// the one-off cost of changing the format.
 pub fn upgrade(old: &[RawEvent]) -> Result<Vec<Event>, ChainError> {
+    // Each step is made from the one before it: the chains so far, and
+    // the event the step rechained. The first step has none.
+    let first: Result<(Rechain, Option<Event>), ChainError> = Ok((Rechain::default(), None));
+    std::iter::successors(Some(first), |step| {
+        let (chains, _) = step.as_ref().ok()?;
+        let e = old.get(chains.done)?;
+        Some(rechain(chains, e).map(|(chains, event)| (chains, Some(event))))
+    })
+    .filter_map(|step| step.map(|(_, event)| event).transpose())
+    .collect()
+}
+
+/// Where an upgrade stands after the events it has rechained: how many,
+/// and the hash of the last and of the last phase report, in the old
+/// chain and in the new.
+#[derive(Clone, Copy, Default)]
+struct Rechain {
+    done: usize,
+    prev_old: Hash,
+    prev_new: Hash,
+    report_old: Hash,
+    report_new: Hash,
+}
+
+/// Verify old event `e` against the old chain as `chains` leaves it, and
+/// give it in the current format on the new chain, with the chains after
+/// it.
+fn rechain(chains: &Rechain, e: &RawEvent) -> Result<(Rechain, Event), ChainError> {
     use crate::command::report_hash;
-    let (mut prev_old, mut prev_new) = (Hash::ZERO, Hash::ZERO);
-    let (mut report_old, mut report_new) = (Hash::ZERO, Hash::ZERO);
-    let mut out = Vec::with_capacity(old.len());
-    for (index, e) in old.iter().enumerate() {
-        let expected = index as u64 + 1;
-        if e.seq != expected {
-            return Err(ChainError::Sequence {
-                at: index,
-                expected,
-                found: e.seq,
-            });
-        }
-        let Some(hash) = hash_raw(e) else {
-            return Err(ChainError::Version {
-                seq: e.seq,
-                version: e.version,
-            });
-        };
-        if e.prev != prev_old {
-            return Err(ChainError::Link { seq: e.seq });
-        }
-        if hash != e.hash {
-            return Err(ChainError::Hash { seq: e.seq });
-        }
-        match (&e.salt, &e.text) {
-            (Some(salt), Some(text)) if hash_text(salt, text) != e.text_hash => {
-                return Err(ChainError::TextHash { seq: e.seq });
-            }
-            (Some(_), None) | (None, Some(_)) => {
-                return Err(ChainError::HalfRedacted { seq: e.seq });
-            }
-            _ => {}
-        }
-        let mut structure =
-            structure_from_old(&e.structure).ok_or(ChainError::Unreadable { seq: e.seq })?;
-        if let Structure::PhaseClosed { report, .. } = &mut structure {
-            if *report != report_hash(&report_old, &e.prev) {
-                return Err(ChainError::Report { seq: e.seq });
-            }
-            report_old = *report;
-            report_new = report_hash(&report_new, &prev_new);
-            *report = report_new;
-        }
-        prev_old = e.hash;
-        let hash = hash_event(&prev_new, e.at, &structure, &e.text_hash);
-        out.push(Event {
-            seq: e.seq,
-            version: FORMAT_VERSION,
-            prev: prev_new,
-            at: e.at,
-            structure,
-            text_hash: e.text_hash,
-            salt: e.salt,
-            text: e.text.clone(),
-            hash,
+    let expected = chains.done as u64 + 1;
+    if e.seq != expected {
+        return Err(ChainError::Sequence {
+            at: chains.done,
+            expected,
+            found: e.seq,
         });
-        prev_new = hash;
     }
-    Ok(out)
+    let Some(hash) = hash_raw(e) else {
+        return Err(ChainError::Version {
+            seq: e.seq,
+            version: e.version,
+        });
+    };
+    if e.prev != chains.prev_old {
+        return Err(ChainError::Link { seq: e.seq });
+    }
+    if hash != e.hash {
+        return Err(ChainError::Hash { seq: e.seq });
+    }
+    match (&e.salt, &e.text) {
+        (Some(salt), Some(text)) if hash_text(salt, text) != e.text_hash => {
+            return Err(ChainError::TextHash { seq: e.seq });
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(ChainError::HalfRedacted { seq: e.seq });
+        }
+        _ => {}
+    }
+    let old_structure =
+        structure_from_old(&e.structure).ok_or(ChainError::Unreadable { seq: e.seq })?;
+    let (structure, report_old, report_new) = match old_structure {
+        Structure::PhaseClosed { report, .. }
+            if report != report_hash(&chains.report_old, &e.prev) =>
+        {
+            return Err(ChainError::Report { seq: e.seq });
+        }
+        Structure::PhaseClosed { report, phase } => {
+            let report_new = report_hash(&chains.report_new, &chains.prev_new);
+            (
+                Structure::PhaseClosed {
+                    phase,
+                    report: report_new,
+                },
+                report,
+                report_new,
+            )
+        }
+        other => (other, chains.report_old, chains.report_new),
+    };
+    let hash = hash_event(&chains.prev_new, e.at, &structure, &e.text_hash);
+    let event = Event {
+        seq: e.seq,
+        version: FORMAT_VERSION,
+        prev: chains.prev_new,
+        at: e.at,
+        structure,
+        text_hash: e.text_hash,
+        salt: e.salt,
+        text: e.text.clone(),
+        hash,
+    };
+    let after = Rechain {
+        done: chains.done + 1,
+        prev_old: e.hash,
+        prev_new: hash,
+        report_old,
+        report_new,
+    };
+    Ok((after, event))
 }
 
 /// What verification found in a log that holds together.
@@ -810,65 +869,36 @@ pub struct Verified {
 }
 
 /// Why a log does not hold together.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, derive_more::Display)]
 pub enum ChainError {
     /// Sequence numbers must run 1, 2, 3 with no gaps.
+    #[display("event at index {at} has seq {found}, expected {expected}")]
     Sequence {
         at: usize,
         expected: u64,
         found: u64,
     },
     /// An event's `prev` is not the hash of the one before.
+    #[display("event {seq} does not link to the one before")]
     Link { seq: u64 },
     /// An event's structural part or text hash does not give its hash.
+    #[display("event {seq} does not match its hash")]
     Hash { seq: u64 },
     /// An event's text does not give its text hash.
+    #[display("event {seq}'s text does not match its text hash")]
     TextHash { seq: u64 },
     /// Text present without a salt, or a salt without text.
+    #[display("event {seq} has text without salt or salt without text")]
     HalfRedacted { seq: u64 },
     /// An event format this version cannot read.
+    #[display("event {seq} has format version {version}, which this build cannot read")]
     Version { seq: u64, version: u16 },
     /// An old event's structure could not be put in the current form.
+    #[display("event {seq}'s structure cannot be read in the current form")]
     Unreadable { seq: u64 },
     /// A phase report does not match the log it was taken over.
+    #[display("event {seq}'s report hash does not match the log before it")]
     Report { seq: u64 },
-}
-
-impl std::fmt::Display for ChainError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Sequence {
-                at,
-                expected,
-                found,
-            } => write!(
-                f,
-                "event at index {at} has seq {found}, expected {expected}"
-            ),
-            Self::Link { seq } => write!(f, "event {seq} does not link to the one before"),
-            Self::Hash { seq } => write!(f, "event {seq} does not match its hash"),
-            Self::TextHash { seq } => write!(f, "event {seq}'s text does not match its text hash"),
-            Self::HalfRedacted { seq } => {
-                write!(f, "event {seq} has text without salt or salt without text")
-            }
-            Self::Version { seq, version } => write!(
-                f,
-                "event {seq} has format version {version}, which this build cannot read"
-            ),
-            Self::Unreadable { seq } => {
-                write!(
-                    f,
-                    "event {seq}'s structure cannot be read in the current form"
-                )
-            }
-            Self::Report { seq } => {
-                write!(
-                    f,
-                    "event {seq}'s report hash does not match the log before it"
-                )
-            }
-        }
-    }
 }
 
 impl std::error::Error for ChainError {}
@@ -884,45 +914,52 @@ pub fn verify(events: &[Event]) -> Result<Verified, ChainError> {
 /// without re-reading what it has already verified. The result's `len`
 /// and `head` are the whole log's.
 pub fn verify_after(len: u64, head: Hash, events: &[Event]) -> Result<Verified, ChainError> {
-    let mut prev = head;
-    let mut missing_text = Vec::new();
-    for (at, e) in events.iter().enumerate() {
-        let expected = len + at as u64 + 1;
-        if e.seq != expected {
-            return Err(ChainError::Sequence {
-                at,
-                expected,
-                found: e.seq,
-            });
-        }
-        if e.version != FORMAT_VERSION {
-            return Err(ChainError::Version {
-                seq: e.seq,
-                version: e.version,
-            });
-        }
-        if e.prev != prev {
-            return Err(ChainError::Link { seq: e.seq });
-        }
-        if hash_event(&e.prev, e.at, &e.structure, &e.text_hash) != e.hash {
-            return Err(ChainError::Hash { seq: e.seq });
-        }
-        match (&e.salt, &e.text) {
-            (Some(salt), Some(text)) => {
-                if hash_text(salt, text) != e.text_hash {
-                    return Err(ChainError::TextHash { seq: e.seq });
-                }
-            }
-            (None, None) => missing_text.push(e.seq),
-            _ => return Err(ChainError::HalfRedacted { seq: e.seq }),
-        }
-        prev = e.hash;
-    }
+    let prevs = std::iter::once(head).chain(events.iter().map(|e| e.hash));
+    let missing_text = events
+        .iter()
+        .zip(prevs)
+        .enumerate()
+        .map(|(at, (e, prev))| verify_one(len + at as u64 + 1, at, prev, e))
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<u64>, ChainError>>()?;
     Ok(Verified {
-        head: prev,
+        head: events.last().map_or(head, |e| e.hash),
         len: len + events.len() as u64,
         missing_text,
     })
+}
+
+/// Check event `e`, at index `at` of what is verified, as event
+/// `expected` of the log, following `prev`. Its `seq` when its text has
+/// been removed.
+fn verify_one(expected: u64, at: usize, prev: Hash, e: &Event) -> Result<Option<u64>, ChainError> {
+    if e.seq != expected {
+        return Err(ChainError::Sequence {
+            at,
+            expected,
+            found: e.seq,
+        });
+    }
+    if e.version != FORMAT_VERSION {
+        return Err(ChainError::Version {
+            seq: e.seq,
+            version: e.version,
+        });
+    }
+    if e.prev != prev {
+        return Err(ChainError::Link { seq: e.seq });
+    }
+    if hash_event(&e.prev, e.at, &e.structure, &e.text_hash) != e.hash {
+        return Err(ChainError::Hash { seq: e.seq });
+    }
+    match (&e.salt, &e.text) {
+        (Some(salt), Some(text)) if hash_text(salt, text) != e.text_hash => {
+            Err(ChainError::TextHash { seq: e.seq })
+        }
+        (Some(_), Some(_)) => Ok(None),
+        (None, None) => Ok(Some(e.seq)),
+        _ => Err(ChainError::HalfRedacted { seq: e.seq }),
+    }
 }
 
 /// Whether `kind` is the `event` tag of one of [`Structure`]'s
@@ -942,19 +979,12 @@ pub fn known_kind(kind: &str) -> bool {
 /// What [`known_kind`]'s deserializer was refused for: a tag
 /// [`Structure`] does not have, or anything else (a known kind offered
 /// without its fields).
-#[derive(Debug)]
+#[derive(Debug, derive_more::Display)]
 enum KindProbe {
+    #[display("a kind of event this build does not know")]
     Unknown,
+    #[display("not a whole event")]
     Other,
-}
-
-impl std::fmt::Display for KindProbe {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unknown => write!(f, "a kind of event this build does not know"),
-            Self::Other => write!(f, "not a whole event"),
-        }
-    }
 }
 
 impl std::error::Error for KindProbe {}

@@ -8,7 +8,7 @@ use ris::project::{CliError, Project};
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 
-use super::{Round, after_looks, ended_said, last_look, owned_said, record};
+use super::{Round, after_looks, ended_said, last_look, owned_said, rounds};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with the builder rook and no wait for work, so that nothing is
@@ -55,18 +55,248 @@ fn a_seat_brought_up_while_the_lock_was_held_has_the_supervisor_carry_on() {
     // The plan to end was made with nothing left; then a `ris up`, seeing
     // the lock held, brought rook up and started no supervisor.
     assert!(!last_look(&root).unwrap());
-    record(
-        &root,
-        &Command::Up {
+    Project::open(&root)
+        .unwrap()
+        .run(&Command::Up {
             seats: vec![AgentName("rook".to_owned())],
             finish: false,
             actor: Actor::Person,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     assert_eq!(
         after_looks(held, &root, &looks_with_the_lock_free(&lock)).unwrap(),
         Round::Again
+    );
+}
+
+#[test]
+fn each_final_round_records_its_reason_and_only_a_completed_handover_is_recorded() {
+    use super::end_record;
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    assert_eq!(end_record(&Ok(Round::Again)), None);
+    assert_eq!(
+        end_record(&Ok(Round::Ended)),
+        Some(SupervisorEnd::NothingLeft)
+    );
+    assert_eq!(
+        end_record(&Ok(Round::Another)),
+        Some(SupervisorEnd::AnotherAlive)
+    );
+    assert_eq!(
+        end_record(&Err(CliError::Config("detail".into()))),
+        Some(SupervisorEnd::Error(ErrorKind::Config))
+    );
+    assert_eq!(
+        end_record(&Err(CliError::HandOver {
+            kind: "future".into(),
+            seq: 1,
+            args: vec![]
+        })),
+        None
+    );
+
+    let root = project("exit-record");
+    let p = Project::open(&root).unwrap();
+    let (lock, held) = own_lock(&root);
+    super::supervise(&p, &Actor::Person, true, None).unwrap();
+    let log = p.load().unwrap();
+    let reasons: Vec<_> = log
+        .log
+        .iter()
+        .filter_map(|event| match event.structure {
+            ris_core::event::Structure::SupervisorEnded { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [SupervisorEnd::HandedOver, SupervisorEnd::AnotherAlive]
+    );
+    assert_eq!(ris::status::supervisor(&p, &log).last_end, None);
+    ris::lock::let_go(held).unwrap();
+    assert_eq!(ris::lock::owned(&lock), Some(false));
+    let status = ris::status::supervisor(&p, &log);
+    assert_eq!(status.last_end, Some(SupervisorEnd::AnotherAlive));
+    assert!(
+        ris::status::supervisor_line(&status)
+            .contains("last recorded exit: another supervisor was alive")
+    );
+}
+
+#[test]
+fn only_the_latest_lock_owners_exit_explains_why_it_is_down() {
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    let root = project("missing-exit");
+    let p = Project::open(&root).unwrap();
+    super::supervise(&p, &Actor::Person, false, None).unwrap();
+    let status = || ris::status::supervisor(&p, &p.load().unwrap());
+    let first = status().latest_run.unwrap();
+    assert_eq!(first.end, Some(SupervisorEnd::NothingLeft));
+    assert!(
+        ris::status::supervisor_line(&status()).contains("last recorded exit: nothing left to do")
+    );
+
+    p.run(&Command::SupervisorStarted).unwrap();
+    p.run(&Command::SupervisorEnded {
+        started: Some(first.started),
+        reason: SupervisorEnd::NothingLeft,
+    })
+    .unwrap();
+    let missing = status();
+    assert_eq!(missing.last_end, Some(SupervisorEnd::NothingLeft));
+    assert!(ris::status::supervisor_line(&missing).ends_with("ended with no record"));
+    let start = missing.latest_run.unwrap();
+    assert_eq!(start.end, None);
+    for (reason, line) in [
+        (SupervisorEnd::Error(ErrorKind::Store), "error (store)"),
+        (
+            SupervisorEnd::HandedOver,
+            "handed over to the installed ris",
+        ),
+    ] {
+        p.run(&Command::SupervisorStarted).unwrap();
+        let started = Some(status().latest_run.unwrap().started);
+        p.run(&Command::SupervisorEnded { started, reason })
+            .unwrap();
+        assert!(ris::status::supervisor_line(&status()).ends_with(line));
+    }
+}
+
+/// A supervisor handed over to the installed ris records its end against
+/// the start of the run that handed over, so that run is the one shown
+/// as handed over; an end recorded against no start would leave it shown
+/// as ended with no record.
+#[test]
+fn a_handed_over_end_names_the_start_of_the_run_that_handed_over() {
+    use ris_core::event::Structure;
+    use ris_core::primitives::SupervisorEnd;
+
+    let root = project("handed-over");
+    let p = Project::open(&root).unwrap();
+    p.run(&Command::SupervisorStarted).unwrap();
+    let status = || ris::status::supervisor(&p, &p.load().unwrap());
+    let previous = status().latest_run.unwrap().started;
+    let (_lock, held) = own_lock(&root);
+    super::supervise(&p, &Actor::Person, true, Some(previous)).unwrap();
+    let handed_over: Vec<_> = p
+        .load()
+        .unwrap()
+        .log
+        .iter()
+        .filter_map(|event| match event.structure {
+            Structure::SupervisorEnded {
+                started,
+                reason: SupervisorEnd::HandedOver,
+            } => Some(started),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(handed_over, [Some(previous)]);
+    // The status reads the recorded runs only once no supervisor holds
+    // the lock.
+    ris::lock::let_go(held).unwrap();
+    let run = status().latest_run.unwrap();
+    assert_eq!(run.started, previous);
+    assert_eq!(run.end, Some(SupervisorEnd::HandedOver));
+}
+
+/// The places in the log of `p` of the supervisor starts it holds,
+/// oldest first.
+fn starts(p: &Project) -> Vec<u64> {
+    p.load()
+        .unwrap()
+        .log
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.structure,
+                ris_core::event::Structure::SupervisorStarted
+            )
+        })
+        .map(|event| event.seq)
+        .collect()
+}
+
+/// A supervisor whose round carries on lets its lock go, and another may
+/// own the lock, start and end before it takes the lock again. The round
+/// that takes it again records a start of its own, later than the
+/// other's, and its end names that start: so the status shows this
+/// supervisor's end, or that it has none, and not the other's.
+#[test]
+fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
+    use ris::status::SupervisorRun;
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    let root = project("re-taken");
+    let p = Project::open(&root).unwrap();
+    let lock = ris::status::supervisor_lock_file(&p);
+    // Round 0 lets the lock go and carries on; before round 1 takes it,
+    // another supervisor runs whole, ending with nothing left. Round 1
+    // fails.
+    let round = |held: std::fs::File, n: u64| {
+        ris::lock::let_go(held)?;
+        if n > 0 {
+            return Err(CliError::Config("detail".into()));
+        }
+        super::supervise(&p, &Actor::Person, false, None)?;
+        Ok(Round::Again)
+    };
+    let (started, ended) = rounds(&p, &lock, &round);
+    assert!(matches!(ended, Err(CliError::Config(_))));
+    let [first, other, again] = starts(&p)[..] else {
+        panic!("each time the lock is taken a start is recorded");
+    };
+    assert!(first < other && other < again);
+    assert_eq!(started, Some(again));
+
+    // Killed here, it has no end, and the other's is not taken for one.
+    let status = || ris::status::supervisor(&p, &p.load().unwrap());
+    assert_eq!(
+        status().latest_run,
+        Some(SupervisorRun {
+            started: again,
+            end: None
+        })
+    );
+    assert!(ris::status::supervisor_line(&status()).ends_with("ended with no record"));
+
+    // Its end, recorded against the start `rounds` gave, is the one shown.
+    let reason = SupervisorEnd::Error(ErrorKind::Config);
+    p.run(&Command::SupervisorEnded { started, reason })
+        .unwrap();
+    assert_eq!(status().latest_run.unwrap().end, Some(reason));
+}
+
+/// An end that names a start older than the newest one is not the end of
+/// the newest lock owner's run, whatever it says.
+#[test]
+fn an_end_naming_an_earlier_start_is_not_the_latest_runs_end() {
+    use ris::status::SupervisorRun;
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    let root = project("earlier-start");
+    let p = Project::open(&root).unwrap();
+    p.run(&Command::SupervisorStarted).unwrap();
+    p.run(&Command::SupervisorStarted).unwrap();
+    let [first, other] = starts(&p)[..] else {
+        panic!("two starts were recorded");
+    };
+    for (started, reason) in [
+        (other, SupervisorEnd::NothingLeft),
+        (first, SupervisorEnd::Error(ErrorKind::Store)),
+    ] {
+        let started = Some(started);
+        p.run(&Command::SupervisorEnded { started, reason })
+            .unwrap();
+    }
+    assert_eq!(
+        ris::status::supervisor(&p, &p.load().unwrap()).latest_run,
+        Some(SupervisorRun {
+            started: other,
+            end: Some(SupervisorEnd::NothingLeft)
+        })
     );
 }
 

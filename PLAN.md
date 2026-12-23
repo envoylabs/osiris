@@ -2,7 +2,7 @@
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
 2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
-2026-12-02, 2026-12-15, 2026-12-18, 2026-12-19 and 2026-12-20.
+2026-12-02, 2026-12-15, 2026-12-18, 2026-12-19, 2026-12-20 and 2026-12-22.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -712,11 +712,17 @@ Functional core, imperative shell; hexagonal between components.
   its own that holds the run's lock, records the run's start and stop
   and outlives the supervisor. The supervisor keeps nothing the log does
   not hold: killed and started again, it records the stop of a run that
-  ended while none lived and starts what fell due. It ends when nothing
-  is left that it could do until `ris up` (no run in the log, no seat
-  brought up and not started, and none that can wait for work), and on
-  meeting an event of a kind it does not know it hands itself over to
-  the installed ris (`newer`), which carries on from the log. `ris
+  ended while none lived and starts what fell due. It ends when it has
+  no action to take, no seat is due, the merge queue is empty and no
+  after-merge checks are running. A seat is due while the log records
+  it as running, it is idle after being brought up, it is waiting for
+  work, or ris is still running its work. After `ris done`, ris runs
+  the item's checks and merge without an agent, so this work can keep
+  the supervisor up after the seat's session ends. The last merge can
+  make an after-merge check due and put the phase reviews in the
+  auditor's queue. When the
+  supervisor meets an event of a kind it does not know, it hands itself
+  over to the installed ris (`newer`), which carries on from the log. `ris
   status` and `ris summary` say whether it is alive, and where it is not
   while a seat is due to run, that nothing will be started and that
   `ris up` brings it back. It is not the daemon below: it decides when

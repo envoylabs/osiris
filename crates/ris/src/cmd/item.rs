@@ -1,6 +1,7 @@
 //! Items: `ris item add`, `phase`, `supersede`, `retire` and
 //! `bring-in`, and a seat's `ris claim` and `ris release`.
 
+use itertools::Itertools;
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
@@ -14,7 +15,7 @@ use crate::{ItemAdd, PhaseTag};
 
 /// `ris item add`: a new item in the open phase, in a named phase, or
 /// in the backlog, with the checks it must pass.
-pub(crate) fn add(p: &mut Project, actor: &Actor, a: &ItemAdd) -> Result<Output, CliError> {
+pub(crate) fn add(p: &Project, actor: &Actor, a: &ItemAdd) -> Result<Output, CliError> {
     let goal = p.text("goal", &a.goal)?;
     for c in &a.checks {
         if !p.checks.checks.contains_key(c) {
@@ -47,7 +48,7 @@ pub(crate) fn add(p: &mut Project, actor: &Actor, a: &ItemAdd) -> Result<Output,
             (None, false) => Rework::Unstated,
         },
     })?;
-    let id = *l.state.items.keys().last().expect("just added");
+    let id = *l.state.items.last().expect("just added").0;
     let phase = l.state.items[&id].phase;
     let open = l.state.open_phase().map(|o| o.id);
     // Where it went is said when that is not the open phase.
@@ -83,7 +84,7 @@ fn may_tag(p: &Project, actor: &Actor, tag: Tag) -> Result<(), CliError> {
 
 /// `ris item phase`: tag an item for a phase, or for none.
 pub(crate) fn tag(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     item: ItemId,
     phase: Option<PhaseId>,
@@ -109,7 +110,7 @@ pub(crate) fn tag(
 /// `ris item supersede`: replace an item nobody has started with
 /// another.
 pub(crate) fn supersede(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     item: ItemId,
     by: ItemId,
@@ -131,7 +132,7 @@ pub(crate) fn supersede(
 /// `ris item retire`: take items out of the work for good, for one
 /// reason.
 pub(crate) fn retire(
-    p: &mut Project,
+    p: &Project,
     actor: &Actor,
     items: &[ItemId],
     reason: &str,
@@ -142,12 +143,7 @@ pub(crate) fn retire(
         reason,
         actor: actor.clone(),
     })?;
-    let mut named: Vec<ItemId> = Vec::new();
-    for i in items {
-        if !named.contains(i) {
-            named.push(*i);
-        }
-    }
+    let named: Vec<ItemId> = items.iter().copied().unique().collect();
     Ok(Output::of(
         format!(
             "retired {}",
@@ -162,7 +158,7 @@ pub(crate) fn retire(
 }
 
 /// `ris item bring-in`: bring a backlog item into the open phase.
-pub(crate) fn bring_in(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
+pub(crate) fn bring_in(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let (l, _) = p.run(&Command::BringIn {
         item,
         actor: actor.clone(),
@@ -261,7 +257,7 @@ fn item_of_commit(l: &ris::project::Loaded, commit: &str, trailer: Option<&str>)
 }
 
 /// `ris claim`: take an item; what it prints is the seat's brief.
-pub(crate) fn claim(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
+pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let agent = agent_only(actor)?;
     let (l, _) = p.run(&Command::Claim {
         item,
@@ -295,7 +291,7 @@ pub(crate) fn claim(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Outp
 }
 
 /// `ris release`: return a claimed item to ready.
-pub(crate) fn release(p: &mut Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
+pub(crate) fn release(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     p.run(&Command::Release {
         item,
         by: actor.clone(),

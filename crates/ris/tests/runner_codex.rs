@@ -63,6 +63,7 @@ impl World {
     fn hook_answer(&self, command: &str, asked: &str) -> String {
         let words: Vec<&str> = command.split(' ').collect();
         assert_eq!(words[0], "ris", "{command}");
+        // Mutable by interface: `std::process::ChildStdin` is taken from the child to write the call and close its input.
         let mut hook = common::ris_command(&self.home, None)
             .args(&words[1..])
             .env("PATH", &self.bin)

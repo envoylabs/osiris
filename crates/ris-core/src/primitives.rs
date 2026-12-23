@@ -20,6 +20,37 @@ use crate::ids::{
 };
 use crate::text::Text;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    Refused,
+    Leak,
+    RoleForbids,
+    CheckFailed,
+    ChecksFailed,
+    NotAProject,
+    AlreadyAProject,
+    Config,
+    UnknownAgent,
+    NoActor,
+    Contended,
+    Store,
+    Io,
+    Other,
+}
+
+/// Why a supervisor process ended.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupervisorEnd {
+    NothingLeft,
+    AnotherAlive,
+    HandedOver,
+    Error(ErrorKind),
+}
+
 /// A phase: a set of items with an exit review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Phase {
@@ -630,13 +661,6 @@ pub enum ShareTo {
 }
 
 impl ModelTokens {
-    /// `other` added to these, a count of each kind. A count that is
-    /// not known on either side is not known in the sum, never taken as
-    /// zero.
-    pub fn add(&mut self, other: &Self) {
-        *self = self.plus(other);
-    }
-
     /// These and `other` summed, a count of each kind, as a new value.
     /// A count that is not known on either side is not known in the sum,
     /// never taken as zero.
@@ -657,10 +681,9 @@ impl ShareTo {
     /// Who the tokens of work on `items` go to: none of them is
     /// overhead, one is that item's, more are shared between them.
     pub fn of(items: &std::collections::BTreeSet<ItemId>) -> Self {
-        let mut each = items.iter().copied();
-        match (each.next(), items.len()) {
+        match (items.first(), items.len()) {
             (None, _) => Self::Overhead,
-            (Some(item), 1) => Self::Item(item),
+            (Some(item), 1) => Self::Item(*item),
             _ => Self::Shared(items.iter().copied().collect()),
         }
     }

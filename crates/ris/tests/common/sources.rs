@@ -1,14 +1,21 @@
 //! The tests' own sources, for the tests that read them for a rule
 //! every test keeps.
 
+use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use itertools::Itertools;
+use itertools::{Either, Itertools};
+
+/// This crate's directory.
+fn crate_dir() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
 
 /// The directory of the tests.
 pub fn tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
+    crate_dir().join("tests")
 }
 
 /// Every `.rs` file under the tests, as [`rust_sources`] gives them.
@@ -16,20 +23,22 @@ pub fn test_sources() -> Vec<PathBuf> {
     rust_sources(&tests_dir())
 }
 
+/// The test sources, read, each by its name from this crate's
+/// directory: `tests/common/run.rs`.
+pub fn read_test_sources() -> BTreeMap<String, String> {
+    read_from(crate_dir(), &test_sources())
+}
+
 /// Every `.rs` file under `dir`, sorted, leaving out the fixtures,
 /// which are sources of other projects the tests read and never run.
 pub fn rust_sources(dir: &Path) -> Vec<PathBuf> {
-    sources(dir).into_iter().sorted().collect()
-}
-
-fn sources(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .flat_map(|path| {
             if path.is_dir() {
                 if path.file_name().is_some_and(|n| n != "fixtures") {
-                    sources(&path)
+                    rust_sources(&path)
                 } else {
                     Vec::new()
                 }
@@ -39,7 +48,124 @@ fn sources(dir: &Path) -> Vec<PathBuf> {
                 Vec::new()
             }
         })
+        .sorted()
         .collect()
+}
+
+/// `path` as git names it from `root`: relative to it, with `/` between
+/// its parts.
+pub fn named_from(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap()
+        .iter()
+        .map(|part| part.to_string_lossy())
+        .join("/")
+}
+
+/// Each of `files`, read, by its name from `root` ([`named_from`]).
+pub fn read_from(root: &Path, files: &[PathBuf]) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|path| (named_from(root, path), fs::read_to_string(path).unwrap()))
+        .collect()
+}
+
+/// What `detect` finds in the text of each of `sources`, a name and a
+/// text, beside the name of the source it is found in, in the order of
+/// the sources and then of what `detect` gives.
+pub fn found_in<N, S, T>(
+    sources: impl IntoIterator<Item = (N, S)>,
+    detect: impl Fn(&str) -> Vec<T>,
+) -> Vec<(String, T)>
+where
+    N: AsRef<str>,
+    S: AsRef<str>,
+{
+    sources
+        .into_iter()
+        .flat_map(|(name, text)| {
+            let name = name.as_ref().to_owned();
+            detect(text.as_ref())
+                .into_iter()
+                .map(move |found| (name.clone(), found))
+        })
+        .collect()
+}
+
+/// What `detect` finds in each of `sources`, as [`found_in`] gives it,
+/// each written `{name}:{what}`: with a line, the place a fault is
+/// reported at.
+pub fn places<N, S, T>(
+    sources: impl IntoIterator<Item = (N, S)>,
+    detect: impl Fn(&str) -> Vec<T>,
+) -> Vec<String>
+where
+    N: AsRef<str>,
+    S: AsRef<str>,
+    T: Display,
+{
+    found_in(sources, detect)
+        .into_iter()
+        .map(|(name, found)| format!("{name}:{found}"))
+        .collect()
+}
+
+/// The workspace's root, two above this crate's directory, in its
+/// canonical form.
+pub fn workspace_root() -> PathBuf {
+    crate_dir().join("../..").canonicalize().unwrap()
+}
+
+/// The workspace's crates, each by its directory: the members the
+/// workspace's `Cargo.toml` names, which name each crate by its path and
+/// use no pattern.
+pub fn workspace_crates() -> Vec<PathBuf> {
+    let root = workspace_root();
+    let manifest: toml::Table = fs::read_to_string(root.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    manifest["workspace"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| root.join(member.as_str().unwrap()))
+        .collect()
+}
+
+/// The `.rs` files of the workspace crates' sources, each crate's `src`
+/// as [`rust_sources`] gives it, parted by what each file holds.
+pub struct CrateSources {
+    /// The files of behaviour.
+    pub behaviour: Vec<PathBuf>,
+    /// The unit tests' files: those under a `tests` directory below `src`.
+    pub unit_tests: Vec<PathBuf>,
+}
+
+/// The `.rs` files of the workspace crates' sources ([`CrateSources`]).
+pub fn crate_sources() -> CrateSources {
+    let (unit_tests, behaviour) = workspace_crates()
+        .into_iter()
+        .map(|krate| krate.join("src"))
+        .flat_map(|src| {
+            rust_sources(&src).into_iter().map(move |path| {
+                if path
+                    .strip_prefix(&src)
+                    .unwrap()
+                    .iter()
+                    .any(|p| p == "tests")
+                {
+                    Either::Left(path)
+                } else {
+                    Either::Right(path)
+                }
+            })
+        })
+        .partition_map(|path| path);
+    CrateSources {
+        behaviour,
+        unit_tests,
+    }
 }
 
 /// How a call names what it calls.

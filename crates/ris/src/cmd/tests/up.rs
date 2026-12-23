@@ -209,16 +209,19 @@ fn ris_up_finish_starts_only_a_seat_with_something_in_hand_and_its_agent_stopped
 /// tools of its own, are not.
 #[test]
 fn a_seat_with_nothing_to_read_with_is_named_and_the_others_are_not() {
-    let mut agents = agents(&[
-        ("finch", Role::Builder),
-        ("kite", Role::Builder),
-        ("rook", Role::Builder),
-        ("wren", Role::Auditor),
-    ]);
-    for seat in ["finch", "kite", "wren"] {
-        agents.get_mut(seat).unwrap().runner = Some("codex".to_owned());
-    }
-    agents.get_mut("kite").unwrap().allow_read = vec!["Bash(cat *)".to_owned()];
+    let agents = ["finch", "kite", "wren"].into_iter().fold(
+        agents(&[
+            ("finch", Role::Builder),
+            ("kite", Role::Builder),
+            ("rook", Role::Builder),
+            ("wren", Role::Auditor),
+        ]),
+        |agents, seat| on(agents, seat, "codex"),
+    );
+    let agents = with(agents, "kite", |kite| AgentConfig {
+        allow_read: vec!["Bash(cat *)".to_owned()],
+        ..kite
+    });
     let seats: Vec<String> = agents.keys().cloned().collect();
     let none = RunnerConfig::default();
     let unread = cannot_read(&agents, &none, &seats);
@@ -237,10 +240,10 @@ fn a_seat_with_nothing_to_read_with_is_named_and_the_others_are_not() {
             .contains("`ris seat set finch --add-read 'Bash(cat *)'")
     );
     // A project-wide read command reaches every seat.
-    let mut every = RunnerConfig::default();
-    every
-        .allow
-        .insert("read".to_owned(), vec!["Bash(ls *)".to_owned()]);
+    let every = RunnerConfig {
+        allow: BTreeMap::from([("read".to_owned(), vec!["Bash(ls *)".to_owned()])]),
+        ..RunnerConfig::default()
+    };
     assert!(cannot_read(&agents, &every, &seats).is_empty());
 }
 
@@ -364,14 +367,33 @@ fn start(seat: &str, outcome: Outcome, line: &str) -> Start {
     }
 }
 
+/// The seats as `agents` gives them, with `seat`, which is one of them,
+/// as `change` makes it.
+fn with(
+    agents: BTreeMap<String, AgentConfig>,
+    seat: &str,
+    change: impl Fn(AgentConfig) -> AgentConfig,
+) -> BTreeMap<String, AgentConfig> {
+    assert!(agents.contains_key(seat), "{seat} is no seat of these");
+    agents
+        .into_iter()
+        .map(|(name, agent)| match name == seat {
+            true => (name, change(agent)),
+            false => (name, agent),
+        })
+        .collect()
+}
+
 /// The seats as `agents` gives them, with `seat` moved to `runner`.
 fn on(
-    mut agents: BTreeMap<String, AgentConfig>,
+    agents: BTreeMap<String, AgentConfig>,
     seat: &str,
     runner: &str,
 ) -> BTreeMap<String, AgentConfig> {
-    agents.get_mut(seat).unwrap().runner = Some(runner.to_owned());
-    agents
+    with(agents, seat, |agent| AgentConfig {
+        runner: Some(runner.to_owned()),
+        ..agent
+    })
 }
 
 /// A seat on the second tool is refused before anything starts when
@@ -411,8 +433,10 @@ fn a_seat_whose_tool_is_looked_for_and_not_found_is_refused() {
     // Not named, so not started by this command.
     assert!(tools_missing(&agents, &runner, &["heron".to_owned()], Some(path)).is_empty());
     // Attended: the person starts it, and finds out then.
-    let mut attended = agents.clone();
-    attended.get_mut("rook").unwrap().start = false;
+    let attended = with(agents.clone(), "rook", |rook| AgentConfig {
+        start: false,
+        ..rook
+    });
     assert!(tools_missing(&attended, &runner, &all, Some(path)).is_empty());
 
     // Found once a file of that name is on the path.
@@ -529,10 +553,7 @@ fn a_rebase_over_a_rules_file_waits_for_a_clean_worktree_and_a_stopped_agent() {
 #[test]
 fn a_seat_brings_nothing_up_or_down() {
     use ris_core::ids::{Actor, AgentName};
-    // Mutable by interface: `ris::project::Project::run` appends to the
-    // store through `&mut self`, so `up` and `down`, which write, take
-    // their project so.
-    let mut p = crate::cmd::own::project("up-by-a-seat");
+    let p = crate::cmd::own::project("up-by-a-seat");
     let heron = Actor::Agent(AgentName("heron".to_owned()));
     let refused = |r: Result<ris::render::Output, CliError>| {
         matches!(
@@ -542,6 +563,6 @@ fn a_seat_brings_nothing_up_or_down() {
             ))
         )
     };
-    assert!(refused(super::up(&mut p, &heron, &[], false)));
-    assert!(refused(super::down(&mut p, &heron, &[], StopAt::Claim)));
+    assert!(refused(super::up(&p, &heron, &[], false)));
+    assert!(refused(super::down(&p, &heron, &[], StopAt::Claim)));
 }

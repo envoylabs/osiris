@@ -328,10 +328,12 @@ fn the_command_line_is_built_from_the_inputs_alone() {
 #[test]
 fn the_adapter_names_itself_and_takes_its_program_from_the_configuration() {
     assert_eq!(Claude.name(), "claude");
-    let mut runner = RunnerConfig::default();
-    assert_eq!(Claude.program(&runner), "claude");
-    runner.program = "a-stand-in".to_owned();
-    assert_eq!(Claude.program(&runner), "a-stand-in");
+    assert_eq!(Claude.program(&RunnerConfig::default()), "claude");
+    let stand_in = RunnerConfig {
+        program: "a-stand-in".to_owned(),
+        ..RunnerConfig::default()
+    };
+    assert_eq!(Claude.program(&stand_in), "a-stand-in");
     let used = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"reading"},{"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}}]}}"#;
     assert_eq!(
         Claude.tool_uses(&format!("not json\n{used}\n")),

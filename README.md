@@ -45,6 +45,10 @@ Init gives the project editable starter rules in `.osiris/project-rules.md`
 for a local setup or `docs/project-rules.md` for a tracked setup. Reviews
 and spot checks use the rules the project keeps.
 
+During step 2, `ris status` shows an item's checks and merge after its
+builder hands it over. The builder's session ends at handover. The last
+merge can still leave checks to run and phase reviews for the auditor.
+
 The skills osiris ships (onboarding a project, a code review, a simplify
 pass and a security review) are built into `ris`: `ris skill` lists
 them, and `ris skill --install` writes them into the skills folder of

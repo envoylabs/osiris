@@ -11,16 +11,18 @@ use crate::cmd::own;
 
 /// Every command a person or an agent can run, as its subcommand
 /// path: `ready`, `phase open`.
-fn leaves(command: &clap::Command, path: &[&str], out: &mut BTreeSet<String>) {
-    for sub in command.get_subcommands() {
-        let mut here = path.to_vec();
-        here.push(sub.get_name());
-        if sub.has_subcommands() {
-            leaves(sub, &here, out);
-        } else {
-            out.insert(here.join(" "));
-        }
-    }
+fn leaves(command: &clap::Command, path: &[&str]) -> BTreeSet<String> {
+    command
+        .get_subcommands()
+        .flat_map(|sub| {
+            let here: Vec<&str> = path.iter().copied().chain([sub.get_name()]).collect();
+            if sub.has_subcommands() {
+                leaves(sub, &here)
+            } else {
+                BTreeSet::from([here.join(" ")])
+            }
+        })
+        .collect()
 }
 
 /// The root help lists the top-level commands by area, from a table
@@ -52,6 +54,8 @@ fn every_visible_command_is_in_one_area_of_the_root_help() {
 /// Every help `ris` prints, `ris --help` and each command's, hidden
 /// ones included, as the command's path and the text. clap renders a
 /// help only from a `&mut` command.
+// Mutable by interface: `clap::Command::render_help` and
+// `clap::Command::get_subcommands_mut` take `&mut self`.
 fn helps(command: &mut clap::Command, path: &str) -> Vec<(String, String)> {
     let own = (path.to_owned(), command.render_help().to_string());
     std::iter::once(own)
@@ -67,6 +71,8 @@ fn helps(command: &mut clap::Command, path: &str) -> Vec<(String, String)> {
 /// there are, since it lists them several to a line.
 #[test]
 fn every_help_fits_one_screen() {
+    // Mutable by interface: `clap::Command::build` and
+    // `clap::Command::render_help` take `&mut self`.
     let mut command = super::command();
     command.build();
     let all = helps(&mut command, "");
@@ -91,16 +97,22 @@ fn every_help_fits_one_screen() {
 /// on the work, says so, and has nothing to tell a program.
 #[test]
 fn the_schema_has_the_data_of_every_command_and_of_no_other() {
-    let mut commands = BTreeSet::new();
-    leaves(&super::Cli::command(), &[], &mut commands);
+    let all = leaves(&super::Cli::command(), &[]);
     assert!(
-        commands.remove(ris::map::WINDOW_COMMAND),
+        all.contains(ris::map::WINDOW_COMMAND),
         "the command `ris map` runs for its window is one of the program's"
     );
     assert!(
-        commands.remove(ris::ui::COMMAND),
+        all.contains(ris::ui::COMMAND),
         "`ris ui` is one of the program's"
     );
+    let commands: BTreeSet<String> = all
+        .into_iter()
+        .filter(|c| c.as_str() != ris::map::WINDOW_COMMAND && c.as_str() != ris::ui::COMMAND)
+        .collect();
+    // Mutable by interface: `schemars::SchemaGenerator::subschema_for`
+    // takes `&mut self`, so `ris::schema::commands` takes the generator
+    // as `&mut`.
     let mut generator = schemars::generate::SchemaSettings::draft2020_12()
         .for_serialize()
         .into_generator();
@@ -156,19 +168,31 @@ fn a_refusal_exits_with_2_a_failed_check_with_3_and_any_other_failure_with_1() {
 
 /// The command `args` parse to.
 pub(crate) fn parsed(args: &[&str]) -> super::Cmd {
-    use clap::Parser;
-    super::Cli::try_parse_from(std::iter::once("ris").chain(args.iter().copied()))
+    parse(args)
         .unwrap_or_else(|e| panic!("{args:?}: {e}"))
         .command
 }
 
+/// The command line `ris` followed by `args`, as clap parses it.
+fn parse(args: &[&str]) -> Result<super::Cli, clap::Error> {
+    use clap::Parser;
+    super::Cli::try_parse_from(typed(args))
+}
+
+/// The words of the command line `ris` followed by `args`.
+fn typed(args: &[&str]) -> Vec<String> {
+    std::iter::once("ris")
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// An answer to `ris decide` needs a decision to answer: `--choose`
-/// with none named is a usage error. Named, the rationale may be left
+/// with none named is a usage error. Named, the reason may be left
 /// out, and is then empty.
 #[test]
-fn an_answer_to_decide_needs_a_decision_and_its_rationale_is_optional() {
-    use clap::Parser;
-    let orphan = super::Cli::try_parse_from(["ris", "decide", "--choose", "0"])
+fn an_answer_to_decide_needs_a_decision_and_its_reason_is_optional() {
+    let orphan = parse(&["decide", "--choose", "0"])
         .err()
         .expect("an answer with no decision is refused");
     assert_eq!(
@@ -179,12 +203,12 @@ fn an_answer_to_decide_needs_a_decision_and_its_rationale_is_optional() {
         super::Cmd::Decide {
             decision,
             choose,
-            rationale,
+            reason,
             ..
         } => {
             assert_eq!(decision, Some(ris_core::ids::DecisionId(1)));
             assert_eq!(choose, Some(0));
-            assert_eq!(rationale, "");
+            assert_eq!(reason, "");
         }
         _ => panic!("ris decide parses to Decide"),
     }
@@ -194,18 +218,9 @@ fn an_answer_to_decide_needs_a_decision_and_its_rationale_is_optional() {
 /// together are a usage error.
 #[test]
 fn an_item_has_no_checks_or_named_ones_not_both() {
-    use clap::Parser;
-    let both = super::Cli::try_parse_from([
-        "ris",
-        "item",
-        "add",
-        "both",
-        "--no-checks",
-        "--check",
-        "test",
-    ])
-    .err()
-    .expect("--no-checks with --check is refused");
+    let both = parse(&["item", "add", "both", "--no-checks", "--check", "test"])
+        .err()
+        .expect("--no-checks with --check is refused");
     assert_eq!(both.kind(), clap::error::ErrorKind::ArgumentConflict);
     match parsed(&["item", "add", "none", "--no-checks"]) {
         super::Cmd::Item {
@@ -243,8 +258,7 @@ fn audit_help_says_what_the_pick_and_the_place_of_a_finding_are() {
 /// an item.
 #[test]
 fn audit_all_does_not_go_with_an_item() {
-    use clap::Parser;
-    assert!(super::Cli::try_parse_from(["ris", "audit", "I-2", "--all"]).is_err());
+    assert!(parse(&["audit", "I-2", "--all"]).is_err());
     assert!(matches!(
         parsed(&["audit", "--all"]),
         super::Cmd::Audit { all: true, .. }
@@ -254,8 +268,7 @@ fn audit_all_does_not_go_with_an_item() {
 /// A phase's tag is a phase or `none`: any other word is a usage error.
 #[test]
 fn a_phase_tag_is_a_phase_or_none() {
-    use clap::Parser;
-    let refused = super::Cli::try_parse_from(["ris", "item", "phase", "I-3", "soon"])
+    let refused = parse(&["item", "phase", "I-3", "soon"])
         .err()
         .expect("a tag that is no phase is refused");
     assert_eq!(refused.kind(), clap::error::ErrorKind::ValueValidation);
@@ -293,7 +306,7 @@ fn a_person_action_and_its_items_are_named_in_any_case() {
         }
         _ => panic!("ris action raise parses to Raise"),
     }
-    match parsed(&["action", "done", "a1", "--note", "rook added"]) {
+    match parsed(&["action", "done", "a1", "--reason", "rook added"]) {
         super::Cmd::Action {
             action: super::ActionCmd::Done { action, .. },
         } => assert_eq!(action, ActionId(1)),
@@ -358,12 +371,124 @@ fn a_role_refusal_s_envelope_names_the_seat_and_its_role() {
 /// is refused as a usage error, which exits with 2.
 #[test]
 fn the_command_the_window_replaced_is_gone() {
-    use clap::Parser;
-    let refused = super::Cli::try_parse_from(["ris", "progress"])
-        .err()
-        .expect("ris progress is refused");
+    let refused = parse(&["progress"]).err().expect("ris progress is refused");
     assert_eq!(refused.kind(), clap::error::ErrorKind::InvalidSubcommand);
     assert_eq!(refused.exit_code(), 2);
+}
+
+/// `command` and every command under it.
+fn with_subcommands(command: &clap::Command) -> Vec<&clap::Command> {
+    std::iter::once(command)
+        .chain(command.get_subcommands().flat_map(with_subcommands))
+        .collect()
+}
+
+/// The text that justifies a command has one spelling. Read from the
+/// argument types of every command: an argument whose help begins with
+/// "Why" is the flag `--reason`, `--reason` is documented so, and no
+/// argument has a name `--reason` replaced.
+#[test]
+fn a_command_s_reason_is_given_by_reason_and_no_other_flag() {
+    let root = super::command();
+    let wrong: Vec<String> = with_subcommands(&root)
+        .into_iter()
+        .flat_map(|c| c.get_arguments().map(move |a| (c.get_name(), a)))
+        .filter(|(_, a)| {
+            let says_why = a
+                .get_help()
+                .is_some_and(|h| h.to_string().starts_with("Why"));
+            let named_reason = a.get_long() == Some("reason");
+            let old = a
+                .get_long()
+                .is_some_and(|l| super::OLD_REASON_FLAGS.contains(&format!("--{l}").as_str()));
+            says_why != named_reason || old
+        })
+        .map(|(command, a)| format!("{command}: {}", a.get_id()))
+        .collect();
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// Each command that takes a reason takes it with `--reason`.
+#[test]
+fn each_command_that_takes_a_reason_takes_it_with_reason() {
+    let case = ["--summary", "s", "--pro", "0: p", "--con", "1: c"];
+    let wording = ["--question", "q", "--option", "a", "--option", "b"];
+    let typed: [Vec<&str>; 9] = [
+        vec!["item", "retire", "I-1", "--reason", "r"],
+        vec!["decide", "D-1", "--choose", "0", "--reason", "r"],
+        [&["decision", "raise"][..], &wording, &["--reason", "r"]].concat(),
+        [
+            &["decision", "explain", "D-1"][..],
+            &case,
+            &["--reason", "r"],
+        ]
+        .concat(),
+        [
+            &["decision", "rewrite", "D-1"][..],
+            &wording,
+            &case,
+            &["--reason", "r"],
+        ]
+        .concat(),
+        vec!["decision", "followed", "D-1", "--none", "--reason", "r"],
+        vec!["decision", "send-back", "D-1", "--reason", "r"],
+        vec!["audit", "--file", "a.rs", "--risk", "high", "--reason", "r"],
+        vec!["action", "done", "A-1", "--reason", "r"],
+    ];
+    for args in typed {
+        let outcome = parse(&args);
+        assert!(
+            outcome.is_ok(),
+            "{args:?}: {:?}",
+            outcome.err().map(|e| e.kind())
+        );
+    }
+    // That nothing follows is said with a reason, and a reason is of that.
+    for args in [
+        &["decision", "followed", "D-1", "--none"][..],
+        &[
+            "decision", "followed", "D-1", "--item", "I-1", "--reason", "r",
+        ],
+    ] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
+}
+
+/// An old spelling of a command's reason is refused with one line that
+/// names `--reason`; any other usage error is clap's own.
+#[test]
+fn an_old_spelling_of_a_reason_is_refused_naming_reason() {
+    let refusal = |args: &[&str]| {
+        let e = parse(args)
+            .err()
+            .unwrap_or_else(|| panic!("{args:?} is refused"));
+        assert_eq!(e.exit_code(), 2, "{args:?}");
+        super::old_reason_spelling(&e, &typed(args))
+    };
+    for old in [
+        &["decide", "D-1", "--choose", "0", "--rationale", "r"][..],
+        &["decision", "raise", "--question", "q", "--rationale", "r"],
+        &["decision", "explain", "D-1", "--summary", "s", "--why", "w"],
+        &["decision", "explain", "D-1", "--summary", "s", "--why=w"],
+        &["audit", "--file", "a.rs", "--risk", "high", "--why", "w"],
+        &["action", "done", "A-1", "--note", "n"],
+        &["decision", "followed", "D-1", "--none", "nothing to build"],
+        &["decision", "send-back", "D-1", "what is unclear"],
+    ] {
+        let line = refusal(old).unwrap_or_else(|| panic!("{old:?} is refused as an old spelling"));
+        assert!(line.starts_with("refused: "), "{line}");
+        assert!(line.contains("--reason"), "{line}");
+        assert_eq!(line.lines().count(), 1, "{line}");
+    }
+    for other in [
+        &["decide", "D-1", "--choose", "0", "--because", "r"][..],
+        &["claim", "I-1", "what is unclear"],
+        &[
+            "decision", "followed", "D-1", "I-2", "--none", "--reason", "r",
+        ],
+    ] {
+        assert_eq!(refusal(other), None, "{other:?}");
+    }
 }
 
 /// `ris window` holds the map page's window for `ris map`, which runs
@@ -465,9 +590,8 @@ fn the_skills_are_read_anywhere_and_the_install_needs_a_project() {
 /// phase nor a git range is refused, as a usage error is, with 2.
 #[test]
 fn the_map_s_flags_and_target_are_held_by_the_command_line() {
-    use clap::Parser;
     let refused = |args: &[&str]| {
-        super::Cli::try_parse_from(["ris"].iter().chain(args))
+        parse(args)
             .err()
             .unwrap_or_else(|| panic!("ris {} is refused", args.join(" ")))
     };
@@ -484,7 +608,7 @@ fn the_map_s_flags_and_target_are_held_by_the_command_line() {
             .contains("neither a phase (P-n) nor a git range"),
         "{banana}"
     );
-    assert!(super::Cli::try_parse_from(["ris", "map", "--list", "--steps"]).is_ok());
+    assert!(parse(&["map", "--list", "--steps"]).is_ok());
 }
 
 /// The one line `printed` puts on stdout, read as JSON.
@@ -609,7 +733,7 @@ fn a_failure_s_envelope_names_its_kind_and_what_a_client_acts_on() {
     );
     assert!(error["next"].is_string(), "{error}");
 
-    let other = crate::cmd::view::show(&p, &Actor::Person, "banana")
+    let other = crate::cmd::view::show(&p, &Actor::Person, "banana", ris::style::Styling::PLAIN)
         .err()
         .expect("no record is named banana");
     assert_eq!(super::exit_code(&other), 1);
@@ -685,9 +809,13 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
     own::add(&p, "the item that would take its place");
     let length = || p.read_from(0).unwrap().len();
     let as_ = |actor: &Actor, args: &[&str]| {
-        let cli =
-            <crate::Cli as clap::Parser>::try_parse_from([&["ris"][..], args].concat()).unwrap();
-        super::run_as(&cli, ris::project::Project::open(&p.root).unwrap(), actor)
+        let cli = parse(args).unwrap();
+        super::run_as(
+            &cli,
+            ris::project::Project::open(&p.root).unwrap(),
+            actor,
+            ris::style::Styling::PLAIN,
+        )
     };
     // An open decision about I-1, which the person could take, so that a
     // decide refused to the advisor is a write held back. A substantive
@@ -724,7 +852,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
         &["merge", "I-1"],
         &["release", "I-1"],
         &["audit", "I-1"],
-        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+        &["decide", "D-1", "--choose", "0", "--reason", "r"],
         &[
             "decision",
             "raise",
@@ -754,7 +882,7 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
     // above would show a write.
     as_(
         &Actor::Person,
-        &["decide", "D-1", "--choose", "0", "--rationale", "r"],
+        &["decide", "D-1", "--choose", "0", "--reason", "r"],
     )
     .expect("the person takes D-1");
     assert!(length() > before, "the person's decide wrote nothing");

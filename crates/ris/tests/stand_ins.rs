@@ -65,7 +65,7 @@ const CHANGES: [&str; 2] = ["set_permissions", "set_mode"];
 /// The test files that change a file's permissions, each with why: none
 /// of them makes a program to run.
 const PERMITTED: [(&str, &str); 1] = [(
-    "width.rs",
+    "tests/width.rs",
     "takes away and gives back the right to write a directory and a rules file",
 )];
 
@@ -101,23 +101,13 @@ fn b() {
 
 #[test]
 fn no_test_makes_a_file_executable() {
-    let tests = common::tests_dir();
-    let files = common::test_sources();
-    assert!(files.len() > 1, "the test sources are read");
-    let changing: Vec<(String, Vec<usize>)> = files
-        .iter()
-        .map(|file| {
-            let name = file.strip_prefix(&tests).unwrap().display().to_string();
-            (name, permission_changes(&fs::read_to_string(file).unwrap()))
-        })
-        .filter(|(_, lines)| !lines.is_empty())
-        .collect();
+    let sources = common::read_test_sources();
+    assert!(sources.len() > 1, "the test sources are read");
     let permitted = |name: &str| PERMITTED.iter().any(|(file, _)| *file == name);
-    let found: Vec<String> = changing
-        .iter()
-        .filter(|(name, _)| !permitted(name))
-        .flat_map(|(name, lines)| lines.iter().map(move |line| format!("tests/{name}:{line}")))
-        .collect();
+    let found = common::places(
+        sources.iter().filter(|(name, _)| !permitted(name)),
+        permission_changes,
+    );
     assert!(
         found.is_empty(),
         "changes a file's permissions; a stand-in for a program is made with common::stand_in, \
@@ -127,8 +117,10 @@ fn no_test_makes_a_file_executable() {
     // The list names only files that still do.
     for (file, why) in PERMITTED {
         assert!(
-            changing.iter().any(|(name, _)| name == file),
-            "tests/{file} no longer changes a file's permissions ({why}); take it out of PERMITTED"
+            sources
+                .get(file)
+                .is_some_and(|text| !permission_changes(text).is_empty()),
+            "{file} no longer changes a file's permissions ({why}); take it out of PERMITTED"
         );
     }
 }

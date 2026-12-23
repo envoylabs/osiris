@@ -1,6 +1,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
+
 use super::*;
 
 /// A directory of the test's own, named in its canonical form.
@@ -9,12 +11,11 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
+    std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
+        .sorted()
+        .collect()
 }
 
 #[test]

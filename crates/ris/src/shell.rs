@@ -39,6 +39,8 @@ pub enum Unreadable {
 }
 
 impl std::fmt::Display for Unreadable {
+    // Mutable by interface: `std::fmt::Display::fmt` hands its
+    // implementer the formatter through `&mut`.
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Self::Empty => write!(f, "it is empty"),
@@ -160,90 +162,148 @@ pub fn wrapped(words: &[String]) -> Option<&str> {
 /// The commands of `line` as `reading` reads it, each its words. Read
 /// `Plain`, the first thing that ends a command is refused, so there is
 /// one command at most.
+///
+/// Each character is read by [`step`] from the [`Mode`] the one before
+/// it left, into at most two [`Mark`]s; the marks, split at each end of
+/// a command and then at each end of a word, are the words.
 fn commands_read(line: &str, reading: Reading) -> Result<Vec<Vec<String>>, Unreadable> {
-    let plain = reading == Reading::Plain;
-    let mut out: Vec<Vec<String>> = vec![Vec::new()];
-    // The word being read; `None` between words, so that `''` is a word.
-    let mut word: Option<String> = None;
-    let mut chars = line.chars();
-    // Ends the word being read, and then the command, where `end` says.
-    let mut close = |word: &mut Option<String>, end: bool| {
-        let current = out
-            .last_mut()
-            .expect("there is always a command being read");
-        current.extend(word.take());
-        if end {
-            out.push(Vec::new());
-        }
+    let chars: Vec<char> = line.chars().collect();
+    let start: Result<Read, Unreadable> = Ok((0, Mode::Between, [None, None]));
+    let read = std::iter::successors(Some(start), |before| {
+        let (at, mode, _) = before.as_ref().ok()?;
+        let c = *chars.get(*at)?;
+        Some(step(*mode, c, reading).map(|(mode, marks)| (at + 1, mode, marks)))
+    })
+    .collect::<Result<Vec<Read>, Unreadable>>()?;
+    let last = read.last().map_or(Mode::Between, |(_, mode, _)| *mode);
+    if last.is_open() {
+        return Err(Unreadable::Unclosed);
+    }
+    let marks: Vec<Mark> = read
+        .iter()
+        .flat_map(|(_, _, marks)| marks.iter().flatten().copied())
+        .collect();
+    let word = |marks: &[Mark]| -> String {
+        marks
+            .iter()
+            .filter_map(|m| match m {
+                Mark::Char(c) => Some(*c),
+                _ => None,
+            })
+            .collect()
     };
-    while let Some(c) = chars.next() {
-        match c {
-            ' ' | '\t' => close(&mut word, false),
+    Ok(marks
+        .split(|m| *m == Mark::EndCommand)
+        .map(|command| {
+            command
+                .split(|m| *m == Mark::EndWord)
+                .filter(|marks| !marks.is_empty())
+                .map(word)
+                .collect()
+        })
+        .collect())
+}
+
+/// A character read: where the next is, the mode it left, and its marks.
+type Read = (usize, Mode, [Option<Mark>; 2]);
+
+/// Where a reader stands between two characters of a command line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Between words, outside quotes.
+    Between,
+    /// In a word, outside quotes.
+    InWord,
+    /// After a backslash outside quotes; `in_word` where a word was
+    /// being read before it.
+    Escaped { in_word: bool },
+    /// Inside single quotes.
+    Single,
+    /// Inside double quotes.
+    Double,
+    /// After a backslash inside double quotes.
+    DoubleEscaped,
+    /// In a comment, which runs to the end of its line.
+    Comment,
+}
+
+impl Mode {
+    /// Whether a line that ends here leaves a quote or a backslash open.
+    fn is_open(self) -> bool {
+        matches!(
+            self,
+            Mode::Escaped { .. } | Mode::Single | Mode::Double | Mode::DoubleEscaped
+        )
+    }
+}
+
+/// What a character adds to what is read: a character of a word, the
+/// start of a word that may hold none (`''`), the end of a word, the
+/// end of a command.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Char(char),
+    Open,
+    EndWord,
+    EndCommand,
+}
+
+/// The mode the character `c` leaves from `mode`, and its marks; or why
+/// a command line holding it is not read as `reading` reads one. A
+/// shell still expands `$` and the backquote inside double quotes, so
+/// read `Plain` either is refused there too unless a backslash stands
+/// before it.
+fn step(mode: Mode, c: char, reading: Reading) -> Result<(Mode, [Option<Mark>; 2]), Unreadable> {
+    let plain = reading == Reading::Plain;
+    let one = |mark: Mark| [Some(mark), None];
+    let none = [None, None];
+    let ends_command = [Some(Mark::EndWord), Some(Mark::EndCommand)];
+    Ok(match mode {
+        Mode::Between | Mode::InWord => match c {
+            ' ' | '\t' => (Mode::Between, one(Mark::EndWord)),
             '\n' | '\r' if plain => return Err(Unreadable::LineBreak),
-            '\n' | '\r' => close(&mut word, true),
-            '#' if word.is_none() && plain => return Err(Unreadable::Comment),
-            // A comment runs to the end of its line.
-            '#' if word.is_none() => {
-                close(&mut word, true);
-                chars.by_ref().find(|c| matches!(c, '\n' | '\r'));
-            }
+            '\n' | '\r' => (Mode::Between, ends_command),
+            '#' if mode == Mode::Between && plain => return Err(Unreadable::Comment),
+            '#' if mode == Mode::Between => (Mode::Comment, ends_command),
             '$' | '`' if plain => return Err(Unreadable::Substitution),
             c if OPERATORS.contains(&c) && plain => return Err(Unreadable::Operator(c)),
-            c if OPERATORS.contains(&c) => close(&mut word, true),
-            '\\' => match chars.next() {
-                // A backslash before a line break joins two lines.
-                Some('\n' | '\r') if plain => return Err(Unreadable::LineBreak),
-                Some('\n' | '\r') => {}
-                Some(next) => word.get_or_insert_default().push(next),
-                None => return Err(Unreadable::Unclosed),
-            },
-            '\'' => single_quoted(&mut chars, word.get_or_insert_default())?,
-            '"' => double_quoted(&mut chars, word.get_or_insert_default(), reading)?,
-            c => word.get_or_insert_default().push(c),
+            c if OPERATORS.contains(&c) => (Mode::Between, ends_command),
+            '\\' => {
+                let in_word = mode == Mode::InWord;
+                (Mode::Escaped { in_word }, none)
+            }
+            '\'' => (Mode::Single, one(Mark::Open)),
+            '"' => (Mode::Double, one(Mark::Open)),
+            c => (Mode::InWord, one(Mark::Char(c))),
+        },
+        // A backslash before a line break joins two lines.
+        Mode::Escaped { .. } if matches!(c, '\n' | '\r') && plain => {
+            return Err(Unreadable::LineBreak);
         }
-    }
-    close(&mut word, false);
-    Ok(out)
-}
-
-/// The rest of a single-quoted stretch, onto `word`: every character as
-/// it is, up to the closing quote.
-fn single_quoted(chars: &mut std::str::Chars, word: &mut String) -> Result<(), Unreadable> {
-    for c in chars {
-        if c == '\'' {
-            return Ok(());
-        }
-        word.push(c);
-    }
-    Err(Unreadable::Unclosed)
-}
-
-/// The rest of a double-quoted stretch, onto `word`. A shell still
-/// expands `$` and the backquote here, so read `Plain` either is refused
-/// unless a backslash stands before it.
-fn double_quoted(
-    chars: &mut std::str::Chars,
-    word: &mut String,
-    reading: Reading,
-) -> Result<(), Unreadable> {
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => return Ok(()),
-            '$' | '`' if reading == Reading::Plain => return Err(Unreadable::Substitution),
-            '\\' => match chars.next() {
-                Some(next) if ESCAPED_IN_DOUBLE.contains(&next) => word.push(next),
-                // A backslash before a line break joins two lines.
-                Some('\n') => {}
-                Some(next) => {
-                    word.push('\\');
-                    word.push(next);
-                }
-                None => return Err(Unreadable::Unclosed),
-            },
-            c => word.push(c),
-        }
-    }
-    Err(Unreadable::Unclosed)
+        Mode::Escaped { in_word: true } if matches!(c, '\n' | '\r') => (Mode::InWord, none),
+        Mode::Escaped { in_word: false } if matches!(c, '\n' | '\r') => (Mode::Between, none),
+        Mode::Escaped { .. } => (Mode::InWord, one(Mark::Char(c))),
+        Mode::Single => match c {
+            '\'' => (Mode::InWord, none),
+            c => (Mode::Single, one(Mark::Char(c))),
+        },
+        Mode::Double => match c {
+            '"' => (Mode::InWord, none),
+            '$' | '`' if plain => return Err(Unreadable::Substitution),
+            '\\' => (Mode::DoubleEscaped, none),
+            c => (Mode::Double, one(Mark::Char(c))),
+        },
+        Mode::DoubleEscaped => match c {
+            c if ESCAPED_IN_DOUBLE.contains(&c) => (Mode::Double, one(Mark::Char(c))),
+            // A backslash before a line break joins two lines.
+            '\n' => (Mode::Double, none),
+            c => (Mode::Double, [Some(Mark::Char('\\')), Some(Mark::Char(c))]),
+        },
+        Mode::Comment => match c {
+            '\n' | '\r' => (Mode::Between, none),
+            _ => (Mode::Comment, none),
+        },
+    })
 }
 
 /// The name a word sets, when the word has the form of a shell
@@ -252,10 +312,12 @@ fn double_quoted(
 /// program no role is allowed.
 fn assigned(word: &str) -> Option<&str> {
     let (name, _) = word.split_once('=')?;
-    let mut chars = name.chars();
-    let first = chars.next()?;
+    let first = name.chars().next()?;
     ((first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        && name
+            .chars()
+            .skip(1)
+            .all(|c| c.is_ascii_alphanumeric() || c == '_'))
     .then_some(name)
 }
 

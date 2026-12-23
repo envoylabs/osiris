@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, ItemId, PhaseId};
-use ris_core::primitives::{Item, MessageKind, ModelTokens, RunUsage, ShareTo};
+use ris_core::primitives::{Item, ItemState, MessageKind, ModelTokens, RunUsage, ShareTo};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -105,14 +105,8 @@ pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> Ite
         .iter()
         .fold(Worked::default(), |w, e| worked(w, e, i.id));
     let start = l.log.iter().find(|e| e.seq == i.at).map(|e| e.at);
-    let done = last_at(
-        l,
-        |s| matches!(s, Structure::ItemDone { item, .. } if *item == i.id),
-    );
-    let merged = last_at(
-        l,
-        |s| matches!(s, Structure::ItemMerged { item, .. } if *item == i.id),
-    );
+    let done = done_at(l, i.id);
+    let merged = merged_at(l, i.id);
     let closed = i.phase.and_then(|phase| crate::push::closed_at(l, phase));
     ItemMetrics {
         item: i.id,
@@ -137,6 +131,22 @@ pub(super) fn item_metrics(l: &Loaded, i: &Item, tokens: Vec<ItemTokens>) -> Ite
         findings: findings(l, i.id),
         rework: rework(l, i),
     }
+}
+
+/// The time `item` was last handed over as done.
+fn done_at(l: &Loaded, item: ItemId) -> Option<u64> {
+    last_at(
+        l,
+        |s| matches!(s, Structure::ItemDone { item: x, .. } if *x == item),
+    )
+}
+
+/// The time `item` last merged.
+fn merged_at(l: &Loaded, item: ItemId) -> Option<u64> {
+    last_at(
+        l,
+        |s| matches!(s, Structure::ItemMerged { item: x, .. } if *x == item),
+    )
 }
 
 /// The time of the last event of the log that `is`.
@@ -347,6 +357,80 @@ fn sum<'a>(values: impl Iterator<Item = &'a Measure<u64>>) -> Measure<u64> {
         .map_or_else(|unknown| unknown, Measure::Known)
 }
 
+/// Why an item's time to a point is left out of its phase's total.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LeftOut {
+    /// Taken out of the work for good: it will never reach the point.
+    Retired,
+    /// Replaced by another item, whose own time stands for the work.
+    Superseded,
+    NotFinished,
+    NotMerged,
+    /// It reached the point, but no event time measures it.
+    NoTime,
+}
+
+/// An item's time to a point as its phase's total takes it: the time,
+/// or why it is left out. The item is in `state`, has `reached` the
+/// point or not, and measures `time` to it; `unreached` is the reason
+/// for an item still short of the point. A time the item has is taken
+/// whatever its state.
+fn standing(
+    state: &ItemState,
+    reached: bool,
+    time: &Measure<u64>,
+    unreached: LeftOut,
+) -> Result<u64, LeftOut> {
+    match (time, state) {
+        (Measure::Known(n), _) => Ok(*n),
+        (_, ItemState::Retired { .. }) => Err(LeftOut::Retired),
+        (_, ItemState::Superseded { .. }) => Err(LeftOut::Superseded),
+        _ if !reached => Err(unreached),
+        _ => Err(LeftOut::NoTime),
+    }
+}
+
+/// A phase's total of its items' `times` to a point, each as
+/// [`standing`] gives it: the sum over the items that have the time,
+/// not known as `none` where no item has, and what the sum covers.
+fn total(times: impl Iterator<Item = Result<u64, LeftOut>>, none: &str) -> (Measure<u64>, Covers) {
+    let (kept, left): (Vec<u64>, Vec<LeftOut>) = times.partition_result();
+    let sum = if kept.is_empty() {
+        Measure::unknown(none)
+    } else {
+        Measure::Known(kept.iter().sum())
+    };
+    let covers = Covers {
+        items: kept.len(),
+        left_out: left.iter().map(name).counts().into_iter().collect(),
+    };
+    (sum, covers)
+}
+
+/// The phase's totals of its `items`' times to done and to merge.
+fn to_done_and_merge(
+    l: &Loaded,
+    items: &[ItemMetrics],
+) -> ((Measure<u64>, Covers), (Measure<u64>, Covers)) {
+    let state = |i: &ItemMetrics| &l.state.items[&i.item].state;
+    let done = total(
+        items.iter().map(|i| {
+            let reached = done_at(l, i.item).is_some();
+            standing(state(i), reached, &i.to_done_ms, LeftOut::NotFinished)
+        }),
+        "no item of the phase has finished",
+    );
+    let merged = total(
+        items.iter().map(|i| {
+            let reached = merged_at(l, i.item).is_some();
+            standing(state(i), reached, &i.to_merge_ms, LeftOut::NotMerged)
+        }),
+        "no item of the phase has merged",
+    );
+    (done, merged)
+}
+
 fn sizes(values: Vec<Option<u64>>) -> RunSizes {
     let why = if values.is_empty() {
         "phase has no runs"
@@ -444,10 +528,14 @@ fn phase_of_items(
     items: &[ItemMetrics],
     counts: crate::steps::Counts,
 ) -> PhaseMetrics {
+    let ((to_done_ms, to_done_covers), (to_merge_ms, to_merge_covers)) =
+        to_done_and_merge(l, items);
     let totals = Totals {
         output_tokens: sum(items.iter().map(|i| &i.output_tokens)),
-        to_done_ms: sum(items.iter().map(|i| &i.to_done_ms)),
-        to_merge_ms: sum(items.iter().map(|i| &i.to_merge_ms)),
+        to_done_ms,
+        to_done_covers,
+        to_merge_ms,
+        to_merge_covers,
         to_phase_close_ms: sum(items.iter().map(|i| &i.to_phase_close_ms)),
         to_push_ms: sum(items.iter().map(|i| &i.to_push_ms)),
         failed_checks: items.iter().map(|i| i.failed_checks).sum(),

@@ -16,7 +16,8 @@ fn evidence_is_shown_by_its_id_in_full_or_by_a_prefix_of_eight() {
         .evidence
         .put(b"check: ok\ncommand: true\nexit: 0\n")
         .unwrap();
-    let shown = |id: &str| show(&p, &Actor::Person, id).map(|out| out.text);
+    let shown =
+        |id: &str| show(&p, &Actor::Person, id, ris::style::Styling::PLAIN).map(|out| out.text);
     let full = shown(&id.to_string()).unwrap();
     assert!(full.contains("command: true"), "{full}");
     let hex = id.to_string()[2..].to_owned();

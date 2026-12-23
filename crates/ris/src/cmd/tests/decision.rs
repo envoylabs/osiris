@@ -5,6 +5,7 @@
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
+use ris::style::Styling;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 use ris_core::primitives::DecisionClass;
@@ -44,24 +45,19 @@ fn raise_about(p: &Project, about: Option<ItemId>, question: &str) {
 
 /// The decision `id` as `ris --json show` gives it.
 fn shown(p: &Project, id: &str) -> serde_json::Value {
-    ris::render::show(&p.load().unwrap(), id, &Actor::Person)
+    ris::render::show(&p.load().unwrap(), id, &Actor::Person, Styling::PLAIN)
         .unwrap()
         .json
 }
 
 /// The walk of the queue by `actor` with `typed` as stdin's lines: what
 /// it returned, and the screens it wrote.
-// Mutable by interface: `ris_core::store::Store::append` takes the
-// store through `&mut self`, so the walk, which writes, takes its
-// project so.
-fn walked(p: &mut Project, actor: &Actor, typed: &str) -> (Result<Output, CliError>, String) {
-    // Mutable by interface: `ris::decide::Input` reads a key through
-    // `&mut self`, as a reader must to move on.
-    let mut input = ris::decide::Lines(typed.as_bytes());
+fn walked(p: &Project, actor: &Actor, typed: &str) -> (Result<Output, CliError>, String) {
+    let input = ris::decide::Lines(typed.as_bytes());
     // Mutable by interface: `std::io::Write` writes through `&mut self`,
     // and the walk writes each screen to one.
     let mut screen = Vec::new();
-    let out = ris::decide::walk(p, actor, &mut input, &mut screen);
+    let out = ris::decide::walk(p, actor, input, &mut screen, Styling::PLAIN).map(|(said, _)| said);
     (out, String::from_utf8(screen).unwrap())
 }
 
@@ -74,10 +70,7 @@ fn walked(p: &mut Project, actor: &Actor, typed: &str) -> (Result<Output, CliErr
 /// and records it as `ris decide D-n --other` does.
 #[test]
 fn the_person_walks_the_queue_one_decision_at_a_time() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("decision-walk");
+    let p = own::project("decision-walk");
     open(&p, "decide");
     raise(&p, "Which engine?");
     raise(&p, "Which format?");
@@ -94,7 +87,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
         },
     );
 
-    match walked(&mut p, &heron(), "0\n\n").0 {
+    match walked(&p, &heron(), "0\n\n").0 {
         Err(CliError::Other(why)) => assert!(why.contains("the person's"), "{why}"),
         Err(other) => panic!("expected the walk refused to a seat, got {other:?}"),
         Ok(out) => panic!("expected the walk refused to a seat, got {}", out.text),
@@ -115,7 +108,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
 
     // Option 1 for D-1 with a rationale, past an unknown key and an
     // out-of-range digit; D-2 skipped; input ends at D-3, which quits.
-    let (out, screen) = walked(&mut p, &Actor::Person, "x\n7\n1\nnative is fine here\ns\n");
+    let (out, screen) = walked(&p, &Actor::Person, "x\n7\n1\nnative is fine here\ns\n");
     let out = out.unwrap();
     assert!(screen.contains("Where the log lives today"), "{screen}");
     assert!(screen.contains("+ nothing to install"), "{screen}");
@@ -136,14 +129,14 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
     assert_eq!(shown(&p, "D-2")["state"], "open");
 
     // q quits at once and takes nothing.
-    let (out, screen) = walked(&mut p, &Actor::Person, "q\n");
+    let (out, screen) = walked(&p, &Actor::Person, "q\n");
     assert!(out.unwrap().text.contains("taken: none"));
     assert!(!screen.contains("Which name?"), "{screen}");
 
     // Enter skips D-2's rationale. For D-3, an empty own answer goes back
     // to the prompt; a typed one is taken with its rationale.
     let (out, screen) = walked(
-        &mut p,
+        &p,
         &Actor::Person,
         "0\n\no\n\no\nneither: a third name\nnone fits\n",
     );
@@ -176,7 +169,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
     // documents are equal.
     raise(&p, "Which colour?");
     super::decide(
-        &mut p,
+        &p,
         &Actor::Person,
         DecisionId(4),
         None,
@@ -195,7 +188,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
     };
     assert_eq!(without_place(d3), without_place(shown(&p, "D-4")));
 
-    let (out, _) = walked(&mut p, &Actor::Person, "");
+    let (out, _) = walked(&p, &Actor::Person, "");
     assert_eq!(out.unwrap().text, "no open substantive decisions");
     let q = ris::decide::queue_output(&p.load().unwrap()).json;
     assert_eq!(q["queue"], serde_json::json!([]));
@@ -206,18 +199,15 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
 /// an empty one.
 #[test]
 fn a_named_decision_needs_an_answer_and_its_rationale_is_optional() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("decision-named");
+    let p = own::project("decision-named");
     open(&p, "decide");
     raise(&p, "Which engine?");
-    match super::decide(&mut p, &Actor::Person, DecisionId(1), None, None, "") {
+    match super::decide(&p, &Actor::Person, DecisionId(1), None, None, "") {
         Err(CliError::Other(why)) => assert!(why.contains("--choose"), "{why}"),
         Err(other) => panic!("expected an answer asked for, got {other:?}"),
         Ok(out) => panic!("expected an answer asked for, got {}", out.text),
     }
-    super::decide(&mut p, &Actor::Person, DecisionId(1), Some(0), None, "").unwrap();
+    super::decide(&p, &Actor::Person, DecisionId(1), Some(0), None, "").unwrap();
     assert_eq!(shown(&p, "D-1")["rationale"], "");
 }
 
@@ -225,10 +215,7 @@ fn a_named_decision_needs_an_answer_and_its_rationale_is_optional() {
 /// the person and that the item is set aside, so the seat takes another.
 #[test]
 fn a_substantive_decision_about_an_item_says_the_item_is_set_aside() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("decision-raise");
+    let p = own::project("decision-raise");
     open(&p, "four steps");
     add(&p, "needs a judgement");
     run(
@@ -239,7 +226,7 @@ fn a_substantive_decision_about_an_item_says_the_item_is_set_aside() {
         },
     );
     let out = super::raise(
-        &mut p,
+        &p,
         &heron(),
         &crate::DecisionRaise {
             wording: crate::DecisionWording {
@@ -249,7 +236,7 @@ fn a_substantive_decision_about_an_item_says_the_item_is_set_aside() {
             },
             about: Some(ItemId(1)),
             substantive: true,
-            rationale: String::new(),
+            reason: String::new(),
         },
     )
     .unwrap();
@@ -278,10 +265,7 @@ fn claim_the_work(p: &Project) {
 /// held or not, and says nothing of it once each is recorded.
 #[test]
 fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wait() {
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("decision-follow-up");
+    let p = own::project("decision-follow-up");
     own::git_repo(&p);
     open(&p, "first");
     add(&p, "the work");
@@ -289,14 +273,14 @@ fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wai
     raise_about(&p, Some(ItemId(1)), "which way?");
     raise(&p, "which way?");
 
-    let carried = super::decide(&mut p, &Actor::Person, DecisionId(1), Some(1), None, "").unwrap();
+    let carried = super::decide(&p, &Actor::Person, DecisionId(1), Some(1), None, "").unwrap();
     assert_eq!(
         carried.text,
         "D-1 taken: option 1; ready again: I-1; carried out by I-1"
     );
     assert_eq!(carried.json["carried_by"], serde_json::json!(["I-1"]));
     assert_eq!(carried.json["queued"], false);
-    let queued = super::decide(&mut p, &Actor::Person, DecisionId(2), Some(0), None, "").unwrap();
+    let queued = super::decide(&p, &Actor::Person, DecisionId(2), Some(0), None, "").unwrap();
     assert_eq!(
         queued.text,
         "D-2 taken: option 0; queued for a follow-up (`ris decision follow-ups`): \
@@ -310,7 +294,7 @@ fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wai
     claim_the_work(&p);
     raise_about(&p, Some(ItemId(1)), "and now?");
     let other = super::decide(
-        &mut p,
+        &p,
         &Actor::Person,
         DecisionId(3),
         None,
@@ -328,17 +312,18 @@ fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wai
     assert!(out.text.contains(waiting), "{}", out.text);
 
     // Held by a seat, it still waits.
-    super::follow(&mut p, &heron(), DecisionId(2)).unwrap();
+    super::follow(&p, &heron(), DecisionId(2)).unwrap();
     assert_eq!(status(&p).json["follow_ups"], 2);
 
     for d in [2, 3] {
         super::followed(
-            &mut p,
+            &p,
             &heron(),
             &crate::DecisionFollowed {
                 decision: DecisionId(d),
                 items: Vec::new(),
-                none: Some("done".to_owned()),
+                none: true,
+                reason: Some("done".to_owned()),
             },
         )
         .unwrap();
@@ -374,10 +359,7 @@ fn a_point_names_its_option_by_number() {
 
 /// heron's `ris decision raise --substantive` about no item, with
 /// `question` and two plain options.
-// Mutable by interface: `ris_core::store::Store::append` takes the
-// store through `&mut self`, so a command that writes takes its
-// project so.
-fn raise_typed(p: &mut Project, question: &str) -> Result<Output, CliError> {
+fn raise_typed(p: &Project, question: &str) -> Result<Output, CliError> {
     super::raise(
         p,
         &heron(),
@@ -389,7 +371,7 @@ fn raise_typed(p: &mut Project, question: &str) -> Result<Output, CliError> {
             },
             about: None,
             substantive: true,
-            rationale: String::new(),
+            reason: String::new(),
         },
     )
 }
@@ -417,13 +399,10 @@ fn refusals_recorded(p: &Project) -> Vec<(Actor, Vec<ris_core::standard::Point>)
 #[test]
 fn a_raise_refused_for_how_it_is_written_is_recorded_and_still_refused() {
     use ris_core::standard::Point;
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("decision-refused");
+    let p = own::project("decision-refused");
     open(&p, "measure");
     // Two ids in the question are one point, failed twice over.
-    match raise_typed(&mut p, "Does I-7 wait for D-3, as claim_state has it?") {
+    match raise_typed(&p, "Does I-7 wait for D-3, as claim_state has it?") {
         Err(CliError::Refused(ris_core::Refusal::NotAsADecisionIsWritten { faults })) => {
             assert_eq!(
                 faults.iter().map(|f| f.point).collect::<Vec<_>>(),
@@ -439,7 +418,7 @@ fn a_raise_refused_for_how_it_is_written_is_recorded_and_still_refused() {
     );
     assert!(p.load().unwrap().state.decisions.is_empty());
 
-    raise_typed(&mut p, "Does the merge wait for the person?").unwrap();
+    raise_typed(&p, "Does the merge wait for the person?").unwrap();
     assert_eq!(refusals_recorded(&p).len(), 1);
     let measured = ris::render::metrics::phase(&p.load().unwrap(), ris_core::ids::PhaseId(1)).json;
     assert_eq!(
@@ -455,11 +434,8 @@ fn a_raise_refused_for_how_it_is_written_is_recorded_and_still_refused() {
 
 /// wren's `ris decision read D-1`, failing each of `fails` with
 /// `finding` where one is given.
-// Mutable by interface: `ris_core::store::Store::append` takes the
-// store through `&mut self`, so a command that writes takes its
-// project so.
 fn read_typed(
-    p: &mut Project,
+    p: &Project,
     fails: &[ris_core::standard::ReaderPoint],
     finding: Option<&str>,
 ) -> Result<Output, CliError> {
@@ -481,12 +457,9 @@ fn read_typed(
 #[test]
 fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
     use ris_core::standard::ReaderPoint;
-    // Mutable by interface: `ris_core::store::Store::append` takes the
-    // store through `&mut self`, so a command that writes takes its
-    // project so.
-    let mut p = own::project("decision-read");
+    let p = own::project("decision-read");
     open(&p, "measure");
-    raise_typed(&mut p, "Does the merge wait for the person?").unwrap();
+    raise_typed(&p, "Does the merge wait for the person?").unwrap();
     let case = Command::Explain {
         decision: DecisionId(1),
         by: heron(),
@@ -498,7 +471,7 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
     run(&p, &case);
 
     let failed = read_typed(
-        &mut p,
+        &p,
         &[ReaderPoint::OneThing],
         Some("it asks about the merge and about the review"),
     )
@@ -530,7 +503,7 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
     // Mutable by interface: `std::io::Write` writes through `&mut self`,
     // and the review writes as it goes to one.
     let mut nowhere = Vec::new();
-    let reviewed = ris::review::run(&mut p, &Actor::Person, "", false, &mut nowhere)
+    let reviewed = ris::review::run(&p, &Actor::Person, "", false, &mut nowhere, Styling::PLAIN)
         .unwrap()
         .json;
     assert_eq!(
@@ -556,7 +529,7 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
         ris::standard::to_read_by(&p.load().unwrap(), &AgentName("wren".to_owned())).len(),
         1
     );
-    let passed = read_typed(&mut p, &[], None).unwrap();
+    let passed = read_typed(&p, &[], None).unwrap();
     assert_eq!(
         passed.text,
         "D-1 read by wren: passed\n  next: no decision is left to read"
@@ -581,10 +554,37 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
     // Mutable by interface: `std::io::Write` writes through `&mut self`,
     // and the review writes as it goes to one.
     let mut screen = Vec::new();
-    ris::review::run(&mut p, &Actor::Person, "the state", true, &mut screen).unwrap();
+    ris::review::run(
+        &p,
+        &Actor::Person,
+        "the state",
+        true,
+        &mut screen,
+        Styling::PLAIN,
+    )
+    .unwrap();
     assert_eq!(
         String::from_utf8(screen).unwrap(),
         "the state\n\ndecisions written in P-1: 1 raised by seats, 0 passed the auditor's \
          reading at the first attempt, 1 had the case replaced, 0 refused by ris at raising\n\n"
     );
+}
+
+/// The walk takes one decision after another, and reads the log before
+/// each: every screen after a decision is taken is read by a process
+/// that has appended. Where a newer ris writes after the first is taken,
+/// the walk stops at the second naming the first, and is not handed over
+/// to be walked from its start.
+#[test]
+fn the_walk_carries_each_decision_it_took_to_the_next_screen() {
+    let p = own::project("decision-walk-appended");
+    open(&p, "decide");
+    raise(&p, "Which engine?");
+    raise(&p, "Which format?");
+    // The last event of the write that takes a decision about no item.
+    own::newer_writes_after(&p, "follow_up_queued");
+    let (stopped, screen) = walked(&p, &Actor::Person, "0\n\n0\n\n");
+    own::stopped_having_appended(stopped, &["decision_taken", "follow_up_queued"]);
+    assert!(screen.contains("D-1 taken: option 0"), "{screen}");
+    assert!(!screen.contains("Which format?"), "{screen}");
 }

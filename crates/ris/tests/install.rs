@@ -43,8 +43,8 @@ fn commit(dir: &Path, file: &str, item: &str) -> String {
 
 /// A project at width one whose "build" writes the commit it was built
 /// from, and fails when a file named `broken` is in the tree.
-fn setup() -> (PathBuf, PathBuf) {
-    setup_building("git rev-parse HEAD > out/ris")
+fn setup(name: &str) -> (PathBuf, PathBuf) {
+    setup_building(name, "git rev-parse HEAD > out/ris")
 }
 
 /// The configuration every project here starts from: the lead heron,
@@ -77,10 +77,8 @@ fn project(dir: &Path) {
 
 /// The same project, whose build makes `out/ris` with `make`, a shell
 /// command.
-fn setup_building(make: &str) -> (PathBuf, PathBuf) {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let base = std::env::temp_dir().join(format!("ris-install-{}-{n}", std::process::id()));
+fn setup_building(name: &str, make: &str) -> (PathBuf, PathBuf) {
+    let base = std::env::temp_dir().join(format!("ris-install-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     let dir = PROJECT.copy_to(&base.join("proj"));
     // Paths outside the repository, assembled at runtime: absolute
@@ -124,7 +122,7 @@ fn stderr(out: &Output) -> String {
 fn a_close_is_made_only_by_the_installed_build_of_the_last_merge() {
     // The build here is the program under test itself, so that the
     // installed program can run the close.
-    let (dir, base) = setup_building("cp \"$RIS_UNDER_TEST\" out/ris");
+    let (dir, base) = setup_building("close", "cp \"$RIS_UNDER_TEST\" out/ris");
     let installed_ris = base.join("bin").join("ris");
     let installed_commit = || {
         fs::read_to_string(base.join("build").join("installed"))
@@ -210,7 +208,7 @@ fn worker_running(dir: &Path, item: &str) -> fs::File {
 /// or not work runs, and says what runs.
 #[test]
 fn the_persons_ris_waits_for_running_work_before_installing() {
-    let (dir, base) = setup();
+    let (dir, base) = setup("wait");
     ok(&dir, "heron", &["claim", "I-1"]);
     let first = commit(&dir, "first.txt", "I-1");
     common::lands(&dir, "heron", &["done", "I-1"]);
@@ -288,10 +286,13 @@ fn work_started_during_the_build_holds_the_install_back() {
     let probe = fs::canonicalize(&probe).unwrap();
     let (started, go) = (probe.join("started"), probe.join("go"));
     let tries = common::DEADLINE.as_millis() / 50;
-    let (dir, base) = setup_building(&format!(
-        "touch {started:?} && n=0 && while [ ! -e {go:?} ] && [ $n -lt {tries} ]; do sleep 0.05; n=$((n+1)); done \
+    let (dir, base) = setup_building(
+        "race",
+        &format!(
+            "touch {started:?} && n=0 && while [ ! -e {go:?} ] && [ $n -lt {tries} ]; do sleep 0.05; n=$((n+1)); done \
          && git rev-parse HEAD > out/ris"
-    ));
+        ),
+    );
     ok(&dir, "heron", &["claim", "I-1"]);
     let first = commit(&dir, "first.txt", "I-1");
     common::lands(&dir, "heron", &["done", "I-1"]);
@@ -341,7 +342,7 @@ fn work_started_during_the_build_holds_the_install_back() {
 
 #[test]
 fn the_persons_ris_is_the_last_merged_build_and_never_work_in_progress() {
-    let (dir, base) = setup();
+    let (dir, base) = setup("last-good");
 
     // A seat merges: it records the commit and installs nothing. What
     // `ris install` refuses before it builds (a seat, nothing merged) is

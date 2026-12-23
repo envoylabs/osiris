@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use itertools::Itertools;
 use ris_core::text::{Policy, scan};
 use serde::{Deserialize, Serialize};
 
@@ -178,13 +179,20 @@ impl MapConfig {
     /// Every effect pattern for `language`, the shipped ones first, each
     /// with its kind.
     pub fn effects_for(&self, language: &str) -> Vec<(String, &'static str)> {
-        let mut out = crate::syntax::default_effects(language);
-        for (kind, patterns) in self.effects.get(language).into_iter().flatten() {
-            if let Some(kind) = crate::syntax::KINDS.iter().find(|k| *k == kind) {
-                out.extend(patterns.iter().map(|p| (p.clone(), *kind)));
-            }
-        }
-        out
+        let configured = self
+            .effects
+            .get(language)
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, patterns)| {
+                let kind = crate::syntax::KINDS.iter().find(|k| *k == kind)?;
+                Some(patterns.iter().map(|p| (p.clone(), *kind)))
+            })
+            .flatten();
+        crate::syntax::default_effects(language)
+            .into_iter()
+            .chain(configured)
+            .collect()
     }
 }
 
@@ -316,22 +324,23 @@ impl RunnerConfig {
     pub fn allowed(&self, seat: &AgentConfig) -> Vec<String> {
         let none = Vec::new();
         let list = |key: &str| self.allow.get(key).unwrap_or(&none);
-        let mut out: Vec<String> = Vec::new();
-        let mut add = |entries: &[String]| {
-            for e in entries {
-                if !out.contains(e) {
-                    out.push(e.clone());
-                }
-            }
+        let write: &[String] = if seat.role.writes() {
+            list(ALLOW_WRITE)
+        } else {
+            &[]
         };
-        add(list(ALLOW_READ));
-        if seat.role.writes() {
-            add(list(ALLOW_WRITE));
-        }
-        add(list(seat.role.as_str()));
-        add(&seat.allow_read);
-        add(&seat.allow_write);
-        out
+        [
+            list(ALLOW_READ).as_slice(),
+            write,
+            list(seat.role.as_str()),
+            &seat.allow_read,
+            &seat.allow_write,
+        ]
+        .into_iter()
+        .flatten()
+        .unique()
+        .cloned()
+        .collect()
     }
 
     /// The entries `seat` may read with: the project-wide read entries and
@@ -508,6 +517,8 @@ impl Role {
 }
 
 impl std::fmt::Display for Role {
+    // Mutable by interface: `std::fmt::Display::fmt` hands its
+    // implementer the formatter through `&mut`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
@@ -641,21 +652,26 @@ impl Config {
             ));
         }
         runner_known(binding.runner)?;
-        let mut out = text.trim_end().to_owned();
-        out.push_str(&format!(
-            "\n\n[agents.{name}]\nrole = \"{}\"\nrunner = {}\n",
+        let optional = [
+            binding
+                .model
+                .map(|model| format!("model = {}\n", toml_string(model))),
+            binding
+                .reasoning
+                .map(|level| format!("reasoning = {}\n", toml_string(level))),
+            binding
+                .person_setup
+                .map(|on| format!("person_setup = {on}\n")),
+        ]
+        .into_iter()
+        .flatten()
+        .join("");
+        let out = format!(
+            "{}\n\n[agents.{name}]\nrole = \"{}\"\nrunner = {}\n{optional}",
+            text.trim_end(),
             binding.role,
             toml_string(binding.runner)
-        ));
-        if let Some(model) = binding.model {
-            out.push_str(&format!("model = {}\n", toml_string(model)));
-        }
-        if let Some(level) = binding.reasoning {
-            out.push_str(&format!("reasoning = {}\n", toml_string(level)));
-        }
-        if let Some(on) = binding.person_setup {
-            out.push_str(&format!("person_setup = {on}\n"));
-        }
+        );
         let parsed = Self::parse(&out)?;
         parsed.check_agent_names()?;
         Ok(out)
@@ -668,32 +684,41 @@ impl Config {
     /// would then name, and when the seat's binding is not written as a
     /// table of its own (`with_key` says how).
     pub fn with_binding(text: &str, name: &str, change: &Change) -> Result<String, String> {
-        let Some(seat) = Self::parse(text)?.agents.remove(name) else {
+        let Some(seat) = Self::parse(text)?
+            .agents
+            .into_iter()
+            .find_map(|(seat, binding)| (seat == name).then_some(binding))
+        else {
             return Err(format!("{name} is not a seat in config.toml"));
         };
-        let string = |s: &str| toml::Value::String(s.to_owned());
-        let mut out = text.to_owned();
         if let Some(runner) = change.runner {
             runner_known(runner)?;
-            out = with_key(&out, name, "runner", Some(string(runner)))?;
         }
-        if let Some(model) = change.model {
-            out = with_key(&out, name, "model", model.map(string))?;
-        }
-        if let Some(level) = change.reasoning {
-            out = with_key(&out, name, "reasoning", Some(string(level)))?;
-        }
-        if let Some(on) = change.person_setup {
-            out = with_key(&out, name, "person_setup", Some(toml::Value::Boolean(on)))?;
-        }
-        for (key, list, now) in [
+        let string = |s: &str| toml::Value::String(s.to_owned());
+        let keys = [
+            change.runner.map(|runner| ("runner", Some(string(runner)))),
+            change.model.map(|model| ("model", model.map(string))),
+            change
+                .reasoning
+                .map(|level| ("reasoning", Some(string(level)))),
+            change
+                .person_setup
+                .map(|on| ("person_setup", Some(toml::Value::Boolean(on)))),
+        ];
+        let lists = [
             ("allow_read", &change.read, &seat.allow_read),
             ("allow_write", &change.write, &seat.allow_write),
-        ] {
-            if !list.is_empty() {
-                out = with_key(&out, name, key, list_value(list.applied(now)))?;
-            }
-        }
+        ]
+        .into_iter()
+        .filter(|(_, list, _)| !list.is_empty())
+        .map(|(key, list, now)| (key, list_value(list.applied(now))));
+        let out = keys
+            .into_iter()
+            .flatten()
+            .chain(lists)
+            .try_fold(text.to_owned(), |out, (key, value)| {
+                with_key(&out, name, key, value)
+            })?;
         Self::parse(&out)?;
         Ok(out)
     }
@@ -710,25 +735,24 @@ impl Config {
     ) -> Result<String, String> {
         let runner = Self::parse(text)?.runner;
         let none = Vec::new();
-        let mut out = text.to_owned();
-        for (key, list) in [(ALLOW_READ, read), (ALLOW_WRITE, write)] {
-            if list.is_empty() {
-                continue;
-            }
-            let now = runner.allow.get(key).unwrap_or(&none);
-            out = with_table_key(
-                &out,
-                &["runner", "allow"],
-                key,
-                list_value(list.applied(now)),
-                &|| {
-                    format!(
-                        "[runner.allow] in config.toml is not a table with one key a line; \
-                         change its {key} by hand"
-                    )
-                },
-            )?;
-        }
+        let out = [(ALLOW_READ, read), (ALLOW_WRITE, write)]
+            .into_iter()
+            .filter(|(_, list)| !list.is_empty())
+            .try_fold(text.to_owned(), |out, (key, list)| {
+                let now = runner.allow.get(key).unwrap_or(&none);
+                with_table_key(
+                    &out,
+                    &["runner", "allow"],
+                    key,
+                    list_value(list.applied(now)),
+                    &|| {
+                        format!(
+                            "[runner.allow] in config.toml is not a table with one key a line; \
+                             change its {key} by hand"
+                        )
+                    },
+                )
+            })?;
         Self::parse(&out)?;
         Ok(out)
     }
@@ -746,10 +770,9 @@ impl Config {
             .map(|(name, _)| name)
             .collect();
         let first = toml::Value::String(crate::adapter::names()[0].to_owned());
-        let mut out = text.to_owned();
-        for name in &unnamed {
-            out = with_key(&out, name, "runner", Some(first.clone()))?;
-        }
+        let out = unnamed.iter().try_fold(text.to_owned(), |out, name| {
+            with_key(&out, name, "runner", Some(first.clone()))
+        })?;
         Self::parse(&out)?;
         Ok((out, unnamed))
     }
@@ -964,17 +987,19 @@ impl ListChange<'_> {
     /// added that it does not already hold, at its end. Taking out an
     /// entry the list does not hold changes nothing.
     pub fn applied(&self, list: &[String]) -> Vec<String> {
-        let mut out: Vec<String> = list
+        let kept: Vec<String> = list
             .iter()
             .filter(|e| !self.remove.contains(&e.as_str()))
             .cloned()
             .collect();
-        for e in &self.add {
-            if !out.iter().any(|o| o == e) {
-                out.push((*e).to_owned());
-            }
-        }
-        out
+        let added: Vec<String> = self
+            .add
+            .iter()
+            .filter(|e| !kept.iter().any(|o| o == *e))
+            .unique()
+            .map(|e| (*e).to_owned())
+            .collect();
+        [kept, added].concat()
     }
 }
 
@@ -1034,29 +1059,39 @@ fn with_table_key(
     value: Option<toml::Value>,
     by_hand: &dyn Fn() -> String,
 ) -> Result<String, String> {
-    let mut want: toml::Table = toml::from_str(text).map_err(|e| format!("config.toml: {e}"))?;
-    let mut table = &mut want;
-    for part in path {
-        table = table
-            .entry(*part)
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-            .as_table_mut()
-            .ok_or_else(by_hand)?;
-    }
+    let read: toml::Table = toml::from_str(text).map_err(|e| format!("config.toml: {e}"))?;
     let line = value.as_ref().map(toml::Value::to_string);
-    match value {
-        Some(v) => {
-            table.insert(key.to_owned(), v);
-        }
-        None => {
-            table.remove(key);
-        }
-    }
+    let want = table_with(read, path, key, value).ok_or_else(by_hand)?;
     let out = edit_lines(text, &path.join("."), key, line.as_deref());
     match toml::from_str::<toml::Table>(&out) {
         Ok(got) if got == want => Ok(out),
         _ => Err(by_hand()),
     }
+}
+
+/// `table` with the key `key` of the table at `path` within it set to
+/// `value`, or removed with `None`; a table on the path that is not
+/// there is made. `None` where something on the path is not a table.
+fn table_with(
+    table: toml::Table,
+    path: &[&str],
+    key: &str,
+    value: Option<toml::Value>,
+) -> Option<toml::Table> {
+    let (name, set) = match path.split_first() {
+        None => (key, value),
+        Some((first, rest)) => {
+            let inner = match table.get(*first) {
+                None => toml::Table::new(),
+                Some(toml::Value::Table(inner)) => inner.clone(),
+                Some(_) => return None,
+            };
+            let inner = table_with(inner, rest, key, value)?;
+            (*first, Some(toml::Value::Table(inner)))
+        }
+    };
+    let others = table.into_iter().filter(|(k, _)| k != name);
+    Some(others.chain(set.map(|v| (name.to_owned(), v))).collect())
 }
 
 /// `text` with the key `key` of the table `[<table>]` set to the TOML
@@ -1067,7 +1102,7 @@ fn with_table_key(
 /// text is added at its end, holding that line alone. Every other line
 /// stays as it was.
 fn edit_lines(text: &str, table: &str, key: &str, value: Option<&str>) -> String {
-    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let Some(start) = lines
         .iter()
         .position(|l| table_of(l).as_deref() == Some(table))
@@ -1081,25 +1116,31 @@ fn edit_lines(text: &str, table: &str, key: &str, value: Option<&str>) -> String
         .iter()
         .position(|l| table_of(l).is_some())
         .map_or(lines.len(), |i| start + 1 + i);
-    let at = (start + 1..end).find(|&i| key_of(&lines[i]) == Some(key));
+    let at = (start + 1..end).find(|&i| key_of(lines[i]) == Some(key));
+    let set = |v: &str| format!("{key} = {v}\n");
     match (at, value) {
-        (Some(i), Some(v)) => lines[i] = format!("{key} = {v}\n"),
-        (Some(i), None) => {
-            lines.remove(i);
-        }
+        (Some(i), Some(v)) => [lines[..i].concat(), set(v), lines[i + 1..].concat()].concat(),
+        (Some(i), None) => [lines[..i].concat(), lines[i + 1..].concat()].concat(),
         (None, Some(v)) => {
             let last = (start + 1..end)
                 .rev()
-                .find(|&i| key_of(&lines[i]).is_some())
+                .find(|&i| key_of(lines[i]).is_some())
                 .unwrap_or(start);
-            if !lines[last].ends_with('\n') {
-                lines[last].push('\n');
-            }
-            lines.insert(last + 1, format!("{key} = {v}\n"));
+            let ended = if lines[last].ends_with('\n') {
+                ""
+            } else {
+                "\n"
+            };
+            [
+                lines[..=last].concat(),
+                ended.to_owned(),
+                set(v),
+                lines[last + 1..].concat(),
+            ]
+            .concat()
         }
-        (None, None) => {}
+        (None, None) => text.to_owned(),
     }
-    lines.concat()
 }
 
 /// The name of the table a header line opens (`[agents.rook]` gives
@@ -1131,22 +1172,22 @@ fn key_of(line: &str) -> Option<&str> {
     Some(key.trim().trim_matches('"'))
 }
 
-/// `path` with `.` dropped and each `..` taking off the component
-/// before it, without touching the filesystem (the path may not exist).
+/// `path` with `.` dropped and each `..` taking off the name before it,
+/// without touching the filesystem (the path may not exist). A `..` at
+/// the root stays at the root, as the filesystem has it; a `..` with no
+/// name before it, at the start of a relative path or after another
+/// `..`, is kept.
 pub fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    out.push("..");
-                }
+    path.components().fold(PathBuf::new(), |out, c| {
+        match (c, out.components().next_back()) {
+            (Component::CurDir, _) => out,
+            (Component::ParentDir, Some(Component::Normal(_))) => {
+                out.parent().map(Path::to_path_buf).unwrap_or_default()
             }
-            other => out.push(other),
+            (Component::ParentDir, Some(Component::RootDir | Component::Prefix(_))) => out,
+            (other, _) => out.join(other),
         }
-    }
-    out
+    })
 }
 
 /// `path` relative to `from`, both absolute, as `../x` or `x/y`; `.`
@@ -1158,15 +1199,11 @@ pub fn relative(from: &Path, path: &Path) -> PathBuf {
     let a: Vec<_> = from.components().collect();
     let b: Vec<_> = path.components().collect();
     let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let mut out = PathBuf::new();
-    for _ in common..a.len() {
-        out.push("..");
-    }
-    for c in &b[common..] {
-        out.push(c);
-    }
+    let out: PathBuf = std::iter::repeat_n(Component::ParentDir, a.len() - common)
+        .chain(b[common..].iter().copied())
+        .collect();
     if out.as_os_str().is_empty() {
-        out.push(".");
+        return PathBuf::from(".");
     }
     out
 }

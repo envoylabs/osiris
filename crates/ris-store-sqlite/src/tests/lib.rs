@@ -5,7 +5,6 @@ use ris_core::primitives::ItemState;
 use ris_core::state::State;
 use ris_core::text::{Policy, Text};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const NOW: u64 = 1_700_000_000_000;
 
@@ -13,18 +12,16 @@ fn t(s: &str) -> Text {
     Text::new("test", s, &Policy::default()).unwrap()
 }
 
-fn salts() -> impl FnMut() -> Salt {
-    let mut n: u8 = 0;
-    move || {
-        n = n.wrapping_add(1);
-        Salt([n; 16])
-    }
+/// The salt of the event at `seq`: a different one for each event of a
+/// log.
+fn salt(seq: u64) -> Salt {
+    Salt([seq as u8; 16])
 }
 
+/// A store's path in a directory of its own, named for the test: each
+/// test gives a name no other gives.
 fn temp_db(name: &str) -> PathBuf {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("ris-store-test-{}-{n}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ris-store-test-{}-{name}", std::process::id()));
     // Process ids are reused: an earlier run may have left a store
     // here, and a test must start from an empty one.
     let _ = std::fs::remove_dir_all(&dir);
@@ -33,31 +30,20 @@ fn temp_db(name: &str) -> PathBuf {
 }
 
 /// Load, apply, seal, append: what the CLI does per command.
-fn run(
-    store: &mut SqliteStore,
-    c: &Command,
-    salt: &mut impl FnMut() -> Salt,
-) -> Result<(), StoreError> {
+fn run(store: &SqliteStore, c: &Command) -> Result<(), StoreError> {
     let state = store.load()?;
     let effects = apply(&state, c).map_err(|r| StoreError::Backend(r.to_string()))?;
     store.append(&seal(&state, effects, NOW, salt))
 }
 
-fn scripted(store: &mut SqliteStore) {
-    let mut s = salts();
-    run(
-        store,
-        &Command::PhaseOpen {
+fn scripted(store: &SqliteStore) {
+    [
+        Command::PhaseOpen {
             goal: t("slice"),
             move_on: false,
             branch: None,
         },
-        &mut s,
-    )
-    .unwrap();
-    run(
-        store,
-        &Command::ItemAdd {
+        Command::ItemAdd {
             tag: ris_core::command::Tag::Open,
             goal: t("first"),
             checks: vec![CheckId("test".into())],
@@ -65,26 +51,21 @@ fn scripted(store: &mut SqliteStore) {
             carries: vec![],
             reworks: ris_core::command::Rework::Unstated,
         },
-        &mut s,
-    )
-    .unwrap();
-    run(
-        store,
-        &Command::Claim {
+        Command::Claim {
             item: ItemId(1),
             agent: AgentName("heron".into()),
         },
-        &mut s,
-    )
-    .unwrap();
+    ]
+    .iter()
+    .for_each(|c| run(store, c).unwrap());
 }
 
 #[test]
 fn appends_persist_and_reload_to_the_same_state() {
     let path = temp_db("persist");
     let live = {
-        let mut store = SqliteStore::open(&path).unwrap();
-        scripted(&mut store);
+        let store = SqliteStore::open(&path).unwrap();
+        scripted(&store);
         store.load().unwrap()
     };
     let reopened = SqliteStore::open(&path).unwrap();
@@ -97,8 +78,8 @@ fn appends_persist_and_reload_to_the_same_state() {
 
 #[test]
 fn an_append_that_does_not_follow_the_head_is_a_conflict() {
-    let mut store = SqliteStore::in_memory().unwrap();
-    scripted(&mut store);
+    let store = SqliteStore::in_memory().unwrap();
+    scripted(&store);
     let stale = {
         let log = store.read_all().unwrap();
         State::fold(&log[..2]).unwrap()
@@ -111,7 +92,7 @@ fn an_append_that_does_not_follow_the_head_is_a_conflict() {
         },
     )
     .unwrap();
-    let events = seal(&stale, effects, NOW, salts());
+    let events = seal(&stale, effects, NOW, salt);
     let err = store.append(&events).unwrap_err();
     assert!(matches!(err, StoreError::Conflict { len: 3, .. }));
     assert_eq!(store.head().unwrap().0, 3, "nothing was appended");
@@ -121,20 +102,18 @@ fn an_append_that_does_not_follow_the_head_is_a_conflict() {
 fn concurrent_claimers_from_separate_connections_get_one_winner() {
     let path = temp_db("concurrent");
     {
-        let mut store = SqliteStore::open(&path).unwrap();
-        let mut s = salts();
+        let store = SqliteStore::open(&path).unwrap();
         run(
-            &mut store,
+            &store,
             &Command::PhaseOpen {
                 goal: t("slice"),
                 move_on: false,
                 branch: None,
             },
-            &mut s,
         )
         .unwrap();
         run(
-            &mut store,
+            &store,
             &Command::ItemAdd {
                 tag: ris_core::command::Tag::Open,
                 goal: t("contested"),
@@ -143,7 +122,6 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                 carries: vec![],
                 reworks: ris_core::command::Rework::Unstated,
             },
-            &mut s,
         )
         .unwrap();
     }
@@ -154,15 +132,10 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
             let path = path.clone();
             let name = (*name).to_owned();
             std::thread::spawn(move || {
-                let mut store = SqliteStore::open(&path).unwrap();
-                let mut salt = {
-                    let seed = name.as_bytes()[0];
-                    let mut n = seed;
-                    move || {
-                        n = n.wrapping_add(1);
-                        Salt([n; 16])
-                    }
-                };
+                let store = SqliteStore::open(&path).unwrap();
+                // Each claimer's salts differ from every other's.
+                let seed = name.as_bytes()[0];
+                let salt = move |seq: u64| Salt([seed.wrapping_add(seq as u8); 16]);
                 // Retry on conflict, as the CLI will; stop on a refusal.
                 for _ in 0..50 {
                     let state = store.load().unwrap();
@@ -174,7 +147,7 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                         Ok(e) => e,
                         Err(_) => return false,
                     };
-                    match store.append(&seal(&state, effects, NOW, &mut salt)) {
+                    match store.append(&seal(&state, effects, NOW, salt)) {
                         Ok(()) => return true,
                         Err(StoreError::Conflict { .. }) => continue,
                         Err(e) => panic!("{e}"),
@@ -239,15 +212,15 @@ fn a_schema_1_file_is_upgraded_in_place() {
         // Build two v1 events by hand with v1's hash rule.
         use sha2::{Digest, Sha256};
         fn digest(domain: &str, parts: &[&[u8]]) -> [u8; 32] {
-            let mut h = Sha256::new();
-            h.update(domain.as_bytes());
-            for p in parts {
-                h.update((p.len() as u64).to_be_bytes());
-                h.update(p);
-            }
-            h.finalize().into()
+            parts
+                .iter()
+                .fold(Sha256::new().chain_update(domain.as_bytes()), |h, p| {
+                    h.chain_update((p.len() as u64).to_be_bytes())
+                        .chain_update(p)
+                })
+                .finalize()
+                .into()
         }
-        let mut prev = [0u8; 32];
         // The structure as format version 1 stored it: the old JSON
         // form, written out, since the old types no longer exist.
         let steps = [
@@ -260,28 +233,32 @@ fn a_schema_1_file_is_upgraded_in_place() {
                 r#"{"goal":"old item"}"#,
             ),
         ];
-        for (i, (structure_json, text)) in steps.iter().enumerate() {
-            let salt = [i as u8 + 1; 16];
-            let text_hash = digest("ris-text-v1", &[&salt, text.as_bytes()]);
-            let hash = digest(
-                "ris-event-v1",
-                &[&prev, structure_json.as_bytes(), &text_hash],
-            );
-            conn.execute(
-                "INSERT INTO events VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    i as i64 + 1,
-                    prev.as_slice(),
-                    structure_json,
-                    text_hash.as_slice(),
-                    salt.as_slice(),
-                    text,
-                    hash.as_slice()
-                ],
-            )
-            .unwrap();
-            prev = hash;
-        }
+        // Each event's hash is the next one's `prev`.
+        steps
+            .iter()
+            .enumerate()
+            .fold([0u8; 32], |prev, (i, (structure_json, text))| {
+                let salt = [i as u8 + 1; 16];
+                let text_hash = digest("ris-text-v1", &[&salt, text.as_bytes()]);
+                let hash = digest(
+                    "ris-event-v1",
+                    &[&prev, structure_json.as_bytes(), &text_hash],
+                );
+                conn.execute(
+                    "INSERT INTO events VALUES (?1, 1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        i as i64 + 1,
+                        prev.as_slice(),
+                        structure_json,
+                        text_hash.as_slice(),
+                        salt.as_slice(),
+                        text,
+                        hash.as_slice()
+                    ],
+                )
+                .unwrap();
+                hash
+            });
     }
     let store = SqliteStore::open(&path).unwrap();
     let log = store.read_all().unwrap();
@@ -289,7 +266,7 @@ fn a_schema_1_file_is_upgraded_in_place() {
     assert!(log.iter().all(|e| e.version == 3 && e.at == 0));
     ris_core::event::verify(&log).unwrap();
     let state = store.load().unwrap();
-    assert_eq!(state.items.len(), 1);
+    assert_eq!(state.items.size(), 1);
     let version: String = store
         .conn
         .query_row(
@@ -301,16 +278,16 @@ fn a_schema_1_file_is_upgraded_in_place() {
     assert_eq!(version, "3");
     // Reopening is a no-op, and new events carry their time.
     drop(store);
-    let mut store = SqliteStore::open(&path).unwrap();
-    run(&mut store, &Command::PhaseClose, &mut salts()).unwrap();
+    let store = SqliteStore::open(&path).unwrap();
+    run(&store, &Command::PhaseClose).unwrap();
     let log = store.read_all().unwrap();
     assert_eq!(log[2].at, NOW);
 }
 
 #[test]
 fn an_event_of_a_kind_this_build_does_not_know_is_named_as_such() {
-    let mut store = SqliteStore::in_memory().unwrap();
-    scripted(&mut store);
+    let store = SqliteStore::in_memory().unwrap();
+    scripted(&store);
     // A newer build's event, as it would be stored: a kind this build
     // has no variant for.
     store
@@ -349,7 +326,7 @@ fn a_structure_that_does_not_decode_for_another_cause_is_the_engines_error() {
 
 #[test]
 fn redacted_text_round_trips_as_null() {
-    let mut store = SqliteStore::in_memory().unwrap();
+    let store = SqliteStore::in_memory().unwrap();
     let state = State::default();
     let effects = apply(
         &state,
@@ -360,7 +337,7 @@ fn redacted_text_round_trips_as_null() {
         },
     )
     .unwrap();
-    let events: Vec<Event> = seal(&state, effects, NOW, salts())
+    let events: Vec<Event> = seal(&state, effects, NOW, salt)
         .into_iter()
         .map(Event::redacted)
         .collect();
@@ -449,7 +426,8 @@ fn the_merge_lock_is_let_go_when_its_holder_dies() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    // `kill` and `wait` take `&mut self`: std offers no other way.
+    // Mutable by interface: `std::process::Child` is killed and waited
+    // on through `&mut self`, and std offers no other way.
     let mut child = child;
     let held = path.with_extension("held");
     crate::until::until("the child took the lock", || held.exists());
@@ -520,12 +498,10 @@ fn the_merge_lock_says_why_it_was_not_taken() {
 #[test]
 fn append_path_has_headroom() {
     let path = temp_db("bench");
-    let mut store = SqliteStore::open(&path).unwrap();
-    let mut salt = salts();
-    let mut state = State::default();
+    let store = SqliteStore::open(&path).unwrap();
     let n = 2_000u64;
     let started = std::time::Instant::now();
-    for i in 0..n {
+    let state = (0..n).fold(State::default(), |state, i| {
         let c = if i == 0 {
             Command::PhaseOpen {
                 goal: t("bench"),
@@ -542,12 +518,10 @@ fn append_path_has_headroom() {
                 reworks: ris_core::command::Rework::Unstated,
             }
         };
-        let events = seal(&state, apply(&state, &c).unwrap(), NOW, &mut salt);
+        let events = seal(&state, apply(&state, &c).unwrap(), NOW, salt);
         store.append(&events).unwrap();
-        for e in &events {
-            state.apply_event(e).unwrap();
-        }
-    }
+        state.after(&events).unwrap()
+    });
     let secs = started.elapsed().as_secs_f64();
     let rate = n as f64 / secs;
     eprintln!("append path: {rate:.0} events/s ({n} events in {secs:.2}s)");

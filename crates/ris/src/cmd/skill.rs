@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
 use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
@@ -14,10 +15,11 @@ use ris_core::ids::Actor;
 
 /// `ris skill`: each shipped skill with what it is for.
 pub(crate) fn list() -> Output {
-    let mut text = String::from("the skills osiris ships; read one with `ris skill <name>`\n");
-    for s in skills::SHIPPED {
-        text.push_str(&format!("  {}  {}\n", s.name, s.description()));
-    }
+    let each: String = skills::SHIPPED
+        .iter()
+        .map(|s| format!("  {}  {}\n", s.name, s.description()))
+        .collect();
+    let text = format!("the skills osiris ships; read one with `ris skill <name>`\n{each}");
     Output::of(
         text.trim_end(),
         &schema::Skills::List {
@@ -128,15 +130,27 @@ impl<'a> Done<'a> {
 /// Write each skill `t` is behind on, one at a time, stopping at the
 /// first that fails, so what was written is known exactly.
 fn write_skills<'a>(home: &Path, t: &'a ToolSkills) -> Done<'a> {
-    let mut done = Done::nothing(t);
-    for name in t.behind() {
-        if let Err(e) = skills::install(home, t, name) {
-            done.failed = Some(format!("could not write ~/{}/{name}: {e}", t.folder));
-            break;
-        }
-        done.wrote.push(name);
+    // Each skill it is behind on with how its write went, up to and
+    // with the first that failed: the writes are made as they are taken.
+    let tried: Vec<(&'static str, Option<String>)> = t
+        .behind()
+        .into_iter()
+        .map(|name| (name, skills::install(home, t, name).err()))
+        .take_while_inclusive(|(_, failed)| failed.is_none())
+        .map(|(name, failed)| (name, failed.map(|e| e.to_string())))
+        .collect();
+    Done {
+        tool: t,
+        wrote: tried
+            .iter()
+            .filter(|(_, failed)| failed.is_none())
+            .map(|(name, _)| *name)
+            .collect(),
+        failed: tried.iter().find_map(|(name, failed)| {
+            let e = failed.as_ref()?;
+            Some(format!("could not write ~/{}/{name}: {e}", t.folder))
+        }),
     }
-    done
 }
 
 /// The home directory, under which each tool's skills folder is.
@@ -156,10 +170,9 @@ fn home() -> Result<PathBuf, CliError> {
 /// What `ris skill --install` says: a line for each tool, then with
 /// `--check` the command that writes what is missing.
 fn installed_said(done: &[Done], check: bool) -> String {
-    let mut lines = Vec::new();
-    for d in done {
+    let of_tools = done.iter().map(|d| {
         let t = d.tool;
-        let line = if !t.found {
+        if !t.found {
             format!(
                 "{}: {} not found on PATH, nothing written",
                 t.tool, t.program
@@ -178,40 +191,33 @@ fn installed_said(done: &[Done], check: bool) -> String {
             )
         } else {
             format!("{}: {}", t.tool, install_said(d))
-        };
-        lines.push(line);
-    }
-    if check && done.iter().any(|d| !d.tool.behind().is_empty()) {
-        lines.push("  next: `ris skill --install` writes them".into());
-    }
-    if check && done.iter().any(|d| !d.tool.blocked.is_empty()) {
-        lines.push(
-            "  next: an install leaves a name held by something that is not a folder alone; \
-             move it aside first"
-                .into(),
-        );
-    }
-    lines.join("\n")
+        }
+    });
+    let writes = (check && done.iter().any(|d| !d.tool.behind().is_empty()))
+        .then(|| "  next: `ris skill --install` writes them".to_owned());
+    let aside = (check && done.iter().any(|d| !d.tool.blocked.is_empty())).then(|| {
+        "  next: an install leaves a name held by something that is not a folder alone; \
+         move it aside first"
+            .to_owned()
+    });
+    of_tools.chain(writes).chain(aside).join("\n")
 }
 
 /// What an install did for one tool found and behind: what it wrote,
 /// each name it left alone and why, and the write that failed.
 fn install_said(d: &Done) -> String {
     let t = d.tool;
-    let mut parts = Vec::new();
-    if !d.wrote.is_empty() {
-        parts.push(format!("wrote {} to ~/{}", d.wrote.join(", "), t.folder));
-    }
-    for name in &t.blocked {
-        parts.push(format!(
-            "left ~/{}/{name} alone: it is not a folder",
-            t.folder
-        ));
-    }
-    if let Some(failed) = &d.failed {
-        parts.push(failed.clone());
-    }
-    parts.join("; ")
+    let wrote =
+        (!d.wrote.is_empty()).then(|| format!("wrote {} to ~/{}", d.wrote.join(", "), t.folder));
+    let left = t
+        .blocked
+        .iter()
+        .map(|name| format!("left ~/{}/{name} alone: it is not a folder", t.folder));
+    wrote
+        .into_iter()
+        .chain(left)
+        .chain(d.failed.clone())
+        .join("; ")
 }
 
 fn text(skill: &Skill) -> Output {

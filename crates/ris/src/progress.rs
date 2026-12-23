@@ -9,7 +9,6 @@
 //! never written, and in its write-ahead log mode a read holds up no
 //! seat's write.
 
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -39,18 +38,23 @@ pub const STALE_AFTER: Duration = Duration::from_secs(2 * STALE.as_secs());
 /// A document a follower keeps for a page: it carries, beside what it
 /// says, why the follower's latest look failed.
 pub trait Followed: serde::Serialize {
-    /// Where the document carries that error.
-    fn look_error(&mut self) -> &mut Option<String>;
+    /// The document carrying `error` as that error.
+    fn with_look_error(self, error: Option<String>) -> Self;
 }
 
 impl Followed for schema::Progress {
-    fn look_error(&mut self) -> &mut Option<String> {
-        &mut self.look_error
+    fn with_look_error(self, look_error: Option<String>) -> Self {
+        Self { look_error, ..self }
     }
 }
 
 /// The latest document, as JSON: set by the follower, and read by the
 /// window each time the page asks. Empty until the first is built.
+// Mutable by interface: `wry::WebViewBuilder::with_custom_protocol`
+// takes the window's answer to the page as an `Fn` that is `Send` and
+// `Sync` (wry 0.57.3, `src/lib.rs`), so what a follower builds on a
+// thread of its own reaches that answer only through a lock the two
+// threads share.
 pub struct Latest<D = schema::Progress>(Arc<Mutex<Kept<D>>>);
 
 impl<D> Clone for Latest<D> {
@@ -61,11 +65,10 @@ impl<D> Clone for Latest<D> {
 
 impl<D> Default for Latest<D> {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(Kept {
-            doc: None,
-            error: None,
-            json: String::new(),
-        })))
+        // Mutable by interface: `wry::WebViewBuilder::with_custom_protocol`
+        // reads, through an `Fn`, what a follower's thread writes
+        // ([`Latest`]).
+        Self(Arc::new(Mutex::new(Kept::default())))
     }
 }
 
@@ -77,13 +80,25 @@ struct Kept<D> {
     json: String,
 }
 
-impl<D: Followed> Kept<D> {
-    /// The JSON again, from the document and the error as they are now.
-    fn write(&mut self) {
-        if let Some(doc) = &mut self.doc {
-            doc.look_error().clone_from(&self.error);
-            self.json = serde_json::to_string(doc).expect("the document serialises");
+impl<D> Default for Kept<D> {
+    fn default() -> Self {
+        Self {
+            doc: None,
+            error: None,
+            json: String::new(),
         }
+    }
+}
+
+impl<D: Followed> Kept<D> {
+    /// The document `doc` carrying `error`, and the two as JSON. With no
+    /// document, there is no JSON yet.
+    fn of(doc: Option<D>, error: Option<String>) -> Self {
+        let doc = doc.map(|d| d.with_look_error(error.clone()));
+        let json = doc.as_ref().map_or_else(String::new, |d| {
+            serde_json::to_string(d).expect("the document serialises")
+        });
+        Self { doc, error, json }
     }
 }
 
@@ -94,6 +109,18 @@ impl<D: Followed> Latest<D> {
 
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept<D>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Put in place of what is kept what `change` makes of it: the one
+    /// place a document the window is handed changes.
+    fn change(&self, change: impl FnOnce(Kept<D>) -> Kept<D>) {
+        // Mutable by interface: `wry::WebViewBuilder::with_custom_protocol`
+        // reads, through an `Fn`, what a follower's thread writes
+        // ([`Latest`]), so what is kept is changed behind the lock they
+        // share.
+        let mut kept = self.kept();
+        let was = std::mem::take(&mut *kept);
+        *kept = change(was);
     }
 
     /// The document that stands, as it was built; `None` until one is.
@@ -107,45 +134,39 @@ impl<D: Followed> Latest<D> {
     /// With no document built yet, `first` stands as one, so a failure
     /// has a document to be carried in.
     pub(crate) fn begin(&self, first: impl FnOnce() -> D) {
-        let mut kept = self.kept();
-        if kept.doc.is_none() {
-            kept.doc = Some(first());
-            kept.write();
-        }
+        self.change(|kept| match kept.doc {
+            None => Kept::of(Some(first()), kept.error),
+            Some(_) => kept,
+        });
     }
 
     /// A document just built: no look has failed since.
     pub(crate) fn set(&self, doc: D) {
-        let mut kept = self.kept();
-        kept.doc = Some(doc);
-        kept.error = None;
-        kept.write();
+        self.change(|_| Kept::of(Some(doc), None));
     }
 
     /// A look failed: the document stays, naming why.
     pub(crate) fn failed(&self, error: String) {
-        let mut kept = self.kept();
-        kept.error = Some(error);
-        kept.write();
+        self.change(|kept| Kept::of(kept.doc, Some(error)));
     }
 
     /// A look succeeded with nothing to build: a failure before it no
     /// longer stands.
     pub(crate) fn succeeded(&self) {
-        let mut kept = self.kept();
-        if kept.error.take().is_some() {
-            kept.write();
-        }
+        self.change(|kept| match kept.error {
+            Some(_) => Kept::of(kept.doc, None),
+            None => kept,
+        });
     }
 
-    /// Change the document that stands, with `change`, and what the page
-    /// is given with it. Nothing while no document has been built.
-    pub(crate) fn amend(&self, change: impl FnOnce(&mut D)) {
-        let mut kept = self.kept();
-        if let Some(doc) = &mut kept.doc {
-            change(doc);
-            kept.write();
-        }
+    /// Put in place of the document that stands what `change` makes of
+    /// it, and what the page is given with it. Nothing while no document
+    /// has been built.
+    pub(crate) fn amend(&self, change: impl FnOnce(D) -> D) {
+        self.change(|kept| match kept.doc {
+            Some(doc) => Kept::of(Some(change(doc)), kept.error),
+            None => Kept { doc: None, ..kept },
+        });
     }
 }
 
@@ -253,31 +274,40 @@ impl Reread {
     /// Read the files again, and where their contents have changed
     /// since the last read, take them into `p`, or, where they cannot be
     /// read as text or do not parse, leave `p` as it was and mark them
-    /// unreadable. Whether that changed what the follower shows.
-    pub fn look(&mut self, p: &mut Project) -> bool {
+    /// unreadable. What the files now read, the project with them, and
+    /// whether that changed what the follower shows.
+    pub fn looked(self, p: Project) -> (Self, Project, bool) {
         match ConfigText::read(&p.root) {
-            Ok(now) => self.take(p, now),
-            Err(_) => self.not_read(),
+            Ok(now) => self.taken(p, now),
+            Err(_) => {
+                let (reread, news) = self.not_read();
+                (reread, p, news)
+            }
         }
     }
 
-    /// [`Reread::look`] with the files' contents given.
-    pub fn take(&mut self, p: &mut Project, now: ConfigText) -> bool {
+    /// [`Reread::looked`] with the files' contents given.
+    pub fn taken(self, p: Project, now: ConfigText) -> (Self, Project, bool) {
         if self.seen.as_ref() == Some(&now) {
-            return false;
+            return (self, p, false);
         }
-        self.unreadable = p.reconfigure(&now).is_err();
-        self.seen = Some(now);
-        true
+        let (p, parsed) = p.reconfigured(&now);
+        let reread = Self {
+            seen: Some(now),
+            unreadable: parsed.is_err(),
+        };
+        (reread, p, true)
     }
 
-    /// [`Reread::look`] where the files could not be read: the project
+    /// [`Reread::looked`] where the files could not be read: the project
     /// keeps what it had, marked unreadable. Whether that is news.
-    pub fn not_read(&mut self) -> bool {
+    pub fn not_read(self) -> (Self, bool) {
         let news = self.seen.is_some() || !self.unreadable;
-        self.seen = None;
-        self.unreadable = true;
-        news
+        let reread = Self {
+            seen: None,
+            unreadable: true,
+        };
+        (reread, news)
     }
 }
 
@@ -331,51 +361,76 @@ impl Follower {
     ///
     /// What is seen is read before the build, so a change that lands
     /// while the document is being built is seen at the next look.
-    pub fn look(&mut self, now: Moment) -> Result<Option<schema::Progress>, CliError> {
-        let looked = self.look_at(now);
+    ///
+    /// The follower as it is after the look, with what the look gave.
+    pub fn looked(self, now: Moment) -> (Self, Result<Option<schema::Progress>, CliError>) {
+        let (follower, looked) = self.looked_at(now);
         match &looked {
             Ok(Some(_)) => {}
-            Ok(None) => self.latest.succeeded(),
-            Err(e) => self.latest.failed(e.to_string()),
+            Ok(None) => follower.latest.succeeded(),
+            Err(e) => follower.latest.failed(e.to_string()),
         }
-        looked
+        (follower, looked)
     }
 
-    fn look_at(&mut self, now: Moment) -> Result<Option<schema::Progress>, CliError> {
-        let reconfigured = match &mut self.config {
-            Some(config) => config.look(&mut self.p),
-            None => {
-                self.config = Some(Reread::new(&self.p));
-                false
-            }
+    fn looked_at(self, now: Moment) -> (Self, Result<Option<schema::Progress>, CliError>) {
+        let Self {
+            p,
+            latest,
+            built,
+            running,
+            config,
+        } = self;
+        let (config, p, reconfigured) = match config {
+            Some(config) => config.looked(p),
+            None => (Reread::new(&p), p, false),
         };
-        let seen = signal(&self.p, &self.running)?;
-        if let Some((last, at)) = &self.built
-            && !reconfigured
-            && !due(last, &seen, now.since(*at))
-        {
-            return Ok(None);
+        let follower = Self {
+            p,
+            latest,
+            built,
+            running,
+            config: Some(config),
+        };
+        let seen = match signal(&follower.p, &follower.running) {
+            Ok(seen) => seen,
+            Err(e) => return (follower, Err(e)),
+        };
+        let quiet = follower
+            .built
+            .as_ref()
+            .is_some_and(|(last, at)| !reconfigured && !due(last, &seen, now.since(*at)));
+        if quiet {
+            return (follower, Ok(None));
         }
-        let (mut doc, running) = build(&self.p, now.wall)?;
-        doc.config_unreadable = self.config.as_ref().is_some_and(|c| c.unreadable);
-        self.latest.set(doc.clone());
-        self.built = Some((seen, now));
-        self.running = running;
-        Ok(Some(doc))
+        let (doc, running) = match build(&follower.p, now.wall) {
+            Ok(built) => built,
+            Err(e) => return (follower, Err(e)),
+        };
+        let doc = schema::Progress {
+            config_unreadable: follower.config.as_ref().is_some_and(|c| c.unreadable),
+            ..doc
+        };
+        follower.latest.set(doc.clone());
+        let follower = Self {
+            built: Some((seen, now)),
+            running,
+            ..follower
+        };
+        (follower, Ok(Some(doc)))
     }
 }
 
 /// Look at the work when the log changes or a run starts, and at least
 /// every `every`, which is when a running seat's output that grew is
-/// seen, until `stop` is set. A look that fails (the
+/// seen, until `stop` says to. A look that fails (the
 /// store busy past its wait, a file mid-write) is passed over: the
 /// document stays as it was, naming why, until a look succeeds. Should
 /// the looks stop altogether, the document's age says so on the page.
-pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
+pub fn follow(follower: Follower, every: Duration, stop: impl Fn() -> bool) {
     let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, follower, |mut follower| {
-        let _ = follower.look(Moment::now());
-        follower
+    crate::wake::follow(&paths, every, stop, follower, |follower| {
+        follower.looked(Moment::now()).0
     });
 }
 

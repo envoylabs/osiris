@@ -8,6 +8,7 @@ use ris_core::primitives::DecisionClass;
 
 use super::{report, tally};
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{
     action_done, add, after, agent, claim, decide, done, loaded, merge, open, raise, raise_action,
     retire_all,
@@ -37,7 +38,7 @@ fn one_merged_of_three() -> Loaded {
 
 /// The tally in `ris report --json`, as (planned, merged, carried over).
 fn counted(l: &Loaded) -> (u64, u64, u64) {
-    let t = &report(l).json["tally"];
+    let t = &report(l, Styling::PLAIN).json["tally"];
     (
         t["planned"].as_u64().unwrap(),
         t["merged"].as_u64().unwrap(),
@@ -51,7 +52,7 @@ fn counted(l: &Loaded) -> (u64, u64, u64) {
 #[test]
 fn the_report_counts_what_carries_over_while_open_and_what_did_once_closed() {
     let l = one_merged_of_three();
-    let text = report(&l).text;
+    let text = report(&l, Styling::PLAIN).text;
     assert!(
         text.contains("P-1: opened with 0, 3 planned, 1 merged, 2 carry over if closed now"),
         "{text}"
@@ -59,7 +60,7 @@ fn the_report_counts_what_carries_over_while_open_and_what_did_once_closed() {
     assert_eq!(counted(&l), (3, 1, 2));
 
     let l = after(l, [Command::PhaseClose]);
-    let text = report(&l).text;
+    let text = report(&l, Styling::PLAIN).text;
     assert!(
         text.contains("P-1: opened with 0, 3 planned, 1 merged, 2 carried over"),
         "{text}"
@@ -106,16 +107,18 @@ fn the_report_lists_the_merged_items_and_counts_those_audited() {
         one_merged_of_three(),
         [claim(3, "heron"), done(3, "heron"), merge(3), audit(1)],
     );
-    let text = report(&l).text;
+    let text = report(&l, Styling::PLAIN).text;
     for item in ["I-1", "I-3"] {
         assert!(text.contains(&format!("{item}   merged")), "{text}");
     }
     assert!(text.contains("audited: 1 of 2 done or merged"), "{text}");
     let l = after(l, [audit(3)]);
     assert!(
-        report(&l).text.contains("audited: 2 of 2 done or merged"),
+        report(&l, Styling::PLAIN)
+            .text
+            .contains("audited: 2 of 2 done or merged"),
         "{}",
-        report(&l).text
+        report(&l, Styling::PLAIN).text
     );
 }
 
@@ -141,7 +144,11 @@ fn the_tally_keeps_what_the_phase_opened_with_when_a_tag_moves() {
             open("first"),
         ])
     };
-    let with = |l: &Loaded| report(l).json["tally"]["opened_with"].as_u64().unwrap();
+    let with = |l: &Loaded| {
+        report(l, Styling::PLAIN).json["tally"]["opened_with"]
+            .as_u64()
+            .unwrap()
+    };
     assert_eq!((with(&opened()), counted(&opened()).0), (2, 0));
 
     let retagged = after(opened(), [retag(1, Some(2))]);
@@ -153,7 +160,7 @@ fn the_tally_keeps_what_the_phase_opened_with_when_a_tag_moves() {
         [add("found in flight", Tag::Open), retag(2, None)],
     );
     assert_eq!((with(&l), counted(&l).0), (2, 1));
-    let text = report(&l).text;
+    let text = report(&l, Styling::PLAIN).text;
     assert!(
         text.contains("P-1: opened with 2, 1 planned, 0 merged,"),
         "{text}"
@@ -173,7 +180,7 @@ fn what_the_open_moved_on_the_phase_did_not_open_with() {
         },
     ]);
     assert_eq!(l.state.items[&ItemId(1)].phase, Some(PhaseId(2)));
-    assert_eq!(report(&l).json["tally"]["opened_with"], 0);
+    assert_eq!(report(&l, Styling::PLAIN).json["tally"]["opened_with"], 0);
 }
 
 /// Retired items are counted in one line, listed nowhere, and not
@@ -198,12 +205,12 @@ fn the_report_counts_retired_items_and_lists_none_of_them() {
             &["a", "b"],
         ),
     ]);
-    let before = report(&l);
+    let before = report(&l, Styling::PLAIN);
     assert_eq!(before.json["retired"], 0);
     assert!(!before.text.contains("retired:"), "{}", before.text);
 
     let l = after(l, [retire_all(&[1, 2, 3], "not needed")]);
-    let out = report(&l);
+    let out = report(&l, Styling::PLAIN);
     assert!(
         out.text
             .contains("\nretired: 3 items, out of the work for good\n"),
@@ -242,7 +249,7 @@ fn an_item_merged_before_the_action_it_waited_to_hear_from_stays_flagged() {
         merge(2),
     ]);
     let ahead = serde_json::json!([{ "item": "I-2", "action": "A-1" }]);
-    let out = report(&l);
+    let out = report(&l, Styling::PLAIN);
     assert!(
         out.text
             .contains("  I-2 merged before A-1 was done: add a builder seat\n"),
@@ -251,5 +258,5 @@ fn an_item_merged_before_the_action_it_waited_to_hear_from_stays_flagged() {
     );
     assert_eq!(out.json["merged_ahead"], ahead);
     let l = after(l, [action_done(1, "rook added")]);
-    assert_eq!(report(&l).json["merged_ahead"], ahead);
+    assert_eq!(report(&l, Styling::PLAIN).json["merged_ahead"], ahead);
 }

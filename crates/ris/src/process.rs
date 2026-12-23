@@ -21,6 +21,7 @@
 //! Each run and each worker still names its own process in the log as
 //! it begins ([`own`]): a record of it, which nothing signals by.
 
+use std::ops::ControlFlow::{Break, Continue};
 use std::path::Path;
 use std::time::Instant;
 
@@ -91,10 +92,9 @@ pub fn end_on_stop(root: &Path, seat: &AgentName, ends: Ends) {
 /// at once.
 fn until_stopped(root: &Path, seat: &AgentName) -> Result<(), CliError> {
     let p = Project::open(root)?;
-    std::iter::repeat(())
-        .map(|()| stopped_at_a_look(&p, seat))
-        .find_map(Result::transpose)
-        .expect("the looks end only when one finds")
+    crate::repeat::try_until_break((), |()| {
+        stopped_at_a_look(&p, seat).map(|stopped| stopped.map_or(Continue(()), Break))
+    })
 }
 
 /// One look at whether the log of `p` has `seat` brought down at once;
