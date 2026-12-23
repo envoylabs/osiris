@@ -129,13 +129,9 @@ directly above the declaration the place is part of:
 
 `crates/ris/tests/mutation.rs` reads the workspace's Rust source, tests
 included, and fails on a place with neither, and on a benchmark named
-that is no file under a `benches` directory. It keeps one list of the
-files written before the rule and not yet brought in line, which it
-does not hold to the rule. A file comes off the list when it is brought
-in line, and the test fails while the list names a file that would
-pass; new files are never added to it.
+that is no file under a `benches` directory.
 
-To check the source and the remaining list during a change, run
+To check the source during a change, run
 `cargo test -p ris --test integration mutation::the_workspace_justifies_each_mutation`
 from the workspace.
 

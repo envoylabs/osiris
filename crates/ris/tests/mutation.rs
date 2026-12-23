@@ -28,7 +28,7 @@
 
 use crate::common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use itertools::Itertools;
@@ -81,13 +81,6 @@ const DECLARES: &[&str] = &[
     "field_declaration",
     "type_item",
 ];
-
-/// The files not yet brought in line with the rule: each holds a place
-/// that mutates with no justification, and is not held to the rule
-/// until the item that brings its area in line takes it off. A file
-/// named here that holds to the rule fails the test, so the list only
-/// shrinks.
-const NOT_YET: &[&str] = &["crates/ris/src/adapter.rs"];
 
 /// A place where the code mutates, or holds what can be mutated.
 struct Place {
@@ -383,34 +376,16 @@ fn unjustified(source: &str, in_repository: &dyn Fn(&str) -> bool) -> Vec<String
         .collect()
 }
 
-/// What is wrong in `files`, path to text, given the list `not_yet` of
-/// those not held to the rule: each unjustified place in a file the
-/// list does not name, and each name on the list that is no file or is
-/// a file with nothing wrong in it.
-fn faults(
-    files: &BTreeMap<String, String>,
-    not_yet: &[&str],
-    in_repository: &dyn Fn(&str) -> bool,
-) -> Vec<String> {
-    let listed: BTreeSet<&str> = not_yet.iter().copied().collect();
-    let places = files
+/// Each unjustified mutation in the supplied sources, with its path and line.
+fn faults(files: &BTreeMap<String, String>, in_repository: &dyn Fn(&str) -> bool) -> Vec<String> {
+    files
         .iter()
-        .filter(|(path, _)| !listed.contains(path.as_str()))
         .flat_map(|(path, text)| {
             unjustified(text, in_repository)
                 .into_iter()
                 .map(move |fault| format!("{path}:{fault}"))
-        });
-    let names = listed.iter().filter_map(|name| match files.get(*name) {
-        None => Some(format!(
-            "{name}: the list of files not yet in line names it, and it is not a file that is read"
-        )),
-        Some(text) if unjustified(text, in_repository).is_empty() => Some(format!(
-            "{name}: the list of files not yet in line names it, and it holds to the rule: take it off the list"
-        )),
-        Some(_) => None,
-    });
-    places.chain(names).collect()
+        })
+        .collect()
 }
 
 /// The workspace's Rust source at `root`, path from the root to text:
@@ -719,13 +694,11 @@ fn body(child: Child) {
     );
 }
 
-/// The list of files not yet in line only shrinks: a file it names is
-/// not held to the rule, and a name on it fails where the file has
-/// nothing to justify or is not there. A file it does not name is held.
+/// Each file with a fault appears in the report, including test files.
 #[test]
-fn the_list_names_only_files_with_something_to_justify() {
+fn faults_report_every_file_with_an_unjustified_mutation() {
     let files: BTreeMap<String, String> = [
-        ("crates/a/src/old.rs", "fn f() { let mut n = 0; }\n"),
+        ("crates/a/tests/check.rs", "fn f() { let mut n = 0; }\n"),
         ("crates/a/src/new.rs", "fn f() { let mut n = 0; }\n"),
         ("crates/a/src/clean.rs", "fn f() { let n = 0; }\n"),
     ]
@@ -733,36 +706,20 @@ fn the_list_names_only_files_with_something_to_justify() {
     .map(|(path, text)| (path.to_owned(), text.to_owned()))
     .collect();
     assert_eq!(
-        faults(&files, &["crates/a/src/old.rs"], &kept),
-        ["crates/a/src/new.rs:1: a binding declared mutable has no justification beside it"]
-    );
-    assert_eq!(
-        faults(
-            &files,
-            &[
-                "crates/a/src/old.rs",
-                "crates/a/src/new.rs",
-                "crates/a/src/clean.rs",
-                "crates/a/src/gone.rs",
-            ],
-            &kept
-        ),
+        faults(&files, &kept),
         [
-            "crates/a/src/clean.rs: the list of files not yet in line names it, \
-             and it holds to the rule: take it off the list",
-            "crates/a/src/gone.rs: the list of files not yet in line names it, \
-             and it is not a file that is read",
+            "crates/a/src/new.rs:1: a binding declared mutable has no justification beside it",
+            "crates/a/tests/check.rs:1: a binding declared mutable has no justification beside it",
         ]
     );
 }
 
-/// The workspace's own source holds to the rule, outside the files the
-/// list names, and the list names nothing it should not.
+/// Every workspace source file holds to the rule.
 #[test]
 fn the_workspace_justifies_each_mutation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = workspace(&root);
-    let found = faults(&files, NOT_YET, &|path| root.join(path).is_file());
+    let found = faults(&files, &|path| root.join(path).is_file());
     assert!(
         found.is_empty(),
         "{} places break the rule on mutation (docs/project-rules.md):\n{}\n\n{ALLOWED}",

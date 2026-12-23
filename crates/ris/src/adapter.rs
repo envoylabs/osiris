@@ -16,6 +16,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use itertools::Itertools;
 use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage};
 
@@ -198,10 +199,10 @@ pub fn item_calls(line: &str) -> Vec<ItemCall> {
             if program != "ris" && !program.ends_with("/ris") {
                 return None;
             }
-            let mut rest = args.iter().map(String::as_str);
-            let verb = rest.find(|a| !a.starts_with('-'))?;
-            let item = rest.find_map(|a| a.parse::<ItemId>().ok())?;
-            match verb {
+            let start = args.iter().position(|arg| !arg.starts_with('-'))?;
+            let (verb, rest) = args[start..].split_first()?;
+            let item = rest.iter().find_map(|arg| arg.parse::<ItemId>().ok())?;
+            match verb.as_str() {
                 "claim" => Some(ItemCall::Claim(item)),
                 "merge" => Some(ItemCall::Merge(item)),
                 "release" => Some(ItemCall::Release(item)),
@@ -405,13 +406,10 @@ pub fn reading(seat: &AgentConfig, recorded: Option<&str>) -> &'static dyn Adapt
 /// once. Seats on different tools share one tree, so what protects one
 /// tool's rules files protects every tool's.
 pub fn rules_files() -> Vec<&'static str> {
-    let mut out = Vec::new();
-    for name in ALL.iter().flat_map(|a| a.rules_files().iter().copied()) {
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out
+    ALL.iter()
+        .flat_map(|a| a.rules_files().iter().copied())
+        .unique()
+        .collect()
 }
 
 #[cfg(test)]
