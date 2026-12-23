@@ -1,4 +1,5 @@
 use super::*;
+use crate::clock::AT;
 use crate::text::Policy;
 
 fn text(pairs: &[(&str, &str)]) -> TextPart {
@@ -76,7 +77,7 @@ fn sample_log() -> Vec<Event> {
             let e = Event::new(
                 i as u64 + 1,
                 log.last().map_or(Hash::ZERO, |last| last.hash),
-                1_700_000_000_000 + i as u64,
+                AT + i as u64,
                 structure,
                 t,
                 salt(i as u8),
@@ -154,7 +155,7 @@ fn rewriting_history_breaks_every_later_link() {
         Event::new(
             1,
             Hash::ZERO,
-            1_700_000_000_000,
+            AT,
             Structure::PhaseOpened { phase: PhaseId(2) },
             text(&[("goal", "rewritten")]),
             salt(9),
@@ -205,7 +206,7 @@ fn a_short_text_is_not_recoverable_from_its_hash_by_guessing() {
     let e = Event::new(
         1,
         Hash::ZERO,
-        1_700_000_000_000,
+        AT,
         Structure::DecisionTaken {
             decision: DecisionId(1),
             by: Actor::Person,
@@ -245,7 +246,7 @@ fn the_hash_is_stable_across_builds() {
     let e = Event::new(
         1,
         Hash::ZERO,
-        1_700_000_000_000,
+        AT,
         Structure::PhaseOpened { phase: PhaseId(1) },
         text(&[("goal", "first slice")]),
         Salt([7; 16]),
@@ -413,7 +414,7 @@ fn old_log() -> Vec<RawEvent> {
             };
             let t = text(&[("goal", "old text")]);
             let text_hash = hash_text(&salt(i as u8), &t);
-            let at = 1_700_000_000_000 + seq;
+            let at = AT + seq;
             let hash = old_hash(&prev, at, &structure, &text_hash);
             let e = RawEvent {
                 seq,

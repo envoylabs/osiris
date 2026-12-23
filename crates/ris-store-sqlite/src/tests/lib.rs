@@ -1,4 +1,12 @@
+#[path = "../../../ris-core/src/tests/clock.rs"]
+mod clock;
+#[path = "../../../ris-core/src/tests/command_inputs.rs"]
+mod command_inputs;
+#[path = "../../../ris/src/tests/scratch.rs"]
+mod scratch;
 use super::*;
+use clock::AT;
+use command_inputs::{salt_at, t};
 use ris_core::command::{Command, apply, seal};
 use ris_core::ids::{AgentName, CheckId, ItemId};
 use ris_core::primitives::ItemState;
@@ -6,26 +14,10 @@ use ris_core::state::State;
 use ris_core::text::{Policy, Text};
 use std::path::PathBuf;
 
-const NOW: u64 = 1_700_000_000_000;
-
-fn t(s: &str) -> Text {
-    Text::new("test", s, &Policy::default()).unwrap()
-}
-
-/// The salt of the event at `seq`: a different one for each event of a
-/// log.
-fn salt(seq: u64) -> Salt {
-    Salt([seq as u8; 16])
-}
-
 /// A store's path in a directory of its own, named for the test: each
 /// test gives a name no other gives.
 fn temp_db(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-store-test-{}-{name}", std::process::id()));
-    // Process ids are reused: an earlier run may have left a store
-    // here, and a test must start from an empty one.
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::dir(&format!("store-test-{name}"));
     dir.join(format!("{name}.sqlite"))
 }
 
@@ -33,7 +25,7 @@ fn temp_db(name: &str) -> PathBuf {
 fn run(store: &SqliteStore, c: &Command) -> Result<(), StoreError> {
     let state = store.load()?;
     let effects = apply(&state, c).map_err(|r| StoreError::Backend(r.to_string()))?;
-    store.append(&seal(&state, effects, NOW, salt))
+    store.append(&seal(&state, effects, AT, salt_at))
 }
 
 fn scripted(store: &SqliteStore) {
@@ -92,7 +84,7 @@ fn an_append_that_does_not_follow_the_head_is_a_conflict() {
         },
     )
     .unwrap();
-    let events = seal(&stale, effects, NOW, salt);
+    let events = seal(&stale, effects, AT, salt_at);
     let err = store.append(&events).unwrap_err();
     assert!(matches!(err, StoreError::Conflict { len: 3, .. }));
     assert_eq!(store.head().unwrap().0, 3, "nothing was appended");
@@ -147,7 +139,7 @@ fn concurrent_claimers_from_separate_connections_get_one_winner() {
                         Ok(e) => e,
                         Err(_) => return false,
                     };
-                    match store.append(&seal(&state, effects, NOW, salt)) {
+                    match store.append(&seal(&state, effects, AT, salt)) {
                         Ok(()) => return true,
                         Err(StoreError::Conflict { .. }) => continue,
                         Err(e) => panic!("{e}"),
@@ -281,7 +273,7 @@ fn a_schema_1_file_is_upgraded_in_place() {
     let store = SqliteStore::open(&path).unwrap();
     run(&store, &Command::PhaseClose).unwrap();
     let log = store.read_all().unwrap();
-    assert_eq!(log[2].at, NOW);
+    assert_eq!(log[2].at, AT);
 }
 
 #[test]
@@ -337,7 +329,7 @@ fn redacted_text_round_trips_as_null() {
         },
     )
     .unwrap();
-    let events: Vec<Event> = seal(&state, effects, NOW, salt)
+    let events: Vec<Event> = seal(&state, effects, AT, salt_at)
         .into_iter()
         .map(Event::redacted)
         .collect();
@@ -518,7 +510,7 @@ fn append_path_has_headroom() {
                 reworks: ris_core::command::Rework::Unstated,
             }
         };
-        let events = seal(&state, apply(&state, &c).unwrap(), NOW, salt);
+        let events = seal(&state, apply(&state, &c).unwrap(), AT, salt_at);
         store.append(&events).unwrap();
         state.after(&events).unwrap()
     });

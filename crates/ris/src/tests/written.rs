@@ -412,3 +412,48 @@ fn written(l: Loaded, command: &Command, kept: impl Fn(Event) -> Event) -> Loade
     let scope = l.spot_scope;
     with_own(l, &events, scope).expect("the log folds")
 }
+
+/// `ris item phase` as the person.
+pub(crate) fn retag(item: u32, phase: Option<u32>) -> Command {
+    Command::Tag {
+        item: ItemId(item),
+        phase: phase.map(ris_core::ids::PhaseId),
+        actor: Actor::Person,
+    }
+}
+
+/// heron's substantive decision about I-<about>.
+pub(crate) fn set_aside(about: u32, question: &str) -> Command {
+    raise(
+        agent("heron"),
+        Some(about),
+        DecisionClass::Substantive,
+        question,
+        &["a", "b"],
+    )
+}
+
+/// One done item, one set aside and two ready for the retirement views.
+pub(crate) fn before_retirement() -> [Command; 9] {
+    [
+        open("first"),
+        add("done never merged", Tag::Open),
+        add("set aside", Tag::Open),
+        add("never started", Tag::Open),
+        add("still wanted", Tag::Open),
+        claim(1, "heron"),
+        done(1, "heron"),
+        claim(2, "heron"),
+        set_aside(2, "which way"),
+    ]
+}
+
+/// An action blocking I-1 and informing I-2.
+pub(crate) fn linked_action() -> [Command; 4] {
+    [
+        open("actions"),
+        add("the runner", Tag::Open),
+        add("go", Tag::Open),
+        raise_action("add a builder seat", "ris status lists it", &[1], &[2]),
+    ]
+}

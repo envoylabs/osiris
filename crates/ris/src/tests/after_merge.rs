@@ -3,7 +3,9 @@
 //! the shell would change it. No check runs and no git is read: the
 //! commits are names the test gives.
 
-use ris_core::command::{Command, Tag};
+use crate::project::writes as own;
+use crate::project::writes::run;
+use ris_core::command::Command;
 use ris_core::ids::{AgentName, CheckId, EvidenceId, Hash, ItemId};
 
 use super::*;
@@ -26,22 +28,7 @@ fn a_run_says_where_its_worktree_had_no_mark_and_was_made_again() {
 /// form, with a phase open.
 fn project(name: &str) -> Project {
     let dir = crate::scratch::dir(&format!("after-merge-{name}"));
-    let p = Project::init(&dir, false).unwrap();
-    let goal = p.text("goal", "the phase").unwrap();
-    run(
-        &p,
-        &Command::PhaseOpen {
-            goal,
-            move_on: false,
-            branch: None,
-        },
-    );
-    p
-}
-
-/// Record `command` in `p`'s log, as a write that stands alone.
-fn run(p: &Project, command: &Command) {
-    p.run(command).unwrap();
+    own::in_phase(&dir)
 }
 
 fn commit(name: &str) -> CommitHash {
@@ -55,17 +42,7 @@ fn evidence(n: u8) -> EvidenceId {
 /// Add an item and take it through to its merge as `made`, the commit
 /// its merge made: its id.
 fn merged(p: &Project, made: &str) -> ItemId {
-    run(
-        p,
-        &Command::ItemAdd {
-            goal: p.text("goal", made).unwrap(),
-            checks: Vec::new(),
-            depends_on: Vec::new(),
-            tag: Tag::Open,
-            carries: Vec::new(),
-            reworks: ris_core::command::Rework::Unstated,
-        },
-    );
+    own::add(p, made);
     let item = *p.load().unwrap().state.items.last().unwrap().0;
     let rook = AgentName("rook".to_owned());
     run(

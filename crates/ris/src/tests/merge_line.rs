@@ -1,8 +1,7 @@
 //! The line of merges, from what a log records, written here by hand:
 //! no process runs and nothing waits.
 
-use ris_core::ids::CommitHash;
-use ris_core::primitives::MergeReason;
+use crate::merge_events::{left, merged, refused};
 
 use super::*;
 
@@ -11,24 +10,6 @@ fn asked(item: u32, seat: &str) -> Structure {
         item: ItemId(item),
         seat: AgentName(seat.to_owned()),
     }
-}
-
-fn merged(item: u32) -> Structure {
-    Structure::ItemMerged {
-        item: ItemId(item),
-        commit: CommitHash("abc".into()),
-    }
-}
-
-fn refused(item: u32) -> Structure {
-    Structure::MergeRefused {
-        item: ItemId(item),
-        reason: MergeReason::Check,
-    }
-}
-
-fn left(item: u32) -> Structure {
-    Structure::MergeLeft { item: ItemId(item) }
 }
 
 /// The line `records` give, each appended a second after the one before

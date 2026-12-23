@@ -1,3 +1,6 @@
+#[path = "json_keys.rs"]
+mod json_keys;
+use json_keys::keys;
 use std::collections::BTreeSet;
 
 use clap::CommandFactory;
@@ -617,15 +620,6 @@ fn envelope(p: &Printed) -> Value {
         [one] => serde_json::from_str(one).expect("the line is JSON"),
         lines => panic!("one line on stdout, got {lines:?}"),
     }
-}
-
-/// The top-level keys of a JSON object, in order.
-fn keys(v: &Value) -> Vec<&str> {
-    v.as_object()
-        .expect("an object")
-        .keys()
-        .map(String::as_str)
-        .collect()
 }
 
 /// Without `--json` a command's text goes to stdout and a failure's to

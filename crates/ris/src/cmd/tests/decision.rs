@@ -13,10 +13,6 @@ use ris_core::primitives::DecisionClass;
 use super::points;
 use crate::cmd::own::{self, add, open, run};
 
-fn heron() -> Actor {
-    Actor::Agent(AgentName("heron".to_owned()))
-}
-
 /// heron raises a substantive decision about no item, with options
 /// `first` and `second`, recommending the first.
 fn raise(p: &Project, question: &str) {
@@ -29,7 +25,7 @@ fn raise_about(p: &Project, about: Option<ItemId>, question: &str) {
     run(
         p,
         &Command::DecisionRaise {
-            by: heron(),
+            by: own::seat("heron"),
             about,
             class: DecisionClass::Substantive,
             question: p.text("question", question).unwrap(),
@@ -79,7 +75,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
         &p,
         &Command::Explain {
             decision: DecisionId(1),
-            by: heron(),
+            by: own::seat("heron"),
             summary: p.text("summary", "Where the log lives today").unwrap(),
             pros: vec![(0, p.text("option.0.pro", "nothing to install").unwrap())],
             cons: vec![(1, p.text("option.1.con", "a native build").unwrap())],
@@ -87,7 +83,7 @@ fn the_person_walks_the_queue_one_decision_at_a_time() {
         },
     );
 
-    match walked(&p, &heron(), "0\n\n").0 {
+    match walked(&p, &own::seat("heron"), "0\n\n").0 {
         Err(CliError::Other(why)) => assert!(why.contains("the person's"), "{why}"),
         Err(other) => panic!("expected the walk refused to a seat, got {other:?}"),
         Ok(out) => panic!("expected the walk refused to a seat, got {}", out.text),
@@ -227,7 +223,7 @@ fn a_substantive_decision_about_an_item_says_the_item_is_set_aside() {
     );
     let out = super::raise(
         &p,
-        &heron(),
+        &own::seat("heron"),
         &crate::DecisionRaise {
             wording: crate::DecisionWording {
                 question: "which way?".to_owned(),
@@ -312,13 +308,13 @@ fn decide_says_whether_the_item_carries_it_or_it_waits_and_status_counts_the_wai
     assert!(out.text.contains(waiting), "{}", out.text);
 
     // Held by a seat, it still waits.
-    super::follow(&p, &heron(), DecisionId(2)).unwrap();
+    super::follow(&p, &own::seat("heron"), DecisionId(2)).unwrap();
     assert_eq!(status(&p).json["follow_ups"], 2);
 
     for d in [2, 3] {
         super::followed(
             &p,
-            &heron(),
+            &own::seat("heron"),
             &crate::DecisionFollowed {
                 decision: DecisionId(d),
                 items: Vec::new(),
@@ -362,7 +358,7 @@ fn a_point_names_its_option_by_number() {
 fn raise_typed(p: &Project, question: &str) -> Result<Output, CliError> {
     super::raise(
         p,
-        &heron(),
+        &own::seat("heron"),
         &crate::DecisionRaise {
             wording: crate::DecisionWording {
                 question: question.to_owned(),
@@ -414,7 +410,7 @@ fn a_raise_refused_for_how_it_is_written_is_recorded_and_still_refused() {
     }
     assert_eq!(
         refusals_recorded(&p),
-        [(heron(), vec![Point::NoId, Point::NoCodeName])]
+        [(own::seat("heron"), vec![Point::NoId, Point::NoCodeName])]
     );
     assert!(p.load().unwrap().state.decisions.is_empty());
 
@@ -462,7 +458,7 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
     raise_typed(&p, "Does the merge wait for the person?").unwrap();
     let case = Command::Explain {
         decision: DecisionId(1),
-        by: heron(),
+        by: own::seat("heron"),
         summary: p.text("summary", "Today the merge waits").unwrap(),
         pros: vec![(0, p.text("option.0.pro", "nothing changes").unwrap())],
         cons: vec![(1, p.text("option.1.con", "a merge lands unseen").unwrap())],

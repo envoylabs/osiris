@@ -85,3 +85,19 @@ pub(crate) mod written;
 #[cfg(test)]
 #[path = "tests/scratch.rs"]
 pub(crate) mod scratch;
+
+#[cfg(test)]
+#[path = "tests/map_scan.rs"]
+pub(crate) mod map_scan;
+
+#[cfg(test)]
+#[path = "tests/json_keys.rs"]
+pub(crate) mod json_keys;
+
+#[cfg(test)]
+#[path = "tests/log_fixture.rs"]
+pub(crate) mod log_fixture;
+
+#[cfg(test)]
+#[path = "tests/merge_events.rs"]
+pub(crate) mod merge_events;

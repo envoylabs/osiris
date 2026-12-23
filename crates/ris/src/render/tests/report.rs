@@ -2,16 +2,15 @@
 //! merged, and carried over, said while it is open as what would carry
 //! over, and once closed as what did.
 
+use crate::written::{before_retirement, linked_action, retag, set_aside};
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, ItemId, PhaseId};
-use ris_core::primitives::DecisionClass;
 
 use super::{report, tally};
 use crate::project::Loaded;
 use crate::style::Styling;
 use crate::written::{
-    action_done, add, after, agent, claim, decide, done, loaded, merge, open, raise, raise_action,
-    retire_all,
+    action_done, add, after, claim, decide, done, loaded, merge, open, retire_all,
 };
 
 /// P-1 with three items planned: I-2 set aside on the substantive D-1,
@@ -23,13 +22,7 @@ fn one_merged_of_three() -> Loaded {
         add("needs a judgement", Tag::Open),
         add("left for later", Tag::Open),
         claim(2, "heron"),
-        raise(
-            agent("heron"),
-            Some(2),
-            DecisionClass::Substantive,
-            "which way?",
-            &["a", "b"],
-        ),
+        set_aside(2, "which way?"),
         claim(1, "heron"),
         done(1, "heron"),
         merge(1),
@@ -122,15 +115,6 @@ fn the_report_lists_the_merged_items_and_counts_those_audited() {
     );
 }
 
-/// `ris item phase` as the person.
-fn retag(item: u32, phase: Option<u32>) -> Command {
-    Command::Tag {
-        item: ItemId(item),
-        phase: phase.map(PhaseId),
-        actor: Actor::Person,
-    }
-}
-
 /// The tally counts what the phase opened with beside what was planned
 /// in it, and keeps the count when a tag later moves, a retag straight
 /// after the open among them: the open moves every tagged item or none,
@@ -188,23 +172,7 @@ fn what_the_open_moved_on_the_phase_did_not_open_with() {
 /// With none retired there is no line.
 #[test]
 fn the_report_counts_retired_items_and_lists_none_of_them() {
-    let l = loaded([
-        open("first"),
-        add("done never merged", Tag::Open),
-        add("set aside", Tag::Open),
-        add("never started", Tag::Open),
-        add("still wanted", Tag::Open),
-        claim(1, "heron"),
-        done(1, "heron"),
-        claim(2, "heron"),
-        raise(
-            agent("heron"),
-            Some(2),
-            DecisionClass::Substantive,
-            "which way",
-            &["a", "b"],
-        ),
-    ]);
+    let l = loaded(before_retirement());
     let before = report(&l, Styling::PLAIN);
     assert_eq!(before.json["retired"], 0);
     assert!(!before.text.contains("retired:"), "{}", before.text);
@@ -239,15 +207,10 @@ fn the_report_counts_retired_items_and_lists_none_of_them() {
 /// the action is done.
 #[test]
 fn an_item_merged_before_the_action_it_waited_to_hear_from_stays_flagged() {
-    let l = loaded([
-        open("actions"),
-        add("the runner", Tag::Open),
-        add("go", Tag::Open),
-        raise_action("add a builder seat", "ris status lists it", &[1], &[2]),
-        claim(2, "heron"),
-        done(2, "heron"),
-        merge(2),
-    ]);
+    let l = after(
+        loaded(linked_action()),
+        [claim(2, "heron"), done(2, "heron"), merge(2)],
+    );
     let ahead = serde_json::json!([{ "item": "I-2", "action": "A-1" }]);
     let out = report(&l, Styling::PLAIN);
     assert!(

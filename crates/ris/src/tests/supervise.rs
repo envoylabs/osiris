@@ -4,7 +4,10 @@
 //! a run's process is alive, why a run stopped) the test answers. No
 //! process runs and nothing waits.
 
-use ris_core::command::{Command, Tag};
+use crate::project::writes as own;
+use crate::project::writes::add as add_item;
+use crate::written::seat as name;
+use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, CommitHash, DecisionId, ItemId};
 use ris_core::primitives::StopAt;
 
@@ -16,18 +19,7 @@ use crate::project::Project;
 /// form, with a phase open. Not a git repository: nothing here asks git.
 fn project(name: &str) -> Project {
     let dir = crate::scratch::dir(&format!("supervise-{name}"));
-    let p = Project::init(&dir, false).unwrap();
-    let goal = p.text("goal", "the phase").unwrap();
-    run(
-        &p,
-        &Command::PhaseOpen {
-            goal,
-            move_on: false,
-            branch: None,
-        },
-    )
-    .unwrap();
-    p
+    own::in_phase(&dir)
 }
 
 /// Record `command` in `p`'s log as a write that stands alone, as the
@@ -36,32 +28,12 @@ fn run(p: &Project, command: &Command) -> Result<(), crate::project::CliError> {
     p.run(command).map(|_| ())
 }
 
-fn name(seat: &str) -> AgentName {
-    AgentName(seat.to_owned())
-}
-
 /// The one builder these tests supervise.
 fn rook() -> Vec<Seat> {
     vec![Seat {
         name: name("rook"),
         role: Role::Builder,
     }]
-}
-
-fn add_item(p: &Project, goal: &str) {
-    let goal = p.text("goal", goal).unwrap();
-    run(
-        p,
-        &Command::ItemAdd {
-            goal,
-            checks: Vec::new(),
-            depends_on: Vec::new(),
-            tag: Tag::Open,
-            carries: Vec::new(),
-            reworks: ris_core::command::Rework::Unstated,
-        },
-    )
-    .unwrap();
 }
 
 fn run_start(p: &Project, seat: &str) {
@@ -621,20 +593,6 @@ fn claim(p: &Project) {
     .unwrap();
 }
 
-/// I-1, finished by rook, with evidence put in the project's store.
-fn finish(p: &Project) {
-    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
-    run(
-        p,
-        &Command::Done {
-            item: ItemId(1),
-            by: name("rook"),
-            evidence: vec![evidence],
-        },
-    )
-    .unwrap();
-}
-
 /// A message from the person to `to`, about `about`.
 fn send(p: &Project, to: &str, about: Option<u32>) {
     let body = p.text("body", "a word").unwrap();
@@ -654,13 +612,13 @@ fn send(p: &Project, to: &str, about: Option<u32>) {
 /// A project where rook ran, claimed I-1 and stopped holding it, and ran
 /// once more holding it, so that its item in hand has had its run
 /// (`Wake::Once` is spent) and only what it waits for starts it.
-fn holding(name: &str, finished: bool) -> Project {
-    let p = project(name);
+fn holding(project_name: &str, finished: bool) -> Project {
+    let p = project(project_name);
     add_item(&p, "the work");
     run_start(&p, "rook");
     claim(&p);
     if finished {
-        finish(&p);
+        own::finish(&p, ItemId(1), name("rook"));
     }
     run_stop(&p, "rook");
     run_start(&p, "rook");
@@ -753,7 +711,7 @@ fn a_seat_that_handed_its_item_over_is_not_started_until_what_comes_of_it() {
 #[test]
 fn a_hand_over_whose_merge_left_the_line_starts_the_seat() {
     let p = handed_over("left-line", 0);
-    finish(&p);
+    own::finish(&p, ItemId(1), name("rook"));
     run(
         &p,
         &Command::MergeAsked {
@@ -784,9 +742,9 @@ fn a_check_that_failed_before_the_session_ended_starts_the_seat() {
 
 #[test]
 fn a_merge_that_landed_starts_the_seat_only_where_it_has_more_to_take() {
-    let landed = |name: &str, more: usize| {
-        let p = handed_over(name, more);
-        finish(&p);
+    let landed = |project_name: &str, more: usize| {
+        let p = handed_over(project_name, more);
+        own::finish(&p, ItemId(1), name("rook"));
         run(
             &p,
             &Command::Merge {
@@ -806,7 +764,7 @@ fn a_merge_that_landed_starts_the_seat_only_where_it_has_more_to_take() {
 #[test]
 fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
     let p = handed_over("told-after-merge", 0);
-    finish(&p);
+    own::finish(&p, ItemId(1), name("rook"));
     run(
         &p,
         &Command::Merge {
@@ -859,7 +817,7 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
         assert!(!checks_run.end, "{happened:?}: {checks_run:?}");
         assert_eq!(checks_run.look_again, Some(RUN_LOOK), "{happened:?}");
     }
-    finish(&p);
+    own::finish(&p, ItemId(1), name("rook"));
     run(
         &p,
         &Command::MergeAsked {
@@ -1144,7 +1102,7 @@ fn ris_status_names_what_a_waiting_seat_s_items_wait_for() {
     add_item(&p, "the work");
     ran(&p, "rook", || {
         claim(&p);
-        finish(&p);
+        own::finish(&p, ItemId(1), name("rook"));
     });
     let l = p.load().unwrap();
     let rook = &rook()[0];
@@ -1195,7 +1153,7 @@ fn a_merge_in_the_line_whose_process_is_gone_has_its_leaving_recorded() {
     add_item(&p, "an item to merge");
     let item = ItemId(1);
     claim(&p);
-    finish(&p);
+    own::finish(&p, ItemId(1), name("rook"));
     assert!(plan_merging(&p, Happened::Log, false).end);
     run(
         &p,

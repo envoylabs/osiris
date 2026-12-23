@@ -1,15 +1,5 @@
 use super::*;
-
-fn tree(files: &[(&str, &str)]) -> Tree {
-    files
-        .iter()
-        .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
-        .collect()
-}
-
-fn edges(scan: &BTreeMap<String, Scan>, file: &str) -> Vec<(String, &'static str)> {
-    scan[file].edges.iter().cloned().collect()
-}
+use crate::map_scan::{edges, tree};
 
 fn to(path: &str, kind: &'static str) -> (String, &'static str) {
     (path.to_owned(), kind)

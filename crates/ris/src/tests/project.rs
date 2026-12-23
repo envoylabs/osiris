@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::Role;
+use crate::written::agent;
 use crate::written::{add, loaded, open};
 use ris_core::command::Tag;
 
@@ -112,10 +113,6 @@ fn the_rules_say_a_test_does_not_depend_on_its_machine() {
 /// A project with the seats rook and wren.
 fn two_seats() -> Config {
     Config::parse("[agents.rook]\nrole = \"builder\"\n[agents.wren]\nrole = \"auditor\"\n").unwrap()
-}
-
-fn agent(name: &str) -> Actor {
-    Actor::Agent(AgentName(name.to_owned()))
 }
 
 /// A seat's command run in a shell that replayed the person's startup

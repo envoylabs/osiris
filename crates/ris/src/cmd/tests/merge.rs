@@ -317,15 +317,7 @@ fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
             agent: heron(),
         },
     );
-    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
-    run(
-        &p,
-        &Command::Done {
-            item,
-            by: heron(),
-            evidence: vec![evidence],
-        },
-    );
+    own::finish(&p, item, heron());
     std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
     let full = own::commit(&p, &["notes.txt"], "a note\n\nItem: I-1\nAgent: heron");
 

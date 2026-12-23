@@ -6,15 +6,11 @@
 use ris::project::{Appended, CliError, Project};
 use ris::style::Styling;
 use ris_core::Refusal;
-use ris_core::ids::{ActionId, Actor, AgentName, ItemId};
+use ris_core::ids::{ActionId, Actor, ItemId};
 use ris_core::primitives::{ActionState, ItemState};
 
 use super::{Checked, Outcome, check, close_checked, done, raise};
 use crate::cmd::own::{self, add, open};
-
-fn heron() -> Actor {
-    Actor::Agent(AgentName("heron".to_owned()))
-}
 
 /// A seat cannot raise an action, with a check or without, and nothing
 /// is written; the person's raise names what it sets aside, and the
@@ -31,7 +27,7 @@ fn only_the_person_raises_an_action_and_done_names_what_is_ready_again() {
     for with in [None, Some("true")] {
         let refused = raise(
             &p,
-            &heron(),
+            &own::seat("heron"),
             "add a builder seat",
             "ris status lists it",
             &blocks,
@@ -88,7 +84,7 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
         None,
     )
     .unwrap();
-    let refused = check(&p, &heron(), a, "true").err();
+    let refused = check(&p, &own::seat("heron"), a, "true").err();
     assert!(
         matches!(
             refused,
@@ -101,7 +97,7 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
     assert_eq!(out.text, "A-1: its check does not pass yet");
 
     std::fs::write(p.root.join("rook"), "").unwrap();
-    let (closed, appended) = close_checked(&p, &Appended::none(), &heron()).unwrap();
+    let (closed, appended) = close_checked(&p, &Appended::none(), &own::seat("heron")).unwrap();
     assert!(closed.is_empty());
     assert_eq!(appended, Appended::none());
     assert_eq!(p.load().unwrap().state.actions[&a].state, ActionState::Open);
