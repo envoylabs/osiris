@@ -305,8 +305,7 @@ fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
     let p = own::project("merge-recorded-full");
     own::git_repo(&p);
     // No checks: what is shown is what the merge records, not a check.
-    std::fs::write(p.root.join(".osiris/checks.toml"), "").unwrap();
-    let p = ris::project::Project::open(&p.root).unwrap();
+    let p = own::with_file(&p, "checks.toml", "");
     own::open(&p, "a phase");
     own::add(&p, "a note");
     let item = ItemId(1);

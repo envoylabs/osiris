@@ -32,7 +32,7 @@ pub(crate) fn raise(
         ));
     }
     let check = check.map(|c| p.text("check", c)).transpose()?;
-    let (l, events, raised) = p.run(
+    let (l, events, raised) = p.run_after(
         &Appended::none(),
         &Command::RaiseAction {
             by: actor.clone(),
@@ -44,7 +44,7 @@ pub(crate) fn raise(
     )?;
     let id = *l.state.actions.last().expect("just raised").0;
     if let Some(check) = check {
-        p.run(
+        p.run_after(
             &raised,
             &Command::SetActionCheck {
                 action: id,
@@ -89,15 +89,12 @@ pub(crate) fn done(
         .iter()
         .map(|file| p.evidence.put_file(file))
         .collect::<Result<Vec<_>, _>>()?;
-    let (_, events, _) = p.run(
-        &Appended::none(),
-        &Command::ActionDone {
-            action,
-            by: actor.clone(),
-            evidence: ids,
-            note,
-        },
-    )?;
+    let (_, events) = p.run(&Command::ActionDone {
+        action,
+        by: actor.clone(),
+        evidence: ids,
+        note,
+    })?;
     let ready: Vec<ItemId> = events
         .iter()
         .filter_map(|e| match &e.structure {
@@ -121,7 +118,7 @@ pub(crate) fn check(
     action: ActionId,
     command: &str,
 ) -> Result<Output, CliError> {
-    let (_, _, set) = p.run(
+    let (_, _, set) = p.run_after(
         &Appended::none(),
         &Command::SetActionCheck {
             action,
@@ -229,7 +226,7 @@ fn check_one(
         checks::Limited::Finished(true, output) => {
             let bytes = [format!("$ {check}\n").as_bytes(), &output].concat();
             let evidence = p.evidence.put(&bytes)?;
-            let (_, _, appended) = p.run(
+            let (_, _, appended) = p.run_after(
                 appended,
                 &Command::ActionDone {
                     action: id,

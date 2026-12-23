@@ -129,7 +129,7 @@ pub fn run(
             format!("no change set to show: {}", e.to_string().trim()),
         ),
     };
-    let (_, _, appended) = p.run(
+    let (_, _, appended) = p.run_after(
         &appended,
         &Command::PhaseReview {
             by: actor.clone(),

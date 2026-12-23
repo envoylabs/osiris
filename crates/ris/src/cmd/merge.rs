@@ -44,9 +44,9 @@ pub(crate) fn merge(
             // hand here, and is not needed: a failure of either write is
             // dropped, and the refusal is what the command fails with.
             if reason != MergeReason::State {
-                let _ = p.run(appended, &Command::MergeRefused { item, reason });
+                let _ = p.run_after(appended, &Command::MergeRefused { item, reason });
             } else if in_line(p, appended, item) {
-                let _ = p.run(appended, &Command::MergeLeft { item });
+                let _ = p.run_after(appended, &Command::MergeLeft { item });
             }
             Err(with_next(item, error))
         }
@@ -126,7 +126,7 @@ fn line_step(
     match ris::merge_line::step(&line, item, &alive) {
         Step::Go => Ok((None, appended.clone())),
         Step::Ask => {
-            let (_, _, appended) = p.run(
+            let (_, _, appended) = p.run_after(
                 appended,
                 &Command::MergeAsked {
                     item,
@@ -138,7 +138,7 @@ fn line_step(
         Step::Clear(gone) => {
             let appended = gone.iter().try_fold(appended.clone(), |appended, asked| {
                 eprintln!("{}", ris::render::merge_line::gone(asked.item, &asked.seat));
-                p.run(&appended, &Command::MergeLeft { item: asked.item })
+                p.run_after(&appended, &Command::MergeLeft { item: asked.item })
                     .map(|(_, _, appended)| appended)
             })?;
             Ok((Some(said), appended))
@@ -209,7 +209,7 @@ fn land(
         l.state.items.get(&item).map(|i| &i.state),
         Some(ris_core::primitives::ItemState::Done { .. })
     ) {
-        p.run(
+        p.run_after(
             appended,
             &Command::Merge {
                 item,
@@ -237,7 +237,7 @@ fn land(
         }
         merge_from_worktree(p, appended, item, &author, passed, styling)?
     };
-    p.run(
+    p.run_after(
         &appended,
         &Command::Merge {
             item,
@@ -556,7 +556,7 @@ fn merge_from_worktree(
     holds_only_the_commit(item, &worktree_status(&p.work)?, Seen::AfterChecks)?;
     still_at(item, &commit, &checks::git_head(&p.work)?)?;
     // Recorded before the branch moves: `merge_left_unrecorded` reads it.
-    let (_, _, appended) = p.run(
+    let (_, _, appended) = p.run_after(
         &appended,
         &Command::MergeChecked {
             item,

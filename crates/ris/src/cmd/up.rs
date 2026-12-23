@@ -421,7 +421,7 @@ fn resume_paused(
             seats: paused.clone(),
             actor: actor.clone(),
         };
-        p.run(appended, &resume)?.2
+        p.run_after(appended, &resume)?.2
     };
     let lines = paused.iter().map(|s| format!("{s}: resumed")).collect();
     Ok((lines, appended))
@@ -479,7 +479,7 @@ fn bring_up(
         finish,
         actor: actor.clone(),
     };
-    Ok((before, p.run(appended, &up)?.2))
+    Ok((before, p.run_after(appended, &up)?.2))
 }
 
 /// Those of `seats` that `ris up --finish` starts, with the log as `l`
@@ -1007,7 +1007,7 @@ fn hand_back_conflict(
                 about,
                 body: p.text("body", &body)?,
             };
-            p.run(appended, &handoff)
+            p.run_after(appended, &handoff)
         });
     match sent {
         Ok((_, _, appended)) => (format!("{line}; told in its inbox"), appended),
@@ -1071,14 +1071,11 @@ pub(crate) fn down(
         .map(|s| (s, doing(p, &l, &work, s)))
         .collect();
     if !to_pause.is_empty() {
-        p.run(
-            &Appended::none(),
-            &Command::Pause {
-                seats: to_pause.clone(),
-                at,
-                actor: actor.clone(),
-            },
-        )?;
+        p.run(&Command::Pause {
+            seats: to_pause.clone(),
+            at,
+            actor: actor.clone(),
+        })?;
     }
     // A seat brought down at once ends itself, and the supervisor
     // records the stop of its run; its line is not said, since each

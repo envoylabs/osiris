@@ -33,13 +33,10 @@ fn change_config(
         return Ok(());
     }
     std::fs::write(path, after)?;
-    p.run(
-        &Appended::none(),
-        &Command::ConfigChange {
-            command,
-            actor: actor.clone(),
-        },
-    )?;
+    p.run(&Command::ConfigChange {
+        command,
+        actor: actor.clone(),
+    })?;
     Ok(())
 }
 
@@ -300,15 +297,12 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
 /// process is gone without ris seeing it end.
 pub(crate) fn stopped(p: &Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
     let usage = gone_run_used(p, &p.load()?, seat);
-    p.run(
-        &Appended::none(),
-        &Command::RunStop {
-            seat: AgentName(seat.to_owned()),
-            actor: actor.clone(),
-            status: None,
-            usage,
-        },
-    )?;
+    p.run(&Command::RunStop {
+        seat: AgentName(seat.to_owned()),
+        actor: actor.clone(),
+        status: None,
+        usage,
+    })?;
     Ok(Output::of(
         format!("{seat} recorded as stopped"),
         &schema::SeatRef {
@@ -343,7 +337,7 @@ pub(crate) fn set_paused(
             actor: actor.clone(),
         }
     };
-    let (l, _, _) = p.run(&Appended::none(), &command)?;
+    let (l, _) = p.run(&command)?;
     let names: Vec<String> = seats.iter().map(ToString::to_string).collect();
     let holding: Vec<String> = seats
         .iter()
@@ -375,13 +369,10 @@ pub(crate) fn set_paused(
 pub(crate) fn fault(p: &Project, actor: &Actor, what: &str) -> Result<Output, CliError> {
     let seat = agent_only(actor)?;
     let what = p.text("what", what)?;
-    p.run(
-        &Appended::none(),
-        &Command::SetupFault {
-            seat: seat.clone(),
-            what,
-        },
-    )?;
+    p.run(&Command::SetupFault {
+        seat: seat.clone(),
+        what,
+    })?;
     Ok(Output::of(
         format!(
             "{seat}: setup fault recorded; `ris status` shows it to the person\n  \
@@ -509,15 +500,12 @@ fn taken_over(
     let at = l.state.running.get(&name).copied();
     if at.is_some() && !ris::status::run_alive(p, seat) {
         let usage = gone_run_used(p, &l, seat);
-        p.run(
-            &Appended::none(),
-            &Command::RunStop {
-                seat: name.clone(),
-                actor: actor.clone(),
-                status,
-                usage,
-            },
-        )?;
+        p.run(&Command::RunStop {
+            seat: name.clone(),
+            actor: actor.clone(),
+            status,
+            usage,
+        })?;
     }
     let started = at
         .or_else(|| ris::supervise::latest_start(&l.log, &name))
@@ -633,7 +621,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
         )));
     };
     let name = AgentName(seat.to_owned());
-    let (l, _, started) = p.run(
+    let (l, _, started) = p.run_after(
         &Appended::none(),
         &Command::RunStart {
             seat: name.clone(),
@@ -656,7 +644,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
     let status = result.as_ref().ok().copied().flatten();
     let usage = run_used(p, adapter, &log, &held_at_start(&l, at));
-    p.run(
+    p.run_after(
         &started,
         &Command::RunStop {
             seat: name,
@@ -800,16 +788,13 @@ pub(crate) fn record_gone_stop(
     seat: &str,
 ) -> Result<(), CliError> {
     let usage = gone_run_used(p, l, seat);
-    match super::supervise::record(
-        p,
-        &Command::RunStop {
-            seat: AgentName(seat.to_owned()),
-            actor: actor.clone(),
-            status: None,
-            usage,
-        },
-    ) {
-        Ok(()) => Ok(()),
+    match p.run(&Command::RunStop {
+        seat: AgentName(seat.to_owned()),
+        actor: actor.clone(),
+        status: None,
+        usage,
+    }) {
+        Ok(_) => Ok(()),
         // `l` was read before this: the run recorded its own stop since,
         // on its way out, and there is nothing left to record.
         Err(CliError::Refused(ris_core::Refusal::NotRunning(_))) => Ok(()),

@@ -17,7 +17,6 @@ use ris_core::ids::{Actor, CommitHash, ItemId};
 use ris_core::primitives::{ItemState, StopAt};
 
 use super::merge::{Seen, holds_only_the_commit, worktree_status};
-use super::supervise::record;
 
 /// `ris done`: hand `item` over at the commit at the head of the seat's
 /// worktree, start its work, and say where it stands. Refused where that
@@ -27,14 +26,11 @@ use super::supervise::record;
 pub(crate) fn hand_over(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let seat = super::agent_only(actor)?;
     let commit = handed_commit(p, item)?;
-    record(
-        p,
-        &Command::HandOver {
-            item,
-            by: seat.clone(),
-            commit: CommitHash(commit.clone()),
-        },
-    )?;
+    p.run(&Command::HandOver {
+        item,
+        by: seat.clone(),
+        commit: CommitHash(commit.clone()),
+    })?;
     let l = p.load()?;
     let started = start(p, &seat.0, item, Kind::Done)?;
     Ok(handed_said(
@@ -105,14 +101,11 @@ pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<
         refuse_merge(&l, actor, item)?;
     }
     if let Actor::Agent(seat) = actor {
-        record(
-            p,
-            &Command::HandOver {
-                item,
-                by: seat.clone(),
-                commit: CommitHash(checks::git_head(&p.work)?),
-            },
-        )?;
+        p.run(&Command::HandOver {
+            item,
+            by: seat.clone(),
+            commit: CommitHash(checks::git_head(&p.work)?),
+        })?;
     }
     let started = start(p, work::seat_name(actor), item, Kind::Merge)?;
     Ok(merge_said(item, started, actor))
@@ -174,15 +167,12 @@ fn start(p: &Project, seat: &str, item: ItemId, kind: Kind) -> Result<bool, CliE
 /// down at once (`ris::process`). The person is never brought down, so
 /// their work runs to its end.
 pub(crate) fn begun(p: &Project, actor: &Actor, item: ItemId, kind: Kind) -> Result<(), CliError> {
-    record(
-        p,
-        &Command::WorkBegin {
-            item,
-            kind,
-            by: actor.clone(),
-            process: ris::process::own(),
-        },
-    )?;
+    p.run(&Command::WorkBegin {
+        item,
+        kind,
+        by: actor.clone(),
+        process: ris::process::own(),
+    })?;
     if let Actor::Agent(seat) = actor {
         ris::process::end_on_stop(&p.root, seat, ris::process::Ends::Work);
     }

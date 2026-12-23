@@ -53,7 +53,7 @@ pub(crate) fn open(
         .collect();
     // Before the open, so each push is recorded in the phase it ends.
     let (look, appended) = ris::push::look(p)?;
-    let (l, _, appended) = p.run(&appended, &command)?;
+    let (l, _, appended) = p.run_after(&appended, &command)?;
     let phase = l.state.open_phase().expect("just opened").id;
     let opened = match &branch {
         Some(b) => format!("opened {phase} on branch {b}"),
@@ -122,14 +122,11 @@ fn refuse_empty_denylist(config: &ris::config::Config) -> Result<(), CliError> {
 pub(crate) fn pushed(p: &Project, phase: PhaseId, at: Option<&str>) -> Result<Output, CliError> {
     let pushed_at = ris::push::hand_time(at).map_err(CliError::Other)?;
     let source = ris_core::primitives::PushSource::ByHand;
-    let (l, _, _) = p.run(
-        &Appended::none(),
-        &Command::PhasePushed {
-            phase,
-            pushed_at,
-            source,
-        },
-    )?;
+    let (l, _) = p.run(&Command::PhasePushed {
+        phase,
+        pushed_at,
+        source,
+    })?;
     let record = ris::push::recorded(&l, phase, None, pushed_at, source);
     Ok(Output::of(render::push::recorded(&record), &record))
 }
@@ -165,7 +162,7 @@ fn add_docs_item(p: &Project, appended: &Appended) -> Result<Option<ItemId>, Cli
     if !p.config.docs_item {
         return Ok(None);
     }
-    let (l, _, _) = p.run(
+    let (l, _, _) = p.run_after(
         appended,
         &Command::ItemAdd {
             goal: p.text("goal", DOCS_GOAL)?,
@@ -257,9 +254,9 @@ pub(crate) fn close(
         let skip = Command::SkipReviews {
             kinds: skipped_reviews.clone(),
         };
-        p.run(&Appended::none(), &skip)?.2
+        p.run_after(&Appended::none(), &skip)?.2
     };
-    let (l, events, _) = p.run(
+    let (l, events, _) = p.run_after(
         &appended,
         &match &closing.on_main {
             Some(on) => Command::PhaseCloseMerged {

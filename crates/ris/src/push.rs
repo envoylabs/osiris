@@ -185,7 +185,7 @@ pub fn look(p: &Project) -> Result<(Look, Appended), CliError> {
         &Appended::none(),
         arrived,
         |appended, (phase, pushed_at, source)| {
-            let (_, _, appended) = p.run(
+            let (_, _, appended) = p.run_after(
                 appended,
                 &Command::PhasePushed {
                     phase,

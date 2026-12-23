@@ -182,7 +182,7 @@ pub(crate) fn import(
     plan.commands
         .iter()
         .try_fold(Appended::none(), |appended, c| {
-            p.run(&appended, c).map(|(_, _, appended)| appended)
+            p.run_after(&appended, c).map(|(_, _, appended)| appended)
         })?;
     let range = |prefix: &str, first: u32, n: usize| match n {
         0 => "none".to_owned(),

@@ -31,10 +31,9 @@ fn project(name: &str) -> Project {
 }
 
 /// Record `command` in `p`'s log as a write that stands alone, as the
-/// supervisor writes (`cmd::supervise::record`).
+/// supervisor writes (`Project::run`).
 fn run(p: &Project, command: &Command) -> Result<(), crate::project::CliError> {
-    p.run(&crate::project::Appended::none(), command)
-        .map(|_| ())
+    p.run(command).map(|_| ())
 }
 
 fn name(seat: &str) -> AgentName {
@@ -412,15 +411,14 @@ fn configured(name: &str) -> Project {
     let p = project(name);
     let config = p.root.join(crate::project::DIR).join("config.toml");
     let text = std::fs::read_to_string(&config).unwrap();
-    std::fs::write(
-        &config,
-        format!(
+    crate::project::writes::with_file(
+        &p,
+        "config.toml",
+        &format!(
             "{}\n\n[agents.rook]\nrole = \"builder\"\nrunner = \"claude\"\n",
             text.trim_end()
         ),
     )
-    .unwrap();
-    Project::open(&p.root).unwrap()
 }
 
 /// A run of `seat` that starts and finishes normally, with the file its

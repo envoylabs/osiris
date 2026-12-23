@@ -133,16 +133,13 @@ pub(crate) fn send(
         return Err(CliError::UnknownAgent(to.to_owned()));
     }
     let body = p.text("body", body)?;
-    let (l, _, _) = p.run(
-        &Appended::none(),
-        &Command::MessageSend {
-            from: actor.clone(),
-            to: AgentName(to.to_owned()),
-            kind,
-            about,
-            body,
-        },
-    )?;
+    let (l, _) = p.run(&Command::MessageSend {
+        from: actor.clone(),
+        to: AgentName(to.to_owned()),
+        kind,
+        about,
+        body,
+    })?;
     let id = l.state.messages.last().expect("just sent").id;
     Ok(Output::of(
         format!("sent {id} to {to}"),

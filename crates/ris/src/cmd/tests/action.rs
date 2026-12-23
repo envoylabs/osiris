@@ -135,21 +135,22 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
     );
 }
 
+fn short_limit(name: &str) -> Project {
+    let p = own::project(name);
+    let config = std::fs::read_to_string(p.root.join(".osiris/config.toml")).unwrap();
+    own::with_file(
+        &p,
+        "config.toml",
+        &format!("action_check_seconds = 1\n{config}"),
+    )
+}
+
 /// A check that runs past the configured limit is stopped, with no fault
 /// in stopping it, and counts as not passing yet. That what it started
 /// goes with it is `checks::run_limited`'s, tested in `tests/checks.rs`.
 #[test]
 fn a_check_that_runs_past_its_limit_does_not_pass_yet() {
-    let made = own::project("action-slow");
-    let config = made.root.join(".osiris/config.toml");
-    std::fs::write(
-        &config,
-        std::fs::read_to_string(&config)
-            .unwrap()
-            .replace("denylist = []", "denylist = []\naction_check_seconds = 1"),
-    )
-    .unwrap();
-    let p = Project::open(&made.root).unwrap();
+    let p = short_limit("action-slow");
     open(&p, "slow checks");
     raise(
         &p,
@@ -188,16 +189,7 @@ fn a_check_that_runs_past_its_limit_does_not_pass_yet() {
 /// one that runs past the limit is stopped and does not pass yet.
 #[test]
 fn close_checked_gives_each_outcome_as_its_value() {
-    let made = own::project("action-outcomes");
-    let config = made.root.join(".osiris/config.toml");
-    std::fs::write(
-        &config,
-        std::fs::read_to_string(&config)
-            .unwrap()
-            .replace("denylist = []", "denylist = []\naction_check_seconds = 1"),
-    )
-    .unwrap();
-    let p = Project::open(&made.root).unwrap();
+    let p = short_limit("action-outcomes");
     open(&p, "outcomes");
     let raised = ["true", "false", "sleep 30"].map(|c| {
         raise(

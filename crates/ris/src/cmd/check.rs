@@ -218,7 +218,7 @@ fn run_after_merge(
         ),
     };
     let since = ris::after_merge::since(&p.load_after(appended)?, phase, name, tip);
-    let (_, _, appended) = p.run(
+    let (_, _, appended) = p.run_after(
         appended,
         &Command::PhaseCheckRan {
             check: CheckId(name.to_owned()),
@@ -310,7 +310,7 @@ pub(crate) fn done(
             lines,
         });
     }
-    let (_, _, appended) = p.run(
+    let (_, _, appended) = p.run_after(
         &appended,
         &Command::Done {
             item,
@@ -460,7 +460,7 @@ fn run_recorded(
     stage: CheckStage,
 ) -> Result<(checks::CheckOutcome, Appended), CliError> {
     let check = named_check(p, name)?;
-    let (_, _, appended) = p.run(
+    let (_, _, appended) = p.run_after(
         appended,
         &Command::CheckStarted {
             item,
@@ -469,7 +469,7 @@ fn run_recorded(
         },
     )?;
     let outcome = checks::run_check(&p.work, name, &check, &p.evidence)?;
-    let (_, _, appended) = p.run(
+    let (_, _, appended) = p.run_after(
         &appended,
         &Command::CheckRan {
             item,

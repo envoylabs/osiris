@@ -7,18 +7,12 @@
 //! made a git repository; which files are read, and how a line is
 //! scanned, is `ris::exits`'s and is tested there.
 
-use ris::project::{Appended, CliError, Project};
+use ris::project::{Appended, CliError};
 use ris_core::command::{Command, Rework, Tag};
 use ris_core::ids::{Actor, AgentName, CheckId, ItemId};
 
 use super::{after_merge, left_for_after, scan};
 use crate::cmd::own;
-
-/// `made` opened again with `checks` as its checks file.
-fn with_checks(made: &Project, checks: &str) -> Project {
-    std::fs::write(made.root.join(".osiris/checks.toml"), checks).unwrap();
-    Project::open(&made.root).unwrap()
-}
 
 /// `ris done` records each check's start and then its run, and `ris
 /// after-merge` each check's run in turn: every write after the first
@@ -27,8 +21,9 @@ fn with_checks(made: &Project, checks: &str) -> Project {
 /// run from its start.
 #[test]
 fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
-    let p = with_checks(
+    let p = own::with_file(
         &own::project("done-appended"),
+        "checks.toml",
         "[checks.passes]\ncommand = \"true\"\n",
     );
     own::open(&p, "the work");
@@ -55,8 +50,9 @@ fn a_hand_over_and_the_checks_after_merges_carry_what_they_appended() {
     let handed = super::done(&p, &none, &Actor::Agent(heron), ItemId(1), &[], plain);
     own::stopped_having_appended(handed, &["check_started"]);
 
-    let p = with_checks(
+    let p = own::with_file(
         &own::project("after-merge-appended"),
+        "checks.toml",
         "[checks.first]\ncommand = \"true\"\nwhen = \"after-merge\"\n\n\
          [checks.second]\ncommand = \"true\"\nwhen = \"after-merge\"\n",
     );

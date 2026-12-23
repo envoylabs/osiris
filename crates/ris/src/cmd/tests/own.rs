@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
-use ris_core::command::{Command, Tag};
+use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 
 /// The seat named `name`, as the one who acts.
@@ -53,19 +53,24 @@ mod scratch;
 /// `p` opened again with `seats`, a configuration's `[agents.<name>]`
 /// tables, as its seats in place of those `ris init` writes.
 pub(crate) fn seated(p: &Project, seats: &str) -> Project {
-    std::fs::write(
-        p.root.join(".osiris/config.toml"),
-        format!("denylist = [\"example client\"]\ndocs_item = false\n{seats}"),
+    with_file(
+        p,
+        "config.toml",
+        &format!("denylist = [\"example client\"]\ndocs_item = false\n{seats}"),
     )
-    .expect("the configuration is written");
-    Project::open(&p.root).expect("the project opens")
 }
 
-/// Record `command` in `p`'s log as a write that stands alone, as the
-/// shell writes one (`cmd::supervise::record`).
-pub(crate) fn run(p: &Project, command: &Command) {
-    p.run(&ris::project::Appended::none(), command)
-        .expect("the command applies");
+#[path = "../../tests/project_writes.rs"]
+mod writes;
+pub(crate) use writes::{add, add_for, open, run, with_file};
+
+/// Reopen with passing build and test checks.
+pub(crate) fn with_build_and_test(p: &Project) -> Project {
+    with_file(
+        p,
+        "checks.toml",
+        "[checks.build]\ncommand = \"true\"\n\n[checks.test]\ncommand = \"true\"\n",
+    )
 }
 
 /// The kind of event no build of ris has and the write that plants one
@@ -100,19 +105,6 @@ pub(crate) fn stopped_having_appended<T>(result: Result<T, CliError>, events: &[
         Err(e) => panic!("expected the command to stop naming what it appended, got {e:?}"),
         Ok(_) => panic!("expected the command to stop at the event a newer ris wrote"),
     }
-}
-
-/// `ris phase open <goal>` in `p`.
-pub(crate) fn open(p: &Project, goal: &str) {
-    let goal = p.text("goal", goal).unwrap();
-    run(
-        p,
-        &Command::PhaseOpen {
-            goal,
-            move_on: false,
-            branch: None,
-        },
-    );
 }
 
 /// A repository the machine's git configuration does not reach, from
@@ -223,25 +215,4 @@ pub(crate) fn merged(p: &Project, item: u32, commit: &str) {
     ] {
         run(p, &command);
     }
-}
-
-/// `ris item add <goal>` in `p`, in the open phase.
-pub(crate) fn add(p: &Project, goal: &str) {
-    add_for(p, goal, Tag::Open);
-}
-
-/// `ris item add <goal>` in `p`, tagged as `tag` says.
-pub(crate) fn add_for(p: &Project, goal: &str, tag: Tag) {
-    let goal = p.text("goal", goal).unwrap();
-    run(
-        p,
-        &Command::ItemAdd {
-            goal,
-            checks: Vec::new(),
-            depends_on: Vec::new(),
-            tag,
-            carries: Vec::new(),
-            reworks: ris_core::command::Rework::Unstated,
-        },
-    );
 }

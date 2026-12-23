@@ -28,17 +28,14 @@ fn follower(root: &Path) -> Follower<schema::Backlog> {
 fn add_item(root: &Path, goal: &str) {
     let p = Project::open(root).unwrap();
     let goal = p.text("goal", goal).unwrap();
-    p.run(
-        &crate::project::Appended::none(),
-        &Command::ItemAdd {
-            goal,
-            checks: Vec::new(),
-            depends_on: Vec::new(),
-            tag: Tag::None,
-            carries: Vec::new(),
-            reworks: ris_core::command::Rework::Unstated,
-        },
-    )
+    p.run(&Command::ItemAdd {
+        goal,
+        checks: Vec::new(),
+        depends_on: Vec::new(),
+        tag: Tag::None,
+        carries: Vec::new(),
+        reworks: ris_core::command::Rework::Unstated,
+    })
     .unwrap();
 }
 

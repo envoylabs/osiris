@@ -181,12 +181,7 @@ fn an_item_naming_a_finding_about_merged_work_is_added_with_either_flag() {
 #[test]
 fn an_item_added_naming_no_checks_gets_every_declared_check_and_no_checks_none() {
     let made = own::project("item-checks");
-    std::fs::write(
-        made.root.join(".osiris/checks.toml"),
-        "[checks.build]\ncommand = \"true\"\n\n[checks.test]\ncommand = \"true\"\n",
-    )
-    .unwrap();
-    let p = ris::project::Project::open(&made.root).unwrap();
+    let p = own::with_build_and_test(&made);
     open(&p, "checks");
     let adding = |goal: &str, checks: &[&str], no_checks: bool| crate::ItemAdd {
         checks: checks.iter().map(|c| (*c).to_owned()).collect(),

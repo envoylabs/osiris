@@ -41,7 +41,7 @@ fn project(name: &str) -> Project {
 
 /// Record `command` in `p`'s log, as a write that stands alone.
 fn run(p: &Project, command: &Command) {
-    p.run(&crate::project::Appended::none(), command).unwrap();
+    p.run(command).unwrap();
 }
 
 fn commit(name: &str) -> CommitHash {

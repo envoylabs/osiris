@@ -351,7 +351,7 @@ fn answer<I: Input>(
     out.flush()?;
     let (input, rationale) = input.line()?;
     let rationale = p.text("rationale", &rationale)?;
-    let (l, _, appended) = p.run(
+    let (l, _, appended) = p.run_after(
         appended,
         &Command::Decide {
             decision: id,

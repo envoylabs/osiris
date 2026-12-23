@@ -522,7 +522,7 @@ pub struct Project {
 /// project does not hold it: a project is where the store is and how it
 /// is configured, and never changes once opened, while this is what one
 /// process has done. A command starts with [`Appended::none`]; each
-/// write ([`Project::run`]) is given the record and gives back a new
+/// write ([`Project::run_after`]) is given the record and gives back a new
 /// one with its own events after it, and each read that can follow a
 /// write is given the newest ([`Project::load_after`]). With any event
 /// in it, a read that meets a kind this build does not know fails as
@@ -747,13 +747,20 @@ impl Project {
         Ok(Loaded::new(log, state, self.config.spot_check.scope))
     }
 
+    /// Apply a standalone command and return the state and events it produced.
+    /// For a sequence of writes, carry the record through [`Project::run_after`].
+    pub fn run(&self, command: &Command) -> Result<(Loaded, Vec<Event>), CliError> {
+        self.run_after(&Appended::none(), command)
+            .map(|(loaded, events, _)| (loaded, events))
+    }
+
     /// Apply a command and append its events, in a process that has
     /// appended `appended`, retrying when another writer gets in first.
     /// Returns the state after, the events, and the record of what the
     /// process has appended now: `appended` with the events after it.
     /// Where the command is refused or the write fails, `appended` is
     /// still the record.
-    pub fn run(
+    pub fn run_after(
         &self,
         appended: &Appended,
         command: &Command,
@@ -912,3 +919,6 @@ fn fresh_salt() -> Salt {
 #[cfg(test)]
 #[path = "tests/project.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests/project_writes.rs"]
+pub(crate) mod writes;

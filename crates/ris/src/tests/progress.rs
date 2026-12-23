@@ -23,14 +23,11 @@ fn project(name: &str) -> PathBuf {
 fn open_phase(root: &Path) {
     let p = Project::open(root).unwrap();
     let goal = p.text("goal", "follow the work").unwrap();
-    p.run(
-        &crate::project::Appended::none(),
-        &Command::PhaseOpen {
-            goal,
-            move_on: false,
-            branch: None,
-        },
-    )
+    p.run(&Command::PhaseOpen {
+        goal,
+        move_on: false,
+        branch: None,
+    })
     .unwrap();
 }
 
@@ -280,17 +277,14 @@ fn a_running_seat_s_output_growing_builds_the_document_again() {
     // counts as alive.
     let p = Project::open(&root).unwrap();
     let runner = p.text("runner", "a stand-in").unwrap();
-    p.run(
-        &crate::project::Appended::none(),
-        &Command::RunStart {
-            seat: AgentName("heron".to_owned()),
-            actor: Actor::Person,
-            runner,
-            model: None,
-            reasoning: None,
-            process: None,
-        },
-    )
+    p.run(&Command::RunStart {
+        seat: AgentName("heron".to_owned()),
+        actor: Actor::Person,
+        runner,
+        model: None,
+        reasoning: None,
+        process: None,
+    })
     .unwrap();
     let runs = root.join(crate::project::DIR).join("runs");
     std::fs::create_dir_all(&runs).unwrap();

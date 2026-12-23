@@ -141,12 +141,7 @@ fn project_with(name: &str, setting: &str) -> Project {
         format!("denylist = [\"example client\"]\n{setting}\n"),
     )
     .unwrap();
-    std::fs::write(
-        made.root.join(".osiris/checks.toml"),
-        "[checks.build]\ncommand = \"true\"\n\n[checks.test]\ncommand = \"true\"\n",
-    )
-    .unwrap();
-    Project::open(&made.root).unwrap()
+    own::with_build_and_test(&made)
 }
 
 /// With `docs_item` on, a phase opens with an item to bring the docs up

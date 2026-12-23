@@ -2,7 +2,7 @@
 //! `bring-in`, and a seat's `ris claim` and `ris release`.
 
 use itertools::Itertools;
-use ris::project::{Appended, CliError, Project};
+use ris::project::{CliError, Project};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::{Command, Rework, Tag};
@@ -30,27 +30,24 @@ pub(crate) fn add(p: &Project, actor: &Actor, a: &ItemAdd) -> Result<Output, Cli
         Some(PhaseTag(Some(phase))) => Tag::Phase(phase),
     };
     may_tag(p, actor, tag)?;
-    let (l, _, _) = p.run(
-        &Appended::none(),
-        &Command::ItemAdd {
-            goal,
-            tag,
-            checks: p.checks.for_item(if a.no_checks {
-                Some(&[])
-            } else if a.checks.is_empty() {
-                None
-            } else {
-                Some(&a.checks)
-            }),
-            depends_on: a.depends_on.clone(),
-            carries: a.carries.clone(),
-            reworks: match (a.reworks, a.no_rework) {
-                (Some(item), _) => Rework::Of(item),
-                (None, true) => Rework::Disclaimed,
-                (None, false) => Rework::Unstated,
-            },
+    let (l, _) = p.run(&Command::ItemAdd {
+        goal,
+        tag,
+        checks: p.checks.for_item(if a.no_checks {
+            Some(&[])
+        } else if a.checks.is_empty() {
+            None
+        } else {
+            Some(&a.checks)
+        }),
+        depends_on: a.depends_on.clone(),
+        carries: a.carries.clone(),
+        reworks: match (a.reworks, a.no_rework) {
+            (Some(item), _) => Rework::Of(item),
+            (None, true) => Rework::Disclaimed,
+            (None, false) => Rework::Unstated,
         },
-    )?;
+    })?;
     let id = *l.state.items.last().expect("just added").0;
     let phase = l.state.items[&id].phase;
     let open = l.state.open_phase().map(|o| o.id);
@@ -92,14 +89,11 @@ pub(crate) fn tag(
     item: ItemId,
     phase: Option<PhaseId>,
 ) -> Result<Output, CliError> {
-    let (l, _, _) = p.run(
-        &Appended::none(),
-        &Command::Tag {
-            item,
-            phase,
-            actor: actor.clone(),
-        },
-    )?;
+    let (l, _) = p.run(&Command::Tag {
+        item,
+        phase,
+        actor: actor.clone(),
+    })?;
     let open = l.state.open_phase().map(|o| o.id);
     let text = match phase {
         Some(phase) if Some(phase) == open => {
@@ -121,14 +115,11 @@ pub(crate) fn supersede(
     item: ItemId,
     by: ItemId,
 ) -> Result<Output, CliError> {
-    p.run(
-        &Appended::none(),
-        &Command::Supersede {
-            item,
-            by,
-            actor: actor.clone(),
-        },
-    )?;
+    p.run(&Command::Supersede {
+        item,
+        by,
+        actor: actor.clone(),
+    })?;
     Ok(Output::of(
         format!("{item} superseded by {by}"),
         &schema::Superseded {
@@ -147,14 +138,11 @@ pub(crate) fn retire(
     reason: &str,
 ) -> Result<Output, CliError> {
     let reason = p.text("reason", reason)?;
-    p.run(
-        &Appended::none(),
-        &Command::Retire {
-            items: items.to_vec(),
-            reason,
-            actor: actor.clone(),
-        },
-    )?;
+    p.run(&Command::Retire {
+        items: items.to_vec(),
+        reason,
+        actor: actor.clone(),
+    })?;
     let named: Vec<ItemId> = items.iter().copied().unique().collect();
     Ok(Output::of(
         format!(
@@ -171,13 +159,10 @@ pub(crate) fn retire(
 
 /// `ris item bring-in`: bring a backlog item into the open phase.
 pub(crate) fn bring_in(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
-    let (l, _, _) = p.run(
-        &Appended::none(),
-        &Command::BringIn {
-            item,
-            actor: actor.clone(),
-        },
-    )?;
+    let (l, _) = p.run(&Command::BringIn {
+        item,
+        actor: actor.clone(),
+    })?;
     let phase = l.state.open_phase().expect("bring-in needs one").id;
     Ok(Output::of(
         format!("{item} brought into {phase}"),
@@ -274,13 +259,10 @@ fn item_of_commit(l: &ris::project::Loaded, commit: &str, trailer: Option<&str>)
 /// `ris claim`: take an item; what it prints is the seat's brief.
 pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let agent = agent_only(actor)?;
-    let (l, _, _) = p.run(
-        &Appended::none(),
-        &Command::Claim {
-            item,
-            agent: agent.clone(),
-        },
-    )?;
+    let (l, _) = p.run(&Command::Claim {
+        item,
+        agent: agent.clone(),
+    })?;
     let role = p
         .config
         .agents
@@ -310,13 +292,10 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
 
 /// `ris release`: return a claimed item to ready.
 pub(crate) fn release(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
-    p.run(
-        &Appended::none(),
-        &Command::Release {
-            item,
-            by: actor.clone(),
-        },
-    )?;
+    p.run(&Command::Release {
+        item,
+        by: actor.clone(),
+    })?;
     Ok(Output::of(
         format!("released {item}; it is ready again"),
         &schema::ItemRef { item },
