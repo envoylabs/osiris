@@ -13,14 +13,16 @@
 //! measured here, because the core no longer has it: a copy kept in
 //! this file would be a second statement of how every kind of event
 //! folds, which would drift from the core's and time a fold no command
-//! runs. What the two folds do differently is the update each event
-//! makes, so the update on the persistent map, beside the update in
-//! place and the update as a new map on the standard one, is what shows
-//! how much dearer the core's fold is for each event. The whole-log
-//! fold in place was last measured at commit cc62984, before the core
-//! took the persistent maps, and D-316 quotes that measurement; the
-//! numbers of a run of this benchmark are recorded in a decision about
-//! I-609.
+//! runs. The update of a map is one thing the two folds do differently
+//! for each event, and the one this benchmark times: the update on the
+//! persistent map, beside the update in place and the update as a new
+//! map on the standard one, each timed alone and with no copy of the
+//! map around it. Whether it is all they do differently is not shown
+//! here: the whole-log fold in place was last measured at commit
+//! cc62984, before the core took the persistent maps, and D-316 quotes
+//! that measurement, taken on another day than the lines below. The
+//! numbers of runs of this benchmark are recorded in decisions about
+//! I-609 and I-611.
 //!
 //! `cargo bench -p ris-core --bench fold` prints one line for each.
 
@@ -74,16 +76,35 @@ fn mean(f: impl Fn()) -> Duration {
     start.elapsed() / ROUNDS
 }
 
+/// The mean time of `ROUNDS` updates in place of `item` to `changed`, on one
+/// standard map carried from each round to the next. Every round inserts a
+/// key the map already holds, so the map keeps its size and shape, and no
+/// round pays for a copy of it.
+fn updated_in_place(items: BTreeMap<ItemId, Item>, item: ItemId, changed: &Item) -> Duration {
+    let start = Instant::now();
+    black_box((0..ROUNDS).fold(
+        items,
+        // Mutable for speed: `crates/ris-core/benches/fold.rs` is this
+        // benchmark, and this is the in-place form it measures.
+        |mut items, _| {
+            black_box(items.insert(item, changed.clone()));
+            items
+        },
+    ));
+    start.elapsed() / ROUNDS
+}
+
 /// The map of items with `item` changed to `changed`, made as a new map from
-/// the old one, on the standard library's map.
-fn rebuilt(items: BTreeMap<ItemId, Item>, item: ItemId, changed: Item) -> BTreeMap<ItemId, Item> {
+/// the old one, on the standard library's map. Making a new map copies every
+/// item into it, so this form's copy is its own cost.
+fn rebuilt(items: &BTreeMap<ItemId, Item>, item: ItemId, changed: &Item) -> BTreeMap<ItemId, Item> {
     items
-        .into_iter()
+        .iter()
         .map(|(id, i)| {
-            if id == item {
-                (id, changed.clone())
+            if *id == item {
+                (*id, changed.clone())
             } else {
-                (id, i)
+                (*id, i.clone())
             }
         })
         .collect()
@@ -103,29 +124,14 @@ fn main() {
     let persistent = mean(|| {
         black_box(black_box(&state.items).insert(item, changed.clone()));
     });
-    // The two on the standard library's map are each given their own
-    // copy of the map, so both time the update and the copy alike, and
-    // differ by the update alone.
-    let copy = mean(|| {
-        black_box(black_box(&std_items).clone());
-    });
-    let in_place = mean(|| {
-        let items = black_box(std_items.clone());
-        // Mutable for speed: `crates/ris-core/benches/fold.rs` is this
-        // benchmark, and this is the in-place form it measures.
-        let mut items = items;
-        items.insert(item, changed.clone());
-        black_box(items);
-    });
+    let in_place = updated_in_place(std_items.clone(), item, &changed);
     let as_new = mean(|| {
-        let items = black_box(std_items.clone());
-        black_box(rebuilt(items, item, changed.clone()));
+        black_box(rebuilt(black_box(&std_items), item, &changed));
     });
 
     println!("events in the log: {}", log.len());
     println!("fold of the log, a new state for each event as the core does it: {fold:?}");
     println!("one update of {ITEMS} items, persistent as the core does it: {persistent:?}");
-    println!("a copy of the standard map of {ITEMS} items, alone: {copy:?}");
-    println!("one update of {ITEMS} items, standard map in place: {in_place:?} (with the copy)");
-    println!("one update of {ITEMS} items, standard map made new: {as_new:?} (with the copy)");
+    println!("one update of {ITEMS} items, standard map in place: {in_place:?}");
+    println!("one update of {ITEMS} items, standard map made new: {as_new:?}");
 }
