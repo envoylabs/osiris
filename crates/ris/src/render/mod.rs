@@ -141,18 +141,6 @@ impl Scope {
     }
 }
 
-fn state_name(s: &ItemState) -> &'static str {
-    match s {
-        ItemState::Ready => "ready",
-        ItemState::Claimed { .. } => "claimed",
-        ItemState::Blocked { .. } => "blocked",
-        ItemState::Done { .. } => "done",
-        ItemState::Merged { .. } => "merged",
-        ItemState::Superseded { .. } => "superseded",
-        ItemState::Retired { .. } => "retired",
-    }
-}
-
 /// Whether an item in state `s` was taken out of the work without
 /// landing: superseded or retired.
 fn withdrawn(s: &ItemState) -> bool {
@@ -172,7 +160,7 @@ fn settled(s: &ItemState) -> bool {
 pub(crate) fn shown_state(l: &Loaded, i: &Item) -> &'static str {
     match i.state {
         ItemState::Ready if !l.state.unlanded_dependencies(i).is_empty() => "waiting",
-        _ => state_name(&i.state),
+        _ => i.state.name(),
     }
 }
 
@@ -186,7 +174,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         id: i.id,
         phase: i.phase,
         goal: l.text(i.at, "goal").to_owned(),
-        state: state_name(&i.state),
+        state: i.state.name(),
         checks: i.checks.clone(),
         depends_on: i.depends_on.clone(),
         audited_by: i.audited_by.clone(),

@@ -57,11 +57,7 @@ pub fn brief(
     rules: &Rules,
 ) -> (String, schema::Brief) {
     let i = &l.state.items[&item];
-    let rules_hash: String = Sha256::digest(rules.content.as_bytes())
-        .iter()
-        .take(6)
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let rules_hash = ris_core::ids::encode_hex(&Sha256::digest(rules.content.as_bytes())[..6]);
     // The open phase: an item carried over from an earlier one is
     // worked under the current goal.
     let phase = l
@@ -89,7 +85,7 @@ pub fn brief(
         .iter()
         .map(|d| {
             let dep = &l.state.items[d];
-            (d, super::state_name(&dep.state), l.text(dep.at, "goal"))
+            (d, dep.state.name(), l.text(dep.at, "goal"))
         })
         .collect();
     let deps_whole: String = deps

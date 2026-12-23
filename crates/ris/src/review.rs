@@ -70,7 +70,7 @@ pub fn run(
         return Err(CliError::Refused(Refusal::ReviewIsForThePerson));
     }
     let l = p.load()?;
-    let phase = l.state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    let phase = l.state.require_open_phase()?.id;
     if walk {
         writeln!(out, "{state}\n")?;
     }

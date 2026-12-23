@@ -69,7 +69,7 @@ impl Limits {
     /// of digits and letters is the same word either way.
     pub fn encoded(&self) -> String {
         let text = serde_json::to_string(self).expect("limits serialise");
-        text.bytes().map(|b| format!("{b:02x}")).collect()
+        ris_core::ids::encode_hex(text.as_bytes())
     }
 
     /// The limits `encoded` wrote; `None` for anything else.

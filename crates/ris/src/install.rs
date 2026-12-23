@@ -89,7 +89,7 @@ impl InstallConfig {
                     .unwrap_or_else(|| expand("~/.cache"));
                 let repo = crate::config::repo_name(root);
                 let id = Sha256::digest(root.as_os_str().as_encoded_bytes());
-                let id: String = id[..4].iter().map(|b| format!("{b:02x}")).collect();
+                let id = ris_core::ids::encode_hex(&id[..4]);
                 cache.join("osiris").join(format!("{repo}-{id}"))
             }
         };
