@@ -26,14 +26,16 @@ use std::time::Duration;
 use ris_core::event::Structure;
 use ris_core::ids::{Hash, PhaseId};
 
+use crate::colour::Syntaxes;
 use crate::progress::{Followed, Latest, Moment, Reread, STALE, STALE_AFTER};
 use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
 impl Followed for schema::MapLive {
-    // Mutable by interface: `crate::progress::Followed` hands out where
-    // the document carries its error through `&mut self`, for what
-    // keeps the document to set it there.
+    // Not yet in line with the rule on mutation: the trait
+    // `crate::progress::Followed`, this code's own, hands out where the
+    // document carries its error through `&mut self`. The place changes
+    // with that trait.
     fn look_error(&mut self) -> &mut Option<String> {
         &mut self.look_error
     }
@@ -112,13 +114,19 @@ fn no_map(built_at: u64) -> schema::MapLive {
 
 /// The document for the work as `l` has it, built at `built_at`: the
 /// open phase's map with what it was computed from, or with no phase
-/// open the form that says so.
-pub fn document(p: &Project, l: &Loaded, built_at: u64) -> Result<schema::MapLive, CliError> {
+/// open the form that says so. The map's code is coloured by
+/// `syntaxes`, which the caller loads once for every document it builds.
+pub fn document(
+    p: &Project,
+    l: &Loaded,
+    built_at: u64,
+    syntaxes: &Syntaxes,
+) -> Result<schema::MapLive, CliError> {
     let Some(open) = l.state.open_phase() else {
         return Ok(no_map(built_at));
     };
     let range = crate::map::range(p, l, Some(open.id))?;
-    let map = crate::map::build(p, l, &range)?;
+    let map = crate::map::build(p, l, &range, syntaxes)?;
     let merge = merged_at(l, &map.tip);
     Ok(schema::MapLive {
         open: true,
@@ -168,6 +176,9 @@ pub struct Follower {
     /// The configuration as last read, which names the main line and
     /// the map's settings; taken in when it changes.
     config: Reread,
+    /// The syntax definitions the map's code is coloured by, loaded
+    /// once when the follower is made and read by every build.
+    syntaxes: Syntaxes,
 }
 
 impl Follower {
@@ -175,6 +186,7 @@ impl Follower {
     pub fn new(p: Project) -> Self {
         Self {
             config: Reread::new(&p),
+            syntaxes: Syntaxes::load(),
             p,
             latest: Latest::default(),
             read: None,
@@ -211,9 +223,10 @@ impl Follower {
                 follower.latest.succeeded();
                 let due = follower.said.is_none_or(|at| now.since(at) >= STALE);
                 if due {
-                    // Mutable by interface: `crate::progress::Latest::amend`
+                    // Not yet in line with the rule on mutation:
+                    // `crate::progress::Latest::amend`, this code's own,
                     // hands the document it keeps to the change through
-                    // `&mut`, and the change is made in place.
+                    // `&mut`. The place changes with that function.
                     follower.latest.amend(|doc| doc.looked_at = now.wall);
                 }
                 due.then_some(now).or(follower.said)
@@ -235,9 +248,10 @@ impl Follower {
     /// A changed configuration is taken in and builds the map again;
     /// one that cannot be read or parsed leaves the last good one.
     fn looked_at(self, now: Moment) -> (Self, Result<bool, CliError>) {
-        // Mutable by interface: `crate::progress::Reread::look` takes
-        // itself and the project through `&mut`, and takes a changed
-        // configuration into both.
+        // Not yet in line with the rule on mutation:
+        // `crate::progress::Reread::look`, this code's own, takes itself
+        // and the project through `&mut`, and takes a changed
+        // configuration into both. The place changes with that function.
         let (mut config, mut p) = (self.config, self.p);
         let changed = config.look(&mut p);
         let follower = Self {
@@ -261,7 +275,7 @@ impl Follower {
         let built = follower
             .p
             .load()
-            .and_then(|l| document(&follower.p, &l, now.wall));
+            .and_then(|l| document(&follower.p, &l, now.wall, &follower.syntaxes));
         match built {
             Ok(doc) => {
                 follower.latest.set(doc);
@@ -299,8 +313,9 @@ impl Follower {
 /// stays as it was, naming why, until a look succeeds. A merge moves
 /// the branch's tip before the log records it; the log's change brings
 /// the look that sees both.
-// Mutable by interface: `crate::wake::follow` is told to stop through an
-// `AtomicBool`, which another thread sets.
+// Not yet in line with the rule on mutation: `crate::wake::follow`, this
+// code's own, is told to stop through an `AtomicBool`, which another
+// thread sets. The place changes with that function.
 pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
     let paths = crate::wake::paths(&follower.p);
     crate::wake::follow(&paths, every, stop, follower, |follower| {

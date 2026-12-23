@@ -62,6 +62,8 @@ pub(super) fn closed_phase_where(
     }
     // The map's paths are the repository's, so git is asked at its root.
     let root = git_here(&["rev-parse", "--show-toplevel"]).expect("the checkout's root");
+    // Loaded once, for every phase's map that is built.
+    let syntaxes = crate::colour::Syntaxes::load();
     for (tip, base) in closings {
         let range = Range {
             phase: None,
@@ -74,6 +76,7 @@ pub(super) fn closed_phase_where(
             &crate::config::MapConfig::default(),
             &BTreeMap::new(),
             &range,
+            &syntaxes,
         )
         .unwrap_or_else(|e| panic!("the phase's map is read from git: {e}"));
         if holds(&map) {

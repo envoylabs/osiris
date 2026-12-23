@@ -150,6 +150,7 @@ const NOT_YET: &[&str] = &[
     "crates/ris/src/install.rs",
     "crates/ris/src/log_follower.rs",
     "crates/ris/src/main.rs",
+    "crates/ris/src/map_live.rs",
     "crates/ris/src/merge_lock.rs",
     "crates/ris/src/metrics_view.rs",
     "crates/ris/src/newer.rs",

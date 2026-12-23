@@ -1487,3 +1487,14 @@ fn the_page_embeds_the_document_and_the_vendored_build_cannot_end_its_script() {
     let back: serde_json::Value = serde_json::from_str(&html[start..end]).unwrap();
     assert_eq!(back, doc);
 }
+
+/// The syntax definitions are slow to load, so a build of the map is
+/// handed them and loads none: the map's source calls the load nowhere,
+/// and the follower's calls it once, where a follower is made, for every
+/// build it then does.
+#[test]
+fn a_build_of_the_map_is_handed_the_syntaxes_and_loads_none() {
+    const LOAD: &str = "Syntaxes::load()";
+    assert_eq!(include_str!("../map.rs").matches(LOAD).count(), 0);
+    assert_eq!(include_str!("../map_live.rs").matches(LOAD).count(), 1);
+}

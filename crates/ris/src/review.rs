@@ -110,7 +110,7 @@ pub fn run(
     let l = p.load()?;
     let (map, tip, list) = match crate::map::range(p, &l, Some(phase)) {
         Ok(range) => {
-            let map = crate::map::build(p, &l, &range)?;
+            let map = crate::map::build(p, &l, &range, &crate::colour::Syntaxes::load())?;
             // The one-step marks as a count: `ris map --list --steps`
             // names each, and the list's last lines say so.
             let list =

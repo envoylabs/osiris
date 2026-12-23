@@ -1615,9 +1615,22 @@ pub fn judgements(l: &Loaded, phase: Option<PhaseId>) -> BTreeMap<String, Judged
 }
 
 /// The graph document for `range`, read from git, with each changed
-/// file's diff.
-pub fn build(p: &Project, l: &Loaded, range: &Range) -> Result<crate::schema::Map, CliError> {
-    build_in(&p.work, &p.config.map, &judgements(l, range.phase), range)
+/// file's diff, its code coloured by `syntaxes`. The definitions are
+/// slow to load, so what builds a map loads them once
+/// ([`crate::colour::Syntaxes::load`]) and hands them to each build.
+pub fn build(
+    p: &Project,
+    l: &Loaded,
+    range: &Range,
+    syntaxes: &crate::colour::Syntaxes,
+) -> Result<crate::schema::Map, CliError> {
+    build_in(
+        &p.work,
+        &p.config.map,
+        &judgements(l, range.phase),
+        range,
+        syntaxes,
+    )
 }
 
 /// The graph document for a git range ([`git_range`]) of the
@@ -1626,8 +1639,9 @@ pub fn build_range(
     dir: &Path,
     config: &crate::config::MapConfig,
     range: &Range,
+    syntaxes: &crate::colour::Syntaxes,
 ) -> Result<crate::schema::Map, CliError> {
-    build_in(dir, config, &BTreeMap::new(), range)
+    build_in(dir, config, &BTreeMap::new(), range, syntaxes)
 }
 
 /// [`build`] over the repository at `dir`, given what was `judged`:
@@ -1637,6 +1651,7 @@ fn build_in(
     config: &crate::config::MapConfig,
     judged: &BTreeMap<String, Judged>,
     range: &Range,
+    syntaxes: &crate::colour::Syntaxes,
 ) -> Result<crate::schema::Map, CliError> {
     let (map, tree) = read(dir, config, judged, range)?;
     let diffs = match &range.base {
@@ -1652,7 +1667,7 @@ fn build_in(
         None => BTreeMap::new(),
     };
     let map = annotate(crate::schema::Map { diffs, ..map }, &tree, config);
-    let colours = colours(dir, range, &map)?;
+    let colours = colours(dir, range, &map, syntaxes)?;
     Ok(crate::schema::Map { colours, ..map })
 }
 
@@ -1666,6 +1681,7 @@ fn colours(
     dir: &Path,
     range: &Range,
     map: &crate::schema::Map,
+    syntaxes: &crate::colour::Syntaxes,
 ) -> Result<BTreeMap<String, crate::colour::LineColours>, CliError> {
     let Some(base) = &range.base else {
         return Ok(BTreeMap::new());
@@ -1675,7 +1691,6 @@ fn colours(
         .functions
         .iter()
         .filter(|f| f.lines.is_some());
-    let syntaxes = crate::colour::Syntaxes::load();
     let paths: BTreeSet<&str> = map
         .diffs
         .keys()
