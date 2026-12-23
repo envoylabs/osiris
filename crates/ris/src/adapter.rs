@@ -359,7 +359,7 @@ pub trait Adapter: Sync {
 /// these are what `ris up` and the docs name, for the person to list.
 /// The starter configuration (`Config::TEMPLATE`) writes them again as a
 /// literal in its commented `read = [...]` line, and
-/// `tests::config::the_templates_read_line_lists_the_read_commands`
+/// `config::tests::the_templates_read_line_lists_the_read_commands`
 /// holds the two in agreement.
 pub const READ_COMMANDS: &[&str] = &[
     "Bash(cat *)",
