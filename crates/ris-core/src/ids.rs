@@ -174,7 +174,7 @@ pub struct Hash(pub [u8; 32]);
 impl Hash {
     /// The hex encoding, 64 characters.
     pub fn to_hex(self) -> String {
-        self.0.iter().map(|b| format!("{b:02x}")).collect()
+        encode_hex(&self.0)
     }
 
     /// From 64 hex characters, either case.
@@ -182,6 +182,11 @@ impl Hash {
         let bytes = decode_hex(s)?;
         Some(Self(bytes.try_into().ok()?))
     }
+}
+
+/// Lowercase hex, two digits per byte.
+pub fn encode_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Bytes from hex, either case; `None` on anything else.

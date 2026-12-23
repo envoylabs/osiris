@@ -64,13 +64,7 @@ pub struct Salt(pub [u8; 16]);
 
 impl Serialize for Salt {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(
-            &self
-                .0
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>(),
-        )
+        s.serialize_str(&crate::ids::encode_hex(&self.0))
     }
 }
 
@@ -689,8 +683,7 @@ fn structure_from_old(json: &str) -> Option<Structure> {
             .iter()
             .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()))
             .collect();
-        let bytes = bytes?;
-        (bytes.len() == 32).then(|| bytes.iter().map(|b| format!("{b:02x}")).collect())
+        Some(Hash(bytes?.try_into().ok()?).to_hex())
     };
     let actor = |v: &Value| -> Option<Value> {
         match v {
@@ -787,13 +780,7 @@ struct Rechain {
 fn rechain(chains: &Rechain, e: &RawEvent) -> Result<(Rechain, Event), ChainError> {
     use crate::command::report_hash;
     let expected = chains.done as u64 + 1;
-    if e.seq != expected {
-        return Err(ChainError::Sequence {
-            at: chains.done,
-            expected,
-            found: e.seq,
-        });
-    }
+    check_sequence(chains.done, expected, e.seq)?;
     let Some(hash) = hash_raw(e) else {
         return Err(ChainError::Version {
             seq: e.seq,
@@ -806,15 +793,7 @@ fn rechain(chains: &Rechain, e: &RawEvent) -> Result<(Rechain, Event), ChainErro
     if hash != e.hash {
         return Err(ChainError::Hash { seq: e.seq });
     }
-    match (&e.salt, &e.text) {
-        (Some(salt), Some(text)) if hash_text(salt, text) != e.text_hash => {
-            return Err(ChainError::TextHash { seq: e.seq });
-        }
-        (Some(_), None) | (None, Some(_)) => {
-            return Err(ChainError::HalfRedacted { seq: e.seq });
-        }
-        _ => {}
-    }
+    verify_text(e.seq, e.salt.as_ref(), e.text.as_ref(), e.text_hash)?;
     let old_structure =
         structure_from_old(&e.structure).ok_or(ChainError::Unreadable { seq: e.seq })?;
     let (structure, report_old, report_new) = match old_structure {
@@ -933,13 +912,7 @@ pub fn verify_after(len: u64, head: Hash, events: &[Event]) -> Result<Verified, 
 /// `expected` of the log, following `prev`. Its `seq` when its text has
 /// been removed.
 fn verify_one(expected: u64, at: usize, prev: Hash, e: &Event) -> Result<Option<u64>, ChainError> {
-    if e.seq != expected {
-        return Err(ChainError::Sequence {
-            at,
-            expected,
-            found: e.seq,
-        });
-    }
+    check_sequence(at, expected, e.seq)?;
     if e.version != FORMAT_VERSION {
         return Err(ChainError::Version {
             seq: e.seq,
@@ -952,13 +925,35 @@ fn verify_one(expected: u64, at: usize, prev: Hash, e: &Event) -> Result<Option<
     if hash_event(&e.prev, e.at, &e.structure, &e.text_hash) != e.hash {
         return Err(ChainError::Hash { seq: e.seq });
     }
-    match (&e.salt, &e.text) {
-        (Some(salt), Some(text)) if hash_text(salt, text) != e.text_hash => {
-            Err(ChainError::TextHash { seq: e.seq })
+    verify_text(e.seq, e.salt.as_ref(), e.text.as_ref(), e.text_hash)
+}
+
+fn check_sequence(at: usize, expected: u64, found: u64) -> Result<(), ChainError> {
+    if found == expected {
+        Ok(())
+    } else {
+        Err(ChainError::Sequence {
+            at,
+            expected,
+            found,
+        })
+    }
+}
+
+/// Verify the text commitment and return the sequence number when text was removed.
+fn verify_text(
+    seq: u64,
+    salt: Option<&Salt>,
+    text: Option<&TextPart>,
+    expected: Hash,
+) -> Result<Option<u64>, ChainError> {
+    match (salt, text) {
+        (Some(salt), Some(text)) if hash_text(salt, text) != expected => {
+            Err(ChainError::TextHash { seq })
         }
         (Some(_), Some(_)) => Ok(None),
-        (None, None) => Ok(Some(e.seq)),
-        _ => Err(ChainError::HalfRedacted { seq: e.seq }),
+        (None, None) => Ok(Some(seq)),
+        _ => Err(ChainError::HalfRedacted { seq }),
     }
 }
 

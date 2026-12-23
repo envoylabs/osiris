@@ -156,6 +156,21 @@ pub enum ItemState {
     Retired { at: u64 },
 }
 
+impl ItemState {
+    /// The stored state's name as shown in refusals and views.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Claimed { .. } => "claimed",
+            Self::Blocked { .. } => "blocked",
+            Self::Done { .. } => "done",
+            Self::Merged { .. } => "merged",
+            Self::Superseded { .. } => "superseded",
+            Self::Retired { .. } => "retired",
+        }
+    }
+}
+
 /// What an item can be blocked on.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,11 +367,9 @@ impl WorkKind {
 
     /// The kind `word` names, if it names one.
     pub fn from_word(word: &str) -> Option<Self> {
-        match word {
-            "done" => Some(Self::Done),
-            "merge" => Some(Self::Merge),
-            _ => None,
-        }
+        [Self::Done, Self::Merge]
+            .into_iter()
+            .find(|kind| kind.word() == word)
     }
 }
 

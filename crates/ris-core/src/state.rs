@@ -275,6 +275,11 @@ impl State {
             .find(|p| matches!(p.state, PhaseState::Open))
     }
 
+    /// The current phase for an operation that needs one.
+    pub fn require_open_phase(&self) -> Result<&Phase, crate::Refusal> {
+        self.open_phase().ok_or(crate::Refusal::NoOpenPhase)
+    }
+
     /// Whether an item may be tagged for `phase`: the open phase, or a
     /// later one, which is any that has not been opened yet. A closed
     /// phase takes no more items.
@@ -537,19 +542,19 @@ impl State {
     }
 
     pub fn next_phase_id(&self) -> PhaseId {
-        PhaseId(self.phases.size() as u32 + 1)
+        PhaseId(next_number(self.phases.size()))
     }
 
     pub fn next_item_id(&self) -> ItemId {
-        ItemId(self.items.size() as u32 + 1)
+        ItemId(next_number(self.items.size()))
     }
 
     pub fn next_decision_id(&self) -> DecisionId {
-        DecisionId(self.decisions.size() as u32 + 1)
+        DecisionId(next_number(self.decisions.size()))
     }
 
     pub fn next_action_id(&self) -> crate::ids::ActionId {
-        crate::ids::ActionId(self.actions.size() as u32 + 1)
+        crate::ids::ActionId(next_number(self.actions.size()))
     }
 
     /// Person actions that block or inform `item`, in the order raised.
@@ -558,6 +563,11 @@ impl State {
     }
 
     pub fn next_message_id(&self) -> MessageId {
-        MessageId(self.messages.len() as u32 + 1)
+        MessageId(next_number(self.messages.len()))
     }
+}
+
+/// IDs in each series start at one and are never reused.
+fn next_number(count: usize) -> u32 {
+    count as u32 + 1
 }

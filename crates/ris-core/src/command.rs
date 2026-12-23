@@ -667,18 +667,6 @@ fn item_state_kind(s: &ItemState) -> ItemStateKind {
     }
 }
 
-fn item_state_name(k: ItemStateKind) -> &'static str {
-    match k {
-        ItemStateKind::Ready => "ready",
-        ItemStateKind::Claimed => "claimed",
-        ItemStateKind::Blocked => "blocked",
-        ItemStateKind::Done => "done",
-        ItemStateKind::Merged => "merged",
-        ItemStateKind::Superseded => "superseded",
-        ItemStateKind::Retired => "retired",
-    }
-}
-
 fn decision_state_kind(s: &DecisionState) -> DecisionStateKind {
     match s {
         DecisionState::Open => DecisionStateKind::Open,
@@ -688,17 +676,28 @@ fn decision_state_kind(s: &DecisionState) -> DecisionStateKind {
     }
 }
 
+fn require_item(state: &State, id: ItemId) -> Result<&crate::primitives::Item, Refusal> {
+    state.items.get(&id).ok_or(Refusal::UnknownItem(id))
+}
+
+fn require_decision(
+    state: &State,
+    id: DecisionId,
+) -> Result<&crate::primitives::Decision, Refusal> {
+    state.decisions.get(&id).ok_or(Refusal::UnknownDecision(id))
+}
+
 /// Look the item's move up in the table, or refuse.
 fn item_move(
     state: &State,
     item: ItemId,
     command: CommandKind,
 ) -> Result<Move<ItemStateKind>, Refusal> {
-    let i = state.items.get(&item).ok_or(Refusal::UnknownItem(item))?;
+    let i = require_item(state, item)?;
     let kind = item_state_kind(&i.state);
     transitions::lookup(transitions::ITEM, kind, command).ok_or(Refusal::IllegalItemTransition {
         item,
-        state: item_state_name(kind),
+        state: i.state.name(),
         command,
     })
 }
@@ -708,10 +707,7 @@ fn decision_move(
     decision: DecisionId,
     command: CommandKind,
 ) -> Result<Move<DecisionStateKind>, Refusal> {
-    let d = state
-        .decisions
-        .get(&decision)
-        .ok_or(Refusal::UnknownDecision(decision))?;
+    let d = require_decision(state, decision)?;
     let kind = decision_state_kind(&d.state);
     transitions::lookup(transitions::DECISION, kind, command).ok_or(
         Refusal::IllegalDecisionTransition {
@@ -774,7 +770,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             if *by != Actor::Person {
                 return Err(Refusal::ReviewIsForThePerson);
             }
-            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            let phase = state.require_open_phase()?.id;
             Ok(vec![Effect::new(Structure::PhaseReviewed {
                 phase,
                 tip: tip.clone(),
@@ -932,7 +928,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             evidence,
             since,
         } => {
-            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            let phase = state.require_open_phase()?.id;
             if let Some(unknown) = since.iter().find(|i| !state.items.contains_key(i)) {
                 return Err(Refusal::UnknownItem(*unknown));
             }
@@ -1073,9 +1069,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         ]),
 
         Command::ConfigChange { command, actor } => {
-            if *actor != Actor::Person {
-                return Err(Refusal::SeatControlIsForThePerson);
-            }
+            require_seat_control(actor)?;
             Ok(vec![Effect::new(Structure::ConfigChanged {
                 command: *command,
             })])
@@ -1170,10 +1164,8 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             tip,
             raised,
         } => {
-            if state.paused.contains(by) {
-                return Err(Refusal::SeatPaused(by.clone()));
-            }
-            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            require_active_seat(state, by)?;
+            let phase = state.require_open_phase()?.id;
             if *kind == ReviewKind::SpotCheck && !state.spot_picks.contains_key(&phase) {
                 return Err(Refusal::SpotPickChanged);
             }
@@ -1190,7 +1182,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         }
 
         Command::SkipReviews { kinds } => {
-            let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            let phase = state.require_open_phase()?.id;
             Ok(kinds
                 .iter()
                 .map(|kind| Effect::new(Structure::ReviewSkipped { phase, kind: *kind }))
@@ -1252,7 +1244,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             if *actor != Actor::Person {
                 return Err(Refusal::BringInIsForThePerson(*item));
             }
-            let open = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+            let open = state.require_open_phase()?.id;
             item_move(state, *item, kind)?;
             if state.items[item].phase == Some(open) {
                 return Err(Refusal::AlreadyInOpenPhase(*item));
@@ -1273,6 +1265,22 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             about,
             body,
         } => message_send(state, from, to, *message_kind, *about, body),
+    }
+}
+
+fn require_active_seat(state: &State, seat: &AgentName) -> Result<(), Refusal> {
+    if state.paused.contains(seat) {
+        Err(Refusal::SeatPaused(seat.clone()))
+    } else {
+        Ok(())
+    }
+}
+
+fn require_seat_control(actor: &Actor) -> Result<(), Refusal> {
+    if *actor == Actor::Person {
+        Ok(())
+    } else {
+        Err(Refusal::SeatControlIsForThePerson)
     }
 }
 
@@ -1306,7 +1314,7 @@ fn phase_close(
     state: &State,
     merged: Option<(&CommitHash, &CommitHash)>,
 ) -> Result<Vec<Effect>, Refusal> {
-    let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    let phase = state.require_open_phase()?.id;
     // The report covers the log up to and including this close; the
     // close's own hash is not known until sealed, so the report is taken
     // over the head before it. Verification recomputes it the same way.
@@ -1392,14 +1400,14 @@ fn item_add(state: &State, goal: &Text, links: Links, tag: &Tag) -> Result<Vec<E
         Tag::Phase(p) => return Err(Refusal::PhaseIsClosed(*p)),
     };
     for d in depends_on {
-        let dep = state.items.get(d).ok_or(Refusal::UnknownItem(*d))?;
+        let dep = require_item(state, *d)?;
         // A retired item never merges: depending on it would wait for ever.
         if let ItemState::Retired { .. } = state.items[&state.current(dep.id)].state {
             return Err(Refusal::DependsOnRetired(*d));
         }
     }
     if let Some(r) = reworks.item() {
-        let reworked = state.items.get(&r).ok_or(Refusal::UnknownItem(r))?;
+        let reworked = require_item(state, r)?;
         if !matches!(reworked.state, ItemState::Merged { .. }) {
             return Err(Refusal::ReworksUnmerged(r));
         }
@@ -1501,9 +1509,7 @@ fn seat_control(
     seats: &[AgentName],
     of: impl Fn(AgentName) -> Structure,
 ) -> Result<Vec<Effect>, Refusal> {
-    if *actor != Actor::Person {
-        return Err(Refusal::SeatControlIsForThePerson);
-    }
+    require_seat_control(actor)?;
     Ok(seats
         .iter()
         .map(|seat| Effect::new(of(seat.clone())))
@@ -1523,7 +1529,7 @@ fn claim(
     let i = &state.items[&item];
     // An agent works the open phase's items only; the person brings a
     // backlog item in first.
-    let open = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    let open = state.require_open_phase()?.id;
     if Some(open) != i.phase {
         return Err(Refusal::NotInOpenPhase {
             item,
@@ -1753,9 +1759,7 @@ fn read_decision(
     by: &AgentName,
     verdict: &Verdict,
 ) -> Result<Vec<Effect>, Refusal> {
-    if state.paused.contains(by) {
-        return Err(Refusal::SeatPaused(by.clone()));
-    }
+    require_active_seat(state, by)?;
     decision_move(state, decision, kind)?;
     let d = &state.decisions[&decision];
     let Actor::Agent(raiser) = &d.by else {
@@ -1915,10 +1919,7 @@ fn follow_up_move(
     decision: DecisionId,
     command: CommandKind,
 ) -> Result<Move<FollowUpStateKind>, Refusal> {
-    let d = state
-        .decisions
-        .get(&decision)
-        .ok_or(Refusal::UnknownDecision(decision))?;
+    let d = require_decision(state, decision)?;
     if d.class != DecisionClass::Substantive || !matches!(d.state, DecisionState::Taken { .. }) {
         return Err(Refusal::NoFollowUp(decision));
     }
@@ -2030,9 +2031,7 @@ fn audit(
     item: ItemId,
     by: &AgentName,
 ) -> Result<Vec<Effect>, Refusal> {
-    if state.paused.contains(by) {
-        return Err(Refusal::SeatPaused(by.clone()));
-    }
+    require_active_seat(state, by)?;
     item_move(state, item, kind)?;
     let i = &state.items[&item];
     if i.author.as_ref() == Some(by) {
@@ -2061,12 +2060,8 @@ fn run_start(
     runner: &Text,
     given: [(&'static str, &Option<Text>); 2],
 ) -> Result<Vec<Effect>, Refusal> {
-    if *actor != Actor::Person {
-        return Err(Refusal::SeatControlIsForThePerson);
-    }
-    if state.paused.contains(seat) {
-        return Err(Refusal::SeatPaused(seat.clone()));
-    }
+    require_seat_control(actor)?;
+    require_active_seat(state, seat)?;
     if let Some(at) = state.running.get(seat) {
         return Err(Refusal::AlreadyRunning {
             seat: seat.clone(),
@@ -2097,9 +2092,7 @@ fn run_stop(
     status: Option<i32>,
     used: Option<&RunUsed>,
 ) -> Result<Vec<Effect>, Refusal> {
-    if *actor != Actor::Person {
-        return Err(Refusal::SeatControlIsForThePerson);
-    }
+    require_seat_control(actor)?;
     let Some(run) = state.running.get(seat) else {
         return Err(Refusal::NotRunning(seat.clone()));
     };
@@ -2135,9 +2128,7 @@ fn run_used_effect(seat: &AgentName, run: u64, used: &RunUsed) -> Effect {
 }
 
 fn check_spot_phase(state: &State, by: &AgentName, phase: PhaseId) -> Result<(), Refusal> {
-    if state.paused.contains(by) {
-        return Err(Refusal::SeatPaused(by.clone()));
-    }
+    require_active_seat(state, by)?;
     if state.open_phase().map(|p| p.id) != Some(phase) {
         return Err(Refusal::SpotPickChanged);
     }
@@ -2151,10 +2142,8 @@ fn judge_risk(
     path: &Text,
     why: &Text,
 ) -> Result<Vec<Effect>, Refusal> {
-    if state.paused.contains(by) {
-        return Err(Refusal::SeatPaused(by.clone()));
-    }
-    let phase = state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    require_active_seat(state, by)?;
+    let phase = state.require_open_phase()?.id;
     Ok(vec![
         Effect::new(Structure::RiskJudged {
             phase,
@@ -2185,7 +2174,7 @@ fn raise_action(
         item_move(state, *item, kind)?;
     }
     for item in informs {
-        let i = state.items.get(item).ok_or(Refusal::UnknownItem(*item))?;
+        let i = require_item(state, *item)?;
         if matches!(
             i.state,
             ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
@@ -2255,7 +2244,7 @@ fn supersede(
         return Err(Refusal::SupersedeIsForThePerson(item));
     }
     item_move(state, item, kind)?;
-    let replacement = state.items.get(&by).ok_or(Refusal::UnknownItem(by))?;
+    let replacement = require_item(state, by)?;
     if by == item
         || matches!(replacement.state, ItemState::Superseded { .. })
         || state.would_wait_on_itself(item, by)
