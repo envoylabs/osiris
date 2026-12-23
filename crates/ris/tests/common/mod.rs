@@ -44,9 +44,9 @@ pub use sources::{
     read_test_sources, rust_sources, tests_dir, workspace_crates, workspace_root,
 };
 #[allow(unused_imports)]
-pub(crate) use stand_in::until_stopped;
-#[allow(unused_imports)]
 pub use stand_in::{stand_in, stop_file};
+#[allow(unused_imports)]
+pub(crate) use stand_in::{stop_file_before_seat, until_stopped};
 
 /// The tests' one wait and its deadline, from the file the library's
 /// unit tests use too, so that both are stated once.
