@@ -32,7 +32,7 @@ pub fn draw(p: &Project, l: &Loaded, phase: PhaseId) -> Result<(String, Vec<Plac
     let changed = map
         .nodes
         .iter()
-        .filter(|node| node.status != "unchanged")
+        .filter(|node| node.changed())
         .map(|n| n.path.as_str())
         .collect();
     let seen = l

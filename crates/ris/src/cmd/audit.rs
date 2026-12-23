@@ -201,11 +201,7 @@ pub(crate) fn review(
 /// `open` changed and its `map` shows; the refusal says so without
 /// repeating the path that was typed.
 fn changed_on_map(map: &schema::Map, open: PhaseId, path: &str) -> Result<(), CliError> {
-    if map
-        .nodes
-        .iter()
-        .any(|n| n.path == *path && n.status != "unchanged")
-    {
+    if map.nodes.iter().any(|n| n.path == *path && n.changed()) {
         return Ok(());
     }
     Err(CliError::Other(format!(

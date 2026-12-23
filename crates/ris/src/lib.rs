@@ -12,6 +12,7 @@ pub mod config;
 pub mod connect;
 pub mod decide;
 pub mod decisions;
+pub(crate) mod diff;
 pub mod drill;
 pub mod evidence;
 pub mod exits;

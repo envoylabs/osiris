@@ -75,17 +75,6 @@ fn phase_of(l: &Loaded) -> Phase {
     }
 }
 
-/// The commit the open phase's work is at, as `crate::map::range` finds
-/// it for an open phase: the tip of its branch while the branch exists,
-/// and otherwise the checkout's.
-fn tip_of(p: &Project, branch: &str) -> Option<String> {
-    let commit = |name: &str| {
-        let name = format!("{name}^{{commit}}");
-        crate::map::git_line(&p.work, &["rev-parse", "--verify", "--quiet", &name]).ok()
-    };
-    commit(&format!("refs/heads/{branch}")).or_else(|| commit("HEAD"))
-}
-
 /// What a page asks the window for to follow the map, relative to the
 /// page's address: the window serves the document at this path with a
 /// leading slash.
@@ -291,7 +280,12 @@ impl Follower {
     fn seen(&self, phase: &Phase) -> Shown {
         Shown {
             phase: phase.id,
-            tip: phase.branch.as_deref().and_then(|b| tip_of(&self.p, b)),
+            // The commit `crate::map::range` finds for the open phase.
+            tip: phase
+                .branch
+                .as_deref()
+                .and_then(|branch| crate::map::open_tip(&self.p.work, branch))
+                .map(|(tip, _)| tip),
             judged: phase.judged,
         }
     }

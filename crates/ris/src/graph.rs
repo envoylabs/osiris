@@ -186,9 +186,13 @@ impl Graph {
         }
     }
 
+    /// The nodes an edge leads to: those with a parent.
+    fn children(&self) -> impl Iterator<Item = Node> {
+        self.edges.values().flatten().map(|(child, _)| *child)
+    }
+
     fn linked(&self) -> BTreeSet<Node> {
-        let children = self.edges.values().flatten().map(|(child, _)| *child);
-        self.edges.keys().copied().chain(children).collect()
+        self.edges.keys().copied().chain(self.children()).collect()
     }
 
     /// The tree as lines, with what was left out counted.
@@ -242,11 +246,7 @@ impl Graph {
     /// second pass its nodes and edges would vanish from the drawing.
     pub fn rows(&self) -> Vec<Row> {
         let linked = self.shown();
-        let has_parent: BTreeSet<Node> = self
-            .edges
-            .values()
-            .flat_map(|c| c.iter().map(|(n, _)| *n))
-            .collect();
+        let has_parent: BTreeSet<Node> = self.children().collect();
         // The rows so far and the nodes drawn in them, with `node` walked
         // as a root where no row has drawn it yet.
         let walked = |(rows, drawn): (Vec<Row>, BTreeSet<Node>), node: &Node| {

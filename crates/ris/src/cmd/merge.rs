@@ -289,11 +289,7 @@ fn commit_in_main_checkout(
 /// the log records a merged commit as git blame and every lookup give
 /// it, whether `--commit` was given a short hash, a full one or a ref.
 fn full_hash(p: &Project, name: &str) -> Result<String, CliError> {
-    git(
-        &p.work,
-        &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")],
-    )
-    .map_err(|_| {
+    ris::git::commit(&p.work, name).map_err(|_| {
         CliError::Other(format!(
             "refused: {name} names no commit here\n  \
              next: give --commit a commit's hash (`git log --oneline` lists them), or leave it out to merge HEAD"

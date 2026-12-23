@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use itertools::Itertools;
 
-use crate::map::{Language, Scan, Tree, language_of};
+use crate::map::{Language, Scan, Tree, file_name, join, language_of, parent};
 use crate::syntax::{self, Parsed};
 
 /// The parse of every file of `language` in `tree`.
@@ -51,11 +51,6 @@ fn external(language: &str, parsed: &Parsed) -> BTreeSet<&'static str> {
                 .map(|(_, kind)| *kind)
         })
         .collect()
-}
-
-/// The directory a path is in; empty at the root.
-fn parent(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 /// `rel` taken from `dir`, with `.` and `..` worked out; `None` when it
@@ -94,11 +89,7 @@ impl TypeScript {
         let compiled = stem
             .into_iter()
             .flat_map(|stem| [".ts", ".tsx", ".mts", ".cts"].map(|e| format!("{stem}{e}")));
-        let index = if base.is_empty() {
-            "index".to_owned()
-        } else {
-            format!("{base}/index")
-        };
+        let index = join(&base, "index");
         let written = TS_EXTENSIONS.iter().map(|e| format!("{base}{e}"));
         let indexed = TS_EXTENSIONS.iter().map(|e| format!("{index}{e}"));
         std::iter::once(base.clone())
@@ -143,7 +134,7 @@ impl Go {
     /// declares.
     fn modules(tree: &Tree) -> Vec<(String, String)> {
         tree.iter()
-            .filter(|(path, _)| path.rsplit('/').next() == Some("go.mod"))
+            .filter(|(path, _)| file_name(path) == "go.mod")
             .filter_map(|(path, text)| {
                 let module = text.lines().find_map(|l| {
                     let rest = l.trim().strip_prefix("module")?;
