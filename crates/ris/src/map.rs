@@ -23,12 +23,11 @@
 //! [`annotate`]; a file of any other language stays at file level.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::diff::Side;
-use crate::git::{git, git_bytes, records};
+use crate::git::{git, git_bytes, git_fed, records};
 use crate::project::{CliError, Loaded, Project};
 use crate::render::Output;
 use itertools::Itertools;
@@ -1522,30 +1521,8 @@ fn read_blobs(dir: &Path, commit: &str, paths: &[&str]) -> Result<Tree, CliError
     if paths.is_empty() {
         return Ok(Tree::new());
     }
-    // Mutable by interface: `std::process::Child` gives up its pipes and
-    // is waited on through `&mut`.
-    let mut child = Command::new("git")
-        .args(["cat-file", "--batch"])
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    // Mutable by interface: `std::io::Write::write_all` takes the pipe
-    // it writes to through `&mut self`.
-    let mut stdin = child.stdin.take().expect("piped");
     let request: String = paths.iter().map(|p| format!("{commit}:{p}\n")).collect();
-    // Written from its own thread: git answers as it reads, and both
-    // pipes would fill otherwise.
-    let writer = std::thread::spawn(move || {
-        let _ = stdin.write_all(request.as_bytes());
-    });
-    // Mutable by interface: `std::io::Read::read_to_end` fills the
-    // buffer it is handed through `&mut`.
-    let mut out = Vec::new();
-    child.stdout.take().expect("piped").read_to_end(&mut out)?;
-    let _ = writer.join();
-    child.wait()?;
+    let out = git_fed(dir, &["cat-file", "--batch"], request.into_bytes())?;
     Ok(blobs(&out, paths))
 }
 

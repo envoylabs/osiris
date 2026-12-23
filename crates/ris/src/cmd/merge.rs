@@ -413,6 +413,9 @@ pub(crate) enum RebaseOutlook {
 /// touched. The two are merged as trees, which for a branch of one
 /// commit is the merge its rebase performs.
 pub(crate) fn rebase_outlook(dir: &Path, onto: &str) -> RebaseOutlook {
+    // Git is run here and not through `crate::git::git_bytes`: an exit of
+    // one is an answer (the trees conflict), with the conflicting files on
+    // stdout, where `git_bytes` gives back only stderr for any failure.
     let Ok(out) = std::process::Command::new("git")
         .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
         .args([onto, "HEAD"])

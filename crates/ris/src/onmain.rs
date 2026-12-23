@@ -22,11 +22,9 @@
 //! resolve by hand makes a different change and is not found: the
 //! person names its commit ([`named`]).
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
-use crate::git::{git, git_bytes, short};
+use crate::git::{commit, git, git_bytes, git_fed, short};
 
 /// How the phase's work reached the main line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,18 +84,6 @@ fn lines(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn commit(dir: &Path, name: &str) -> Result<String, String> {
-    git(
-        dir,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{name}^{{commit}}"),
-        ],
-    )
-}
-
 pub(crate) fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
     git_bytes(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
@@ -110,21 +96,8 @@ fn patch_id(dir: &Path, from: &str, to: &str) -> Option<String> {
     if diff.is_empty() {
         return None;
     }
-    // Mutable by interface: `std::process::Child` gives up the pipe to
-    // its stdin only through `&mut self` (`child.stdin.take()`).
-    let mut child = Command::new("git")
-        .args(["patch-id", "--stable"])
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    // It prints one line, once its input ends, so writing all of the
-    // diff first cannot fill a pipe it is not reading.
-    child.stdin.take()?.write_all(&diff).ok()?;
-    let out = child.wait_with_output().ok()?;
-    String::from_utf8_lossy(&out.stdout)
+    let out = git_fed(dir, &["patch-id", "--stable"], diff).ok()?;
+    String::from_utf8_lossy(&out)
         .split_whitespace()
         .next()
         .map(str::to_owned)
