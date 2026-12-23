@@ -60,11 +60,7 @@ pub(crate) fn supervise(
         )?;
     }
     let lock = ris::status::supervisor_lock_file(p);
-    let (started, result) = match first_round_lock(p, &lock) {
-        Ok(Some((held, seq))) => (Some(seq), rounds(p, actor, &lock, held)),
-        Ok(None) => (None, Ok(Round::Another)),
-        Err(error) => (None, Err(error)),
-    };
+    let (started, result) = rounds(p, &lock, &|held, n| round(actor, held, &p.root, n));
     let ended = result.map_err(|error| handed_on(error, started));
     if let Some(reason) = end_record(&ended)
         && let Err(error) = record(p, &Command::SupervisorEnded { started, reason })
@@ -83,8 +79,13 @@ pub(crate) fn supervise(
     ))
 }
 
-/// Record the start under the lock so competing starts have an unambiguous order.
-fn first_round_lock(p: &Project, lock: &Path) -> Result<Option<(std::fs::File, u64)>, CliError> {
+/// Take the supervisor's lock for a round and record the round's start
+/// under it: the lock held and the start's place in the log, or nothing
+/// where another supervisor holds the lock. Every round takes its lock
+/// here, so each time the lock is taken the log holds a start for it,
+/// later than the start of any supervisor that held the lock before, and
+/// `ris::status` can tell the newest owner's end from an earlier one's.
+fn round_lock(p: &Project, lock: &Path) -> Result<Option<(std::fs::File, u64)>, CliError> {
     std::fs::create_dir_all(p.runs_dir())?;
     let Some(held) = ris::lock::own(lock)? else {
         return Ok(None);
@@ -104,18 +105,23 @@ fn end_record(result: &Result<Round, CliError>) -> Option<SupervisorEnd> {
     }
 }
 
-fn rounds(p: &Project, actor: &Actor, lock: &Path, held: std::fs::File) -> Result<Round, CliError> {
-    std::iter::once(Ok(Some(held)))
-        .chain(std::iter::repeat_with(|| ris::lock::own(lock)))
-        .zip(0..)
-        .map(|(lock, n)| match lock? {
-            Some(held) => round(actor, held, &p.root, n),
-            None => Ok(Round::Another),
+/// The supervisor's rounds, each under a lock of its own ([`round_lock`])
+/// and run by `round`, which is given the lock held and the round's
+/// number from 0, until one does not end by carrying on: how that round
+/// ended, with the start recorded for it, which is the start its end
+/// names; no start where the round took no lock.
+fn rounds(
+    p: &Project,
+    lock: &Path,
+    round: &dyn Fn(std::fs::File, u64) -> Result<Round, CliError>,
+) -> (Option<u64>, Result<Round, CliError>) {
+    (0..)
+        .map(|n| match round_lock(p, lock) {
+            Ok(Some((held, started))) => (Some(started), round(held, n)),
+            Ok(None) => (None, Ok(Round::Another)),
+            Err(error) => (None, Err(error)),
         })
-        .find_map(|round| match round {
-            Ok(Round::Again) => None,
-            other => Some(other),
-        })
+        .find(|(_, ended)| !matches!(ended, Ok(Round::Again)))
         .expect("the rounds end only by finding an end")
 }
 

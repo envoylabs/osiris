@@ -8,7 +8,7 @@ use ris::project::{CliError, Project};
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 
-use super::{Round, after_looks, ended_said, last_look, owned_said, record};
+use super::{Round, after_looks, ended_said, last_look, owned_said, record, rounds};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with the builder rook and no wait for work, so that nothing is
@@ -203,6 +203,102 @@ fn a_handed_over_end_names_the_start_of_the_run_that_handed_over() {
     let run = status().latest_run.unwrap();
     assert_eq!(run.started, previous);
     assert_eq!(run.end, Some(SupervisorEnd::HandedOver));
+}
+
+/// The places in the log of `p` of the supervisor starts it holds,
+/// oldest first.
+fn starts(p: &Project) -> Vec<u64> {
+    p.load()
+        .unwrap()
+        .log
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.structure,
+                ris_core::event::Structure::SupervisorStarted
+            )
+        })
+        .map(|event| event.seq)
+        .collect()
+}
+
+/// A supervisor whose round carries on lets its lock go, and another may
+/// own the lock, start and end before it takes the lock again. The round
+/// that takes it again records a start of its own, later than the
+/// other's, and its end names that start: so the status shows this
+/// supervisor's end, or that it has none, and not the other's.
+#[test]
+fn a_round_that_takes_the_lock_again_records_a_start_that_its_end_names() {
+    use ris::status::SupervisorRun;
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    let root = project("re-taken");
+    let p = Project::open(&root).unwrap();
+    let lock = ris::status::supervisor_lock_file(&p);
+    // Round 0 lets the lock go and carries on; before round 1 takes it,
+    // another supervisor runs whole, ending with nothing left. Round 1
+    // fails.
+    let round = |held: std::fs::File, n: u64| {
+        ris::lock::let_go(held)?;
+        if n > 0 {
+            return Err(CliError::Config("detail".into()));
+        }
+        super::supervise(&p, &Actor::Person, false, None)?;
+        Ok(Round::Again)
+    };
+    let (started, ended) = rounds(&p, &lock, &round);
+    assert!(matches!(ended, Err(CliError::Config(_))));
+    let [first, other, again] = starts(&p)[..] else {
+        panic!("each time the lock is taken a start is recorded");
+    };
+    assert!(first < other && other < again);
+    assert_eq!(started, Some(again));
+
+    // Killed here, it has no end, and the other's is not taken for one.
+    let status = || ris::status::supervisor(&p, &p.load().unwrap());
+    assert_eq!(
+        status().latest_run,
+        Some(SupervisorRun {
+            started: again,
+            end: None
+        })
+    );
+    assert!(ris::status::supervisor_line(&status()).ends_with("ended with no record"));
+
+    // Its end, recorded against the start `rounds` gave, is the one shown.
+    let reason = SupervisorEnd::Error(ErrorKind::Config);
+    record(&p, &Command::SupervisorEnded { started, reason }).unwrap();
+    assert_eq!(status().latest_run.unwrap().end, Some(reason));
+}
+
+/// An end that names a start older than the newest one is not the end of
+/// the newest lock owner's run, whatever it says.
+#[test]
+fn an_end_naming_an_earlier_start_is_not_the_latest_runs_end() {
+    use ris::status::SupervisorRun;
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    let root = project("earlier-start");
+    let p = Project::open(&root).unwrap();
+    record(&p, &Command::SupervisorStarted).unwrap();
+    record(&p, &Command::SupervisorStarted).unwrap();
+    let [first, other] = starts(&p)[..] else {
+        panic!("two starts were recorded");
+    };
+    for (started, reason) in [
+        (other, SupervisorEnd::NothingLeft),
+        (first, SupervisorEnd::Error(ErrorKind::Store)),
+    ] {
+        let started = Some(started);
+        record(&p, &Command::SupervisorEnded { started, reason }).unwrap();
+    }
+    assert_eq!(
+        ris::status::supervisor(&p, &p.load().unwrap()).latest_run,
+        Some(SupervisorRun {
+            started: other,
+            end: Some(SupervisorEnd::NothingLeft)
+        })
+    );
 }
 
 /// The supervisor says it started once: the round after a carry-on owns
