@@ -434,6 +434,28 @@ impl Loaded {
     }
 }
 
+/// Where in `log` the open phase changes: the sequence number of each
+/// event that opens or closes a phase, in order, with the phase open
+/// from that event on (none after a close).
+pub fn phases_open(log: &[Event]) -> Vec<(u64, Option<PhaseId>)> {
+    use ris_core::event::Structure;
+    log.iter()
+        .filter_map(|e| match e.structure {
+            Structure::PhaseOpened { phase } => Some((e.seq, Some(phase))),
+            Structure::PhaseClosed { .. } => Some((e.seq, None)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The phase open at the event `seq`, by the changes `open` lists
+/// ([`phases_open`]); none before the first phase opens. An event that
+/// opens or closes a phase counts as after its own change.
+pub fn open_at(open: &[(u64, Option<PhaseId>)], seq: u64) -> Option<PhaseId> {
+    let before = open.partition_point(|(at, _)| *at <= seq);
+    before.checked_sub(1).and_then(|n| open[n].1)
+}
+
 /// The name a phase's branch takes when it is given none.
 pub fn default_phase_branch(phase: PhaseId) -> String {
     format!("phase/{phase}")

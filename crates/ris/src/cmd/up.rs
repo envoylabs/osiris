@@ -7,7 +7,7 @@ use std::path::Path;
 use itertools::Itertools;
 
 use ris::config::{AgentConfig, Role, RunnerConfig};
-use ris::project::{Appended, CliError, Loaded, Project};
+use ris::project::{Appended, CliError, Loaded, Project, open_at, phases_open};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
@@ -777,28 +777,15 @@ fn held_back(seat: &str, k: &Keeps) -> Option<String> {
 /// commit's change is on the main line whether or not the commit is.
 fn settled_commits(l: &Loaded) -> BTreeMap<String, PhaseId> {
     use ris_core::event::Structure;
-    // Each event at which the open phase changes, with the phase open
-    // from then on, in the order of the log.
-    let turns: Vec<(u64, Option<PhaseId>)> = l
-        .log
-        .iter()
-        .filter_map(|e| match &e.structure {
-            Structure::PhaseOpened { phase } => Some((e.seq, Some(*phase))),
-            Structure::PhaseClosed { .. } => Some((e.seq, None)),
-            _ => None,
-        })
-        .collect();
-    let open_at = |seq: u64| {
-        turns
-            .partition_point(|(at, _)| *at < seq)
-            .checked_sub(1)
-            .and_then(|last| turns[last].1)
-    };
+    let open = phases_open(&l.log);
     l.log
         .iter()
         .filter_map(|e| match &e.structure {
+            // A merge's seq is its own, never that of a phase's open
+            // or close, so whether `open_at` counts an event at a
+            // change as before or after it does not touch a merge.
             Structure::ItemMerged { commit, .. } => {
-                let phase = open_at(e.seq).filter(|p| l.state.on_main.contains_key(p))?;
+                let phase = open_at(&open, e.seq).filter(|p| l.state.on_main.contains_key(p))?;
                 Some((commit.0.clone(), phase))
             }
             _ => None,

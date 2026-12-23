@@ -1,5 +1,52 @@
 use super::*;
 use crate::config::Role;
+use crate::written::{add, loaded, open};
+use ris_core::command::Tag;
+
+/// Every event of a log is placed in the phase open at it: none before
+/// the first opens and none between a close and the next open, and an
+/// event that opens or closes a phase counts as after its own change.
+#[test]
+fn each_event_is_placed_in_the_phase_open_at_it() {
+    let l = loaded([
+        add("before any phase", Tag::None),
+        open("the first"),
+        add("in the first", Tag::None),
+        Command::PhaseClose,
+        add("between", Tag::None),
+        open("the second"),
+        add("in the second", Tag::None),
+    ]);
+    use ris_core::event::Structure;
+    let open = phases_open(&l.log);
+    // The events the commands are about, by what they record: the
+    // other events a command writes beside them are not looked at.
+    let placed: Vec<(String, Option<PhaseId>)> = l
+        .log
+        .iter()
+        .filter_map(|e| {
+            let what = match &e.structure {
+                Structure::ItemAdded { item, .. } => item.to_string(),
+                Structure::PhaseOpened { .. } => "opened".to_owned(),
+                Structure::PhaseClosed { .. } => "closed".to_owned(),
+                _ => return None,
+            };
+            Some((what, open_at(&open, e.seq)))
+        })
+        .collect();
+    let (p1, p2) = (Some(PhaseId(1)), Some(PhaseId(2)));
+    let expected = [
+        ("I-1", None),
+        ("opened", p1),
+        ("I-2", p1),
+        ("closed", None),
+        ("I-3", None),
+        ("opened", p2),
+        ("I-4", p2),
+    ]
+    .map(|(what, phase)| (what.to_owned(), phase));
+    assert_eq!(placed, expected);
+}
 
 /// Each role's refusal names its own next step: only an auditor is
 /// pointed at the review queue, only an advisor at what it may do.

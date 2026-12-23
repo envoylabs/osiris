@@ -6,12 +6,10 @@
 //! and narrow. Built from the loaded log alone.
 
 use itertools::Itertools;
-use ris_core::event::{Event, Structure};
-use ris_core::ids::PhaseId;
 use ris_core::primitives::{Decision, DecisionClass, DecisionState};
 
 use super::{case, phase_head};
-use crate::project::Loaded;
+use crate::project::{Loaded, open_at, phases_open};
 use crate::schema;
 
 /// The decisions taken as `l` has them, built at `built_at`
@@ -61,26 +59,6 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
         stale_after_seconds: crate::progress::STALE_AFTER.as_secs(),
         look_error: None,
     }
-}
-
-/// Where in `log` the open phase changes: the sequence number of each
-/// event that opens or closes a phase, in order, with the phase open
-/// from that event on (none after a close).
-fn phases_open(log: &[Event]) -> Vec<(u64, Option<PhaseId>)> {
-    log.iter()
-        .filter_map(|e| match e.structure {
-            Structure::PhaseOpened { phase } => Some((e.seq, Some(phase))),
-            Structure::PhaseClosed { .. } => Some((e.seq, None)),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The phase open at the event `seq`, by the changes `open` lists
-/// ([`phases_open`]); none before the first phase opens.
-fn open_at(open: &[(u64, Option<PhaseId>)], seq: u64) -> Option<PhaseId> {
-    let before = open.partition_point(|(at, _)| *at <= seq);
-    before.checked_sub(1).and_then(|n| open[n].1)
 }
 
 /// What the view says at its top: how many decisions have been taken,
