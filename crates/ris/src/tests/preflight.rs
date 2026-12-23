@@ -12,11 +12,11 @@ fn runner(write: &[&str], network: &[&str]) -> RunnerConfig {
     }
 }
 
-/// A directory holding an executable named `name`, as a PATH.
-fn path_with(name: &str) -> (PathBuf, String) {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = crate::scratch::dir(&format!("preflight-{n}"));
+/// A directory holding an executable named `name`, as a PATH. `test`
+/// names the directory: each call gives a name no other call in this
+/// file gives.
+fn path_with(test: &str, name: &str) -> (PathBuf, String) {
+    let dir = crate::scratch::dir(&format!("preflight-{test}"));
     std::fs::write(dir.join(name), "").unwrap();
     let p = dir.display().to_string();
     (dir, p)
@@ -25,7 +25,7 @@ fn path_with(name: &str) -> (PathBuf, String) {
 #[test]
 fn a_cargo_check_needs_its_caches_and_the_registry() {
     let c = checks("[checks.test]\ncommand = \"cargo test --workspace\"\n");
-    let (_d, path) = path_with("cargo");
+    let (_d, path) = path_with("cargo-check", "cargo");
     let missing = check(&c, &runner(&[], &[]), Some(&path));
     assert_eq!(
         missing,
@@ -69,7 +69,7 @@ fn a_cargo_check_needs_its_caches_and_the_registry() {
 #[test]
 fn a_program_not_on_path_is_named() {
     let c = checks("[checks.lint]\ncommand = \"RUST_LOG=off nosuchtool --check\"\n");
-    let (_d, path) = path_with("cargo");
+    let (_d, path) = path_with("not-on-path", "cargo");
     assert_eq!(
         check(&c, &runner(&[], &[]), Some(&path)),
         vec![Missing::Program {
@@ -87,7 +87,7 @@ fn every_command_in_a_check_is_read() {
     );
     let c = checks("[checks.web]\ncommand = \"cd web && npm test\"\n");
     // `cd` is a builtin: `npm` is the program looked for.
-    let (_d, path) = path_with("npm");
+    let (_d, path) = path_with("builtin", "npm");
     let missing = check(&c, &runner(&["~/.npm"], &[]), Some(&path));
     assert_eq!(
         missing,
@@ -101,7 +101,7 @@ fn every_command_in_a_check_is_read() {
 #[test]
 fn a_check_with_no_known_tool_needs_nothing_but_its_program() {
     let c = checks("[checks.ok]\ncommand = \"make check\"\n");
-    let (_d, path) = path_with("make");
+    let (_d, path) = path_with("no-known-tool", "make");
     assert!(check(&c, &runner(&[], &[]), Some(&path)).is_empty());
     // Nothing on PATH: `make` is named.
     assert_eq!(check(&c, &runner(&[], &[]), Some("")).len(), 1);

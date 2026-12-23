@@ -4,13 +4,19 @@ use crate::event::{Event, Structure};
 use crate::ids::{Actor, AgentName, Hash, ItemId};
 use crate::text::Text;
 
+/// The schema of `T` as it is serialised, with what it refers to.
+fn schema_of<T: schemars::JsonSchema>() -> serde_json::Value {
+    SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value()
+}
+
 /// The patterns written here against what the types really write.
 #[test]
 fn the_hand_written_patterns_match_what_is_serialised() {
-    let mut generator = SchemaSettings::draft2020_12()
-        .for_serialize()
-        .into_generator();
-    let schema = generator.root_schema_for::<Event>().to_value();
+    let schema = schema_of::<Event>();
     let defs = &schema["$defs"];
     let matches = |name: &str, value: serde_json::Value| {
         let pattern = defs[name]["pattern"]
@@ -44,7 +50,7 @@ fn the_hand_written_patterns_match_what_is_serialised() {
         serde_json::to_value(crate::ids::EvidenceId(Hash::ZERO)).unwrap(),
     );
     // An actor's schema is its typed form's: both of its kinds.
-    let actor = generator.root_schema_for::<Actor>().to_value().to_string();
+    let actor = schema_of::<Actor>().to_string();
     for part in ["\"person\"", "\"agent\"", "\"seat\""] {
         assert!(actor.contains(part), "{part} in {actor}");
     }

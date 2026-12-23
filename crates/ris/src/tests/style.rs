@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::*;
 
 #[test]
@@ -27,9 +29,7 @@ fn the_template_seats_take_different_colours() {
         .iter()
         .map(|n| (*n, seat_colour(n)))
         .collect();
-    let mut distinct: Vec<AnsiColor> = got.iter().map(|(_, c)| *c).collect();
-    distinct.sort_by_key(|c| *c as u8);
-    distinct.dedup();
+    let distinct: BTreeSet<u8> = got.iter().map(|(_, c)| *c as u8).collect();
     assert_eq!(distinct.len(), 3, "{got:?}");
 }
 

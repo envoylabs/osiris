@@ -391,7 +391,8 @@ fn turns_are_summed_and_a_count_not_reported_is_not_given() {
 /// A run that runs `commands`, each with its exit code, and completes
 /// its turn.
 fn run_of(commands: &[(&str, i64)]) -> String {
-    let mut lines: Vec<String> = commands
+    let completed = r#"{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":2}}"#;
+    let lines: Vec<String> = commands
         .iter()
         .enumerate()
         .map(|(n, (command, exit))| {
@@ -400,11 +401,8 @@ fn run_of(commands: &[(&str, i64)]) -> String {
                 "command": command, "exit_code": exit, "status": "completed"}})
             .to_string()
         })
+        .chain([completed.to_owned()])
         .collect();
-    lines.push(
-        r#"{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":4,"output_tokens":2}}"#
-            .to_owned(),
-    );
     lines.join("\n")
 }
 

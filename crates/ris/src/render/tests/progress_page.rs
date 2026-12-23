@@ -10,7 +10,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::page_stand_in::{Page, parts};
+use crate::page_stand_in::{Page, parts, set, with};
 use crate::progress::STALE_AFTER;
 use crate::written::{at_checks, running_test};
 
@@ -34,7 +34,7 @@ fn run(doc: &Value) -> Page {
 }
 
 /// Give the page a later document, as a window does.
-fn show(page: &mut Page, doc: &Value) {
+fn show(page: &Page, doc: &Value) {
     page.act(&format!("window.showProgress({doc})"));
 }
 
@@ -131,25 +131,35 @@ fn first() -> Value {
 
 /// The same phase later: I-3 has merged, and rook has claimed I-4.
 fn later() -> Value {
-    let mut doc = first();
-    doc["phase_state"]["line"] =
-        json!("2 of 4 items merged; 1 in progress (rook on I-4); 1 set aside");
-    doc["items"][2]["state"] = json!("merged");
-    doc["failed_checks"][0]["passed_since"] = json!(true);
-    doc["items"][3] = json!({"id": "I-4", "goal_start": "After I-1 and I-3.", "state": "claimed",
-                             "seat": "rook", "waits_on": [], "audited_by": []});
-    doc["graph"]["nodes"][3]["state"] = json!("merged");
-    doc["graph"]["nodes"][4]["state"] = json!("claimed");
-    doc["graph"]["edges"][2]["kind"] = json!("met");
-    let mut events = vec![
+    let doc = set_each(
+        &first(),
+        [
+            (
+                "/phase_state/line",
+                json!("2 of 4 items merged; 1 in progress (rook on I-4); 1 set aside"),
+            ),
+            ("/items/2/state", json!("merged")),
+            ("/failed_checks/0/passed_since", json!(true)),
+            (
+                "/items/3",
+                json!({"id": "I-4", "goal_start": "After I-1 and I-3.", "state": "claimed",
+                       "seat": "rook", "waits_on": [], "audited_by": []}),
+            ),
+            ("/graph/nodes/3/state", json!("merged")),
+            ("/graph/nodes/4/state", json!("claimed")),
+            ("/graph/edges/2/kind", json!("met")),
+        ],
+    );
+    let events: Vec<Value> = [
         json!({"seq": 15, "at": AT + 60_000, "kind": "claim", "by": seat("rook"), "item": "I-4",
                "decision": null, "line": "rook claimed I-4"}),
         json!({"seq": 14, "at": AT + 30_000, "kind": "merge", "by": seat("heron"), "item": "I-3",
                "decision": null, "line": "heron merged I-3"}),
-    ];
-    events.extend(doc["events"].as_array().unwrap().iter().cloned());
-    doc["events"] = Value::Array(events);
-    doc
+    ]
+    .into_iter()
+    .chain(doc["events"].as_array().unwrap().iter().cloned())
+    .collect();
+    with(&doc, "events", Value::Array(events))
 }
 
 /// No phase open, and one item tagged for the next.
@@ -176,14 +186,20 @@ fn between_phases() -> Value {
 /// The first document with a third seat, a builder whose run finished
 /// holding nothing while the phase had work it could claim.
 fn work_ready() -> Value {
-    let mut doc = first();
-    doc["seats"].as_array_mut().unwrap().push(json!({
-        "seat": "rook", "role": "builder", "running": false, "claim": null,
-        "claim_state": null, "activity": null,
-        "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"], "waits_on": []},
-        "attended": false, "next": "ris up rook", "merge_line": null, "work": []
-    }));
-    doc
+    let doc = first();
+    let seats: Vec<Value> = doc["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .chain([json!({
+            "seat": "rook", "role": "builder", "running": false, "claim": null,
+            "claim_state": null, "activity": null,
+            "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"], "waits_on": []},
+            "attended": false, "next": "ris up rook", "merge_line": null, "work": []
+        })])
+        .collect();
+    with(&doc, "seats", Value::Array(seats))
 }
 
 /// heron's handed-over work of I-3, at its checks, running `check`.
@@ -191,18 +207,13 @@ fn heron_work(check: crate::schema::RunningCheck) -> crate::schema::SeatWork {
     at_checks(3, Some(check))
 }
 
-/// `object` with `key` set to `value`.
-fn with(object: &Value, key: &str, value: Value) -> Value {
-    Value::Object(
-        object
-            .as_object()
-            .unwrap()
-            .clone()
-            .into_iter()
-            .filter(|(k, _)| k != key)
-            .chain([(key.to_owned(), value)])
-            .collect(),
-    )
+/// `doc` with each of `changes`, a pointer and its value, set in turn.
+fn set_each<'a>(doc: &Value, changes: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
+    changes
+        .into_iter()
+        .fold(doc.clone(), |doc, (pointer, value)| {
+            set(&doc, pointer, value)
+        })
 }
 
 /// The first document with heron's quiet marked and its handed-over
@@ -419,11 +430,11 @@ fn a_stopped_seat_row_names_the_check_its_work_runs_and_marks_it_from_the_check(
 /// same page.
 #[test]
 fn the_first_draw_and_a_later_one_take_the_same_path() {
-    let mut page = run(&first());
+    let page = run(&first());
     let drawn = page.state();
-    show(&mut page, &first());
+    show(&page, &first());
     assert_eq!(page.state(), drawn);
-    show(&mut page, &later());
+    show(&page, &later());
     let s = page.state();
     assert_eq!(
         s["state"],
@@ -439,7 +450,7 @@ fn the_first_draw_and_a_later_one_take_the_same_path() {
 
 #[test]
 fn a_redraw_keeps_the_scroll_position_and_the_items_opened_for_their_detail() {
-    let mut page = run(&first());
+    let page = run(&first());
     page.act("__open('I-2')");
     page.act("__press('I-3', 'Enter')");
     page.act("__scroll(240)");
@@ -448,7 +459,7 @@ fn a_redraw_keeps_the_scroll_position_and_the_items_opened_for_their_detail() {
     assert!(s["details"][0].as_str().unwrap().contains("waits on D-1"));
     assert!(s["details"][1].as_str().unwrap().contains("bad failed"));
 
-    show(&mut page, &later());
+    show(&page, &later());
     let s = page.state();
     assert_eq!(s["scroll"], 240);
     let open: Vec<&str> = s["lines"]
@@ -475,13 +486,13 @@ fn a_redraw_keeps_the_scroll_position_and_the_items_opened_for_their_detail() {
 /// the scroll position back, a redraw leaves the page at its top.
 #[test]
 fn without_putting_it_back_a_redraw_loses_the_scroll_position() {
-    let mut page = run_with(&first(), &|script| {
+    let page = run_with(&first(), &|script| {
         assert!(script.contains("    page.scrollTop = top;\n"));
         script.replacen("    page.scrollTop = top;\n", "", 1)
     })
     .unwrap();
     page.act("__scroll(240)");
-    show(&mut page, &later());
+    show(&page, &later());
     assert_eq!(page.state()["scroll"], 0);
 }
 
@@ -491,7 +502,7 @@ const FOCUS_BACK: &str =
 
 #[test]
 fn a_redraw_keeps_the_keyboard_focus_on_the_row_it_was_on() {
-    let mut page = run(&first());
+    let page = run(&first());
     assert_eq!(page.state()["focused"], Value::Null);
 
     // Opening a row with Enter draws the page again; the row keeps the
@@ -503,25 +514,35 @@ fn a_redraw_keeps_the_keyboard_focus_on_the_row_it_was_on() {
     assert_eq!(s["details"].as_array().unwrap().len(), 1);
 
     // So does every later document.
-    show(&mut page, &later());
+    show(&page, &later());
     assert_eq!(page.state()["focused"], "I-3");
 
     // An item drawn twice takes the focus back on the row that opens it,
     // not on its `(above)` line.
     page.act("__focus('I-4')");
-    show(&mut page, &first());
+    show(&page, &first());
     let s = page.state();
     assert_eq!(s["focused"], "I-4");
     assert_eq!(ids(&s)[3], "I-4");
 
     // A row no longer drawn gives the focus to nothing.
     page.act("__focus('I-3')");
-    let mut gone = first();
-    gone["items"][2] = json!({"id": "I-5", "goal_start": "Other work.", "state": "ready",
-                              "seat": null, "waits_on": [], "audited_by": []});
-    gone["graph"]["nodes"][3] = json!({"id": "I-5", "state": "ready", "phase": "P-2"});
-    gone["graph"]["edges"][2]["from"] = json!("I-5");
-    show(&mut page, &gone);
+    let gone = set_each(
+        &first(),
+        [
+            (
+                "/items/2",
+                json!({"id": "I-5", "goal_start": "Other work.", "state": "ready",
+                       "seat": null, "waits_on": [], "audited_by": []}),
+            ),
+            (
+                "/graph/nodes/3",
+                json!({"id": "I-5", "state": "ready", "phase": "P-2"}),
+            ),
+            ("/graph/edges/2/from", json!("I-5")),
+        ],
+    );
+    show(&page, &gone);
     assert_eq!(page.state()["focused"], Value::Null);
 }
 
@@ -530,7 +551,7 @@ fn a_redraw_keeps_the_keyboard_focus_on_the_row_it_was_on() {
 /// to the body.
 #[test]
 fn without_giving_it_back_a_redraw_loses_the_focus() {
-    let mut page = run_with(&first(), &|script| {
+    let page = run_with(&first(), &|script| {
         assert!(script.contains(FOCUS_BACK));
         script.replacen(FOCUS_BACK, "", 1)
     })
@@ -542,24 +563,24 @@ fn without_giving_it_back_a_redraw_loses_the_focus() {
 }
 
 /// The page's clock, `ms` after the first document was built.
-fn clock_at(page: &mut Page, ms: u64) {
+fn clock_at(page: &Page, ms: u64) {
     page.act(&format!("__clock({})", AT + ms));
 }
 
 #[test]
 fn a_document_older_than_its_bound_is_marked_stale_and_one_within_it_is_not() {
     let bound = u64::try_from(STALE_AFTER.as_millis()).unwrap();
-    let mut page = run(&first());
+    let page = run(&first());
     let s = page.state();
     assert!(s["built"].as_str().unwrap().starts_with("built "), "{s}");
     assert_eq!(s["stale"], false);
 
     // Time passes with nothing new to draw, as when the window has
     // stopped following: the timer looks at the document's age.
-    clock_at(&mut page, bound);
+    clock_at(&page, bound);
     page.act("__tick()");
     assert_eq!(page.state()["stale"], false);
-    clock_at(&mut page, bound + 1);
+    clock_at(&page, bound + 1);
     page.act("__tick()");
     let s = page.state();
     assert_eq!(s["stale"], true);
@@ -568,21 +589,19 @@ fn a_document_older_than_its_bound_is_marked_stale_and_one_within_it_is_not() {
     assert!(said.contains("close it and run ris ui again"), "{said}");
 
     // A newer document is not stale, and one drawn already old is.
-    let mut newer = first();
-    newer["built_at"] = json!(AT + bound);
-    show(&mut page, &newer);
+    let newer = with(&first(), "built_at", json!(AT + bound));
+    show(&page, &newer);
     assert_eq!(page.state()["stale"], false);
-    clock_at(&mut page, 3 * bound);
-    show(&mut page, &first());
+    clock_at(&page, 3 * bound);
+    show(&page, &first());
     assert_eq!(page.state()["stale"], true);
 }
 
 #[test]
 fn a_configuration_that_could_not_be_read_is_named_on_the_page() {
-    let mut doc = first();
-    doc["config_unreadable"] = json!(true);
-    let mut page = run(&first());
-    show(&mut page, &doc);
+    let doc = with(&first(), "config_unreadable", json!(true));
+    let page = run(&first());
+    show(&page, &doc);
     let s = page.state();
     assert_eq!(s["look_failed"], true);
     assert!(
@@ -596,11 +615,10 @@ fn a_configuration_that_could_not_be_read_is_named_on_the_page() {
 
 #[test]
 fn a_failed_look_is_named_on_the_page() {
-    let mut doc = first();
-    doc["look_error"] = json!("the store is busy");
-    let mut page = run(&first());
+    let doc = with(&first(), "look_error", json!("the store is busy"));
+    let page = run(&first());
     assert_eq!(page.state()["look_failed"], false);
-    show(&mut page, &doc);
+    show(&page, &doc);
     let s = page.state();
     assert_eq!(s["look_failed"], true);
     assert_eq!(s["stale"], false);
@@ -615,11 +633,10 @@ fn a_failed_look_is_named_on_the_page() {
 
 #[test]
 fn an_item_audited_while_the_reader_looked_away_is_marked() {
-    let mut unaudited = first();
-    unaudited["items"][0]["audited_by"] = json!([]);
-    let mut page = run(&unaudited);
+    let unaudited = set(&first(), "/items/0/audited_by", json!([]));
+    let page = run(&unaudited);
     page.act("__windowEvent('blur')");
-    show(&mut page, &first());
+    show(&page, &first());
     // I-1, the third line, is the one wren audited.
     let s = page.state();
     assert_eq!(ids(&s)[2], "I-1");
@@ -631,9 +648,9 @@ fn an_item_audited_while_the_reader_looked_away_is_marked() {
 
 #[test]
 fn what_changed_while_the_reader_looked_away_is_marked_until_they_look_away_again() {
-    let mut page = run(&first());
+    let page = run(&first());
     page.act("__windowEvent('blur')");
-    show(&mut page, &later());
+    show(&page, &later());
     let s = page.state();
     // I-3 has merged and I-4 is claimed; the second I-4 line is the
     // `(above)` one, which carries no mark.
@@ -659,9 +676,9 @@ fn what_changed_while_the_reader_looked_away_is_marked_until_they_look_away_agai
 /// window that loses focus is.
 #[test]
 fn a_hidden_page_counts_as_looked_away_from() {
-    let mut page = run(&first());
+    let page = run(&first());
     page.act("__visibility(true)");
-    show(&mut page, &later());
+    show(&page, &later());
     page.act("__visibility(false)");
     let s = page.state();
     assert_eq!(
@@ -688,10 +705,9 @@ fn with_no_phase_open_the_page_says_so_and_lists_what_is_tagged_for_the_next() {
 /// becomes an element.
 #[test]
 fn text_that_looks_like_markup_is_drawn_as_text() {
-    let mut doc = first();
     let goal = "</script><script>window.bad = true</script>";
-    doc["items"][0]["goal_start"] = json!(goal);
-    let mut page = run(&doc);
+    let doc = set(&first(), "/items/0/goal_start", json!(goal));
+    let page = run(&doc);
     assert_eq!(page.eval("String(window.bad)").unwrap(), "undefined");
     assert!(
         page.state()["lines"][2]["text"]
@@ -706,8 +722,7 @@ fn text_that_looks_like_markup_is_drawn_as_text() {
 /// document holding the script's placeholder does not take its place.
 #[test]
 fn the_page_carries_the_script_that_asks_for_each_later_document() {
-    let mut doc = first();
-    doc["items"][0]["goal_start"] = json!("/*FOLLOW*/");
+    let doc = set(&first(), "/items/0/goal_start", json!("/*FOLLOW*/"));
     let html = embed(&doc);
     let follows = html
         .find(&format!("<script>{}</script>", crate::follow::SCRIPT))
@@ -743,7 +758,7 @@ fn the_page_hands_its_one_function_to_the_following_script() {
                 function follow(asks, draw, every) {\n\
                   __followed = { asks: asks, draw: draw, every: every };\n\
                 }\n";
-    let mut page = Page::run(&html, DATA, &format!("{HELPERS}{stub}"), script)
+    let page = Page::run(&html, DATA, &format!("{HELPERS}{stub}"), script)
         .unwrap_or_else(|e| panic!("the script threw: {e}"));
     assert_eq!(
         page.eval("String(__followed.draw === window.showProgress)")

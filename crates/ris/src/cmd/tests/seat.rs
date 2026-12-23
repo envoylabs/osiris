@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
@@ -115,16 +116,18 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         allow_write: Vec::new(),
         start: true,
     };
-    let mut runner = RunnerConfig::default();
-    runner.write.push("cache/of/the/build".to_owned());
-    runner.network.push("crates.example".to_owned());
-    runner
-        .allow
-        .insert("builder".to_owned(), vec!["Bash(make:*)".to_owned()]);
-    runner.allow.insert(
-        "auditor".to_owned(),
-        vec!["Bash(only-an-auditor:*)".to_owned()],
-    );
+    let runner = RunnerConfig {
+        write: vec!["cache/of/the/build".to_owned()],
+        network: vec!["crates.example".to_owned()],
+        allow: BTreeMap::from([
+            ("builder".to_owned(), vec!["Bash(make:*)".to_owned()]),
+            (
+                "auditor".to_owned(),
+                vec!["Bash(only-an-auditor:*)".to_owned()],
+            ),
+        ]),
+        ..RunnerConfig::default()
+    };
     let git = GitDirs {
         common: PathBuf::from("repo/.git"),
         own: Some(PathBuf::from("repo/.git/worktrees/rook")),
@@ -320,10 +323,10 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
         rebase: None,
     };
     let checks = ChecksConfig::default();
-    let mut runner = RunnerConfig::default();
-    runner
-        .allow
-        .insert("read".to_owned(), vec!["Bash(cat *)".to_owned()]);
+    let runner = RunnerConfig {
+        allow: BTreeMap::from([("read".to_owned(), vec!["Bash(cat *)".to_owned()])]),
+        ..RunnerConfig::default()
+    };
     // What a run is allowed, as its command line carries it.
     let allowed = |args: &[String]| -> String {
         match args.iter().position(|a| a == "--allowedTools") {

@@ -3,8 +3,10 @@
 //! notes what was asked, and `setTimeout` keeps what it is given for
 //! the test to run, so no test waits and none opens a window.
 
+use std::cell::RefCell;
+
 use super::*;
-use boa_engine::{Context, Source};
+use boa_engine::{Context, JsValue, Source};
 
 /// The web view's stand-in. An answer is `{ok, text}`, or the string
 /// `"fail"` for a request that fails; with none left, a request fails.
@@ -30,16 +32,31 @@ function __state() {
 const ASKS: &str = "data";
 
 /// A page following its data, every two seconds, noting the `n` of each
-/// document it is given to draw.
-struct Page(Context);
+/// document it is given to draw. A test holds the page as a value and
+/// asks it through a shared reference: the engine, which changes as a
+/// script runs, is borrowed mutably in `eval` and nowhere else.
+// Mutable by interface: `boa_engine::Context::eval` and
+// `boa_engine::Context::run_jobs` take the engine through `&mut self`,
+// so the page keeps it in a cell.
+struct Page(RefCell<Context>);
 
 impl Page {
+    /// The page with the stand-in and the following script loaded, and
+    /// nothing asked for yet.
+    fn loaded() -> Page {
+        // Mutable by interface: `boa_engine::Context::eval` and
+        // `boa_engine::Context::run_jobs` take the engine through
+        // `&mut self`, so the page keeps it in a cell.
+        let page = Page(RefCell::new(Context::default()));
+        page.run(STAND_IN);
+        page.run(SCRIPT);
+        page
+    }
+
     /// The page, with `answers` waiting for its requests, after its
     /// first request has been answered.
     fn following(answers: &str) -> Page {
-        let mut page = Page(Context::default());
-        page.run(STAND_IN);
-        page.run(SCRIPT);
+        let page = Page::loaded();
         page.run(&format!("__answers = {answers};"));
         page.run(&format!(
             "follow(\"{ASKS}\", function (d) {{ __drawn.push(d.n); }}, 2000);"
@@ -47,29 +64,44 @@ impl Page {
         page
     }
 
+    /// What `code` gives, or the error it threw, once everything it
+    /// left waiting on a promise has run.
+    fn eval(&self, code: &str) -> Result<JsValue, String> {
+        // Mutable by interface: `boa_engine::Context::eval` and
+        // `boa_engine::Context::run_jobs` take the engine through
+        // `&mut self`.
+        let mut engine = self.0.borrow_mut();
+        let value = engine
+            .eval(Source::from_bytes(code))
+            .map_err(|e| e.to_string())?;
+        engine.run_jobs().expect("the waiting work runs");
+        Ok(value)
+    }
+
     /// Run `code`, then everything it left waiting on a promise.
-    fn run(&mut self, code: &str) {
-        if let Err(e) = self.0.eval(Source::from_bytes(code)) {
+    fn run(&self, code: &str) {
+        if let Err(e) = self.eval(code) {
             panic!("the script threw on `{code}`: {e}");
         }
-        self.0.run_jobs().expect("the waiting work runs");
+    }
+
+    /// The text `code` gives.
+    fn text(&self, code: &str) -> String {
+        self.eval(code)
+            .expect("the stand-in reads back")
+            .as_string()
+            .expect("a text")
+            .to_std_string_escaped()
     }
 
     /// Let the wait the script asked for pass: there is exactly one.
-    fn wait_passes(&mut self) {
+    fn wait_passes(&self) {
         assert_eq!(self.state()["waits"].as_array().unwrap().len(), 1);
         self.run("__timers.shift().f();");
     }
 
-    fn state(&mut self) -> serde_json::Value {
-        let text = self
-            .0
-            .eval(Source::from_bytes("__state()"))
-            .expect("the stand-in reads back")
-            .to_string(&mut self.0)
-            .unwrap()
-            .to_std_string_escaped();
-        serde_json::from_str(&text).unwrap()
+    fn state(&self) -> serde_json::Value {
+        serde_json::from_str(&self.text("__state()")).unwrap()
     }
 }
 
@@ -86,7 +118,7 @@ fn answers(texts: &[&str]) -> String {
 /// data under its own address, not to be kept, and for nothing else.
 #[test]
 fn the_page_asks_for_its_data_draws_it_and_asks_again_after_the_wait() {
-    let mut page = Page::following(&answers(&[r#"{"n":1}"#, r#"{"n":2}"#]));
+    let page = Page::following(&answers(&[r#"{"n":1}"#, r#"{"n":2}"#]));
     let s = page.state();
     assert_eq!(s["drawn"], serde_json::json!([1]));
     assert_eq!(s["waits"], serde_json::json!([2000]), "one wait, as given");
@@ -109,7 +141,7 @@ fn the_page_asks_for_its_data_draws_it_and_asks_again_after_the_wait() {
 #[test]
 fn unchanged_data_is_not_drawn_again() {
     let same = r#"{"n":1}"#;
-    let mut page = Page::following(&answers(&[same, same, r#"{"n":3}"#, same]));
+    let page = Page::following(&answers(&[same, same, r#"{"n":3}"#, same]));
     for _ in 0..3 {
         page.wait_passes();
     }
@@ -129,7 +161,7 @@ fn a_failed_request_or_an_answer_that_is_not_the_data_is_passed_over() {
         { "ok": true, "text": "{\"n\":4}" },
     ])
     .to_string();
-    let mut page = Page::following(&list);
+    let page = Page::following(&list);
     for drawn_so_far in 0..3 {
         assert_eq!(
             page.state()["drawn"],
@@ -148,9 +180,7 @@ fn a_failed_request_or_an_answer_that_is_not_the_data_is_passed_over() {
 /// bad document does not stop it following.
 #[test]
 fn a_draw_that_throws_does_not_stop_the_page_following() {
-    let mut page = Page(Context::default());
-    page.run(STAND_IN);
-    page.run(SCRIPT);
+    let page = Page::loaded();
     page.run(&format!(
         "__answers = {};",
         answers(&[r#"{"n":1}"#, r#"{"n":2}"#])
@@ -167,9 +197,7 @@ fn a_draw_that_throws_does_not_stop_the_page_following() {
 /// drawn by both, and a change in one is drawn by that one alone.
 #[test]
 fn a_page_follows_two_documents_each_at_its_own_address() {
-    let mut page = Page(Context::default());
-    page.run(STAND_IN);
-    page.run(SCRIPT);
+    let page = Page::loaded();
     page.run("var __maps = [];");
     // Answers are taken in the order the requests are made: the
     // progress first, then the map, at each round.
@@ -193,12 +221,6 @@ fn a_page_follows_two_documents_each_at_its_own_address() {
         serde_json::json!([1]),
         "the progress did not change"
     );
-    let maps = page
-        .0
-        .eval(Source::from_bytes("JSON.stringify(__maps)"))
-        .unwrap()
-        .to_string(&mut page.0)
-        .unwrap()
-        .to_std_string_escaped();
+    let maps = page.text("JSON.stringify(__maps)");
     assert_eq!(maps, "[1,2]");
 }

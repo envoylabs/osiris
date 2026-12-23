@@ -15,21 +15,21 @@ fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
 }
 
 fn loaded(events: Vec<Structure>) -> Loaded {
-    let mut log = Vec::new();
-    let mut prev = Hash::ZERO;
-    for (index, structure) in events.into_iter().enumerate() {
-        let seq = index as u64 + 1;
-        let event = Event::new(
-            seq,
-            prev,
-            seq * 100,
-            structure,
-            Default::default(),
-            Salt([0; 16]),
-        );
-        prev = event.hash;
-        log.push(event);
-    }
+    let log = events
+        .into_iter()
+        .fold(Vec::new(), |log: Vec<Event>, structure| {
+            let seq = log.len() as u64 + 1;
+            let prev = log.last().map_or(Hash::ZERO, |event| event.hash);
+            let event = Event::new(
+                seq,
+                prev,
+                seq * 100,
+                structure,
+                Default::default(),
+                Salt([0; 16]),
+            );
+            log.into_iter().chain([event]).collect()
+        });
     let state = State::fold(&log).unwrap();
     Loaded::new(log, state, crate::config::SpotScope::Off)
 }
@@ -92,7 +92,7 @@ fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
     let p = PhaseId(1);
     let i = ItemId(1);
     let l = two_phases();
-    let mut row = item(&l, &l.state.items[&i]).json;
+    let row = item(&l, &l.state.items[&i]).json;
     assert_eq!(row["to_done_ms"], 300);
     assert_eq!(row["to_merge_ms"], 500);
     assert_eq!(row["to_phase_close_ms"], 700);
@@ -104,11 +104,15 @@ fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
     assert_eq!(phase["totals"]["refused_merges"], 2);
     assert_eq!(phase["totals"]["rework_after_phase"], 1);
     let detail = super::super::show(&l, "I-1", &Actor::Person).unwrap().json;
-    assert_eq!(
-        row.as_object_mut().unwrap().remove("tokens").unwrap(),
-        detail["tokens"]
-    );
-    assert_eq!(detail["metrics"], row);
+    assert_eq!(row.get("tokens").unwrap(), &detail["tokens"]);
+    let but_tokens: serde_json::Map<String, serde_json::Value> = row
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| *key != "tokens")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    assert_eq!(detail["metrics"], serde_json::Value::Object(but_tokens));
 }
 
 #[test]
@@ -402,40 +406,47 @@ fn partial_run_names_its_missing_output_in_both_formats() {
 #[test]
 fn phase_counts_whole_runs_once_when_their_output_is_shared() {
     let seat = AgentName("finch".into());
-    let mut events = vec![
+    let opening = vec![
         Structure::PhaseOpened { phase: PhaseId(1) },
         added(1, 1, None),
         added(2, 1, None),
     ];
-    for (turns, prompt, output) in [(2, 50, 8), (5, 10, 13)] {
-        let run = events.len() as u64 + 1;
-        let tokens = ModelTokens {
-            output: Some(output),
-            ..Default::default()
-        };
-        events.push(Structure::RunStarted {
-            seat: seat.clone(),
-            by: None,
-            holding: vec![],
-            process: None,
-        });
-        events.push(Structure::RunUsed {
-            seat: seat.clone(),
-            run,
-            left_out: vec![],
-            usage: RunUsage {
-                turns: Some(turns),
-                largest_prompt: Some(prompt),
-                models: vec![tokens.clone()],
-                shares: vec![Share {
-                    to: ShareTo::Shared(vec![ItemId(1), ItemId(2)]),
-                    models: vec![tokens],
-                }],
+    // A run is named by the place in the log of the event that starts
+    // it: each run here is two events, after those of the opening.
+    let before = opening.len();
+    let runs = [(2, 50, 8), (5, 10, 13)].into_iter().enumerate().flat_map(
+        |(n, (turns, prompt, output))| {
+            let run = (before + 2 * n) as u64 + 1;
+            let tokens = ModelTokens {
+                output: Some(output),
                 ..Default::default()
-            },
-        });
-    }
-    let log = loaded(events);
+            };
+            [
+                Structure::RunStarted {
+                    seat: seat.clone(),
+                    by: None,
+                    holding: vec![],
+                    process: None,
+                },
+                Structure::RunUsed {
+                    seat: seat.clone(),
+                    run,
+                    left_out: vec![],
+                    usage: RunUsage {
+                        turns: Some(turns),
+                        largest_prompt: Some(prompt),
+                        models: vec![tokens.clone()],
+                        shares: vec![Share {
+                            to: ShareTo::Shared(vec![ItemId(1), ItemId(2)]),
+                            models: vec![tokens],
+                        }],
+                        ..Default::default()
+                    },
+                },
+            ]
+        },
+    );
+    let log = loaded(opening.into_iter().chain(runs).collect());
     let phase = phase(&log, PhaseId(1)).json;
     assert_eq!(phase["turns"]["median"], 3.5);
     assert_eq!(phase["largest_prompt"]["largest"], 50);

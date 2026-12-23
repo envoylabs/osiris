@@ -195,7 +195,7 @@ fn a_stop_s_reason_is_the_first_that_holds() {
 
 #[test]
 fn a_stopped_seat_says_why_beside_it() {
-    let mut s = Seat {
+    let s = Seat {
         seat: "rook".into(),
         role: Role::Builder,
         worktree: None,
@@ -257,12 +257,15 @@ fn a_stopped_seat_says_why_beside_it() {
         ("setup_fault", "setup fault"),
         ("ended", "ended"),
     ] {
-        s.stopped = Some(Stopped {
-            reason,
-            resets: None,
-            ready: Vec::new(),
-            waits_on: Vec::new(),
-        });
+        let s = Seat {
+            stopped: Some(Stopped {
+                reason,
+                resets: None,
+                ready: Vec::new(),
+                waits_on: Vec::new(),
+            }),
+            ..s.clone()
+        };
         let text = seat_lines(&s, "../rook");
         let first = text.lines().next().unwrap();
         assert!(first.ends_with(&format!("stopped: {words}")), "{text}");
@@ -270,12 +273,15 @@ fn a_stopped_seat_says_why_beside_it() {
     }
 
     // Stopped with work ready: the work named, and beneath it what to do.
-    s.stopped = Some(Stopped {
-        reason: "work_ready",
-        resets: None,
-        ready: vec!["I-3".into(), "I-5".into()],
-        waits_on: Vec::new(),
-    });
+    let s = Seat {
+        stopped: Some(Stopped {
+            reason: "work_ready",
+            resets: None,
+            ready: vec!["I-3".into(), "I-5".into()],
+            waits_on: Vec::new(),
+        }),
+        ..s
+    };
     let text = seat_lines(&s, "../rook");
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 3, "{text}");
@@ -288,16 +294,16 @@ fn a_stopped_seat_says_why_beside_it() {
         "next: `ris logs rook` shows why it stopped, `ris up rook` starts it again"
     );
     // An attended seat is the person's to run: no command is given.
-    s.next = None;
+    let s = Seat { next: None, ..s };
     let text = seat_lines(&s, "../rook");
     assert!(!text.contains("next:"), "{text}");
 
-    s.stopped = None;
+    let s = Seat { stopped: None, ..s };
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
 
     // An item handed over says where it stands, a line each beneath the
     // first: its checks, its merge in the line, or merging.
-    s.work = vec![crate::schema::SeatWork {
+    let work = crate::schema::SeatWork {
         item: ris_core::ids::ItemId(9),
         command: "done".into(),
         waited: false,
@@ -305,52 +311,69 @@ fn a_stopped_seat_says_why_beside_it() {
         stage: crate::schema::WorkStage::Checks,
         merge_line: None,
         check: None,
-    }];
-    let second = |s: &Seat| {
-        seat_lines(s, "../rook")
+    };
+    // The seat's second line when `work` is the one item it handed over.
+    let second = |work: &crate::schema::SeatWork| {
+        let s = Seat {
+            work: vec![work.clone()],
+            ..s.clone()
+        };
+        seat_lines(&s, "../rook")
             .lines()
             .nth(1)
             .unwrap()
             .trim_start()
             .to_owned()
     };
-    assert_eq!(second(&s), "I-9 handed over: its checks run");
-    s.work[0].stage = crate::schema::WorkStage::MergeLine;
-    assert_eq!(second(&s), "I-9 handed over: its merge is in the line");
+    assert_eq!(second(&work), "I-9 handed over: its checks run");
+    let work = crate::schema::SeatWork {
+        stage: crate::schema::WorkStage::MergeLine,
+        ..work
+    };
+    assert_eq!(second(&work), "I-9 handed over: its merge is in the line");
     // A merge says whose merge it waits for.
-    s.work[0].command = "merge".into();
-    s.work[0].merge_lock = Some(crate::schema::SeatMergeLock {
-        holds: false,
-        holder: "I-4".into(),
-        holder_seat: "heron".into(),
-    });
+    let work = crate::schema::SeatWork {
+        command: "merge".into(),
+        merge_lock: Some(crate::schema::SeatMergeLock {
+            holds: false,
+            holder: "I-4".into(),
+            holder_seat: "heron".into(),
+        }),
+        ..work
+    };
     assert_eq!(
-        second(&s),
+        second(&work),
         "I-9 handed over: its merge is in the line; it waits for the merge lock, which I-4 \
          (heron) holds"
     );
-    s.work[0].stage = crate::schema::WorkStage::Merging;
+    let work = crate::schema::SeatWork {
+        stage: crate::schema::WorkStage::Merging,
+        ..work
+    };
     assert_eq!(
-        second(&s),
+        second(&work),
         "I-9 handed over: it is merging, and holds the merge lock"
     );
     // A merge that waits its turn says what is being merged, for how
     // long, and how many merges are ahead, in place of the lock, which
     // is then the one ahead's.
-    s.work[0].stage = crate::schema::WorkStage::MergeLine;
-    s.work[0].merge_lock = Some(crate::schema::SeatMergeLock {
-        holds: false,
-        holder: "I-4".into(),
-        holder_seat: "heron".into(),
-    });
-    s.work[0].merge_line = Some(crate::schema::SeatMergeLine {
-        ahead: 2,
-        merging: ris_core::ids::ItemId(4),
-        merging_seat: "heron".into(),
-        merging_seconds: 12 * 60,
-    });
+    let work = crate::schema::SeatWork {
+        stage: crate::schema::WorkStage::MergeLine,
+        merge_lock: Some(crate::schema::SeatMergeLock {
+            holds: false,
+            holder: "I-4".into(),
+            holder_seat: "heron".into(),
+        }),
+        merge_line: Some(crate::schema::SeatMergeLine {
+            ahead: 2,
+            merging: ris_core::ids::ItemId(4),
+            merging_seat: "heron".into(),
+            merging_seconds: 12 * 60,
+        }),
+        ..work
+    };
     assert_eq!(
-        second(&s),
+        second(&work),
         "I-9 handed over: its merge is in the line; it waits its turn to merge: I-4 (heron) \
          is being merged, for 12m, and 2 merges are ahead of it"
     );
@@ -648,10 +671,12 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     }
 
     // Running: what it holds, no command; a quiet one is marked.
-    let mut s = seat(None);
-    s.running = true;
-    s.next = None;
-    s.claim = Some("I-7".into());
+    let s = SummarySeat {
+        running: true,
+        next: None,
+        claim: Some("I-7".into()),
+        ..seat(None)
+    };
     assert_eq!(summary_line(&s), "rook       running, on I-7");
     // Its merge waits its turn: what it waits for, in the words of
     // `ris status`.
@@ -670,11 +695,14 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         "rook       running, on I-7 (done, not merged); it waits its turn to merge: \
          I-4 (kite) is being merged, for 4m, and 2 merges are ahead of it"
     );
-    s.activity = Some(Activity {
-        last: None,
-        quiet_seconds: 900,
-        stuck: true,
-    });
+    let s = SummarySeat {
+        activity: Some(Activity {
+            last: None,
+            quiet_seconds: 900,
+            stuck: true,
+        }),
+        ..s
+    };
     assert_eq!(
         summary_line(&s),
         "rook       running, on I-7; possibly stuck: quiet 15m, `ris logs rook` shows its output"
@@ -682,9 +710,11 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
 
     // Stopped with a done item not merged: on it, with its state, and
     // the command that starts it again to finish it.
-    let mut s = seat(Some("holding"));
-    s.claim = Some("I-7".into());
-    s.claim_state = Some("done");
+    let s = SummarySeat {
+        claim: Some("I-7".into()),
+        claim_state: Some("done"),
+        ..seat(Some("holding"))
+    };
     assert_eq!(
         summary_line(&s),
         "rook       stopped: finished with an item in hand, on I-7 (done, not merged); \
@@ -692,9 +722,11 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     );
 
     // Attended and not running: the person's to run, so no command.
-    let mut s = seat(None);
-    s.attended = true;
-    s.next = None;
+    let s = SummarySeat {
+        attended: true,
+        next: None,
+        ..seat(None)
+    };
     assert_eq!(summary_line(&s), "rook       attended, idle");
 }
 

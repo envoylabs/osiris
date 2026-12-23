@@ -1,7 +1,7 @@
 //! What the window serves, asked for as the web view asks, with no
 //! window opened.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::{Path, PathBuf};
 
 use super::*;
 
@@ -31,15 +31,36 @@ fn the_address_is_under_the_scheme_the_window_registers() {
     assert_eq!(uri.path(), "/");
 }
 
-/// A document at `path` that counts the times it is asked for in
-/// `asked` and answers with `name` and that count.
-fn counted(path: &str, name: &'static str, asked: &Arc<AtomicUsize>) -> Live {
-    let asked = Arc::clone(asked);
+/// An empty directory of the test's own under the system's temporary
+/// directory, named in its canonical form. `name` is the test's, and no
+/// other test's in this program; the process id keeps two runs apart,
+/// and what an earlier run left there is removed first.
+fn dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("ris-window-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the test's directory is made");
+    std::fs::canonicalize(&dir).expect("the directory has a canonical name")
+}
+
+/// The times the document that notes them in the file `asked` was asked
+/// for: a line for each, and none where the file is not there.
+fn times(asked: &Path) -> usize {
+    std::fs::read_to_string(asked).map_or(0, |noted| noted.lines().count())
+}
+
+/// A document at `path` that notes each time it is asked for as a line
+/// of the file `asked`, and answers with `name` and the number of them.
+/// The count is kept in a file, outside the program, so the function
+/// holds nothing that changes.
+fn counted(path: &str, name: &'static str, asked: &Path) -> Live {
+    let asked = asked.to_owned();
     Live::new(path, move || {
-        format!(
-            "{{\"{name}\":{}}}",
-            asked.fetch_add(1, Ordering::SeqCst) + 1
-        )
+        let noted = format!(
+            "{}asked\n",
+            std::fs::read_to_string(&asked).unwrap_or_default()
+        );
+        std::fs::write(&asked, &noted).unwrap();
+        format!("{{\"{name}\":{}}}", times(&asked))
     })
 }
 
@@ -48,7 +69,8 @@ fn counted(path: &str, name: &'static str, asked: &Arc<AtomicUsize>) -> Live {
 /// again, and the web view is told not to keep the answer.
 #[test]
 fn a_page_that_changes_is_given_its_data_as_it_is_at_each_request() {
-    let asked = Arc::new(AtomicUsize::new(0));
+    let dir = dir("data-at-each-request");
+    let asked = dir.join("asked");
     let live = [counted("/data", "n", &asked)];
     let at = get("ris://localhost/data");
     let first = respond_live("the page", &live, &at);
@@ -61,7 +83,8 @@ fn a_page_that_changes_is_given_its_data_as_it_is_at_each_request() {
     assert_eq!(first.body().as_ref(), b"{\"n\":1}");
     let second = respond_live("the page", &live, &at);
     assert_eq!(second.body().as_ref(), b"{\"n\":2}");
-    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    assert_eq!(times(&asked), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A page may follow more than one document: each path of the set is
@@ -69,7 +92,8 @@ fn a_page_that_changes_is_given_its_data_as_it_is_at_each_request() {
 /// path and for no other.
 #[test]
 fn each_path_is_answered_by_its_own_function_and_no_other() {
-    let (progress, map) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let dir = dir("each-path-its-own");
+    let (progress, map) = (dir.join("progress"), dir.join("map"));
     let live = [
         counted("/progress", "progress", &progress),
         counted("/map", "map", &map),
@@ -80,7 +104,7 @@ fn each_path_is_answered_by_its_own_function_and_no_other() {
     assert_eq!(first.status(), StatusCode::OK);
     assert_eq!(first.headers()[CACHE_CONTROL], "no-store");
     assert_eq!(first.body().as_ref(), b"{\"map\":1}");
-    assert_eq!(progress.load(Ordering::SeqCst), 0, "only the map was asked");
+    assert_eq!(times(&progress), 0, "only the map was asked");
 
     assert_eq!(
         ask("ris://localhost/progress").body().as_ref(),
@@ -99,8 +123,9 @@ fn each_path_is_answered_by_its_own_function_and_no_other() {
         StatusCode::NOT_FOUND,
         "a path of another set is not in this one"
     );
-    assert_eq!(progress.load(Ordering::SeqCst), 2);
-    assert_eq!(map.load(Ordering::SeqCst), 2);
+    assert_eq!(times(&progress), 2);
+    assert_eq!(times(&map), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Beside its data, a page that changes is served as a fixed page is:

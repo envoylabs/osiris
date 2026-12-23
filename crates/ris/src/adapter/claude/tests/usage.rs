@@ -414,8 +414,11 @@ fn work_on_two_items_at_once_is_shared_between_them() {
 
 #[test]
 fn messages_after_the_last_result_are_in_no_share() {
-    let mut run = two_items();
-    run.push(message_line("h", "opus", [9, 9, 90, 9], None));
+    let run = [
+        two_items(),
+        vec![message_line("h", "opus", [9, 9, 90, 9], None)],
+    ]
+    .concat();
     let used = holding_nothing(&run.join("\n")).unwrap();
     assert_eq!(summed(&shares_of(&run)), used.usage.models[0]);
 }

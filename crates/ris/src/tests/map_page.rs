@@ -6,8 +6,10 @@
 //! graph's drawing is not run, the list, the view switch and the diff
 //! pane are.
 
+use itertools::Itertools;
+
 use super::*;
-use crate::page_stand_in::Page;
+use crate::page_stand_in::{Page, with};
 
 fn tree(files: &[(&str, &str)]) -> Tree {
     files
@@ -82,24 +84,36 @@ fn map_with_changes(inside: bool) -> crate::schema::Map {
         tip_ref: "HEAD".to_owned(),
     };
     let config = crate::config::MapConfig::default();
-    let mut map = document(&range, &paths, &tree, &diff, &config, &judged);
-    map.diffs.insert(
-        "src/a.rs".to_owned(),
+    let map = with_diff(
+        document(&range, &paths, &tree, &diff, &config, &judged),
+        "src/a.rs",
         "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n\
-         @@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more\n"
-            .to_owned(),
+         @@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more\n",
     );
     if inside {
-        map.diffs.insert(
-            "src/net.rs".to_owned(),
+        let map = with_diff(
+            map,
+            "src/net.rs",
             "diff --git a/src/net.rs b/src/net.rs\n--- a/src/net.rs\n+++ b/src/net.rs\n\
              @@ -0,0 +1,3 @@\n+pub fn send() {\n\
-             +    std::net::TcpStream::connect(\"x\").unwrap();\n+}\n"
-                .to_owned(),
+             +    std::net::TcpStream::connect(\"x\").unwrap();\n+}\n",
         );
         return annotate(map, &tree, &config);
     }
     map
+}
+
+/// `map` with `diff` as the diff of the file at `path`, in place of any
+/// it held for that file.
+fn with_diff(map: crate::schema::Map, path: &str, diff: &str) -> crate::schema::Map {
+    crate::schema::Map {
+        diffs: map
+            .diffs
+            .into_iter()
+            .chain([(path.to_owned(), diff.to_owned())])
+            .collect(),
+        ..map
+    }
 }
 
 fn the_page() -> (serde_json::Value, String) {
@@ -110,18 +124,24 @@ fn the_page() -> (serde_json::Value, String) {
 
 /// The marked lines of `doc` that sit in a function, as (path, line).
 fn marks_in_functions(doc: &serde_json::Value) -> Vec<(String, u64)> {
-    let mut out = Vec::new();
-    for n in doc["nodes"].as_array().unwrap() {
-        for m in n["marks"].as_array().into_iter().flatten() {
-            if m["function"].is_string() {
-                out.push((
-                    n["path"].as_str().unwrap().to_owned(),
-                    m["line"].as_u64().unwrap(),
-                ));
-            }
-        }
-    }
-    out
+    doc["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|n| {
+            n["marks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|m| m["function"].is_string())
+                .map(move |m| {
+                    (
+                        n["path"].as_str().unwrap().to_owned(),
+                        m["line"].as_u64().unwrap(),
+                    )
+                })
+        })
+        .collect()
 }
 
 /// The page's script as it stood when it failed on a real phase: the
@@ -161,8 +181,7 @@ fn row_paths(state: &serde_json::Value) -> Vec<String> {
 fn the_list_s_rows_follow_the_document_s_ranked_order() {
     let (doc, html) = the_page();
     let ranked = ranked(&doc);
-    let mut by_name = ranked.clone();
-    by_name.sort();
+    let by_name: Vec<String> = ranked.iter().cloned().sorted().collect();
     assert_ne!(
         ranked, by_name,
         "the fixture's order is not the paths' order"
@@ -170,7 +189,7 @@ fn the_list_s_rows_follow_the_document_s_ranked_order() {
     assert_eq!(ranked[0], "src/z.rs", "the judged-high file leads");
     assert!(!ranked.contains(&"src/same.rs".to_owned()));
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let state = page.state();
     assert_eq!(
         row_paths(&state),
@@ -183,7 +202,7 @@ fn the_list_s_rows_follow_the_document_s_ranked_order() {
 fn the_page_opens_on_the_list_and_the_view_switch_shows_each_view() {
     let html = page(&document_at_file_level());
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let views = |s: &serde_json::Value| {
         let p = &s["pressed"];
         (
@@ -248,7 +267,7 @@ fn a_row_opens_its_file_s_diff_in_the_pane_and_escape_closes_it() {
     let (doc, html) = the_page();
     let ranked = ranked(&doc);
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let paned =
         |s: &serde_json::Value| s["body"].as_str().unwrap().split(' ').any(|c| c == "paned");
     assert!(!paned(&page.state()));
@@ -304,7 +323,7 @@ fn a_marked_line_in_a_function_opens_the_calls_view_on_that_function() {
         "the fixture holds a marked line inside a function"
     );
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let s = page.state();
     assert_eq!(row_paths(&s), ranked(&doc), "every row is drawn");
     assert_eq!(
@@ -337,38 +356,51 @@ fn the_one_step_marks_are_folded_under_a_count_below_the_direct_marks() {
     // of a larger repository: `send` one step from an effect twice, once
     // through a wide function; a second function through the same wide
     // one; and a wide function of the file's own.
-    let mut doc = document_with_changes();
+    let doc = document_with_changes();
     let step = |direction: &str, function: &str, wide: bool| {
         serde_json::json!({
             "direction": direction, "path": "src/main.rs", "function": function,
             "effects": ["filesystem"], "wide": wide,
         })
     };
-    let net = doc["nodes"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|n| n["path"] == "src/net.rs")
-        .unwrap();
-    let mut send = net["functions"][0].clone();
-    assert_eq!(send["name"], "send");
-    send["steps"] =
-        serde_json::json!([step("feeds", "run", true), step("triggers", "save", false)]);
-    let mut other = send.clone();
-    other["name"] = "other".into();
-    other["steps"] = serde_json::json!([step("feeds", "run", true)]);
-    let mut dispatch = send.clone();
-    dispatch["name"] = "dispatch".into();
-    dispatch["wide"] = true.into();
-    dispatch["steps"] = serde_json::json!([
-        step("triggers", "save", false),
-        step("triggers", "load", false)
-    ]);
-    net["functions"] = serde_json::json!([send, other, dispatch]);
+    let nodes = doc["nodes"].as_array().unwrap();
+    let net = nodes.iter().find(|n| n["path"] == "src/net.rs").unwrap();
+    let found = &net["functions"][0];
+    assert_eq!(found["name"], "send");
+    let send = with(
+        found,
+        "steps",
+        serde_json::json!([step("feeds", "run", true), step("triggers", "save", false)]),
+    );
+    let other = with(
+        &with(&send, "name", "other".into()),
+        "steps",
+        serde_json::json!([step("feeds", "run", true)]),
+    );
+    let dispatch = with(
+        &with(&with(&send, "name", "dispatch".into()), "wide", true.into()),
+        "steps",
+        serde_json::json!([
+            step("triggers", "save", false),
+            step("triggers", "load", false)
+        ]),
+    );
+    let net = with(net, "functions", serde_json::json!([send, other, dispatch]));
+    let nodes: Vec<serde_json::Value> = nodes
+        .iter()
+        .map(|n| {
+            if n["path"] == "src/net.rs" {
+                net.clone()
+            } else {
+                n.clone()
+            }
+        })
+        .collect();
+    let doc = with(&doc, "nodes", serde_json::Value::Array(nodes));
 
     let html = page(&doc);
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let s = page.state();
     // The direct mark stands outside the fold, and first.
     assert_eq!(s["marks"].as_array().unwrap().len(), 1, "{s}");
@@ -409,7 +441,7 @@ fn the_one_step_marks_are_folded_under_a_count_below_the_direct_marks() {
 fn the_calls_button_opens_on_the_first_changed_function() {
     let (_, html) = the_page();
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     page.act("__click('view-calls')");
     let s = page.state();
     assert_eq!(s["pressed"]["calls"], "true", "{s}");
@@ -420,7 +452,7 @@ fn the_calls_button_opens_on_the_first_changed_function() {
 }
 
 /// The rows of code under the element `id`, as the stand-in reads them.
-fn code_rows(page: &mut Page, id: &str) -> Vec<serde_json::Value> {
+fn code_rows(page: &Page, id: &str) -> Vec<serde_json::Value> {
     let text = page
         .eval(&format!("__code('{id}')"))
         .expect("the page reads back");
@@ -428,7 +460,7 @@ fn code_rows(page: &mut Page, id: &str) -> Vec<serde_json::Value> {
 }
 
 /// Where the list's row for `path` is.
-fn row_of(page: &mut Page, path: &str) -> usize {
+fn row_of(page: &Page, path: &str) -> usize {
     row_paths(&page.state())
         .iter()
         .position(|p| p == path)
@@ -439,14 +471,13 @@ fn row_of(page: &mut Page, path: &str) -> usize {
 /// document's colours are worked out from the file as it was and as it
 /// is, as `build` works them out from git.
 fn the_coloured_page() -> String {
-    let mut map = map_with_changes(true);
     let was = "fn a() {\n    let n = 1;\n}\n";
     let is = "fn a() {\n    let n = \"two\";\n}\n";
-    map.diffs.insert(
-        "src/a.rs".to_owned(),
+    let map = with_diff(
+        map_with_changes(true),
+        "src/a.rs",
         "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n\
-         @@ -1,3 +1,3 @@\n fn a() {\n-    let n = 1;\n+    let n = \"two\";\n }\n"
-            .to_owned(),
+         @@ -1,3 +1,3 @@\n fn a() {\n-    let n = 1;\n+    let n = \"two\";\n }\n",
     );
     let old = tree(&[("src/a.rs", was)]);
     let new = tree(&[
@@ -456,8 +487,8 @@ fn the_coloured_page() -> String {
             "pub fn send() {\n    std::net::TcpStream::connect(\"x\").unwrap();\n}\n",
         ),
     ]);
-    map.colours = crate::colour::Syntaxes::load().of_map(&map, &old, &new);
-    page(&serde_json::to_value(map).unwrap())
+    let colours = crate::colour::Syntaxes::load().of_map(&map, &old, &new);
+    page(&serde_json::to_value(crate::schema::Map { colours, ..map }).unwrap())
 }
 
 /// A diff's code is coloured by its syntax: a removed line as the file
@@ -467,10 +498,10 @@ fn the_coloured_page() -> String {
 fn the_diff_pane_colours_each_line_from_its_own_side() {
     let html = the_coloured_page();
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
-    let a = row_of(&mut page, "src/a.rs");
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let a = row_of(&page, "src/a.rs");
     page.act(&format!("__clickRow({a})"));
-    let rows = code_rows(&mut page, "pane-body");
+    let rows = code_rows(&page, "pane-body");
     let shown: Vec<(&str, &str)> = rows
         .iter()
         .map(|r| (r["row"].as_str().unwrap(), r["text"].as_str().unwrap()))
@@ -508,9 +539,9 @@ fn the_diff_pane_colours_each_line_from_its_own_side() {
 fn the_calls_view_colours_a_function_s_lines() {
     let html = the_coloured_page();
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     page.act("__click('view-calls')");
-    let rows = code_rows(&mut page, "calls-columns");
+    let rows = code_rows(&page, "calls-columns");
     assert_eq!(rows[0]["text"], "pub fn send() {");
     assert_eq!(
         rows[0]["spans"],
@@ -534,20 +565,23 @@ fn the_calls_view_colours_a_function_s_lines() {
 /// are for, draw the code whole in the row's own colour.
 #[test]
 fn code_with_no_colours_or_colours_that_do_not_fit_is_drawn_as_it_is() {
-    let mut doc = document_with_changes();
     // Spans past the line's end, and spans out of order.
-    doc["colours"] = serde_json::json!({
-        "src/a.rs": {
-            "old": { "2": [[0, 99, "keyword"]] },
-            "new": { "2": [[2, 3, "keyword"], [0, 1, "string"]] },
-        }
-    });
+    let doc = with(
+        &document_with_changes(),
+        "colours",
+        serde_json::json!({
+            "src/a.rs": {
+                "old": { "2": [[0, 99, "keyword"]] },
+                "new": { "2": [[2, 3, "keyword"], [0, 1, "string"]] },
+            }
+        }),
+    );
     let html = page(&doc);
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
-    let a = row_of(&mut page, "src/a.rs");
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let a = row_of(&page, "src/a.rs");
     page.act(&format!("__clickRow({a})"));
-    let rows = code_rows(&mut page, "pane-body");
+    let rows = code_rows(&page, "pane-body");
     let texts: Vec<&str> = rows.iter().map(|r| r["text"].as_str().unwrap()).collect();
     assert_eq!(texts, ["@@ -1,2 +1,3 @@", "keep", "old", "new", "more"]);
     for r in &rows {
@@ -573,7 +607,7 @@ fn the_page_draws_this_repository_s_last_closed_phase() {
 
     let html = page(&doc);
     let (_, _, script) = parts(&html);
-    let mut page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
+    let page = run(&html, script).unwrap_or_else(|e| panic!("the script threw: {e}"));
     let s = page.state();
     let ranked = ranked(&doc);
     assert!(!ranked.is_empty());
@@ -660,7 +694,7 @@ fn an_error_in_the_script_at_run_time_fails_here() {
     let click = "tr.addEventListener(\"click\", function () { pick(n); });";
     assert!(script.contains(click));
     let broken = script.replacen(click, &click.replace("pick(n)", "pikc(n)"), 1);
-    let mut page = run(&html, &broken).unwrap_or_else(|e| panic!("it loads: {e}"));
+    let page = run(&html, &broken).unwrap_or_else(|e| panic!("it loads: {e}"));
     let err = page.eval("__clickRow(0)").expect_err("the click throws");
     assert!(err.contains("pikc"), "{err}");
 

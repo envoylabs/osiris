@@ -1,15 +1,17 @@
+use itertools::Itertools;
+
 use super::*;
 
 #[test]
 fn every_command_has_one_entry_and_every_reference_resolves() {
+    // Mutable by interface: `schemars::SchemaGenerator::subschema_for`
+    // takes `&mut self`, so `commands` takes the generator as `&mut`.
     let mut g = SchemaSettings::draft2020_12()
         .for_serialize()
         .into_generator();
     let names: Vec<&str> = commands(&mut g).into_iter().map(|(n, _)| n).collect();
-    let mut unique = names.clone();
-    unique.sort_unstable();
-    unique.dedup();
-    assert_eq!(unique.len(), names.len(), "a command is listed twice");
+    let unique = names.iter().unique().count();
+    assert_eq!(unique, names.len(), "a command is listed twice");
 
     let doc = document();
     let defs = doc["$defs"].as_object().unwrap();
@@ -17,20 +19,20 @@ fn every_command_has_one_entry_and_every_reference_resolves() {
         assert!(defs.contains_key(&data_name(name)), "{name}");
     }
     // Every $ref in the document points at a definition in it.
-    fn refs(v: &Value, out: &mut Vec<String>) {
+    fn refs(v: &Value) -> Vec<String> {
         match v {
-            Value::Object(m) => {
-                if let Some(Value::String(r)) = m.get("$ref") {
-                    out.push(r.clone());
-                }
-                m.values().for_each(|v| refs(v, out));
-            }
-            Value::Array(a) => a.iter().for_each(|v| refs(v, out)),
-            _ => {}
+            Value::Object(m) => m
+                .get("$ref")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .into_iter()
+                .chain(m.values().flat_map(refs))
+                .collect(),
+            Value::Array(a) => a.iter().flat_map(refs).collect(),
+            _ => Vec::new(),
         }
     }
-    let mut found = Vec::new();
-    refs(&doc, &mut found);
+    let found = refs(&doc);
     assert!(!found.is_empty());
     for r in found {
         let name = r.strip_prefix("#/$defs/").unwrap_or_else(|| panic!("{r}"));

@@ -23,13 +23,15 @@ impl Log {
 
     /// Apply `command` and append its events, all with one time, as the
     /// shell seals a command's events; each command's time is later
-    /// than the one before it.
-    fn run(&mut self, command: Command) {
+    /// than the one before it. The log with the command applied is a
+    /// new one.
+    fn run(self, command: Command) -> Self {
         let effects = apply(&self.state, &command).expect("the command applies");
         let at = self.events.len() as u64 + 1;
         let sealed = seal(&self.state, effects, at, || Salt([0; 16]));
-        self.events.extend(sealed);
-        self.state = State::fold(&self.events).expect("the log folds");
+        let events: Vec<Event> = self.events.into_iter().chain(sealed).collect();
+        let state = State::fold(&events).expect("the log folds");
+        Self { events, state }
     }
 }
 
@@ -95,22 +97,22 @@ fn stop(name: &str) -> Command {
 
 #[test]
 fn a_decision_sent_back_is_unsticking_and_answered_as_written_again() {
-    let mut log = Log::new();
-    log.run(Command::PhaseOpen {
+    let log = Log::new();
+    let log = log.run(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
     let kite = Actor::Agent(seat("kite"));
     // Raised recommending option 1 of three.
-    log.run(raise(kite.clone()));
-    log.run(Command::SendBack {
+    let log = log.run(raise(kite.clone()));
+    let log = log.run(Command::SendBack {
         decision: DecisionId(1),
         by: Actor::Person,
         why: t("unclear"),
     });
     // Written again with two options, recommending option 0.
-    log.run(Command::Rewrite {
+    let log = log.run(Command::Rewrite {
         decision: DecisionId(1),
         by: kite,
         question: t("which, plainly?"),
@@ -121,7 +123,7 @@ fn a_decision_sent_back_is_unsticking_and_answered_as_written_again() {
         cons: vec![],
         why: t("short"),
     });
-    log.run(decide(1, Choice::Option(0)));
+    let log = log.run(decide(1, Choice::Option(0)));
     let counts = &count(&log.events)[&PhaseId(1)];
     assert_eq!(counts.steps[&StepKind::Unsticking], 1, "the send-back");
     assert_eq!(
@@ -133,20 +135,18 @@ fn a_decision_sent_back_is_unsticking_and_answered_as_written_again() {
 
 #[test]
 fn each_class_of_answer_is_counted_an_answer_of_the_persons_own_among_them() {
-    let mut log = Log::new();
-    log.run(Command::PhaseOpen {
+    let log = Log::new();
+    let log = log.run(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
     let advisor = Actor::Agent(seat("kite"));
-    for _ in 0..4 {
-        log.run(raise(advisor.clone()));
-    }
-    log.run(decide(1, Choice::Option(1)));
-    log.run(decide(2, Choice::Option(1)));
-    log.run(decide(3, Choice::Option(2)));
-    log.run(decide(4, Choice::Other(t("neither: do it this way"))));
+    let log = (0..4).fold(log, |log, _| log.run(raise(advisor.clone())));
+    let log = log.run(decide(1, Choice::Option(1)));
+    let log = log.run(decide(2, Choice::Option(1)));
+    let log = log.run(decide(3, Choice::Option(2)));
+    let log = log.run(decide(4, Choice::Other(t("neither: do it this way"))));
     let counts = &count(&log.events)[&PhaseId(1)];
     assert_eq!(
         counts.answers,
@@ -162,24 +162,24 @@ fn each_class_of_answer_is_counted_an_answer_of_the_persons_own_among_them() {
 
 #[test]
 fn a_seat_started_again_in_a_phase_is_unsticking_and_its_first_start_the_process() {
-    let mut log = Log::new();
-    log.run(Command::PhaseOpen {
+    let log = Log::new();
+    let log = log.run(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
-    log.run(start("rook"));
-    log.run(stop("rook"));
-    log.run(start("rook"));
-    log.run(stop("rook"));
-    log.run(Command::PhaseClose);
+    let log = log.run(start("rook"));
+    let log = log.run(stop("rook"));
+    let log = log.run(start("rook"));
+    let log = log.run(stop("rook"));
+    let log = log.run(Command::PhaseClose);
     // In the next phase the seat's first start is the process again.
-    log.run(Command::PhaseOpen {
+    let log = log.run(Command::PhaseOpen {
         goal: t("two"),
         move_on: false,
         branch: None,
     });
-    log.run(start("rook"));
+    let log = log.run(start("rook"));
     let counts = count(&log.events);
     let first = &counts[&PhaseId(1)].steps;
     assert_eq!(first[&StepKind::Process], 3, "open, first start, close");
@@ -191,32 +191,32 @@ fn a_seat_started_again_in_a_phase_is_unsticking_and_its_first_start_the_process
 
 #[test]
 fn pausing_or_resuming_several_seats_is_one_step_a_command() {
-    let mut log = Log::new();
-    log.run(Command::PhaseOpen {
+    let log = Log::new();
+    let log = log.run(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
     let three = vec![seat("rook"), seat("heron"), seat("wren")];
     // `ris down`: one command, three events.
-    log.run(Command::Pause {
+    let log = log.run(Command::Pause {
         seats: three.clone(),
         at: StopAt::Claim,
         actor: Actor::Person,
     });
     // `ris up`: one command resuming all three.
-    log.run(Command::Resume {
+    let log = log.run(Command::Resume {
         seats: three,
         actor: Actor::Person,
     });
     // Two commands that each pause one seat, one after the other, are
     // two steps.
-    log.run(Command::Pause {
+    let log = log.run(Command::Pause {
         seats: vec![seat("rook")],
         at: StopAt::Claim,
         actor: Actor::Person,
     });
-    log.run(Command::Pause {
+    let log = log.run(Command::Pause {
         seats: vec![seat("heron")],
         at: StopAt::Claim,
         actor: Actor::Person,
@@ -225,27 +225,27 @@ fn pausing_or_resuming_several_seats_is_one_step_a_command() {
     assert_eq!(steps[&StepKind::Unsticking], 4, "down, up, and two pauses");
 }
 
-fn open(log: &mut Log, goal: &str) {
+fn open(log: Log, goal: &str) -> Log {
     log.run(Command::PhaseOpen {
         goal: t(goal),
         move_on: false,
         branch: None,
-    });
+    })
 }
 
-fn pause(log: &mut Log, seats: &[&str]) {
+fn pause(log: Log, seats: &[&str]) -> Log {
     log.run(Command::Pause {
         seats: seats.iter().map(|s| seat(s)).collect(),
         at: StopAt::Claim,
         actor: Actor::Person,
-    });
+    })
 }
 
-fn resume(log: &mut Log, seats: &[&str]) {
+fn resume(log: Log, seats: &[&str]) -> Log {
     log.run(Command::Resume {
         seats: seats.iter().map(|s| seat(s)).collect(),
         actor: Actor::Person,
-    });
+    })
 }
 
 /// The unsticking steps counted in each phase, none where there are none.
@@ -258,38 +258,38 @@ fn unsticking(log: &Log) -> Vec<(PhaseId, u64)> {
 
 #[test]
 fn a_close_as_the_quickstart_closes_a_phase_and_the_next_ris_up_are_not_unsticking() {
-    let mut log = Log::new();
-    open(&mut log, "one");
+    let log = Log::new();
+    let log = open(log, "one");
     // `ris down`, `ris phase close`, the next phase, its first `ris up`.
-    pause(&mut log, &["rook", "wren"]);
-    log.run(Command::PhaseClose);
-    open(&mut log, "two");
-    resume(&mut log, &["rook", "wren"]);
+    let log = pause(log, &["rook", "wren"]);
+    let log = log.run(Command::PhaseClose);
+    let log = open(log, "two");
+    let log = resume(log, &["rook", "wren"]);
     assert_eq!(unsticking(&log), vec![(PhaseId(1), 0), (PhaseId(2), 0)]);
 }
 
 #[test]
 fn a_seat_paused_and_resumed_inside_a_phase_is_two_steps() {
-    let mut log = Log::new();
-    open(&mut log, "one");
-    pause(&mut log, &["rook"]);
-    resume(&mut log, &["rook"]);
-    log.run(Command::PhaseClose);
+    let log = Log::new();
+    let log = open(log, "one");
+    let log = pause(log, &["rook"]);
+    let log = resume(log, &["rook"]);
+    let log = log.run(Command::PhaseClose);
     assert_eq!(unsticking(&log), vec![(PhaseId(1), 2)]);
 }
 
 #[test]
 fn a_pause_before_a_close_counts_where_one_of_its_seats_is_resumed_before_the_close() {
-    let mut log = Log::new();
-    open(&mut log, "one");
+    let log = Log::new();
+    let log = open(log, "one");
     // One command pauses both; heron is resumed before the close, so
     // its pause was a step, and the command that took it counts.
-    pause(&mut log, &["rook", "heron"]);
-    resume(&mut log, &["heron"]);
-    log.run(Command::PhaseClose);
-    open(&mut log, "two");
+    let log = pause(log, &["rook", "heron"]);
+    let log = resume(log, &["heron"]);
+    let log = log.run(Command::PhaseClose);
+    let log = open(log, "two");
     // rook was paused across the close: its resume is not a step.
-    resume(&mut log, &["rook"]);
+    let log = resume(log, &["rook"]);
     assert_eq!(unsticking(&log), vec![(PhaseId(1), 2), (PhaseId(2), 0)]);
 }
 
@@ -297,13 +297,13 @@ fn a_pause_before_a_close_counts_where_one_of_its_seats_is_resumed_before_the_cl
 fn a_pause_whose_time_is_unknown_counts_for_each_seat() {
     // Events upgraded from format version 1 carry `at` 0: nothing says
     // which command wrote them, so each counts.
-    let mut log = Log::new();
-    log.run(Command::PhaseOpen {
+    let log = Log::new();
+    let log = log.run(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
-    log.run(Command::Pause {
+    let log = log.run(Command::Pause {
         seats: vec![seat("rook"), seat("heron")],
         at: StopAt::Claim,
         actor: Actor::Person,
@@ -319,20 +319,20 @@ fn a_pause_whose_time_is_unknown_counts_for_each_seat() {
 
 #[test]
 fn a_supersede_is_a_correction_and_a_binding_changed_is_unsticking() {
-    let mut log = Log::new();
-    log.run(Command::PhaseOpen {
+    let log = Log::new();
+    let log = log.run(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
-    log.run(add("first", Tag::Open));
-    log.run(add("its replacement", Tag::Open));
-    log.run(Command::Supersede {
+    let log = log.run(add("first", Tag::Open));
+    let log = log.run(add("its replacement", Tag::Open));
+    let log = log.run(Command::Supersede {
         item: ItemId(1),
         by: ItemId(2),
         actor: Actor::Person,
     });
-    log.run(Command::ConfigChange {
+    let log = log.run(Command::ConfigChange {
         command: ConfigCommand::SeatSet,
         actor: Actor::Person,
     });
@@ -350,7 +350,7 @@ fn a_supersede_is_a_correction_and_a_binding_changed_is_unsticking() {
 
 #[test]
 fn a_seat_may_not_record_a_change_to_the_configuration() {
-    let mut log = Log::new();
+    let log = Log::new();
     let command = Command::ConfigChange {
         command: ConfigCommand::SeatAdd,
         actor: Actor::Agent(seat("rook")),
@@ -364,26 +364,26 @@ fn a_seat_may_not_record_a_change_to_the_configuration() {
 
 #[test]
 fn an_item_moved_between_phases_by_the_advisor_is_not_the_persons() {
-    let mut log = Log::new();
-    log.run(Command::PhaseOpen {
+    let log = Log::new();
+    let log = log.run(Command::PhaseOpen {
         goal: t("one"),
         move_on: false,
         branch: None,
     });
-    log.run(add("for later", Tag::None));
-    log.run(add("also for later", Tag::None));
-    log.run(Command::Tag {
+    let log = log.run(add("for later", Tag::None));
+    let log = log.run(add("also for later", Tag::None));
+    let log = log.run(Command::Tag {
         item: ItemId(1),
         phase: Some(PhaseId(2)),
         actor: Actor::Agent(seat("kite")),
     });
-    log.run(Command::Tag {
+    let log = log.run(Command::Tag {
         item: ItemId(2),
         phase: Some(PhaseId(2)),
         actor: Actor::Person,
     });
     // A tag written with an item, by the harness, is no one's step.
-    log.run(add("tagged as added", Tag::Phase(PhaseId(2))));
+    let log = log.run(add("tagged as added", Tag::Phase(PhaseId(2))));
     let steps = &count(&log.events)[&PhaseId(1)].steps;
     assert_eq!(steps[&StepKind::Correction], 1, "the person's tag alone");
 }
@@ -425,8 +425,8 @@ fn a_run_started_counts_only_where_it_names_the_person() {
     assert_eq!(step(&by(Actor::Person), true), Some(StepKind::Unsticking));
     assert_eq!(step(&by(Actor::Agent(seat("kite"))), false), None);
     // The core writes who started it.
-    let mut log = Log::new();
-    log.run(start("rook"));
+    let log = Log::new();
+    let log = log.run(start("rook"));
     assert_eq!(
         serde_json::to_value(&log.events[0].structure).unwrap(),
         serde_json::json!({"event": "run_started", "seat": "rook", "by": {"kind": "person"}})

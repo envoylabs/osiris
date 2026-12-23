@@ -1,15 +1,14 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-fn temp_store() -> EvidenceStore {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let n = N.fetch_add(1, Ordering::Relaxed);
-    EvidenceStore::open(crate::scratch::dir(&format!("evidence-test-{n}"))).unwrap()
+/// A store in a directory of the test's own, which `test` names: each
+/// test gives a name no other test of this file gives.
+fn temp_store(test: &str) -> EvidenceStore {
+    EvidenceStore::open(crate::scratch::dir(&format!("evidence-test-{test}"))).unwrap()
 }
 
 #[test]
 fn a_blob_round_trips_and_is_named_by_its_hash() {
-    let store = temp_store();
+    let store = temp_store("round-trip");
     let id = store.put(b"test output\nok\n").unwrap();
     assert_eq!(id, EvidenceStore::id_of(b"test output\nok\n"));
     assert_eq!(store.get(id).unwrap().unwrap(), b"test output\nok\n");
@@ -23,7 +22,7 @@ fn a_blob_round_trips_and_is_named_by_its_hash() {
 
 #[test]
 fn putting_the_same_content_twice_is_one_blob() {
-    let store = temp_store();
+    let store = temp_store("same-twice");
     let a = store.put(b"same").unwrap();
     let b = store.put(b"same").unwrap();
     assert_eq!(a, b);
@@ -32,7 +31,7 @@ fn putting_the_same_content_twice_is_one_blob() {
 
 #[test]
 fn a_missing_blob_is_none_and_a_tampered_one_is_an_error() {
-    let store = temp_store();
+    let store = temp_store("missing-or-tampered");
     let absent = EvidenceId(Hash([9; 32]));
     assert!(store.get(absent).unwrap().is_none());
     let id = store.put(b"original").unwrap();

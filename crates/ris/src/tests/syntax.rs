@@ -1,3 +1,5 @@
+use itertools::Itertools;
+
 use super::*;
 
 fn names(p: &Parsed) -> Vec<(&str, u64, u64)> {
@@ -17,8 +19,7 @@ fn refs(p: &Parsed) -> Vec<(u64, &str)> {
 /// The kinds the shipped patterns give each line of a file.
 fn effects(language: &str, p: &Parsed) -> Vec<(u64, &'static str)> {
     let patterns = default_effects(language);
-    let mut out: Vec<(u64, &'static str)> = p
-        .references
+    p.references
         .iter()
         .flat_map(|r| {
             patterns
@@ -26,9 +27,8 @@ fn effects(language: &str, p: &Parsed) -> Vec<(u64, &'static str)> {
                 .filter(|(pat, _)| matches(pat, &r.name))
                 .map(move |(_, kind)| (r.line, *kind))
         })
-        .collect();
-    out.dedup();
-    out
+        .dedup()
+        .collect()
 }
 
 #[test]

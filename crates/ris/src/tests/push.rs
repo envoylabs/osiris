@@ -124,13 +124,11 @@ fn the_walk_stops_at_the_first_entry_without_the_commit() {
         entry("b", 200, false),
         entry("a", 100, false),
     ];
-    let mut asked = Vec::new();
     let found = arrival(&reflog, |at| {
-        asked.push(at.to_owned());
+        assert_ne!(at, "a", "the older entries are not read");
         at == "c"
     });
     assert_eq!(found, Some((300_000, PushSource::Pushed)));
-    assert_eq!(asked, ["c", "b"], "the older entries are not read");
 }
 
 #[test]

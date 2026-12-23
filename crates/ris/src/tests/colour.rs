@@ -254,7 +254,7 @@ fn a_map_s_colours_are_each_side_s_own_and_only_for_lines_drawn() {
         tip: "tip".to_owned(),
         tip_ref: "HEAD".to_owned(),
     };
-    let mut map = crate::map::document(
+    let empty = crate::map::document(
         &range,
         &[],
         &BTreeMap::new(),
@@ -262,16 +262,15 @@ fn a_map_s_colours_are_each_side_s_own_and_only_for_lines_drawn() {
         &crate::config::MapConfig::default(),
         &BTreeMap::new(),
     );
-    map.diffs.insert(
-        "src/a.rs".to_owned(),
-        "@@ -1,3 +1,3 @@\n-/* was\n-let x = 1;\n-*/\n+fn a() {\n+let x = 1;\n+}\n".to_owned(),
-    );
-    map.diffs.insert(
-        "notes.unknown-kind".to_owned(),
-        "@@ -0,0 +1 @@\n+let x = 1;\n".to_owned(),
-    );
-    map.diffs
-        .insert("src/plain.rs".to_owned(), "@@ -0,0 +1 @@\n+x\n".to_owned());
+    let diffs = [
+        (
+            "src/a.rs",
+            "@@ -1,3 +1,3 @@\n-/* was\n-let x = 1;\n-*/\n+fn a() {\n+let x = 1;\n+}\n",
+        ),
+        ("notes.unknown-kind", "@@ -0,0 +1 @@\n+let x = 1;\n"),
+        ("src/plain.rs", "@@ -0,0 +1 @@\n+x\n"),
+    ]
+    .map(|(path, diff)| (path.to_owned(), diff.to_owned()));
     let function = |name: &str, start: u64, end: u64, shown: bool| crate::map::CallNode {
         id: format!("src/b.rs:{start}"),
         path: "src/b.rs".to_owned(),
@@ -287,10 +286,19 @@ fn a_map_s_colours_are_each_side_s_own_and_only_for_lines_drawn() {
         callers: Vec::new(),
     };
     // One function shown in full, and one given by name only.
-    map.call_graph.functions.push(function("b", 3, 5, true));
-    map.call_graph
-        .functions
-        .push(function("unseen", 6, 6, false));
+    let functions = [function("b", 3, 5, true), function("unseen", 6, 6, false)];
+    let map = crate::schema::Map {
+        diffs: empty.diffs.into_iter().chain(diffs).collect(),
+        call_graph: crate::map::CallGraph {
+            functions: empty
+                .call_graph
+                .functions
+                .into_iter()
+                .chain(functions)
+                .collect(),
+        },
+        ..empty
+    };
     let colours = Syntaxes::load().of_map(&map, &old, &new);
     assert_eq!(
         colours.keys().collect::<Vec<_>>(),

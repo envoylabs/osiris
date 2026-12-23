@@ -17,9 +17,20 @@ fn salt(n: u8) -> Salt {
     Salt([n; 16])
 }
 
+/// `log` with the entry at `at` replaced by what `change` makes of it.
+fn changed_at<E>(log: Vec<E>, at: usize, change: impl Fn(E) -> E) -> Vec<E> {
+    log.into_iter()
+        .enumerate()
+        .map(|(i, e)| if i == at { change(e) } else { e })
+        .collect()
+}
+
+/// 32 bytes, all zero but the first.
+fn bytes_starting(first: u8) -> [u8; 32] {
+    std::array::from_fn(|i| if i == 0 { first } else { 0 })
+}
+
 fn sample_log() -> Vec<Event> {
-    let mut log = Vec::new();
-    let mut prev = Hash::ZERO;
     let steps: Vec<(Structure, TextPart)> = vec![
         (
             Structure::PhaseOpened { phase: PhaseId(1) },
@@ -58,19 +69,20 @@ fn sample_log() -> Vec<Event> {
             ]),
         ),
     ];
-    for (i, (structure, t)) in steps.into_iter().enumerate() {
-        let e = Event::new(
-            i as u64 + 1,
-            prev,
-            1_700_000_000_000 + i as u64,
-            structure,
-            t,
-            salt(i as u8),
-        );
-        prev = e.hash;
-        log.push(e);
-    }
-    log
+    steps
+        .into_iter()
+        .enumerate()
+        .fold(Vec::new(), |log: Vec<Event>, (i, (structure, t))| {
+            let e = Event::new(
+                i as u64 + 1,
+                log.last().map_or(Hash::ZERO, |last| last.hash),
+                1_700_000_000_000 + i as u64,
+                structure,
+                t,
+                salt(i as u8),
+            );
+            log.into_iter().chain([e]).collect()
+        })
 }
 
 #[test]
@@ -117,40 +129,44 @@ fn a_continuation_verifies_against_the_head_it_follows() {
 
 #[test]
 fn altering_a_structural_field_breaks_the_chain() {
-    let mut log = sample_log();
-    log[2].structure = Structure::ItemClaimed {
-        item: ItemId(1),
-        agent: AgentName("wren".into()),
-    };
+    let log = changed_at(sample_log(), 2, |e| Event {
+        structure: Structure::ItemClaimed {
+            item: ItemId(1),
+            agent: AgentName("wren".into()),
+        },
+        ..e
+    });
     assert_eq!(verify(&log), Err(ChainError::Hash { seq: 3 }));
 }
 
 #[test]
 fn altering_text_breaks_the_chain() {
-    let mut log = sample_log();
-    log[1].text = Some(text(&[("goal", "something else")]));
+    let log = changed_at(sample_log(), 1, |e| Event {
+        text: Some(text(&[("goal", "something else")])),
+        ..e
+    });
     assert_eq!(verify(&log), Err(ChainError::TextHash { seq: 2 }));
 }
 
 #[test]
 fn rewriting_history_breaks_every_later_link() {
-    let mut log = sample_log();
-    let replaced = Event::new(
-        1,
-        Hash::ZERO,
-        1_700_000_000_000,
-        Structure::PhaseOpened { phase: PhaseId(2) },
-        text(&[("goal", "rewritten")]),
-        salt(9),
-    );
-    log[0] = replaced;
+    let log = changed_at(sample_log(), 0, |_| {
+        Event::new(
+            1,
+            Hash::ZERO,
+            1_700_000_000_000,
+            Structure::PhaseOpened { phase: PhaseId(2) },
+            text(&[("goal", "rewritten")]),
+            salt(9),
+        )
+    });
     assert_eq!(verify(&log), Err(ChainError::Link { seq: 2 }));
 }
 
 #[test]
 fn a_gap_in_sequence_is_refused() {
-    let mut log = sample_log();
-    log.remove(1);
+    let whole = sample_log();
+    let log = [&whole[..1], &whole[2..]].concat();
     assert_eq!(
         verify(&log),
         Err(ChainError::Sequence {
@@ -163,8 +179,7 @@ fn a_gap_in_sequence_is_refused() {
 
 #[test]
 fn removed_text_leaves_the_chain_verifying_and_is_reported() {
-    let mut log = sample_log();
-    log[3] = log[3].clone().redacted();
+    let log = changed_at(sample_log(), 3, Event::redacted);
     let v = verify(&log).unwrap();
     assert_eq!(v.missing_text, vec![4]);
     assert_eq!(v.head, log[3].hash);
@@ -174,8 +189,7 @@ fn removed_text_leaves_the_chain_verifying_and_is_reported() {
 
 #[test]
 fn half_redaction_is_refused() {
-    let mut log = sample_log();
-    log[3].salt = None;
+    let log = changed_at(sample_log(), 3, |e| Event { salt: None, ..e });
     assert_eq!(verify(&log), Err(ChainError::HalfRedacted { seq: 4 }));
 }
 
@@ -322,8 +336,7 @@ fn the_stored_form_is_the_shown_form() {
         }),
         r#"{"event":"item_blocked","item":"I-1","on":[{"kind":"decision","id":"D-2"}]}"#
     );
-    let mut h = [0u8; 32];
-    h[0] = 0xab;
+    let h = bytes_starting(0xab);
     let hex = Hash(h).to_hex();
     assert_eq!(
         s(Structure::CheckRan {
@@ -371,50 +384,65 @@ fn old_log() -> Vec<RawEvent> {
             r#"{"event":"MessageSent","message":1,"from":{"Agent":"wren"},"to":"heron","kind":"InterfaceChanged","about":null}"#.to_owned(),
             "CLOSE".to_owned(),
         ];
-    let mut log = Vec::new();
-    let (mut prev, mut report) = (Hash::ZERO, Hash::ZERO);
-    for (i, st) in structures.iter().enumerate() {
-        let seq = i as u64 + 1;
-        let structure = if st == "CLOSE" {
-            report = crate::command::report_hash(&report, &prev);
-            format!(
-                r#"{{"event":"PhaseClosed","phase":1,"report":[{}]}}"#,
-                report
-                    .0
-                    .iter()
-                    .map(|b| b.to_string())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
-        } else {
-            st.clone()
-        };
-        let t = text(&[("goal", "old text")]);
-        let text_hash = hash_text(&salt(i as u8), &t);
-        let at = 1_700_000_000_000 + seq;
-        let hash = digest(
-            "ris-event-v2",
-            &[
-                &prev.0,
-                &at.to_be_bytes(),
-                structure.as_bytes(),
-                &text_hash.0,
-            ],
-        );
-        log.push(RawEvent {
-            seq,
-            version: 2,
-            prev,
-            at,
-            structure,
-            text_hash,
-            salt: Some(salt(i as u8)),
-            text: Some(t),
-            hash,
+    // Folded with the report of the last close before each event, which
+    // the next close chains from.
+    let start: (Vec<RawEvent>, Hash) = (Vec::new(), Hash::ZERO);
+    let (log, _) = structures
+        .iter()
+        .enumerate()
+        .fold(start, |(log, last_report), (i, st)| {
+            let prev = log.last().map_or(Hash::ZERO, |e| e.hash);
+            let seq = i as u64 + 1;
+            let report = if st == "CLOSE" {
+                crate::command::report_hash(&last_report, &prev)
+            } else {
+                last_report
+            };
+            let structure = if st == "CLOSE" {
+                format!(
+                    r#"{{"event":"PhaseClosed","phase":1,"report":[{}]}}"#,
+                    report
+                        .0
+                        .iter()
+                        .map(|b| b.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            } else {
+                st.clone()
+            };
+            let t = text(&[("goal", "old text")]);
+            let text_hash = hash_text(&salt(i as u8), &t);
+            let at = 1_700_000_000_000 + seq;
+            let hash = old_hash(&prev, at, &structure, &text_hash);
+            let e = RawEvent {
+                seq,
+                version: 2,
+                prev,
+                at,
+                structure,
+                text_hash,
+                salt: Some(salt(i as u8)),
+                text: Some(t),
+                hash,
+            };
+            (log.into_iter().chain([e]).collect(), report)
         });
-        prev = hash;
-    }
     log
+}
+
+/// The hash an old event has over its link, time, structure and text
+/// hash.
+fn old_hash(prev: &Hash, at: u64, structure: &str, text_hash: &Hash) -> Hash {
+    digest(
+        "ris-event-v2",
+        &[
+            &prev.0,
+            &at.to_be_bytes(),
+            structure.as_bytes(),
+            &text_hash.0,
+        ],
+    )
 }
 
 #[test]
@@ -456,28 +484,26 @@ fn an_old_log_upgrades_field_by_field_and_its_reports_are_recomputed() {
 
 #[test]
 fn a_broken_old_log_is_refused_not_laundered() {
-    let mut tampered = old_log();
-    tampered[3].structure = r#"{"event":"ItemClaimed","item":1,"agent":"wren"}"#.into();
+    let tampered = changed_at(old_log(), 3, |e| RawEvent {
+        structure: r#"{"event":"ItemClaimed","item":1,"agent":"wren"}"#.into(),
+        ..e
+    });
     assert_eq!(upgrade(&tampered), Err(ChainError::Hash { seq: 4 }));
 
     // A report that does not match the old chain, rehashed so the
     // chain itself holds: the upgrade still refuses it.
-    let mut log = old_log();
-    let last = log.len() - 1;
-    let e = &mut log[last];
-    e.structure = format!(
-        r#"{{"event":"PhaseClosed","phase":1,"report":[{}]}}"#,
-        vec!["9"; 32].join(",")
-    );
-    e.hash = digest(
-        "ris-event-v2",
-        &[
-            &e.prev.0,
-            &e.at.to_be_bytes(),
-            e.structure.as_bytes(),
-            &e.text_hash.0,
-        ],
-    );
+    let last = old_log().len() - 1;
+    let log = changed_at(old_log(), last, |e| {
+        let structure = format!(
+            r#"{{"event":"PhaseClosed","phase":1,"report":[{}]}}"#,
+            vec!["9"; 32].join(",")
+        );
+        RawEvent {
+            hash: old_hash(&e.prev, e.at, &structure, &e.text_hash),
+            structure,
+            ..e
+        }
+    });
     assert_eq!(
         upgrade(&log),
         Err(ChainError::Report {
@@ -485,8 +511,7 @@ fn a_broken_old_log_is_refused_not_laundered() {
         })
     );
 
-    let mut v1 = old_log();
-    v1[0].version = 7;
+    let v1 = changed_at(old_log(), 0, |e| RawEvent { version: 7, ..e });
     assert_eq!(
         upgrade(&v1),
         Err(ChainError::Version { seq: 1, version: 7 })

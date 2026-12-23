@@ -114,16 +114,11 @@ fn a_rebase_is_refused_on_a_conflict_or_a_rules_file_the_seat_cannot_write() {
 
     // No conflict, and no rules file rewritten: it goes ahead, and
     // nothing is asked about what the seat may write.
-    let asked = std::cell::Cell::new(false);
-    let recording = |_: &str| {
-        asked.set(true);
-        false
-    };
+    let never = |file: &str| -> bool { panic!("asked whether the seat may write {file}") };
     assert_eq!(
-        rebase(RebaseOutlook::Clean { rules: Vec::new() }, &recording),
+        rebase(RebaseOutlook::Clean { rules: Vec::new() }, &never),
         None
     );
-    assert!(!asked.get());
 
     // Rules files the seat can write: it goes ahead.
     let clean = || RebaseOutlook::Clean {

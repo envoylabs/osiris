@@ -11,16 +11,18 @@ use crate::cmd::own;
 
 /// Every command a person or an agent can run, as its subcommand
 /// path: `ready`, `phase open`.
-fn leaves(command: &clap::Command, path: &[&str], out: &mut BTreeSet<String>) {
-    for sub in command.get_subcommands() {
-        let mut here = path.to_vec();
-        here.push(sub.get_name());
-        if sub.has_subcommands() {
-            leaves(sub, &here, out);
-        } else {
-            out.insert(here.join(" "));
-        }
-    }
+fn leaves(command: &clap::Command, path: &[&str]) -> BTreeSet<String> {
+    command
+        .get_subcommands()
+        .flat_map(|sub| {
+            let here: Vec<&str> = path.iter().copied().chain([sub.get_name()]).collect();
+            if sub.has_subcommands() {
+                leaves(sub, &here)
+            } else {
+                BTreeSet::from([here.join(" ")])
+            }
+        })
+        .collect()
 }
 
 /// The root help lists the top-level commands by area, from a table
@@ -52,6 +54,8 @@ fn every_visible_command_is_in_one_area_of_the_root_help() {
 /// Every help `ris` prints, `ris --help` and each command's, hidden
 /// ones included, as the command's path and the text. clap renders a
 /// help only from a `&mut` command.
+// Mutable by interface: `clap::Command::render_help` and
+// `clap::Command::get_subcommands_mut` take `&mut self`.
 fn helps(command: &mut clap::Command, path: &str) -> Vec<(String, String)> {
     let own = (path.to_owned(), command.render_help().to_string());
     std::iter::once(own)
@@ -67,6 +71,8 @@ fn helps(command: &mut clap::Command, path: &str) -> Vec<(String, String)> {
 /// there are, since it lists them several to a line.
 #[test]
 fn every_help_fits_one_screen() {
+    // Mutable by interface: `clap::Command::build` and
+    // `clap::Command::render_help` take `&mut self`.
     let mut command = super::command();
     command.build();
     let all = helps(&mut command, "");
@@ -91,16 +97,22 @@ fn every_help_fits_one_screen() {
 /// on the work, says so, and has nothing to tell a program.
 #[test]
 fn the_schema_has_the_data_of_every_command_and_of_no_other() {
-    let mut commands = BTreeSet::new();
-    leaves(&super::Cli::command(), &[], &mut commands);
+    let all = leaves(&super::Cli::command(), &[]);
     assert!(
-        commands.remove(ris::map::WINDOW_COMMAND),
+        all.contains(ris::map::WINDOW_COMMAND),
         "the command `ris map` runs for its window is one of the program's"
     );
     assert!(
-        commands.remove(ris::ui::COMMAND),
+        all.contains(ris::ui::COMMAND),
         "`ris ui` is one of the program's"
     );
+    let commands: BTreeSet<String> = all
+        .into_iter()
+        .filter(|c| c.as_str() != ris::map::WINDOW_COMMAND && c.as_str() != ris::ui::COMMAND)
+        .collect();
+    // Mutable by interface: `schemars::SchemaGenerator::subschema_for`
+    // takes `&mut self`, so `ris::schema::commands` takes the generator
+    // as `&mut`.
     let mut generator = schemars::generate::SchemaSettings::draft2020_12()
         .for_serialize()
         .into_generator();
