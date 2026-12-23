@@ -5,6 +5,7 @@
 //! and every phase the log has, for the window's page to read through
 //! and narrow. Built from the loaded log alone.
 
+use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::PhaseId;
 use ris_core::primitives::{Decision, DecisionClass, DecisionState};
@@ -17,7 +18,7 @@ use crate::schema;
 /// (milliseconds since the Unix epoch). No look has failed for a
 /// document just built.
 pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
-    let mut taken: Vec<(u64, &Decision)> = l
+    let taken: Vec<(u64, &Decision)> = l
         .state
         .decisions
         .values()
@@ -25,8 +26,8 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
             DecisionState::Taken { at, .. } => Some((at, d)),
             _ => None,
         })
+        .sorted_by_key(|(at, _)| std::cmp::Reverse(*at))
         .collect();
-    taken.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     let open = phases_open(&l.log);
     schema::Decisions {
         line: line(taken.iter().map(|(_, d)| d.class)),
@@ -85,13 +86,10 @@ fn open_at(open: &[(u64, Option<PhaseId>)], seq: u64) -> Option<PhaseId> {
 /// What the view says at its top: how many decisions have been taken,
 /// of `classes`, and how many of each class.
 fn line(classes: impl Iterator<Item = DecisionClass>) -> String {
-    let (mut substantive, mut mechanical) = (0, 0);
-    for c in classes {
-        match c {
-            DecisionClass::Substantive => substantive += 1,
-            DecisionClass::Mechanical => mechanical += 1,
-        }
-    }
+    let (substantive, mechanical) = classes.fold((0, 0), |(s, m), c| match c {
+        DecisionClass::Substantive => (s + 1, m),
+        DecisionClass::Mechanical => (s, m + 1),
+    });
     match substantive + mechanical {
         0 => "no decisions taken yet".to_owned(),
         n => format!(

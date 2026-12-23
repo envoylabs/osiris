@@ -60,6 +60,7 @@
 
 use std::collections::BTreeSet;
 
+use itertools::Itertools;
 use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
@@ -340,22 +341,20 @@ pub fn tool_uses(log: &str) -> Vec<ToolUse> {
 /// [`tool_uses`] of a run's output already parsed into `records`
 /// ([`json_lines`]).
 pub fn tool_uses_in(records: &[Value]) -> Vec<ToolUse> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut uses = Vec::new();
-    for v in records
+    each_item_once(records).flat_map(item_uses).collect()
+}
+
+/// The items of a run's `item.started` and `item.completed` events, in
+/// order, each once by its `id`, the first event that carries it; an
+/// item with no id is one of its own.
+fn each_item_once(records: &[Value]) -> impl Iterator<Item = &Value> {
+    records
         .iter()
         .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
-    {
-        let item = &v["item"];
-        if let Some(id) = item["id"].as_str() {
-            if seen.iter().any(|s| s == id) {
-                continue;
-            }
-            seen.push(id.to_owned());
-        }
-        uses.extend(item_uses(item));
-    }
-    uses
+        .map(|v| &v["item"])
+        .enumerate()
+        .unique_by(|(at, item)| item["id"].as_str().ok_or(*at))
+        .map(|(_, item)| item)
 }
 
 /// The tool uses one item stands for; none for what is not a tool's
@@ -473,13 +472,8 @@ fn worked(records: &[Value], holding: &BTreeSet<ItemId>) -> ShareTo {
 /// The agent's messages in a run: its `agent_message` items, each once
 /// by its `id`, an item with none counted where it is seen.
 fn agent_messages(records: &[Value]) -> u64 {
-    let mut seen = std::collections::BTreeSet::new();
-    records
-        .iter()
-        .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
-        .map(|v| &v["item"])
+    each_item_once(records)
         .filter(|item| item["type"] == "agent_message")
-        .filter(|item| item["id"].as_str().is_none_or(|id| seen.insert(id)))
         .count() as u64
 }
 

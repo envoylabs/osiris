@@ -60,21 +60,25 @@ fn parts(page: &str) -> Parts<'_> {
 /// filled. Only the template is searched, so no text written in (a
 /// document that holds a marker's text, say) is taken for a place.
 fn fill(template: &str, places: &[(&str, &str)]) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    loop {
-        let next = places
+    // The first place in `rest`: where its marker starts, the marker, and
+    // what goes there.
+    let first = |rest: &str| {
+        places
             .iter()
             .filter_map(|(marker, text)| rest.find(marker).map(|at| (at, *marker, *text)))
-            .min_by_key(|(at, ..)| *at);
-        let Some((at, marker, text)) = next else {
-            out.push_str(rest);
-            return out;
-        };
-        out.push_str(&rest[..at]);
-        out.push_str(text);
-        rest = &rest[at + marker.len()..];
-    }
+            .min_by_key(|(at, ..)| *at)
+    };
+    // The template from each place on, the whole of it first.
+    let rests = std::iter::successors(Some(template), |rest| {
+        let rest: &str = rest;
+        first(rest).map(|(at, marker, _)| &rest[at + marker.len()..])
+    });
+    rests
+        .flat_map(|rest| match first(rest) {
+            Some((at, _, text)) => [&rest[..at], text],
+            None => [rest, ""],
+        })
+        .collect()
 }
 
 /// The backlog page's template, whose parts are the page's Backlog

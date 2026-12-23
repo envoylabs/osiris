@@ -253,19 +253,20 @@ pub fn limits_undone_by(text: &str) -> Vec<String> {
     let Ok(config) = toml::from_str::<Table>(text) else {
         return Vec::new();
     };
-    let mut found = Vec::new();
-    if config.contains_key("sandbox_mode") {
-        found.push("sandbox_mode".to_owned());
-    }
-    if let Some(profile) = config.get("profile").and_then(Value::as_str)
-        && config
-            .get("profiles")
-            .and_then(|p| p.get(profile))
-            .is_some_and(|p| p.get("sandbox_mode").is_some())
-    {
-        found.push(format!("profiles.{profile}.sandbox_mode"));
-    }
-    found
+    let top = config
+        .contains_key("sandbox_mode")
+        .then(|| "sandbox_mode".to_owned());
+    let in_profile = config
+        .get("profile")
+        .and_then(Value::as_str)
+        .filter(|profile| {
+            config
+                .get("profiles")
+                .and_then(|p| p.get(*profile))
+                .is_some_and(|p| p.get("sandbox_mode").is_some())
+        })
+        .map(|profile| format!("profiles.{profile}.sandbox_mode"));
+    top.into_iter().chain(in_profile).collect()
 }
 
 /// The keys the seat's limits rest on, each given on the command line,
@@ -377,40 +378,56 @@ pub fn profile(
     home: Option<&Path>,
 ) -> Table {
     let word = |w: &str| Value::String(w.to_owned());
-    let mut files = Table::new();
-    files.insert(":root".into(), word("read"));
-    files.insert(":tmpdir".into(), word("write"));
-    if writes {
-        let mut own = Table::new();
-        own.insert(".".into(), word("write"));
-        for dir in TOOL_DIRS {
-            own.insert((*dir).to_owned(), word("read"));
-        }
-        files.insert(":workspace_roots".into(), Value::Table(own));
-    }
-    for path in write {
-        files.insert(absolute(path, home), word("write"));
-    }
-    for path in protected {
-        files.insert(path.display().to_string(), word("read"));
-    }
+    let own = writes.then(|| {
+        let roots: Table = std::iter::once((".".to_owned(), word("write")))
+            .chain(
+                TOOL_DIRS
+                    .iter()
+                    .map(|dir| ((*dir).to_owned(), word("read"))),
+            )
+            .collect();
+        (":workspace_roots".to_owned(), Value::Table(roots))
+    });
+    // Collected in this order, so that a later entry for a path takes the
+    // place of an earlier one: a protected path is read-only even where
+    // it is also among those written.
+    let files: Table = [
+        (":root".to_owned(), word("read")),
+        (":tmpdir".to_owned(), word("write")),
+    ]
+    .into_iter()
+    .chain(own)
+    .chain(
+        write
+            .iter()
+            .map(|path| (absolute(path, home), word("write"))),
+    )
+    .chain(
+        protected
+            .iter()
+            .map(|path| (path.display().to_string(), word("read"))),
+    )
+    .collect();
 
     // On only with a list: on without the proxy is the whole network,
     // and `codex_args` turns the proxy on exactly when hosts are listed.
-    let mut net = Table::new();
-    net.insert("enabled".into(), Value::Boolean(!network.is_empty()));
-    if !network.is_empty() {
+    let hosts = (!network.is_empty()).then(|| {
         let hosts: Table = network
             .iter()
             .map(|host| (host.clone(), word("allow")))
             .collect();
-        net.insert("domains".into(), Value::Table(hosts));
-    }
+        ("domains".to_owned(), Value::Table(hosts))
+    });
+    let net: Table = std::iter::once(("enabled".to_owned(), Value::Boolean(!network.is_empty())))
+        .chain(hosts)
+        .collect();
 
-    let mut out = Table::new();
-    out.insert("filesystem".into(), Value::Table(files));
-    out.insert("network".into(), Value::Table(net));
-    out
+    [
+        ("filesystem".to_owned(), Value::Table(files)),
+        ("network".to_owned(), Value::Table(net)),
+    ]
+    .into_iter()
+    .collect()
 }
 
 /// How long the tool waits for the hook, in seconds, in place of its
@@ -441,16 +458,25 @@ pub fn hook_command(held: &Limits) -> String {
 /// Unknown: what an exit code other than 0 or 2 does. The hook exits 0
 /// with its answer on standard output whenever it runs to an answer.
 pub fn hooks(command: &str) -> Table {
-    let mut hook = Table::new();
-    hook.insert("type".into(), Value::String("command".into()));
-    hook.insert("command".into(), Value::String(command.to_owned()));
-    hook.insert("timeout".into(), Value::Integer(HOOK_TIMEOUT_SECONDS));
-    let mut group = Table::new();
-    group.insert("matcher".into(), Value::String(".*".into()));
-    group.insert("hooks".into(), Value::Array(vec![Value::Table(hook)]));
-    let mut out = Table::new();
-    out.insert("PreToolUse".into(), Value::Array(vec![Value::Table(group)]));
-    out
+    let hook: Table = [
+        ("type".to_owned(), Value::String("command".into())),
+        ("command".to_owned(), Value::String(command.to_owned())),
+        ("timeout".to_owned(), Value::Integer(HOOK_TIMEOUT_SECONDS)),
+    ]
+    .into_iter()
+    .collect();
+    let group: Table = [
+        ("matcher".to_owned(), Value::String(".*".into())),
+        ("hooks".to_owned(), Value::Array(vec![Value::Table(hook)])),
+    ]
+    .into_iter()
+    .collect();
+    [(
+        "PreToolUse".to_owned(),
+        Value::Array(vec![Value::Table(group)]),
+    )]
+    .into_iter()
+    .collect()
 }
 
 /// The tool's command line for an unattended run under `limits`: JSON
@@ -491,29 +517,19 @@ pub fn codex_args(
     reasoning: &str,
     person_setup: bool,
 ) -> Vec<String> {
-    let mut args: Vec<String> = [
+    let fixed = [
         "exec",
         "--json",
         "--ephemeral",
         "--skip-git-repo-check",
         "--dangerously-bypass-hook-trust",
     ]
-    .iter()
-    .map(|s| (*s).to_owned())
-    .collect();
-    if !person_setup {
-        args.push("--ignore-user-config".into());
-    }
-    if let Some(m) = model {
-        args.push("-m".into());
-        args.push(m.to_owned());
-    }
-    if proxy {
-        args.push("--enable".into());
-        args.push("network_proxy".into());
-    }
+    .map(str::to_owned);
+    let own_config = (!person_setup).then(|| "--ignore-user-config".to_owned());
+    let model_args = model.map(|m| ["-m".to_owned(), m.to_owned()]);
+    let proxy_args = proxy.then(|| ["--enable".to_owned(), "network_proxy".to_owned()]);
     let fallback = Value::Array(vec![Value::String(crate::project::RULES_FILE.to_owned())]);
-    for setting in [
+    let settings = [
         format!("approval_policy={}", Value::String("never".into())),
         format!(
             "model_reasoning_effort={}",
@@ -523,12 +539,15 @@ pub fn codex_args(
         format!("permissions.{PROFILE}={}", Value::Table(limits.clone())),
         format!("hooks={}", Value::Table(hooks(hook))),
         format!("project_doc_fallback_filenames={fallback}"),
-    ] {
-        args.push("-c".into());
-        args.push(setting);
-    }
-    args.push(prompt.to_owned());
-    args
+    ];
+    fixed
+        .into_iter()
+        .chain(own_config)
+        .chain(model_args.into_iter().flatten())
+        .chain(proxy_args.into_iter().flatten())
+        .chain(settings.into_iter().flat_map(|s| ["-c".to_owned(), s]))
+        .chain([prompt.to_owned()])
+        .collect()
 }
 
 #[cfg(test)]
