@@ -54,7 +54,7 @@ pub fn program_command(program: &Path, dir: &Path, agent: Option<&str>) -> Comma
             program.display()
         );
     }
-    // `Command` is built through `&mut self`: std offers no other way.
+    // Mutable by interface: `Command::env` configures a command through a mutable receiver.
     let mut command = Command::new(program);
     command
         .current_dir(dir)

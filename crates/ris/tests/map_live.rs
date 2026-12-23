@@ -231,8 +231,11 @@ fn a_changed_main_line_reaches_the_map_with_no_new_follower() {
     let follower = unbuilt(follower, "read once");
 
     // Bytes that are not UTF-8: the map keeps the last good main line.
-    let mut bytes = format!("main_line = \"main\"\n{written}").into_bytes();
-    bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    let bytes = [
+        format!("main_line = \"main\"\n{written}").as_bytes(),
+        &[0xff, 0xfe, b'\n'],
+    ]
+    .concat();
     fs::write(&config, bytes).unwrap();
     let (follower, _) = looked(follower);
     assert_eq!(

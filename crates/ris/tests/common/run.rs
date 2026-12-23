@@ -10,7 +10,7 @@
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -24,28 +24,34 @@ pub trait Run {
     /// and when it has not ended, with its output closed, by
     /// [`DEADLINE`]: then the group is killed and the panic names the
     /// command and what it had printed.
+    // Mutable by interface: `Command::spawn` starts a configured command through a mutable receiver.
     fn run(&mut self) -> Output;
 
     /// As [`Run::run`], with `bound` in place of [`DEADLINE`].
+    // Mutable by interface: `Command::spawn` starts a configured command through a mutable receiver.
     fn run_within(&mut self, bound: Duration) -> Output;
 
     /// As [`Run::run`], returning the error when the command cannot be
     /// started, for a caller that reports that instead of failing. It
     /// still panics when the command does not end in time.
+    // Mutable by interface: `Command::spawn` starts a configured command through a mutable receiver.
     fn try_run(&mut self) -> std::io::Result<Output>;
 }
 
 impl Run for Command {
+    // Mutable by interface: `Command::spawn` starts a configured command through a mutable receiver.
     fn run(&mut self) -> Output {
         self.run_within(DEADLINE)
     }
 
+    // Mutable by interface: `Command::spawn` starts a configured command through a mutable receiver.
     fn run_within(&mut self, bound: Duration) -> Output {
         let what = describe(self);
         let child = start(self).unwrap_or_else(|e| panic!("`{what}` could not start: {e}"));
         finish_within(child, &what, bound)
     }
 
+    // Mutable by interface: `Command::spawn` starts a configured command through a mutable receiver.
     fn try_run(&mut self) -> std::io::Result<Output> {
         let what = describe(self);
         let child = start(self)?;
@@ -54,6 +60,7 @@ impl Run for Command {
 }
 
 /// Spawn `command` as [`Run::run`] runs it.
+// Mutable by interface: `Command::spawn` takes a mutable command.
 fn start(command: &mut Command) -> std::io::Result<Child> {
     command
         .stdin(Stdio::null())
@@ -65,9 +72,11 @@ fn start(command: &mut Command) -> std::io::Result<Child> {
 
 /// The command as a person would type it, for a failure's message.
 pub fn describe(command: &Command) -> String {
-    let mut words = vec![command.get_program().to_string_lossy().into_owned()];
-    words.extend(command.get_args().map(|a| a.to_string_lossy().into_owned()));
-    words.join(" ")
+    use itertools::Itertools;
+    std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|word| word.to_string_lossy())
+        .join(" ")
 }
 
 /// Wait for `child`, which a test spawned, to end and close its output,
@@ -79,6 +88,7 @@ pub fn finish(child: Child, what: &str) -> Output {
 }
 
 /// As [`finish`], with `bound` in place of [`DEADLINE`].
+// Mutable by interface: `Child::try_wait` takes a mutable child.
 pub fn finish_within(mut child: Child, what: &str, bound: Duration) -> Output {
     let stdout = Drain::start(child.stdout.take());
     let stderr = Drain::start(child.stderr.take());
@@ -112,6 +122,7 @@ const READ_REST: Duration = Duration::from_secs(5);
 
 /// Stop a child that ran past `bound` and fail, naming it and showing
 /// what it printed.
+// Mutable by interface: `Child::kill` takes a mutable child.
 fn hung(child: &mut Child, what: &str, bound: Duration, [stdout, stderr]: [&Drain; 2]) -> ! {
     stop(child);
     let _ = found_within(
@@ -129,6 +140,7 @@ fn hung(child: &mut Child, what: &str, bound: Duration, [stdout, stderr]: [&Drai
 /// Wait for `child` to end and return how it ended, for a child whose
 /// output the test reads itself. When [`DEADLINE`] passes first, the
 /// child is stopped and the test fails naming `what`.
+// Mutable by interface: `Child::try_wait` takes a mutable child.
 pub fn exited(child: &mut Child, what: &str) -> ExitStatus {
     let ended = found_within(
         DEADLINE,
@@ -144,6 +156,7 @@ pub fn exited(child: &mut Child, what: &str) -> ExitStatus {
 /// for it to end. For a long-running child a test has finished with,
 /// and for one that has run past its deadline. A child that is not the
 /// leader of a group of its own is killed alone: no group has its id.
+// Mutable by interface: `Child::kill` takes a mutable child.
 pub fn stop(child: &mut Child) {
     let group = rustix::process::Pid::from_child(child);
     // No such group (the child was not started in one of its own, or
@@ -194,26 +207,37 @@ impl Drop for Spawned {
 /// child runs, so a child that prints a lot does not stall on a full
 /// pipe, and what it printed so far can be shown when it hangs.
 struct Drain {
-    read: Arc<Mutex<Vec<u8>>>,
+    chunks: Receiver<Vec<u8>>,
+    boundary: mpsc::Sender<Vec<u8>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Drain {
     fn start(pipe: Option<impl Read + Send + 'static>) -> Self {
-        let read = Arc::new(Mutex::new(Vec::new()));
+        let (send, chunks) = mpsc::channel();
+        let boundary = send.clone();
+        // Mutable by interface: `Read::read` takes a mutable reader.
         let thread = pipe.map(|mut pipe| {
-            let read = Arc::clone(&read);
             std::thread::spawn(move || {
-                let mut chunk = [0u8; 8192];
-                while let Ok(n) = pipe.read(&mut chunk) {
-                    if n == 0 {
-                        break;
+                loop {
+                    // Mutable by interface: `Read::read` writes into a mutable byte slice.
+                    let mut chunk = [0u8; 8192];
+                    match pipe.read(&mut chunk) {
+                        Ok(n) if n > 0 => {
+                            if send.send(chunk[..n].to_vec()).is_err() {
+                                break;
+                            }
+                        }
+                        _ => break,
                     }
-                    read.lock().unwrap().extend_from_slice(&chunk[..n]);
                 }
             })
         });
-        Drain { read, thread }
+        Drain {
+            chunks,
+            thread,
+            boundary,
+        }
     }
 
     /// Whether the pipe has closed, or there was none.
@@ -222,14 +246,21 @@ impl Drain {
     }
 
     fn so_far(&self) -> Vec<u8> {
-        self.read.lock().unwrap().clone()
+        // Only nonempty reads are sent. Mark the current end so an outside
+        // process still writing cannot keep timeout diagnostics running.
+        self.boundary.send(Vec::new()).unwrap();
+        self.chunks
+            .try_iter()
+            .take_while(|chunk| !chunk.is_empty())
+            .flatten()
+            .collect()
     }
 
     /// Everything read, once [`Drain::ended`] holds.
-    fn join(mut self) -> Vec<u8> {
-        if let Some(thread) = self.thread.take() {
+    fn join(self) -> Vec<u8> {
+        if let Some(thread) = self.thread {
             thread.join().expect("the pipe's reader");
         }
-        self.so_far()
+        self.chunks.try_iter().flatten().collect()
     }
 }

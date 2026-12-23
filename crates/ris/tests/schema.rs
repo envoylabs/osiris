@@ -10,11 +10,11 @@
 use crate::common;
 use common::Run as _;
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::mpsc::{Sender, channel};
 
 use serde_json::{Value, json};
 
@@ -26,13 +26,13 @@ struct Run {
     base: PathBuf,
     repo: PathBuf,
     /// The commands whose successful output was validated.
-    commands: RefCell<BTreeSet<String>>,
+    commands: Sender<String>,
     /// The error kinds whose envelope was validated.
-    errors: RefCell<BTreeSet<String>>,
+    errors: Sender<String>,
 }
 
 impl Run {
-    fn new() -> Self {
+    fn new(commands: Sender<String>, errors: Sender<String>) -> Self {
         let base = std::env::temp_dir().join(format!("ris-schema-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let repo = base.join("repo");
@@ -42,8 +42,8 @@ impl Run {
         Self {
             base,
             repo,
-            commands: RefCell::default(),
-            errors: RefCell::default(),
+            commands,
+            errors,
         }
     }
 
@@ -57,7 +57,7 @@ impl Run {
             self.base.join("bin").display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        // `Command` is built through `&mut self`: std offers no other way.
+        // Mutable by interface: `Command::env` takes a mutable receiver.
         let mut c = common::ris_command(dir, agent);
         c.env("PATH", path);
         c
@@ -85,8 +85,8 @@ impl Run {
             String::from_utf8_lossy(&out.stderr)
         );
         self.commands
-            .borrow_mut()
-            .insert(common::command_of(args).expect("a command of the schema"));
+            .send(common::command_of(args).expect("a command of the schema"))
+            .unwrap();
         v["data"].clone()
     }
 
@@ -95,7 +95,7 @@ impl Run {
         let (out, v) = self.run_in(dir, agent, args);
         assert!(!out.status.success(), "ris {}: {v:#}", args.join(" "));
         assert_eq!(v["error"]["kind"], kind, "ris {}: {v:#}", args.join(" "));
-        self.errors.borrow_mut().insert(kind.to_owned());
+        self.errors.send(kind.to_owned()).unwrap();
         v["error"].clone()
     }
 
@@ -125,11 +125,11 @@ impl Run {
             })
             .collect();
         self.commands
-            .borrow_mut()
-            .insert(common::command_of(args).expect("a command of the schema"));
+            .send(common::command_of(args).expect("a command of the schema"))
+            .unwrap();
         for e in &envelopes {
             if let Some(kind) = e["error"]["kind"].as_str() {
-                self.errors.borrow_mut().insert(kind.to_owned());
+                self.errors.send(kind.to_owned()).unwrap();
             }
         }
         envelopes
@@ -142,7 +142,9 @@ impl Run {
 
 #[test]
 fn every_command_s_real_output_fits_the_committed_schema() {
-    let r = Run::new();
+    let (commands, seen_commands) = channel();
+    let (errors, seen_errors) = channel();
+    let r = Run::new(commands, errors);
     let heron = Some("heron");
     let wren = Some("wren");
     let person = Some("person");
@@ -626,10 +628,8 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         .filter_map(|k| k.strip_prefix("data."))
         .map(|k| k.to_owned())
         .collect();
-    let seen: BTreeSet<String> = r
-        .commands
-        .borrow()
-        .iter()
+    let seen: BTreeSet<String> = seen_commands
+        .try_iter()
         .map(|c| c.replace(' ', "_"))
         .collect();
     let from_a_log: BTreeSet<String> = common::built_from_a_log::COMMANDS
@@ -657,7 +657,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
         .map(|k| k.as_str().unwrap().to_owned())
         .filter(|k| !["contended", "store", "io"].contains(&k.as_str()))
         .collect();
-    assert_eq!(*r.errors.borrow(), kinds);
+    assert_eq!(seen_errors.try_iter().collect::<BTreeSet<_>>(), kinds);
 }
 
 /// The validation itself is not vacuous: a value of the wrong type, a
@@ -672,32 +672,34 @@ fn a_document_that_does_not_fit_is_refused() {
     let refused = |envelope: Value| {
         std::panic::catch_unwind(|| common::validate(&["verify"], &envelope)).is_err()
     };
-    let with = |change: &dyn Fn(&mut Value)| {
-        let mut v = fits.clone();
-        change(&mut v);
-        v
-    };
+    let data = |data| json!({"format": 1, "ok": true, "data": data});
+    let head = &fits["data"]["head"];
     assert!(
-        refused(with(&|v| v["data"]["len"] = "three".into())),
+        refused(data(
+            json!({"head": head, "len": "three", "missing_text": []})
+        )),
         "a wrong type"
     );
     assert!(
-        refused(with(&|v| v["data"]["head"] = "abc".into())),
+        refused(data(json!({"head": "abc", "len": 3, "missing_text": []}))),
         "a hash that is not one"
     );
     assert!(
-        refused(with(&|v| v["data"]["extra"] = 1.into())),
+        refused(data(
+            json!({"head": head, "len": 3, "missing_text": [], "extra": 1})
+        )),
         "an undeclared key"
     );
     assert!(
-        refused(with(&|v| {
-            v["data"].as_object_mut().unwrap().remove("head");
-        })),
+        refused(data(json!({"len": 3, "missing_text": []}))),
         "a missing key"
     );
-    assert!(refused(with(&|v| v["format"] = 2.into())), "another format");
     assert!(
-        refused(with(&|v| v["note"] = "x".into())),
+        refused(json!({"format": 2, "ok": true, "data": fits["data"]})),
+        "another format"
+    );
+    assert!(
+        refused(json!({"format": 1, "ok": true, "data": fits["data"], "note":"x"})),
         "a key on the envelope"
     );
 }

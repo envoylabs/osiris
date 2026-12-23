@@ -136,6 +136,7 @@ impl Rig {
 /// A failing test must not leave the supervisor in the background:
 /// `ris down` pauses the seat, and with nothing left to do it ends.
 impl Drop for Rig {
+    // Mutable by interface: `Drop::drop` requires a mutable receiver.
     fn drop(&mut self) {
         let _ = self.ris(&["down"]);
     }

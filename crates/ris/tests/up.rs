@@ -174,6 +174,7 @@ fn lock_owned(path: &std::path::Path) -> bool {
 /// A failing test must not leave agents running in the background:
 /// they would outlive it and slow every later run.
 impl Drop for Rig {
+    // Mutable by interface: `Drop::drop` requires a mutable receiver.
     fn drop(&mut self) {
         self.stop_all();
     }
@@ -285,12 +286,13 @@ const WAITING_AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
 #[test]
 fn a_wait_ends_as_soon_as_its_condition_holds() {
     let start = Instant::now();
-    let mut looks = 0;
+    // Mutable by interface: `Iterator::next` takes a mutable iterator
+    // to supply the next scripted answer when the wait calls its predicate.
+    let mut answers = [false, false, true].into_iter();
     common::until("the third look", || {
-        looks += 1;
-        looks == 3
+        answers.next().expect("looked past success")
     });
-    assert_eq!(looks, 3);
+    assert_eq!(answers.len(), 0, "returned before the third look");
     assert!(start.elapsed() < common::DEADLINE);
 }
 

@@ -87,24 +87,7 @@ const DECLARES: &[&str] = &[
 /// until the item that brings its area in line takes it off. A file
 /// named here that holds to the rule fails the test, so the list only
 /// shrinks.
-const NOT_YET: &[&str] = &[
-    "crates/ris/src/adapter.rs",
-    "crates/ris/tests/bounded_waits.rs",
-    "crates/ris/tests/cold_start.rs",
-    "crates/ris/tests/common/ris.rs",
-    "crates/ris/tests/common/run.rs",
-    "crates/ris/tests/install.rs",
-    "crates/ris/tests/map_live.rs",
-    "crates/ris/tests/newer_log.rs",
-    "crates/ris/tests/one_runner.rs",
-    "crates/ris/tests/runner_codex.rs",
-    "crates/ris/tests/schema.rs",
-    "crates/ris/tests/scripted_phase.rs",
-    "crates/ris/tests/test_layout.rs",
-    "crates/ris/tests/up.rs",
-    "crates/ris/tests/wait_for_work.rs",
-    "crates/ris/tests/watch.rs",
-];
+const NOT_YET: &[&str] = &["crates/ris/src/adapter.rs"];
 
 /// A place where the code mutates, or holds what can be mutated.
 struct Place {

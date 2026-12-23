@@ -9,6 +9,7 @@ use common::Run as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{Sender, channel};
 
 struct Run {
     status: i32,
@@ -18,18 +19,16 @@ struct Run {
 
 struct Sandbox {
     dir: PathBuf,
-    transcript: String,
+    transcript: Sender<String>,
 }
 
 impl Sandbox {
-    fn new() -> Self {
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    fn new(transcript: Sender<String>) -> Self {
         // The canonical temp directory, so the path `ris` prints (it
         // resolves symlinks, as macOS's /var to /private/var) is the
         // one the transcript replaces with `<dir>` on every system.
         let tmp = std::env::temp_dir().canonicalize().unwrap();
-        let dir = tmp.join(format!("ris-cli-test-{}-{n}", std::process::id()));
+        let dir = tmp.join(format!("ris-cli-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let git = Command::new("git")
@@ -38,15 +37,12 @@ impl Sandbox {
             .run()
             .status;
         assert!(git.success());
-        Self {
-            dir,
-            transcript: String::new(),
-        }
+        Self { dir, transcript }
     }
 
     /// Run `ris` as `agent` (or the person when `None`), recording the
     /// call and its output in the transcript.
-    fn ris(&mut self, agent: Option<&str>, args: &[&str]) -> Run {
+    fn ris(&self, agent: Option<&str>, args: &[&str]) -> Run {
         let out = common::ris(&self.dir, agent.unwrap_or("person"), args);
         self.record(agent, args, out)
     }
@@ -54,32 +50,33 @@ impl Sandbox {
     /// As [`Sandbox::ris`] for a `ris done` or `ris merge`, with the work
     /// it hands over waited for ([`common::worked`]): what the command and
     /// then its work printed, with the work's exit code.
-    fn worked(&mut self, agent: Option<&str>, args: &[&str]) -> Run {
+    fn worked(&self, agent: Option<&str>, args: &[&str]) -> Run {
         let out = common::worked(&self.dir, agent.unwrap_or("person"), args);
         self.record(agent, args, out)
     }
 
     /// The run `out` of `ris <args>` as `agent`, put in the transcript.
-    fn record(&mut self, agent: Option<&str>, args: &[&str], out: std::process::Output) -> Run {
+    fn record(&self, agent: Option<&str>, args: &[&str], out: std::process::Output) -> Run {
         let run = Run {
             status: out.status.code().unwrap_or(-1),
             stdout: String::from_utf8(out.stdout).unwrap(),
             stderr: String::from_utf8(out.stderr).unwrap(),
         };
-        self.transcript.push_str(&format!(
-            "$ {}ris {}\n",
-            agent.map(|a| format!("RIS_AGENT={a} ")).unwrap_or_default(),
-            args.join(" ")
-        ));
-        if !run.stdout.is_empty() {
-            self.transcript.push_str(&run.stdout);
-        }
-        if !run.stderr.is_empty() {
-            self.transcript
-                .push_str(&format!("[stderr] {}", run.stderr));
-        }
+        let stderr = if run.stderr.is_empty() {
+            String::new()
+        } else {
+            format!("[stderr] {}", run.stderr)
+        };
         self.transcript
-            .push_str(&format!("[exit {}]\n\n", run.status));
+            .send(format!(
+                "$ {}ris {}\n{}{}[exit {}]\n\n",
+                agent.map(|a| format!("RIS_AGENT={a} ")).unwrap_or_default(),
+                args.join(" "),
+                run.stdout,
+                stderr,
+                run.status
+            ))
+            .unwrap();
         run
     }
 
@@ -113,13 +110,13 @@ impl Sandbox {
         );
     }
 
-    fn ok(&mut self, agent: Option<&str>, args: &[&str]) -> Run {
+    fn ok(&self, agent: Option<&str>, args: &[&str]) -> Run {
         let r = self.ris(agent, args);
         assert_eq!(r.status, 0, "ris {} failed: {}", args.join(" "), r.stderr);
         r
     }
 
-    fn refused(&mut self, agent: Option<&str>, args: &[&str]) -> Run {
+    fn refused(&self, agent: Option<&str>, args: &[&str]) -> Run {
         let r = self.ris(agent, args);
         assert_eq!(
             r.status,
@@ -149,20 +146,22 @@ impl Sandbox {
 fn normalise(s: &str, dir: &Path) -> String {
     let s = s.replace(&dir.display().to_string(), "<dir>");
     let s = s.replace(&path_canary(), "<canary>");
-    let mut normalized = String::new();
-    for line in s.split_inclusive('\n') {
-        if let Some((field, ms)) = line.trim_end().rsplit_once(": ")
-            && matches!(
-                field.trim(),
-                "to done ms" | "to merge ms" | "to phase close ms"
-            )
-            && ms.parse::<u64>().is_ok()
-        {
-            normalized.push_str(&format!("{field}: <ms>\n"));
-        } else {
-            normalized.push_str(line);
-        }
-    }
+    let normalized = s
+        .split_inclusive('\n')
+        .map(|line| {
+            if let Some((field, ms)) = line.trim_end().rsplit_once(": ")
+                && matches!(
+                    field.trim(),
+                    "to done ms" | "to merge ms" | "to phase close ms"
+                )
+                && ms.parse::<u64>().is_ok()
+            {
+                format!("{field}: <ms>\n")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<String>();
     hashes(&normalized)
 }
 
@@ -173,26 +172,17 @@ fn path_canary() -> String {
 }
 
 fn hashes(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut run = String::new();
-    let flush = |run: &mut String, out: &mut String| {
-        if matches!(run.len(), 8 | 12 | 40 | 64) {
-            out.push_str("<hash>");
-        } else {
-            out.push_str(run);
-        }
-        run.clear();
-    };
-    for c in s.chars() {
-        if c.is_ascii_hexdigit() && !c.is_ascii_uppercase() {
-            run.push(c);
-        } else {
-            flush(&mut run, &mut out);
-            out.push(c);
-        }
-    }
-    flush(&mut run, &mut out);
-    out
+    let hex = |c: char| c.is_ascii_hexdigit() && !c.is_ascii_uppercase();
+    s.as_bytes()
+        .chunk_by(|a, b| hex(char::from(*a)) == hex(char::from(*b)))
+        .map(|run| {
+            if hex(char::from(run[0])) && matches!(run.len(), 8 | 12 | 40 | 64) {
+                "<hash>"
+            } else {
+                std::str::from_utf8(run).unwrap()
+            }
+        })
+        .collect()
 }
 
 fn golden_path() -> PathBuf {
@@ -201,7 +191,8 @@ fn golden_path() -> PathBuf {
 
 #[test]
 fn scripted_phase_matches_the_golden_transcript() {
-    let mut sb = Sandbox::new();
+    let (record, transcript) = channel();
+    let sb = Sandbox::new(record);
     let heron = Some("heron");
     let wren = Some("wren");
 
@@ -560,7 +551,7 @@ fn scripted_phase_matches_the_golden_transcript() {
     assert_eq!(v["answered_outside_options"], 1);
     assert_eq!(v["mechanical"].as_array().unwrap().len(), 1);
 
-    let got = normalise(&sb.transcript, &sb.dir);
+    let got = normalise(&transcript.try_iter().collect::<String>(), &sb.dir);
     assert!(
         !got.contains("/tmp/") && !got.contains("/private") && !got.contains(&canary[..6]),
         "golden is clean"
@@ -592,43 +583,59 @@ fn differing_lines(want: &str, got: &str) -> String {
     const LIMIT: usize = 60;
     let w: Vec<&str> = want.lines().collect();
     let g: Vec<&str> = got.lines().collect();
-    // common[i][j]: the length of the longest common subsequence of
-    // w[i..] and g[j..].
-    let mut common = vec![vec![0u32; g.len() + 1]; w.len() + 1];
-    for i in (0..w.len()).rev() {
-        for j in (0..g.len()).rev() {
-            common[i][j] = if w[i] == g[j] {
-                common[i + 1][j + 1] + 1
+    // Rows and columns count from the ends of the two transcripts.
+    // Each row is built from the row for the preceding suffix.
+    let rows: Vec<_> = std::iter::successors(Some((0, vec![0; g.len() + 1])), |(i, previous)| {
+        let word = w.iter().rev().nth(*i)?;
+        let row = std::iter::successors(Some((0, 0)), |(j, left)| {
+            let other = g.len().checked_sub(j + 1).and_then(|at| g.get(at))?;
+            let length = if word == other {
+                previous[*j] + 1
             } else {
-                common[i + 1][j].max(common[i][j + 1])
+                previous[j + 1].max(*left)
             };
-        }
-    }
-    let mut lines = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < w.len() || j < g.len() {
-        if i < w.len() && j < g.len() && w[i] == g[j] {
-            i += 1;
-            j += 1;
-        } else if j == g.len() || (i < w.len() && common[i + 1][j] >= common[i][j + 1]) {
-            lines.push(format!("-{:>5} {}\n", i + 1, w[i]));
-            i += 1;
+            Some((j + 1, length))
+        })
+        .map(|(_, length)| length)
+        .collect();
+        Some((i + 1, row))
+    })
+    .map(|(_, row)| row)
+    .collect();
+    let length = |i: usize, j: usize| rows[w.len() - i][g.len() - j];
+    let moves = std::iter::successors(Some((0, 0)), |&(i, j)| {
+        if i == w.len() && j == g.len() {
+            None
+        } else if w.get(i) == g.get(j) {
+            Some((i + 1, j + 1))
+        } else if j == g.len() || (i < w.len() && length(i + 1, j) >= length(i, j + 1)) {
+            Some((i + 1, j))
         } else {
-            lines.push(format!("+{:>5} {}\n", j + 1, g[j]));
-            j += 1;
+            Some((i, j + 1))
         }
+    });
+    use itertools::Itertools;
+    let lines: Vec<_> = moves
+        .tuple_windows()
+        .filter_map(|((i, j), (next_i, next_j))| {
+            if next_j == j {
+                Some(format!("-{:>5} {}\n", i + 1, w[i]))
+            } else if next_i == i {
+                Some(format!("+{:>5} {}\n", j + 1, g[j]))
+            } else {
+                None
+            }
+        })
+        .collect();
+    match lines.len() {
+        0 => "(the lines match; the files differ in line endings or a final newline)\n".to_owned(),
+        n if n > LIMIT => format!(
+            "{}... {} more differing lines\n",
+            lines[..LIMIT].concat(),
+            n - LIMIT
+        ),
+        _ => lines.concat(),
     }
-    let mut out: String = lines.iter().take(LIMIT).map(String::as_str).collect();
-    if lines.len() > LIMIT {
-        out.push_str(&format!(
-            "... {} more differing lines\n",
-            lines.len() - LIMIT
-        ));
-    }
-    if out.is_empty() {
-        out.push_str("(the lines match; the files differ in line endings or a final newline)\n");
-    }
-    out
 }
 
 #[test]

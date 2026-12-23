@@ -223,6 +223,7 @@ impl Rig {
 
 /// No agent outlives its test.
 impl Drop for Rig {
+    // Mutable by interface: `Drop::drop` requires a mutable receiver.
     fn drop(&mut self) {
         let _ = fs::write(self.repo.join(".osiris/stop-rook"), "");
     }

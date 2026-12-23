@@ -19,17 +19,23 @@ pub fn test_sources() -> Vec<PathBuf> {
 /// Every `.rs` file under `dir`, sorted, leaving out the fixtures,
 /// which are sources of other projects the tests read and never run.
 pub fn rust_sources(dir: &Path) -> Vec<PathBuf> {
-    sources(dir).into_iter().sorted().collect()
+    sources_under(dir, |path| {
+        path.file_name().is_some_and(|n| n != "fixtures")
+    })
+    .into_iter()
+    .sorted()
+    .collect()
 }
 
-fn sources(dir: &Path) -> Vec<PathBuf> {
+/// Rust files under `dir`, descending into the selected directories.
+pub fn sources_under(dir: &Path, descend: fn(&Path) -> bool) -> Vec<PathBuf> {
     fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .flat_map(|path| {
             if path.is_dir() {
-                if path.file_name().is_some_and(|n| n != "fixtures") {
-                    sources(&path)
+                if descend(&path) {
+                    sources_under(&path, descend)
                 } else {
                     Vec::new()
                 }
