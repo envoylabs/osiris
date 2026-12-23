@@ -17,6 +17,16 @@ use ris_core::primitives::ConfigCommand;
 use super::agent_only;
 use super::git::git;
 
+fn config_refused(error: impl std::fmt::Display) -> CliError {
+    CliError::Other(format!("refused: {error}"))
+}
+
+fn read_config(p: &Project) -> Result<(PathBuf, String), CliError> {
+    let path = p.root.join(ris::project::DIR).join("config.toml");
+    let text = std::fs::read_to_string(&path)?;
+    Ok((path, text))
+}
+
 /// Write the configuration `after` to `path` where it differs from
 /// `before`, what the file held, and record that the person's `command`
 /// changed it, by the command's name alone, so the person's steps can be
@@ -66,8 +76,7 @@ pub(crate) fn add(
     let role = ris::config::Role::parse(role).expect("clap admits only role names");
     let l = p.load()?;
     let retired = names_in_log(&l.state);
-    let path = p.root.join(ris::project::DIR).join("config.toml");
-    let text = std::fs::read_to_string(&path)?;
+    let (path, text) = read_config(p)?;
     let binding = ris::config::Binding {
         role,
         runner: given.runner.unwrap_or(ris::adapter::names()[0]),
@@ -75,8 +84,8 @@ pub(crate) fn add(
         reasoning: given.reasoning,
         person_setup: given.person_setup,
     };
-    let out = ris::config::Config::with_seat(&text, name, &binding, &retired)
-        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    let out =
+        ris::config::Config::with_seat(&text, name, &binding, &retired).map_err(config_refused)?;
     change_config(p, actor, &path, (&text, &out), ConfigCommand::SeatAdd)?;
     let next = if !role.writes() {
         format!("start it in the main checkout with RIS_AGENT={name}")
@@ -117,10 +126,8 @@ pub(crate) fn set(
              --add-write or --remove-write"
         )));
     }
-    let path = p.root.join(ris::project::DIR).join("config.toml");
-    let text = std::fs::read_to_string(&path)?;
-    let out = ris::config::Config::with_binding(&text, seat, change)
-        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    let (path, text) = read_config(p)?;
+    let out = ris::config::Config::with_binding(&text, seat, change).map_err(config_refused)?;
     change_config(p, actor, &path, (&text, &out), ConfigCommand::SeatSet)?;
     let b = bound(&out, seat)?;
     let alone: String = [("read", &b.allow_read), ("write", &b.allow_write)]
@@ -166,10 +173,8 @@ pub(crate) fn allow(
                 .into(),
         ));
     }
-    let path = p.root.join(ris::project::DIR).join("config.toml");
-    let text = std::fs::read_to_string(&path)?;
-    let out = ris::config::Config::with_allowed(&text, read, write)
-        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    let (path, text) = read_config(p)?;
+    let out = ris::config::Config::with_allowed(&text, read, write).map_err(config_refused)?;
     change_config(p, actor, &path, (&text, &out), ConfigCommand::SeatAllow)?;
     let config = ris::config::Config::parse(&out).map_err(CliError::Config)?;
     let list = |key: &str| config.runner.allow.get(key).cloned().unwrap_or_default();
@@ -264,10 +269,8 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
 /// such a binding is read, and change nothing else. The person's.
 pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     person_only(actor, "name-runners")?;
-    let path = p.root.join(ris::project::DIR).join("config.toml");
-    let text = std::fs::read_to_string(&path)?;
-    let (out, seats) = ris::config::Config::with_runners_named(&text)
-        .map_err(|e| CliError::Other(format!("refused: {e}")))?;
+    let (path, text) = read_config(p)?;
+    let (out, seats) = ris::config::Config::with_runners_named(&text).map_err(config_refused)?;
     let runner = ris::adapter::names()[0];
     let said = if seats.is_empty() {
         "every seat's binding names its runner; nothing changed".to_owned()
@@ -296,13 +299,7 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
 /// `ris seat stopped`: record that a seat's agent stopped when its
 /// process is gone without ris seeing it end.
 pub(crate) fn stopped(p: &Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
-    let usage = gone_run_used(p, &p.load()?, seat);
-    p.run(&Command::RunStop {
-        seat: AgentName(seat.to_owned()),
-        actor: actor.clone(),
-        status: None,
-        usage,
-    })?;
+    p.run(&gone_stop(p, &p.load()?, actor, seat))?;
     Ok(Output::of(
         format!("{seat} recorded as stopped"),
         &schema::SeatRef {
@@ -778,6 +775,15 @@ pub(crate) fn start_of(seat: &str, outcome: Outcome, said: &str) -> Start {
     }
 }
 
+fn gone_stop(p: &Project, l: &ris::project::Loaded, actor: &Actor, seat: &str) -> Command {
+    Command::RunStop {
+        seat: AgentName(seat.to_owned()),
+        actor: actor.clone(),
+        status: None,
+        usage: gone_run_used(p, l, seat),
+    }
+}
+
 /// Record the stop of `seat`'s run, which the log `l` has as running and
 /// whose process is gone, so that it does not stay running for good,
 /// with what its run file says it used.
@@ -787,13 +793,7 @@ pub(crate) fn record_gone_stop(
     l: &ris::project::Loaded,
     seat: &str,
 ) -> Result<(), CliError> {
-    let usage = gone_run_used(p, l, seat);
-    match p.run(&Command::RunStop {
-        seat: AgentName(seat.to_owned()),
-        actor: actor.clone(),
-        status: None,
-        usage,
-    }) {
+    match p.run(&gone_stop(p, l, actor, seat)) {
         Ok(_) => Ok(()),
         // `l` was read before this: the run recorded its own stop since,
         // on its way out, and there is nothing left to record.

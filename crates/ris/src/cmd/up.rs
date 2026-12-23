@@ -36,11 +36,7 @@ pub(crate) fn up(
     named: &[String],
     finish: bool,
 ) -> Result<Output, CliError> {
-    if *actor != Actor::Person {
-        return Err(CliError::Refused(
-            ris_core::Refusal::SeatControlIsForThePerson,
-        ));
-    }
+    super::seat_control(actor)?;
     let seats = seats_named(&p.config.agents, named)?;
     // Before anything changes: is each seat's agent tool there, where
     // its adapter has that looked for?
@@ -71,10 +67,7 @@ pub(crate) fn up(
     // A seat with nowhere to work is not started; the others are.
     // An attended seat has its worktree and nothing more: the person
     // running it decides when it moves, pauses and runs.
-    let (seats, attended): (Vec<String>, Vec<String>) = seats
-        .into_iter()
-        .filter(|s| !made.unplaced.contains(s))
-        .partition(|s| p.config.agents[s].start);
+    let (seats, attended) = by_start(p, seats.into_iter().filter(|s| !made.unplaced.contains(s)));
     // A seat with nothing to read files with is named and left alone;
     // the others start.
     let unread = cannot_read(&p.config.agents, &p.config.runner, &seats);
@@ -163,6 +156,10 @@ fn skills_behind(p: &Project) -> Vec<ris::skills::ToolSkills> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn by_start(p: &Project, seats: impl Iterator<Item = String>) -> (Vec<String>, Vec<String>) {
+    seats.partition(|seat| p.config.agents[seat].start)
 }
 
 /// The seats a command is for: those `named`, each of which must be a
@@ -322,15 +319,19 @@ fn said(
             retired.join(", ")
         )
     };
-    let left_alone = if attended.is_empty() {
+    let left_alone = attended_note(attended);
+    format!("{done}{next}{not_in_file}{left_alone}")
+}
+
+fn attended_note(attended: &[String]) -> String {
+    if attended.is_empty() {
         String::new()
     } else {
         format!(
             "\nattended (start = false), left alone: {}",
             attended.join(", ")
         )
-    };
-    format!("{done}{next}{not_in_file}{left_alone}")
+    }
 }
 
 /// D-43: the phase branch is checked out nowhere. A main checkout
@@ -341,16 +342,11 @@ fn leave_phase_branch(p: &Project, l: &Loaded) -> Result<Option<String>, CliErro
     let Some(phase) = ris::status::phase_branch(p, l) else {
         return Ok(None);
     };
-    if git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .ok()
-        .as_deref()
-        != Some(&phase)
-    {
+    if super::git::current_branch(&p.root).ok().as_deref() != Some(&phase) {
         return Ok(None);
     }
     let main = p.config.main_line.clone();
-    let dirty = git(&p.root, &["status", "--porcelain", "--untracked-files=no"])
-        .map_err(CliError::Other)?;
+    let dirty = super::git::tracked_changes(&p.root).map_err(CliError::Other)?;
     Ok(Some(
         if dirty.is_empty() && git(&p.root, &["switch", "--quiet", &main]).is_ok() {
             format!(
@@ -680,6 +676,7 @@ fn seat_up_to_phase(
         return (None, appended.clone());
     }
     let seat = &s.seat;
+    let left = |why: &str| format!("{seat}: {behind} behind {phase}, left alone: {why}");
     let keeps = |past_settled| Keeps {
         ahead: s.ahead.unwrap_or(1),
         claim: s.claim.as_deref(),
@@ -696,17 +693,14 @@ fn seat_up_to_phase(
         && let Some((count, phases)) = only_settled(dir, phase, settled)
     {
         let line = match held_back(seat, &keeps(true)) {
-            Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
+            Some(why) => left(&why),
             None => match git(dir, &["checkout", "--quiet", "-B", seat, phase]) {
                 Ok(_) => format!(
                     "{seat}: moved to {phase}: the {count} commit(s) of its own are merged \
                      items of {phases}, whose work is on {}, so nothing is lost",
                     p.config.main_line
                 ),
-                Err(e) => format!(
-                    "{seat}: {behind} behind {phase}, left alone: {}",
-                    e.lines().next().unwrap_or("the move failed")
-                ),
+                Err(e) => left(e.lines().next().unwrap_or("the move failed")),
             },
         };
         return (Some(line), appended.clone());
@@ -722,13 +716,10 @@ fn seat_up_to_phase(
         return (Some(line), appended);
     }
     let line = match held_back(seat, &keeps(false)) {
-        Some(why) => format!("{seat}: {behind} behind {phase}, left alone: {why}"),
+        Some(why) => left(&why),
         None => match git(dir, &["merge", "--quiet", "--ff-only", phase]) {
             Ok(_) => format!("{seat}: brought up to {phase} ({behind} commits)"),
-            Err(e) => format!(
-                "{seat}: {behind} behind {phase}, left alone: {}",
-                e.lines().next().unwrap_or("the fast-forward failed")
-            ),
+            Err(e) => left(e.lines().next().unwrap_or("the fast-forward failed")),
         },
     };
     (Some(line), appended.clone())
@@ -751,6 +742,10 @@ struct Keeps<'a> {
     past_settled: bool,
 }
 
+fn agent_running(seat: &str) -> String {
+    format!("its agent is running\n  next: `ris up {seat}` once it has stopped")
+}
+
 /// Why `seat`, behind the phase branch, is left where it is, the first
 /// that holds; `None` where it is moved. A fast-forward is kept from by
 /// commits of its own, an item in hand or uncommitted changes; a move
@@ -764,9 +759,7 @@ fn held_back(seat: &str, k: &Keeps) -> Option<String> {
     } else if k.uncommitted > 0 {
         Some("its worktree has uncommitted changes".to_owned())
     } else if k.past_settled && k.running {
-        Some(format!(
-            "its agent is running\n  next: `ris up {seat}` once it has stopped"
-        ))
+        Some(agent_running(seat))
     } else {
         None
     }
@@ -905,9 +898,7 @@ fn rebase_held_back(seat: &str, uncommitted: u32, running: bool) -> Option<Strin
             "its worktree has uncommitted changes\n  next: commit or clear them, then `ris up {seat}`"
         ))
     } else if running {
-        Some(format!(
-            "its agent is running\n  next: `ris up {seat}` once it has stopped"
-        ))
+        Some(agent_running(seat))
     } else {
         None
     }
@@ -942,7 +933,7 @@ fn hand_back_conflict(
         (line, appended.clone())
     };
     let (Ok(head), Ok(fork)) = (
-        git(dir, &["rev-parse", "HEAD"]),
+        super::git::head(dir),
         git(dir, &["merge-base", "HEAD", phase]),
     ) else {
         return fallback("its commits could not be read".to_owned());
@@ -967,18 +958,7 @@ fn hand_back_conflict(
     let item = s
         .claim
         .clone()
-        .or_else(|| {
-            git(
-                dir,
-                &[
-                    "log",
-                    "-1",
-                    "--format=%(trailers:key=Item,valueonly)",
-                    &head,
-                ],
-            )
-            .ok()
-        })
+        .or_else(|| super::git::item_trailer(dir, &head))
         .and_then(|i| i.trim().parse::<ItemId>().ok());
     let merge = match item {
         Some(i) => format!("`ris done {i}`, which hands it over"),
@@ -1037,29 +1017,13 @@ pub(crate) fn down(
     named: &[String],
     at: StopAt,
 ) -> Result<Output, CliError> {
-    if *actor != Actor::Person {
-        return Err(CliError::Refused(
-            ris_core::Refusal::SeatControlIsForThePerson,
-        ));
-    }
-    let seats: Vec<AgentName> = seats_named(&p.config.agents, named)?
-        .into_iter()
-        .map(AgentName)
-        .collect();
-    let (seats, attended): (Vec<AgentName>, Vec<AgentName>) =
-        seats.into_iter().partition(|s| p.config.agents[&s.0].start);
-    let attended: Vec<String> = attended.into_iter().map(|s| s.0).collect();
-    let note = if attended.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\nattended (start = false), left alone: {}",
-            attended.join(", ")
-        )
-    };
+    super::seat_control(actor)?;
+    let (seats, attended) = by_start(p, seats_named(&p.config.agents, named)?.into_iter());
+    let note = attended_note(&attended);
     let l = p.load()?;
     let to_pause: Vec<AgentName> = seats
         .into_iter()
+        .map(AgentName)
         .filter(|s| l.state.stop_at(s) != Some(at))
         .collect();
     // What each seat is doing is read before its pause is recorded: once

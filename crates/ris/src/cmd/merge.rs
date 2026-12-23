@@ -246,7 +246,7 @@ fn land(
     )?;
     let text = lines
         .into_iter()
-        .chain([format!("{item} merged at {commit}")])
+        .chain([merged_line(item, &commit)])
         .join("\n");
     Ok(Output::of(text, &schema::Merged { item, commit }))
 }
@@ -269,7 +269,7 @@ fn commit_in_main_checkout(
     commit: Option<&str>,
 ) -> Result<String, LandingError> {
     if let Some(phase) = ris::status::phase_branch(p, l) {
-        let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+        let here = super::git::current_branch(&p.root).unwrap_or_default();
         if here != phase {
             return Err(CliError::Other(format!(
                 "refused: the main checkout is not on {phase}, so a commit here is not on the phase\n  \
@@ -320,8 +320,7 @@ fn require_one_commit(p: &Project, l: &Loaded, item: ItemId, commit: &str) -> Re
         .parse()
         .ok()
     };
-    let is_ancestor =
-        |base: &str| git(&p.work, &["merge-base", "--is-ancestor", base, commit]).is_ok();
+    let is_ancestor = |base: &str| super::git::is_ancestor(&p.work, base, commit);
     // The nearest merge that the commit builds on.
     let merged = merged_since(&l.log, phase.at)
         .into_iter()
@@ -332,7 +331,7 @@ fn require_one_commit(p: &Project, l: &Loaded, item: ItemId, commit: &str) -> Re
         Some((count, commit)) => CountedFrom::LastMerge { commit, count },
         None => {
             // On the main line itself there is no fork point to count from.
-            let branch = git(&p.work, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+            let branch = super::git::current_branch(&p.work).unwrap_or_default();
             if branch == p.config.main_line {
                 return Ok(());
             }
@@ -503,7 +502,7 @@ fn merge_from_worktree(
     // What the rebase would meet is found before it starts, so a merge
     // that cannot go through leaves the worktree as it was. A branch
     // already on top of the phase branch has nothing to rebase.
-    if git(&p.work, &["merge-base", "--is-ancestor", &phase, "HEAD"]).is_err() {
+    if !super::git::is_ancestor(&p.work, &phase, "HEAD") {
         require_git_identity(&p.work, &format!("the rebase onto {phase}"))?;
         // The top of the worktree, asked for only if a rules file is
         // tried.
@@ -791,3 +790,7 @@ fn move_phase_branch(
 #[cfg(test)]
 #[path = "tests/merge.rs"]
 mod tests;
+
+pub(super) fn merged_line(item: ItemId, commit: &str) -> String {
+    format!("{item} merged at {commit}")
+}

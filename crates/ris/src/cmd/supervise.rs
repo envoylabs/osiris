@@ -45,11 +45,7 @@ pub(crate) fn supervise(
     handed_over: bool,
     previous: Option<u64>,
 ) -> Result<Output, CliError> {
-    if *actor != Actor::Person {
-        return Err(CliError::Refused(
-            ris_core::Refusal::SeatControlIsForThePerson,
-        ));
-    }
+    super::seat_control(actor)?;
     // The supervisor resumes its loop on hand-over, so its writes stand alone.
     if handed_over {
         p.run(&Command::SupervisorEnded {

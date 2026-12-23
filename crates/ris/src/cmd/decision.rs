@@ -371,13 +371,7 @@ pub(crate) fn decide(
         chosen,
         rationale,
     })?;
-    let unblocked: Vec<ItemId> = events
-        .iter()
-        .filter_map(|e| match &e.structure {
-            ris_core::event::Structure::ItemReady { item, .. } => Some(*item),
-            _ => None,
-        })
-        .collect();
+    let unblocked: Vec<ItemId> = super::items_made_ready(&events);
     let d = &l.state.decisions[&decision];
     let queued = matches!(d.follow_up, FollowUp::Queued);
     let picked = match choose {
@@ -388,11 +382,7 @@ pub(crate) fn decide(
     Ok(Output::of(
         format!(
             "{decision} taken: {picked}{}{follow_up}",
-            if unblocked.is_empty() {
-                String::new()
-            } else {
-                format!("; ready again: {}", id_list(&unblocked))
-            },
+            super::ready_again(&unblocked),
         ),
         &schema::Decide::Taken {
             decision,

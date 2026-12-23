@@ -144,9 +144,7 @@ pub(crate) fn import(
         ));
     }
     let l = p.load()?;
-    if l.state.open_phase().is_none() {
-        return Err(CliError::Refused(ris_core::Refusal::NoOpenPhase));
-    }
+    l.state.require_open_phase()?;
     let source = std::fs::read_to_string(file)?;
     let plan = ris::import::plan(
         &source,

@@ -183,14 +183,7 @@ fn changed_in(p: &Project, here: &std::path::Path, at: &str) -> Result<Output, C
     let blame = git(here, &["blame", "--porcelain", "-L", &range, "--", path])
         .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
     let commit = blamed_commit(&blame);
-    let trailer = match commit {
-        Some(c) => git(
-            here,
-            &["log", "-1", "--format=%(trailers:key=Item,valueonly)", c],
-        )
-        .ok(),
-        None => None,
-    };
+    let trailer = commit.and_then(|c| super::git::item_trailer(here, c));
     let l = p.load()?;
     let item = commit.and_then(|c| item_of_commit(&l, c, trailer.as_deref()));
     let text = match (commit, item) {

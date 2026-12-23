@@ -44,6 +44,32 @@ fn id_list(items: &[ItemId]) -> String {
         .join(", ")
 }
 
+fn items_made_ready(events: &[ris_core::Event]) -> Vec<ItemId> {
+    events
+        .iter()
+        .filter_map(|event| match event.structure {
+            ris_core::Structure::ItemReady { item, .. } => Some(item),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ready_again(items: &[ItemId]) -> String {
+    if items.is_empty() {
+        String::new()
+    } else {
+        format!("; ready again: {}", id_list(items))
+    }
+}
+
+fn seat_control(actor: &Actor) -> Result<(), CliError> {
+    if *actor == Actor::Person {
+        Ok(())
+    } else {
+        Err(ris_core::Refusal::SeatControlIsForThePerson.into())
+    }
+}
+
 /// The seat running a command that is an agent's only.
 fn agent_only(actor: &Actor) -> Result<AgentName, CliError> {
     match actor {
