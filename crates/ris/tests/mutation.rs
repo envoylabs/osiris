@@ -29,7 +29,6 @@
 use crate::common;
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use itertools::Itertools;
 
@@ -401,10 +400,15 @@ fn faults(files: &BTreeMap<String, String>, in_repository: &dyn Fn(&str) -> bool
     common::places(files, |text| unjustified(text, in_repository))
 }
 
-/// The workspace's Rust source at `root`, path from the root to text:
-/// every `.rs` file of every crate, its tests among them.
-fn workspace(root: &Path) -> BTreeMap<String, String> {
-    common::read_from(root, &common::rust_sources(&root.join("crates")))
+/// The workspace's Rust source, path from the workspace root to text:
+/// every `.rs` file of each crate the workspace names, its tests and
+/// benchmarks among them.
+fn workspace() -> BTreeMap<String, String> {
+    let sources = common::workspace_crates()
+        .iter()
+        .flat_map(|krate| common::rust_sources(krate))
+        .collect::<Vec<_>>();
+    common::read_from(&common::workspace_root(), &sources)
 }
 
 /// A benchmark that is in the repository, for the planted sources.
@@ -739,8 +743,8 @@ fn faults_report_every_file_with_an_unjustified_mutation() {
 /// Every workspace source file holds to the rule.
 #[test]
 fn the_workspace_justifies_each_mutation() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let files = workspace(&root);
+    let root = common::workspace_root();
+    let files = workspace();
     let found = faults(&files, &|path| root.join(path).is_file());
     assert!(
         found.is_empty(),
