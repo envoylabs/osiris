@@ -20,7 +20,6 @@
 //! A change to the project's configuration, which names the main line
 //! and the map's settings, builds it again too.
 
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ris_core::event::Structure;
@@ -32,12 +31,8 @@ use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
 impl Followed for schema::MapLive {
-    // Not yet in line with the rule on mutation: the trait
-    // `crate::progress::Followed`, this code's own, hands out where the
-    // document carries its error through `&mut self`. The place changes
-    // with that trait.
-    fn look_error(&mut self) -> &mut Option<String> {
-        &mut self.look_error
+    fn with_look_error(self, look_error: Option<String>) -> Self {
+        Self { look_error, ..self }
     }
 }
 
@@ -223,11 +218,10 @@ impl Follower {
                 follower.latest.succeeded();
                 let due = follower.said.is_none_or(|at| now.since(at) >= STALE);
                 if due {
-                    // Not yet in line with the rule on mutation:
-                    // `crate::progress::Latest::amend`, this code's own,
-                    // hands the document it keeps to the change through
-                    // `&mut`. The place changes with that function.
-                    follower.latest.amend(|doc| doc.looked_at = now.wall);
+                    follower.latest.amend(|doc| schema::MapLive {
+                        looked_at: now.wall,
+                        ..doc
+                    });
                 }
                 due.then_some(now).or(follower.said)
             }
@@ -248,12 +242,7 @@ impl Follower {
     /// A changed configuration is taken in and builds the map again;
     /// one that cannot be read or parsed leaves the last good one.
     fn looked_at(self, now: Moment) -> (Self, Result<bool, CliError>) {
-        // Not yet in line with the rule on mutation:
-        // `crate::progress::Reread::look`, this code's own, takes itself
-        // and the project through `&mut`, and takes a changed
-        // configuration into both. The place changes with that function.
-        let (mut config, mut p) = (self.config, self.p);
-        let changed = config.look(&mut p);
+        let (config, p, changed) = self.config.looked(self.p);
         let follower = Self {
             config,
             p,
@@ -309,14 +298,11 @@ impl Follower {
 }
 
 /// Look at the work when the log changes, and at least every `every`,
-/// until `stop` is set. A look that fails is passed over: the document
+/// until `stop` says to. A look that fails is passed over: the document
 /// stays as it was, naming why, until a look succeeds. A merge moves
 /// the branch's tip before the log records it; the log's change brings
 /// the look that sees both.
-// Not yet in line with the rule on mutation: `crate::wake::follow`, this
-// code's own, is told to stop through an `AtomicBool`, which another
-// thread sets. The place changes with that function.
-pub fn follow(follower: Follower, every: Duration, stop: &AtomicBool) {
+pub fn follow(follower: Follower, every: Duration, stop: impl Fn() -> bool) {
     let paths = crate::wake::paths(&follower.p);
     crate::wake::follow(&paths, every, stop, follower, |follower| {
         follower.looked(Moment::now()).0

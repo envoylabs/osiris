@@ -77,12 +77,14 @@ pub fn key(c: char, options: usize) -> Option<Key> {
     }
 }
 
-/// Where the walk's keys and rationale come from.
-pub trait Input {
+/// Where the walk's keys and rationale come from. Each read takes the
+/// input and gives it back with what was read, so the input that has
+/// moved on is a new value.
+pub trait Input: Sized {
     /// The next key; `None` when input ends or the person interrupts.
-    fn key(&mut self) -> io::Result<Option<char>>;
+    fn key(self) -> io::Result<(Self, Option<char>)>;
     /// A line of text, without its newline; empty when input ends.
-    fn line(&mut self) -> io::Result<String>;
+    fn line(self) -> io::Result<(Self, String)>;
     /// Whether each decision gets a cleared screen.
     fn clears(&self) -> bool;
 }
@@ -91,19 +93,29 @@ pub trait Input {
 /// prompt takes one line, and a key is its first character.
 pub struct Lines<R>(pub R);
 
-impl<R: BufRead> Input for Lines<R> {
-    fn key(&mut self) -> io::Result<Option<char>> {
-        let mut s = String::new();
-        if self.0.read_line(&mut s)? == 0 {
-            return Ok(None);
-        }
-        Ok(Some(s.trim().chars().next().unwrap_or(' ')))
-    }
-
-    fn line(&mut self) -> io::Result<String> {
+impl<R: BufRead> Lines<R> {
+    /// The next line as read, its newline kept; empty when input ends.
+    // Mutable by interface: `std::io::BufRead::read_line` reads through
+    // `&mut self` into a `&mut String`.
+    fn read(mut self) -> io::Result<(Self, String)> {
+        // Mutable by interface: `std::io::BufRead::read_line` fills the
+        // buffer it is handed through `&mut String`.
         let mut s = String::new();
         self.0.read_line(&mut s)?;
-        Ok(s.trim_end_matches(['\r', '\n']).to_owned())
+        Ok((self, s))
+    }
+}
+
+impl<R: BufRead> Input for Lines<R> {
+    fn key(self) -> io::Result<(Self, Option<char>)> {
+        let (next, s) = self.read()?;
+        let key = (!s.is_empty()).then(|| s.trim().chars().next().unwrap_or(' '));
+        Ok((next, key))
+    }
+
+    fn line(self) -> io::Result<(Self, String)> {
+        let (next, s) = self.read()?;
+        Ok((next, s.trim_end_matches(['\r', '\n']).to_owned()))
     }
 
     fn clears(&self) -> bool {
@@ -127,13 +139,14 @@ impl Raw {
 }
 
 impl Drop for Raw {
+    // Mutable by interface: `std::ops::Drop::drop` takes `&mut self`.
     fn drop(&mut self) {
         let _ = crossterm::terminal::disable_raw_mode();
     }
 }
 
 impl Input for Terminal {
-    fn key(&mut self) -> io::Result<Option<char>> {
+    fn key(self) -> io::Result<(Self, Option<char>)> {
         use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
         let _raw = Raw::on()?;
         loop {
@@ -143,17 +156,18 @@ impl Input for Terminal {
             }
             match k.code {
                 KeyCode::Char('c' | 'd') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    return Ok(None);
+                    return Ok((self, None));
                 }
-                KeyCode::Esc => return Ok(None),
-                KeyCode::Char(c) => return Ok(Some(c)),
+                KeyCode::Esc => return Ok((self, None)),
+                KeyCode::Char(c) => return Ok((self, Some(c))),
                 _ => {}
             }
         }
     }
 
-    fn line(&mut self) -> io::Result<String> {
-        Lines(io::stdin().lock()).line()
+    fn line(self) -> io::Result<(Self, String)> {
+        let (_, line) = Lines(io::stdin().lock()).line()?;
+        Ok((self, line))
     }
 
     fn clears(&self) -> bool {
@@ -164,6 +178,7 @@ impl Input for Terminal {
 /// Walk the queue with input from the terminal, or from stdin's lines
 /// when it is not one.
 pub fn walk_stdin(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
     walk_stdin_to(p, actor, &mut io::stdout())
 }
 
@@ -171,12 +186,13 @@ pub fn walk_stdin(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
 pub fn walk_stdin_to(
     p: &mut Project,
     actor: &Actor,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
 ) -> Result<Output, CliError> {
     if io::stdin().is_terminal() {
-        walk(p, actor, &mut Terminal, out)
+        walk(p, actor, Terminal, out)
     } else {
-        walk(p, actor, &mut Lines(io::stdin().lock()), out)
+        walk(p, actor, Lines(io::stdin().lock()), out)
     }
 }
 
@@ -196,10 +212,11 @@ pub fn prompt(id: DecisionId, options: usize) -> String {
 /// answer as a line and records it as `ris decide D-n --other` does; an
 /// empty line there returns to the prompt, deciding nothing. Returns
 /// what was taken and what is still open.
-pub fn walk(
+pub fn walk<I: Input>(
     p: &mut Project,
     actor: &Actor,
-    input: &mut dyn Input,
+    input: I,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
 ) -> Result<Output, CliError> {
     if *actor != Actor::Person {
@@ -217,88 +234,23 @@ pub fn walk(
             },
         ));
     }
-    let mut taken = Vec::new();
-    let mut quit = false;
-    for id in &ids {
-        if quit {
-            break;
-        }
-        let l = p.load()?;
-        let d = &l.state.decisions[id];
-        // Taken by another command since the walk began.
-        if d.state != DecisionState::Open {
-            continue;
-        }
-        let options = d.options;
-        if input.clears() {
-            write!(out, "\x1b[2J\x1b[H")?;
-        } else if !taken.is_empty() || id != &ids[0] {
-            writeln!(out)?;
-        }
-        write!(out, "{}", render::eli5_case(&l, d).0)?;
-        writeln!(out)?;
-        // Until the decision is answered, skipped or the walk quits: an
-        // own answer left empty comes back here.
-        loop {
-            write!(out, "{}", prompt(*id, options))?;
-            out.flush()?;
-            let key = loop {
-                match input.key()? {
-                    None => break Key::Quit,
-                    Some(c) => {
-                        if let Some(k) = key(c, options) {
-                            break k;
-                        }
-                    }
+    // The input, or none once the walk quits, and what was taken.
+    let (_, taken) =
+        ids.iter().try_fold(
+            (Some(input), Vec::new()),
+            |(input, taken), id| match input {
+                None => Ok((None, taken)),
+                Some(input) => {
+                    let (input, answered) = screen(p, actor, input, out, *id, id == &ids[0])?;
+                    let taken = if answered {
+                        [taken, vec![*id]].concat()
+                    } else {
+                        taken
+                    };
+                    Ok::<_, CliError>((input, taken))
                 }
-            };
-            let (chosen, picked) = match key {
-                Key::Quit => {
-                    writeln!(out)?;
-                    quit = true;
-                    break;
-                }
-                Key::Skip => {
-                    writeln!(out, "s")?;
-                    break;
-                }
-                Key::Pick(n) => {
-                    writeln!(out, "{n}")?;
-                    (Choice::Option(n), format!("option {n}"))
-                }
-                Key::Own => {
-                    write!(out, "o\nyour own answer (Enter goes back): ")?;
-                    out.flush()?;
-                    let answer = input.line()?;
-                    if answer.trim().is_empty() {
-                        continue;
-                    }
-                    (
-                        Choice::Other(p.text("other", answer.trim())?),
-                        "your own answer, recorded as a new option".to_owned(),
-                    )
-                }
-            };
-            write!(out, "rationale (Enter skips): ")?;
-            out.flush()?;
-            let rationale = input.line()?;
-            let rationale = p.text("rationale", &rationale)?;
-            let (l, _) = p.run(&Command::Decide {
-                decision: *id,
-                by: actor.clone(),
-                chosen,
-                rationale,
-            })?;
-            let follow_up = render::taken_follow_up(
-                &l,
-                &l.state.decisions[id],
-                crate::status::follower_running(p, &l),
-            );
-            writeln!(out, "{id} taken: {picked}{follow_up}")?;
-            taken.push(*id);
-            break;
-        }
-    }
+            },
+        )?;
     let open = queue(&p.load()?);
     let list = |ids: &[DecisionId]| {
         ids.iter()
@@ -306,21 +258,179 @@ pub fn walk(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let mut text = format!(
-        "\ntaken: {}",
-        if taken.is_empty() {
-            "none".to_owned()
-        } else {
-            list(&taken)
-        }
-    );
-    if !open.is_empty() {
-        text.push_str(&format!(
-            "\nstill open: {}\n  next: `ris decide` again",
-            list(&open)
-        ));
-    }
+    let taken_text = if taken.is_empty() {
+        "none".to_owned()
+    } else {
+        list(&taken)
+    };
+    let still_open = if open.is_empty() {
+        String::new()
+    } else {
+        format!("\nstill open: {}\n  next: `ris decide` again", list(&open))
+    };
+    let text = format!("\ntaken: {taken_text}{still_open}");
     Ok(Output::of(text, &schema::Decide::Walk { taken, open }))
+}
+
+/// One decision's screen in the walk: its case and then [`answer`], for
+/// a decision still open when its turn comes; one taken by another
+/// command since the walk began is passed over. `first` is whether it
+/// is the walk's first, which needs no blank line above it. Gives back
+/// the input, none if the walk quits, and whether it was taken.
+fn screen<I: Input>(
+    p: &mut Project,
+    actor: &Actor,
+    input: I,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
+    out: &mut dyn Write,
+    id: DecisionId,
+    first: bool,
+) -> Result<(Option<I>, bool), CliError> {
+    let l = p.load()?;
+    let d = &l.state.decisions[&id];
+    if d.state != DecisionState::Open {
+        return Ok((Some(input), false));
+    }
+    if input.clears() {
+        write!(out, "\x1b[2J\x1b[H")?;
+    } else if !first {
+        writeln!(out)?;
+    }
+    write!(out, "{}", render::eli5_case(&l, d).0)?;
+    writeln!(out)?;
+    answer(p, actor, input, out, id, d.options)
+}
+
+/// The prompt for decision `id` and its answer: a pick or an own answer
+/// is taken with the rationale that follows, a skip moves on, and a quit
+/// ends the walk. An own answer left empty asks again. Gives back the
+/// input, none if the walk quits, and whether the decision was taken.
+fn answer<I: Input>(
+    p: &mut Project,
+    actor: &Actor,
+    input: I,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
+    out: &mut dyn Write,
+    id: DecisionId,
+    options: usize,
+) -> Result<(Option<I>, bool), CliError> {
+    let (input, asked) = ask(input, out, id, options)?;
+    let (chosen, picked) = match asked {
+        Asked::Quit => return Ok((None, false)),
+        Asked::Skip => return Ok((Some(input), false)),
+        Asked::Pick(n) => (Choice::Option(n), format!("option {n}")),
+        Asked::Own(own) => (
+            Choice::Other(p.text("other", &own)?),
+            "your own answer, recorded as a new option".to_owned(),
+        ),
+    };
+    write!(out, "rationale (Enter skips): ")?;
+    out.flush()?;
+    let (input, rationale) = input.line()?;
+    let rationale = p.text("rationale", &rationale)?;
+    let (l, _) = p.run(&Command::Decide {
+        decision: id,
+        by: actor.clone(),
+        chosen,
+        rationale,
+    })?;
+    let follow_up = render::taken_follow_up(
+        &l,
+        &l.state.decisions[&id],
+        crate::status::follower_running(p, &l),
+    );
+    writeln!(out, "{id} taken: {picked}{follow_up}")?;
+    Ok((Some(input), true))
+}
+
+/// What the person answered at the prompt: a key, with the text of an
+/// own answer, trimmed and never empty.
+#[derive(Debug, PartialEq, Eq)]
+enum Asked {
+    Pick(usize),
+    Own(String),
+    Skip,
+    Quit,
+}
+
+/// The prompt for decision `id`, asked again for as long as an own
+/// answer is left empty, and what was answered at last. The prompts
+/// are a fold and not a call nested in the last, since how many there
+/// are is the input's to say.
+fn ask<I: Input>(
+    input: I,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
+    out: &mut dyn Write,
+    id: DecisionId,
+    options: usize,
+) -> io::Result<(I, Asked)> {
+    use std::ops::ControlFlow::{Break, Continue};
+    let ended = std::iter::repeat(()).try_fold(input, |input, ()| {
+        match ask_once(input, out, id, options) {
+            Err(e) => Break(Err(e)),
+            Ok((input, None)) => Continue(input),
+            Ok((input, Some(asked))) => Break(Ok((input, asked))),
+        }
+    });
+    match ended {
+        Break(result) => result,
+        Continue(_) => unreachable!("the prompts end only by a break"),
+    }
+}
+
+/// The prompt once, with the key echoed: what was answered, or `None`
+/// for an own answer left empty, which asks again.
+fn ask_once<I: Input>(
+    input: I,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
+    out: &mut dyn Write,
+    id: DecisionId,
+    options: usize,
+) -> io::Result<(I, Option<Asked>)> {
+    write!(out, "{}", prompt(id, options))?;
+    out.flush()?;
+    let (input, key) = next_key(input, options)?;
+    match key {
+        Key::Quit => {
+            writeln!(out)?;
+            Ok((input, Some(Asked::Quit)))
+        }
+        Key::Skip => {
+            writeln!(out, "s")?;
+            Ok((input, Some(Asked::Skip)))
+        }
+        Key::Pick(n) => {
+            writeln!(out, "{n}")?;
+            Ok((input, Some(Asked::Pick(n))))
+        }
+        Key::Own => {
+            write!(out, "o\nyour own answer (Enter goes back): ")?;
+            out.flush()?;
+            let (input, own) = input.line()?;
+            let own = own.trim();
+            Ok((input, (!own.is_empty()).then(|| Asked::Own(own.to_owned()))))
+        }
+    }
+}
+
+/// The next key that is an answer for a decision with `options`
+/// options, reading past any that is not; a quit when input ends. The
+/// reads are a fold and not a call nested in the last, since how many
+/// keys are read past is the input's to say.
+fn next_key<I: Input>(input: I, options: usize) -> io::Result<(I, Key)> {
+    use std::ops::ControlFlow::{Break, Continue};
+    let ended = std::iter::repeat(()).try_fold(input, |input, ()| match input.key() {
+        Err(e) => Break(Err(e)),
+        Ok((input, None)) => Break(Ok((input, Key::Quit))),
+        Ok((input, Some(c))) => match key(c, options) {
+            Some(k) => Break(Ok((input, k))),
+            None => Continue(input),
+        },
+    });
+    match ended {
+        Break(result) => result,
+        Continue(_) => unreachable!("the reads end only by a break"),
+    }
 }
 
 #[cfg(test)]

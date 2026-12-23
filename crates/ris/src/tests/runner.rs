@@ -115,8 +115,7 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
     let init = r#"{"type":"system","subtype":"init","model":"claude-fable-5-2","plugins":[{"name":"notes","path":"cache/notes"}],"mcp_servers":[]}"#;
     let said =
         r#"{"type":"assistant","message":{"content":[{"type":"text","text":"claiming I-3"}]}}"#;
-    let mut named = false;
-    let first = shown_lines(&Claude, &[init, said], Some(None), &mut named);
+    let (first, named) = shown_lines(&Claude, &[init, said], Some(None), false);
     assert_eq!(
         first,
         [
@@ -126,36 +125,31 @@ fn a_run_that_names_its_model_shows_it_first_and_once() {
         ]
     );
     assert!(named);
-    let later = shown_lines(&Claude, &[said], Some(None), &mut named);
+    let (later, _) = shown_lines(&Claude, &[said], Some(None), named);
     assert_eq!(later, ["claiming I-3"]);
 
     // A run whose output names none shows only its lines, and leaves
     // the top to be shown should a later line name it.
-    let mut named = false;
-    assert_eq!(
-        shown_lines(&Claude, &[said], Some(Some("opus")), &mut named),
-        ["claiming I-3"]
-    );
+    let (shown, named) = shown_lines(&Claude, &[said], Some(Some("opus")), false);
+    assert_eq!(shown, ["claiming I-3"]);
     assert!(!named);
-    assert_eq!(
-        shown_lines(&Claude, &[], None, &mut named),
-        Vec::<String>::new()
-    );
+    let (shown, named) = shown_lines(&Claude, &[], None, named);
+    assert_eq!(shown, Vec::<String>::new());
     assert!(!named);
 
     // The other tool's output names neither, and says so once.
     let codex = crate::adapter::named(Some("codex")).unwrap();
     let ran = r#"{"type":"item.completed","item":{"id":"0","type":"agent_message","text":"done"}}"#;
-    let mut named = false;
+    let (shown, named) = shown_lines(codex, &[ran], Some(None), false);
     assert_eq!(
-        shown_lines(codex, &[ran], Some(None), &mut named),
+        shown,
         [
             "plugins and MCP servers: not named in this tool's output",
             "done"
         ]
     );
     assert!(named);
-    assert_eq!(shown_lines(codex, &[ran], Some(None), &mut named), ["done"]);
+    assert_eq!(shown_lines(codex, &[ran], Some(None), named).0, ["done"]);
 }
 
 /// The setup line names each plugin and MCP server, or none of either.

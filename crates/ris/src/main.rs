@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use itertools::{Either, Itertools};
 use ris_core::ids::{Actor, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::MessageKind;
 use serde_json::json;
@@ -1118,6 +1119,8 @@ impl From<Kind> for MessageKind {
 /// ends the program quietly rather than with a panic.
 fn emit(line: &str) {
     use std::io::Write;
+    // Mutable by interface: `std::io::Write` writes and flushes through
+    // `&mut self`.
     let mut out = std::io::stdout().lock();
     if let Err(e) = writeln!(out, "{line}").and_then(|()| out.flush()) {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
@@ -1132,18 +1135,17 @@ fn emit(line: &str) {
 /// step when there is one, and the details a client can act on.
 fn error_envelope(e: &CliError) -> serde_json::Value {
     let text = e.to_string();
-    let (mut message, mut next) = (Vec::new(), Vec::new());
-    for line in text.lines() {
-        match line.trim_start().strip_prefix("next:") {
-            Some(n) => next.push(n.trim().to_owned()),
-            None => message.push(line),
-        }
-    }
+    let (next, message): (Vec<&str>, Vec<&str>) =
+        text.lines()
+            .partition_map(|line| match line.trim_start().strip_prefix("next:") {
+                Some(n) => Either::Left(n.trim()),
+                None => Either::Right(line),
+            });
 
     // The text holds a next step that was added to the error; its kind
     // and its details are those of the error it was added to.
     let e = e.cause();
-    let mut error = schema::Error {
+    let base = schema::Error {
         kind: e.kind(),
         message: message.join("\n"),
         next: (!next.is_empty()).then(|| next.join("; ")),
@@ -1156,14 +1158,15 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
         seat: None,
         role: None,
     };
-    match e {
-        CliError::Refused(r) => {
-            error.next = Some(r.next_step());
-            error.refusal = Some(r.clone());
-        }
-        CliError::Leak { what, hits } => {
-            error.scanned = Some(what.to_string());
-            error.hits = Some(
+    let error = match e {
+        CliError::Refused(r) => schema::Error {
+            next: Some(r.next_step()),
+            refusal: Some(r.clone()),
+            ..base
+        },
+        CliError::Leak { what, hits } => schema::Error {
+            scanned: Some(what.to_string()),
+            hits: Some(
                 hits.iter()
                     .map(|h| schema::Hit {
                         file: h.file.clone(),
@@ -1171,17 +1174,18 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
                         category: h.category.description().to_owned(),
                     })
                     .collect(),
-            );
-        }
+            ),
+            ..base
+        },
         CliError::ChecksFailed {
             item,
             stage,
             failed,
             ..
-        } => {
-            error.item = Some(item.to_string());
-            error.stage = Some(stage.to_string());
-            error.failed = Some(
+        } => schema::Error {
+            item: Some(item.to_string()),
+            stage: Some(stage.to_string()),
+            failed: Some(
                 failed
                     .iter()
                     .map(|(check, evidence)| schema::FailedCheck {
@@ -1189,18 +1193,22 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
                         evidence: evidence.to_string(),
                     })
                     .collect(),
-            );
-        }
-        CliError::RoleForbids { seat, role, .. } => {
-            error.seat = Some(seat.clone());
-            error.role = Some(*role);
-        }
-        _ => {}
-    }
+            ),
+            ..base
+        },
+        CliError::RoleForbids { seat, role, .. } => schema::Error {
+            seat: Some(seat.clone()),
+            role: Some(*role),
+            ..base
+        },
+        _ => base,
+    };
     json!({ "format": render::JSON_FORMAT, "ok": false, "error": error })
 }
 
 fn main() -> ExitCode {
+    // Mutable by interface: `clap::Command::try_get_matches_from_mut` and
+    // `clap::Error::format` take the command through `&mut`.
     let mut command = command();
     let typed: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let matches = command

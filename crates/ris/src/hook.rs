@@ -521,17 +521,12 @@ fn placed(file: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 
 /// `path` with `.` and `..` worked out, reading no file system.
 fn tidy(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
+    path.components()
+        .fold(PathBuf::new(), |out, part| match part {
+            Component::CurDir => out,
+            Component::ParentDir => out.parent().map_or(out.clone(), Path::to_path_buf),
+            other => out.join(other),
+        })
 }
 
 /// Whether `path` is a protected file, is inside a protected directory,

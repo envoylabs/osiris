@@ -57,7 +57,9 @@ pub(crate) fn logs(p: &Project, seat: &str, follow: bool, json: bool) -> Result<
         let (lines, next) = ris::runner::lines_from(&text, at, !running);
         at = next;
         let asked = asked.as_ref().map(Option::as_deref);
-        for shown in ris::runner::shown_lines(reads, &lines, asked, &mut named) {
+        let (shown_lines, now_named) = ris::runner::shown_lines(reads, &lines, asked, named);
+        named = now_named;
+        for shown in shown_lines {
             if follow {
                 emit_line(seat, &shown, json);
             }
@@ -129,7 +131,7 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
             if let Some(change) = &change {
                 change.follow(&path);
             }
-            let (from, mut named) = match at.get(seat) {
+            let (from, named) = match at.get(seat) {
                 Some((read, n, named)) if *read == path => (*n, *named),
                 _ => (0, false),
             };
@@ -141,7 +143,7 @@ pub(crate) fn logs_all(p: &Project, follow: bool, json: bool) -> Result<Output, 
             let reads = ris::status::reads_latest(&l, &dir, seat, &p.config.agents[seat]);
             let asked = ris::status::run_asked(&l, &path, seat);
             let asked = asked.as_ref().map(Option::as_deref);
-            let shown_lines = ris::runner::shown_lines(reads, &lines, asked, &mut named);
+            let (shown_lines, named) = ris::runner::shown_lines(reads, &lines, asked, named);
             at.insert(seat.clone(), (path, next, named));
             for shown in shown_lines {
                 for part in shown.lines() {

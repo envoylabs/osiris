@@ -55,13 +55,11 @@ fn shown(p: &Project, id: &str) -> serde_json::Value {
 // store through `&mut self`, so the walk, which writes, takes its
 // project so.
 fn walked(p: &mut Project, actor: &Actor, typed: &str) -> (Result<Output, CliError>, String) {
-    // Mutable by interface: `ris::decide::Input` reads a key through
-    // `&mut self`, as a reader must to move on.
-    let mut input = ris::decide::Lines(typed.as_bytes());
+    let input = ris::decide::Lines(typed.as_bytes());
     // Mutable by interface: `std::io::Write` writes through `&mut self`,
     // and the walk writes each screen to one.
     let mut screen = Vec::new();
-    let out = ris::decide::walk(p, actor, &mut input, &mut screen);
+    let out = ris::decide::walk(p, actor, input, &mut screen);
     (out, String::from_utf8(screen).unwrap())
 }
 

@@ -19,6 +19,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use itertools::Itertools;
+
 use crate::adapter::Adapter;
 use crate::config::Role;
 
@@ -134,20 +136,24 @@ pub fn rebase_unfinished(branch: &str, onto: &str) -> String {
 /// shows any tampering with the store.
 pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
     let osiris = root.join(crate::project::DIR);
-    let mut out = vec![
+    let rendered = [root, dir].into_iter().flat_map(|base| {
+        crate::adapter::rules_files()
+            .into_iter()
+            .map(move |f| base.join(f))
+    });
+    [
         osiris.join("config.toml"),
         osiris.join("checks.toml"),
         osiris.join(crate::tools::FILE),
         osiris.join(crate::project::RULES_FILE),
         rules.to_path_buf(),
         crate::status::after_merge_dir(root),
-    ];
-    for base in [root, dir] {
-        out.extend(crate::adapter::rules_files().iter().map(|f| base.join(f)));
-    }
-    out.sort();
-    out.dedup();
-    out
+    ]
+    .into_iter()
+    .chain(rendered)
+    .sorted()
+    .dedup()
+    .collect()
 }
 
 /// Run `program` with `args` in `dir` as `seat`, copying each line it
@@ -165,17 +171,21 @@ pub fn run(
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
     let mut file = std::fs::File::create(log)?;
-    let mut cmd = Command::new(program);
-    cmd.args(args)
+    let path = path_with_ris(std::env::current_exe().ok().as_deref());
+    // Mutable by interface: `std::process::Child` gives up its output,
+    // by `take`, and is waited on, by `wait`, through `&mut self`.
+    let mut child = Command::new(program)
+        .args(args)
         .current_dir(dir)
         .env("RIS_AGENT", seat)
         .env(crate::project::SEAT_MARK, seat)
-        .env("RIS_ROOT", root);
-    if let Some(path) = path_with_ris(std::env::current_exe().ok().as_deref()) {
-        cmd.env("PATH", path);
-    }
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).spawn()?;
+        .env("RIS_ROOT", root)
+        .envs(path.map(|path| ("PATH", path)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
     let out = child.stdout.take().expect("piped");
     let stdout = std::io::stdout();
     for line in BufReader::new(out).lines() {
@@ -306,29 +316,27 @@ pub fn setup_line(setup: Option<&crate::adapter::Setup>) -> String {
 /// line for each model's tokens. A number the run's output did not give
 /// is said to be not known.
 pub fn usage_lines(used: &crate::status::RunUse) -> Vec<String> {
-    let mut size = vec![
-        format!("{} messages", used.messages),
-        format!("{} tool calls", used.tool_calls),
-    ];
-    size.extend(used.turns.map(|t| format!("{t} turns")));
-    size.extend(
+    let size = [
+        Some(format!("{} messages", used.messages)),
+        Some(format!("{} tool calls", used.tool_calls)),
+        used.turns.map(|t| format!("{t} turns")),
         used.largest_prompt
             .map(|t| format!("largest prompt {t} tokens")),
-    );
-    size.extend(
         used.length_ms
             .map(|ms| format!("ran {}", crate::status::ago(ms / 1000))),
-    );
-    let mut out = vec![format!("used: {}", size.join(", "))];
-    if used.partial {
-        out.push(
-            "  partial: the run ended with no closing report of its use, so its output tokens \
-             and spend are not known"
-                .to_owned(),
-        );
-    }
-    out.extend(used.models.iter().map(model_use_line));
-    out
+    ]
+    .into_iter()
+    .flatten()
+    .join(", ");
+    let partial = used.partial.then(|| {
+        "  partial: the run ended with no closing report of its use, so its output tokens \
+         and spend are not known"
+            .to_owned()
+    });
+    std::iter::once(format!("used: {size}"))
+        .chain(partial)
+        .chain(used.models.iter().map(model_use_line))
+        .collect()
 }
 
 /// One model's tokens in a run, on one line. A model whose name the text
@@ -345,19 +353,23 @@ fn model_use_line(m: &crate::status::ModelUse) -> String {
 /// Tokens of each kind in words, a count that is not known said to be
 /// not known, and reasoning output only where the tool reports it.
 pub fn tokens_words(t: &ris_core::primitives::ModelTokens) -> String {
-    let mut parts = vec![
-        format!("input {}", t.input),
-        t.output
-            .map_or_else(|| "output not known".to_owned(), |o| format!("output {o}")),
-        format!("cache read {}", t.cache_read),
-        format!("cache write {}", t.cache_write),
-    ];
-    parts.extend(t.reasoning_output.map(|r| format!("reasoning output {r}")));
-    parts.push(t.spend_nano_usd.map_or_else(
-        || "spend not known".to_owned(),
-        |n| format!("spend ${:.4}", n as f64 / 1e9),
-    ));
-    parts.join(", ")
+    [
+        Some(format!("input {}", t.input)),
+        Some(
+            t.output
+                .map_or_else(|| "output not known".to_owned(), |o| format!("output {o}")),
+        ),
+        Some(format!("cache read {}", t.cache_read)),
+        Some(format!("cache write {}", t.cache_write)),
+        t.reasoning_output.map(|r| format!("reasoning output {r}")),
+        Some(t.spend_nano_usd.map_or_else(
+            || "spend not known".to_owned(),
+            |n| format!("spend ${:.4}", n as f64 / 1e9),
+        )),
+    ]
+    .into_iter()
+    .flatten()
+    .join(", ")
 }
 
 /// The lines `ris logs` shows at the top of a run, from `lines`, the
@@ -374,35 +386,34 @@ fn top_lines(reads: &dyn Adapter, lines: &[&str], asked: Option<Option<&str>>) -
         return vec![setup_line(None)];
     }
     let text = lines.join("\n");
-    let mut out: Vec<String> = model_line(reads.run_model(&text).as_deref(), asked)
-        .into_iter()
-        .collect();
-    match reads.run_setup(&text) {
-        Some(setup) => out.push(setup_line(Some(&setup))),
-        None if !reads.names_setup() && !out.is_empty() => out.push(setup_line(None)),
-        None => {}
-    }
-    out
+    let model = model_line(reads.run_model(&text).as_deref(), asked);
+    let setup = match reads.run_setup(&text) {
+        Some(setup) => Some(setup_line(Some(&setup))),
+        None if !reads.names_setup() && model.is_some() => Some(setup_line(None)),
+        None => None,
+    };
+    model.into_iter().chain(setup).collect()
 }
 
 /// What `ris logs` shows of `lines`, the next lines of a run, read by
 /// `reads`: each as the adapter renders it, after the lines for the top
 /// of the run (`top_lines`) where these lines give them and `named` says
-/// they have not been shown yet, which `named` then records. `asked` is
-/// as `model_line` takes it.
+/// they have not been shown yet; and whether they have been once these
+/// are. `asked` is as `model_line` takes it.
 pub fn shown_lines(
     reads: &dyn Adapter,
     lines: &[&str],
     asked: Option<Option<&str>>,
-    named: &mut bool,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    if !*named {
-        out = top_lines(reads, lines, asked);
-        *named = !out.is_empty();
-    }
-    out.extend(lines.iter().filter_map(|line| reads.render_line(line)));
-    out
+    named: bool,
+) -> (Vec<String>, bool) {
+    let top = if named {
+        Vec::new()
+    } else {
+        top_lines(reads, lines, asked)
+    };
+    let named = named || !top.is_empty();
+    let rendered = lines.iter().filter_map(|line| reads.render_line(line));
+    (top.into_iter().chain(rendered).collect(), named)
 }
 
 /// How a finished run ended, as the agent tool's adapter reads it from
@@ -469,18 +480,17 @@ const GIT_TREES: &[&str] = &[
 /// whose `hooks/` and `config` run outside the sandbox the next time
 /// git runs as the person.
 pub fn writable(root: &Path, role: Role, git: Option<&GitDirs>) -> Vec<PathBuf> {
-    let mut out = vec![root.join(crate::project::DIR)];
-    if role.writes()
-        && let Some(g) = git
-    {
-        out.extend(GIT_TREES.iter().map(|d| g.common.join(d)));
-        for f in GIT_STATE {
-            out.push(g.common.join(f));
-            out.push(g.common.join(format!("{f}.lock")));
-        }
-        out.extend(g.own.clone());
-    }
-    out
+    let store = root.join(crate::project::DIR);
+    let git = git.filter(|_| role.writes()).map(|g| {
+        let trees = GIT_TREES.iter().map(|d| g.common.join(d));
+        let state = GIT_STATE
+            .iter()
+            .flat_map(|f| [g.common.join(f), g.common.join(format!("{f}.lock"))]);
+        trees.chain(state).chain(g.own.clone()).collect::<Vec<_>>()
+    });
+    std::iter::once(store)
+        .chain(git.into_iter().flatten())
+        .collect()
 }
 
 /// What in the git directories a seat must never write, though it may
@@ -490,19 +500,16 @@ pub fn writable(root: &Path, role: Role, git: Option<&GitDirs>) -> Vec<PathBuf> 
 /// `commondir` and `gitdir`, and the `.git` file in the seat's own
 /// directory), so a seat cannot point git at a directory of its own.
 pub fn git_protected(git: &GitDirs, dir: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = ["hooks", "config", "config.worktree", "info", "modules"]
+    let common = ["hooks", "config", "config.worktree", "info", "modules"]
         .iter()
-        .map(|f| git.common.join(f))
-        .collect();
-    if let Some(own) = &git.own {
-        out.extend(
-            ["config.worktree", "commondir", "gitdir"]
-                .iter()
-                .map(|f| own.join(f)),
-        );
-        out.push(dir.join(".git"));
-    }
-    out
+        .map(|f| git.common.join(f));
+    let own = git.own.iter().flat_map(|own| {
+        ["config.worktree", "commondir", "gitdir"]
+            .iter()
+            .map(|f| own.join(f))
+            .chain([dir.join(".git")])
+    });
+    common.chain(own).collect()
 }
 
 #[cfg(test)]

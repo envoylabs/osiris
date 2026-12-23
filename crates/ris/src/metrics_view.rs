@@ -15,8 +15,8 @@ use crate::schema;
 pub const ASKS: &str = "metrics";
 
 impl Followed for schema::MetricsView {
-    fn look_error(&mut self) -> &mut Option<String> {
-        &mut self.look_error
+    fn with_look_error(self, look_error: Option<String>) -> Self {
+        Self { look_error, ..self }
     }
 }
 

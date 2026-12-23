@@ -117,8 +117,11 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
         .current_dir(dir)
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     if out.status.success() {
         Ok(text.trim().to_owned())
     } else {

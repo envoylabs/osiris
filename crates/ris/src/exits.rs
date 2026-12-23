@@ -27,6 +27,8 @@ pub struct Hit {
 }
 
 impl std::fmt::Display for Hit {
+    // Mutable by interface: `std::fmt::Display::fmt` hands its
+    // implementer the formatter through `&mut`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.line {
             Some(n) => write!(f, "{}:{n}: {}", self.file, self.category.description()),
@@ -52,50 +54,71 @@ pub fn scan_lines(file: &str, text: &str, policy: &Policy) -> Vec<Hit> {
 /// Scan the lines a unified diff adds. Removed and context lines are
 /// not scanned: they are already in history or unchanged.
 pub fn scan_diff(diff: &str, policy: &Policy) -> Vec<Hit> {
-    let mut hits = Vec::new();
-    let mut file = String::from("?");
-    let mut line = 0usize;
-    for raw in diff.lines() {
+    let start = DiffRead {
+        file: String::from("?"),
+        line: 0,
+        hits: Vec::new(),
+    };
+    diff.lines()
+        .fold(start, |read, raw| read.then(raw, policy))
+        .hits
+}
+
+/// Where a diff's reading stands: the file and the new side's line it
+/// is at, and the hits so far.
+struct DiffRead {
+    file: String,
+    line: usize,
+    hits: Vec<Hit>,
+}
+
+impl DiffRead {
+    /// The reading after the diff's line `raw`.
+    fn then(self, raw: &str, policy: &Policy) -> Self {
         if let Some(rest) = raw.strip_prefix("+++ ") {
-            file = rest
+            let file = rest
                 .strip_prefix("b/")
                 .unwrap_or(rest)
                 .split('\t')
                 .next()
                 .unwrap_or(rest)
                 .to_owned();
-            continue;
+            return Self { file, ..self };
         }
         if raw.starts_with("--- ") || raw.starts_with("diff ") || raw.starts_with("index ") {
-            continue;
+            return self;
         }
         if let Some(rest) = raw.strip_prefix("@@ ") {
             // "@@ -a,b +c,d @@": the new side starts at line c.
-            line = rest
+            let line = rest
                 .split(' ')
                 .find_map(|part| part.strip_prefix('+'))
                 .and_then(|range| range.split(',').next())
                 .and_then(|start| start.parse::<usize>().ok())
                 .unwrap_or(1);
-            continue;
+            return Self { line, ..self };
         }
         match raw.chars().next() {
             Some('+') => {
-                if let Some(category) = scan(&raw[1..], policy) {
-                    hits.push(Hit {
-                        file: file.clone(),
-                        line: Some(line),
-                        category,
-                    });
+                let hit = scan(&raw[1..], policy).map(|category| Hit {
+                    file: self.file.clone(),
+                    line: Some(self.line),
+                    category,
+                });
+                Self {
+                    hits: self.hits.into_iter().chain(hit).collect(),
+                    line: self.line + 1,
+                    file: self.file,
                 }
-                line += 1;
             }
-            Some('-') => {}
-            Some('\\') => {} // "\ No newline at end of file"
-            _ => line += 1,
+            // "\ No newline at end of file"
+            Some('-' | '\\') => self,
+            _ => Self {
+                line: self.line + 1,
+                ..self
+            },
         }
     }
-    hits
 }
 
 /// The diff a commit introduces against its parent (or against nothing
@@ -125,9 +148,8 @@ pub fn scan_commit(
     message: &str,
     policy: &Policy,
 ) -> Result<Vec<Hit>, CliError> {
-    let mut hits = scan_lines("commit message", message, policy);
-    hits.extend(scan_diff(&commit_diff(root, commit)?, policy));
-    Ok(hits)
+    let diff = scan_diff(&commit_diff(root, commit)?, policy);
+    Ok([scan_lines("commit message", message, policy), diff].concat())
 }
 
 /// The files `ris scan` reads: what git tracks plus what it would pick
@@ -137,57 +159,58 @@ pub fn scan_commit(
 /// path that does not exist is an error, so a typo is not reported
 /// clean.
 pub fn files_to_scan(root: &Path, paths: &[String]) -> Result<Vec<String>, CliError> {
-    let mut cmd = Command::new("git");
-    cmd.args([
-        "ls-files",
-        "-z",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--",
-    ])
-    .current_dir(root);
-    for p in paths {
-        cmd.arg(p);
-    }
-    let out = cmd.output()?;
+    let out = Command::new("git")
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+        ])
+        .args(paths)
+        .current_dir(root)
+        .output()?;
     if !out.status.success() {
         return Err(CliError::Other("git ls-files failed".into()));
     }
-    let mut files: std::collections::BTreeSet<String> = String::from_utf8_lossy(&out.stdout)
+    let named = paths
+        .iter()
+        .map(|p| {
+            let path = root.join(p);
+            if !path.exists() {
+                return Err(CliError::Other(format!(
+                    "{p}: no such file or directory\n  next: name a path relative to the repository root"
+                )));
+            }
+            Ok(path
+                .is_file()
+                .then(|| p.strip_prefix("./").unwrap_or(p).to_owned()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let files: std::collections::BTreeSet<String> = String::from_utf8_lossy(&out.stdout)
         .split('\0')
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
+        .chain(named.into_iter().flatten())
         .collect();
-    for p in paths {
-        let path = root.join(p);
-        if !path.exists() {
-            return Err(CliError::Other(format!(
-                "{p}: no such file or directory\n  next: name a path relative to the repository root"
-            )));
-        }
-        if path.is_file() {
-            files.insert(p.strip_prefix("./").unwrap_or(p).to_owned());
-        }
-    }
     Ok(files.into_iter().collect())
 }
 
 /// Scan `files` under `root`. Files that are not UTF-8 are skipped: the scan
 /// is for text, and a binary is not where a secret is typed.
 pub fn scan_files(root: &Path, files: &[String], policy: &Policy) -> Result<Vec<Hit>, CliError> {
-    let mut hits = Vec::new();
-    for file in files {
-        let bytes = match std::fs::read(root.join(file)) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.into()),
-        };
-        if let Ok(text) = std::str::from_utf8(&bytes) {
-            hits.extend(scan_lines(file, text, policy));
-        }
-    }
-    Ok(hits)
+    let each = files
+        .iter()
+        .map(|file| match std::fs::read(root.join(file)) {
+            Ok(bytes) => Ok(std::str::from_utf8(&bytes)
+                .map(|text| scan_lines(file, text, policy))
+                .unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(CliError::from(e)),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(each.concat())
 }
 
 #[cfg(test)]

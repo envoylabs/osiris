@@ -70,12 +70,13 @@ fn the_document_is_built_again_when_the_log_moves_or_it_is_stale() {
 #[test]
 fn a_change_in_the_log_reaches_what_the_window_hands_the_page() {
     let root = project("change");
-    let mut follower = follower(&root);
+    let follower = follower(&root);
     let latest = follower.latest();
     let t = Moment::now();
 
     // The first look builds the document: nothing waits yet.
-    assert!(follower.look(t).unwrap());
+    let (follower, built) = follower.looked(t);
+    assert!(built.unwrap());
     let doc = handed(&latest);
     assert_eq!(listed(&doc), Vec::<String>::new());
     assert_eq!(doc["line"], "no items with no phase open");
@@ -86,17 +87,21 @@ fn a_change_in_the_log_reaches_what_the_window_hands_the_page() {
     );
 
     // Nothing has moved: nothing is built.
-    assert!(!follower.look(t + second(1)).unwrap());
+    let (follower, built) = follower.looked(t + second(1));
+    assert!(!built.unwrap());
 
     // An item is added: the next look builds, and the window hands it on.
     add_item(&root, "Later work.");
-    assert!(follower.look(t + second(2)).unwrap());
+    let (follower, built) = follower.looked(t + second(2));
+    assert!(built.unwrap());
     assert_eq!(listed(&handed(&latest)), ["I-1"]);
-    assert!(!follower.look(t + second(3)).unwrap());
+    let (follower, built) = follower.looked(t + second(3));
+    assert!(!built.unwrap());
 
     // Left alone for long enough, it is built again all the same, so
     // its age says the window still follows.
-    assert!(follower.look(t + second(3) + STALE).unwrap());
+    let (_, built) = follower.looked(t + second(3) + STALE);
+    assert!(built.unwrap());
     assert_eq!(handed(&latest)["built_at"], (t + second(3) + STALE).wall);
 }
 
@@ -121,15 +126,16 @@ fn break_the_log(root: &Path) {
 fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
     let root = project("failing");
     add_item(&root, "Later work.");
-    let mut follower = follower(&root);
+    let follower = follower(&root);
     let latest = follower.latest();
     let t = Moment::now();
-    assert!(follower.look(t).unwrap());
+    let (follower, looked) = follower.looked(t);
+    assert!(looked.unwrap());
     let built = handed(&latest);
     assert_eq!(built["look_error"], Value::Null);
 
     break_the_log(&root);
-    let why = follower.look(t + second(1)).unwrap_err().to_string();
+    let why = follower.looked(t + second(1)).1.unwrap_err().to_string();
     let now = handed(&latest);
     assert_eq!(now["look_error"], why.as_str());
     // The rest is the document built before, built_at and all.
@@ -144,10 +150,10 @@ fn a_look_that_fails_leaves_the_document_as_it_was_and_names_why() {
 fn a_first_look_that_fails_hands_on_why() {
     let root = project("first");
     add_item(&root, "Later work.");
-    let mut follower = follower(&root);
+    let follower = follower(&root);
     let latest = follower.latest();
     break_the_log(&root);
-    let why = follower.look(Moment::now()).unwrap_err().to_string();
+    let why = follower.looked(Moment::now()).1.unwrap_err().to_string();
     let doc = handed(&latest);
     assert_eq!(doc["look_error"], why.as_str());
     assert_eq!(listed(&doc), Vec::<String>::new());

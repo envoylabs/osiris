@@ -54,11 +54,9 @@ const SEAT_COLOURS: [AnsiColor; 6] = [
 /// seats may share a colour; the seat's name is always printed beside
 /// it, so nothing depends on the colour.
 pub fn seat_colour(seat: &str) -> AnsiColor {
-    let mut h: u32 = 0x811c_9dc5;
-    for b in seat.bytes() {
-        h ^= u32::from(b);
-        h = h.wrapping_mul(0x0100_0193);
-    }
+    let h = seat.bytes().fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
     SEAT_COLOURS[h as usize % SEAT_COLOURS.len()]
 }
 

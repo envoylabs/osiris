@@ -61,17 +61,19 @@ pub fn exclude_locally(root: &Path, lines: &[&str]) -> Result<(), CliError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut existing = fs::read_to_string(&path).unwrap_or_default();
-    for line in lines {
-        if !existing.lines().any(|l| l.trim() == *line) {
-            if !existing.is_empty() && !existing.ends_with('\n') {
-                existing.push('\n');
-            }
-            existing.push_str(line);
-            existing.push('\n');
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let excluded = lines.iter().fold(existing, |text, line| {
+        if text.lines().any(|l| l.trim() == *line) {
+            return text;
         }
-    }
-    fs::write(&path, existing)?;
+        let sep = if text.is_empty() || text.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        format!("{text}{sep}{line}\n")
+    });
+    fs::write(&path, excluded)?;
     Ok(())
 }
 
@@ -222,6 +224,8 @@ impl CliError {
 }
 
 impl std::fmt::Display for CliError {
+    // Mutable by interface: `std::fmt::Display::fmt` hands its
+    // implementer the formatter through `&mut`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(r) => write!(f, "{r}\n  next: {}", r.next_step()),
@@ -517,12 +521,8 @@ impl Project {
             let root = PathBuf::from(root);
             return root.join(DIR).is_dir().then_some(root);
         }
-        let mut dir = Some(start);
-        while let Some(d) = dir {
-            if d.join(DIR).is_dir() {
-                return Some(d.to_path_buf());
-            }
-            dir = d.parent();
+        if let Some(found) = start.ancestors().find(|d| d.join(DIR).is_dir()) {
+            return Some(found.to_path_buf());
         }
         let common = git_path(
             start,
@@ -600,15 +600,22 @@ impl Project {
     }
 
     /// Take in the configuration and the checks file as `text` holds
-    /// them, as a process that keeps the project open reads them again.
-    /// Where they do not parse, the project keeps what it had, and the
-    /// error says why.
-    pub fn reconfigure(&mut self, text: &ConfigText) -> Result<(), CliError> {
-        let (config, checks) = text.parse()?;
-        self.policy = config.policy();
-        self.config = config;
-        self.checks = checks;
-        Ok(())
+    /// them, as a process that keeps the project open reads them again:
+    /// the project with them, and whether they parsed. Where they do
+    /// not, the project keeps what it had, and the error says why.
+    pub fn reconfigured(self, text: &ConfigText) -> (Self, Result<(), CliError>) {
+        match text.parse() {
+            Ok((config, checks)) => {
+                let p = Self {
+                    policy: config.policy(),
+                    config,
+                    checks,
+                    ..self
+                };
+                (p, Ok(()))
+            }
+            Err(e) => (self, Err(e)),
+        }
     }
 
     /// Where the project keeps its runs: each run's output, and the
@@ -791,9 +798,13 @@ pub fn now_millis() -> u64 {
 
 /// Sixteen bytes from the operating system's random source.
 fn fresh_salt() -> Salt {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("the OS random source is available");
-    Salt(bytes)
+    let half = || getrandom::u64().expect("the OS random source is available");
+    let bytes = [half().to_le_bytes(), half().to_le_bytes()].concat();
+    Salt(
+        bytes
+            .try_into()
+            .expect("two halves of eight bytes are sixteen"),
+    )
 }
 
 #[cfg(test)]

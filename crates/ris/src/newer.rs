@@ -162,15 +162,23 @@ fn unknown(kind: &str, seq: u64) -> String {
 /// flags only ris gives, [`HANDED_OVER`] and the worker's
 /// [`crate::work::FLAG`] with its directory.
 fn shown(args: &[OsString]) -> String {
-    let mut words = Vec::new();
-    let mut rest = args.iter().map(|a| a.to_string_lossy());
-    while let Some(word) = rest.next() {
-        if word == crate::work::FLAG {
-            rest.next();
-        } else if word != HANDED_OVER {
-            words.push(word.into_owned());
-        }
-    }
+    // Each word, and whether the word before it was the worker's flag,
+    // whose directory it then is.
+    let (words, _) = args.iter().map(|a| a.to_string_lossy()).fold(
+        (Vec::<String>::new(), false),
+        |(words, directory), word| {
+            if directory {
+                (words, false)
+            } else if word == crate::work::FLAG {
+                (words, true)
+            } else if word == HANDED_OVER {
+                (words, false)
+            } else {
+                let words = words.into_iter().chain([word.into_owned()]).collect();
+                (words, false)
+            }
+        },
+    );
     words.join(" ")
 }
 

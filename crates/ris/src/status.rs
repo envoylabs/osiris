@@ -580,8 +580,15 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     ],
                 )
                 .and_then(|s| {
-                    let mut it = s.split_whitespace().map(|n| n.parse::<u32>().ok());
-                    Some((it.next()??, it.next()??))
+                    let counts: Vec<Option<u32>> = s
+                        .split_whitespace()
+                        .take(2)
+                        .map(|n| n.parse::<u32>().ok())
+                        .collect();
+                    match counts[..] {
+                        [Some(a), Some(b)] => Some((a, b)),
+                        _ => None,
+                    }
                 })
                 .map_or((None, None), |(a, b)| (Some(a), Some(b))),
                 (Some(_), Some(_)) => (Some(0), Some(0)),
@@ -1290,24 +1297,20 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         Some(waits) => format!("{holds}; {}", crate::render::merge_line::seat_waits(waits)),
         None => holds,
     };
-    let mut line = format!("{:<10} ", s.seat);
+    let name = format!("{:<10} ", s.seat);
     if s.running {
-        line.push_str(&format!("running, {doing}"));
-        if let Some(stuck) = stuck_said(s.activity.as_ref(), &s.work) {
-            line.push_str(&format!(
-                "; {stuck}, `ris logs {}` shows its output",
-                s.seat
-            ));
-        }
-        return line;
+        let stuck = stuck_said(s.activity.as_ref(), &s.work).map_or(String::new(), |stuck| {
+            format!("; {stuck}, `ris logs {}` shows its output", s.seat)
+        });
+        return format!("{name}running, {doing}{stuck}");
     }
-    line.push_str(&match &s.stopped {
+    let state = match &s.stopped {
         Some(st) => format!("{}, {doing}", stop_said(st, s.role)),
         None if s.attended => format!("attended, {doing}"),
         None => format!("not started, {doing}"),
-    });
-    if let Some(next) = &s.next {
-        line.push_str(&match s.stopped.as_ref().map(|st| st.reason) {
+    };
+    let then = s.next.as_ref().map_or(String::new(), |next| {
+        match s.stopped.as_ref().map(|st| st.reason) {
             Some("usage_limit") => format!("; `{next}` once the limit resets"),
             Some("setup_fault") => {
                 format!("; `ris status` says what is missing: allow it in [runner], then `{next}`")
@@ -1321,9 +1324,9 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
                 s.seat
             ),
             _ => format!("; `{next}`"),
-        });
-    }
-    line
+        }
+    });
+    format!("{name}{state}{then}")
 }
 
 fn role_word(r: Role) -> &'static str {
@@ -1452,64 +1455,74 @@ fn pause_said(stop_at: Option<StopAt>, finishing: bool, running: bool) -> &'stat
 /// what to do; its setup faults; then the agent tool that runs it and
 /// the model, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
-    let mut line = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
-    line.push_str(&checkout_said(s));
-    if let (Some(a), Some(b)) = (s.ahead, s.behind)
-        && (a, b) != (0, 0)
-    {
-        line.push_str(&format!("  +{a} -{b}"));
-    }
-    if let Some(n) = s.uncommitted.filter(|n| *n > 0) {
-        line.push_str(&format!("  {n} uncommitted"));
-    }
-    line.push_str(&match &s.claim {
+    let first = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
+    let apart = match (s.ahead, s.behind) {
+        (Some(a), Some(b)) if (a, b) != (0, 0) => Some(format!("  +{a} -{b}")),
+        _ => None,
+    };
+    let uncommitted = s
+        .uncommitted
+        .filter(|n| *n > 0)
+        .map(|n| format!("  {n} uncommitted"));
+    let holds = match &s.claim {
         Some(c) => format!("  holds {}", in_hand_words(c, s.claim_state)),
         None => "  idle".into(),
-    });
-    if s.running {
-        line.push_str("  running");
-    }
-    line.push_str(pause_said(s.stop_at, s.finishing, s.running));
-    if let Some(st) = &s.stopped {
-        line.push_str(&format!("  {}", stop_said(st, s.role)));
-    }
-    if let Some(stuck) = stuck_said(s.activity.as_ref(), &s.work) {
-        line.push_str(&format!("  {stuck}"));
-    }
-    if let Some(a) = &s.activity {
-        line.push_str(&format!(
+    };
+    let running = s.running.then(|| "  running".to_owned());
+    let stopped = s
+        .stopped
+        .as_ref()
+        .map(|st| format!("  {}", stop_said(st, s.role)));
+    let stuck = stuck_said(s.activity.as_ref(), &s.work).map(|stuck| format!("  {stuck}"));
+    let activity = s.activity.as_ref().map(|a| {
+        format!(
             "\n{:<10} last {} ago: {}",
             "",
             ago(a.quiet_seconds),
             a.last.as_deref().unwrap_or("(nothing said yet)")
-        ));
-    }
-    if let (Some("work_ready"), Some(next)) = (s.stopped.as_ref().map(|st| st.reason), &s.next) {
-        line.push_str(&format!(
+        )
+    });
+    let next = match (s.stopped.as_ref().map(|st| st.reason), &s.next) {
+        (Some("work_ready"), Some(next)) => Some(format!(
             "\n{:<10} next: {}",
             "",
             work_ready_next(&s.seat, next)
-        ));
-    }
-    for w in &s.work {
-        line.push_str(&format!(
-            "\n{:<10} {} handed over: {}",
-            "",
-            w.item,
-            stage_said(w)
-        ));
-        if let Some(c) = &w.check {
-            line.push_str(&format!("\n{:<10} {}", "", check_said(c)));
-        }
-    }
-    for f in &s.faults {
-        line.push_str(&format!("\n{:<10} setup fault: {f}", ""));
-    }
-    line.push_str(&format!("\n{:<10} {}", "", runs_on(s)));
-    for held in &s.held_by {
-        line.push_str(&format!("\n{:<10} on {}: {held}", "", s.runner));
-    }
-    line
+        )),
+        _ => None,
+    };
+    let work = s.work.iter().flat_map(|w| {
+        let handed = format!("\n{:<10} {} handed over: {}", "", w.item, stage_said(w));
+        let check = w
+            .check
+            .as_ref()
+            .map(|c| format!("\n{:<10} {}", "", check_said(c)));
+        std::iter::once(handed).chain(check)
+    });
+    let faults = s
+        .faults
+        .iter()
+        .map(|f| format!("\n{:<10} setup fault: {f}", ""));
+    let runs = format!("\n{:<10} {}", "", runs_on(s));
+    let held = s
+        .held_by
+        .iter()
+        .map(|held| format!("\n{:<10} on {}: {held}", "", s.runner));
+    [first, checkout_said(s)]
+        .into_iter()
+        .chain(apart)
+        .chain(uncommitted)
+        .chain([holds])
+        .chain(running)
+        .chain([pause_said(s.stop_at, s.finishing, s.running).to_owned()])
+        .chain(stopped)
+        .chain(stuck)
+        .chain(activity)
+        .chain(next)
+        .chain(work)
+        .chain(faults)
+        .chain([runs])
+        .chain(held)
+        .collect()
 }
 
 /// Where `seat` works, as its line in `ris status` names it: its
@@ -1520,26 +1533,23 @@ fn place(shown: Option<String>, seat: &str) -> String {
 
 pub fn render(p: &Project, l: &Loaded) -> Output {
     let seats = seats(p, l);
-    let mut text = String::new();
-    for s in &seats {
+    let seat_text = seats.iter().map(|s| {
         let place = place(s.worktree.as_deref().map(|w| shown(p, w)), &s.seat);
-        text.push_str(&seat_lines(s, &place));
-        text.push('\n');
-    }
-    if seats.is_empty() {
-        text.push_str("no seats\n  next: ris seat add <name> --role lead\n");
-    }
-    if seats.iter().any(|s| !s.faults.is_empty()) {
-        text.push_str(
-            "a setup fault is something a seat's sandbox or permissions do not allow\n  \
-             next: allow it in [runner] in .osiris/config.toml, then `ris up <seat>`\n",
-        );
-    }
+        format!("{}\n", seat_lines(s, &place))
+    });
+    let none = seats
+        .is_empty()
+        .then(|| "no seats\n  next: ris seat add <name> --role lead\n".to_owned());
+    let faults = seats.iter().any(|s| !s.faults.is_empty()).then(|| {
+        "a setup fault is something a seat's sandbox or permissions do not allow\n  \
+         next: allow it in [runner] in .osiris/config.toml, then `ris up <seat>`\n"
+            .to_owned()
+    });
     let follow_ups = l.state.follow_ups().len();
-    text.push_str(&follow_ups_line(
+    let waiting = follow_ups_line(
         follow_ups,
         seats.iter().any(|s| s.running && s.role != Role::Auditor),
-    ));
+    );
     let reviews = l
         .state
         .open_phase()
@@ -1548,23 +1558,25 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
         .state
         .open_phase()
         .map(|phase| crate::spot::standing(l, phase.id));
-    if let Some(spot) = &spot_check {
-        text.push_str(&spot.line());
-        text.push('\n');
-    }
-    if !reviews.is_empty() {
-        text.push_str(&crate::reviews::line(&reviews));
-        text.push('\n');
-    }
+    let spot = spot_check.as_ref().map(|spot| format!("{}\n", spot.line()));
+    let reviewed = (!reviews.is_empty()).then(|| format!("{}\n", crate::reviews::line(&reviews)));
     let after_merge = after_merge(p, l);
-    for line in crate::render::after_merge::lines(&after_merge) {
-        text.push_str(&line);
-        text.push('\n');
-    }
+    let after_merge_lines = crate::render::after_merge::lines(&after_merge)
+        .into_iter()
+        .map(|line| format!("{line}\n"));
     let supervisor = supervisor(p, l);
-    text.push_str(&supervisor_line(&supervisor));
-    text.push('\n');
-    text.push_str("--\n+n -n: commits ahead of and behind the phase branch");
+    let text: String = seat_text
+        .chain(none)
+        .chain(faults)
+        .chain([waiting])
+        .chain(spot)
+        .chain(reviewed)
+        .chain(after_merge_lines)
+        .chain([
+            format!("{}\n", supervisor_line(&supervisor)),
+            "--\n+n -n: commits ahead of and behind the phase branch".to_owned(),
+        ])
+        .collect();
     let rows = seats
         .iter()
         .map(|s| crate::schema::SeatStatus {

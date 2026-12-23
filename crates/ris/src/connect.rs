@@ -19,7 +19,9 @@
 //! ([`crate::syntax::default_effects`]), as Rust's scan does with its
 //! own.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use itertools::Itertools;
 
 use crate::map::{Language, Scan, Tree, language_of};
 use crate::syntax::{self, Parsed};
@@ -41,15 +43,14 @@ fn external(language: &str, parsed: &Parsed) -> BTreeSet<&'static str> {
         .iter()
         .map(|r| r.name.as_str())
         .chain(parsed.imports.iter().map(String::as_str));
-    let mut out = BTreeSet::new();
-    for name in names {
-        for (pattern, kind) in &patterns {
-            if syntax::matches(pattern, name) {
-                out.insert(*kind);
-            }
-        }
-    }
-    out
+    names
+        .flat_map(|name| {
+            patterns
+                .iter()
+                .filter(move |(pattern, _)| syntax::matches(pattern, name))
+                .map(|(_, kind)| *kind)
+        })
+        .collect()
 }
 
 /// The directory a path is in; empty at the root.
@@ -60,17 +61,13 @@ fn parent(path: &str) -> &str {
 /// `rel` taken from `dir`, with `.` and `..` worked out; `None` when it
 /// climbs above the root.
 fn resolve(dir: &str, rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-    for seg in rel.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
-    }
-    Some(parts.join("/"))
+    let parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    let resolved = rel.split('/').try_fold(parts, |parts, seg| match seg {
+        "" | "." => Some(parts),
+        ".." => parts.split_last().map(|(_, rest)| rest.to_vec()),
+        s => Some([parts.as_slice(), &[s]].concat()),
+    })?;
+    Some(resolved.join("/"))
 }
 
 /// TypeScript: relative imports, resolved as a bundler or `tsc` does.
@@ -94,18 +91,21 @@ impl TypeScript {
         let stem = [".js", ".jsx", ".mjs", ".cjs"]
             .iter()
             .find_map(|e| base.strip_suffix(e));
-        let mut candidates = vec![base.clone()];
-        if let Some(stem) = stem {
-            candidates.extend([".ts", ".tsx", ".mts", ".cts"].map(|e| format!("{stem}{e}")));
-        }
-        candidates.extend(TS_EXTENSIONS.iter().map(|e| format!("{base}{e}")));
+        let compiled = stem
+            .into_iter()
+            .flat_map(|stem| [".ts", ".tsx", ".mts", ".cts"].map(|e| format!("{stem}{e}")));
         let index = if base.is_empty() {
             "index".to_owned()
         } else {
             format!("{base}/index")
         };
-        candidates.extend(TS_EXTENSIONS.iter().map(|e| format!("{index}{e}")));
-        candidates.into_iter().find(|c| tree.contains_key(c))
+        let written = TS_EXTENSIONS.iter().map(|e| format!("{base}{e}"));
+        let indexed = TS_EXTENSIONS.iter().map(|e| format!("{index}{e}"));
+        std::iter::once(base.clone())
+            .chain(compiled)
+            .chain(written)
+            .chain(indexed)
+            .find(|c| tree.contains_key(c))
     }
 }
 
@@ -115,22 +115,23 @@ impl Language for TypeScript {
     }
 
     fn scan(&self, tree: &Tree) -> BTreeMap<String, Scan> {
-        let mut out = BTreeMap::new();
-        for (file, parsed) in parsed(self.name(), tree) {
-            let mut scan = Scan {
-                external: external(self.name(), &parsed),
-                ..Scan::default()
-            };
-            for spec in &parsed.imports {
-                if let Some(to) = Self::target(file, spec, tree)
-                    && to != *file
-                {
-                    scan.edges.insert((to, "import"));
-                }
-            }
-            out.insert(file.clone(), scan);
-        }
-        out
+        parsed(self.name(), tree)
+            .into_iter()
+            .map(|(file, parsed)| {
+                let edges = parsed
+                    .imports
+                    .iter()
+                    .filter_map(|spec| Self::target(file, spec, tree))
+                    .filter(|to| to != file)
+                    .map(|to| (to, "import"))
+                    .collect();
+                let scan = Scan {
+                    external: external(self.name(), &parsed),
+                    edges,
+                };
+                (file.clone(), scan)
+            })
+            .collect()
     }
 }
 
@@ -180,29 +181,29 @@ impl Language for Go {
     fn scan(&self, tree: &Tree) -> BTreeMap<String, Scan> {
         let modules = Self::modules(tree);
         // The Go files of each directory, a package's files.
-        let mut packages: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
-        for path in tree.keys().filter(|p| language_of(p) == Some("go")) {
-            packages.entry(parent(path)).or_default().push(path);
-        }
-        let mut out = BTreeMap::new();
-        for (file, parsed) in parsed(self.name(), tree) {
-            let mut scan = Scan {
-                external: external(self.name(), &parsed),
-                ..Scan::default()
-            };
-            for import in &parsed.imports {
-                let Some(dir) = Self::directory(import, &modules) else {
-                    continue;
+        let packages: HashMap<&str, Vec<&String>> = tree
+            .keys()
+            .filter(|p| language_of(p) == Some("go"))
+            .map(|path| (parent(path), path))
+            .into_group_map();
+        parsed(self.name(), tree)
+            .into_iter()
+            .map(|(file, parsed)| {
+                let edges = parsed
+                    .imports
+                    .iter()
+                    .filter_map(|import| Self::directory(import, &modules))
+                    .flat_map(|dir| packages.get(dir.as_str()).cloned().unwrap_or_default())
+                    .filter(|to| *to != file)
+                    .map(|to| (to.clone(), "import"))
+                    .collect();
+                let scan = Scan {
+                    external: external(self.name(), &parsed),
+                    edges,
                 };
-                for to in packages.get(dir.as_str()).into_iter().flatten() {
-                    if *to != file {
-                        scan.edges.insert(((*to).clone(), "import"));
-                    }
-                }
-            }
-            out.insert(file.clone(), scan);
-        }
-        out
+                (file.clone(), scan)
+            })
+            .collect()
     }
 }
 
@@ -216,28 +217,27 @@ impl Language for Clojure {
 
     fn scan(&self, tree: &Tree) -> BTreeMap<String, Scan> {
         let files = parsed(self.name(), tree);
-        let mut declared: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
-        for (file, parsed) in &files {
-            if let Some(ns) = &parsed.namespace {
-                declared.entry(ns.as_str()).or_default().push(file);
-            }
-        }
-        let mut out = BTreeMap::new();
-        for (file, parsed) in &files {
-            let mut scan = Scan {
-                external: external(self.name(), parsed),
-                ..Scan::default()
-            };
-            for ns in &parsed.imports {
-                for to in declared.get(ns.as_str()).into_iter().flatten() {
-                    if *to != *file {
-                        scan.edges.insert(((*to).clone(), "require"));
-                    }
-                }
-            }
-            out.insert((*file).clone(), scan);
-        }
-        out
+        let declared: HashMap<&str, Vec<&String>> = files
+            .iter()
+            .filter_map(|(file, parsed)| Some((parsed.namespace.as_deref()?, *file)))
+            .into_group_map();
+        files
+            .iter()
+            .map(|(file, parsed)| {
+                let edges = parsed
+                    .imports
+                    .iter()
+                    .flat_map(|ns| declared.get(ns.as_str()).into_iter().flatten())
+                    .filter(|to| **to != *file)
+                    .map(|to| ((*to).clone(), "require"))
+                    .collect();
+                let scan = Scan {
+                    external: external(self.name(), parsed),
+                    edges,
+                };
+                ((*file).clone(), scan)
+            })
+            .collect()
     }
 }
 

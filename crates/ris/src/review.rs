@@ -65,6 +65,7 @@ pub fn run(
     actor: &Actor,
     state: &str,
     walk: bool,
+    // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
 ) -> Result<Output, CliError> {
     if *actor != Actor::Person {
@@ -136,40 +137,46 @@ pub fn run(
     let spot_check = crate::spot::standing(&l, phase);
     let after_merge =
         crate::after_merge::standing(&l, phase, &p.checks.after_merge(), tip.as_ref());
-    let mut text = format!(
-        "{list}\n\n{}\n{}\n{}\nreviewed {phase}{at}",
-        crate::reviews::block(&reviews, &raised),
-        spot_check.line(),
-        crate::render::after_merge::lines(&after_merge)
-            .iter()
-            .map(|line| format!("{line}\n"))
-            .collect::<String>()
-    );
     let (spot_checks, spot_findings) = crate::render::spot_review(&l, phase)?;
-    for pick in &spot_checks {
-        text.push_str(&format!("\n{}", crate::render::spot_pick(pick)));
-    }
-    for finding in &spot_findings {
-        let destination = finding
-            .phase
-            .map_or_else(|| "backlog".into(), |p| p.to_string());
-        text.push_str(&format!(
-            "\n  pick {} place {}: {} in {destination}: {}",
-            finding.pick, finding.place, finding.item, finding.goal
-        ));
-    }
-    if !open.is_empty() {
-        text.push_str(&format!(
+    let picks: String = spot_checks
+        .iter()
+        .map(|pick| format!("\n{}", crate::render::spot_pick(pick)))
+        .collect();
+    let findings: String = spot_findings
+        .iter()
+        .map(|finding| {
+            let destination = finding
+                .phase
+                .map_or_else(|| "backlog".into(), |p| p.to_string());
+            format!(
+                "\n  pick {} place {}: {} in {destination}: {}",
+                finding.pick, finding.place, finding.item, finding.goal
+            )
+        })
+        .collect();
+    let still_open = if open.is_empty() {
+        String::new()
+    } else {
+        format!(
             "; {} substantive decision(s) still open: `ris decide` takes them",
             open.len()
-        ));
-    }
+        )
+    };
     // Where the closing merge is left to the git server, the close
     // waits for it: say which branch to push. Nothing is pushed here.
     let to_push = (!p.config.merge_on_close)
         .then(|| crate::status::phase_branch(p, &l))
         .flatten();
-    text.push_str(&next(phase, to_push.as_deref(), &p.config.main_line));
+    let text = format!(
+        "{list}\n\n{}\n{}\n{}\nreviewed {phase}{at}{picks}{findings}{still_open}{}",
+        crate::reviews::block(&reviews, &raised),
+        spot_check.line(),
+        crate::render::after_merge::lines(&after_merge)
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>(),
+        next(phase, to_push.as_deref(), &p.config.main_line)
+    );
     Ok(Output::of(
         text,
         &schema::PhaseReviewed {

@@ -16,8 +16,9 @@
 //!
 //! `ris metrics` gives a phase's steps by kind.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, DecisionId, PhaseId};
 
@@ -220,64 +221,138 @@ fn not_counted(log: &[Event]) -> BTreeSet<usize> {
 /// before a close and the resume after it ([`not_counted`]) not at all.
 pub fn count(log: &[Event]) -> BTreeMap<PhaseId, Counts> {
     let skipped = not_counted(log);
-    let mut out: BTreeMap<PhaseId, Counts> = BTreeMap::new();
-    let mut open: Option<PhaseId> = None;
-    let mut started: BTreeSet<AgentName> = BTreeSet::new();
-    let mut offered: BTreeMap<DecisionId, (usize, usize)> = BTreeMap::new();
-    let before_each = std::iter::once(None).chain(log.iter().map(Some));
-    for (i, (prev, e)) in before_each.zip(log).enumerate() {
-        let s = &e.structure;
-        if let Structure::PhaseOpened { phase } = s {
-            open = Some(*phase);
-            started.clear();
-        }
-        // What a decision offers is what it was raised with, or written
-        // with again after the person sent it back.
-        if let Structure::DecisionRaised {
-            decision,
-            options,
-            recommended,
-            ..
-        }
-        | Structure::DecisionRewritten {
-            decision,
-            options,
-            recommended,
-            ..
-        } = s
-        {
-            offered.insert(*decision, (*options, *recommended));
-        }
-        let before = match s {
-            Structure::RunStarted { seat, .. } => !started.insert(seat.clone()),
-            _ => false,
-        };
-        if let Some(phase) = open {
-            let counts = out.entry(phase).or_default();
-            if let Some(kind) =
-                step(s, before).filter(|_| !same_command(prev, e) && !skipped.contains(&i))
-            {
-                *counts.steps.entry(kind).or_default() += 1;
-            }
-            if let Structure::DecisionTaken {
+    // What a decision offers is what it was raised with, or written with
+    // again after the person sent it back: each such event, in order.
+    let worded: HashMap<DecisionId, Vec<(usize, Offer)>> = log
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match &e.structure {
+            Structure::DecisionRaised {
                 decision,
-                by: Actor::Person,
-                chosen,
-            } = s
-                && let Some((options, recommended)) = offered.get(decision)
-            {
-                *counts
-                    .answers
-                    .entry(answer(*options, *recommended, *chosen))
-                    .or_default() += 1;
+                options,
+                recommended,
+                ..
             }
-        }
-        if let Structure::PhaseClosed { .. } = s {
-            open = None;
-        }
-    }
-    out.retain(|_, c| !c.steps.is_empty() || !c.answers.is_empty());
-    out
+            | Structure::DecisionRewritten {
+                decision,
+                options,
+                recommended,
+                ..
+            } => Some((*decision, (i, (*options, *recommended)))),
+            _ => None,
+        })
+        .into_group_map();
+    let offered = &|decision: &DecisionId, at: usize| {
+        let each = worded.get(decision)?;
+        each.iter().rev().find(|(i, _)| *i < at).map(|(_, o)| *o)
+    };
+    let skipped = &skipped;
+    let counted: Vec<(PhaseId, Counted)> = phase_spans(log)
+        .into_iter()
+        .flat_map(|(phase, span)| {
+            // A seat's first start in the phase; a later one is a start
+            // again.
+            let firsts: BTreeSet<usize> = span
+                .clone()
+                .filter_map(|i| match &log[i].structure {
+                    Structure::RunStarted { seat, .. } => Some((i, seat)),
+                    _ => None,
+                })
+                .unique_by(|(_, seat)| *seat)
+                .map(|(i, _)| i)
+                .collect();
+            span.flat_map(move |i| {
+                let e = &log[i];
+                let prev = i.checked_sub(1).map(|j| &log[j]);
+                let before =
+                    matches!(e.structure, Structure::RunStarted { .. }) && !firsts.contains(&i);
+                let stepped = step(&e.structure, before)
+                    .filter(|_| !same_command(prev, e) && !skipped.contains(&i))
+                    .map(Counted::Step);
+                let answered = match &e.structure {
+                    Structure::DecisionTaken {
+                        decision,
+                        by: Actor::Person,
+                        chosen,
+                    } => offered(decision, i).map(|(options, recommended)| {
+                        Counted::Answer(answer(options, recommended, *chosen))
+                    }),
+                    _ => None,
+                };
+                stepped.into_iter().chain(answered).map(move |c| (phase, c))
+            })
+            .collect::<Vec<_>>()
+        })
+        .collect();
+    counted
+        .into_iter()
+        .into_group_map()
+        .into_iter()
+        .map(|(phase, each)| {
+            let steps = each
+                .iter()
+                .filter_map(|c| match c {
+                    Counted::Step(kind) => Some(*kind),
+                    Counted::Answer(_) => None,
+                })
+                .sorted()
+                .dedup_with_count()
+                .map(|(n, kind)| (kind, n as u64))
+                .collect();
+            let answers = each
+                .iter()
+                .filter_map(|c| match c {
+                    Counted::Answer(a) => Some(*a),
+                    Counted::Step(_) => None,
+                })
+                .sorted()
+                .dedup_with_count()
+                .map(|(n, a)| (a, n as u64))
+                .collect();
+            (phase, Counts { steps, answers })
+        })
+        .collect()
+}
+
+/// What a decision offers: how many options, and which is recommended.
+type Offer = (usize, usize);
+
+/// One thing counted for a phase: a step of the person's, or a decision
+/// the person took, by how it was answered.
+#[derive(Clone, Copy)]
+enum Counted {
+    Step(StepKind),
+    Answer(Answer),
+}
+
+/// Each phase opened in `log`, with the events it was open for: from its
+/// opening to its closing, or to the event before another phase opens,
+/// or to the end of the log.
+fn phase_spans(log: &[Event]) -> Vec<(PhaseId, std::ops::Range<usize>)> {
+    log.iter()
+        .enumerate()
+        .filter_map(|(o, e)| match &e.structure {
+            Structure::PhaseOpened { phase } => {
+                let end = log[o + 1..]
+                    .iter()
+                    .position(|later| {
+                        matches!(
+                            later.structure,
+                            Structure::PhaseClosed { .. } | Structure::PhaseOpened { .. }
+                        )
+                    })
+                    .map_or(log.len(), |k| {
+                        let at = o + 1 + k;
+                        match log[at].structure {
+                            Structure::PhaseClosed { .. } => at + 1,
+                            _ => at,
+                        }
+                    });
+                Some((*phase, o..end))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

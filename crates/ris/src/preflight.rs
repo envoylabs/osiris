@@ -19,6 +19,8 @@
 
 use std::path::{Path, PathBuf};
 
+use itertools::Itertools;
+
 use crate::config::{ChecksConfig, RunnerConfig};
 
 /// A build tool a check may run: the programs that name it, the caches
@@ -81,7 +83,7 @@ fn tools() -> Vec<Tool> {
 
 /// One thing a writing seat would lack. In `--json` output it is an
 /// object whose `kind` is `program`, `write` or `network`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Missing {
     /// A check's program is not on the PATH a seat inherits.
@@ -95,54 +97,53 @@ pub enum Missing {
 /// What the writing seats would lack, in check order, each once.
 pub fn check(checks: &ChecksConfig, runner: &RunnerConfig, path: Option<&str>) -> Vec<Missing> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut out = Vec::new();
     let tools = tools();
-    for (name, c) in &checks.checks {
-        let words = programs_in(&c.command);
-        if let Some(first) = words.iter().find(|w| !BUILTINS.contains(&w.as_str()))
-            && !on_path(first, path)
-        {
-            push(
-                &mut out,
-                Missing::Program {
+    checks
+        .checks
+        .iter()
+        .flat_map(|(name, c)| {
+            let words = programs_in(&c.command);
+            let program = words
+                .iter()
+                .find(|w| !BUILTINS.contains(&w.as_str()))
+                .filter(|first| !on_path(first, path))
+                .map(|first| Missing::Program {
                     check: name.clone(),
                     program: first.clone(),
-                },
-            );
-        }
-        for t in tools
-            .iter()
-            .filter(|t| words.iter().any(|w| t.programs.contains(&w.as_str())))
-        {
-            for w in t.write {
-                if !runner
-                    .write
-                    .iter()
-                    .any(|allowed| covers(allowed, w, home.as_deref()))
-                {
-                    push(
-                        &mut out,
-                        Missing::Write {
+                });
+            let used = tools
+                .iter()
+                .filter(|t| words.iter().any(|w| t.programs.contains(&w.as_str())));
+            let lacked: Vec<Missing> = used
+                .flat_map(|t| {
+                    let write = t
+                        .write
+                        .iter()
+                        .filter(|w| {
+                            !runner
+                                .write
+                                .iter()
+                                .any(|allowed| covers(allowed, w, home.as_deref()))
+                        })
+                        .map(|w| Missing::Write {
                             tool: t.name.into(),
                             path: (*w).into(),
-                        },
-                    );
-                }
-            }
-            for h in t.network {
-                if !runner.network.iter().any(|allowed| allows(allowed, h)) {
-                    push(
-                        &mut out,
-                        Missing::Network {
+                        });
+                    let network = t
+                        .network
+                        .iter()
+                        .filter(|h| !runner.network.iter().any(|allowed| allows(allowed, h)))
+                        .map(|h| Missing::Network {
                             tool: t.name.into(),
                             host: (*h).into(),
-                        },
-                    );
-                }
-            }
-        }
-    }
-    out
+                        });
+                    write.chain(network)
+                })
+                .collect();
+            program.into_iter().chain(lacked)
+        })
+        .unique()
+        .collect()
 }
 
 /// Shell builtins a check may start with, which are not looked for on
@@ -152,34 +153,27 @@ const BUILTINS: &[&str] = &[
     "echo", "command", "exit", ":",
 ];
 
-fn push(out: &mut Vec<Missing>, m: Missing) {
-    if !out.contains(&m) {
-        out.push(m);
-    }
-}
-
 /// The programs a check's command runs: the first word of each simple
 /// command between `&&`, `||`, `;` and `|`, past any `VAR=value`
 /// assignments, by its file name. The first that is not a shell builtin
 /// is the check's own program.
 fn programs_in(command: &str) -> Vec<String> {
-    let mut out = Vec::new();
     let spaced = command
         .replace("&&", ";")
         .replace("||", ";")
         .replace('|', ";");
-    for part in spaced.split(';') {
-        if let Some(w) = part
-            .split_whitespace()
-            .find(|w| !(w.contains('=') && !w.starts_with('=')))
-        {
-            let name = Path::new(w)
+    spaced
+        .split(';')
+        .filter_map(|part| {
+            part.split_whitespace()
+                .find(|w| !(w.contains('=') && !w.starts_with('=')))
+        })
+        .map(|w| {
+            Path::new(w)
                 .file_name()
-                .map_or(w.to_owned(), |n| n.to_string_lossy().into_owned());
-            out.push(name);
-        }
-    }
-    out
+                .map_or(w.to_owned(), |n| n.to_string_lossy().into_owned())
+        })
+        .collect()
 }
 
 /// Whether `program` is found: a path that exists, or a name in one of
@@ -230,38 +224,53 @@ fn allows(allowed: &str, host: &str) -> bool {
 /// The preflight's report: each missing thing on a line, then the
 /// configuration lines that allow them, and how to turn it off.
 pub fn render(missing: &[Missing]) -> String {
-    let mut s = String::from("preflight: the writing seats cannot run this project's checks yet\n");
-    let (mut write, mut network) = (Vec::new(), Vec::new());
-    for m in missing {
-        match m {
-            Missing::Program { check, program } => s.push_str(&format!(
-                "  check `{check}` runs `{program}`, which is not on PATH; install it\n"
-            )),
+    let lines: String = missing
+        .iter()
+        .map(|m| match m {
+            Missing::Program { check, program } => {
+                format!("  check `{check}` runs `{program}`, which is not on PATH; install it\n")
+            }
             Missing::Write { tool, path } => {
-                s.push_str(&format!(
-                    "  {tool} writes {path}, which [runner] write does not allow\n"
-                ));
-                write.push(format!("\"{path}\""));
+                format!("  {tool} writes {path}, which [runner] write does not allow\n")
             }
             Missing::Network { tool, host } => {
-                s.push_str(&format!(
-                    "  {tool} fetches from {host}, which [runner] network does not allow\n"
-                ));
-                network.push(format!("\"{host}\""));
+                format!("  {tool} fetches from {host}, which [runner] network does not allow\n")
             }
+        })
+        .collect();
+    let write: Vec<String> = missing
+        .iter()
+        .filter_map(|m| match m {
+            Missing::Write { path, .. } => Some(format!("\"{path}\"")),
+            _ => None,
+        })
+        .collect();
+    let network: Vec<String> = missing
+        .iter()
+        .filter_map(|m| match m {
+            Missing::Network { host, .. } => Some(format!("\"{host}\"")),
+            _ => None,
+        })
+        .collect();
+    let list = |key: &str, entries: &[String]| {
+        if entries.is_empty() {
+            String::new()
+        } else {
+            format!("    {key} = [{}]\n", entries.join(", "))
         }
-    }
-    if !write.is_empty() || !network.is_empty() {
-        s.push_str("  next: add to [runner] in .osiris/config.toml, beside what is there:\n");
-        if !write.is_empty() {
-            s.push_str(&format!("    write = [{}]\n", write.join(", ")));
-        }
-        if !network.is_empty() {
-            s.push_str(&format!("    network = [{}]\n", network.join(", ")));
-        }
-    }
-    s.push_str("  then `ris up` again; or set preflight = false under [runner] if the build needs none of it");
-    s
+    };
+    let next = if write.is_empty() && network.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "  next: add to [runner] in .osiris/config.toml, beside what is there:\n{}{}",
+            list("write", &write),
+            list("network", &network)
+        )
+    };
+    format!(
+        "preflight: the writing seats cannot run this project's checks yet\n{lines}{next}  then `ris up` again; or set preflight = false under [runner] if the build needs none of it"
+    )
 }
 
 #[cfg(test)]

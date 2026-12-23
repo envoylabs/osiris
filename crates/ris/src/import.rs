@@ -43,6 +43,7 @@
 //! person's seat either way. An item or decision whose text matches
 //! one already in the log, or an earlier one in the file, is refused.
 
+use itertools::{Either, Itertools};
 use serde::Deserialize;
 
 use ris_core::command::{Choice, Command, Rework, apply, seal};
@@ -207,186 +208,26 @@ pub fn plan(
     policy: &Policy,
 ) -> Result<Plan, Vec<String>> {
     let file: File = toml::from_str(source).map_err(|e| vec![format!("the file: {e}")])?;
-    let mut problems = Vec::new();
-    let mut commands = Vec::new();
-    let text = |label: String, field: &str, raw: &str, problems: &mut Vec<String>| match Text::new(
-        field, raw, policy,
-    ) {
-        Ok(t) => Some(t),
-        Err(r) => {
-            problems.push(format!("{label}: {r}"));
-            None
-        }
-    };
-
-    let first = state.next_item_id().0;
-    let mut keys: Vec<(String, ItemId)> = Vec::new();
-    let mut seen_goals: Vec<String> = Vec::new();
-    for (n, it) in file.item.iter().enumerate() {
-        let label = format!("item {}", n + 1);
-        let id = ItemId(first + n as u32);
-        let goal = text(label.clone(), "goal", &it.goal, &mut problems);
-        let norm = normalise(&it.goal);
-        if let Some((_, existing)) = recorded.goals.iter().find(|(g, _)| *g == norm) {
-            problems.push(format!(
-                "{label}: the same goal as {existing}, already recorded"
-            ));
-        } else if seen_goals.contains(&norm) {
-            problems.push(format!(
-                "{label}: the same goal as an earlier item in this file"
-            ));
-        }
-        seen_goals.push(norm);
-        for c in it.checks.iter().flatten() {
-            if !checks.checks.contains_key(c) {
-                problems.push(format!(
-                    "{label}: check `{c}` is not in .osiris/checks.toml"
-                ));
-            }
-        }
-        let mut depends = Vec::new();
-        for d in &it.depends {
-            if let Some((_, dep)) = keys.iter().find(|(k, _)| k == d) {
-                depends.push(*dep);
-            } else if let Ok(dep) = d.parse::<ItemId>()
-                && state.items.contains_key(&dep)
-            {
-                depends.push(dep);
-            } else {
-                problems.push(format!(
-                    "{label}: depends on `{d}`, which is neither an earlier key in this file nor an existing item"
-                ));
-            }
-        }
-        if let Some(k) = &it.key {
-            if keys.iter().any(|(existing, _)| existing == k) {
-                problems.push(format!("{label}: key `{k}` is used twice"));
-            }
-            keys.push((k.clone(), id));
-        }
-        let reworks = match rework(it, state) {
-            Ok(reworks) => Some(reworks),
-            Err(problem) => {
-                problems.push(format!("{label}: {problem}"));
-                None
-            }
-        };
-        if let (Some(goal), Some(reworks)) = (goal, reworks) {
-            commands.push((
-                label,
-                Command::ItemAdd {
-                    tag: ris_core::command::Tag::Open,
-                    goal,
-                    checks: checks.for_item(it.checks.as_deref()),
-                    depends_on: depends,
-                    carries: Vec::new(),
-                    reworks,
-                },
-            ));
-        }
-    }
-
+    let items = file
+        .item
+        .iter()
+        .enumerate()
+        .map(|(n, it)| item_entry(n, it, &file.item[..n], state, recorded, checks, policy));
     let first_decision = state.next_decision_id().0;
-    let mut open = 0;
-    let mut seen_questions: Vec<String> = Vec::new();
-    for (n, d) in file.decision.iter().enumerate() {
-        let label = format!("decision {}", n + 1);
-        let question = text(label.clone(), "question", &d.question, &mut problems);
-        let norm = normalise(&d.question);
-        if let Some((_, existing)) = recorded.questions.iter().find(|(q, _)| *q == norm) {
-            problems.push(format!(
-                "{label}: the same question as {existing}, already recorded; to revisit it, ask a new question that names {existing}"
-            ));
-        } else if seen_questions.contains(&norm) {
-            problems.push(format!(
-                "{label}: the same question as an earlier decision in this file"
-            ));
-        }
-        seen_questions.push(norm);
-        let options: Vec<Option<Text>> = d
-            .options
-            .iter()
-            .enumerate()
-            .map(|(i, o)| text(label.clone(), &format!("option.{i}"), o, &mut problems))
-            .collect();
-        let rationale = text(label.clone(), "rationale", &d.rationale, &mut problems);
-        if d.options.len() < 2 {
-            problems.push(format!("{label}: give at least two options"));
-        }
-        // None: invalid. Some(None): open. Some(Some(c)): taken.
-        let choice: Option<Option<Choice>> = match (d.answer, &d.other) {
-            (Some(i), None) if i < d.options.len() => Some(Some(Choice::Option(i))),
-            (Some(i), None) => {
-                problems.push(format!(
-                    "{label}: answer {i} is not one of its {} options",
-                    d.options.len()
-                ));
-                None
-            }
-            (None, Some(o)) => {
-                text(label.clone(), "other", o, &mut problems).map(|t| Some(Choice::Other(t)))
-            }
-            (None, None) => Some(None),
-            (Some(_), Some(_)) => {
-                problems.push(format!(
-                    "{label}: give `answer` or `other`, not both (or neither, for an open question)"
-                ));
-                None
-            }
-        };
-        let recommended = match (d.recommend, &choice) {
-            (Some(r), _) if r < d.options.len() => Some(r),
-            (Some(r), _) => {
-                problems.push(format!(
-                    "{label}: recommend {r} is not one of its {} options",
-                    d.options.len()
-                ));
-                None
-            }
-            (None, Some(Some(Choice::Option(i)))) => Some(*i),
-            (None, Some(Some(Choice::Other(_)))) => Some(0),
-            (None, Some(None)) => {
-                problems.push(format!(
-                    "{label}: an open question needs `recommend`, the option the person is advised to take"
-                ));
-                None
-            }
-            (None, None) => None,
-        };
-        let options: Option<Vec<Text>> = options.into_iter().collect();
-        if let (Some(question), Some(options), Some(rationale), Some(chosen), Some(recommended)) =
-            (question, options, rationale, choice, recommended)
-        {
-            commands.push((
-                label.clone(),
-                Command::DecisionRaise {
-                    by: Actor::Person,
-                    about: None,
-                    class: DecisionClass::Substantive,
-                    question,
-                    options,
-                    recommended,
-                    rationale: rationale.clone(),
-                },
-            ));
-            match chosen {
-                Some(chosen) => commands.push((
-                    label,
-                    Command::Decide {
-                        decision: ris_core::ids::DecisionId(first_decision + n as u32),
-                        by: Actor::Person,
-                        chosen,
-                        rationale,
-                    },
-                )),
-                None => open += 1,
-            }
-        }
-    }
-
+    let decisions = file.decision.iter().enumerate().map(|(n, d)| {
+        let id = DecisionId(first_decision + n as u32);
+        decision_entry(n, d, &file.decision[..n], id, recorded, policy)
+    });
+    let entries: Vec<Entry> = items.chain(decisions).collect();
+    let problems: Vec<String> = entries
+        .iter()
+        .flat_map(|e| e.problems.iter().cloned())
+        .collect();
     if !problems.is_empty() {
         return Err(problems);
     }
+    let open = entries.iter().filter(|e| e.open).count();
+    let commands: Vec<(String, Command)> = entries.into_iter().flat_map(|e| e.commands).collect();
     match first_refusal(state, &commands) {
         Some(problem) => Err(vec![problem]),
         None => Ok(Plan {
@@ -395,6 +236,223 @@ pub fn plan(
             decisions: file.decision.len(),
             open,
         }),
+    }
+}
+
+/// What one entry of the file comes to: each problem with it, the
+/// commands it is written as where nothing stops them, and whether it is
+/// a decision left open for the person.
+struct Entry {
+    problems: Vec<String>,
+    commands: Vec<(String, Command)>,
+    open: bool,
+}
+
+/// The text `raw` of the field `field`, scanned under `policy`, or the
+/// problem with it as the entry `label`'s.
+fn text(label: &str, field: &str, raw: &str, policy: &Policy) -> Result<Text, String> {
+    Text::new(field, raw, policy).map_err(|r| format!("{label}: {r}"))
+}
+
+/// The `n`th item of the file, `it`, with the items before it in the
+/// file, `earlier`: its problems in the order the file's reader meets
+/// them, and the item it adds.
+fn item_entry(
+    n: usize,
+    it: &RawItem,
+    earlier: &[RawItem],
+    state: &State,
+    recorded: &Recorded,
+    checks: &ChecksConfig,
+    policy: &Policy,
+) -> Entry {
+    let label = format!("item {}", n + 1);
+    let first = state.next_item_id().0;
+    let goal = text(&label, "goal", &it.goal, policy);
+    let norm = normalise(&it.goal);
+    let same = match recorded.goals.iter().find(|(g, _)| *g == norm) {
+        Some((_, existing)) => Some(format!(
+            "{label}: the same goal as {existing}, already recorded"
+        )),
+        None => earlier
+            .iter()
+            .any(|e| normalise(&e.goal) == norm)
+            .then(|| format!("{label}: the same goal as an earlier item in this file")),
+    };
+    let unknown = it
+        .checks
+        .iter()
+        .flatten()
+        .filter(|c| !checks.checks.contains_key(*c))
+        .map(|c| format!("{label}: check `{c}` is not in .osiris/checks.toml"));
+    // A key names the first earlier item that has it, by the id the
+    // plan gives that item.
+    let keyed = |key: &str| {
+        earlier
+            .iter()
+            .position(|e| e.key.as_deref() == Some(key))
+            .map(|m| ItemId(first + m as u32))
+    };
+    let (depends, unresolved): (Vec<ItemId>, Vec<String>) =
+        it.depends.iter().partition_map(|d| {
+            let existing = || d.parse::<ItemId>().ok().filter(|dep| state.items.contains_key(dep));
+            match keyed(d).or_else(existing) {
+                Some(dep) => Either::Left(dep),
+                None => Either::Right(format!(
+                    "{label}: depends on `{d}`, which is neither an earlier key in this file nor an existing item"
+                )),
+            }
+        });
+    let twice = it
+        .key
+        .as_deref()
+        .filter(|k| keyed(k).is_some())
+        .map(|k| format!("{label}: key `{k}` is used twice"));
+    let reworks = rework(it, state).map_err(|problem| format!("{label}: {problem}"));
+    let problems = goal
+        .as_ref()
+        .err()
+        .cloned()
+        .into_iter()
+        .chain(same)
+        .chain(unknown)
+        .chain(unresolved)
+        .chain(twice)
+        .chain(reworks.as_ref().err().cloned())
+        .collect();
+    let commands = match (goal, reworks) {
+        (Ok(goal), Ok(reworks)) => vec![(
+            label,
+            Command::ItemAdd {
+                tag: ris_core::command::Tag::Open,
+                goal,
+                checks: checks.for_item(it.checks.as_deref()),
+                depends_on: depends,
+                carries: Vec::new(),
+                reworks,
+            },
+        )],
+        _ => Vec::new(),
+    };
+    Entry {
+        problems,
+        commands,
+        open: false,
+    }
+}
+
+/// The `n`th decision of the file, `d`, which is to be `id`, with the
+/// decisions before it in the file, `earlier`: its problems in the
+/// order the file's reader meets them, and the commands that raise it
+/// and, where it is answered, take it.
+fn decision_entry(
+    n: usize,
+    d: &RawDecision,
+    earlier: &[RawDecision],
+    id: DecisionId,
+    recorded: &Recorded,
+    policy: &Policy,
+) -> Entry {
+    let label = format!("decision {}", n + 1);
+    let count = d.options.len();
+    let question = text(&label, "question", &d.question, policy);
+    let norm = normalise(&d.question);
+    let same = match recorded.questions.iter().find(|(q, _)| *q == norm) {
+        Some((_, existing)) => Some(format!(
+            "{label}: the same question as {existing}, already recorded; to revisit it, ask a new question that names {existing}"
+        )),
+        None => earlier
+            .iter()
+            .any(|e| normalise(&e.question) == norm)
+            .then(|| format!("{label}: the same question as an earlier decision in this file")),
+    };
+    let options: Vec<Result<Text, String>> = d
+        .options
+        .iter()
+        .enumerate()
+        .map(|(i, o)| text(&label, &format!("option.{i}"), o, policy))
+        .collect();
+    let rationale = text(&label, "rationale", &d.rationale, policy);
+    let few = (count < 2).then(|| format!("{label}: give at least two options"));
+    // Ok(None): open. Ok(Some(c)): taken.
+    let choice: Result<Option<Choice>, String> = match (d.answer, &d.other) {
+        (Some(i), None) if i < count => Ok(Some(Choice::Option(i))),
+        (Some(i), None) => Err(format!(
+            "{label}: answer {i} is not one of its {count} options"
+        )),
+        (None, Some(o)) => text(&label, "other", o, policy).map(|t| Some(Choice::Other(t))),
+        (None, None) => Ok(None),
+        (Some(_), Some(_)) => Err(format!(
+            "{label}: give `answer` or `other`, not both (or neither, for an open question)"
+        )),
+    };
+    let (recommended, unrecommended) = match (d.recommend, &choice) {
+        (Some(r), _) if r < count => (Some(r), None),
+        (Some(r), _) => (
+            None,
+            Some(format!(
+                "{label}: recommend {r} is not one of its {count} options"
+            )),
+        ),
+        (None, Ok(Some(Choice::Option(i)))) => (Some(*i), None),
+        (None, Ok(Some(Choice::Other(_)))) => (Some(0), None),
+        (None, Ok(None)) => (
+            None,
+            Some(format!(
+                "{label}: an open question needs `recommend`, the option the person is advised to take"
+            )),
+        ),
+        (None, Err(_)) => (None, None),
+    };
+    let problems = question
+        .as_ref()
+        .err()
+        .cloned()
+        .into_iter()
+        .chain(same)
+        .chain(options.iter().filter_map(|o| o.as_ref().err().cloned()))
+        .chain(rationale.as_ref().err().cloned())
+        .chain(few)
+        .chain(choice.as_ref().err().cloned())
+        .chain(unrecommended)
+        .collect();
+    let options: Result<Vec<Text>, String> = options.into_iter().collect();
+    let (Ok(question), Ok(options), Ok(rationale), Ok(chosen), Some(recommended)) =
+        (question, options, rationale, choice, recommended)
+    else {
+        return Entry {
+            problems,
+            commands: Vec::new(),
+            open: false,
+        };
+    };
+    let raise = (
+        label.clone(),
+        Command::DecisionRaise {
+            by: Actor::Person,
+            about: None,
+            class: DecisionClass::Substantive,
+            question,
+            options,
+            recommended,
+            rationale: rationale.clone(),
+        },
+    );
+    let take = chosen.map(|chosen| {
+        (
+            label,
+            Command::Decide {
+                decision: id,
+                by: Actor::Person,
+                chosen,
+                rationale,
+            },
+        )
+    });
+    Entry {
+        problems,
+        open: take.is_none(),
+        commands: std::iter::once(raise).chain(take).collect(),
     }
 }
 

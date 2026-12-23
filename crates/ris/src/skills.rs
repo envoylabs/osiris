@@ -85,29 +85,34 @@ pub fn tools_named<'a>(text: &str, tools: &[&'a str]) -> Vec<&'a str> {
 /// line end is read as one line.
 pub fn commands_named(text: &str, program: &str) -> Vec<String> {
     let lead = format!("{program} ");
-    let mut out = Vec::new();
-    let mut fenced = false;
-    let mut prose = String::new();
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-        } else if fenced {
-            let command = line.split(" #").next().unwrap_or("").trim();
-            if command.starts_with(&lead) {
-                out.push(command.to_owned());
-            }
-        } else {
-            prose.push_str(line.trim());
-            prose.push(' ');
-        }
-    }
+    let lines: Vec<&str> = text.lines().collect();
+    // The lines between fence lines: the first piece and every second
+    // after it are prose, the others fenced blocks.
+    let pieces: Vec<(usize, &[&str])> = lines
+        .split(|line| line.trim_start().starts_with("```"))
+        .enumerate()
+        .collect();
+    let in_pieces = |fenced: bool| {
+        pieces
+            .iter()
+            .filter(move |(n, _)| (n % 2 == 1) == fenced)
+            .flat_map(|(_, piece)| piece.iter())
+    };
+    let fenced = in_pieces(true)
+        .map(|line| line.split(" #").next().unwrap_or("").trim())
+        .filter(|command| command.starts_with(&lead))
+        .map(str::to_owned);
+    let prose: String = in_pieces(false)
+        .map(|line| format!("{} ", line.trim()))
+        .collect();
     // Outside the fences, every second piece between backticks is a span.
-    for span in prose.split('`').skip(1).step_by(2) {
-        if span.starts_with(&lead) {
-            out.push(span.trim().to_owned());
-        }
-    }
-    out
+    let spans = prose
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|span| span.starts_with(&lead))
+        .map(|span| span.trim().to_owned());
+    fenced.chain(spans).collect()
 }
 
 impl Skill {
@@ -116,11 +121,12 @@ impl Skill {
     /// plain one on its own line, so no YAML parser is needed; a key
     /// absent, or no front matter at all, gives `None`.
     pub fn front(&self, key: &str) -> Option<&'static str> {
-        let mut lines = self.text.lines();
-        if lines.next()?.trim_end() != "---" {
+        if self.text.lines().next()?.trim_end() != "---" {
             return None;
         }
-        lines
+        self.text
+            .lines()
+            .skip(1)
             .take_while(|l| l.trim_end() != "---")
             .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
             .map(str::trim)
@@ -221,16 +227,18 @@ fn read_folder(dir: &Path) -> io::Result<Option<OnDisk>> {
             ..OnDisk::default()
         }));
     }
-    let mut on_disk = OnDisk::default();
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_name() == "SKILL.md" {
-            on_disk.skill_md = fs::read_to_string(entry.path()).ok();
-        } else {
-            on_disk.others = true;
-        }
-    }
-    Ok(Some(on_disk))
+    let entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
+    let skill_md = entries
+        .iter()
+        .filter(|entry| entry.file_name() == "SKILL.md")
+        .map(|entry| fs::read_to_string(entry.path()).ok())
+        .next_back()
+        .flatten();
+    Ok(Some(OnDisk {
+        skill_md,
+        others: entries.iter().any(|entry| entry.file_name() != "SKILL.md"),
+        not_a_folder: false,
+    }))
 }
 
 /// Each adapter's tool, whether its program is on `path`, and where
@@ -254,28 +262,36 @@ fn check_tool(
 ) -> io::Result<ToolSkills> {
     let program = a.program(runner);
     let found = crate::preflight::on_path(&program, path);
-    let mut tool = ToolSkills {
+    let folder = home.join(a.skills_dir());
+    // Where each shipped skill stands; none is looked for where the tool
+    // was not found.
+    let standings: Vec<(&'static str, Standing)> = if found {
+        SHIPPED
+            .iter()
+            .map(|skill| {
+                let on_disk = read_folder(&folder.join(skill.name))?;
+                Ok((skill.name, standing(skill, on_disk.as_ref())))
+            })
+            .collect::<io::Result<_>>()?
+    } else {
+        Vec::new()
+    };
+    let standing_as = |wanted: Standing| -> Vec<&'static str> {
+        standings
+            .iter()
+            .filter(|(_, s)| *s == wanted)
+            .map(|(name, _)| *name)
+            .collect()
+    };
+    Ok(ToolSkills {
         tool: a.name(),
         program,
         found,
         folder: a.skills_dir(),
-        missing: Vec::new(),
-        differs: Vec::new(),
-        blocked: Vec::new(),
-    };
-    if !found {
-        return Ok(tool);
-    }
-    let folder = home.join(a.skills_dir());
-    for skill in SHIPPED {
-        match standing(skill, read_folder(&folder.join(skill.name))?.as_ref()) {
-            Standing::Missing => tool.missing.push(skill.name),
-            Standing::Differs => tool.differs.push(skill.name),
-            Standing::NotAFolder => tool.blocked.push(skill.name),
-            Standing::Current => {}
-        }
-    }
-    Ok(tool)
+        missing: standing_as(Standing::Missing),
+        differs: standing_as(Standing::Differs),
+        blocked: standing_as(Standing::NotAFolder),
+    })
 }
 
 /// Write the shipped skill `name` into `tool`'s folder under `home`,
@@ -311,20 +327,18 @@ pub fn behind_line(tools: &[ToolSkills]) -> Option<String> {
 
 /// What is missing and what differs in a tool's folder, in words.
 pub fn standing_said(t: &ToolSkills) -> String {
-    let mut parts = Vec::new();
-    if !t.missing.is_empty() {
-        parts.push(format!("{} missing", t.missing.join(", ")));
-    }
-    if !t.differs.is_empty() {
-        parts.push(format!("{} not as shipped", t.differs.join(", ")));
-    }
-    if !t.blocked.is_empty() {
-        parts.push(format!(
-            "{} held by something that is not a folder",
-            t.blocked.join(", ")
-        ));
-    }
-    parts.join("; ")
+    let part = |names: &[&str], said: &str| {
+        (!names.is_empty()).then(|| format!("{} {said}", names.join(", ")))
+    };
+    [
+        part(&t.missing, "missing"),
+        part(&t.differs, "not as shipped"),
+        part(&t.blocked, "held by something that is not a folder"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("; ")
 }
 
 #[cfg(test)]

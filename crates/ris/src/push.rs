@@ -38,10 +38,9 @@ pub const REFLOG_FORMAT: &str = "--format=%H%x09%gd%x09%gs";
 pub fn reflog_entries(text: &str) -> Vec<Entry> {
     text.lines()
         .filter_map(|line| {
-            let mut parts = line.splitn(3, '\t');
-            let commit = parts.next()?.to_owned();
-            let selector = parts.next()?;
-            let message = parts.next().unwrap_or("");
+            let (commit, rest) = line.split_once('\t')?;
+            let (selector, message) = rest.split_once('\t').unwrap_or((rest, ""));
+            let commit = commit.to_owned();
             let at_secs = selector
                 .rsplit_once("@{")?
                 .1
@@ -63,10 +62,7 @@ pub fn reflog_entries(text: &str) -> Vec<Entry> {
 /// holds it, in milliseconds, and whether a push or a fetch made it.
 /// None where every entry holds it, so the entry that brought it is no
 /// longer in the reflog, or there is none.
-pub fn arrival(
-    entries: &[Entry],
-    mut holds: impl FnMut(&str) -> bool,
-) -> Option<(u64, PushSource)> {
+pub fn arrival(entries: &[Entry], holds: impl Fn(&str) -> bool) -> Option<(u64, PushSource)> {
     let first_without = entries.iter().position(|e| !holds(&e.commit))?;
     let brought = entries.get(first_without.checked_sub(1)?)?;
     let source = if brought.by_push {
