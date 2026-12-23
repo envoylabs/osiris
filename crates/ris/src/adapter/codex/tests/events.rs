@@ -495,3 +495,18 @@ fn a_run_whose_completed_turns_carry_no_usage_records_no_use() {
     .join("\n");
     assert_eq!(holding_nothing(&run), None);
 }
+
+/// The agent's messages are each counted once by id among the agent
+/// messages alone: an id first seen on an item of another type does not
+/// hide an agent message that carries it later.
+#[test]
+fn an_agent_message_is_counted_whatever_other_item_had_its_id_first() {
+    let records = [
+        r#"{"type":"item.started","item":{"id":"i","type":"reasoning","text":"hmm"}}"#,
+        r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hi"}}"#,
+        r#"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hi"}}"#,
+        r#"{"type":"item.completed","item":{"type":"agent_message","text":"no id"}}"#,
+    ]
+    .map(|l| serde_json::from_str::<Value>(l).unwrap());
+    assert_eq!(agent_messages(&records), 2);
+}

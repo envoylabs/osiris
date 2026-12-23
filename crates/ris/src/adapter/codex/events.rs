@@ -348,10 +348,22 @@ pub fn tool_uses_in(records: &[Value]) -> Vec<ToolUse> {
 /// order, each once by its `id`, the first event that carries it; an
 /// item with no id is one of its own.
 fn each_item_once(records: &[Value]) -> impl Iterator<Item = &Value> {
+    once_by_id(items_of(records))
+}
+
+/// The items of a run's `item.started` and `item.completed` events, in
+/// order, as many times as they are seen.
+fn items_of(records: &[Value]) -> impl Iterator<Item = &Value> {
     records
         .iter()
         .filter(|v| matches!(v["type"].as_str(), Some("item.started" | "item.completed")))
         .map(|v| &v["item"])
+}
+
+/// `items` each once by its `id`, the first that carries it; an item
+/// with no id is one of its own.
+fn once_by_id<'a>(items: impl Iterator<Item = &'a Value>) -> impl Iterator<Item = &'a Value> {
+    items
         .enumerate()
         .unique_by(|(at, item)| item["id"].as_str().ok_or(*at))
         .map(|(_, item)| item)
@@ -470,11 +482,9 @@ fn worked(records: &[Value], holding: &BTreeSet<ItemId>) -> ShareTo {
 }
 
 /// The agent's messages in a run: its `agent_message` items, each once
-/// by its `id`, an item with none counted where it is seen.
+/// by its `id` among them, an item with none counted where it is seen.
 fn agent_messages(records: &[Value]) -> u64 {
-    each_item_once(records)
-        .filter(|item| item["type"] == "agent_message")
-        .count() as u64
+    once_by_id(items_of(records).filter(|item| item["type"] == "agent_message")).count() as u64
 }
 
 #[cfg(test)]

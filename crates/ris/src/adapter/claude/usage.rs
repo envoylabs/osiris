@@ -20,7 +20,7 @@
 //!   command that exited with an error, a refused `ris claim` among
 //!   them).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use itertools::Itertools;
 use ris_core::ids::ItemId;
@@ -147,8 +147,8 @@ fn walk<'a>(records: &'a [Value], holding: &BTreeSet<ItemId>) -> Walk<'a> {
 
 /// The item calls that succeeded, in order, each with the position of
 /// the `user` line whose result shows it: a call is one an `assistant`
-/// line before that line made, by the tool use's id, the first line that
-/// made it where several did.
+/// line before that line made, by the tool use's id, the last line before
+/// it that made it where several did.
 fn item_changes<'a>(
     assistant: impl Iterator<Item = (usize, &'a Value)>,
     user: impl Iterator<Item = (usize, &'a Value)>,
@@ -160,22 +160,21 @@ fn item_changes<'a>(
                 .map(move |(id, made)| (at, id, made))
         })
         .collect();
-    // Collected last to first, so that the first line to make a call is
-    // the one kept for its id.
-    let calls: BTreeMap<&str, (usize, &[ItemCall])> = ordered
-        .iter()
-        .rev()
-        .map(|(at, id, made)| (*id, (*at, made.as_slice())))
-        .collect();
+    let made_before = |id: &str, at: usize| {
+        ordered
+            .iter()
+            .rev()
+            .find(|(made_at, made_id, _)| *made_id == id && *made_at < at)
+            .map(|(_, _, made)| made.as_slice())
+    };
     user.flat_map(|(at, v)| {
         tool_results(&v["message"])
             .into_iter()
             .flat_map(|(id, output, flagged)| {
-                calls
-                    .get(id)
-                    .filter(|(made_at, _)| *made_at < at)
+                made_before(id, at)
                     .into_iter()
-                    .flat_map(|(_, made)| made.iter().copied())
+                    .flatten()
+                    .copied()
                     .filter(move |c| c.succeeded(&output, flagged))
                     .collect::<Vec<_>>()
             })
