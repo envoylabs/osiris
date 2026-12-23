@@ -1230,7 +1230,6 @@
             "Claim",
             "Decide",
             "MergeRefused",
-            "SupervisorEnded",
             "Done",
             "Merge",
             "MessageSend",
@@ -1284,6 +1283,16 @@
         {
           "const": "MergeLeft",
           "description": "Recording that a merge asked for left the line, neither made nor\nrefused for a recorded reason.",
+          "type": "string"
+        },
+        {
+          "const": "SupervisorStarted",
+          "description": "Recording a supervisor taking the lock for its first round.",
+          "type": "string"
+        },
+        {
+          "const": "SupervisorEnded",
+          "description": "Recording the reason a supervisor exited.",
           "type": "string"
         },
         {
@@ -8323,6 +8332,20 @@
         },
         {
           "additionalProperties": false,
+          "description": "A supervisor acquired the lock for its first round.",
+          "properties": {
+            "event": {
+              "const": "supervisor_started",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A supervisor ended for the recorded reason.",
           "properties": {
             "event": {
@@ -8331,6 +8354,15 @@
             },
             "reason": {
               "$ref": "#/$defs/SupervisorEnd"
+            },
+            "started": {
+              "description": "Sequence of this supervisor's start, when recorded.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9628,6 +9660,17 @@
           ],
           "description": "Latest recorded exit when the supervisor is down."
         },
+        "latest_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SupervisorRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest recorded lock owner while down, with its own exit if recorded."
+        },
         "queued": {
           "description": "The seats the supervisor starts that neither run nor are paused\nand have something in their queue, in the configuration's order:\nwork that waits for a seat to be started, which `ris up` starts.",
           "items": {
@@ -9667,6 +9710,32 @@
           "type": "object"
         }
       ]
+    },
+    "SupervisorRun": {
+      "properties": {
+        "end": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SupervisorEnd"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The matching exit, or null if none was recorded."
+        },
+        "started": {
+          "description": "Sequence of the owner's start event.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "started",
+        "end"
+      ],
+      "type": "object"
     },
     "TakenDecision": {
       "description": "A decision taken, with its case: what `ris eli5 --json` gives for it,\nand when it was taken.",

@@ -198,8 +198,13 @@ pub enum Structure {
         item: ItemId,
         seat: AgentName,
     },
+    /// A supervisor acquired the lock for its first round.
+    SupervisorStarted,
     /// A supervisor ended for the recorded reason.
     SupervisorEnded {
+        /// Sequence of this supervisor's start, when recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<u64>,
         reason: crate::primitives::SupervisorEnd,
     },
     /// A merge that was asked for left the line of merges with the

@@ -272,6 +272,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::SetupFault
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
+        | CommandKind::SupervisorStarted
         | CommandKind::SupervisorEnded
         | CommandKind::MergeLeft
         | CommandKind::WorkBegin

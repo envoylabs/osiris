@@ -40,6 +40,9 @@ pub enum CommandKind {
     /// Recording that a merge asked for left the line, neither made nor
     /// refused for a recorded reason.
     MergeLeft,
+    /// Recording a supervisor taking the lock for its first round.
+    SupervisorStarted,
+    /// Recording the reason a supervisor exited.
     SupervisorEnded,
     /// Recording that a worker began an item's checks or its merge.
     WorkBegin,
@@ -137,6 +140,7 @@ impl CommandKind {
         Self::MergeChecked,
         Self::MergeAsked,
         Self::MergeLeft,
+        Self::SupervisorStarted,
         Self::SupervisorEnded,
         Self::WorkBegin,
         Self::PhasePushed,

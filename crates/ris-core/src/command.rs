@@ -255,7 +255,11 @@ pub enum Command {
     MergeLeft {
         item: ItemId,
     },
+    /// Record that a supervisor acquired the lock for its first round.
+    SupervisorStarted,
+    /// Record an exit, linked to the lock owner's start when known.
     SupervisorEnded {
+        started: Option<u64>,
         reason: SupervisorEnd,
     },
     /// Record that a worker began the work of `by`'s `ris done` or `ris
@@ -553,6 +557,7 @@ impl Command {
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
             Self::MergeAsked { .. } => CommandKind::MergeAsked,
             Self::MergeLeft { .. } => CommandKind::MergeLeft,
+            Self::SupervisorStarted => CommandKind::SupervisorStarted,
             Self::SupervisorEnded { .. } => CommandKind::SupervisorEnded,
             Self::WorkBegin { .. } => CommandKind::WorkBegin,
             Self::PhasePushed { .. } => CommandKind::PhasePushed,
@@ -950,9 +955,13 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             })])
         }
 
-        Command::SupervisorEnded { reason } => Ok(vec![Effect::new(Structure::SupervisorEnded {
-            reason: *reason,
-        })]),
+        Command::SupervisorStarted => Ok(vec![Effect::new(Structure::SupervisorStarted)]),
+        Command::SupervisorEnded { started, reason } => {
+            Ok(vec![Effect::new(Structure::SupervisorEnded {
+                started: *started,
+                reason: *reason,
+            })])
+        }
 
         Command::MergeLeft { item } => {
             if !state.items.contains_key(item) {

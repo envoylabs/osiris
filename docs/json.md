@@ -114,7 +114,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   event, `supervisor.last_end` gives the latest such event’s `reason`. Its value
   is `nothing_left`, `another_alive`, `handed_over`, or an object with `error`
   set to the CLI error kind. The installed ris records a handover when it takes
-  over. If an error prevents the log write itself, the supervisor reports the
+  over. While down, `supervisor.latest_run` identifies the most recent lock owner
+  by its `started` event sequence and gives its matching `end`, or `null` if
+  it ended without a record. An exit by a competing supervisor still updates
+  `last_end`. Logs without a recorded start omit `latest_run`.
+  If an error prevents the log write itself, the supervisor reports the
   failed write on its error output. `next_phase` is `null`
   with a phase open; with none open it is the `phase` that opens next
   and the `items` tagged for it. `phase_state` is where the open

@@ -100,13 +100,13 @@ fn each_final_round_records_its_reason_and_only_a_completed_handover_is_recorded
     let root = project("exit-record");
     let p = Project::open(&root).unwrap();
     let (lock, held) = own_lock(&root);
-    super::supervise(&p, &Actor::Person, true).unwrap();
+    super::supervise(&p, &Actor::Person, true, None).unwrap();
     let log = p.load().unwrap();
     let reasons: Vec<_> = log
         .log
         .iter()
         .filter_map(|event| match event.structure {
-            ris_core::event::Structure::SupervisorEnded { reason } => Some(reason),
+            ris_core::event::Structure::SupervisorEnded { reason, .. } => Some(reason),
             _ => None,
         })
         .collect();
@@ -123,6 +123,48 @@ fn each_final_round_records_its_reason_and_only_a_completed_handover_is_recorded
         ris::status::supervisor_line(&status)
             .contains("last recorded exit: another supervisor was alive")
     );
+}
+
+#[test]
+fn only_the_latest_lock_owners_exit_explains_why_it_is_down() {
+    use ris_core::primitives::{ErrorKind, SupervisorEnd};
+
+    let root = project("missing-exit");
+    let p = Project::open(&root).unwrap();
+    super::supervise(&p, &Actor::Person, false, None).unwrap();
+    let status = || ris::status::supervisor(&p, &p.load().unwrap());
+    let first = status().latest_run.unwrap();
+    assert_eq!(first.end, Some(SupervisorEnd::NothingLeft));
+    assert!(
+        ris::status::supervisor_line(&status()).contains("last recorded exit: nothing left to do")
+    );
+
+    record(&root, &Command::SupervisorStarted).unwrap();
+    record(
+        &root,
+        &Command::SupervisorEnded {
+            started: Some(first.started),
+            reason: SupervisorEnd::NothingLeft,
+        },
+    )
+    .unwrap();
+    let missing = status();
+    assert_eq!(missing.last_end, Some(SupervisorEnd::NothingLeft));
+    assert!(ris::status::supervisor_line(&missing).ends_with("ended with no record"));
+    let start = missing.latest_run.unwrap();
+    assert_eq!(start.end, None);
+    for (reason, line) in [
+        (SupervisorEnd::Error(ErrorKind::Store), "error (store)"),
+        (
+            SupervisorEnd::HandedOver,
+            "handed over to the installed ris",
+        ),
+    ] {
+        record(&root, &Command::SupervisorStarted).unwrap();
+        let started = Some(status().latest_run.unwrap().started);
+        record(&root, &Command::SupervisorEnded { started, reason }).unwrap();
+        assert!(ris::status::supervisor_line(&status()).ends_with(line));
+    }
 }
 
 /// The supervisor says it started once: the round after a carry-on owns

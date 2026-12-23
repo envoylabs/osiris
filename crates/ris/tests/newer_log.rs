@@ -425,11 +425,19 @@ fn a_seat_whose_stop_cannot_be_recorded_is_carried_on_by_the_installed_program()
     common::until("rook's run started", || {
         !rig.events("run_started").is_empty()
     });
+    let started = rig.events("supervisor_started")[0]["seq"].as_u64().unwrap();
     let seq = rig.plant();
     // The supervisor, woken by the planted event, gives way to the
     // installed ris too, with its own arguments: it carries on from the
     // log.
-    assert_eq!(rig.handed_over("supervise"), ["--handed-over", "supervise"]);
+    assert_eq!(
+        rig.handed_over("supervise"),
+        [
+            "--handed-over",
+            "supervise",
+            &format!("--started={started}")
+        ]
+    );
     fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
     let handed = rig.handed_over("seat");
     assert_eq!(

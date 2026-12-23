@@ -909,10 +909,21 @@ pub struct Supervisor {
     /// Latest recorded exit when the supervisor is down.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_end: Option<SupervisorEnd>,
+    /// Latest recorded lock owner while down, with its own exit if recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_run: Option<SupervisorRun>,
     /// The seats the supervisor starts that neither run nor are paused
     /// and have something in their queue, in the configuration's order:
     /// work that waits for a seat to be started, which `ris up` starts.
     pub queued: Vec<Queued>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct SupervisorRun {
+    /// Sequence of the owner's start event.
+    pub started: u64,
+    /// The matching exit, or null if none was recorded.
+    pub end: Option<SupervisorEnd>,
 }
 
 /// A seat with something in its queue and no run.
@@ -934,15 +945,38 @@ pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
         due: crate::supervise::due(l, &seats, &waiting, &busy),
         queued: queued(l, &seats),
         alive,
+        latest_run: if alive { None } else { latest_run(l) },
         last_end: if alive {
             None
         } else {
             l.log.iter().rev().find_map(|event| match event.structure {
-                Structure::SupervisorEnded { reason } => Some(reason),
+                Structure::SupervisorEnded { reason, .. } => Some(reason),
                 _ => None,
             })
         },
     }
+}
+
+fn latest_run(l: &Loaded) -> Option<SupervisorRun> {
+    let started = l
+        .log
+        .iter()
+        .rev()
+        .find(|event| matches!(event.structure, Structure::SupervisorStarted))?
+        .seq;
+    let end = l
+        .log
+        .iter()
+        .rev()
+        .take_while(|event| event.seq > started)
+        .find_map(|event| match event.structure {
+            Structure::SupervisorEnded {
+                started: Some(seq),
+                reason,
+            } if seq == started => Some(reason),
+            _ => None,
+        });
+    Some(SupervisorRun { started, end })
 }
 
 /// Each of `seats` that neither runs nor is paused, with what its queue
@@ -979,14 +1013,25 @@ pub fn supervisor_line(s: &Supervisor) -> String {
         (false, true, []) => format!("{UNSTARTED}\n  next: `ris up` brings it back"),
         (false, false, []) => "supervisor: not running; `ris up` starts it".to_owned(),
     };
-    match s.last_end {
+    let reason = match &s.latest_run {
+        Some(SupervisorRun { end: None, .. }) => {
+            return format!("{line}\n  supervisor ended with no record");
+        }
+        Some(run) => run.end,
+        None => s.last_end,
+    };
+    match reason {
         None => line,
         Some(reason) => {
             let why = match reason {
                 SupervisorEnd::NothingLeft => "nothing left to do".to_owned(),
                 SupervisorEnd::AnotherAlive => "another supervisor was alive".to_owned(),
                 SupervisorEnd::HandedOver => "handed over to the installed ris".to_owned(),
-                SupervisorEnd::Error(kind) => format!("error ({kind:?})"),
+                SupervisorEnd::Error(kind) => {
+                    let name =
+                        serde_json::to_value(kind).expect("error kinds serialize as strings");
+                    format!("error ({})", name.as_str().expect("unit variant"))
+                }
             };
             format!("{line}\n  last recorded exit: {why}")
         }

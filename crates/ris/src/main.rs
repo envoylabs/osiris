@@ -185,7 +185,11 @@ enum Cmd {
     /// over the log: `ris up` starts it in the background where none is
     /// alive. Not run by hand.
     #[command(hide = true)]
-    Supervise,
+    Supervise {
+        /// Start event of the process handing supervision to this build.
+        #[arg(long, hide = true, requires = "handed_over")]
+        started: Option<u64>,
+    },
     /// A seat's latest run output, as text. With no seat, every seat's,
     /// each line prefixed with its seat.
     Logs {
@@ -1423,7 +1427,9 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             at_commit,
             now,
         } => cmd::up::down(p, actor, seats, cmd::up::stop_at(*at_commit, *now)),
-        Cmd::Supervise => cmd::supervise::supervise(p, actor, cli.handed_over),
+        Cmd::Supervise { started } => {
+            cmd::supervise::supervise(p, actor, cli.handed_over, *started)
+        }
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),
             None => cmd::logs::logs_all(p, *follow, json),

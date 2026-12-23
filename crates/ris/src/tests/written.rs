@@ -323,6 +323,7 @@ pub(crate) fn never_run(l: &Loaded, seats: &[(&str, Role)]) -> Reads {
         reviewed: false,
         supervisor: Supervisor {
             last_end: None,
+            latest_run: None,
             alive: false,
             due: false,
             queued: Vec::new(),
