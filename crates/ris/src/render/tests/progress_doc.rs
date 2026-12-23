@@ -15,6 +15,7 @@ use crate::config::Role;
 use crate::page_schema::validate_page;
 use crate::project::Loaded;
 use crate::render::{Held, inbox, summary};
+use crate::style::Styling;
 use crate::written::{
     add, agent, checked, claim, depending, done, loaded, never_run, open, raise, retire, seat, text,
 };
@@ -49,7 +50,15 @@ fn document(l: &Loaded) -> Value {
 
 /// The person's `ris summary --json`, for the same seats.
 fn summary_data(l: &Loaded) -> Value {
-    summary(l, &Actor::Person, false, Vec::new(), never_run(l, SEATS)).json
+    summary(
+        l,
+        &Actor::Person,
+        false,
+        Vec::new(),
+        never_run(l, SEATS),
+        Styling::PLAIN,
+    )
+    .json
 }
 
 /// The ids of a list of records, by `key`.
@@ -136,7 +145,15 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
     for key in ["phase_state", "seats", "graph"] {
         assert_eq!(doc[key], summary[key], "{key}");
     }
-    let queue = inbox(&l, &Actor::Person, false, Vec::new(), &Held::default()).json;
+    let queue = inbox(
+        &l,
+        &Actor::Person,
+        false,
+        Vec::new(),
+        &Held::default(),
+        Styling::PLAIN,
+    )
+    .json;
     assert_eq!(doc["decisions"], queue["decisions"]);
     assert_eq!(ids(&doc["decisions"], "id"), ["D-1"]);
     assert_eq!(doc["phase"]["id"], "P-1");

@@ -40,7 +40,7 @@ fn an_item_with_no_exact_share_has_no_value_where_the_tool_reports_none() {
 
 /// `ris show <id>` as the person reads it.
 fn shown(l: &Loaded, id: &str) -> Output {
-    show(l, id, &Actor::Person).unwrap()
+    show(l, id, &Actor::Person, crate::style::Styling::PLAIN).unwrap()
 }
 
 /// Two items retired in one command each show the one reason, in the

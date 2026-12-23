@@ -10,6 +10,7 @@ use ris_core::primitives::DecisionClass;
 use super::{Held, eli5, inbox, show, summary};
 use crate::config::Role;
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{after, agent, decide, loaded, never_run, open, raise, text};
 
 /// heron's substantive decision D-1, about no item, in an open phase.
@@ -48,7 +49,7 @@ fn explained() -> Loaded {
 
 /// `ris eli5 D-1` in `l`.
 fn case(l: &Loaded) -> super::Output {
-    eli5(l, &l.state.decisions[&DecisionId(1)])
+    eli5(l, &l.state.decisions[&DecisionId(1)], Styling::PLAIN)
 }
 
 #[test]
@@ -106,12 +107,20 @@ fn eli5_gives_the_whole_case_in_words_and_in_its_data() {
 fn the_inbox_and_the_summary_point_at_the_case_and_do_not_give_it() {
     let l = explained();
     let person = Actor::Person;
-    let queue = inbox(&l, &person, false, Vec::new(), &Held::default()).text;
+    let queue = inbox(
+        &l,
+        &person,
+        false,
+        Vec::new(),
+        &Held::default(),
+        Styling::PLAIN,
+    )
+    .text;
     assert!(queue.contains("the full case: ris eli5 D-1"), "{queue}");
     assert!(!queue.contains("fast appends"), "no pros and cons: {queue}");
 
     let seats = never_run(&l, &[("heron", Role::Lead), ("wren", Role::Auditor)]);
-    let text = summary(&l, &person, false, Vec::new(), seats).text;
+    let text = summary(&l, &person, false, Vec::new(), seats, Styling::PLAIN).text;
     assert!(text.contains("1 open decision(s) in all"), "{text}");
     assert!(
         text.contains(
@@ -132,7 +141,9 @@ fn the_inbox_and_the_summary_point_at_the_case_and_do_not_give_it() {
 fn a_phase_is_shown_by_its_id_typed_with_or_without_the_hyphen() {
     let l = raised();
     for typed in ["P1", "p-1", "P-1"] {
-        let shown = show(&l, typed, &Actor::Person).unwrap().text;
+        let shown = show(&l, typed, &Actor::Person, Styling::PLAIN)
+            .unwrap()
+            .text;
         assert!(shown.starts_with("P-1"), "{typed}: {shown}");
     }
 }

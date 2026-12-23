@@ -333,7 +333,14 @@ fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
     // Mutable by interface: `super::merge` takes the project as
     // `ris::project::Project::run` does, to append to the store.
     let mut opened = ris::project::Project::open(&p.root).unwrap();
-    super::merge(&mut opened, item, Some(&full[..7]), None).expect("the merge lands");
+    super::merge(
+        &mut opened,
+        item,
+        Some(&full[..7]),
+        None,
+        ris::style::Styling::PLAIN,
+    )
+    .expect("the merge lands");
     let recorded: Vec<String> = p
         .load()
         .unwrap()

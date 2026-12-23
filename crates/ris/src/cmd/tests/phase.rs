@@ -212,6 +212,7 @@ fn close_unreviewed(p: &mut Project) -> Result<ris::render::Output, CliError> {
         &ris::reviews::skipped(true, [false; 3]),
         true,
         None,
+        ris::style::Styling::PLAIN,
     )
 }
 
@@ -225,12 +226,21 @@ fn a_close_is_refused_without_its_reviews_or_naming_a_merge_made_elsewhere() {
     // project so.
     let mut p = own::project("phase-close-refused");
     own::open(&p, "the work");
-    let why = refused(&mut p, |p| super::close(p, true, &[], true, None));
+    let why = refused(&mut p, |p| {
+        super::close(p, true, &[], true, None, ris::style::Styling::PLAIN)
+    });
     assert!(why.contains("refused: P-1 has had no "), "{why}");
 
     let all = ris::reviews::skipped(true, [false; 3]);
     let why = refused(&mut p, |p| {
-        super::close(p, true, &all, true, Some("abc123"))
+        super::close(
+            p,
+            true,
+            &all,
+            true,
+            Some("abc123"),
+            ris::style::Styling::PLAIN,
+        )
     });
     assert!(
         why.contains("refused: --merged-at names a merge made elsewhere"),

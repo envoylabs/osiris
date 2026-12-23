@@ -11,7 +11,7 @@ use super::{
 };
 use crate::project::Loaded;
 use crate::schema;
-use crate::style;
+use crate::style::Styling;
 
 /// The open phase's state, counted, and said in one line: what
 /// `ris summary` opens with. `running` is the seats whose agent is
@@ -242,6 +242,7 @@ pub fn summary(
     all: bool,
     checks: Vec<String>,
     reads: crate::status::Reads,
+    styling: Styling,
 ) -> Output {
     use crate::graph::Node;
     let crate::status::Reads {
@@ -261,9 +262,9 @@ pub fn summary(
     );
     // The summary reads no git: a seat's done item is shown with its
     // commit as not known, which `ris inbox` reads.
-    let (queue_text, queue) = inbox_in(l, actor, scope, all, &Default::default());
-    let (rep_text, rep) = report_in(l, scope);
-    let (rdy_text, rdy) = ready_in(l, scope);
+    let (queue_text, queue) = inbox_in(l, actor, scope, all, &Default::default(), styling);
+    let (rep_text, rep) = report_in(l, scope, styling);
+    let (rdy_text, rdy) = ready_in(l, scope, styling);
     let graph = crate::graph::Graph::of_scope(l, scope);
     // Unsettled work left out: items not merged, superseded or retired
     // and decisions open or sent back that are outside the scope and not
@@ -317,13 +318,13 @@ pub fn summary(
     let text = if all {
         format!(
             "{}\n{}\n\n{}\n{}\n\n{}\n{}\n\n{}\n{}",
-            style::header("== decisions =="),
+            styling.header("== decisions =="),
             queue_text,
-            style::header("== what waits on what =="),
+            styling.header("== what waits on what =="),
             graph.draw(l),
-            style::header("== report =="),
+            styling.header("== report =="),
             rep_text,
-            style::header("== ready =="),
+            styling.header("== ready =="),
             rdy_text
         )
     } else if let Some(phase) = l.state.open_phase() {
@@ -394,7 +395,7 @@ pub fn summary(
             counts_line,
             standing,
             format!("\n{}\n", graph.draw(l)),
-            style::dim(&foot),
+            styling.dim(&foot),
         ]
         .concat()
     } else {
@@ -407,7 +408,7 @@ pub fn summary(
                 items.len(),
                 items
                     .iter()
-                    .map(|i| format!("  {}\n", item_line(l, i)))
+                    .map(|i| format!("  {}\n", item_line(l, i, styling)))
                     .collect::<String>()
             ),
             None => String::new(),

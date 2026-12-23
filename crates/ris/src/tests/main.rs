@@ -745,7 +745,7 @@ fn a_failure_s_envelope_names_its_kind_and_what_a_client_acts_on() {
     );
     assert!(error["next"].is_string(), "{error}");
 
-    let other = crate::cmd::view::show(&p, &Actor::Person, "banana")
+    let other = crate::cmd::view::show(&p, &Actor::Person, "banana", ris::style::Styling::PLAIN)
         .err()
         .expect("no record is named banana");
     assert_eq!(super::exit_code(&other), 1);
@@ -823,7 +823,12 @@ fn a_command_refused_to_an_advisor_writes_nothing() {
     let as_ = |actor: &Actor, args: &[&str]| {
         let cli =
             <crate::Cli as clap::Parser>::try_parse_from([&["ris"][..], args].concat()).unwrap();
-        super::run_as(&cli, ris::project::Project::open(&p.root).unwrap(), actor)
+        super::run_as(
+            &cli,
+            ris::project::Project::open(&p.root).unwrap(),
+            actor,
+            ris::style::Styling::PLAIN,
+        )
     };
     // An open decision about I-1, which the person could take, so that a
     // decide refused to the advisor is a write held back. A substantive

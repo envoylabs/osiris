@@ -18,6 +18,7 @@ use ris_core::primitives::StopAt;
 use super::{Held, Output, inbox, show, work_unrecorded};
 use crate::project::Loaded;
 use crate::status::in_hand_of;
+use crate::style::Styling;
 use crate::written::{add, after, agent, claim, done, loaded, open, seat};
 
 /// A phase open with one item, claimed by rook.
@@ -61,7 +62,7 @@ fn held_back() -> Held {
 
 /// `ris inbox` as `name`, given `held`.
 fn inbox_of(l: &Loaded, name: &str, held: &Held) -> Output {
-    inbox(l, &agent(name), false, Vec::new(), held)
+    inbox(l, &agent(name), false, Vec::new(), held, Styling::PLAIN)
 }
 
 #[test]
@@ -83,7 +84,9 @@ fn a_claimed_item_is_held_with_what_finishes_it() {
 fn a_done_item_not_merged_is_held_until_its_merge() {
     let l = done_not_merged();
     assert_eq!(
-        show(&l, "I-1", &ris_core::ids::Actor::Person).unwrap().json["state"],
+        show(&l, "I-1", &ris_core::ids::Actor::Person, Styling::PLAIN)
+            .unwrap()
+            .json["state"],
         "done"
     );
 
@@ -183,7 +186,7 @@ fn a_done_item_of_a_closed_phase_is_not_held() {
     nothing_held(&next, "in the phase after");
     assert_eq!(next.state.open_phase().map(|p| p.id), Some(PhaseId(2)));
     assert_eq!(
-        show(&next, "I-1", &ris_core::ids::Actor::Person)
+        show(&next, "I-1", &ris_core::ids::Actor::Person, Styling::PLAIN)
             .unwrap()
             .json["state"],
         "done",

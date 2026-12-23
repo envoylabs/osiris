@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::{Scope, audit_queue};
 use crate::config::SpotScope;
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{add, after, agent, claim, done, loaded_with, open, seat, text};
 
 const P1: PhaseId = PhaseId(1);
@@ -19,7 +20,13 @@ const P1: PhaseId = PhaseId(1);
 /// wren's queue, with the spot check due as the shell passes it to an
 /// auditor: what the loaded log says is due.
 fn queue(l: &Loaded) -> (String, Value) {
-    let out = audit_queue(l, &agent("wren"), Scope::Open(Some(P1)), l.spot_check_due);
+    let out = audit_queue(
+        l,
+        &agent("wren"),
+        Scope::Open(Some(P1)),
+        l.spot_check_due,
+        Styling::PLAIN,
+    );
     (out.text, out.json)
 }
 

@@ -4,6 +4,7 @@
 //! tested there.
 
 use ris::project::{CliError, Project};
+use ris::style::Styling;
 use ris_core::Refusal;
 use ris_core::ids::{ActionId, Actor, AgentName, ItemId};
 use ris_core::primitives::{ActionState, ItemState};
@@ -111,7 +112,7 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
 
     // The person's summary runs the checks first and opens with what
     // they did.
-    let summary = crate::cmd::view::summary(&mut p, &Actor::Person, false).unwrap();
+    let summary = crate::cmd::view::summary(&mut p, &Actor::Person, false, Styling::PLAIN).unwrap();
     assert!(
         summary
             .text
@@ -129,7 +130,7 @@ fn an_action_s_check_closes_it_at_the_person_s_check_in_once_it_passes() {
     }
     assert_eq!(l.state.items[&ItemId(1)].state, ItemState::Ready);
     // The person's inbox runs them too, and finds nothing more to run.
-    let inbox = crate::cmd::message::inbox(&mut p, &Actor::Person, false).unwrap();
+    let inbox = crate::cmd::message::inbox(&mut p, &Actor::Person, false, Styling::PLAIN).unwrap();
     assert_eq!(
         inbox.json["checks"],
         serde_json::json!([]),
@@ -179,7 +180,7 @@ fn a_check_that_runs_past_its_limit_does_not_pass_yet() {
         ActionState::Open
     );
     // The person's summary runs it again and says the same.
-    let summary = crate::cmd::view::summary(&mut p, &Actor::Person, false).unwrap();
+    let summary = crate::cmd::view::summary(&mut p, &Actor::Person, false, Styling::PLAIN).unwrap();
     assert!(
         summary
             .text

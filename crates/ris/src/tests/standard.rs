@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::render;
+use crate::style::Styling;
 use crate::written::{after, agent, explain, loaded, open, raise, read, seat};
 
 const P1: PhaseId = PhaseId(1);
@@ -247,7 +248,13 @@ fn a_phase_with_no_decision_of_a_seat_s_says_so_in_its_one_line() {
 #[test]
 fn an_auditor_s_queue_lists_the_decisions_it_has_to_read_and_not_nothing_to_review() {
     let l = second_phase();
-    let out = render::audit_queue(&l, &agent("wren"), render::Scope::Open(Some(P2)), None);
+    let out = render::audit_queue(
+        &l,
+        &agent("wren"),
+        render::Scope::Open(Some(P2)),
+        None,
+        Styling::PLAIN,
+    );
     assert_eq!(
         out.json["decisions_to_read"],
         json!([{"decision": "D-3", "raised_by": "rook", "explained": true}])
@@ -259,7 +266,13 @@ fn an_auditor_s_queue_lists_the_decisions_it_has_to_read_and_not_nothing_to_revi
          each point it fails"
     );
     // The person's queue of reviews holds no decision to read.
-    let person = render::audit_queue(&l, &Actor::Person, render::Scope::Open(Some(P2)), None);
+    let person = render::audit_queue(
+        &l,
+        &Actor::Person,
+        render::Scope::Open(Some(P2)),
+        None,
+        Styling::PLAIN,
+    );
     assert_eq!(person.json["decisions_to_read"], json!([]));
     assert_eq!(person.text, "nothing to review");
 }

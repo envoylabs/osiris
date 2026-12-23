@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::brief::{BRIEF_MAX, BRIEF_MESSAGES, Rules, brief};
 use super::{Held, MESSAGE_START, Output, inbox, show};
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{add, after, agent, claim, loaded, open, retire, send};
 
 /// The built-in rules, as the brief names them in a project with no
@@ -33,12 +34,19 @@ fn ids(v: &Value) -> Vec<&str> {
 /// `ris inbox` as the seat `name`, with `--all` where `every`, for a
 /// seat whose hand has nothing git is asked about.
 fn inbox_of(l: &Loaded, name: &str, every: bool) -> Output {
-    inbox(l, &agent(name), every, Vec::new(), &Held::default())
+    inbox(
+        l,
+        &agent(name),
+        every,
+        Vec::new(),
+        &Held::default(),
+        Styling::PLAIN,
+    )
 }
 
 /// `ris show <id>` as `reader`.
 fn shown(l: &Loaded, id: &str, reader: &Actor) -> Output {
-    show(l, id, reader).unwrap()
+    show(l, id, reader, Styling::PLAIN).unwrap()
 }
 
 /// heron is sent many messages in P-1, about an item that is then

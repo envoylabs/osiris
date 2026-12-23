@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::{decisions, eli5};
 use crate::page_schema::validate_page;
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{add, after, after_removed, agent, claim, decide, loaded, open, raise, text};
 
 /// The document of `l` as the library builds it, built at the time 7,
@@ -98,7 +99,7 @@ fn the_document_holds_every_decision_taken_with_its_case() {
 
     // Each is what `ris eli5` gives of it, and says when it was taken.
     for (t, n) in taken.iter().zip([4, 3, 2, 1]) {
-        let case = eli5(&l, &l.state.decisions[&DecisionId(n)]).json;
+        let case = eli5(&l, &l.state.decisions[&DecisionId(n)], Styling::PLAIN).json;
         assert_eq!(t["decision"], case["decision"], "D-{n}");
         assert_eq!(t["explanation"], case["explanation"], "D-{n}");
         assert!(t["taken_at"].as_u64() > Some(0), "D-{n}");

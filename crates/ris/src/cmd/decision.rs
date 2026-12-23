@@ -19,13 +19,17 @@ use crate::{
     DecisionWording,
 };
 
-/// `ris eli5`: a decision's full case.
-pub(crate) fn eli5(p: &Project, decision: DecisionId) -> Result<Output, CliError> {
+/// `ris eli5`: a decision's full case, written with `styling`.
+pub(crate) fn eli5(
+    p: &Project,
+    decision: DecisionId,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
     let l = p.load()?;
     let d = l.state.decisions.get(&decision).ok_or(CliError::Refused(
         ris_core::Refusal::UnknownDecision(decision),
     ))?;
-    Ok(render::eli5(&l, d))
+    Ok(render::eli5(&l, d, styling))
 }
 
 /// `ris decision explain`: attach the full case to an open decision.
@@ -337,12 +341,17 @@ pub(crate) fn followed(
 }
 
 /// `ris decide` with no decision: walk the queue of open substantive
-/// decisions, or with `json` print it.
-pub(crate) fn queue(p: &mut Project, actor: &Actor, json: bool) -> Result<Output, CliError> {
+/// decisions, written with `styling`, or with `json` print it.
+pub(crate) fn queue(
+    p: &mut Project,
+    actor: &Actor,
+    json: bool,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
     if json {
         Ok(ris::decide::queue_output(&p.load()?))
     } else {
-        ris::decide::walk_stdin(p, actor)
+        ris::decide::walk_stdin(p, actor, styling)
     }
 }
 

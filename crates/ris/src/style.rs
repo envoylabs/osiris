@@ -3,35 +3,112 @@
 //! Styling is on when stdout is a terminal, `NO_COLOR` is unset and the
 //! output is text rather than JSON; otherwise every helper returns its
 //! input unchanged, so transcripts and pipes stay plain. The choice is
-//! made once by the binary and read everywhere through [`on`].
+//! a [`Styling`], made by the binary where it reads the command line
+//! and passed to each part that prints in colour: nothing remembers it.
 
 use std::io::IsTerminal;
-use std::sync::OnceLock;
 
 use anstyle::{AnsiColor, Style};
 
-static ENABLED: OnceLock<bool> = OnceLock::new();
-
-/// Decide once. `json` forces plain output.
-pub fn init(json: bool) {
-    let on = !json && std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal();
-    let _ = ENABLED.set(on);
+/// Whether what is printed is coloured. It is a value handed down, not
+/// a setting read from anywhere, so a function that prints in colour
+/// says so in its signature and a test chooses either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Styling {
+    on: bool,
 }
 
-/// Whether styling is on. Plain until [`init`] has run.
-pub fn on() -> bool {
-    ENABLED.get().copied().unwrap_or(false)
-}
+impl Styling {
+    /// No colour: what a pipe, a file, JSON output and a test that reads
+    /// the words are given.
+    pub const PLAIN: Styling = Styling { on: false };
 
-fn paint(style: Style, s: &str) -> String {
-    paint_if(on(), style, s)
-}
+    /// Colour: what a terminal is given.
+    pub const COLOURED: Styling = Styling { on: true };
 
-fn paint_if(on: bool, style: Style, s: &str) -> String {
-    if on {
-        format!("{style}{s}{style:#}")
-    } else {
-        s.to_owned()
+    /// The choice for this process's stdout. `json` forces plain output.
+    pub fn for_stdout(json: bool) -> Styling {
+        Styling {
+            on: !json && std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal(),
+        }
+    }
+
+    /// Whether styling is on.
+    pub fn on(self) -> bool {
+        self.on
+    }
+
+    fn paint(self, style: Style, s: &str) -> String {
+        if self.on {
+            format!("{style}{s}{style:#}")
+        } else {
+            s.to_owned()
+        }
+    }
+
+    /// `s` in `seat`'s colour: the prefix `ris logs` puts on each line
+    /// when it shows more than one seat.
+    pub fn seat(self, seat: &str, s: &str) -> String {
+        self.paint(Style::new().fg_color(Some(seat_colour(seat).into())), s)
+    }
+
+    /// A section header: `== report ==`.
+    pub fn header(self, s: &str) -> String {
+        self.paint(
+            Style::new().bold().fg_color(Some(AnsiColor::Cyan.into())),
+            s,
+        )
+    }
+
+    /// A sub-heading inside a section: `substantive decisions:`.
+    pub fn heading(self, s: &str) -> String {
+        self.paint(Style::new().bold(), s)
+    }
+
+    /// An item's state word, coloured by what it means for the person.
+    pub fn state(self, s: &str) -> String {
+        let style = match s {
+            "ready" => Style::new().fg_color(Some(AnsiColor::Green.into())),
+            "claimed" => Style::new().fg_color(Some(AnsiColor::Yellow.into())),
+            "blocked" => Style::new().fg_color(Some(AnsiColor::Red.into())),
+            "done" => Style::new().fg_color(Some(AnsiColor::Blue.into())),
+            "merged" => Style::new().dimmed(),
+            _ => Style::new(),
+        };
+        self.paint(style, s)
+    }
+
+    /// A check that passed.
+    pub fn passed(self, s: &str) -> String {
+        self.paint(Style::new().fg_color(Some(AnsiColor::Green.into())), s)
+    }
+
+    /// A check that failed, or a refusal.
+    pub fn failed(self, s: &str) -> String {
+        self.paint(Style::new().bold().fg_color(Some(AnsiColor::Red.into())), s)
+    }
+
+    /// The recommendation mark on an option.
+    pub fn recommended(self, s: &str) -> String {
+        self.paint(
+            Style::new().bold().fg_color(Some(AnsiColor::Green.into())),
+            s,
+        )
+    }
+
+    /// The mark on an answer given outside the options.
+    pub fn other(self, s: &str) -> String {
+        self.paint(
+            Style::new()
+                .bold()
+                .fg_color(Some(AnsiColor::Magenta.into())),
+            s,
+        )
+    }
+
+    /// De-emphasised text: hashes, footers.
+    pub fn dim(self, s: &str) -> String {
+        self.paint(Style::new().dimmed(), s)
     }
 }
 
@@ -58,76 +135,6 @@ pub fn seat_colour(seat: &str) -> AnsiColor {
         (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
     });
     SEAT_COLOURS[h as usize % SEAT_COLOURS.len()]
-}
-
-/// `s` in `seat`'s colour: the prefix `ris logs` puts on each line
-/// when it shows more than one seat.
-pub fn seat(seat: &str, s: &str) -> String {
-    seat_if(on(), seat, s)
-}
-
-/// [`seat`] with the choice made by the caller.
-pub fn seat_if(on: bool, seat: &str, s: &str) -> String {
-    paint_if(on, Style::new().fg_color(Some(seat_colour(seat).into())), s)
-}
-
-/// A section header: `== report ==`.
-pub fn header(s: &str) -> String {
-    paint(
-        Style::new().bold().fg_color(Some(AnsiColor::Cyan.into())),
-        s,
-    )
-}
-
-/// A sub-heading inside a section: `substantive decisions:`.
-pub fn heading(s: &str) -> String {
-    paint(Style::new().bold(), s)
-}
-
-/// An item's state word, coloured by what it means for the person.
-pub fn state(s: &str) -> String {
-    let style = match s {
-        "ready" => Style::new().fg_color(Some(AnsiColor::Green.into())),
-        "claimed" => Style::new().fg_color(Some(AnsiColor::Yellow.into())),
-        "blocked" => Style::new().fg_color(Some(AnsiColor::Red.into())),
-        "done" => Style::new().fg_color(Some(AnsiColor::Blue.into())),
-        "merged" => Style::new().dimmed(),
-        _ => Style::new(),
-    };
-    paint(style, s)
-}
-
-/// A check that passed.
-pub fn passed(s: &str) -> String {
-    paint(Style::new().fg_color(Some(AnsiColor::Green.into())), s)
-}
-
-/// A check that failed, or a refusal.
-pub fn failed(s: &str) -> String {
-    paint(Style::new().bold().fg_color(Some(AnsiColor::Red.into())), s)
-}
-
-/// The recommendation mark on an option.
-pub fn recommended(s: &str) -> String {
-    paint(
-        Style::new().bold().fg_color(Some(AnsiColor::Green.into())),
-        s,
-    )
-}
-
-/// The mark on an answer given outside the options.
-pub fn other(s: &str) -> String {
-    paint(
-        Style::new()
-            .bold()
-            .fg_color(Some(AnsiColor::Magenta.into())),
-        s,
-    )
-}
-
-/// De-emphasised text: hashes, footers.
-pub fn dim(s: &str) -> String {
-    paint(Style::new().dimmed(), s)
 }
 
 #[cfg(test)]

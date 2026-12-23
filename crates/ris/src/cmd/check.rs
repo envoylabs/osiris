@@ -7,6 +7,7 @@ use ris::checks;
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
+use ris::style::Styling;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, CheckId, CommitHash, EvidenceId, ItemId, PhaseId};
 use ris_core::primitives::{CheckStage, ItemState};
@@ -14,8 +15,8 @@ use ris_core::primitives::{CheckStage, ItemState};
 use super::agent_only;
 
 /// `ris check`: run the named checks here, or all of them, recording
-/// nothing.
-pub(crate) fn check(p: &Project, names: &[String]) -> Result<Output, CliError> {
+/// nothing. Each check's line is written with `styling`.
+pub(crate) fn check(p: &Project, names: &[String], styling: Styling) -> Result<Output, CliError> {
     let names: Vec<String> = if names.is_empty() {
         p.checks.checks.keys().cloned().collect()
     } else {
@@ -29,9 +30,9 @@ pub(crate) fn check(p: &Project, names: &[String]) -> Result<Output, CliError> {
         })?;
         let (passed, output) = checks::run_check_quietly(&p.work, &check)?;
         if passed {
-            lines.push(format!("{name}: {}", ris::style::passed("passed")));
+            lines.push(format!("{name}: {}", styling.passed("passed")));
         } else {
-            lines.push(format!("{name}: {}", ris::style::failed("FAILED")));
+            lines.push(format!("{name}: {}", styling.failed("FAILED")));
             let tail: Vec<&str> = output.lines().rev().take(20).collect();
             for l in tail.into_iter().rev() {
                 lines.push(format!("  | {l}"));
@@ -243,12 +244,14 @@ pub(crate) fn scan(p: &Project, paths: &[String]) -> Result<Output, CliError> {
 }
 
 /// `ris done`: run the item's checks and, when all pass, record it done
-/// with their output and the files named as evidence.
+/// with their output and the files named as evidence. Each check's line
+/// is written with `styling`.
 pub(crate) fn done(
     p: &mut Project,
     actor: &Actor,
     item: ItemId,
     evidence: &[PathBuf],
+    styling: Styling,
 ) -> Result<Output, CliError> {
     let agent = agent_only(actor)?;
     let l = p.load()?;
@@ -266,7 +269,7 @@ pub(crate) fn done(
         lines,
         evidence: mut ids,
         failed,
-    } = run_checks(p, item, &names, CheckStage::Done)?;
+    } = run_checks(p, item, &names, CheckStage::Done, styling)?;
     let lines: Vec<String> = lines.into_iter().chain(left_for_after(&after)).collect();
     for file in evidence {
         ids.push(p.evidence.put_file(file)?);
@@ -327,6 +330,7 @@ pub(crate) fn carry(
     actor: &Actor,
     item: ItemId,
     evidence: &[PathBuf],
+    styling: Styling,
 ) -> Result<Output, CliError> {
     let seat = agent_only(actor)?;
     let l = p.load()?;
@@ -338,7 +342,7 @@ pub(crate) fn carry(
     let passed = if done_already {
         Vec::new()
     } else {
-        done(p, actor, item, evidence)?;
+        done(p, actor, item, evidence, styling)?;
         // Those `ris done` ran: the item's checks but those left for
         // after the merge.
         p.checks.split(&item_checks(&l, item)).0
@@ -352,6 +356,7 @@ pub(crate) fn carry(
             tree,
             checks: passed,
         }),
+        styling,
     )
 }
 
@@ -377,12 +382,14 @@ struct CheckRuns {
 /// Run the named checks against `item` as the checks of `stage`,
 /// recording in the log each check's start as it begins and its run as
 /// it ends, and returning the lines to print, the evidence ids, and the
-/// names and evidence of any that failed.
+/// names and evidence of any that failed. The lines are written with
+/// `styling`.
 fn run_checks(
     p: &mut Project,
     item: ItemId,
     names: &[String],
     stage: CheckStage,
+    styling: Styling,
 ) -> Result<CheckRuns, CliError> {
     let mut lines = Vec::new();
     let mut ids = Vec::new();
@@ -409,9 +416,9 @@ fn run_checks(
         lines.push(format!(
             "{item}: check {name} {} ({})",
             if outcome.passed {
-                ris::style::passed("passed")
+                styling.passed("passed")
             } else {
-                ris::style::failed("FAILED")
+                styling.failed("FAILED")
             },
             outcome.evidence
         ));
@@ -430,13 +437,14 @@ fn run_checks(
 /// Everything a commit must pass before it merges: its trailers, the
 /// exit scan, and every project check, run in the caller's worktree,
 /// but those in `passed`, which passed on this commit's tree and are not
-/// run again. Returns the per-check lines.
+/// run again. Returns the per-check lines, written with `styling`.
 pub(super) fn vet_and_check(
     p: &mut Project,
     item: ItemId,
     author: &str,
     commit: &str,
     passed: &[String],
+    styling: Styling,
 ) -> Result<Vec<String>, super::merge::LandingError> {
     let message = checks::commit_message(&p.work, commit)?;
     if p.config.trailers {
@@ -455,7 +463,7 @@ pub(super) fn vet_and_check(
     let (names, after) = p.checks.split(&every);
     let (again, not_again): (Vec<String>, Vec<String>) =
         names.into_iter().partition(|name| !passed.contains(name));
-    let CheckRuns { lines, failed, .. } = run_checks(p, item, &again, CheckStage::Merge)?;
+    let CheckRuns { lines, failed, .. } = run_checks(p, item, &again, CheckStage::Merge, styling)?;
     if !failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,

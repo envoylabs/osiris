@@ -7,6 +7,7 @@ use ris_core::ids::{Actor, ItemId};
 
 use super::ready;
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{
     add, after, claim, depending, done, loaded, merge, open, retire_all, reworking, seat,
 };
@@ -32,7 +33,7 @@ fn carried_over() -> Loaded {
 
 #[test]
 fn the_person_s_ready_puts_the_phase_s_own_items_before_the_backlog() {
-    let text = ready(&carried_over(), &Actor::Person).text;
+    let text = ready(&carried_over(), &Actor::Person, Styling::PLAIN).text;
     assert_eq!(ids(&text), ["I-2", "I-1"], "{text}");
 }
 
@@ -42,7 +43,7 @@ fn the_person_s_ready_puts_the_phase_s_own_items_before_the_backlog() {
 fn a_seat_s_ready_holds_the_open_phase_s_items_and_one_brought_into_it() {
     let heron = Actor::Agent(seat("heron"));
     let before = carried_over();
-    let text = ready(&before, &heron).text;
+    let text = ready(&before, &heron, Styling::PLAIN).text;
     assert_eq!(ids(&text), ["I-2"], "{text}");
 
     let brought = after(
@@ -52,7 +53,7 @@ fn a_seat_s_ready_holds_the_open_phase_s_items_and_one_brought_into_it() {
             actor: Actor::Person,
         }],
     );
-    let text = ready(&brought, &heron).text;
+    let text = ready(&brought, &heron, Styling::PLAIN).text;
     assert_eq!(ids(&text), ["I-1", "I-2"], "{text}");
 
     // The move as `ris log` prints it, and the checks of `ris verify`.
@@ -76,7 +77,7 @@ fn a_retired_item_is_never_offered() {
         retire_all(&[1, 2], "the client dropped it"),
     ]);
     for reader in [Actor::Person, Actor::Agent(seat("heron"))] {
-        let text = ready(&l, &reader).text;
+        let text = ready(&l, &reader, Styling::PLAIN).text;
         assert_eq!(ids(&text), ["I-3"], "{text}");
     }
 }
@@ -93,6 +94,6 @@ fn an_item_that_reworks_merged_work_is_offered() {
         merge(1),
         reworking("fix first", 1),
     ]);
-    let text = ready(&l, &Actor::Agent(seat("heron"))).text;
+    let text = ready(&l, &Actor::Agent(seat("heron")), Styling::PLAIN).text;
     assert_eq!(ids(&text), ["I-2"], "{text}");
 }

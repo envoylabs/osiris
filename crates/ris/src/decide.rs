@@ -15,6 +15,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use crate::project::{CliError, Loaded, Project};
 use crate::render::{self, Output};
 use crate::schema;
+use crate::style::Styling;
 use ris_core::command::{Choice, Command};
 use ris_core::ids::{Actor, DecisionId};
 use ris_core::primitives::{DecisionClass, DecisionState};
@@ -37,7 +38,7 @@ pub fn queue_output(l: &Loaded) -> Output {
     let ids = queue(l);
     let queue = ids
         .iter()
-        .map(|id| render::eli5_case(l, &l.state.decisions[id]).1)
+        .map(|id| render::case(l, &l.state.decisions[id]))
         .collect();
     let text = if ids.is_empty() {
         "no open substantive decisions".to_owned()
@@ -176,10 +177,10 @@ impl Input for Terminal {
 }
 
 /// Walk the queue with input from the terminal, or from stdin's lines
-/// when it is not one.
-pub fn walk_stdin(p: &mut Project, actor: &Actor) -> Result<Output, CliError> {
+/// when it is not one. Each case is written with `styling`.
+pub fn walk_stdin(p: &mut Project, actor: &Actor, styling: Styling) -> Result<Output, CliError> {
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
-    walk_stdin_to(p, actor, &mut io::stdout())
+    walk_stdin_to(p, actor, &mut io::stdout(), styling)
 }
 
 /// [`walk_stdin`], writing to `out`.
@@ -188,11 +189,12 @@ pub fn walk_stdin_to(
     actor: &Actor,
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
+    styling: Styling,
 ) -> Result<Output, CliError> {
     if io::stdin().is_terminal() {
-        walk(p, actor, Terminal, out)
+        walk(p, actor, Terminal, out, styling)
     } else {
-        walk(p, actor, Lines(io::stdin().lock()), out)
+        walk(p, actor, Lines(io::stdin().lock()), out, styling)
     }
 }
 
@@ -211,13 +213,15 @@ pub fn prompt(id: DecisionId, options: usize) -> String {
 /// rationale given, which may be empty. `o` asks for the person's own
 /// answer as a line and records it as `ris decide D-n --other` does; an
 /// empty line there returns to the prompt, deciding nothing. Returns
-/// what was taken and what is still open.
+/// what was taken and what is still open. Each case is written with
+/// `styling`.
 pub fn walk<I: Input>(
     p: &mut Project,
     actor: &Actor,
     input: I,
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
+    styling: Styling,
 ) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Other(
@@ -241,7 +245,8 @@ pub fn walk<I: Input>(
             |(input, taken), id| match input {
                 None => Ok((None, taken)),
                 Some(input) => {
-                    let (input, answered) = screen(p, actor, input, out, *id, id == &ids[0])?;
+                    let (input, answered) =
+                        screen(p, actor, input, out, *id, id == &ids[0], styling)?;
                     let taken = if answered {
                         [taken, vec![*id]].concat()
                     } else {
@@ -285,6 +290,7 @@ fn screen<I: Input>(
     out: &mut dyn Write,
     id: DecisionId,
     first: bool,
+    styling: Styling,
 ) -> Result<(Option<I>, bool), CliError> {
     let l = p.load()?;
     let d = &l.state.decisions[&id];
@@ -296,7 +302,7 @@ fn screen<I: Input>(
     } else if !first {
         writeln!(out)?;
     }
-    write!(out, "{}", render::eli5_case(&l, d).0)?;
+    write!(out, "{}", render::eli5_case(&l, d, styling).0)?;
     writeln!(out)?;
     answer(p, actor, input, out, id, d.options)
 }

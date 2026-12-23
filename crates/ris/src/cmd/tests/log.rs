@@ -106,7 +106,11 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
         "imported items I-1 to I-2 and decisions D-1 to D-3; 1 open, waiting in ris inbox"
     );
     let l = p.load().unwrap();
-    let shown = |id: &str| ris::render::show(&l, id, &person).unwrap().text;
+    let shown = |id: &str| {
+        ris::render::show(&l, id, &person, ris::style::Styling::PLAIN)
+            .unwrap()
+            .text
+    };
     assert!(shown("I-2").contains("depends on: I-1"), "{}", shown("I-2"));
     let d2 = shown("D-2");
     assert!(
@@ -120,6 +124,7 @@ fn a_backlog_imports_whole_or_not_at_all_and_only_by_the_person() {
         false,
         Vec::new(),
         &ris::render::Held::default(),
+        ris::style::Styling::PLAIN,
     )
     .json;
     let waiting = inbox["decisions"].as_array().unwrap();

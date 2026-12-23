@@ -8,6 +8,7 @@ use ris_core::ids::Actor;
 use super::ready_tests::ids;
 use super::{ready, report, show};
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{add, depending, loaded, open, supersede};
 
 /// I-1 superseded by I-2, with I-3 added depending on I-1.
@@ -23,14 +24,14 @@ fn superseded() -> Loaded {
 
 /// The text of `ris show <id>`, as the person reads it.
 fn shown(l: &Loaded, id: &str) -> String {
-    show(l, id, &Actor::Person)
+    show(l, id, &Actor::Person, Styling::PLAIN)
         .expect("the id is in the log")
         .text
 }
 
 #[test]
 fn ready_offers_the_replacement_and_neither_the_old_item_nor_its_dependent() {
-    let said = ready(&superseded(), &Actor::Person).text;
+    let said = ready(&superseded(), &Actor::Person, Styling::PLAIN).text;
     assert_eq!(ids(&said), ["I-2"], "{said}");
     assert!(!said.contains("the old goal"), "{said}");
 }
@@ -46,6 +47,6 @@ fn show_names_the_replacement_on_the_old_item_and_on_what_waits_for_it() {
 
 #[test]
 fn the_report_names_the_replacement_beside_the_old_item() {
-    let said = report(&superseded()).text;
+    let said = report(&superseded(), Styling::PLAIN).text;
     assert!(said.contains("(by I-2)"), "{said}");
 }

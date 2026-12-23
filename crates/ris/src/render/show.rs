@@ -13,19 +13,19 @@ use super::{
 use crate::project::Loaded;
 use crate::schema;
 use crate::schema::metrics::ItemMetrics;
-use crate::style;
+use crate::style::Styling;
 
 /// `ris show <id>`: one record in full, as `reader` sees it. `id` is an
 /// item, decision, phase or message id; anything else is an error
 /// naming the forms.
-pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
+pub fn show(l: &Loaded, id: &str, reader: &Actor, styling: Styling) -> Result<Output, String> {
     if let Ok(item) = id.parse::<ris_core::ids::ItemId>() {
         let i = l
             .state
             .items
             .get(&item)
             .ok_or_else(|| format!("no item {item}"))?;
-        return Ok(show_item(l, i, reader));
+        return Ok(show_item(l, i, reader, styling));
     }
     if let Ok(decision) = id.parse::<ris_core::ids::DecisionId>() {
         let d = l
@@ -38,7 +38,7 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
             ..decision_json(l, d)
         };
         return Ok(Output::of(
-            decision_block(l, d).trim_end(),
+            decision_block(l, d, styling).trim_end(),
             &schema::Show::Decision(Box::new(data)),
         ));
     }
@@ -70,7 +70,11 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
             PhaseState::Open => String::new(),
         };
         let s = std::iter::once(phase_line(l, p))
-            .chain(items.iter().map(|i| format!("  {}\n", item_line(l, i))))
+            .chain(
+                items
+                    .iter()
+                    .map(|i| format!("  {}\n", item_line(l, i, styling))),
+            )
             .chain([report])
             .collect::<String>();
         return Ok(Output::of(
@@ -110,7 +114,7 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor) -> Result<Output, String> {
 
 /// An item in full, with the messages about it that `reader` did not
 /// send.
-fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
+fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
     let head = format!(
         "{} {}  ({})\n  {}\n",
         i.id,
@@ -175,9 +179,9 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor) -> Output {
                 "    {} {} ({})\n",
                 r.check,
                 if r.passed {
-                    style::passed("passed")
+                    styling.passed("passed")
                 } else {
-                    style::failed("FAILED")
+                    styling.failed("FAILED")
                 },
                 r.evidence
             )

@@ -5,6 +5,7 @@
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
+use ris::style::Styling;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 use ris_core::primitives::DecisionClass;
@@ -44,7 +45,7 @@ fn raise_about(p: &Project, about: Option<ItemId>, question: &str) {
 
 /// The decision `id` as `ris --json show` gives it.
 fn shown(p: &Project, id: &str) -> serde_json::Value {
-    ris::render::show(&p.load().unwrap(), id, &Actor::Person)
+    ris::render::show(&p.load().unwrap(), id, &Actor::Person, Styling::PLAIN)
         .unwrap()
         .json
 }
@@ -59,7 +60,7 @@ fn walked(p: &mut Project, actor: &Actor, typed: &str) -> (Result<Output, CliErr
     // Mutable by interface: `std::io::Write` writes through `&mut self`,
     // and the walk writes each screen to one.
     let mut screen = Vec::new();
-    let out = ris::decide::walk(p, actor, input, &mut screen);
+    let out = ris::decide::walk(p, actor, input, &mut screen, Styling::PLAIN);
     (out, String::from_utf8(screen).unwrap())
 }
 
@@ -529,9 +530,16 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
     // Mutable by interface: `std::io::Write` writes through `&mut self`,
     // and the review writes as it goes to one.
     let mut nowhere = Vec::new();
-    let reviewed = ris::review::run(&mut p, &Actor::Person, "", false, &mut nowhere)
-        .unwrap()
-        .json;
+    let reviewed = ris::review::run(
+        &mut p,
+        &Actor::Person,
+        "",
+        false,
+        &mut nowhere,
+        Styling::PLAIN,
+    )
+    .unwrap()
+    .json;
     assert_eq!(
         reviewed["decisions_failed"],
         serde_json::json!([{
@@ -580,7 +588,15 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
     // Mutable by interface: `std::io::Write` writes through `&mut self`,
     // and the review writes as it goes to one.
     let mut screen = Vec::new();
-    ris::review::run(&mut p, &Actor::Person, "the state", true, &mut screen).unwrap();
+    ris::review::run(
+        &mut p,
+        &Actor::Person,
+        "the state",
+        true,
+        &mut screen,
+        Styling::PLAIN,
+    )
+    .unwrap();
     assert_eq!(
         String::from_utf8(screen).unwrap(),
         "the state\n\ndecisions written in P-1: 1 raised by seats, 0 passed the auditor's \

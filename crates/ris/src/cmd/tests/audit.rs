@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use clap::Parser;
 use ris::project::{CliError, Project};
 use ris::render::Output;
+use ris::style::Styling;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::{ReviewKind, RiskLevel};
@@ -246,7 +247,7 @@ fn spot_picks_record_the_commit_and_route_findings() {
     assert_eq!(found(&mut p, Some(1)), "added I-5 to P-1, about I-1");
     assert_eq!(item(&p, 5), (Some(PhaseId(1)), Some(ItemId(1))));
 
-    let report = ris::render::report(&p.load().unwrap()).text;
+    let report = ris::render::report(&p.load().unwrap(), Styling::PLAIN).text;
     assert!(report.contains("2 place(s), 3 finding item(s)"), "{report}");
     let completion = review(&mut p, &wren, ReviewKind::SpotCheck, &[]).unwrap();
     assert_eq!(completion.json["raised"], json!(["I-2", "I-4", "I-5"]));
@@ -334,12 +335,12 @@ fn phase_review(p: &mut Project) -> ris::render::Output {
     // Mutable by interface: `std::io::Write`, which the review writes
     // to as it goes, takes its writer through `&mut`.
     let mut nowhere = std::io::sink();
-    ris::review::run(p, &Actor::Person, "", false, &mut nowhere).unwrap()
+    ris::review::run(p, &Actor::Person, "", false, &mut nowhere, Styling::PLAIN).unwrap()
 }
 
 /// The queue, as ids.
 fn queued(p: &Project, actor: &Actor, all: bool) -> Vec<String> {
-    queue(p, actor, all).unwrap().json["queue"]
+    queue(p, actor, all, Styling::PLAIN).unwrap().json["queue"]
         .as_array()
         .unwrap()
         .iter()
@@ -382,7 +383,7 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
         assert_eq!(queued(&p, actor, false), ["I-2"], "{actor:?}");
         assert_eq!(queued(&p, actor, true), ["I-1", "I-2"], "{actor:?}");
     }
-    let text = queue(&p, &wren, false).unwrap().text;
+    let text = queue(&p, &wren, false, Styling::PLAIN).unwrap().text;
     assert!(
         text.contains("new work") && !text.contains("old work"),
         "{text}"
@@ -390,7 +391,7 @@ fn the_audit_queue_is_the_open_phases_unless_all_is_asked_for() {
     record(&mut p, &wren, ItemId(1)).unwrap();
     record(&mut p, &wren, ItemId(2)).unwrap();
     assert!(queued(&p, &wren, true).is_empty());
-    let text = queue(&p, &wren, false).unwrap().text;
+    let text = queue(&p, &wren, false, Styling::PLAIN).unwrap().text;
     assert!(text.contains("spot check due for P-2"), "{text}");
     std::fs::remove_dir_all(&p.root).unwrap();
 }

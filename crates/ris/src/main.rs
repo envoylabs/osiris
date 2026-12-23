@@ -21,6 +21,7 @@ use serde_json::json;
 use ris::project::{CliError, Project};
 use ris::render::{self, Output};
 use ris::schema;
+use ris::style::Styling;
 
 mod cmd;
 
@@ -1227,8 +1228,12 @@ fn main() -> ExitCode {
             }
         });
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut command).exit());
-    ris::style::init(cli.json);
-    let code = finish(&cli, run(&cli).map_err(|e| hand_over(&cli, e)));
+    let styling = Styling::for_stdout(cli.json);
+    let code = finish(
+        &cli,
+        styling,
+        run(&cli, styling).map_err(|e| hand_over(&cli, e)),
+    );
     if let Some(dir) = &cli.work_in {
         use std::io::Write;
         let _ = std::io::stdout().flush();
@@ -1300,14 +1305,14 @@ fn installed_program() -> Option<PathBuf> {
 
 /// Print what a command gave, its output or its failure, and the exit
 /// code it ends with.
-fn finish(cli: &Cli, ran: Result<Output, CliError>) -> u8 {
+fn finish(cli: &Cli, styling: Styling, ran: Result<Output, CliError>) -> u8 {
     let printed = printed(cli.json, &ran);
     printed.stdout.iter().for_each(|line| emit(line));
     if let Some(text) = printed.stderr {
         // Colour the leading "refused:" when styling is on.
         match text.strip_prefix("refused:") {
-            Some(rest) if ris::style::on() => {
-                eprintln!("{}{rest}", ris::style::failed("refused:"));
+            Some(rest) if styling.on() => {
+                eprintln!("{}{rest}", styling.failed("refused:"));
             }
             _ => eprintln!("{text}"),
         }
@@ -1366,24 +1371,25 @@ fn exit_code(e: &CliError) -> u8 {
 }
 
 /// The dispatch: find the project and who is asking, from the working
-/// directory and the environment, and run the command as them.
-fn run(cli: &Cli) -> Result<Output, CliError> {
+/// directory and the environment, and run the command as them, what it
+/// prints in colour written with `styling`.
+fn run(cli: &Cli, styling: Styling) -> Result<Output, CliError> {
     let cwd = std::env::current_dir()?;
     if let Some(out) = run_anywhere(&cli.command, &cwd) {
         return out;
     }
     let p = Project::find(&cwd)?;
     let actor = p.actor()?;
-    run_as(cli, p, &actor)
+    run_as(cli, p, &actor, styling)
 }
 
 /// The command `cli` run by `actor` in `p`: refuse what the seat's role
 /// rules out before anything else, and call the function named for the
-/// command.
+/// command, handing `styling` to each that prints in colour.
 // Mutable by interface: `ris::project::Project::run` appends to the
 // store through `&mut self`, and the commands dispatched here take the
 // project so.
-fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> {
+fn run_as(cli: &Cli, mut p: Project, actor: &Actor, styling: Styling) -> Result<Output, CliError> {
     cmd::role::forbidden_by_role(&p, actor, &cli.command)?;
     if let Cmd::Window { file } = &cli.command {
         return cmd::map::window(actor, file);
@@ -1440,15 +1446,15 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
         }
         Cmd::Logs { seat, follow } => match seat {
             Some(seat) => cmd::logs::logs(p, seat, *follow, json),
-            None => cmd::logs::logs_all(p, *follow, json),
+            None => cmd::logs::logs_all(p, *follow, json, styling),
         },
         Cmd::Seat { action } => seat(p, actor, json, action),
-        Cmd::Phase { action } => phase(p, actor, json, action),
+        Cmd::Phase { action } => phase(p, actor, json, action, styling),
         Cmd::Item { action } => item(p, actor, action),
-        Cmd::Ready => Ok(render::ready(&p.load()?, actor)),
+        Cmd::Ready => Ok(render::ready(&p.load()?, actor, styling)),
         Cmd::Claim { item } => cmd::item::claim(p, actor, *item),
         Cmd::Release { item } => cmd::item::release(p, actor, *item),
-        Cmd::Eli5 { decision } => cmd::decision::eli5(p, *decision),
+        Cmd::Eli5 { decision } => cmd::decision::eli5(p, *decision, styling),
         Cmd::Decision { action } => match action {
             DecisionCmd::Explain(e) => cmd::decision::explain(p, actor, e),
             DecisionCmd::Raise(d) => cmd::decision::raise(p, actor, d),
@@ -1471,7 +1477,7 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             Some(decision) => {
                 cmd::decision::decide(p, actor, *decision, *choose, other.as_deref(), reason)
             }
-            None => cmd::decision::queue(p, actor, json),
+            None => cmd::decision::queue(p, actor, json, styling),
         },
         // Done and merge hand the item over and return; the worker started
         // for it does the work here (`ris::work`).
@@ -1481,13 +1487,13 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
         }
         Cmd::Done { item, evidence } => {
             cmd::work::begun(p, actor, *item, ris::work::Kind::Done)?;
-            cmd::check::carry(p, actor, *item, evidence)
+            cmd::check::carry(p, actor, *item, evidence, styling)
         }
         Cmd::Merge { item, commit } => {
             cmd::work::begun(p, actor, *item, ris::work::Kind::Merge)?;
-            cmd::merge::merge(p, *item, commit.as_deref(), None)
+            cmd::merge::merge(p, *item, commit.as_deref(), None, styling)
         }
-        Cmd::Check { names } => cmd::check::check(p, names),
+        Cmd::Check { names } => cmd::check::check(p, names, styling),
         Cmd::Tool { name: None, .. } => cmd::tool::list(p),
         Cmd::Tool {
             name: Some(name),
@@ -1522,7 +1528,7 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             all,
             file: None,
             ..
-        } => cmd::audit::queue(p, actor, *all),
+        } => cmd::audit::queue(p, actor, *all, styling),
         Cmd::Audit {
             item: Some(item), ..
         } => cmd::audit::record(p, actor, *item),
@@ -1532,19 +1538,19 @@ fn run_as(cli: &Cli, mut p: Project, actor: &Actor) -> Result<Output, CliError> 
             reason,
             ..
         } => cmd::audit::risk(p, actor, path, risk.map(Into::into), reason.as_deref()),
-        Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all),
+        Cmd::Inbox { all } => cmd::message::inbox(p, actor, *all, styling),
         Cmd::Send {
             to,
             kind,
             about,
             body,
         } => cmd::message::send(p, actor, to, (*kind).into(), *about, body),
-        Cmd::Show { id } => cmd::view::show(p, actor, id),
+        Cmd::Show { id } => cmd::view::show(p, actor, id, styling),
         Cmd::Metrics { id } => cmd::view::metrics(p, id.as_deref()),
         Cmd::Action { action } => person_action(p, actor, action),
-        Cmd::Summary { all } => cmd::view::summary(p, actor, *all),
+        Cmd::Summary { all } => cmd::view::summary(p, actor, *all, styling),
         Cmd::Ui { view, .. } => cmd::ui::ui(p, actor, window_view(view)),
-        Cmd::Report => Ok(render::report(&p.load()?)),
+        Cmd::Report => Ok(render::report(&p.load()?, styling)),
         Cmd::Map {
             phase,
             html,
@@ -1683,6 +1689,7 @@ fn phase(
     actor: &Actor,
     json: bool,
     action: &PhaseCmd,
+    styling: Styling,
 ) -> Result<Output, CliError> {
     match action {
         PhaseCmd::Open {
@@ -1690,7 +1697,7 @@ fn phase(
             move_on,
             branch,
         } => cmd::phase::open(p, goal, *move_on, branch.as_deref()),
-        PhaseCmd::Review => cmd::phase::review(p, actor, json),
+        PhaseCmd::Review => cmd::phase::review(p, actor, json, styling),
         PhaseCmd::Close {
             unreviewed,
             merged_at,
@@ -1710,6 +1717,7 @@ fn phase(
                 &skip,
                 *skip_reviews || *skip_spot_check,
                 merged_at.as_deref(),
+                styling,
             )
         }
         PhaseCmd::Pushed { phase, at } => cmd::phase::pushed(p, *phase, at.as_deref()),

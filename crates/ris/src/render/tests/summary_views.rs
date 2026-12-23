@@ -19,6 +19,7 @@ use super::{Output, phase_state, ready, report, show, summary};
 use crate::config::{Role, SpotScope};
 use crate::page_schema::validate_data;
 use crate::project::Loaded;
+use crate::style::Styling;
 use crate::written::{
     add, after, agent, claim, decide, depending, done, loaded_with, never_run, open, raise,
     raise_action, retire_all, reworking, seat, send_back, supersede,
@@ -42,7 +43,14 @@ fn written(commands: impl IntoIterator<Item = Command>) -> Loaded {
 /// The person's `ris summary`, with `--all` where `all`, for a project
 /// with `seats`, none of which has run; its data held to the schema.
 fn summary_of(l: &Loaded, seats: &[(&str, Role)], all: bool) -> Output {
-    let out = summary(l, &Actor::Person, all, Vec::new(), never_run(l, seats));
+    let out = summary(
+        l,
+        &Actor::Person,
+        all,
+        Vec::new(),
+        never_run(l, seats),
+        Styling::PLAIN,
+    );
     validate_data("summary", &out.json);
     out
 }
@@ -326,7 +334,7 @@ fn a_phase_on_a_branch_of_its_own_name_is_named_by_the_summary_and_the_report() 
         summary.json["report"]["phase"]["branch"],
         json!("release/first")
     );
-    let shown = report(&named);
+    let shown = report(&named, Styling::PLAIN);
     assert!(
         shown.text.contains("\nbranch: release/first\n"),
         "{}",
@@ -335,14 +343,14 @@ fn a_phase_on_a_branch_of_its_own_name_is_named_by_the_summary_and_the_report() 
     assert_eq!(shown.json["phase"]["branch"], json!("release/first"));
     let closed = after(named, [Command::PhaseClose]);
     assert_eq!(
-        report(&closed).json["phase"]["branch"],
+        report(&closed, Styling::PLAIN).json["phase"]["branch"],
         json!("release/first"),
         "the closed phase keeps the name it ran under"
     );
 
     let next = after(closed, [open("the next")]);
     assert!(!summary_of(&next, HERON, false).text.contains("branch:"));
-    let shown = report(&next);
+    let shown = report(&next, Styling::PLAIN);
     assert!(!shown.text.contains("branch:"), "{}", shown.text);
     assert_eq!(shown.json["phase"]["branch"], Value::Null);
 }
@@ -521,8 +529,8 @@ fn summary_shows_the_open_phase_and_counts_the_rest() {
     assert_eq!(v["carried_over"]["items"], 0);
     assert_eq!(ids(&v["ready"]["ready"]), ["I-3", "I-1"]);
     assert_eq!(ids(&v["inbox"]["decisions"]), ["D-1"]);
-    assert_eq!(v["report"], report(&l).json);
-    assert_eq!(v["ready"], ready(&l, &Actor::Person).json);
+    assert_eq!(v["report"], report(&l, Styling::PLAIN).json);
+    assert_eq!(v["ready"], ready(&l, &Actor::Person, Styling::PLAIN).json);
     for section in [
         "== decisions ==",
         "== what waits on what ==",
@@ -745,7 +753,7 @@ fn a_replacement_outside_the_chain_is_ready_and_what_waited_still_waits() {
         add("unrelated", Tag::Open),
         supersede(1, 4),
     ]);
-    let shown = ready(&l, &agent("heron")).text;
+    let shown = ready(&l, &agent("heron"), Styling::PLAIN).text;
     assert!(shown.contains("I-4"), "{shown}");
     let text = summary_of(&l, TEMPLATE_SEATS, false).text;
     assert!(text.contains("I-2  waiting"), "{text}");
@@ -763,12 +771,12 @@ fn a_waiting_item_has_one_state_on_every_screen() {
         depending("second", Tag::Open, &[1]),
     ]);
 
-    let shown = ready(&l, &agent("heron")).text;
+    let shown = ready(&l, &agent("heron"), Styling::PLAIN).text;
     assert!(!shown.contains("I-2"), "{shown}");
     let text = summary_of(&l, TEMPLATE_SEATS, false).text;
     assert!(text.contains("items: 1 ready, 1 waiting"), "{text}");
     assert!(picture(&text).contains("I-2  waiting"), "{text}");
-    let out = report(&l);
+    let out = report(&l, Styling::PLAIN);
     assert!(
         out.text.contains("items: 1 ready, 1 waiting"),
         "{}",
@@ -787,7 +795,7 @@ fn a_waiting_item_has_one_state_on_every_screen() {
         .unwrap();
     assert!(line.contains("waiting"), "{all}");
     assert!(
-        show(&l, "I-2", &Actor::Person)
+        show(&l, "I-2", &Actor::Person, Styling::PLAIN)
             .unwrap()
             .text
             .starts_with("I-2 waiting")
@@ -875,7 +883,14 @@ fn a_person_action_is_drawn_to_what_it_blocks_and_what_it_informs() {
 fn the_summary_opens_with_what_the_action_checks_did() {
     let l = written([open("checks"), add("needs the seat", Tag::Open)]);
     let closed = vec!["A-1 closed itself: its check passed".to_owned()];
-    let out = summary(&l, &Actor::Person, false, closed, never_run(&l, HERON));
+    let out = summary(
+        &l,
+        &Actor::Person,
+        false,
+        closed,
+        never_run(&l, HERON),
+        Styling::PLAIN,
+    );
     assert!(
         out.text
             .starts_with("A-1 closed itself: its check passed\n"),

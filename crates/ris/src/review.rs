@@ -57,8 +57,8 @@ fn short(sha: &str) -> &str {
 }
 
 /// Run the review. `state` is the phase's state as `ris summary` gives
-/// it, printed first; `out` is where the review writes as it goes.
-/// With `walk` false (the `--json` form), the decisions are not walked:
+/// it, printed first; `out` is where the review writes as it goes, and
+/// `styling` how the decisions it walks are written there. With `walk` false (the `--json` form), the decisions are not walked:
 /// those open are listed in the data.
 pub fn run(
     p: &mut Project,
@@ -67,6 +67,7 @@ pub fn run(
     walk: bool,
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
     out: &mut dyn Write,
+    styling: crate::style::Styling,
 ) -> Result<Output, CliError> {
     if *actor != Actor::Person {
         return Err(CliError::Refused(Refusal::ReviewIsForThePerson));
@@ -102,7 +103,7 @@ pub fn run(
     let before = crate::decide::queue(&l);
     if walk && !before.is_empty() {
         writeln!(out, "the open decisions, one at a time:")?;
-        let walked = crate::decide::walk_stdin_to(p, actor, out)?;
+        let walked = crate::decide::walk_stdin_to(p, actor, out, styling)?;
         writeln!(out, "{}\n", walked.text.trim())?;
     }
     let open = crate::decide::queue(&p.load()?);

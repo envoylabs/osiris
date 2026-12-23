@@ -1,6 +1,6 @@
 //! The Decisions view's document: every decision taken, in every phase,
 //! the newest first, each with its case as `ris eli5 --json` gives it
-//! ([`super::eli5_case`]), when it was taken and the phase open then;
+//! ([`super::case`]), when it was taken and the phase open then;
 //! the decisions sent back to be written again, each with its case;
 //! and every phase the log has, for the window's page to read through
 //! and narrow. Built from the loaded log alone.
@@ -10,7 +10,7 @@ use ris_core::event::{Event, Structure};
 use ris_core::ids::PhaseId;
 use ris_core::primitives::{Decision, DecisionClass, DecisionState};
 
-use super::{eli5_case, phase_head};
+use super::{case, phase_head};
 use crate::project::Loaded;
 use crate::schema;
 
@@ -34,7 +34,7 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
         decisions: taken
             .iter()
             .map(|(at, d)| {
-                let case = eli5_case(l, d).1;
+                let case = case(l, d);
                 schema::TakenDecision {
                     taken_at: l.event(*at).map_or(0, |e| e.at),
                     phase: open_at(&open, *at),
@@ -48,7 +48,7 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
             .decisions
             .values()
             .filter(|d| matches!(d.state, DecisionState::SentBack { .. }))
-            .map(|d| eli5_case(l, d).1)
+            .map(|d| case(l, d))
             .collect(),
         phases: l
             .state

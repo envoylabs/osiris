@@ -103,7 +103,9 @@ fn item_outcomes_sum_to_the_phase_and_show_reads_the_same_measurements() {
     assert_eq!(phase["totals"]["failed_checks"], 2);
     assert_eq!(phase["totals"]["refused_merges"], 2);
     assert_eq!(phase["totals"]["rework_after_phase"], 1);
-    let detail = super::super::show(&l, "I-1", &Actor::Person).unwrap().json;
+    let detail = super::super::show(&l, "I-1", &Actor::Person, crate::style::Styling::PLAIN)
+        .unwrap()
+        .json;
     assert_eq!(row.get("tokens").unwrap(), &detail["tokens"]);
     let but_tokens: serde_json::Map<String, serde_json::Value> = row
         .as_object()

@@ -252,6 +252,7 @@ fn audit_spot(p: &Project, seat: &str, spot_due: bool) -> crate::render::Output 
         &Actor::Agent(self::seat(seat)),
         crate::render::Scope::Open(open),
         open.filter(|_| spot_due),
+        crate::style::Styling::PLAIN,
     )
 }
 
@@ -440,7 +441,15 @@ fn a_decision_sent_back_is_its_raisers_work_and_leaves_the_persons_queue() {
     let l = p.load().unwrap();
     let id = l.state.decisions.keys().next().copied().unwrap();
     let person_inbox = |l: &crate::project::Loaded| {
-        crate::render::inbox(l, &Actor::Person, false, Vec::new(), &Default::default()).json
+        crate::render::inbox(
+            l,
+            &Actor::Person,
+            false,
+            Vec::new(),
+            &Default::default(),
+            crate::style::Styling::PLAIN,
+        )
+        .json
     };
     let decide_queue = |l: &crate::project::Loaded| crate::decide::queue_output(l).json;
     assert_eq!(person_inbox(&l)["decisions"][0]["id"], id.to_string());
@@ -465,6 +474,7 @@ fn a_decision_sent_back_is_its_raisers_work_and_leaves_the_persons_queue() {
         false,
         Vec::new(),
         &Default::default(),
+        crate::style::Styling::PLAIN,
     );
     assert!(
         inbox.text.contains(&format!(

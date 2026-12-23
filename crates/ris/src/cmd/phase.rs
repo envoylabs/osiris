@@ -7,6 +7,7 @@ use ris::checks;
 use ris::project::{CliError, Loaded, Project};
 use ris::render::{self, Output};
 use ris::schema;
+use ris::style::Styling;
 use ris_core::command::Command;
 use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::ReviewKind;
@@ -180,25 +181,32 @@ fn add_docs_item(p: &mut Project) -> Result<Option<ItemId>, CliError> {
 
 /// `ris phase review`: the phase's state as `ris summary` gives it,
 /// printed first, then the walk of the open decisions and the change
-/// set, and the review recorded at the tip.
-pub(crate) fn review(p: &mut Project, actor: &Actor, json: bool) -> Result<Output, CliError> {
+/// set, and the review recorded at the tip, written with `styling`.
+pub(crate) fn review(
+    p: &mut Project,
+    actor: &Actor,
+    json: bool,
+    styling: Styling,
+) -> Result<Output, CliError> {
     let state = if json {
         String::new()
     } else {
-        super::view::summary_with(p, actor, false, Vec::new())?.text
+        super::view::summary_with(p, actor, false, Vec::new(), styling)?.text
     };
-    ris::review::run(p, actor, &state, !json, &mut std::io::stdout())
+    ris::review::run(p, actor, &state, !json, &mut std::io::stdout(), styling)
 }
 
 /// `ris phase close`: refuse unless the docs item is merged and the
 /// phase reviewed at its tip (or closed `unreviewed`), put the phase's
-/// work on the main line or find it there, and record the close.
+/// work on the main line or find it there, and record the close. The
+/// report it ends with is written with `styling`.
 pub(crate) fn close(
     p: &mut Project,
     unreviewed: bool,
     skip: &[ReviewKind],
     skip_spot: bool,
     merged_at: Option<&str>,
+    styling: Styling,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
     let phase = l
@@ -273,7 +281,7 @@ pub(crate) fn close(
         String::new()
     };
     let without = ris::reviews::closed_without(&skipped_reviews);
-    let (text, phase) = render::report_data(&l);
+    let (text, phase) = render::report_data(&l, styling);
     Ok(Output::of(
         format!(
             "{text}\n{closing}{left}{without}\n{phase_id}'s change set stays readable: `ris map {phase_id}`, or `ris map {phase_id} --html <file>`"

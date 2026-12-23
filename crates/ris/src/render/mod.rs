@@ -51,7 +51,7 @@ use serde_json::{Value, json};
 
 use crate::project::Loaded;
 use crate::schema;
-use crate::style;
+use crate::style::Styling;
 
 /// One command's output.
 pub struct Output {
@@ -220,7 +220,7 @@ fn listed(heading: &str, lines: impl Iterator<Item = String>) -> String {
     }
 }
 
-fn item_line(l: &Loaded, i: &Item) -> String {
+fn item_line(l: &Loaded, i: &Item, styling: Styling) -> String {
     let who = match &i.state {
         ItemState::Claimed { agent } => format!(" ({agent})"),
         ItemState::Merged { commit, .. } => format!(" ({})", short(&commit.0)),
@@ -232,7 +232,7 @@ fn item_line(l: &Loaded, i: &Item) -> String {
         "{:<5} {}{} {}{}",
         i.id.to_string(),
         // Styled before padding: the style matches the bare word.
-        style::state(state),
+        styling.state(state),
         " ".repeat(8usize.saturating_sub(state.len())),
         l.text(i.at, "goal"),
         who
@@ -623,8 +623,8 @@ fn answer_text<'a>(l: &'a Loaded, d: &Decision, chosen: usize, at: u64) -> &'a s
 /// option with its points for and against, the recommendation and why,
 /// and how to answer. Without an explanation, says so and who can give
 /// one.
-pub fn eli5(l: &Loaded, d: &Decision) -> Output {
-    let (text, case) = eli5_case(l, d);
+pub fn eli5(l: &Loaded, d: &Decision, styling: Styling) -> Output {
+    let (text, case) = eli5_case(l, d, styling);
     let next = if d.explained.is_none() {
         format!(
             "  next: ask {} for one (`ris decision explain {}`), or decide from the above\n",
@@ -642,7 +642,11 @@ pub fn eli5(l: &Loaded, d: &Decision) -> Output {
             ),
             _ => format!(
                 "--\n{}",
-                decision_block(l, d).lines().last().unwrap_or("").trim()
+                decision_block(l, d, styling)
+                    .lines()
+                    .last()
+                    .unwrap_or("")
+                    .trim()
             ),
         }
     };
@@ -653,7 +657,8 @@ pub fn eli5(l: &Loaded, d: &Decision) -> Output {
 /// `ris eli5` prints without the lines on how to answer, which
 /// `ris decide` shows before its prompt. Without an explanation, the
 /// decision and a line saying none is recorded.
-pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
+pub fn eli5_case(l: &Loaded, d: &Decision, styling: Styling) -> (String, schema::Case) {
+    let case = case(l, d);
     let class = class_name(d.class);
     let raised = match d.about {
         Some(i) => format!("about {i}; raised by {}\n", d.by),
@@ -664,35 +669,21 @@ pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
         d.id,
         l.text(d.worded, "question")
     );
-    let Some(e) = &d.explained else {
+    let (Some(e), Some(explanation)) = (&d.explained, &case.explanation) else {
         return (
             format!(
                 "{head}\n{}\nno explanation recorded\n",
-                decision_block(l, d)
+                decision_block(l, d, styling)
             ),
-            schema::Case {
-                decision: decision_json(l, d),
-                explanation: None,
-            },
+            case,
         );
     };
-    let options: Vec<schema::ExplainedOption> = (0..d.options)
-        .map(|n| schema::ExplainedOption {
-            option: n,
-            text: l.text(d.worded, &format!("option.{n}")).to_owned(),
-            pros: (0..e.pros[n])
-                .map(|k| l.text(e.at, &format!("option.{n}.pro.{k}")).to_owned())
-                .collect(),
-            cons: (0..e.cons[n])
-                .map(|k| l.text(e.at, &format!("option.{n}.con.{k}")).to_owned())
-                .collect(),
-        })
-        .collect();
-    let options_text: String = options
+    let options_text: String = explanation
+        .options
         .iter()
         .map(|o| {
             let mark = if o.option == d.recommended {
-                style::recommended("* recommended")
+                styling.recommended("* recommended")
             } else {
                 String::new()
             };
@@ -717,22 +708,36 @@ pub fn eli5_case(l: &Loaded, d: &Decision) -> (String, schema::Case) {
         l.text(e.at, "why"),
         e.by
     );
-    (
-        s,
-        schema::Case {
-            decision: decision_json(l, d),
-            explanation: Some(schema::Explanation {
-                by: e.by.clone(),
-                summary: l.text(e.at, "summary").to_owned(),
-                options,
-                why: l.text(e.at, "why").to_owned(),
-            }),
-        },
-    )
+    (s, case)
+}
+
+/// A decision's case as data alone: what `ris eli5 --json` gives, and
+/// what the text of [`eli5_case`] is written from.
+pub fn case(l: &Loaded, d: &Decision) -> schema::Case {
+    schema::Case {
+        decision: decision_json(l, d),
+        explanation: d.explained.as_ref().map(|e| schema::Explanation {
+            by: e.by.clone(),
+            summary: l.text(e.at, "summary").to_owned(),
+            options: (0..d.options)
+                .map(|n| schema::ExplainedOption {
+                    option: n,
+                    text: l.text(d.worded, &format!("option.{n}")).to_owned(),
+                    pros: (0..e.pros[n])
+                        .map(|k| l.text(e.at, &format!("option.{n}.pro.{k}")).to_owned())
+                        .collect(),
+                    cons: (0..e.cons[n])
+                        .map(|k| l.text(e.at, &format!("option.{n}.con.{k}")).to_owned())
+                        .collect(),
+                })
+                .collect(),
+            why: l.text(e.at, "why").to_owned(),
+        }),
+    }
 }
 
 /// A decision in full: question, options, recommendation, outcome.
-fn decision_block(l: &Loaded, d: &Decision) -> String {
+fn decision_block(l: &Loaded, d: &Decision, styling: Styling) -> String {
     let head = format!(
         "{} [{}] {}{}\n",
         d.id,
@@ -745,7 +750,7 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
     let options: String = (0..d.options)
         .map(|n| {
             let mark = if n == d.recommended {
-                style::recommended("*")
+                styling.recommended("*")
             } else {
                 " ".to_owned()
             };
@@ -768,7 +773,7 @@ fn decision_block(l: &Loaded, d: &Decision) -> String {
         DecisionState::Open => "     open; * marks the recommendation\n".to_owned(),
         DecisionState::Taken { by, chosen, at } if *chosen >= d.options => format!(
             "   {} {chosen}: {}\n     taken by {by}: {chosen}, outside the offered options. {}\n",
-            style::other("+"),
+            styling.other("+"),
             l.text(*at, "other"),
             l.text(*at, "rationale")
         ),
@@ -887,17 +892,17 @@ pub fn binding_words(
 /// the open phase's items, since it may claim no other. The person sees
 /// those first and then the backlog, the items carried over from
 /// earlier phases, which they bring in with `ris item bring-in`.
-pub fn ready(l: &Loaded, actor: &Actor) -> Output {
+pub fn ready(l: &Loaded, actor: &Actor, styling: Styling) -> Output {
     let scope = match actor {
         Actor::Person => Scope::All,
         Actor::Agent(_) => Scope::of(l, false),
     };
-    let (text, data) = ready_in(l, scope);
+    let (text, data) = ready_in(l, scope, styling);
     Output::of(text, &data)
 }
 
 /// What may be claimed now, within `scope`.
-fn ready_in(l: &Loaded, scope: Scope) -> (String, schema::Ready) {
+fn ready_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, schema::Ready) {
     let open = l.state.open_phase().map(|p| p.id);
     let items: Vec<&Item> = l
         .state
@@ -910,7 +915,7 @@ fn ready_in(l: &Loaded, scope: Scope) -> (String, schema::Ready) {
     } else {
         items
             .iter()
-            .map(|i| item_line(l, i))
+            .map(|i| item_line(l, i, styling))
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -939,8 +944,15 @@ ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<has
 /// `checks` is what running the person's action checks did before
 /// this, which goes ahead of the text and into the data. `held` is what
 /// the shell read of the items a seat has in hand ([`Held`]).
-pub fn inbox(l: &Loaded, actor: &Actor, every: bool, checks: Vec<String>, held: &Held) -> Output {
-    let (text, data) = inbox_in(l, actor, Scope::All, every, held);
+pub fn inbox(
+    l: &Loaded,
+    actor: &Actor,
+    every: bool,
+    checks: Vec<String>,
+    held: &Held,
+    styling: Styling,
+) -> Output {
+    let (text, data) = inbox_in(l, actor, Scope::All, every, held, styling);
     let text = with_checks(text, &checks);
     let checks = Some(checks);
     let data = match data {
@@ -991,6 +1003,7 @@ fn inbox_in(
     scope: Scope,
     every: bool,
     held: &Held,
+    styling: Styling,
 ) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
@@ -1003,8 +1016,8 @@ fn inbox_in(
                 "no decisions waiting\n".to_owned()
             } else {
                 listed(
-                    &(style::heading(&format!("{} decision(s) waiting", open.len())) + "\n"),
-                    open.iter().map(|d| decision_block(l, d)),
+                    &(styling.heading(&format!("{} decision(s) waiting", open.len())) + "\n"),
+                    open.iter().map(|d| decision_block(l, d, styling)),
                 )
             };
             let actions: Vec<&Action> = l
@@ -1016,13 +1029,19 @@ fn inbox_in(
             let actions_text = listed(
                 &format!(
                     "\n{}\n",
-                    style::heading(&format!("{} action(s) for you", actions.len()))
+                    styling.heading(&format!("{} action(s) for you", actions.len()))
                 ),
                 actions.iter().map(|a| action_block(l, a)),
             );
-            let text = format!("{decisions}{actions_text}{}", style::dim(PERSON_FOOTER))
-                .trim_end()
-                .to_owned();
+            // The footer is trimmed before it is dimmed, so that no
+            // newline is left inside the style, where the trim below
+            // would not reach it.
+            let text = format!(
+                "{decisions}{actions_text}{}",
+                styling.dim(PERSON_FOOTER.trim_end())
+            )
+            .trim_end()
+            .to_owned();
             (
                 text,
                 schema::Inbox::Person {
@@ -1032,7 +1051,7 @@ fn inbox_in(
                 },
             )
         }
-        Actor::Agent(name) => agent_inbox(l, name, every, held),
+        Actor::Agent(name) => agent_inbox(l, name, every, held, styling),
     }
 }
 
@@ -1120,7 +1139,13 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
 /// then one line counting the earlier ones and naming the flag that
 /// shows them; with `every`, the earlier ones follow, newest first, in
 /// place of the count.
-fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (String, schema::Inbox) {
+fn agent_inbox(
+    l: &Loaded,
+    name: &AgentName,
+    every: bool,
+    read: &Held,
+    styling: Styling,
+) -> (String, schema::Inbox) {
     let held: Vec<&Item> = l.state.in_hand(name).collect();
     let raiser = Actor::Agent(name.clone());
     let sent_back: Vec<&Decision> = l.state.sent_back_to(&raiser).collect();
@@ -1152,7 +1177,7 @@ fn agent_inbox(l: &Loaded, name: &AgentName, every: bool, read: &Held) -> (Strin
             .map(|i| {
                 format!(
                     "holding {}\n  next: {}\n",
-                    item_line(l, i),
+                    item_line(l, i, styling),
                     next_for_held(i, read)
                 )
             })
@@ -1233,6 +1258,7 @@ pub fn audit_queue(
     actor: &Actor,
     scope: Scope,
     due: Option<ris_core::ids::PhaseId>,
+    styling: Styling,
 ) -> Output {
     let queue: Vec<&Item> = l
         .state
@@ -1294,7 +1320,7 @@ pub fn audit_queue(
     } else {
         queue
             .iter()
-            .map(|i| item_line(l, i))
+            .map(|i| item_line(l, i, styling))
             .collect::<Vec<_>>()
             .join("\n")
             + "\n--\nreview: ris show I-n, the diff, the evidence; findings: ris send <author> --kind finding --about I-n \"...\"; then ris audit I-n"
@@ -1513,6 +1539,10 @@ mod actions_tests;
 #[cfg(test)]
 #[path = "tests/follow_ups.rs"]
 mod follow_ups_tests;
+
+#[cfg(test)]
+#[path = "tests/styling.rs"]
+mod styling_tests;
 
 pub fn spot_pick(pick: &crate::schema::SpotPick) -> String {
     let head = format!(

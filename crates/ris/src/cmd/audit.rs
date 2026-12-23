@@ -117,15 +117,20 @@ pub(crate) fn finding(
 }
 
 /// `ris audit`: the review queue, the open phase's items or with `all`
-/// every phase's.
-pub(crate) fn queue(p: &Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
+/// every phase's, written with `styling`.
+pub(crate) fn queue(
+    p: &Project,
+    actor: &Actor,
+    all: bool,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
     let l = p.load()?;
     let scope = render::Scope::of(&l, all);
     let due = l.spot_check_due.filter(|_| {
         !all
             && matches!(actor, Actor::Agent(name) if p.config.agents.get(&name.0).is_some_and(|a| a.role == ris::config::Role::Auditor))
     });
-    Ok(render::audit_queue(&l, actor, scope, due))
+    Ok(render::audit_queue(&l, actor, scope, due, styling))
 }
 
 /// `ris audit <item>`: record that the seat reviewed it.

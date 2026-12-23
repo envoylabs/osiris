@@ -7,6 +7,7 @@ use ris::checks;
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
+use ris::style::Styling;
 use ris_core::command::Command;
 use ris_core::event::Structure;
 use ris_core::ids::{CommitHash, ItemId};
@@ -22,14 +23,15 @@ use super::setup::shown_beside;
 /// the merge is recorded, but those `passed` names as passed on the tree
 /// that lands. A refusal is recorded, but one by the core of a merge
 /// that may not start: the supervisor reads a recorded one, and starts
-/// the seat for it.
+/// the seat for it. Each check's line is written with `styling`.
 pub(crate) fn merge(
     p: &mut Project,
     item: ItemId,
     commit: Option<&str>,
     passed: Option<&Passed>,
+    styling: Styling,
 ) -> Result<Output, CliError> {
-    match land(p, item, commit, passed) {
+    match land(p, item, commit, passed, styling) {
         Ok(output) => Ok(output),
         Err(LandingError(reason, error)) => {
             // Recording how the merge ended must preserve the original
@@ -179,6 +181,7 @@ fn land(
     item: ItemId,
     commit: Option<&str>,
     passed: Option<&Passed>,
+    styling: Styling,
 ) -> Result<Output, LandingError> {
     // The item must be done before anything runs or resolves;
     // the core produces the refusal.
@@ -196,7 +199,7 @@ fn land(
     let author = last_claimant(&l, item)
         .ok_or_else(|| CliError::Other(format!("{item} has no claim in the log")))?;
     let (commit, lines) = if same_dir(&p.work, &p.root) {
-        merge_in_main_checkout(p, &l, item, &author, commit, passed)?
+        merge_in_main_checkout(p, &l, item, &author, commit, passed, styling)?
     } else {
         if commit.is_some() {
             return Err(CliError::Other(format!(
@@ -206,7 +209,7 @@ fn land(
             ))
             .into());
         }
-        merge_from_worktree(p, item, &author, passed)?
+        merge_from_worktree(p, item, &author, passed, styling)?
     };
     let (_, _) = p.run(&Command::Merge {
         item,
@@ -239,6 +242,7 @@ fn merge_in_main_checkout(
     author: &str,
     commit: Option<&str>,
     passed: Option<&Passed>,
+    styling: Styling,
 ) -> Result<(String, Vec<String>), LandingError> {
     if let Some(phase) = ris::status::phase_branch(p, l) {
         let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
@@ -255,7 +259,7 @@ fn merge_in_main_checkout(
     };
     require_one_commit(p, l, item, &commit).map_err(form)?;
     let skip = not_again(&p.work, &commit, passed);
-    let lines = vet_and_check(p, item, author, &commit, &skip)?;
+    let lines = vet_and_check(p, item, author, &commit, &skip, styling)?;
     Ok((commit, lines))
 }
 
@@ -453,6 +457,7 @@ fn merge_from_worktree(
     item: ItemId,
     author: &str,
     passed: Option<&Passed>,
+    styling: Styling,
 ) -> Result<(String, Vec<String>), LandingError> {
     // Before the wait for the lock, so a merge that cannot go through
     // is refused at once.
@@ -517,7 +522,7 @@ fn merge_from_worktree(
     }
     one_commit_beyond(&count, &phase).map_err(form)?;
     let skip = not_again(&p.work, &commit, passed);
-    let lines = vet_and_check(p, item, author, &commit, &skip)?;
+    let lines = vet_and_check(p, item, author, &commit, &skip, styling)?;
     // The checks ran in this worktree: a change still here when they
     // end means they did not run on the commit alone. This is a second
     // look and not a watch: a change made and undone while they ran is

@@ -14,15 +14,20 @@ use super::git::git;
 
 /// `ris inbox`: the person's decision queue, or an agent's items and
 /// current messages, with `all` every message. The person's runs the
-/// checks of their open actions first.
-pub(crate) fn inbox(p: &mut Project, actor: &Actor, all: bool) -> Result<Output, CliError> {
+/// checks of their open actions first. Written with `styling`.
+pub(crate) fn inbox(
+    p: &mut Project,
+    actor: &Actor,
+    all: bool,
+    styling: ris::style::Styling,
+) -> Result<Output, CliError> {
     let closed = close_checked(p, actor)?;
     let l = p.load()?;
     let held = match actor {
         Actor::Agent(seat) => held(p, &l, seat),
         Actor::Person => render::Held::default(),
     };
-    Ok(render::inbox(&l, actor, all, closed, &held))
+    Ok(render::inbox(&l, actor, all, closed, &held, styling))
 }
 
 /// What the inbox of `seat` shows of the items it has in hand, read from
