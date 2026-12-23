@@ -153,6 +153,12 @@ pub struct Node {
 
 /// The status of a file the range did not change.
 const UNCHANGED: &str = "unchanged";
+/// The status of a file the range created: it is at the tip, and not at
+/// the range's start.
+const ADDED: &str = "added";
+/// The status of a file the range changed and kept: any change git
+/// reports that is neither an addition nor a deletion.
+const MODIFIED: &str = "modified";
 /// The status of a file the range removed: it is on the map, and not at
 /// the tip.
 const DELETED: &str = "deleted";
@@ -1739,9 +1745,9 @@ fn changed_files(
         .filter_map(|pair| match pair {
             [status, path] => {
                 let status = match status.as_str() {
-                    "A" => "added",
-                    "D" => "deleted",
-                    _ => "modified",
+                    "A" => ADDED,
+                    "D" => DELETED,
+                    _ => MODIFIED,
                 };
                 let (added, removed) = counted.get(path.as_str()).copied().unwrap_or((0, 0));
                 Some((path.clone(), (status, added, removed)))
@@ -2094,7 +2100,7 @@ fn file_line(n: &serde_json::Value) -> String {
         format!("+{}", n["added"]),
         format!("-{}", n["removed"]),
         word(&n["path"]),
-        if n["status"] == "modified" {
+        if n["status"] == MODIFIED {
             String::new()
         } else {
             format!(" ({})", word(&n["status"]))
