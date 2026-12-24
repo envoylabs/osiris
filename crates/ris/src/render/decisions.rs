@@ -9,7 +9,7 @@ use itertools::Itertools;
 use ris_core::primitives::{Decision, DecisionClass, DecisionState};
 
 use super::{case, phase_head};
-use crate::project::{Loaded, open_at, phases_open};
+use crate::project::{Loaded, phase_of_each};
 use crate::schema;
 
 /// The decisions taken as `l` has them, built at `built_at`
@@ -26,7 +26,7 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
         })
         .sorted_by_key(|(at, _)| std::cmp::Reverse(*at))
         .collect();
-    let open = phases_open(&l.log);
+    let phase_of = phase_of_each(&l.log);
     schema::Decisions {
         line: line(taken.iter().map(|(_, d)| d.class)),
         decisions: taken
@@ -35,7 +35,7 @@ pub fn decisions(l: &Loaded, built_at: u64) -> schema::Decisions {
                 let case = case(l, d);
                 schema::TakenDecision {
                     taken_at: l.event(*at).map_or(0, |e| e.at),
-                    phase: open_at(&open, *at),
+                    phase: phase_of.get(at).copied(),
                     decision: case.decision,
                     explanation: case.explanation,
                 }

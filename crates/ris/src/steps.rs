@@ -2,9 +2,9 @@
 //! each decision put to the person was answered. Read from the log
 //! alone; nothing is recorded here.
 //!
-//! An event counts in the phase that was open when it was written: a
-//! phase's opening and close count in it, and an event written while no
-//! phase is open counts in none.
+//! An event counts in the phase that was open when it was written
+//! (`crate::project::phase_spans`): a phase's opening and close count in
+//! it, and an event written while no phase is open counts in none.
 //!
 //! The person's steps are of four kinds ([`StepKind`]), and [`step`] is
 //! the one table of which event is which. The process and decisions are
@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, DecisionId, PhaseId};
+
+use crate::project::phase_spans;
 
 /// A kind of step of the person's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -323,36 +325,6 @@ type Offer = (usize, usize);
 enum Counted {
     Step(StepKind),
     Answer(Answer),
-}
-
-/// Each phase opened in `log`, with the events it was open for: from its
-/// opening to its closing, or to the event before another phase opens,
-/// or to the end of the log.
-fn phase_spans(log: &[Event]) -> Vec<(PhaseId, std::ops::Range<usize>)> {
-    log.iter()
-        .enumerate()
-        .filter_map(|(o, e)| match &e.structure {
-            Structure::PhaseOpened { phase } => {
-                let end = log[o + 1..]
-                    .iter()
-                    .position(|later| {
-                        matches!(
-                            later.structure,
-                            Structure::PhaseClosed { .. } | Structure::PhaseOpened { .. }
-                        )
-                    })
-                    .map_or(log.len(), |k| {
-                        let at = o + 1 + k;
-                        match log[at].structure {
-                            Structure::PhaseClosed { .. } => at + 1,
-                            _ => at,
-                        }
-                    });
-                Some((*phase, o..end))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

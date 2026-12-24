@@ -451,26 +451,58 @@ impl Loaded {
     }
 }
 
-/// Where in `log` the open phase changes: the sequence number of each
-/// event that opens or closes a phase, in order, with the phase open
-/// from that event on (none after a close).
-pub fn phases_open(log: &[Event]) -> Vec<(u64, Option<PhaseId>)> {
+/// Each opening of a phase in `log`, in order, with the events the phase
+/// was open for, as their places in `log`: from its opening to its close,
+/// or to the event before another phase opens, or to the end of the log.
+/// The opening and the close are both among them, being steps taken in
+/// the phase. This is the one statement of a phase's bounds in the log:
+/// whatever asks which events a phase holds, or which phase an event is
+/// in, asks here.
+pub fn phase_spans(log: &[Event]) -> Vec<(PhaseId, std::ops::Range<usize>)> {
     use ris_core::event::Structure;
     log.iter()
-        .filter_map(|e| match e.structure {
-            Structure::PhaseOpened { phase } => Some((e.seq, Some(phase))),
-            Structure::PhaseClosed { .. } => Some((e.seq, None)),
+        .enumerate()
+        .filter_map(|(o, e)| match &e.structure {
+            Structure::PhaseOpened { phase } => {
+                let end = log[o + 1..]
+                    .iter()
+                    .position(|later| {
+                        matches!(
+                            later.structure,
+                            Structure::PhaseClosed { .. } | Structure::PhaseOpened { .. }
+                        )
+                    })
+                    .map_or(log.len(), |k| {
+                        let at = o + 1 + k;
+                        match log[at].structure {
+                            Structure::PhaseClosed { .. } => at + 1,
+                            _ => at,
+                        }
+                    });
+                Some((*phase, o..end))
+            }
             _ => None,
         })
         .collect()
 }
 
-/// The phase open at the event `seq`, by the changes `open` lists
-/// ([`phases_open`]); none before the first phase opens. An event that
-/// opens or closes a phase counts as after its own change.
-pub fn open_at(open: &[(u64, Option<PhaseId>)], seq: u64) -> Option<PhaseId> {
-    let before = open.partition_point(|(at, _)| *at <= seq);
-    before.checked_sub(1).and_then(|n| open[n].1)
+/// The events of `log` written while `phase` was open, over each of its
+/// openings ([`phase_spans`]).
+pub fn during(log: &[Event], phase: PhaseId) -> impl Iterator<Item = &Event> {
+    phase_spans(log)
+        .into_iter()
+        .filter(move |(p, _)| *p == phase)
+        .flat_map(move |(_, span)| &log[span])
+}
+
+/// The phase each event of `log` was written in ([`phase_spans`]), by
+/// the event's sequence number. An event written while no phase was open
+/// is absent.
+pub fn phase_of_each(log: &[Event]) -> BTreeMap<u64, PhaseId> {
+    phase_spans(log)
+        .into_iter()
+        .flat_map(|(phase, span)| log[span].iter().map(move |e| (e.seq, phase)))
+        .collect()
 }
 
 /// The name a phase's branch takes when it is given none.

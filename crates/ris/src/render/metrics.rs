@@ -14,7 +14,7 @@ use serde_json::Value;
 pub(super) mod tests;
 
 use super::{Output, show::item_tokens};
-use crate::project::Loaded;
+use crate::project::{Loaded, during};
 use crate::schema::{self, ItemTokens, metrics::*};
 
 pub fn item(l: &Loaded, i: &Item) -> Output {
@@ -644,24 +644,6 @@ fn phase_of_items(
 pub fn decisions_written(l: &Loaded, phase: PhaseId) -> DecisionsWritten {
     let during: Vec<&Event> = during(&l.log, phase).collect();
     crate::standard::total(crate::standard::by_seat(&l.log, &during).values())
-}
-
-/// The events written while `phase` was open: from each of its
-/// openings, which is not one of them, to the next close or opening.
-fn during(log: &[Event], phase: PhaseId) -> impl Iterator<Item = &Event> {
-    log.iter()
-        .enumerate()
-        .filter(
-            move |(_, e)| matches!(e.structure, Structure::PhaseOpened { phase: p } if p == phase),
-        )
-        .flat_map(move |(at, _)| {
-            log[at + 1..].iter().take_while(|e| {
-                !matches!(
-                    e.structure,
-                    Structure::PhaseOpened { .. } | Structure::PhaseClosed { .. }
-                )
-            })
-        })
 }
 
 /// Each run's usage report, by the run's seq: the seq of the report's

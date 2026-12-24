@@ -7,7 +7,7 @@ use std::path::Path;
 use itertools::Itertools;
 
 use ris::config::{AgentConfig, Role, RunnerConfig};
-use ris::project::{Appended, CliError, Loaded, Project, open_at, phases_open};
+use ris::project::{Appended, CliError, Loaded, Project, phase_of_each};
 use ris::render::Output;
 use ris::schema;
 use ris_core::command::Command;
@@ -772,16 +772,15 @@ fn held_back(seat: &str, k: &Keeps) -> Option<String> {
 /// commit's change is on the main line whether or not the commit is.
 fn settled_commits(l: &Loaded) -> BTreeMap<String, PhaseId> {
     use ris_core::event::Structure;
-    let open = phases_open(&l.log);
+    let phase_of = phase_of_each(&l.log);
     l.log
         .iter()
         .filter_map(|e| match &e.structure {
-            // A merge's seq is its own, never that of a phase's open
-            // or close, so whether `open_at` counts an event at a
-            // change as before or after it does not touch a merge.
             Structure::ItemMerged { commit, .. } => {
-                let phase = open_at(&open, e.seq).filter(|p| l.state.on_main.contains_key(p))?;
-                Some((commit.0.clone(), phase))
+                let phase = phase_of
+                    .get(&e.seq)
+                    .filter(|p| l.state.on_main.contains_key(p))?;
+                Some((commit.0.clone(), *phase))
             }
             _ => None,
         })
