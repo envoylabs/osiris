@@ -42,10 +42,39 @@ pub trait Followed: serde::Serialize {
     fn with_look_error(self, error: Option<String>) -> Self;
 }
 
-impl Followed for schema::Progress {
-    fn with_look_error(self, look_error: Option<String>) -> Self {
-        Self { look_error, ..self }
-    }
+/// [`Followed`] for each document type named, a struct whose
+/// `look_error` field carries the error.
+macro_rules! followed {
+    ($($doc:ty),+ $(,)?) => {
+        $(impl $crate::progress::Followed for $doc {
+            fn with_look_error(self, look_error: Option<String>) -> Self {
+                Self { look_error, ..self }
+            }
+        })+
+    };
+}
+pub(crate) use followed;
+
+followed!(schema::Progress);
+
+/// A follower a window runs on a thread of its own ([`follow`]).
+pub trait Looks {
+    /// The project it follows, whose changes wake it.
+    fn project(&self) -> &Project;
+    /// The follower as one look at the work, at `now`, leaves it.
+    fn look(self, now: Moment) -> Self;
+}
+
+/// Look with `follower` now, when the log changes or a run starts, and
+/// at least every `every`, until `stop` says to. A look that fails (the
+/// store busy past its wait, a file mid-write) is passed over: the
+/// document stays as it was, naming why, until a look succeeds. Should
+/// the looks stop altogether, the document's age says so on the page.
+pub fn follow(follower: impl Looks, every: Duration, stop: impl Fn() -> bool) {
+    let paths = crate::wake::paths(follower.project());
+    crate::wake::follow(&paths, every, stop, follower, |follower| {
+        follower.look(Moment::now())
+    });
 }
 
 /// The latest document, as JSON: set by the follower, and read by the
@@ -170,7 +199,8 @@ impl<D: Followed> Latest<D> {
     }
 }
 
-/// What says the work may have moved since the document was built.
+/// What says the work may have moved since the document was built: the
+/// log moved, a running seat's output grew, or which seats run changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signal {
     /// The log's length and head.
@@ -198,12 +228,19 @@ pub fn signal(p: &Project, running: &[AgentName]) -> Result<Signal, CliError> {
     })
 }
 
-/// Whether to build the document again: what was seen when it was last
-/// built differs from what is seen now (the log moved, a running seat's
-/// output grew, or which seats run changed), or it was built `age` ago
-/// and that is [`STALE`].
-pub fn due(last: &Signal, now: &Signal, age: Duration) -> bool {
-    last != now || age >= STALE
+/// Whether to build a document again: what was seen when it was last
+/// built, `last`, differs from what is seen `now`, or it was built `age`
+/// ago and that is [`STALE`]. With none built yet, it is due.
+pub fn due<S: PartialEq>(last: Option<&S>, now: &S, age: Duration) -> bool {
+    last != Some(now) || age >= STALE
+}
+
+/// Whether a document is [`due`] at `now`, what is seen being `seen`,
+/// where `built` is what was seen when it was last built and when: its
+/// age by the longer of the two clocks' spans ([`Moment::since`]).
+pub fn due_at<S: PartialEq>(built: Option<&(S, Moment)>, seen: &S, now: Moment) -> bool {
+    let age = built.map_or(Duration::MAX, |(_, at)| now.since(*at));
+    due(built.map(|(last, _)| last), seen, age)
 }
 
 /// A moment by two clocks: the monotonic one the follower times its
@@ -396,11 +433,7 @@ impl Follower {
             Ok(seen) => seen,
             Err(e) => return (follower, Err(e)),
         };
-        let quiet = follower
-            .built
-            .as_ref()
-            .is_some_and(|(last, at)| !reconfigured && !due(last, &seen, now.since(*at)));
-        if quiet {
+        if !reconfigured && !due_at(follower.built.as_ref(), &seen, now) {
             return (follower, Ok(None));
         }
         let (doc, running) = match build(&follower.p, now.wall) {
@@ -421,17 +454,16 @@ impl Follower {
     }
 }
 
-/// Look at the work when the log changes or a run starts, and at least
-/// every `every`, which is when a running seat's output that grew is
-/// seen, until `stop` says to. A look that fails (the
-/// store busy past its wait, a file mid-write) is passed over: the
-/// document stays as it was, naming why, until a look succeeds. Should
-/// the looks stop altogether, the document's age says so on the page.
-pub fn follow(follower: Follower, every: Duration, stop: impl Fn() -> bool) {
-    let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, follower, |follower| {
-        follower.looked(Moment::now()).0
-    });
+/// Followed by [`follow`]: a running seat's output that grew is seen at
+/// the next look on the interval, as no change to it wakes the follower.
+impl Looks for Follower {
+    fn project(&self) -> &Project {
+        &self.p
+    }
+
+    fn look(self, now: Moment) -> Self {
+        self.looked(now).0
+    }
 }
 
 #[cfg(test)]

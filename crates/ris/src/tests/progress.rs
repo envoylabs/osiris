@@ -29,23 +29,23 @@ fn the_document_is_built_again_when_what_is_seen_moves_or_it_is_stale() {
         log: log(4),
         outputs: vec![("heron".to_owned(), 100)],
     };
-    assert!(!due(&seen, &seen.clone(), Duration::from_secs(1)));
-    assert!(due(&seen, &seen.clone(), STALE));
+    assert!(!due(Some(&seen), &seen.clone(), Duration::from_secs(1)));
+    assert!(due(Some(&seen), &seen.clone(), STALE));
     let moved = Signal {
         log: log(5),
         ..seen.clone()
     };
-    assert!(due(&seen, &moved, Duration::from_secs(1)));
+    assert!(due(Some(&seen), &moved, Duration::from_secs(1)));
     let grown = Signal {
         outputs: vec![("heron".to_owned(), 160)],
         ..seen.clone()
     };
-    assert!(due(&seen, &grown, Duration::from_secs(1)));
+    assert!(due(Some(&seen), &grown, Duration::from_secs(1)));
     let another = Signal {
         outputs: Vec::new(),
         ..seen.clone()
     };
-    assert!(due(&seen, &another, Duration::from_secs(1)));
+    assert!(due(Some(&seen), &another, Duration::from_secs(1)));
 }
 
 #[test]

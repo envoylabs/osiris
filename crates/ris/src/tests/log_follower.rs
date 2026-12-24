@@ -4,7 +4,9 @@
 //! each look is given, so no test waits for a fixed time.
 
 use crate::log_fixture::{add_item, break_the_log, handed, project};
+use crate::progress::{STALE, due};
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::Value;
 

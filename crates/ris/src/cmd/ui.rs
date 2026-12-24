@@ -87,7 +87,7 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
     let Some(first_map) = latest_map.document() else {
         unreachable!("the first look leaves a document, built or not");
     };
-    std::thread::spawn(move || ris::map_live::follow(map, ris::progress::EVERY, || false));
+    std::thread::spawn(move || ris::progress::follow(map, ris::progress::EVERY, || false));
     // The items outside the open phase, the decisions taken and the
     // measurements, each built from the log alone and followed the same
     // way.
@@ -144,7 +144,7 @@ where
     let Some(first) = latest.document() else {
         unreachable!("the first look leaves a document, built or not");
     };
-    std::thread::spawn(move || ris::log_follower::follow(follower, ris::progress::EVERY, || false));
+    std::thread::spawn(move || ris::progress::follow(follower, ris::progress::EVERY, || false));
     (first, latest)
 }
 

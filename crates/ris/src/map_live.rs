@@ -20,21 +20,15 @@
 //! A change to the project's configuration, which names the main line
 //! and the map's settings, builds it again too.
 
-use std::time::Duration;
-
 use ris_core::event::Structure;
 use ris_core::ids::{Hash, PhaseId};
 
 use crate::colour::Syntaxes;
-use crate::progress::{Followed, Latest, Moment, Reread, STALE, STALE_AFTER};
+use crate::progress::{Latest, Looks, Moment, Reread, STALE, STALE_AFTER, followed};
 use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
-impl Followed for schema::MapLive {
-    fn with_look_error(self, look_error: Option<String>) -> Self {
-        Self { look_error, ..self }
-    }
-}
+followed!(schema::MapLive);
 
 /// What a map shows, as far as says whether one built earlier is still
 /// the map: two looks that see the same would build the same map.
@@ -291,14 +285,15 @@ impl Follower {
     }
 }
 
-/// Look at the work when the log changes, and at least every `every`,
-/// until `stop` says to. A look that fails is passed over: the document
-/// stays as it was, naming why, until a look succeeds. A merge moves
-/// the branch's tip before the log records it; the log's change brings
-/// the look that sees both.
-pub fn follow(follower: Follower, every: Duration, stop: impl Fn() -> bool) {
-    let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, follower, |follower| {
-        follower.looked(Moment::now()).0
-    });
+/// Followed by [`crate::progress::follow`]: a merge moves the branch's
+/// tip before the log records it, and the log's change brings the look
+/// that sees both.
+impl Looks for Follower {
+    fn project(&self) -> &Project {
+        &self.p
+    }
+
+    fn look(self, now: Moment) -> Self {
+        self.looked(now).0
+    }
 }
