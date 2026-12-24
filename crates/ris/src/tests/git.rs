@@ -1,7 +1,6 @@
 use super::{git, head, is_repository};
 
-#[path = "git_identity.rs"]
-mod identity;
+use crate::git_identity as identity;
 
 #[test]
 fn repository_and_head_follow_git_initialization_and_commit() {

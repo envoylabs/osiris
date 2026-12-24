@@ -75,8 +75,19 @@ pub fn scan_diff(diff: &str, policy: &Policy) -> Vec<Hit> {
         .collect()
 }
 
-/// The diff a commit introduces against its parent (or against nothing
-/// for a root commit), with no colour and no context lines.
+/// The diff a commit introduces against its first parent (or against
+/// nothing for a root commit), with no colour and no context lines.
+///
+/// A commit with two parents is asked for in the same format as any
+/// other. Left to itself `git show` writes a combined diff for one,
+/// which is another format (`diff --cc`, `@@@` hunk headers, a sign for
+/// each parent) that [`crate::diff`] does not read, and which leaves out
+/// what one parent already held. git-show(1) of Git 2.50.1, under
+/// `--diff-merges=<format>`, read 2026-12-24: "Specify diff format to
+/// be used for merge commits. Default is `dense-combined` unless
+/// --first-parent is in use", and of `first-parent`: "Show full diff
+/// with respect to first parent. This is the same format as --patch
+/// produces for non-merge commits."
 pub fn commit_diff(root: &Path, commit: &str) -> Result<String, CliError> {
     git_bytes(
         root,
@@ -86,6 +97,7 @@ pub fn commit_diff(root: &Path, commit: &str) -> Result<String, CliError> {
             "--no-color",
             "--unified=0",
             "--no-ext-diff",
+            "--diff-merges=first-parent",
             commit,
         ],
     )

@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::git_identity as identity;
+
 // Canaries are assembled at runtime so that no secret-shaped literal
 // sits in the tree: the exit scan would rightly refuse the commit
 // that added it. The assembly is the contortion the no-exceptions
@@ -180,6 +182,57 @@ fn the_scan_reads_untracked_files_and_an_ignored_file_only_when_named() {
         ),
         other => panic!("expected a missing path to be refused, got {other:?}"),
     }
+}
+
+/// A commit with two parents is scanned for every line it adds to its
+/// first: a line that neither parent holds, which the merge itself
+/// wrote, gives a hit at its file and line, and so does a line the
+/// second parent brought.
+#[test]
+fn a_merge_commit_is_scanned_against_its_first_parent() {
+    let dir = crate::scratch::dir("exits-merge");
+    let run = |args: &[&str]| crate::git::git(&dir, args).unwrap();
+    crate::git_apart::repository(|args| crate::git::git(&dir, args));
+    run(&["config", "user.name", identity::NAME]);
+    run(&["config", "user.email", identity::EMAIL]);
+    let commit = |file: &str, text: &str, message: &str| {
+        std::fs::write(dir.join(file), text).unwrap();
+        run(&["add", file]);
+        run(&["commit", "-q", "--no-gpg-sign", "-m", message]);
+    };
+    commit("a.txt", "base\n", "base");
+    run(&["checkout", "-q", "-b", "side"]);
+    commit("b.txt", &format!("fine\n{}\n", key_canary()), "side");
+    run(&["checkout", "-q", "main"]);
+    commit("c.txt", "main\n", "main");
+    run(&["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    commit(
+        "a.txt",
+        &format!("base\nsee {}\n", path_canary()),
+        "merge side",
+    );
+    assert_eq!(
+        run(&["rev-list", "--parents", "-1", "HEAD"])
+            .split_whitespace()
+            .count(),
+        3,
+        "the commit scanned has two parents"
+    );
+
+    let policy = Policy::default();
+    let hit = |file: &str, category| Hit {
+        file: file.into(),
+        line: Some(2),
+        category,
+    };
+    assert_eq!(
+        scan_commit(&dir, "HEAD", "merge side", &policy).unwrap(),
+        vec![
+            hit("a.txt", Category::AbsolutePath),
+            hit("b.txt", scan(&key_canary(), &policy).unwrap()),
+        ]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

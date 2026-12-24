@@ -92,6 +92,10 @@ pub(crate) mod scratch;
 pub(crate) mod git_apart;
 
 #[cfg(test)]
+#[path = "tests/git_identity.rs"]
+pub(crate) mod git_identity;
+
+#[cfg(test)]
 #[path = "tests/map_scan.rs"]
 pub(crate) mod map_scan;
 
