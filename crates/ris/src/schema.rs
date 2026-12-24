@@ -1422,7 +1422,7 @@ pub struct PhaseClosed {
 /// `ris status`.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Status {
-    pub seats: Vec<SeatStatus>,
+    pub seats: Vec<crate::status::Seat>,
     /// How many taken decisions wait for a follow-up: what `ris
     /// decision follow-ups` lists, held by a seat or not.
     pub follow_ups: usize,
@@ -1435,63 +1435,6 @@ pub struct Status {
     /// Where each check that runs after merges stands on the head of the
     /// open phase's work; empty with no phase open or no such check.
     pub after_merge: Vec<AfterMergeCheck>,
-}
-
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct SeatStatus {
-    pub seat: String,
-    pub role: Role,
-    pub worktree: Option<String>,
-    pub branch: Option<String>,
-    /// A rebase left unfinished in the seat's worktree: the branch it
-    /// is of and what it is onto; null when none is. While one is,
-    /// `branch` is null, since git leaves the head detached for it.
-    pub rebase: Option<crate::status::Rebase>,
-    /// The item it has in hand: one it claimed, or one it finished
-    /// (done) that has not merged; null when it is idle.
-    pub claim: Option<String>,
-    /// That item's state, `claimed` or `done`; null when it is idle.
-    pub claim_state: Option<&'static str>,
-    pub ahead: Option<u32>,
-    pub behind: Option<u32>,
-    pub uncommitted: Option<u32>,
-    pub paused: bool,
-    /// How far a paused seat goes before it stops, as `ris down` was
-    /// given it: `claim`, `commit` or `now`; null where it is not paused.
-    pub stop_at: Option<ris_core::primitives::StopAt>,
-    /// Brought up by `ris up --finish` to finish what it holds and take
-    /// nothing new, its run not yet stopped.
-    pub finishing: bool,
-    pub running: bool,
-    pub activity: Option<crate::status::Activity>,
-    pub faults: Vec<String>,
-    /// For a seat not running that has run: why it stopped. Null while
-    /// it runs and before its first run.
-    pub stopped: Option<crate::status::Stopped>,
-    /// What the seat's latest run that has stopped used and how long it
-    /// ran, as the log records it when a run stops. Null before a run
-    /// has stopped, and for a run whose output reported no use.
-    pub last_run: Option<crate::status::RunUse>,
-    /// The runner adapter the seat's next run uses, by name.
-    pub runner: String,
-    /// The model the seat's binding asks for, in the agent tool's own
-    /// naming; null where the binding names none and the seat runs on
-    /// the tool's default.
-    pub model: Option<String>,
-    /// The reasoning level the seat's next run is given, in the agent
-    /// tool's own naming: its binding's, or `medium` where the binding
-    /// names none.
-    pub reasoning: String,
-    /// Whether the seat's next run loads the person's own setup for its
-    /// agent tool: as its binding says, else as `[runner] person_setup`
-    /// says, else true.
-    pub person_setup: bool,
-    /// What holds the seat on that agent tool, a line each, where that
-    /// is not the per-role list of commands; empty where it is.
-    pub held_by: Vec<String>,
-    /// The work of `ris done` or `ris merge` that the seat's commands
-    /// left running apart from them; empty where none runs.
-    pub work: Vec<SeatWork>,
 }
 
 /// A piece of work running apart from the command that started it.

@@ -573,11 +573,14 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
         .into_iter()
         .find(|s| s.seat == seat);
     let rebase = place.as_ref().and_then(|s| s.rebase.clone());
-    let dir = place.and_then(|s| s.worktree).ok_or_else(|| {
-        CliError::Other(format!(
-            "{seat} has nowhere to work yet\n  next: `ris worktree {seat}`"
-        ))
-    })?;
+    let dir = place
+        .and_then(|s| s.worktree)
+        .map(|w| w.path)
+        .ok_or_else(|| {
+            CliError::Other(format!(
+                "{seat} has nowhere to work yet\n  next: `ris worktree {seat}`"
+            ))
+        })?;
     let abs = |dir: &std::path::Path, what: &str| {
         git(dir, &["rev-parse", "--path-format=absolute", what])
             .ok()

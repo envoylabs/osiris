@@ -1032,7 +1032,10 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
     let seat = |worktree: Option<&str>, branch: Option<&str>, rebase: Option<Rebase>| Seat {
         seat: "rook".into(),
         role: Role::Builder,
-        worktree: worktree.map(PathBuf::from),
+        worktree: worktree.map(|w| Place {
+            path: PathBuf::from(w),
+            shown: w.to_owned(),
+        }),
         branch: branch.map(str::to_owned),
         rebase,
         claim: None,

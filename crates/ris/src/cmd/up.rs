@@ -668,9 +668,10 @@ fn seat_up_to_phase(
 ) -> (Option<String>, Appended) {
     // Only a seat on its own branch in its own worktree: a lead at
     // width one reports the main checkout, which is not its to move.
-    let (Some(dir), true) = (&s.worktree, s.branch.as_deref() == Some(s.seat.as_str())) else {
+    let (Some(place), true) = (&s.worktree, s.branch.as_deref() == Some(s.seat.as_str())) else {
         return (None, appended.clone());
     };
+    let dir = &place.path;
     let behind = s.behind.unwrap_or(0);
     if behind == 0 {
         return (None, appended.clone());
