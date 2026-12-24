@@ -208,6 +208,9 @@ it, naming the window, the share used, the threshold and the reset, and
 done, merge, release, reviews, messages and decisions go on. It ends
 its session, and the supervisor starts it again once the window resets;
 `ris up` brings it up but does not start it before then, and says so.
+A seat that holds back with an item in hand, claimed or finished and
+not merged, is still started to finish it: when its merge is refused
+or a check of it fails, as when nothing holds it back.
 ris knows nothing of how large an item is, so past its threshold the
 seat takes no item at all. Nothing holds a seat back unless it is set:
 with no `hold_back` it claims until its tool stops it. The windows are

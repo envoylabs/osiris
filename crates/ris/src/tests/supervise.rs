@@ -345,7 +345,7 @@ fn a_run_stopped_while_its_seat_held_back_is_started_again_when_the_hold_ends() 
 }
 
 #[test]
-fn a_seat_that_holds_back_is_started_by_no_rule_until_its_hold_ends() {
+fn a_seat_that_holds_back_with_nothing_in_hand_is_started_by_no_rule_until_its_hold_ends() {
     let p = project("held-back");
     person(&p, up, "rook");
     let until = 7_200_000;
@@ -373,6 +373,86 @@ fn a_seat_that_holds_back_is_started_by_no_rule_until_its_hold_ends() {
     assert!(!during.end);
     // Its hold over, the rule that was due starts it.
     assert_eq!(held(until).acts, start(Rule::BroughtUp));
+}
+
+/// The plan at `now` for the log as `p` holds it, every run's process
+/// alive, rook's latest run stopped for `stopped`, and rook holding back
+/// near its usage limit until `until`.
+fn held_plan(p: &Project, happened: Happened, now: u64, stopped: StopReason, until: u64) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        true,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            stopped: &|_, _| Some(stopped),
+            now,
+            held: &|_| (now < until).then_some(until),
+            ..QUIET
+        },
+    )
+}
+
+/// A seat that holds back finishes what it has: the merge of the item it
+/// finished refused, it is started to fix it, and not left until its
+/// window resets.
+#[test]
+fn a_seat_that_holds_back_is_started_when_its_finished_item_s_merge_is_refused() {
+    let p = holding("held-refused", true);
+    run(
+        &p,
+        &Command::MergeRefused {
+            item: ItemId(1),
+            reason: ris_core::primitives::MergeReason::Check,
+        },
+    )
+    .unwrap();
+    let plan = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, u64::MAX);
+    assert_eq!(plan.acts, hand_start(Wake::Refused));
+}
+
+/// A seat that holds back, whose run stopped on its tool's limit with an
+/// item claimed, is started at the limit's reset to finish it, though a
+/// window of its own threshold still holds it back.
+#[test]
+fn a_seat_that_holds_back_with_an_item_claimed_is_started_at_its_limit_s_reset() {
+    let p = project("held-limit-claimed");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    let reset = crate::project::now_millis() + 3_600_000;
+    run_stop_resetting(&p, "rook", Some(reset));
+    for happened in [Happened::Log, Happened::Time] {
+        assert_eq!(
+            held_plan(&p, happened, reset, StopReason::UsageLimit, u64::MAX).acts,
+            start(Rule::LimitReset),
+            "{happened:?}"
+        );
+    }
+}
+
+/// A seat that holds back with nothing in hand is started for no new
+/// work: neither brought up nor with new work in its queue, until its
+/// hold ends.
+#[test]
+fn a_seat_that_holds_back_with_nothing_in_hand_is_started_for_no_new_work() {
+    let p = project("held-new-work");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    add_item(&p, "new work");
+    let until = 7_200_000;
+    assert_eq!(
+        held_plan(&p, Happened::Log, until, StopReason::NothingLeft, until).acts,
+        start(Rule::NewWork),
+        "not held, its new work starts it"
+    );
+    let during = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until);
+    assert!(during.acts.is_empty(), "{:?}", during.acts);
+    assert!(!during.end);
+    person(&p, up, "rook");
+    let brought = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until);
+    assert!(brought.acts.is_empty(), "{:?}", brought.acts);
 }
 
 #[test]

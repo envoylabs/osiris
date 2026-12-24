@@ -65,9 +65,12 @@
 //!
 //! A seat is started only by one of these, and only where the
 //! configuration says `ris up` starts it (`start`, true unless the seat
-//! is attended). A seat that holds back near its usage limit is started
-//! by none of them until its hold ends ([`Looks::held`]); the supervisor
-//! looks again then, with every rule.
+//! is attended). A seat that holds back near its usage limit
+//! ([`Looks::held`]) finishes what it has and takes no new work: while it
+//! has an item in hand (`crate::hold_back::finishes`), any of them starts
+//! it, so that a refused merge or a failed check of that item is fixed;
+//! with nothing in hand, none of them does until its hold ends, and the
+//! supervisor looks again then, with every rule.
 //!
 //! Beside the seats, the supervisor starts a run of the checks that run
 //! after merges (`ris after-merge`, [`Act::RunAfterMerge`]) where one of
@@ -214,7 +217,7 @@ pub struct Seat {
 /// times, which a usage limit's reset is held to. And of a seat, until
 /// when it holds back near its usage limit at that time (`held`,
 /// `crate::hold_back::now`), `None` where it does not: a seat that holds
-/// back is started by no rule until then.
+/// back is started until then only to finish an item it has in hand.
 pub struct Looks<'a> {
     pub alive: &'a dyn Fn(&AgentName) -> bool,
     pub working: &'a dyn Fn(&AgentName) -> bool,
@@ -375,8 +378,9 @@ impl<'a> Reading<'a> {
 
     /// The seat's act after `happened`: the first rule's, or, where the
     /// log moved, what its wait gives ([`Rule::Hand`], then
-    /// [`Rule::NewWork`]); no start while it holds back near its usage
-    /// limit.
+    /// [`Rule::NewWork`]); while it holds back near its usage limit, a
+    /// start only to finish an item it has in hand
+    /// (`crate::hold_back::finishes`).
     fn act(&self, l: &Loaded, happened: Happened) -> Option<Act> {
         self.act
             .clone()
@@ -387,7 +391,11 @@ impl<'a> Reading<'a> {
                     .as_ref()
                     .and_then(|w| hand(l, self.seat, w).or_else(|| new_work(self.seat, w))),
             })
-            .filter(|act| self.held.is_none() || !matches!(act, Act::Start(..)))
+            .filter(|act| {
+                self.held.is_none()
+                    || !matches!(act, Act::Start(..))
+                    || crate::hold_back::finishes(&l.state, &self.seat.name)
+            })
     }
 }
 

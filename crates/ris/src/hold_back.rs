@@ -242,6 +242,16 @@ pub fn at(p: &crate::project::Project, seat: &str, now: u64) -> Option<Held> {
     held(&cfg.hold_back, report.as_ref(), now)
 }
 
+/// Whether a seat that holds back is started all the same, in `state`:
+/// it has an item in hand (`State::in_hand`, claimed, or finished and not
+/// merged), which it is started to finish, so that a refused merge or a
+/// failed check of that item is fixed before its window resets. A seat
+/// with nothing in hand would be started only to take new work, which
+/// the hold refuses it.
+pub fn finishes(state: &ris_core::state::State, seat: &ris_core::ids::AgentName) -> bool {
+    state.in_hand(seat).next().is_some()
+}
+
 /// Refused where `actor` is a seat that holds back now ([`now`]): for
 /// the commands by which a seat takes new work. The person, and a seat
 /// that does not hold back, go on.

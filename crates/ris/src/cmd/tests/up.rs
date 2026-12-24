@@ -15,7 +15,8 @@ use super::{
 
 /// A seat that holds back near its usage limit is named with why and
 /// until when, and that its threshold is changed with `ris seat set`;
-/// the others are not named.
+/// the others are not named, nor one that has an item in hand to finish,
+/// which is started as any seat.
 #[test]
 fn a_seat_that_holds_back_is_named_with_why_and_until_when() {
     let held = ris::hold_back::Held {
@@ -28,7 +29,9 @@ fn a_seat_that_holds_back_is_named_with_why_and_until_when() {
         until: 1_797_066_000_000,
     };
     let seats = ["kite".to_owned(), "rook".to_owned()];
-    let lines = holding_back(&seats, &|seat| (seat == "rook").then(|| held.clone()));
+    let held_rook = |seat: &str| (seat == "rook").then(|| held.clone());
+    assert_eq!(holding_back(&seats, &held_rook, &|seat| seat == "rook"), []);
+    let lines = holding_back(&seats, &held_rook, &|_| false);
     assert_eq!(
         lines,
         [(

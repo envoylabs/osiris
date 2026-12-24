@@ -1325,7 +1325,9 @@ pub fn supervisor_line(s: &Supervisor) -> String {
 /// last line of the run that stopped, and otherwise as its run ended,
 /// with when the supervisor starts it again once its usage limit resets
 /// ([`restart_of`]); either way `held_back` in its place while the seat
-/// holds back near its usage limit (`Stopped::held_back`).
+/// holds back near its usage limit (`Stopped::held_back`) with no item in
+/// hand: one with an item in hand is started to finish it as any seat
+/// (`crate::hold_back::finishes`), so what that item waits for is shown.
 fn shown_stop(
     p: &Project,
     l: &Loaded,
@@ -1345,7 +1347,8 @@ fn shown_stop(
                 ..st
             },
         };
-        match crate::hold_back::now(p, seat) {
+        let finishes = crate::hold_back::finishes(&l.state, &AgentName(seat.to_owned()));
+        match crate::hold_back::now(p, seat).filter(|_| !finishes) {
             Some(held) => Stopped {
                 restarts_at: restarts_at(),
                 ..shown

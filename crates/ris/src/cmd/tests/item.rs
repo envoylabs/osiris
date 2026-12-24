@@ -99,6 +99,73 @@ fn a_seat_at_its_threshold_is_refused_a_claim_and_still_hands_back_what_it_holds
     claim(&p, &heron, ItemId(2)).expect("the window has reset");
 }
 
+/// A seat at its threshold that stopped with an item in hand is started
+/// to finish it, so `ris status` shows its stop as any seat's and not as
+/// held back; once it has nothing in hand, its hold is why it is
+/// stopped.
+#[test]
+fn a_seat_at_its_threshold_is_shown_held_back_only_with_nothing_in_hand() {
+    use ris::status::StopReason;
+    let p = own::seated(
+        &own::project("item-held-in-hand"),
+        "[agents.heron]\nrole = \"lead\"\nhold_back = { five_hour = \"90%\" }\n",
+    );
+    open(&p, "the phase goal");
+    add(&p, "the work");
+    let name = AgentName("heron".to_owned());
+    let heron = Actor::Agent(name.clone());
+    let runner = p.text("runner", "claude").unwrap();
+    run(
+        &p,
+        &Command::RunStart {
+            seat: name.clone(),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+        },
+    );
+    // The run's output, which its stop is read from.
+    let started = p.load().unwrap().state.running[&name];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    let output = serde_json::json!({"type": "result", "is_error": false, "result": "done"});
+    std::fs::write(
+        ris::runner::run_file(&runs, "heron", started),
+        output.to_string(),
+    )
+    .unwrap();
+    claim(&p, &heron, ItemId(1)).expect("below its threshold it claims");
+    report_usage(&p, 0.92, ris::project::now_millis() + 3_600_000);
+    run(
+        &p,
+        &Command::RunStop {
+            seat: name,
+            actor: Actor::Person,
+            status: Some(0),
+            usage: None,
+            resets_at: None,
+            ended_at: None,
+            held_back_until: None,
+        },
+    );
+    let reason = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .and_then(|s| s.stopped)
+            .map(|st| st.reason)
+    };
+    let in_hand = reason(&p);
+    assert!(
+        in_hand.is_some_and(|r| r != StopReason::HeldBack),
+        "{in_hand:?}"
+    );
+    release(&p, &heron, ItemId(1)).expect("a release goes on while it holds back");
+    assert_eq!(reason(&p), Some(StopReason::HeldBack));
+}
+
 /// `ris item add` with `args` after it, as typed.
 fn item_add(args: &[&str]) -> crate::ItemAdd {
     match crate::tests::parsed(&[&["item", "add"][..], args].concat()) {
