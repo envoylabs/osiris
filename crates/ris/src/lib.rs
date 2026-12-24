@@ -87,6 +87,10 @@ pub(crate) mod written;
 pub(crate) mod scratch;
 
 #[cfg(test)]
+#[path = "tests/git_apart.rs"]
+pub(crate) mod git_apart;
+
+#[cfg(test)]
 #[path = "tests/map_scan.rs"]
 pub(crate) mod map_scan;
 

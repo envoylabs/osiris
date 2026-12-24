@@ -44,18 +44,13 @@ fn added_lines_are_scanned_with_their_file_and_line() {
     );
 }
 
-/// A repository the machine's git configuration does not reach, from
-/// the file the program's tests use too, so that both are stated once.
-#[path = "git_apart.rs"]
-mod apart;
-
 /// A git repository in a directory of the test's own, named in its
 /// canonical form, with nothing committed: `ignored.txt` is ignored, by
 /// the repository's own `.gitignore` and no excludes file of the
 /// machine, and `new.md` and `ignored.txt` both hold a home path.
 fn untracked_repo(name: &str) -> std::path::PathBuf {
     let dir = crate::scratch::dir(&format!("exits-{name}"));
-    apart::repository(|args| crate::git::git(&dir, args));
+    crate::git_apart::repository(|args| crate::git::git(&dir, args));
     std::fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
     std::fs::write(dir.join("README"), "base\n").unwrap();
     let canary = format!("see {}", path_canary());

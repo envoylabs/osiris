@@ -146,7 +146,7 @@ pub struct Staged {
 /// staged, the next [`stage`] writes over it.
 pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, CliError> {
     let paths = cfg.paths(root);
-    let full = crate::git::commit(root, commit).map_err(|_| no_commit(commit))?;
+    let full = crate::git::commit(root, commit).map_err(|e| unresolved(commit, &e))?;
     let attempt = || -> Result<PathBuf, String> {
         // Untracked files go; ignored ones (the build cache) stay.
         crate::checkout::detached(root, &paths.src, &full)?;
@@ -180,14 +180,21 @@ pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, C
         .map_err(|e| failed(&paths, &full, &e))
 }
 
-/// The error of a [`stage`] whose `commit` names none in the
-/// repository. [`crate::git::commit`] asks git quietly, so the words
-/// are stated here and git's are not passed on.
-fn no_commit(commit: &str) -> CliError {
-    CliError::Other(format!(
-        "could not install: `{commit}` names no commit in this repository\n  \
-         next: the build is of the last merge's commit; fetch or restore it here, then `ris install`"
-    ))
+/// The error of a [`stage`] whose `commit` git did not resolve, from
+/// the error [`crate::git::commit`] gave. That asks git quietly, and a
+/// quiet git says nothing only where the name is no commit: an empty
+/// error is that case, and its words are stated here. Any other error
+/// (git could not be started, the directory is no repository) is git's
+/// own account of the cause, and is passed on.
+fn unresolved(commit: &str, git_error: &str) -> CliError {
+    CliError::Other(if git_error.is_empty() {
+        format!(
+            "could not install: `{commit}` names no commit in this repository\n  \
+             next: the build is of the last merge's commit; fetch or restore it here, then `ris install`"
+        )
+    } else {
+        format!("could not install: resolving `{commit}` to a commit: {git_error}")
+    })
 }
 
 /// Rename the staged program over the installed one, and record its
