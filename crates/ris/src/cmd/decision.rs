@@ -13,7 +13,7 @@ use ris_core::primitives::{DecisionClass, FollowUp};
 use ris_core::standard::{Fault, ReaderPoint};
 use ris_core::text::Text;
 
-use super::{agent_only, comma_list};
+use super::agent_only;
 use crate::{
     DecisionCase, DecisionExplain, DecisionFollowed, DecisionRaise, DecisionRead, DecisionRewrite,
     DecisionWording,
@@ -320,7 +320,11 @@ pub(crate) fn followed(
     let text = if f.items.is_empty() {
         format!("{} followed up: none needed", f.decision)
     } else {
-        format!("{} followed up by {}", f.decision, comma_list(&f.items))
+        format!(
+            "{} followed up by {}",
+            f.decision,
+            render::comma_list(&f.items)
+        )
     };
     Ok(render::follow_up_ref(
         &l,
