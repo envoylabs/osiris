@@ -1061,6 +1061,34 @@ its last `item_merged`; `busy_ms`, the part of it in which a turn of
 any item ran; and `busy_share`, the one over the other. It is unknown
 before the phase's first merge.
 
+`by_seats_running` and `waiting_to_merge` say what each further seat
+added to the phase, from the log alone. A writing seat is one the log
+has claim an item, in any phase, since a seat's role is not in the log.
+A run goes from its `run_started` to its seat's next `run_stopped`, at
+that event's `ended_at` where it has one, or to the seat's next
+`run_started` where no stop lies between, or to the last event of the
+log. The phase's time is from the first to the last event of each of
+its openings, so an open phase is measured to the last thing recorded.
+
+- `by_seats_running` has a row for each number of writing seats with a
+  run going, the fewest first: `seats`, the number, 0 for the time none
+  ran; `ms`, the time the phase spent at it; `merged`, the items whose
+  `item_merged` was recorded while that many ran, a run that starts or
+  ends at that very time among them; and `merged_per_hour`, `merged` for
+  each hour of `ms`, to a hundredth, unknown where no time was spent at
+  the number. A number with no time and no merge has no row. ris merges
+  a handed-over item with no agent running, so a merge may be counted at
+  fewer seats than built it.
+- `waiting_to_merge` has, for each writing seat with a run going while
+  the phase was open, `running_ms`, that time; `waiting_ms`, the part of
+  it in which an item the seat held was done and waiting to merge; and
+  `share`, the second as a fraction of the first, to a hundredth. An
+  item waits from its `item_done` to the next event that merges it,
+  refuses its merge or takes it out of that state (`item_merged`,
+  `merge_refused`, `item_ready`, `item_blocked`, `item_claimed`, another
+  `item_done`, `item_superseded`, `items_retired`), and its wait is that
+  of the seat whose `item_claimed` came before the `item_done`.
+
 ## The schema
 
 `docs/json.schema.json` is the JSON Schema (draft 2020-12) of format 1,

@@ -343,6 +343,40 @@
       ],
       "type": "object"
     },
+    "AtSeats": {
+      "description": "What a phase did while one number of writing seats had a run going.",
+      "properties": {
+        "merged": {
+          "description": "The items that merged while that number of seats ran.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "merged_per_hour": {
+          "$ref": "#/$defs/Measure2",
+          "description": "`merged` for each hour of `ms`, to a hundredth; not known where\nno time was spent at the number."
+        },
+        "ms": {
+          "description": "The time the phase spent at that number, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seats": {
+          "description": "The number of writing seats with a run going; 0 is the time no\nsuch seat ran.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seats",
+        "ms",
+        "merged",
+        "merged_per_hour"
+      ],
+      "type": "object"
+    },
     "Audit": {
       "anyOf": [
         {
@@ -4760,6 +4794,13 @@
           },
           "type": "object"
         },
+        "by_seats_running": {
+          "description": "What the phase did at each number of writing seats with a run\ngoing, the fewest first (`crate::seats_running`): a number at\nwhich no time was spent and nothing merged is absent.",
+          "items": {
+            "$ref": "#/$defs/AtSeats"
+          },
+          "type": "array"
+        },
         "close_to_push_ms": {
           "$ref": "#/$defs/Measure",
           "description": "From the phase's close to its push, where one is recorded."
@@ -4865,6 +4906,13 @@
           },
           "type": "array"
         },
+        "waiting_to_merge": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SeatWaiting"
+          },
+          "description": "For each writing seat that had a run going while the phase was\nopen, how much of that time it had an item done and waiting to\nmerge.",
+          "type": "object"
+        },
         "where_time_went": {
           "$ref": "#/$defs/WhereTimeWent"
         }
@@ -4892,7 +4940,9 @@
         "steps",
         "answers",
         "usage_limits",
-        "where_time_went"
+        "where_time_went",
+        "by_seats_running",
+        "waiting_to_merge"
       ],
       "type": "object"
     },
@@ -7686,6 +7736,34 @@
         "seat",
         "status",
         "log"
+      ],
+      "type": "object"
+    },
+    "SeatWaiting": {
+      "description": "How much of a seat's running time in a phase it spent with an item\ndone and waiting to merge.",
+      "properties": {
+        "running_ms": {
+          "description": "The time the seat had a run going while the phase was open, in\nmilliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "share": {
+          "description": "`waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is\nhalf.",
+          "format": "double",
+          "type": "number"
+        },
+        "waiting_ms": {
+          "description": "The part of `running_ms` in which an item the seat held was done\nand not yet merged or refused, in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "running_ms",
+        "waiting_ms",
+        "share"
       ],
       "type": "object"
     },

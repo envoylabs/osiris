@@ -126,6 +126,14 @@ pub struct PhaseMetrics {
     pub answers: BTreeMap<String, u64>,
     pub usage_limits: UsageLimits,
     pub where_time_went: WhereTimeWent,
+    /// What the phase did at each number of writing seats with a run
+    /// going, the fewest first (`crate::seats_running`): a number at
+    /// which no time was spent and nothing merged is absent.
+    pub by_seats_running: Vec<AtSeats>,
+    /// For each writing seat that had a run going while the phase was
+    /// open, how much of that time it had an item done and waiting to
+    /// merge.
+    pub waiting_to_merge: BTreeMap<AgentName, SeatWaiting>,
 }
 
 /// Where the time of a phase's items went between their adding and
@@ -271,6 +279,36 @@ pub struct HeldBack {
     /// (`hold_ended`), summed; not known while one of them has not
     /// ended.
     pub held_ms: Measure<u64>,
+}
+
+/// What a phase did while one number of writing seats had a run going.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct AtSeats {
+    /// The number of writing seats with a run going; 0 is the time no
+    /// such seat ran.
+    pub seats: usize,
+    /// The time the phase spent at that number, in milliseconds.
+    pub ms: u64,
+    /// The items that merged while that number of seats ran.
+    pub merged: usize,
+    /// `merged` for each hour of `ms`, to a hundredth; not known where
+    /// no time was spent at the number.
+    pub merged_per_hour: Measure<f64>,
+}
+
+/// How much of a seat's running time in a phase it spent with an item
+/// done and waiting to merge.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct SeatWaiting {
+    /// The time the seat had a run going while the phase was open, in
+    /// milliseconds.
+    pub running_ms: u64,
+    /// The part of `running_ms` in which an item the seat held was done
+    /// and not yet merged or refused, in milliseconds.
+    pub waiting_ms: u64,
+    /// `waiting_ms` as a share of `running_ms`, to a hundredth: 0.5 is
+    /// half.
+    pub share: f64,
 }
 
 /// How the substantive decisions seats raised for the person were

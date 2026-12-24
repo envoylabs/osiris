@@ -599,7 +599,10 @@ fn phase_of_items(
         .keys()
         .map(|run| reports.get(run).and_then(|(_, u)| u.largest_prompt))
         .collect();
+    let seats = crate::seats_running::of(&l.log, phase);
     PhaseMetrics {
+        by_seats_running: seats.by_seats_running,
+        waiting_to_merge: seats.waiting_to_merge,
         phase,
         reviews: crate::reviews::standing(l, phase),
         spot_check_review: crate::reviews::spot_check(l, phase),

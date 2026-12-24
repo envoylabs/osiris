@@ -150,6 +150,9 @@
     count: function (n) { return String(n); },
     tokens: function (n) { return n + " tokens"; },
     turns: function (n) { return n + " turns"; },
+    per_hour: function (n) { return n + " an hour"; },
+    // A share, which the document gives as a fraction to a hundredth.
+    share: function (n) { return Math.round(n * 100) + "%"; },
     ms: function (n) {
       var s = Math.floor(n / 1000);
       var h = Math.floor(s / 3600);
@@ -302,6 +305,32 @@
       Math.round(w.line.busy_share * 100) + "%"));
   };
 
+  // What each further seat adds: the phase's time and merges at each
+  // number of writing seats with a run going, and each such seat's
+  // running time with how much of it an item of its was done and
+  // waiting to merge. The figures are the document's; no advice is
+  // drawn from them here.
+  var drawSeats = function (box, m) {
+    add(box, el("h3", "", "by writing seats running"));
+    if (m.by_seats_running.length === 0) {
+      add(box, el("div", "sum quiet", "no time recorded for the phase"));
+    } else {
+      table(box, ["seats running", "time", "merged", "merged an hour"], m.by_seats_running,
+        function (r) {
+          return [[String(r.seats)], [r.ms, "ms"], [r.merged, "count"],
+            [r.merged_per_hour, "per_hour"]];
+        });
+    }
+    var seats = Object.keys(m.waiting_to_merge);
+    if (seats.length) {
+      table(box, ["seat", "running", "done and waiting to merge", "share of running"], seats,
+        function (s) {
+          var w = m.waiting_to_merge[s];
+          return [[s], [w.running_ms, "ms"], [w.waiting_ms, "ms"], [w.share, "share"]];
+        });
+    }
+  };
+
   // The phase's sums, in the order the view gives them.
   var drawSums = function (box, m) {
     drawTokens(box, m);
@@ -311,6 +340,7 @@
     sum(box, "turns, median", m.turns.median, "turns");
     sum(box, "largest prompt, largest", m.largest_prompt.largest, "tokens");
     sum(box, "largest prompt, median", m.largest_prompt.median, "tokens");
+    drawSeats(box, m);
     add(box, el("h3", "", "times to ship, summed over the items"));
     sum(box, "to done", m.totals.to_done_ms, "ms");
     covers(box, m.totals.to_done_covers);

@@ -51,6 +51,7 @@ pub mod reviews;
 pub mod rules_file;
 pub mod runner;
 pub mod schema;
+pub mod seats_running;
 pub mod shell;
 pub mod skills;
 pub mod spot;

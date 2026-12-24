@@ -947,6 +947,23 @@ tooltip. What `ris` cannot measure reads "not known", with why. The
 page's address keeps the phase shown, and a redraw keeps it and where
 you scrolled to.
 
+How many seats to run is read from two tables there, which `ris metrics
+P-n` gives as `by seats running` and `waiting to merge`. The first has a
+row for each number of writing seats (the lead and the builders) that
+had a run going at once: the time the phase spent at that number, the
+items that merged in it, and so the items merged an hour. Read down it:
+the number of seats past which items merged an hour stops rising is the
+number to run, since a seat more than that added runs and spend and no
+merges. The second has, for each seat, the time it ran and the share of
+it spent with its item done and waiting to merge: a seat with a large
+share was waiting for the merge and not building. `ris` gives the
+figures and no advice. Three things to know when reading them: a row
+needs hours behind it before its rate means much; a merge is counted at
+the number of seats running at the moment it landed, and `ris` merges a
+handed-over item after its seat's session has ended, so some merges land
+in the row of a lower number, or of 0, than the seats that built them;
+and a seat counts as a writing seat once it has claimed an item.
+
 The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built
 without says so, and `ris summary` and `ris status` show the same in
