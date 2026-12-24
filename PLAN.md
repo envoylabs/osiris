@@ -2,7 +2,8 @@
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
 2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
-2026-12-02, 2026-12-15, 2026-12-18, 2026-12-19, 2026-12-20 and 2026-12-22.
+2026-12-02, 2026-12-15, 2026-12-18, 2026-12-19, 2026-12-20, 2026-12-22
+and 2026-12-24.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -817,11 +818,11 @@ Functional core, imperative shell; hexagonal between components.
   `ris metrics` prints with. `ris ui` starts the window as a process of its
   own and gives the prompt back; the window stays until it is closed,
   across `ris up` and `ris down` and from one phase to the next, since
-  what it shows is followed from the store. A project has one: the
-  window's process holds a lock on a file in `.osiris` for as long as
-  it lives, which the operating system releases however it ends, so a
-  second `ris ui` says one is open and a window that died leaves
-  nothing to clear.
+  what it shows is followed from the store. The window's process takes
+  the project's lock on `.osiris/ui.lock` and writes its process ID
+  there. While it holds the lock, a second `ris ui` says a window is
+  open. The operating system releases the lock when the process ends.
+  A failure to take the lock due to an I/O error is reported as such.
 - **Language:** Rust for the core, daemon and CLI.
 
 ## Runtime and environments

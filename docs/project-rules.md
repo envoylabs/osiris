@@ -236,6 +236,11 @@ declared. One file's tests run with
 `cargo test -p ris --test integration <file>::`. No crate has doc tests,
 since a doc test is a test in a source file.
 
+Use the helpers in `crates/ris/tests/common` for process tests that
+need a scratch directory, a repository with a base commit or a checked
+command result. Keep the expected output in the test so a change in
+what the command prints can still fail the assertion.
+
 A test runs `ris` as a process only for what only a process can show: a
 process started, ended or killed; a lock held between processes; a file
 watched; and what a command prints as a whole, once, which

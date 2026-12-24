@@ -734,7 +734,11 @@ itself current. It starts the window and gives you the prompt back;
 the window stays until you close it, across `ris up` and `ris down`
 and from one phase to the next. A project has one: `ris ui` while it
 is open says so and opens no second, and one that was killed leaves
-nothing to clear. It opens on its Progress view (`--view map`,
+nothing to clear. The window writes its process ID to `.osiris/ui.lock`.
+The file can remain after the window closes. A new window can start
+as soon as the operating system releases the lock.
+
+The window opens on its Progress view (`--view map`,
 `--view backlog`, `--view decisions` or `--view metrics` opens it on
 another): the phase
 and its state in one line, its items as
