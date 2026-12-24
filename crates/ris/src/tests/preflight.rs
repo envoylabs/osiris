@@ -153,6 +153,29 @@ fn a_path_a_check_names_is_looked_for_from_the_root() {
     );
 }
 
+/// The shell that runs a check reads a leading `~/` as the home
+/// directory, so a program written with one is looked for there, from
+/// whatever directory the check has moved to, and not under the root.
+#[test]
+fn a_path_under_the_home_directory_is_looked_for_there() {
+    let (home, _path) = path_with("check-home", "lint");
+    let root = crate::scratch::dir("preflight-check-home-root");
+    let at_home = Some(home.as_path());
+    assert!(found_from(&root, "~/lint", None, at_home));
+    assert!(!found_from(&root, "~/absent", None, at_home));
+    // The same words under the root do not stand in for the home's.
+    std::fs::create_dir(root.join("~")).unwrap();
+    std::fs::write(root.join("~/absent"), "").unwrap();
+    assert!(!found_from(&root, "~/absent", None, at_home));
+    // A program no shell reads keeps its tilde as written.
+    assert!(!found_from(&home, "~/lint", None, None));
+    // After a `cd` it is still looked for: it does not depend on the
+    // directory, as a relative path does.
+    let moved: Vec<String> = ["cd", "~/lint"].map(String::from).into();
+    assert_eq!(own_program(&moved, at_home), Some(&moved[1]));
+    assert_eq!(own_program(&moved, None), None);
+}
+
 #[test]
 fn every_command_in_a_check_is_read() {
     assert_eq!(

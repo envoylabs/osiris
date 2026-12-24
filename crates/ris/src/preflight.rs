@@ -97,7 +97,8 @@ pub enum Missing {
 
 /// What the writing seats would lack, in check order, each once. A
 /// check runs in a copy of the repository, so a relative path it names
-/// is looked for from `root`, the repository's.
+/// is looked for from `root`, the repository's, and a shell runs it, so
+/// a path it begins with `~/` is looked for in the home directory.
 pub fn check(
     checks: &ChecksConfig,
     runner: &RunnerConfig,
@@ -111,8 +112,8 @@ pub fn check(
         .iter()
         .flat_map(|(name, c)| {
             let words = programs_in(&c.command);
-            let program = own_program(&words)
-                .filter(|own| !found_from(root, own, path))
+            let program = own_program(&words, home.as_deref())
+                .filter(|own| !found_from(root, own, path, home.as_deref()))
                 .map(|own| Missing::Program {
                     check: name.clone(),
                     program: own.clone(),
@@ -188,12 +189,13 @@ fn file_name(program: &str) -> String {
 
 /// The check's own program, which is looked for: the first of `words`
 /// that is not a shell builtin. A relative path that follows a `cd` is
-/// not looked for, since where it is depends on running the shell.
-fn own_program(words: &[String]) -> Option<&String> {
+/// not looked for, since where it is depends on running the shell; one
+/// under `home`, written with `~/`, is the same from any directory.
+fn own_program<'a>(words: &'a [String], home: Option<&Path>) -> Option<&'a String> {
     let at = words.iter().position(|w| !BUILTINS.contains(&w.as_str()))?;
     let own = &words[at];
     let moved = words[..at].iter().any(|w| w == "cd");
-    let unplaced = moved && is_path(own) && Path::new(own).is_relative();
+    let unplaced = moved && is_path(own) && crate::home::expanded(own, home).is_relative();
     (!unplaced).then_some(own)
 }
 
@@ -205,17 +207,18 @@ fn is_path(program: &str) -> bool {
 
 /// Whether `program` is found: a path that exists, or a name in one of
 /// the directories of `path` (PATH as a seat inherits it). A relative
-/// path is looked for from the directory the process runs in.
+/// path is looked for from the directory the process runs in. The
+/// program is one no shell reads, so a leading `~/` is kept as written.
 pub fn on_path(program: &str, path: Option<&str>) -> bool {
-    found_from(Path::new(""), program, path)
+    found_from(Path::new(""), program, path, None)
 }
 
-/// Whether a command run in `dir` finds `program`: a path that exists,
-/// a relative one from `dir`, or a name in one of the directories of
-/// `path`.
-fn found_from(dir: &Path, program: &str, path: Option<&str>) -> bool {
+/// Whether a shell's command run in `dir` finds `program`: a path that
+/// exists, one written with `~/` under `home` and a relative one from
+/// `dir`, or a name in one of the directories of `path`.
+fn found_from(dir: &Path, program: &str, path: Option<&str>, home: Option<&Path>) -> bool {
     if is_path(program) {
-        return dir.join(program).exists();
+        return dir.join(crate::home::expanded(program, home)).exists();
     }
     let Some(path) = path else {
         return false;
