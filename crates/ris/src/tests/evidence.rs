@@ -41,3 +41,26 @@ fn a_missing_blob_is_none_and_a_tampered_one_is_an_error() {
         io::ErrorKind::InvalidData
     );
 }
+
+#[test]
+fn a_prefix_finds_one_blob_none_many_or_a_changed_one() {
+    let store = temp_store("find");
+    let id = store.put(b"original").unwrap();
+    let hex = id.0.to_hex();
+    assert_eq!(
+        store.find(&hex[..8]).unwrap(),
+        Found::One(id, b"original".to_vec())
+    );
+    assert_eq!(
+        store.find(&hex).unwrap(),
+        Found::One(id, b"original".to_vec())
+    );
+    // A prefix no stored id has: a first digit other than the one blob's.
+    let other = if hex.starts_with('0') { "1" } else { "0" };
+    assert_eq!(store.find(other).unwrap(), Found::None);
+    // The empty prefix begins every id.
+    store.put(b"another").unwrap();
+    assert_eq!(store.find("").unwrap(), Found::Many(2));
+    fs::write(store.path_of(id), b"tampered").unwrap();
+    assert_eq!(store.find(&hex).unwrap(), Found::Changed(id));
+}

@@ -18,6 +18,26 @@ pub struct EvidenceStore {
     dir: PathBuf,
 }
 
+/// What a prefix of an id finds in the store.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found {
+    /// No blob's id begins with it.
+    None,
+    /// More than one blob's id begins with it: this many.
+    Many(usize),
+    /// One blob, its content checked against its id.
+    One(EvidenceId, Vec<u8>),
+    /// One blob, whose content no longer has its id: it was changed
+    /// after it was stored.
+    Changed(EvidenceId),
+}
+
+/// A stored blob as read: whole, or changed since it was stored.
+enum Content {
+    Whole(Vec<u8>),
+    Changed,
+}
+
 impl EvidenceStore {
     /// Use `dir`, creating it if needed.
     pub fn open(dir: impl Into<PathBuf>) -> io::Result<Self> {
@@ -51,16 +71,40 @@ impl EvidenceStore {
     /// The blob, if it is still here. Content is checked against the id
     /// on the way out.
     pub fn get(&self, id: EvidenceId) -> io::Result<Option<Vec<u8>>> {
+        match self.read(id)? {
+            None => Ok(None),
+            Some(Content::Whole(bytes)) => Ok(Some(bytes)),
+            Some(Content::Changed) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("evidence {id} does not match its content"),
+            )),
+        }
+    }
+
+    /// The blob whose id begins with the hex `prefix`, read as `get`
+    /// reads it, or what stands in the way of one.
+    pub fn find(&self, prefix: &str) -> io::Result<Found> {
+        let ids: Vec<EvidenceId> = fs::read_dir(&self.dir)?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|name| name.starts_with(prefix))
+            .filter_map(|name| Hash::from_hex(&name).map(EvidenceId))
+            .collect();
+        Ok(match ids.as_slice() {
+            [] => Found::None,
+            [id] => match self.read(*id)? {
+                None => Found::None,
+                Some(Content::Whole(bytes)) => Found::One(*id, bytes),
+                Some(Content::Changed) => Found::Changed(*id),
+            },
+            many => Found::Many(many.len()),
+        })
+    }
+
+    /// The blob's bytes, checked against its id; `None` when it is gone.
+    fn read(&self, id: EvidenceId) -> io::Result<Option<Content>> {
         match fs::read(self.path_of(id)) {
-            Ok(bytes) => {
-                if Self::id_of(&bytes) != id {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("evidence {id} does not match its content"),
-                    ));
-                }
-                Ok(Some(bytes))
-            }
+            Ok(bytes) if Self::id_of(&bytes) == id => Ok(Some(Content::Whole(bytes))),
+            Ok(_) => Ok(Some(Content::Changed)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }

@@ -82,7 +82,7 @@ pub(crate) fn add(
     let (path, text) = read_config(p)?;
     let binding = ris::config::Binding {
         role,
-        runner: given.runner.unwrap_or(ris::adapter::names()[0]),
+        runner: given.runner.unwrap_or(ris::adapter::default().name()),
         model: given.model.flatten(),
         reasoning: given.reasoning,
         person_setup: given.person_setup,
@@ -257,7 +257,7 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
         runner: cfg
             .runner
             .clone()
-            .unwrap_or_else(|| ris::adapter::names()[0].to_owned()),
+            .unwrap_or_else(|| ris::adapter::default().name().to_owned()),
         model: cfg.model.clone(),
         reasoning: cfg.reasoning_level().to_owned(),
         person_setup: config.runner.loads_person_setup(cfg),
@@ -274,7 +274,7 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
     person_only(actor, "name-runners")?;
     let (path, text) = read_config(p)?;
     let (out, seats) = ris::config::Config::with_runners_named(&text).map_err(config_refused)?;
-    let runner = ris::adapter::names()[0];
+    let runner = ris::adapter::default().name();
     let said = if seats.is_empty() {
         "every seat's binding names its runner; nothing changed".to_owned()
     } else {

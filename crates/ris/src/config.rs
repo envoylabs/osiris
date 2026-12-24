@@ -778,7 +778,7 @@ impl Config {
             .filter(|(_, a)| a.runner.is_none())
             .map(|(name, _)| name)
             .collect();
-        let first = toml::Value::String(crate::adapter::names()[0].to_owned());
+        let first = toml::Value::String(crate::adapter::default().name().to_owned());
         let out = unnamed.iter().try_fold(text.to_owned(), |out, name| {
             with_key(&out, name, "runner", Some(first.clone()))
         })?;

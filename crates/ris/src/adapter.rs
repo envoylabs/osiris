@@ -396,7 +396,8 @@ pub fn reads_nothing_said(seat: &str, runner: &str) -> String {
     )
 }
 
-/// Every adapter. The first is the one a seat gets when it names none.
+/// Every adapter. The first is `default`, the one a seat gets when it
+/// names none.
 static ALL: &[&dyn Adapter] = &[&claude::Claude, &codex::Codex];
 
 /// Every adapter, the one a seat naming none gets first.
@@ -409,11 +410,17 @@ pub fn names() -> Vec<&'static str> {
     ALL.iter().map(|a| a.name()).collect()
 }
 
-/// The adapter a seat's `runner` field names, unset meaning the first;
+/// The adapter a seat gets when its `runner` field is unset: the first
+/// of `ALL`.
+pub fn default() -> &'static dyn Adapter {
+    ALL[0]
+}
+
+/// The adapter a seat's `runner` field names, unset meaning `default`;
 /// `None` when no adapter has that name.
 pub fn named(runner: Option<&str>) -> Option<&'static dyn Adapter> {
     match runner {
-        None => ALL.first().copied(),
+        None => Some(default()),
         Some(name) => ALL.iter().copied().find(|a| a.name() == name),
     }
 }
