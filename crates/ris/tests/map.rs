@@ -8,7 +8,7 @@
 
 use crate::common;
 use common::built::git;
-use common::{ok, ris};
+use common::{keys, ok, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,10 +114,6 @@ fn node<'a>(doc: &'a Value, path: &str) -> &'a Value {
         .iter()
         .find(|n| n["path"] == path)
         .unwrap_or_else(|| panic!("no node {path} in {doc}"))
-}
-
-fn keys(v: &Value) -> Vec<&str> {
-    v.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
 /// The document a page embeds, from the file the library's tests use

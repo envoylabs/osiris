@@ -72,6 +72,13 @@ pub const GIT_IDENTITY: [(&str, &str); 4] = [
 #[path = "../../src/tests/git_identity.rs"]
 mod identity;
 
+/// A JSON object's keys in order, from the file the library's unit
+/// tests use too, so that both are stated once.
+#[path = "../../src/tests/json_keys.rs"]
+mod json_keys;
+#[allow(unused_imports)]
+pub(crate) use json_keys::keys;
+
 /// The committed schema and its closing, from the file the library's
 /// unit tests use too, so that both are stated once.
 #[path = "../../src/tests/page_schema.rs"]
