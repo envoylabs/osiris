@@ -257,6 +257,12 @@ pub struct Stopped {
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
     pub resets: Option<String>,
+    /// For `usage_limit`: when its run stopped on the limit, in
+    /// milliseconds since the Unix epoch, as the log's `run_stopped` of
+    /// that run records it: `resets` is the tool's words at that time,
+    /// not a reading taken now. Null where the log records no stop of
+    /// that run, and for any other reason.
+    pub said_at: Option<u64>,
     /// For `usage_limit`: when the supervisor, which is alive, starts the
     /// seat again, its limit having reset, in milliseconds since the Unix
     /// epoch (`crate::supervise::limit_reset`); null where nothing starts
@@ -286,13 +292,26 @@ impl Stopped {
         last: Option<crate::runner::LastLine>,
     ) -> Stopped {
         Stopped {
-            words: reason_words(reason, resets.as_deref(), &ready),
+            words: reason_words(reason, resets.as_deref(), None, &ready),
             reason,
             resets,
+            said_at: None,
             restarts_at: None,
             ready,
             waits_on,
             last,
+        }
+    }
+
+    /// This stop with when its tool said it (`at`), its words said
+    /// again with that time: kept for a usage limit, and for any other
+    /// reason the stop as it is, since only a limit is the tool's words.
+    pub fn said_at(self, at: Option<u64>) -> Stopped {
+        let said_at = at.filter(|_| self.reason == StopReason::UsageLimit);
+        Stopped {
+            words: reason_words(self.reason, self.resets.as_deref(), said_at, &self.ready),
+            said_at,
+            ..self
         }
     }
 }
@@ -379,20 +398,38 @@ pub fn claimable(l: &Loaded, role: Role) -> Vec<String> {
         .collect()
 }
 
-/// A stop's reason in a few words, as every view says it: `resets` and
-/// `ready` as the stop has them.
-fn reason_words(reason: StopReason, resets: Option<&str>, ready: &[String]) -> String {
-    match (reason, resets) {
-        (StopReason::UsageLimit, Some(at)) => format!("usage limit, resets {at}"),
-        (StopReason::UsageLimit, None) => "usage limit".into(),
-        (StopReason::SetupFault, _) => "setup fault".into(),
-        (StopReason::Paused, _) => "paused by the person".into(),
-        (StopReason::WorkReady, _) => format!("work ready for it: {}", ready.join(", ")),
-        (StopReason::NothingLeft, _) => "nothing left to claim".into(),
-        (StopReason::Holding, _) => "finished with an item in hand".into(),
-        (StopReason::NoResult, _) => "cut off before its agent tool reported a result".into(),
-        (StopReason::Error, _) => "its agent tool reported an error".into(),
-        (StopReason::Waiting, _) => "waiting for more".into(),
+/// A stop's reason in a few words, as every view says it: `resets`,
+/// `said_at` and `ready` as the stop has them. A usage limit is said as
+/// the tool's words at the time it said them, where that is known.
+fn reason_words(
+    reason: StopReason,
+    resets: Option<&str>,
+    said_at: Option<u64>,
+    ready: &[String],
+) -> String {
+    match reason {
+        StopReason::UsageLimit => limit_words(resets, said_at),
+        StopReason::SetupFault => "setup fault".into(),
+        StopReason::Paused => "paused by the person".into(),
+        StopReason::WorkReady => format!("work ready for it: {}", ready.join(", ")),
+        StopReason::NothingLeft => "nothing left to claim".into(),
+        StopReason::Holding => "finished with an item in hand".into(),
+        StopReason::NoResult => "cut off before its agent tool reported a result".into(),
+        StopReason::Error => "its agent tool reported an error".into(),
+        StopReason::Waiting => "waiting for more".into(),
+    }
+}
+
+/// A usage limit's stop in words: when its tool said so (`said_at`),
+/// where that is known, so that the words are read as the tool's at
+/// that time, then when the limit resets in the tool's words (`resets`).
+fn limit_words(resets: Option<&str>, said_at: Option<u64>) -> String {
+    let said = said_at.map(|at| format!("as its tool said at {}", clock(at)));
+    match (said, resets) {
+        (Some(said), Some(at)) => format!("usage limit, {said}: resets {at}"),
+        (Some(said), None) => format!("usage limit, {said}"),
+        (None, Some(at)) => format!("usage limit, resets {at}"),
+        (None, None) => "usage limit".into(),
     }
 }
 
@@ -1287,6 +1324,21 @@ fn run_stop(
         l.state.in_hand(&name).next().is_some(),
         claimable(l, cfg.role),
     )
+    .map(|st| st.said_at(stopped_at(l, &name)))
+}
+
+/// When `seat`'s latest run stopped, in milliseconds since the Unix
+/// epoch, as its `run_stopped` in the log `l` records it: `None` where
+/// the log records no stop since the seat's latest `run_started`, as
+/// for a run whose stop is not recorded yet, since an older stop is
+/// another run's.
+pub fn stopped_at(l: &Loaded, seat: &AgentName) -> Option<u64> {
+    let stop = crate::supervise::latest_stop(&l.log, seat)?;
+    let start = crate::supervise::latest_start(&l.log, seat);
+    (start.is_none_or(|start| stop > start))
+        .then(|| l.event(stop))
+        .flatten()
+        .map(|e| e.at)
 }
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits

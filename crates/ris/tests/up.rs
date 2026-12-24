@@ -926,26 +926,38 @@ fn status_says_why_each_stopped_seat_stopped() {
             .unwrap()["stopped"]
             .clone()
     };
+    // The limit is dated by when the log records its run's stop, which
+    // the test does not fix; its words are tested on `limit_words`.
+    let rook = stopped("rook");
+    assert!(rook["said_at"].is_u64(), "{rook}");
+    let words = rook["words"].as_str().unwrap();
+    assert!(
+        words.starts_with("usage limit, as its tool said at ")
+            && words.ends_with(" UTC: resets 3:20am (UTC)"),
+        "{words}"
+    );
     assert_eq!(
-        stopped("rook"),
+        rook,
         serde_json::json!({
-            "reason": "usage_limit", "words": "usage limit, resets 3:20am (UTC)",
-            "resets": "3:20am (UTC)", "restarts_at": null, "ready": [], "waits_on": [],
-            "last": null
+            "reason": "usage_limit", "words": words,
+            "resets": "3:20am (UTC)", "said_at": rook["said_at"], "restarts_at": null,
+            "ready": [], "waits_on": [], "last": null
         })
     );
     assert_eq!(
         stopped("heron"),
         serde_json::json!({
             "reason": "nothing_left", "words": "nothing left to claim",
-            "resets": null, "restarts_at": null, "ready": [], "waits_on": [], "last": null
+            "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [],
+            "last": null
         })
     );
     assert_eq!(
         stopped("wren"),
         serde_json::json!({
             "reason": "no_result", "words": "cut off before its agent tool reported a result",
-            "resets": null, "restarts_at": null, "ready": [], "waits_on": [], "last": null
+            "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [],
+            "last": null
         })
     );
     // The summary carries the same stops.

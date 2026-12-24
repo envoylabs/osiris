@@ -368,6 +368,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   what an item it had stopped with waits for comes); `resets`, for `usage_limit`, when the limit resets in the
   tool's own words, or null. For example, a tool can report a clock time
   without a date or zone. Clients can display this string verbatim.
+  `said_at`, for `usage_limit`, is when the seat's run stopped on the
+  limit, in milliseconds since the Unix epoch, as the log's
+  `run_stopped` of that run records it: `resets` and `words` are the
+  tool's words at that time, not a reading taken now, and `words`
+  gives the time. It is null where the log records no stop of that run,
+  and for any other reason.
   `restarts_at`, for `usage_limit`, is when the supervisor, which is
   alive, starts the seat again because its limit has reset, in
   milliseconds since the Unix epoch. It is null where nothing starts it

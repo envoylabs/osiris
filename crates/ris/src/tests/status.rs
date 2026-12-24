@@ -282,6 +282,96 @@ fn a_stop_read_from_its_run_file_has_its_reason_and_last_line() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A usage limit's stop is said as the tool's words at the time its run
+/// stopped, where the log records it: with the tool's reset words, and
+/// without them. Where no time is known its words are as before.
+#[test]
+fn a_usage_limit_is_said_as_its_tool_s_words_at_the_time_it_said_them() {
+    // 2026-12-16 19:36 UTC.
+    let at = 1_797_449_760_000;
+    let limit = |resets: Option<&str>| {
+        Stopped::new(
+            StopReason::UsageLimit,
+            resets.map(str::to_owned),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
+    };
+    let dated = limit(Some("3:20am (UTC)")).said_at(Some(at));
+    assert_eq!(
+        dated.words,
+        "usage limit, as its tool said at 2026-12-16 19:36 UTC: resets 3:20am (UTC)"
+    );
+    assert_eq!(dated.said_at, Some(at));
+    assert_eq!(serde_json::to_value(&dated).unwrap()["said_at"], at);
+    assert_eq!(
+        stop_said(&dated, Role::Builder),
+        "stopped: usage limit, as its tool said at 2026-12-16 19:36 UTC: resets 3:20am (UTC)"
+    );
+    assert_eq!(
+        limit(None).said_at(Some(at)).words,
+        "usage limit, as its tool said at 2026-12-16 19:36 UTC"
+    );
+    let undated = limit(Some("3:20am (UTC)")).said_at(None);
+    assert_eq!(undated.words, "usage limit, resets 3:20am (UTC)");
+    assert_eq!(undated.said_at, None);
+}
+
+/// Only a usage limit carries the time its tool said it: a stop for any
+/// other reason is not the tool's words, and is kept as it is.
+#[test]
+fn a_stop_for_another_reason_carries_no_time() {
+    for reason in [
+        StopReason::SetupFault,
+        StopReason::Paused,
+        StopReason::NothingLeft,
+        StopReason::Holding,
+        StopReason::NoResult,
+        StopReason::Error,
+        StopReason::Waiting,
+    ] {
+        let st = Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+        assert_eq!(st.clone().said_at(Some(1_797_449_760_000)), st);
+    }
+}
+
+/// The time a seat's run stopped is its latest `run_stopped`, and only
+/// while no run of it has started since: a stop before the latest start
+/// is another run's.
+#[test]
+fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
+    use crate::written::{after, loaded, open, seat, text};
+    use ris_core::command::Command;
+    use ris_core::ids::Actor;
+    let start = |name: &str| Command::RunStart {
+        seat: seat(name),
+        actor: Actor::Person,
+        runner: text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+    };
+    let stop = |name: &str| Command::RunStop {
+        seat: seat(name),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at: None,
+    };
+    let never = loaded([open("limits")]);
+    assert_eq!(stopped_at(&never, &seat("rook")), None);
+    let stopped_once = after(never, [start("rook"), stop("rook")]);
+    let recorded = crate::supervise::latest_stop(&stopped_once.log, &seat("rook"))
+        .and_then(|n| stopped_once.event(n))
+        .map(|e| e.at);
+    assert!(recorded.is_some());
+    assert_eq!(stopped_at(&stopped_once, &seat("rook")), recorded);
+    assert_eq!(stopped_at(&stopped_once, &seat("heron")), None);
+    let running_again = after(stopped_once, [start("rook")]);
+    assert_eq!(stopped_at(&running_again, &seat("rook")), None);
+}
+
 #[test]
 fn a_stop_s_reason_is_the_first_that_holds() {
     use crate::runner::RunEnd;

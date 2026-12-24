@@ -7966,6 +7966,15 @@
             "null"
           ]
         },
+        "said_at": {
+          "description": "For `usage_limit`: when its run stopped on the limit, in\nmilliseconds since the Unix epoch, as the log's `run_stopped` of\nthat run records it: `resets` is the tool's words at that time,\nnot a reading taken now. Null where the log records no stop of\nthat run, and for any other reason.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "waits_on": {
           "description": "For `waiting`: what the items the seat had when its run stopped,\nin hand or set aside, wait for, each in a few words, any of which\nhas the supervisor start it again; empty where it had none, and\nfor any other reason.",
           "items": {
@@ -7982,6 +7991,7 @@
         "reason",
         "words",
         "resets",
+        "said_at",
         "restarts_at",
         "ready",
         "waits_on",
