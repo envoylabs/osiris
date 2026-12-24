@@ -512,6 +512,14 @@ fn the_window_command_is_not_listed_in_help() {
     );
 }
 
+/// The root help ends with the line naming the kinds of id `ris` knows,
+/// written from the one list in `render::ids`.
+#[test]
+fn the_root_help_names_the_kinds_of_id() {
+    let help = super::command().render_help().to_string();
+    assert!(help.contains(&ris::render::ids::help_line()), "{help}");
+}
+
 /// Every `ris <command>` a skill names is a command of the program, so
 /// the skills cannot drift from it unnoticed. A named command is read as
 /// its first word.
