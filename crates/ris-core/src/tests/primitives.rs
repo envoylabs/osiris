@@ -61,6 +61,10 @@ fn an_item_awaits_a_seat_s_review_when_done_or_merged_not_its_own_and_not_yet_re
 #[test]
 fn an_answer_is_the_person_s_own_from_the_number_after_the_offered_options() {
     assert!(!Decision::is_own_answer_among(3, 2));
-    assert!(Decision::is_own_answer_among(3, 3));
+    assert_eq!(Decision::own_answer_number(3), 3);
+    assert!(Decision::is_own_answer_among(
+        3,
+        Decision::own_answer_number(3)
+    ));
     assert!(Decision::is_own_answer_among(3, 4));
 }

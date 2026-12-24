@@ -13,7 +13,7 @@ use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId, named_in,
 };
-use crate::primitives::{ActionState, SupervisorEnd};
+use crate::primitives::{ActionState, Decision, SupervisorEnd};
 use crate::primitives::{
     Blocker, ConfigCommand, DecisionClass, DecisionState, FollowUp, ItemState, MessageKind,
     ModelTokens, PhaseState, Process, PushSource, ReviewKind, RiskLevel, RunUsage, StopAt,
@@ -681,10 +681,7 @@ fn require_item(state: &State, id: ItemId) -> Result<&crate::primitives::Item, R
     state.items.get(&id).ok_or(Refusal::UnknownItem(id))
 }
 
-fn require_decision(
-    state: &State,
-    id: DecisionId,
-) -> Result<&crate::primitives::Decision, Refusal> {
+fn require_decision(state: &State, id: DecisionId) -> Result<&Decision, Refusal> {
     state.decisions.get(&id).ok_or(Refusal::UnknownDecision(id))
 }
 
@@ -1846,7 +1843,7 @@ fn decide(
     }
     let taken = match chosen {
         Choice::Option(n) => {
-            if *n >= d.options {
+            if d.is_own_answer(*n) {
                 return Err(Refusal::NoSuchOption {
                     decision,
                     chosen: *n,
@@ -1859,12 +1856,10 @@ fn decide(
                 chosen: *n,
             })
         }
-        // One past the offered options; the answer's text rides on this
-        // event as `other`.
         Choice::Other(answer) => Effect::new(Structure::DecisionTaken {
             decision,
             by: by.clone(),
-            chosen: d.options,
+            chosen: Decision::own_answer_number(d.options),
         })
         .with("other", answer),
     };
