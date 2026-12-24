@@ -5,7 +5,8 @@
 //! Each test runs `/bin/sh` through a link of its own, since the first
 //! run is kept per program path; a link to a program already run starts
 //! at once. The script appends a line to a file each time it runs, so
-//! the number of lines is the number of runs.
+//! the number of lines is the number of runs that got as far as writing
+//! it; a run stopped at the bound before it writes leaves no line.
 
 use crate::common;
 
@@ -22,7 +23,8 @@ fn shell_link(name: &str) -> (PathBuf, PathBuf) {
     (dir, sh)
 }
 
-/// How many times the script has run: the lines in `runs`.
+/// How many runs of the script have written their line: the lines in
+/// `runs`.
 fn runs(dir: &std::path::Path) -> usize {
     fs::read_to_string(dir.join("runs"))
         .unwrap_or_default()
@@ -46,7 +48,7 @@ fn two_callers_at_once(
 }
 
 #[test]
-fn a_run_that_does_not_end_is_made_once_and_fails_every_caller() {
+fn a_run_that_does_not_end_is_made_at_most_once_and_fails_every_caller() {
     let (dir, sh) = shell_link("hangs");
     let script = format!("echo ran >> {}/runs; exec sleep 600", dir.display());
     // The bound is what the test is about: the run passes it, and is
