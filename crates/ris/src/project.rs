@@ -691,7 +691,7 @@ impl Project {
         fs::write(dir.join(CHECKS_FILE), ChecksConfig::TEMPLATE)?;
         crate::rules_file::init(root, local)?;
         if local {
-            if git_path(root, &["rev-parse", "--git-dir"]).is_some() {
+            if crate::git::is_repository(root) {
                 exclude_locally(root, &[&format!("{DIR}/"), LOCAL_IMPORT_FILE])?;
                 // The agent tool's local rules file imports the rules.
                 // An existing one is left alone.

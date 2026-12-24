@@ -84,6 +84,16 @@ pub fn current_branch(dir: &Path) -> Result<String, String> {
     git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
 }
 
+/// The full hash at HEAD, or git's error when HEAD cannot be resolved.
+pub fn head(dir: &Path) -> Result<String, String> {
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// Whether git finds a repository from `dir`.
+pub fn is_repository(dir: &Path) -> bool {
+    git_bytes(dir, &["rev-parse", "--git-dir"]).is_ok()
+}
+
 /// Whether `older` is `newer` or a commit it descends from. A name git
 /// does not know makes it false.
 pub fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
@@ -103,3 +113,7 @@ pub fn records(out: &[u8]) -> Vec<String> {
 pub fn short(commit: &str) -> &str {
     &commit[..commit.len().min(12)]
 }
+
+#[cfg(test)]
+#[path = "tests/git.rs"]
+mod tests;

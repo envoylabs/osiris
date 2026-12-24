@@ -14,7 +14,7 @@ use ris_core::ids::{EvidenceId, ItemId};
 
 use crate::config::CheckConfig;
 use crate::evidence::EvidenceStore;
-use crate::git::{git, git_bytes, short};
+use crate::git::{git_bytes, short};
 use crate::project::CliError;
 
 /// One check's run.
@@ -193,7 +193,7 @@ pub fn run_limited(
 
 /// `git rev-parse HEAD` in `root`.
 pub fn git_head(root: &Path) -> Result<String, CliError> {
-    git(root, &["rev-parse", "HEAD"])
+    crate::git::head(root)
         .map_err(|_| CliError::Other("git rev-parse HEAD failed; pass --commit <hash>".into()))
 }
 

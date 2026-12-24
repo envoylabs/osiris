@@ -1360,13 +1360,13 @@ pub(crate) fn closing_merge(dir: &Path, main: &str, phase: PhaseId) -> Option<St
 /// from git, so `what` is at `dir` (said in the refusal) has to be a
 /// git repository.
 fn in_repository(dir: &Path, what: &str) -> Result<(), CliError> {
-    git(dir, &["rev-parse", "--git-dir"])
-        .map(|_| ())
-        .map_err(|_| {
-            CliError::Other(format!(
-                "ris map reads the files and the diff from git, and {what} is not a git repository"
-            ))
-        })
+    if crate::git::is_repository(dir) {
+        Ok(())
+    } else {
+        Err(CliError::Other(format!(
+            "ris map reads the files and the diff from git, and {what} is not a git repository"
+        )))
+    }
 }
 
 /// The name of the checkout's own commit.
