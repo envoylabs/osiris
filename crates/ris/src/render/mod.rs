@@ -213,7 +213,7 @@ fn listed(heading: &str, lines: impl Iterator<Item = String>) -> String {
 fn item_line(l: &Loaded, i: &Item, styling: Styling) -> String {
     let who = match &i.state {
         ItemState::Claimed { agent } => format!(" ({agent})"),
-        ItemState::Merged { commit, .. } => format!(" ({})", short(&commit.0)),
+        ItemState::Merged { commit, .. } => format!(" ({})", crate::git::short(&commit.0)),
         ItemState::Superseded { by } => format!(" (by {by})"),
         _ => String::new(),
     };
@@ -227,10 +227,6 @@ fn item_line(l: &Loaded, i: &Item, styling: Styling) -> String {
         l.text(i.at, "goal"),
         who
     )
-}
-
-fn short(s: &str) -> &str {
-    &s[..s.len().min(8)]
 }
 
 /// Items merged before a person action that informs them was done:

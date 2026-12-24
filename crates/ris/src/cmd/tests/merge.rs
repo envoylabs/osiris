@@ -184,12 +184,12 @@ fn at_width_one_an_item_is_one_commit_from_the_last_merge_or_the_phase_start() {
     );
     let why = refusal(one_commit_from(item, &last(2))).unwrap();
     assert!(
-        why.starts_with("refused: 2 commits since the last merge (01234567); I-2 merges"),
+        why.starts_with("refused: 2 commits since the last merge (0123456789ab); I-2 merges"),
         "{why}"
     );
     assert_eq!(
         refusal(one_commit_from(item, &last(0))).unwrap(),
-        "nothing to merge: no commit for I-2 beyond the last merge (01234567)\n  \
+        "nothing to merge: no commit for I-2 beyond the last merge (0123456789ab)\n  \
          next: commit the item first"
     );
 }

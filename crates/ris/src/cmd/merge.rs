@@ -377,7 +377,7 @@ fn one_commit_from(item: ItemId, from: &CountedFrom) -> Result<(), CliError> {
     let (count, base) = match from {
         CountedFrom::LastMerge { commit, count } => (
             *count,
-            format!("the last merge ({})", &commit[..commit.len().min(8)]),
+            format!("the last merge ({})", ris::git::short(commit)),
         ),
         CountedFrom::PhaseStart { main_line, count } => {
             (*count, format!("where the phase left {main_line}"))
@@ -674,14 +674,13 @@ fn still_at(item: ItemId, commit: &str, head: &str) -> Result<(), CliError> {
     if head == commit {
         return Ok(());
     }
-    let short = |hash: &str| hash[..hash.len().min(8)].to_owned();
     Err(CliError::Other(format!(
         "refused: your branch moved while {item}'s checks ran, from {} to {}, so they were not \
          of the commit that is there now\n  \
          next: run `ris done {item}` again, and leave the branch as it is from when the checks \
          start until the merge ends",
-        short(commit),
-        short(head)
+        ris::git::short(commit),
+        ris::git::short(head)
     )))
 }
 
