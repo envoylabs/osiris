@@ -29,17 +29,22 @@ pub fn branch(item: ItemId) -> String {
 }
 
 /// The items a checkpoint is due for when `seat`'s run ended as `end`
-/// says, the log being `l`: those the seat has claimed, where the run
-/// ended on a usage limit, and none for any other end. An item the seat
-/// finished and handed over is not among them: its commit stands on the
-/// seat's branch.
+/// says, the log being `l`: those the seat has in hand of which no
+/// commit stands to be read (`State::commit_stands`), where the run
+/// ended on a usage limit, and none for any other end. So one is due
+/// for an item the seat has claimed, and for one it finished whose
+/// merge was refused, which it was rebasing or putting right: the
+/// change of either is only in the seat's worktree. An item handed over
+/// with no merge refused since is not among them: its commit stands on
+/// the seat's branch. The log decides, and never what the worktree
+/// holds.
 pub fn due(end: &RunEnd, l: &Loaded, seat: &AgentName) -> Vec<ItemId> {
     if !matches!(end, RunEnd::UsageLimit { .. }) {
         return Vec::new();
     }
     l.state
         .in_hand(seat)
-        .filter(|i| matches!(i.state, ItemState::Claimed { .. }))
+        .filter(|i| !l.state.commit_stands(i))
         .map(|i| i.id)
         .collect()
 }

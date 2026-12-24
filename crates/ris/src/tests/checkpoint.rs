@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ris_core::command::{Checkpointed, Command, Tag};
 use ris_core::ids::{Actor, CommitHash, ItemId};
+use ris_core::primitives::MergeReason;
 use ris_core::text::Policy;
 
 use super::{
@@ -60,10 +61,27 @@ fn claimed() -> [Command; 3] {
     ]
 }
 
+/// I-1 handed over by rook at a commit, as `ris done` records it.
+fn handed_over() -> Command {
+    Command::HandOver {
+        item: ItemId(1),
+        by: written::seat("rook"),
+        commit: CommitHash("abc".to_owned()),
+    }
+}
+
+/// The merge of I-1 refused for a conflict, as its merge records it.
+fn merge_refused() -> Command {
+    Command::MergeRefused {
+        item: ItemId(1),
+        reason: MergeReason::Conflict,
+    }
+}
+
 /// A checkpoint is due for an item its seat has claimed when the run
 /// ended on a usage limit, and for nothing else: not for another end,
 /// not for a seat that holds nothing, and not for an item its seat has
-/// finished, whose commit stands.
+/// finished and handed over, whose commit stands.
 #[test]
 fn a_checkpoint_is_due_for_what_a_seat_has_claimed_when_its_limit_ends_the_run() {
     let l = written::loaded(claimed());
@@ -73,8 +91,29 @@ fn a_checkpoint_is_due_for_what_a_seat_has_claimed_when_its_limit_ends_the_run()
         assert_eq!(due(&end, &l, &rook), [], "{end:?}");
     }
     assert_eq!(due(&limit(), &l, &written::seat("kite")), []);
-    let finished = written::after(l, [written::done(1, "rook")]);
+    let finished = written::after(l, [handed_over(), written::done(1, "rook")]);
     assert_eq!(due(&limit(), &finished, &rook), []);
+}
+
+/// A checkpoint is due for an item its seat finished whose merge was
+/// refused: the seat was rebasing or putting it right when the limit
+/// ended its run, and that work is only in its worktree. None is due
+/// once the seat has handed the item over again, nor for any other end
+/// of the run, nor to another seat.
+#[test]
+fn a_checkpoint_is_due_for_a_finished_item_whose_merge_was_refused() {
+    let rook = written::seat("rook");
+    let refused = written::after(
+        written::loaded(claimed()),
+        [handed_over(), written::done(1, "rook"), merge_refused()],
+    );
+    assert_eq!(due(&limit(), &refused, &rook), [ItemId(1)]);
+    for end in [RunEnd::Finished, RunEnd::Error, RunEnd::NoResult] {
+        assert_eq!(due(&end, &refused, &rook), [], "{end:?}");
+    }
+    assert_eq!(due(&limit(), &refused, &written::seat("kite")), []);
+    let again = written::after(refused, [handed_over()]);
+    assert_eq!(due(&limit(), &again, &rook), []);
 }
 
 /// The latest checkpoint made of an item stands, an attempt that made
