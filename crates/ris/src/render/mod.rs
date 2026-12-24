@@ -198,6 +198,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         messages: None,
         tokens: None,
         metrics: None,
+        checkpoint: None,
     }
 }
 

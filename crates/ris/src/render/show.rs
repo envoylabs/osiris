@@ -144,6 +144,10 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         (!reworked_by.is_empty()).then(|| format!("  reworked by: {}\n", comma_list(reworked_by)));
     let audited = (!i.audited_by.is_empty())
         .then(|| format!("  audited by: {}\n", comma_list(&i.audited_by)));
+    let checkpoint = crate::checkpoint::standing(l, i.id);
+    let checkpoint_line = checkpoint
+        .as_ref()
+        .map(|c| format!("  checkpoint: {}\n", crate::checkpoint::said(c)));
     let decisions: Vec<&Decision> = l
         .state
         .decisions
@@ -194,6 +198,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         .chain(reworks)
         .chain(reworked)
         .chain(state_lines(l, &i.state))
+        .chain(checkpoint_line)
         .chain(audited)
         .chain([
             decisions_part,
@@ -219,6 +224,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         messages: Some(messages.iter().map(|m| message_json(l, m)).collect()),
         tokens: item_tokens,
         metrics: Some(metrics),
+        checkpoint,
         ..item_json(l, i)
     };
     Output::of(s.trim_end(), &schema::Show::Item(Box::new(data)))

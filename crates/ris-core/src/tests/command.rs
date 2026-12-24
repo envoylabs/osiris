@@ -257,6 +257,7 @@ fn item_command(kind: CommandKind) -> Option<Command> {
         | CommandKind::RunStart
         | CommandKind::RunStop
         | CommandKind::SetupFault
+        | CommandKind::Checkpoint
         | CommandKind::ConfigChange
         | CommandKind::MergeRefused
         | CommandKind::SupervisorStarted
@@ -1847,6 +1848,65 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         Err(Refusal::SeatPaused(agent("rook")))
     );
     assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+/// What became of a seat's unfinished work is recorded by whoever
+/// starts the seats, about an item the log holds: a checkpoint by its
+/// commit and whether it left unmerged paths, or that none was made,
+/// with why in the event's text. Neither changes an item.
+#[test]
+fn a_checkpoint_is_recorded_by_the_person_about_an_item_the_log_holds() {
+    use crate::command::Checkpointed;
+    let h = with_phase_and_item();
+    let checkpoint = |item, actor, outcome| Command::Checkpoint {
+        item: ItemId(item),
+        seat: agent("rook"),
+        actor,
+        outcome,
+    };
+    let made = || Checkpointed::Made {
+        commit: CommitHash("abc".into()),
+        left_unmerged: true,
+    };
+    assert_eq!(
+        h.answer(&checkpoint(1, Actor::Agent(agent("rook")), made())),
+        Err(Refusal::SeatControlIsForThePerson)
+    );
+    assert_eq!(
+        h.answer(&checkpoint(9, Actor::Person, made())),
+        Err(Refusal::UnknownItem(ItemId(9)))
+    );
+    let kept = h.must(checkpoint(1, Actor::Person, made()));
+    assert_eq!(
+        kept.log.last().unwrap().structure,
+        Structure::CheckpointMade {
+            item: ItemId(1),
+            seat: agent("rook"),
+            commit: CommitHash("abc".into()),
+            left_unmerged: true,
+        }
+    );
+    let refused = kept.must(checkpoint(
+        1,
+        Actor::Person,
+        Checkpointed::Refused {
+            why: t("git could not make its commit"),
+        },
+    ));
+    let last = refused.log.last().unwrap();
+    assert_eq!(
+        last.structure,
+        Structure::CheckpointRefused {
+            item: ItemId(1),
+            seat: agent("rook"),
+        }
+    );
+    assert_eq!(
+        last.text_field("why").map(|t| t.as_str()),
+        Some("git could not make its commit")
+    );
+    assert_eq!(refused.state.items, h.state.items);
+    assert_eq!(State::fold(&refused.log).unwrap(), refused.state);
 }
 
 #[test]

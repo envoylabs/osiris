@@ -8,10 +8,11 @@ use ris::adapter::{Adapter, Inputs};
 use ris::config::{AgentConfig, Change, ChecksConfig, ListChange, RunnerConfig};
 use ris::project::{Appended, CliError, Project};
 use ris::render::Output;
+use ris::runner::RunEnd;
 use ris::schema;
-use ris_core::command::{Command, ModelName, RunUsed};
+use ris_core::command::{Checkpointed, Command, ModelName, RunUsed};
 use ris_core::event::Structure;
-use ris_core::ids::{Actor, AgentName, ItemId};
+use ris_core::ids::{Actor, AgentName, CommitHash, ItemId};
 use ris_core::primitives::ConfigCommand;
 
 use super::agent_only;
@@ -663,6 +664,10 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
     let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &outputs);
     let status = result.as_ref().ok().copied().flatten();
     let usage = run_used(p, adapter, &log, &held_at_start(&l, at));
+    let end = run_end(adapter, &log);
+    // Made before the stop is recorded, while the run's lock is still
+    // held, so that nothing starts the seat in its worktree meanwhile.
+    let started = checkpointed(p, actor, &started, &name, &dir, end.as_ref());
     p.run_after(
         &started,
         &Command::RunStop {
@@ -670,7 +675,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
             actor: actor.clone(),
             status,
             usage,
-            resets_at: run_resets(adapter, &log),
+            resets_at: resets(end.as_ref()),
         },
     )
     .map_err(|e| handed_on(e, seat, quiet, status))?;
@@ -875,15 +880,87 @@ fn run_used(
     Some(RunUsed::new(used.usage().clone(), models))
 }
 
-/// When the usage limit that stopped the run kept in `log` resets, as a
-/// time (`Command::RunStop`'s `resets_at`), as `reads` reads its output:
-/// `None` where the file cannot be read, the run did not stop on its
-/// limit, or the tool gave no time that names one instant.
-fn run_resets(reads: &dyn Adapter, log: &Path) -> Option<u64> {
+/// How the run kept in `log` ended, as `reads` reads its output: `None`
+/// where the file cannot be read.
+fn run_end(reads: &dyn Adapter, log: &Path) -> Option<RunEnd> {
     let text = std::fs::read_to_string(log).ok()?;
-    match reads.run_end(&text) {
-        ris::runner::RunEnd::UsageLimit { resets_at, .. } => resets_at,
+    Some(reads.run_end(&text))
+}
+
+/// When the usage limit that stopped a run resets, as a time
+/// (`Command::RunStop`'s `resets_at`), the run having ended as `end`
+/// says ([`run_end`]): `None` where its output could not be read, the
+/// run did not stop on its limit, or the tool gave no time that names
+/// one instant.
+fn resets(end: Option<&RunEnd>) -> Option<u64> {
+    match end {
+        Some(RunEnd::UsageLimit { resets_at, .. }) => *resets_at,
         _ => None,
+    }
+}
+
+/// When the usage limit that stopped the run kept in `log` resets
+/// ([`resets`]), as `reads` reads its output.
+fn run_resets(reads: &dyn Adapter, log: &Path) -> Option<u64> {
+    resets(run_end(reads, log).as_ref())
+}
+
+/// What `seat` left unfinished in its worktree `dir` is kept, where its
+/// run ended on a usage limit holding an item (`ris::checkpoint::due`,
+/// by how the run ended, `end`): a checkpoint of each such item is made
+/// (`ris::checkpoint::make`) and recorded, or why none was. What the
+/// process has appended afterwards is given back, `appended` being what
+/// it had before. It never fails: a checkpoint is extra to the run's
+/// stop, which is recorded whatever happens to it, so one that cannot
+/// be made or recorded leaves the log and the worktree as they were.
+fn checkpointed(
+    p: &Project,
+    actor: &Actor,
+    appended: &Appended,
+    seat: &AgentName,
+    dir: &Path,
+    end: Option<&RunEnd>,
+) -> Appended {
+    let due = end
+        .zip(p.load_after(appended).ok())
+        .map(|(end, l)| ris::checkpoint::due(end, &l, seat))
+        .unwrap_or_default();
+    let (_, appended) = ris::project::each_after(appended, due, |appended, item| {
+        let made = ris::checkpoint::make(dir, item, &seat.0, &p.policy);
+        let after = checkpoint_outcome(p, made)
+            .and_then(|outcome| {
+                let record = Command::Checkpoint {
+                    item,
+                    seat: seat.clone(),
+                    actor: actor.clone(),
+                    outcome,
+                };
+                p.run_after(appended, &record).ok()
+            })
+            .map_or_else(|| appended.clone(), |(_, _, after)| after);
+        ((), after)
+    });
+    appended
+}
+
+/// What the log records of a checkpoint that was `made` or not
+/// (`Command::Checkpoint`'s outcome): for one not made, why, in the
+/// words that pass the text checks, the first of what git or the scan
+/// said and the reason alone (`NotMade::plain`). `None` where neither
+/// passes, and nothing is recorded.
+fn checkpoint_outcome(
+    p: &Project,
+    made: Result<ris::checkpoint::Made, ris::checkpoint::NotMade>,
+) -> Option<Checkpointed> {
+    match made {
+        Ok(made) => Some(Checkpointed::Made {
+            commit: CommitHash(made.commit),
+            left_unmerged: made.left_unmerged,
+        }),
+        Err(not) => [not.why(), not.plain().to_owned()]
+            .iter()
+            .find_map(|why| p.text("why", why).ok())
+            .map(|why| Checkpointed::Refused { why }),
     }
 }
 

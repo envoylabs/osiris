@@ -686,6 +686,17 @@
           },
           "type": "array"
         },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Checkpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The checkpoint that stands for the item, to build on; null when\nnone does."
+        },
         "checks": {
           "items": {
             "$ref": "#/$defs/CheckId"
@@ -747,7 +758,8 @@
         "decisions",
         "decisions_left_out",
         "messages",
-        "messages_left_out"
+        "messages_left_out",
+        "checkpoint"
       ],
       "type": "object"
     },
@@ -1203,6 +1215,54 @@
       ],
       "type": "string"
     },
+    "Checkpoint": {
+      "description": "A checkpoint: the work a seat left unfinished on an item when its run\nended on its agent tool's usage limit, which ris committed to a branch\nnamed for the item. The commit is ris's and no item's: `ris merge`\ndoes not take it. The latest for an item stands until the item\nmerges, when the branch is removed.",
+      "properties": {
+        "branch": {
+          "description": "The branch the commit is the tip of.",
+          "type": "string"
+        },
+        "commit": {
+          "$ref": "#/$defs/CommitHash"
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "left_unmerged": {
+          "description": "The seat's worktree held an unfinished rebase or unmerged paths,\nwhich stay there: the commit holds what the seat's branch held\nand nothing of the worktree. False where it holds the worktree's\nchanged and new files.",
+          "type": "boolean"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat whose work it is."
+        }
+      },
+      "required": [
+        "item",
+        "branch",
+        "seat",
+        "commit",
+        "left_unmerged"
+      ],
+      "type": "object"
+    },
+    "CheckpointRefused": {
+      "description": "An attempt at a checkpoint of an item that made none, with no later\none that made it.",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "why": {
+          "description": "Why none was made: where its commit failed the scan a commit must\npass, by place and kind, or what git said.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "why"
+      ],
+      "type": "object"
+    },
     "Checks": {
       "description": "`ris check`.",
       "properties": {
@@ -1387,6 +1447,11 @@
         {
           "const": "SetupFault",
           "description": "A seat reporting a fault in its setup.",
+          "type": "string"
+        },
+        {
+          "const": "Checkpoint",
+          "description": "Recording what became of the work a seat left unfinished when its\nrun ended on a usage limit: a checkpoint, or why none was made.",
           "type": "string"
         },
         {
@@ -2743,6 +2808,17 @@
             "array",
             "null"
           ]
+        },
+        "checkpoint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Checkpoint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The checkpoint that stands for it; absent when none does. In\n`ris show I-n` only."
         },
         "checks": {
           "items": {
@@ -7062,6 +7138,20 @@
             "null"
           ]
         },
+        "checkpoints": {
+          "description": "The checkpoints that stand for the items it has in hand: work a\nrun left unfinished when it ended on a usage limit, which ris\ncommitted to a branch named for the item. Empty where none does.",
+          "items": {
+            "$ref": "#/$defs/Checkpoint"
+          },
+          "type": "array"
+        },
+        "checkpoints_refused": {
+          "description": "The items it has in hand of which the latest attempt at a\ncheckpoint made none, each with why; empty where there is none.",
+          "items": {
+            "$ref": "#/$defs/CheckpointRefused"
+          },
+          "type": "array"
+        },
         "claim": {
           "description": "The item it has in hand: one it claimed, or one it finished\n(done) that has not merged; null when it is idle.",
           "type": [
@@ -7226,7 +7316,9 @@
         "reasoning",
         "person_setup",
         "held_by",
-        "work"
+        "work",
+        "checkpoints",
+        "checkpoints_refused"
       ],
       "type": "object"
     },
@@ -8791,6 +8883,58 @@
           },
           "required": [
             "event",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ris kept the work `seat` left unfinished when its run ended on its\nagent tool's usage limit while it held `item`: `commit`, which ris\nmade and which is no item's commit, at the tip of the branch\nnamed for the item. It holds what the seat had committed and the\nchanged and new files of its worktree; with `left_unmerged`, the\nworktree held an unfinished rebase or unmerged paths, which stay\nthere, and the commit holds only what the seat's branch held. The\nlatest for an item stands, until the item merges.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "checkpoint_made",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "left_unmerged": {
+              "type": "boolean"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat",
+            "commit",
+            "left_unmerged"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ris made no checkpoint of the work `seat` left unfinished on\n`item` when its run ended on a usage limit: the text part carries\n`why`. A checkpoint made before it still stands.",
+          "properties": {
+            "event": {
+              "const": "checkpoint_refused",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
             "seat"
           ],
           "type": "object"

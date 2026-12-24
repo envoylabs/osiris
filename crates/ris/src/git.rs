@@ -7,8 +7,14 @@ use std::process::{Command, Stdio};
 /// Run git with `args` in `dir`, reading nothing from ris's own input:
 /// its stdout as it printed it, or its trimmed stderr as the error.
 pub fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    git_bytes_given(dir, args, &[])
+}
+
+/// [`git_bytes`], with each of `given` set in git's environment.
+fn git_bytes_given(dir: &Path, args: &[&str], given: &[(&str, &Path)]) -> Result<Vec<u8>, String> {
     let out = Command::new("git")
         .args(args)
+        .envs(given.iter().copied())
         .current_dir(dir)
         .stdin(Stdio::null())
         .output()
@@ -51,6 +57,16 @@ pub fn git_fed(dir: &Path, args: &[&str], input: Vec<u8>) -> std::io::Result<Vec
 /// stderr as the error.
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     git_bytes(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+}
+
+/// [`git`], with `index` as the index git reads and writes in place of
+/// the worktree's own, which it leaves as it is. git(1) of Git 2.50.1,
+/// under `GIT_INDEX_FILE`, read 2026-12-24: "This environment variable
+/// specifies an alternate index file. If not specified, the default of
+/// $GIT_DIR/index is used."
+pub fn git_with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String, String> {
+    git_bytes_given(dir, args, &[("GIT_INDEX_FILE", index)])
+        .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
 }
 
 /// The full hash of the commit `name` names in the repository at `dir`

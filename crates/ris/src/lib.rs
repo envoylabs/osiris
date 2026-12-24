@@ -7,6 +7,7 @@ pub mod awake;
 pub mod backlog;
 pub mod check_clock;
 pub mod checkout;
+pub mod checkpoint;
 pub mod checks;
 pub mod colour;
 pub mod config;

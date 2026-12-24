@@ -72,9 +72,14 @@ pub fn brief(
         Some(path) => format!("rules:   {path} ({rules_hash}), loaded by your rules file\n"),
         None => format!("rules:   `ris rules` ({rules_hash}); no rules file in this project\n"),
     };
+    // Work another run left unfinished on the item, to build on.
+    let checkpoint = crate::checkpoint::standing(l, item);
+    let checkpoint_line = checkpoint.as_ref().map_or_else(String::new, |c| {
+        format!("  checkpoint: {}\n", crate::checkpoint::said(c))
+    });
     let head = format!(
         "{rules_line}project: {} {phase_goal}\n         you are {role}\n\
-         item:    {item} {goal}\n{}",
+         item:    {item} {goal}\n{}{checkpoint_line}",
         phase.id,
         super::checks_line(i)
     );
@@ -210,6 +215,7 @@ pub fn brief(
             })
             .collect(),
         messages_left_out: about.len() - listed.len(),
+        checkpoint,
     };
     (text.trim_end().to_owned(), data)
 }

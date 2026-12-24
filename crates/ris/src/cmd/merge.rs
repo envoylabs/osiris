@@ -245,6 +245,7 @@ fn land(
             commit: CommitHash(commit.clone()),
         },
     )?;
+    ris::checkpoint::remove(&p.root, item);
     let text = lines
         .into_iter()
         .chain([ris::render::item_calls::merged(item, &commit)])

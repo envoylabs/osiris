@@ -253,6 +253,9 @@ impl State {
             // A worker's process is read from the log by what stops it;
             // nothing in the state depends on it.
             Structure::WorkBegun { .. } => self,
+            // A checkpoint is read from the log by what names it; nothing
+            // in the state depends on it.
+            Structure::CheckpointMade { .. } | Structure::CheckpointRefused { .. } => self,
             // A check's start is read from the log by what says which
             // check is running; the state keeps the run once it ends.
             Structure::CheckStarted { .. } => self,

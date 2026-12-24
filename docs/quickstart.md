@@ -645,6 +645,21 @@ on, and `ris status` and `ris summary` say when, in UTC. Otherwise
 they say to start it after the reset: run `ris up <seat>` then. On
 restart it reads `ris inbox` and continues from its worktree.
 
+The edits it had not committed are also kept where another seat can
+reach them. When the run ends on the limit with an item claimed, ris
+commits what the builder had committed and its worktree's changed and
+new files to a branch named for the item, `checkpoint/I-n`, and leaves
+the builder's own branch and worktree as they were. `ris status` names
+the branch under the seat, and so do `ris show I-n` and the brief of a
+seat that claims the item after a release (`ris release I-n`), which
+can take the work from it (`git checkout checkpoint/I-n -- .`). The
+commit is ris's and no item's, so it is never merged; the next
+checkpoint of the item replaces it, and the branch is removed when the
+item merges. A checkpoint is not made where its commit would fail the
+scan a merge runs, and `ris status` then says why. Where the limit fell
+in the middle of a rebase, the checkpoint holds the builder's branch as
+it was and says that the unfinished rebase is left in the worktree.
+
 A seat has in hand the items it claimed and the items it finished that
 have not merged. `ris status` shows a seat on a done item as holding
 it, `done, not merged`, and the seat's `ris inbox` names the item with

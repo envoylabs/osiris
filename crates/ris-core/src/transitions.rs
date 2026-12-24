@@ -97,6 +97,9 @@ pub enum CommandKind {
     RunStop,
     /// A seat reporting a fault in its setup.
     SetupFault,
+    /// Recording what became of the work a seat left unfinished when its
+    /// run ended on a usage limit: a checkpoint, or why none was made.
+    Checkpoint,
     /// The person recording that a command of theirs changed the
     /// harness's configuration.
     ConfigChange,
@@ -171,6 +174,7 @@ impl CommandKind {
         Self::RunStart,
         Self::RunStop,
         Self::SetupFault,
+        Self::Checkpoint,
         Self::ConfigChange,
         Self::JudgeRisk,
         Self::SpotPick,

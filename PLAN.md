@@ -700,6 +700,19 @@ Functional core, imperative shell; hexagonal between components.
   seat again once that time comes, where `[runner] wait_for_work` is
   on; `ris status` says when. Where it gives none, a manual restart is
   needed, and `ris summary` gives the command to run after the reset.
+  A run that ends on the limit while its seat has an item claimed
+  leaves a checkpoint: the process that ran it (`ris seat start`)
+  commits what the seat had committed and its worktree's changed and
+  new files to the branch `checkpoint/I-n`, with git and with no
+  agent, through an index of its own, so the seat's branch, worktree
+  and index stay as they are. The commit carries no `Item:` trailer,
+  so no merge takes it, and it passes the scan a merge runs on a
+  commit or is not made. With a rebase unfinished or unmerged paths
+  in the worktree, no unmerged path is committed: the checkpoint
+  holds what the seat's branch held and says so. The log records it
+  (`checkpoint_made`, or `checkpoint_refused` with why); the latest
+  for an item stands, the item's brief, `ris show` and `ris status`
+  name it, and the branch is removed when the item merges.
 - **The supervisor:** one process for a project, `ris supervise`, is
   the only thing that starts a seat's run (D-238). `ris up` writes to
   the log which seats the person brought up (`seat_up`) and starts the

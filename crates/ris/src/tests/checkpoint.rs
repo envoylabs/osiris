@@ -1,0 +1,371 @@
+//! Checkpoints: which items one is due for, what `make` commits from a
+//! worktree of the test's own and what it leaves alone, and what the
+//! log says stands.
+
+use std::path::{Path, PathBuf};
+
+use ris_core::command::{Checkpointed, Command, Tag};
+use ris_core::ids::{Actor, CommitHash, ItemId};
+use ris_core::text::Policy;
+
+use super::{
+    NotMade, branch, due, make, message, refused, refused_for, remove, said, standing, standing_for,
+};
+use crate::git::{branch_exists, branch_tip, git, head, unfinished_rebase};
+use crate::runner::RunEnd;
+use crate::schema;
+use crate::written;
+
+/// A run's end on its tool's usage limit, the tool having said no time.
+fn limit() -> RunEnd {
+    RunEnd::UsageLimit {
+        resets: None,
+        resets_at: None,
+    }
+}
+
+/// The record of a checkpoint of I-<item> made at `commit` of `seat`'s
+/// work, as whoever starts the seats records it.
+fn made(item: u32, seat: &str, commit: &str, left_unmerged: bool) -> Command {
+    Command::Checkpoint {
+        item: ItemId(item),
+        seat: written::seat(seat),
+        actor: Actor::Person,
+        outcome: Checkpointed::Made {
+            commit: CommitHash(commit.to_owned()),
+            left_unmerged,
+        },
+    }
+}
+
+/// The record that no checkpoint of I-<item> was made of `seat`'s work,
+/// and `why`.
+fn not_made(item: u32, seat: &str, why: &str) -> Command {
+    Command::Checkpoint {
+        item: ItemId(item),
+        seat: written::seat(seat),
+        actor: Actor::Person,
+        outcome: Checkpointed::Refused {
+            why: written::text(why),
+        },
+    }
+}
+
+/// An open phase with I-1, which rook has claimed.
+fn claimed() -> [Command; 3] {
+    [
+        written::open("limits"),
+        written::add("the runner", Tag::Open),
+        written::claim(1, "rook"),
+    ]
+}
+
+/// A checkpoint is due for an item its seat has claimed when the run
+/// ended on a usage limit, and for nothing else: not for another end,
+/// not for a seat that holds nothing, and not for an item its seat has
+/// finished, whose commit stands.
+#[test]
+fn a_checkpoint_is_due_for_what_a_seat_has_claimed_when_its_limit_ends_the_run() {
+    let l = written::loaded(claimed());
+    let rook = written::seat("rook");
+    assert_eq!(due(&limit(), &l, &rook), [ItemId(1)]);
+    for end in [RunEnd::Finished, RunEnd::Error, RunEnd::NoResult] {
+        assert_eq!(due(&end, &l, &rook), [], "{end:?}");
+    }
+    assert_eq!(due(&limit(), &l, &written::seat("kite")), []);
+    let finished = written::after(l, [written::done(1, "rook")]);
+    assert_eq!(due(&limit(), &finished, &rook), []);
+}
+
+/// The latest checkpoint made of an item stands, an attempt that made
+/// none leaves it standing and is said with its reason until one is
+/// made after it, and nothing stands once the item has merged.
+#[test]
+fn the_latest_checkpoint_stands_until_the_item_merges() {
+    let (item, rook) = (ItemId(1), written::seat("rook"));
+    let kept = |commit: &str, left_unmerged: bool| schema::Checkpoint {
+        item,
+        branch: "checkpoint/I-1".to_owned(),
+        seat: rook.clone(),
+        commit: CommitHash(commit.to_owned()),
+        left_unmerged,
+    };
+    let none = written::loaded(claimed());
+    assert_eq!(standing(&none, item), None);
+    assert_eq!(refused(&none, item), None);
+
+    let once = written::after(none, [made(1, "rook", "aaa", false)]);
+    assert_eq!(standing(&once, item), Some(kept("aaa", false)));
+
+    let twice = written::after(once, [made(1, "rook", "bbb", true)]);
+    assert_eq!(standing(&twice, item), Some(kept("bbb", true)));
+    assert_eq!(refused(&twice, item), None);
+
+    let why = "git could not make its commit";
+    let failed = written::after(twice, [not_made(1, "rook", why)]);
+    assert_eq!(standing(&failed, item), Some(kept("bbb", true)));
+    assert_eq!(refused(&failed, item), Some(why.to_owned()));
+    assert_eq!(standing_for(&failed, &rook), [kept("bbb", true)]);
+    assert_eq!(
+        refused_for(&failed, &rook),
+        [schema::CheckpointRefused {
+            item,
+            why: why.to_owned()
+        }]
+    );
+    assert_eq!(standing_for(&failed, &written::seat("kite")), []);
+
+    let again = written::after(failed, [made(1, "rook", "ccc", false)]);
+    assert_eq!(standing(&again, item), Some(kept("ccc", false)));
+    assert_eq!(refused(&again, item), None);
+
+    let merged = written::after(again, [written::done(1, "rook"), written::merge(1)]);
+    assert_eq!(standing(&merged, item), None);
+    assert_eq!(refused(&merged, item), None);
+    assert_eq!(standing_for(&merged, &rook), []);
+}
+
+/// The brief of an item and `ris show` name its checkpoint's branch and
+/// the seat whose work it holds, in the text and as data.
+#[test]
+fn the_brief_and_show_name_the_branch_and_the_seat_it_came_from() {
+    let l = written::after(
+        written::loaded(claimed()),
+        [made(1, "rook", "0123456789abcdef", false)],
+    );
+    let line = "\n  checkpoint: branch checkpoint/I-1 (0123456789ab) holds the work rook left \
+                unfinished when its run ended on a usage limit: what it had committed, and the \
+                changed and new files of its worktree\n";
+    let (text, data) = crate::render::brief::brief(
+        &l,
+        ItemId(1),
+        &written::agent("rook"),
+        "builder",
+        &crate::render::brief::Rules {
+            path: None,
+            content: "",
+        },
+    );
+    assert!(format!("{text}\n").contains(line), "{text}");
+    assert_eq!(data.checkpoint, standing(&l, ItemId(1)));
+
+    let shown = crate::render::show(&l, "I-1", &Actor::Person, crate::style::Styling::PLAIN)
+        .expect("the item is shown");
+    assert!(format!("{}\n", shown.text).contains(line), "{}", shown.text);
+    assert_eq!(shown.json["checkpoint"]["branch"], "checkpoint/I-1");
+    assert_eq!(shown.json["checkpoint"]["seat"], "rook");
+
+    // With none, neither says anything of one.
+    let none = written::loaded(claimed());
+    let shown = crate::render::show(&none, "I-1", &Actor::Person, crate::style::Styling::PLAIN)
+        .expect("the item is shown");
+    assert!(!shown.text.contains("checkpoint"), "{}", shown.text);
+    assert!(shown.json.get("checkpoint").is_none(), "{}", shown.json);
+}
+
+/// A checkpoint that left an unfinished rebase where it was says what
+/// it holds and what it left.
+#[test]
+fn a_checkpoint_that_left_unmerged_paths_says_what_it_holds() {
+    let c = schema::Checkpoint {
+        item: ItemId(7),
+        branch: branch(ItemId(7)),
+        seat: written::seat("rook"),
+        commit: CommitHash("0123456789abcdef".to_owned()),
+        left_unmerged: true,
+    };
+    assert_eq!(
+        said(&c),
+        "branch checkpoint/I-7 (0123456789ab) holds what rook's branch held when its run ended \
+         on a usage limit; its worktree had an unfinished rebase or unmerged paths, which are \
+         left there and are not in it"
+    );
+    let message = message(ItemId(7), "rook", true);
+    assert!(
+        message.contains("they are left there and are not in this commit"),
+        "{message}"
+    );
+}
+
+/// Why no checkpoint was made says the first line of what git said, and
+/// the reason alone takes nothing from git.
+#[test]
+fn why_none_was_made_gives_the_first_line_of_what_git_said() {
+    let not = NotMade::Git("fatal: unable to write\nhint: more".to_owned());
+    assert_eq!(not.plain(), "git could not make its commit");
+    assert_eq!(
+        not.why(),
+        "git could not make its commit: fatal: unable to write"
+    );
+}
+
+/// Git in `dir`, failing the test with what git said.
+fn ok(dir: &Path, args: &[&str]) -> String {
+    git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+}
+
+/// A repository of the test's own on `main`, which the machine's git
+/// configuration does not reach, whose commits are by the tests' fixed
+/// identity and unsigned: `make` commits with the identity git has in
+/// the worktree, so the repository names it.
+fn repository(name: &str) -> PathBuf {
+    let dir = crate::scratch::dir(&format!("checkpoint-{name}"));
+    crate::git_apart::repository(|args| git(&dir, args));
+    for (key, value) in [
+        ("user.name", crate::git_identity::NAME),
+        ("user.email", crate::git_identity::EMAIL),
+        ("commit.gpgsign", "false"),
+    ] {
+        ok(&dir, &["config", key, value]);
+    }
+    dir
+}
+
+/// Write `text` to `file` in `dir`.
+fn write(dir: &Path, file: &str, text: &str) {
+    std::fs::write(dir.join(file), text).expect("the file is written");
+}
+
+/// Commit every change in `dir` with `message`: the commit's hash.
+fn commit_all(dir: &Path, message: &str) -> String {
+    ok(dir, &["add", "--all"]);
+    ok(dir, &["commit", "-q", "-m", message]);
+    ok(dir, &["rev-parse", "HEAD"])
+}
+
+/// A checkpoint's commit holds the changed and the new files of the
+/// worktree and none that git ignores, follows the worktree's head, and
+/// names no item as a merge reads one. The worktree, its index and its
+/// branch are as they were. A later one takes its place, and the branch
+/// goes when it is removed.
+#[test]
+fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_it_was() {
+    let dir = repository("whole");
+    let item = ItemId(1);
+    write(&dir, ".gitignore", "ignored.txt\n");
+    write(&dir, "a.txt", "one\n");
+    let base = commit_all(&dir, "base");
+    // A change staged, a later one not, a new file and an ignored one.
+    write(&dir, "a.txt", "two\n");
+    ok(&dir, &["add", "a.txt"]);
+    write(&dir, "a.txt", "three\n");
+    write(&dir, "new.txt", "new\n");
+    write(&dir, "ignored.txt", "kept out\n");
+    let status = ok(&dir, &["status", "--porcelain"]);
+    let staged = ok(&dir, &["diff", "--cached"]);
+
+    let made = make(&dir, item, "rook", &Policy::default()).expect("a checkpoint is made");
+    assert!(!made.left_unmerged);
+    let tip = branch_tip(&dir, &branch(item)).expect("the item's branch is there");
+    assert_eq!(tip, made.commit);
+    let held = |file: &str| git(&dir, &["show", &format!("{tip}:{file}")]);
+    assert_eq!(held("a.txt"), Ok("three".to_owned()));
+    assert_eq!(held("new.txt"), Ok("new".to_owned()));
+    assert!(held("ignored.txt").is_err());
+    assert_eq!(ok(&dir, &["rev-parse", &format!("{tip}^")]), base);
+
+    let said = crate::checks::commit_message(&dir, &tip).expect("the commit has a message");
+    assert_eq!(said.trim(), message(item, "rook", false));
+    assert_eq!(crate::checks::named_item(&said), None);
+
+    assert_eq!(ok(&dir, &["status", "--porcelain"]), status);
+    assert_eq!(ok(&dir, &["diff", "--cached"]), staged);
+    assert_eq!(head(&dir), Ok(base.clone()));
+    assert_eq!(crate::git::current_branch(&dir), Ok("main".to_owned()));
+
+    // A later checkpoint replaces it, and follows the head as the first
+    // did, not the first.
+    write(&dir, "a.txt", "four\n");
+    let later = make(&dir, item, "rook", &Policy::default()).expect("a second is made");
+    assert_ne!(later.commit, made.commit);
+    assert_eq!(branch_tip(&dir, &branch(item)), Ok(later.commit.clone()));
+    assert_eq!(
+        ok(&dir, &["show", &format!("{}:a.txt", later.commit)]),
+        "four"
+    );
+    assert_eq!(
+        ok(&dir, &["rev-parse", &format!("{}^", later.commit)]),
+        base
+    );
+
+    remove(&dir, item);
+    assert!(!branch_exists(&dir, &branch(item)));
+    // With no branch there, removing it again does nothing.
+    remove(&dir, item);
+    std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}
+
+/// A checkpoint whose commit fails the scan a commit must pass is not
+/// made: no branch is left, and the reason names the place and never
+/// what was found there.
+#[test]
+fn a_checkpoint_that_fails_the_scan_is_not_made() {
+    let dir = repository("scan");
+    let item = ItemId(1);
+    write(&dir, "a.txt", "one\n");
+    commit_all(&dir, "base");
+    write(&dir, "notes.md", "fine\nfor the example client\n");
+    let policy = Policy::new(["example client"]);
+
+    let not = make(&dir, item, "rook", &policy).expect_err("the scan refuses it");
+    let NotMade::Scan(hits) = &not else {
+        panic!("expected the scan to refuse it, got {not:?}");
+    };
+    assert_eq!(
+        hits.iter()
+            .map(|h| (h.file.as_str(), h.line))
+            .collect::<Vec<_>>(),
+        [("notes.md", Some(2))]
+    );
+    let why = not.why();
+    assert!(
+        why.starts_with("its commit fails the scan a commit must pass: notes.md:2: "),
+        "{why}"
+    );
+    assert!(!why.contains("example client"), "{why}");
+    assert!(!branch_exists(&dir, &branch(item)));
+    std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}
+
+/// Where the worktree holds an unfinished rebase, or unmerged paths with
+/// no rebase, no unmerged path is committed: the checkpoint holds what
+/// the seat's branch held, follows that branch's tip, and leaves the
+/// worktree as git left it.
+#[test]
+fn a_checkpoint_commits_no_unmerged_path_and_leaves_an_unfinished_rebase_where_it_is() {
+    let dir = repository("unmerged");
+    let item = ItemId(1);
+    write(&dir, "a.txt", "one\n");
+    commit_all(&dir, "base");
+    ok(&dir, &["checkout", "-q", "-b", "rook"]);
+    write(&dir, "a.txt", "rook's\n");
+    let tip = commit_all(&dir, "rook's change");
+    ok(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "a.txt", "main's\n");
+    commit_all(&dir, "main's change");
+    ok(&dir, &["checkout", "-q", "rook"]);
+    let tree_of = |commit: &str| ok(&dir, &["rev-parse", &format!("{commit}^{{tree}}")]);
+
+    // The rebase stops at the conflict, the head detached.
+    assert!(git(&dir, &["rebase", "main"]).is_err());
+    assert!(unfinished_rebase(&dir).is_some());
+    let made = make(&dir, item, "rook", &Policy::default()).expect("a checkpoint is made");
+    assert!(made.left_unmerged);
+    assert_eq!(ok(&dir, &["rev-parse", &format!("{}^", made.commit)]), tip);
+    assert_eq!(tree_of(&made.commit), tree_of(&tip));
+    assert!(unfinished_rebase(&dir).is_some());
+    assert_eq!(branch_tip(&dir, "rook"), Ok(tip.clone()));
+    assert!(!ok(&dir, &["ls-files", "--unmerged"]).is_empty());
+    ok(&dir, &["rebase", "--abort"]);
+
+    // A merge that stops at the conflict leaves unmerged paths and no
+    // rebase.
+    assert!(git(&dir, &["merge", "main"]).is_err());
+    assert!(unfinished_rebase(&dir).is_none());
+    let made = make(&dir, item, "rook", &Policy::default()).expect("a checkpoint is made");
+    assert!(made.left_unmerged);
+    assert_eq!(ok(&dir, &["rev-parse", &format!("{}^", made.commit)]), tip);
+    assert_eq!(tree_of(&made.commit), tree_of(&tip));
+    assert!(!ok(&dir, &["ls-files", "--unmerged"]).is_empty());
+    std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}

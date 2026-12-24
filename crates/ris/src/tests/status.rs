@@ -33,6 +33,8 @@ fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&heron, "../heron");
     let first = text.lines().next().unwrap_or_default();
@@ -91,6 +93,8 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&s, "../heron");
     let lines: Vec<&str> = text.lines().collect();
@@ -489,6 +493,8 @@ fn a_stopped_seat_says_why_beside_it() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
     assert_eq!(text.lines().count(), 3, "{text}");
@@ -914,6 +920,8 @@ fn every_seat_says_its_runner_and_its_model() {
             person_setup: crate::config::RunnerConfig::default().loads_person_setup(&binding),
             held_by: Vec::new(),
             work: Vec::new(),
+            checkpoints: Vec::new(),
+            checkpoints_refused: Vec::new(),
         }
     };
     let said = |s: Seat| {
@@ -1287,6 +1295,8 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         person_setup: true,
         held_by: Vec::new(),
         work: vec![checking(Some(running_test(true)))],
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
     let lines: Vec<&str> = text.lines().map(str::trim_start).collect();
@@ -1347,6 +1357,8 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let first = |s: &Seat| {
         seat_lines(s, "../proj-rook")
@@ -1365,6 +1377,36 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
 
     assert_eq!(place(None, "kite"), "no worktree (ris worktree kite)");
     assert_eq!(place(Some("../proj-rook".into()), "rook"), "../proj-rook");
+
+    // A checkpoint of what it holds, and an attempt that made none, are
+    // each a line of their own beneath it.
+    let kept = Seat {
+        checkpoints: vec![crate::schema::Checkpoint {
+            item: ris_core::ids::ItemId(1),
+            branch: "checkpoint/I-1".into(),
+            seat: AgentName("rook".into()),
+            commit: ris_core::ids::CommitHash("0123456789abcdef".into()),
+            left_unmerged: false,
+        }],
+        checkpoints_refused: vec![crate::schema::CheckpointRefused {
+            item: ris_core::ids::ItemId(2),
+            why: "its commit fails the scan a commit must pass: notes.md:3: a denylisted term"
+                .into(),
+        }],
+        ..seat("claimed", 1)
+    };
+    let pad = " ".repeat(10);
+    let text = seat_lines(&kept, "../proj-rook");
+    assert!(
+        text.contains(&format!(
+            "\n{pad} checkpoint of I-1: branch checkpoint/I-1 (0123456789ab) holds the work rook \
+             left unfinished when its run ended on a usage limit: what it had committed, and the \
+             changed and new files of its worktree\n\
+             {pad} no checkpoint of I-2 was made: its commit fails the scan a commit must pass: \
+             notes.md:3: a denylisted term\n"
+        )),
+        "{text}"
+    );
 }
 
 /// A seat's line says how far a running seat under a pause goes, that a
@@ -1437,6 +1479,8 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
         person_setup: true,
         held_by: Vec::new(),
         work: Vec::new(),
+        checkpoints: Vec::new(),
+        checkpoints_refused: Vec::new(),
     };
     let rebase = || {
         Some(Rebase {

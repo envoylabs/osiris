@@ -136,6 +136,13 @@ pub struct Seat {
     /// The work of `ris done` or `ris merge` that the seat's commands
     /// left running apart from them; empty where none runs.
     pub work: Vec<crate::schema::SeatWork>,
+    /// The checkpoints that stand for the items it has in hand: work a
+    /// run left unfinished when it ended on a usage limit, which ris
+    /// committed to a branch named for the item. Empty where none does.
+    pub checkpoints: Vec<crate::schema::Checkpoint>,
+    /// The items it has in hand of which the latest attempt at a
+    /// checkpoint made none, each with why; empty where there is none.
+    pub checkpoints_refused: Vec<crate::schema::CheckpointRefused>,
 }
 
 /// What a running seat last did, read from its run's output file.
@@ -764,6 +771,8 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .map(|line| (*line).to_owned())
                     .collect(),
                 work,
+                checkpoints: crate::checkpoint::standing_for(l, &AgentName(name.clone())),
+                checkpoints_refused: crate::checkpoint::refused_for(l, &AgentName(name.clone())),
             }
         })
         .collect()
@@ -1750,6 +1759,20 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         .faults
         .iter()
         .map(|f| format!("\n{:<10} setup fault: {f}", ""));
+    let checkpoints = s.checkpoints.iter().map(|c| {
+        format!(
+            "\n{:<10} checkpoint of {}: {}",
+            "",
+            c.item,
+            crate::checkpoint::said(c)
+        )
+    });
+    let no_checkpoints = s.checkpoints_refused.iter().map(|r| {
+        format!(
+            "\n{:<10} no checkpoint of {} was made: {}",
+            "", r.item, r.why
+        )
+    });
     let runs = format!("\n{:<10} {}", "", runs_on(s));
     let usage = s
         .usage
@@ -1773,6 +1796,8 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         .chain(next)
         .chain(work)
         .chain(faults)
+        .chain(checkpoints)
+        .chain(no_checkpoints)
         .chain([runs])
         .chain(usage)
         .chain(held)

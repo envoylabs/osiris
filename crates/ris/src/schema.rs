@@ -100,6 +100,40 @@ pub struct Item {
     pub tokens: Option<Vec<ItemTokens>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<metrics::ItemMetrics>,
+    /// The checkpoint that stands for it; absent when none does. In
+    /// `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Checkpoint>,
+}
+
+/// A checkpoint: the work a seat left unfinished on an item when its run
+/// ended on its agent tool's usage limit, which ris committed to a branch
+/// named for the item. The commit is ris's and no item's: `ris merge`
+/// does not take it. The latest for an item stands until the item
+/// merges, when the branch is removed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Checkpoint {
+    pub item: ItemId,
+    /// The branch the commit is the tip of.
+    pub branch: String,
+    /// The seat whose work it is.
+    pub seat: AgentName,
+    pub commit: CommitHash,
+    /// The seat's worktree held an unfinished rebase or unmerged paths,
+    /// which stay there: the commit holds what the seat's branch held
+    /// and nothing of the worktree. False where it holds the worktree's
+    /// changed and new files.
+    pub left_unmerged: bool,
+}
+
+/// An attempt at a checkpoint of an item that made none, with no later
+/// one that made it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CheckpointRefused {
+    pub item: ItemId,
+    /// Why none was made: where its commit failed the scan a commit must
+    /// pass, by place and kind, or what git said.
+    pub why: String,
 }
 
 /// The tokens one seat's runs on one model used on an item.
@@ -712,6 +746,9 @@ pub struct Brief {
     /// Older messages about the item the brief left out; `ris show I-n`
     /// lists them all.
     pub messages_left_out: usize,
+    /// The checkpoint that stands for the item, to build on; null when
+    /// none does.
+    pub checkpoint: Option<Checkpoint>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

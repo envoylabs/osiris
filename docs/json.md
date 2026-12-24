@@ -281,7 +281,11 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris claim I-n` (the brief) carries `messages`, the messages about
   the item or an item it replaced that the claiming seat did not send,
   newest first, at most eight, each its `id`, `kind` and `from`, and
-  `messages_left_out`, how many older ones it left out. `ris show I-n`
+  `messages_left_out`, how many older ones it left out. It carries
+  `checkpoint`, the checkpoint that stands for the item, as `ris
+  status` gives one (`item`, `branch`, `seat`, `commit`,
+  `left_unmerged`), or null where none does; `ris show I-n` carries
+  the same under `checkpoint`, left out where none does. `ris show I-n`
   carries the same messages in full under `messages`, every one, as
   the seat or person running it reads them. It also carries `tokens`,
   what the runs that worked the item used on it, summed over every
@@ -392,7 +396,15 @@ is `plugins and MCP servers: not named in this tool's output`.
   that ended it, or null where the run said and did nothing: `text`,
   on one line and cut as `activity.last` is, and `own_words`, true
   where it is the start of what the seat last said and false where it
-  is what it last did; `runner`, the name of the runner adapter the seat's next run
+  is what it last did; `checkpoints`, the checkpoints that stand for
+  the items it has in hand, empty where none does, each with `item`,
+  `branch` (`checkpoint/I-n`), `seat` (whose unfinished work it holds),
+  `commit` and `left_unmerged` (true where the seat's worktree held an
+  unfinished rebase or unmerged paths, which stay there, so that the
+  commit holds what the seat's branch held and nothing of the
+  worktree); `checkpoints_refused`, the items it has in hand of which
+  the latest attempt at a checkpoint made none, each with `item` and
+  `why`, empty where there is none; `runner`, the name of the runner adapter the seat's next run
   uses (`claude` or `codex`); `model`, the
   model the seat's binding asks for, in the tool's own naming, or null
   where the binding names none and the seat runs on the tool's
@@ -710,7 +722,14 @@ is `plugins and MCP servers: not named in this tool's output`.
   seat's agent (with `resets_at`, for a run that stopped on its tool's
   usage limit where the tool gave a time that names one instant, when
   the limit resets, in milliseconds since the Unix epoch; left out
-  otherwise), and after `run_stopped`, for a run whose output reports
+  otherwise), before the `run_stopped` of a run that ended on its
+  tool's usage limit while its seat had an item claimed,
+  `checkpoint_made` (`item`, `seat`, `commit`, the commit ris made of
+  the seat's unfinished work at the tip of the branch
+  `checkpoint/I-n`, and `left_unmerged`, true where the worktree held
+  an unfinished rebase or unmerged paths, which the commit leaves
+  there) or `checkpoint_refused` (`item`, `seat`, and in its text
+  `why` none was made), and after `run_stopped`, for a run whose output reports
   any use, `run_used`: `seat`; `run`, the sequence number of the run's
   `run_started`; and `usage`, with `partial` (the run ended with no
   closing report of its use, so its numbers are summed from its

@@ -331,6 +331,27 @@ pub enum Structure {
     SetupFault {
         seat: AgentName,
     },
+    /// ris kept the work `seat` left unfinished when its run ended on its
+    /// agent tool's usage limit while it held `item`: `commit`, which ris
+    /// made and which is no item's commit, at the tip of the branch
+    /// named for the item. It holds what the seat had committed and the
+    /// changed and new files of its worktree; with `left_unmerged`, the
+    /// worktree held an unfinished rebase or unmerged paths, which stay
+    /// there, and the commit holds only what the seat's branch held. The
+    /// latest for an item stands, until the item merges.
+    CheckpointMade {
+        item: ItemId,
+        seat: AgentName,
+        commit: CommitHash,
+        left_unmerged: bool,
+    },
+    /// ris made no checkpoint of the work `seat` left unfinished on
+    /// `item` when its run ended on a usage limit: the text part carries
+    /// `why`. A checkpoint made before it still stands.
+    CheckpointRefused {
+        item: ItemId,
+        seat: AgentName,
+    },
     /// The person changed the harness's configuration with one of its
     /// commands: a seat's binding or an allow list. It names the
     /// command and nothing it wrote: no value from the configuration.

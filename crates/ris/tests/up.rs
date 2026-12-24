@@ -1469,3 +1469,85 @@ fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
     assert_eq!(rook["paused"], true, "{rook}");
     assert_eq!(rook["finishing"], false, "{rook}");
 }
+
+/// Every seat's run ends on the agent tool's usage limit; rook's first
+/// changes a file git tracks in its worktree and writes a new one.
+const LIMITED_AGENT: &str = "case \"$RIS_AGENT\" in\n\
+    rook) echo changed > README; echo new > new.txt ;;\n\
+    esac\n\
+    echo '{\"type\":\"result\",\"is_error\":true,\"result\":\"You have hit your 5-hour limit - resets 3:20am (UTC)\"}'\n\
+    exit 0\n";
+
+/// The branches that hold a checkpoint, by name.
+fn checkpoint_branches(rig: &Rig) -> String {
+    git(
+        &rig.repo,
+        &[
+            "branch",
+            "--list",
+            "--format=%(refname:short)",
+            "checkpoint/*",
+        ],
+    )
+}
+
+/// A run that ends on a usage limit while its seat holds an item leaves
+/// a branch named for the item, whose commit holds the changed and the
+/// new files of the seat's worktree, which stay there uncommitted; a
+/// seat that holds nothing leaves none. `ris status` says so, the brief
+/// of the item names the branch for the seat that claims it next, which
+/// builds on it, and the branch is gone once the item has merged. What
+/// the commit holds in each state of a worktree is `checkpoint::make`'s,
+/// and the words `checkpoint::said`'s, tested beside them.
+#[test]
+fn a_run_that_ends_on_a_limit_holding_an_item_leaves_a_checkpoint_until_the_item_merges() {
+    let rig = Rig::new("checkpoint", LIMITED_AGENT);
+    rig.ok(None, &["item", "add", "the work"]);
+    rig.ok(Some("rook"), &["claim", "I-1"]);
+    rig.ok(None, &["up"]);
+    rig.until_seats(&SEATS, "every seat's run to stop", |r| {
+        r.events("run_stopped").len() == SEATS.len()
+    });
+
+    // One checkpoint, of rook's item: heron and wren held nothing.
+    let made = rig.events("checkpoint_made");
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_eq!(made[0]["structure"]["seat"], "rook", "{made:?}");
+    assert_eq!(rig.events("checkpoint_refused").len(), 0);
+    assert_eq!(checkpoint_branches(&rig), "checkpoint/I-1");
+    let held = |file: &str| git(&rig.repo, &["show", &format!("checkpoint/I-1:{file}")]);
+    assert_eq!(held("README"), "changed");
+    assert_eq!(held("new.txt"), "new");
+
+    // The seat's worktree is as its run left it, and status names the
+    // checkpoint.
+    let rook = status_seat(&rig, "rook");
+    assert_eq!(rook["uncommitted"], 2, "{rook}");
+    assert_eq!(rook["checkpoints"][0]["branch"], "checkpoint/I-1", "{rook}");
+    assert_eq!(rook["checkpoints"][0]["seat"], "rook", "{rook}");
+    assert_eq!(rook["checkpoints_refused"], serde_json::json!([]), "{rook}");
+    let status = rig.ok(None, &["--json", "status"]);
+    common::validate_output(&["status"], &status);
+    let status = rig.ok(None, &["status"]);
+    assert!(
+        status.contains("checkpoint of I-1: branch checkpoint/I-1 ("),
+        "{status}"
+    );
+
+    // Released, the item is claimed by heron, whose brief names the
+    // branch; heron takes its files and finishes the item.
+    rig.ok(Some("rook"), &["release", "I-1"]);
+    let brief = rig.ok(Some("heron"), &["claim", "I-1"]);
+    assert!(
+        brief.contains("\n  checkpoint: branch checkpoint/I-1 (") && brief.contains("rook"),
+        "{brief}"
+    );
+    let tree = rig.repo.with_file_name("repo-heron");
+    git(&tree, &["checkout", "checkpoint/I-1", "--", "."]);
+    common::built::commit_item(&tree, "feat: the work", "I-1", "heron");
+    let landed = common::lands(&tree, "heron", &["done", "I-1"]);
+    assert!(landed.contains("I-1 merged at"), "{landed}");
+    assert_eq!(checkpoint_branches(&rig), "");
+    let shown = rig.ok(None, &["show", "I-1"]);
+    assert!(!shown.contains("checkpoint"), "{shown}");
+}

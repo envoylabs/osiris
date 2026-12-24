@@ -69,6 +69,21 @@ pub enum ModelName {
     LeftOut,
 }
 
+/// What became of the work a seat left unfinished when its run ended on
+/// a usage limit, as [`Command::Checkpoint`] records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checkpointed {
+    /// ris made `commit` of it; `left_unmerged` where the worktree held
+    /// an unfinished rebase or unmerged paths, which the commit leaves
+    /// there.
+    Made {
+        commit: CommitHash,
+        left_unmerged: bool,
+    },
+    /// ris made none, and `why`.
+    Refused { why: Text },
+}
+
 /// What a new item says of the merged work it corrects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rework {
@@ -409,6 +424,16 @@ pub enum Command {
         seat: AgentName,
         what: Text,
     },
+    /// Recording what became of the work `seat` left unfinished on
+    /// `item` when its run ended on a usage limit: the checkpoint ris
+    /// made of it, or why it made none. Whoever starts the seats records
+    /// it.
+    Checkpoint {
+        item: ItemId,
+        seat: AgentName,
+        actor: Actor,
+        outcome: Checkpointed,
+    },
     /// A command of the person's changed the harness's configuration (a
     /// seat's binding, an allow list). Recorded by its name alone, so the
     /// person's steps can be counted. The person's only.
@@ -588,6 +613,7 @@ impl Command {
             Self::RunStart { .. } => CommandKind::RunStart,
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
+            Self::Checkpoint { .. } => CommandKind::Checkpoint,
             Self::ConfigChange { .. } => CommandKind::ConfigChange,
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
             Self::SpotPick { .. } => CommandKind::SpotPick,
@@ -1086,6 +1112,19 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
         Command::SetupFault { seat, what } => Ok(vec![
             Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
         ]),
+
+        Command::Checkpoint {
+            item,
+            seat,
+            actor,
+            outcome,
+        } => {
+            require_seat_control(actor)?;
+            if !state.items.contains_key(item) {
+                return Err(Refusal::UnknownItem(*item));
+            }
+            Ok(vec![checkpoint_effect(*item, seat, outcome)])
+        }
 
         Command::ConfigChange { command, actor } => {
             require_seat_control(actor)?;
@@ -2117,6 +2156,27 @@ fn run_stop(
     });
     let used = used.map(|used| run_used_effect(seat, *run, used));
     Ok(std::iter::once(stopped).chain(used).collect())
+}
+
+/// The event that records what became of `seat`'s unfinished work on
+/// `item`: the checkpoint made, or that none was, with why in its text.
+fn checkpoint_effect(item: ItemId, seat: &AgentName, outcome: &Checkpointed) -> Effect {
+    match outcome {
+        Checkpointed::Made {
+            commit,
+            left_unmerged,
+        } => Effect::new(Structure::CheckpointMade {
+            item,
+            seat: seat.clone(),
+            commit: commit.clone(),
+            left_unmerged: *left_unmerged,
+        }),
+        Checkpointed::Refused { why } => Effect::new(Structure::CheckpointRefused {
+            item,
+            seat: seat.clone(),
+        })
+        .with("why", why),
+    }
 }
 
 /// The `run_used` event of a run: `left_out` and the text part both
