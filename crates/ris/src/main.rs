@@ -782,9 +782,9 @@ enum SeatCmd {
         #[command(flatten)]
         lists: ListFlags,
     },
-    /// Write runner = "claude" into every seat's binding that names no
-    /// runner, which is how such a binding is read; no other line
-    /// changes. The person's only.
+    /// Write the default runner (the first runner ris knows) into every
+    /// seat's binding that names no runner, which is how such a binding
+    /// is read; no other line changes. The person's only.
     NameRunners,
     /// Start a seat's agent unattended through the runner, in its own
     /// directory, and wait for it to stop: one run. The supervisor runs

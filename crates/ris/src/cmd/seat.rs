@@ -267,9 +267,10 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
     })
 }
 
-/// `ris seat name-runners`: write `runner = "claude"` into every seat's
-/// binding in `.osiris/config.toml` that names no runner, which is how
-/// such a binding is read, and change nothing else. The person's.
+/// `ris seat name-runners`: write the default runner
+/// (`crate::adapter::default`) into every seat's binding in
+/// `.osiris/config.toml` that names no runner, which is how such a
+/// binding is read, and change nothing else. The person's.
 pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     person_only(actor, "name-runners")?;
     let (path, text) = read_config(p)?;

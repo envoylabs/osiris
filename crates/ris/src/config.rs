@@ -766,9 +766,10 @@ impl Config {
         Ok(out)
     }
 
-    /// `text` with the line `runner = "claude"`, the runner a binding
-    /// with none is read as, written into every seat's binding that
-    /// names no runner, and the seats it was written for, in name order.
+    /// `text` with a `runner` line naming `crate::adapter::default`, the
+    /// runner a binding with none is read as, written into every seat's
+    /// binding that names no runner, and the seats it was written for, in
+    /// name order.
     /// A seat that names one is left as it is, and
     /// so is the rest of the file, comments included.
     pub fn with_runners_named(text: &str) -> Result<(String, Vec<String>), String> {
