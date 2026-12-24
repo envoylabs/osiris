@@ -3946,7 +3946,7 @@
       "description": "One thing a writing seat would lack. In `--json` output it is an\nobject whose `kind` is `program`, `write` or `network`.",
       "oneOf": [
         {
-          "description": "A check's program is not on the PATH a seat inherits.",
+          "description": "A check's program is not found: a bare name on the PATH a seat\ninherits, a path where it says.",
           "properties": {
             "check": {
               "type": "string"

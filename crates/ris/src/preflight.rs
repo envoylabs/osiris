@@ -9,8 +9,8 @@
 //! configuration allows it. The preflight finds the build tools each
 //! check names, from a table of known ones, and names each path and
 //! host the configuration does not allow, with the line that allows
-//! it. It also finds each check's program on PATH, which a seat
-//! inherits.
+//! it. It also looks for each check's program where its name says: a
+//! bare name on PATH, which a seat inherits, and a path where it is.
 //!
 //! This reads the configuration; it does not run the checks in a copy
 //! of the sandbox, which is the agent tool's and is not reproduced
@@ -86,7 +86,8 @@ fn tools() -> Vec<Tool> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Missing {
-    /// A check's program is not on the PATH a seat inherits.
+    /// A check's program is not found: a bare name on the PATH a seat
+    /// inherits, a path where it says.
     Program { check: String, program: String },
     /// A build tool's cache that `[runner] write` does not cover.
     Write { tool: String, path: String },
@@ -94,8 +95,15 @@ pub enum Missing {
     Network { tool: String, host: String },
 }
 
-/// What the writing seats would lack, in check order, each once.
-pub fn check(checks: &ChecksConfig, runner: &RunnerConfig, path: Option<&str>) -> Vec<Missing> {
+/// What the writing seats would lack, in check order, each once. A
+/// check runs in a copy of the repository, so a relative path it names
+/// is looked for from `root`, the repository's.
+pub fn check(
+    checks: &ChecksConfig,
+    runner: &RunnerConfig,
+    path: Option<&str>,
+    root: &Path,
+) -> Vec<Missing> {
     let home = crate::home::dir();
     let tools = tools();
     checks
@@ -103,17 +111,16 @@ pub fn check(checks: &ChecksConfig, runner: &RunnerConfig, path: Option<&str>) -
         .iter()
         .flat_map(|(name, c)| {
             let words = programs_in(&c.command);
-            let program = words
-                .iter()
-                .find(|w| !BUILTINS.contains(&w.as_str()))
-                .filter(|first| !on_path(first, path))
-                .map(|first| Missing::Program {
+            let program = own_program(&words)
+                .filter(|own| !found_from(root, own, path))
+                .map(|own| Missing::Program {
                     check: name.clone(),
-                    program: first.clone(),
+                    program: own.clone(),
                 });
+            let names: Vec<String> = words.iter().map(|w| file_name(w)).collect();
             let used = tools
                 .iter()
-                .filter(|t| words.iter().any(|w| t.programs.contains(&w.as_str())));
+                .filter(|t| names.iter().any(|n| t.programs.contains(&n.as_str())));
             let lacked: Vec<Missing> = used
                 .flat_map(|t| {
                     let write = t
@@ -155,8 +162,7 @@ const BUILTINS: &[&str] = &[
 
 /// The programs a check's command runs: the first word of each simple
 /// command between `&&`, `||`, `;` and `|`, past any `VAR=value`
-/// assignments, by its file name. The first that is not a shell builtin
-/// is the check's own program.
+/// assignments, as the command writes it.
 fn programs_in(command: &str) -> Vec<String> {
     let spaced = command
         .replace("&&", ";")
@@ -168,12 +174,27 @@ fn programs_in(command: &str) -> Vec<String> {
             part.split_whitespace()
                 .find(|w| !(w.contains('=') && !w.starts_with('=')))
         })
-        .map(|w| {
-            Path::new(w)
-                .file_name()
-                .map_or(w.to_owned(), |n| n.to_string_lossy().into_owned())
-        })
+        .map(str::to_owned)
         .collect()
+}
+
+/// The name a program goes by, which a known tool is matched on: the
+/// file name of a path, and a bare name as it is.
+fn file_name(program: &str) -> String {
+    Path::new(program)
+        .file_name()
+        .map_or(program.to_owned(), |n| n.to_string_lossy().into_owned())
+}
+
+/// The check's own program, which is looked for: the first of `words`
+/// that is not a shell builtin. A relative path that follows a `cd` is
+/// not looked for, since where it is depends on running the shell.
+fn own_program(words: &[String]) -> Option<&String> {
+    let at = words.iter().position(|w| !BUILTINS.contains(&w.as_str()))?;
+    let own = &words[at];
+    let moved = words[..at].iter().any(|w| w == "cd");
+    let unplaced = moved && is_path(own) && Path::new(own).is_relative();
+    (!unplaced).then_some(own)
 }
 
 /// Whether `program` names a path, which is looked for where it says,
@@ -183,10 +204,18 @@ fn is_path(program: &str) -> bool {
 }
 
 /// Whether `program` is found: a path that exists, or a name in one of
-/// the directories of `path` (PATH as a seat inherits it).
+/// the directories of `path` (PATH as a seat inherits it). A relative
+/// path is looked for from the directory the process runs in.
 pub fn on_path(program: &str, path: Option<&str>) -> bool {
+    found_from(Path::new(""), program, path)
+}
+
+/// Whether a command run in `dir` finds `program`: a path that exists,
+/// a relative one from `dir`, or a name in one of the directories of
+/// `path`.
+fn found_from(dir: &Path, program: &str, path: Option<&str>) -> bool {
     if is_path(program) {
-        return Path::new(program).exists();
+        return dir.join(program).exists();
     }
     let Some(path) = path else {
         return false;
@@ -194,7 +223,7 @@ pub fn on_path(program: &str, path: Option<&str>) -> bool {
     std::env::split_paths(path).any(|d| d.join(program).is_file())
 }
 
-/// Why a `program` that [`on_path`] did not find was not found, as a
+/// Why a `program` that was looked for and not found was not found, as a
 /// line says it after "is": a path is not where it says, and a bare name
 /// is not on PATH.
 pub fn not_found(program: &str) -> &'static str {
@@ -243,7 +272,10 @@ pub fn render(missing: &[Missing]) -> String {
         .iter()
         .map(|m| match m {
             Missing::Program { check, program } => {
-                format!("  check `{check}` runs `{program}`, which is not on PATH; install it\n")
+                format!(
+                    "  check `{check}` runs `{program}`, which is {}; install it\n",
+                    not_found(program)
+                )
             }
             Missing::Write { tool, path } => {
                 format!("  {tool} writes {path}, which [runner] write does not allow\n")
