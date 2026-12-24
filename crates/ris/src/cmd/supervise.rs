@@ -272,6 +272,8 @@ fn plan_of(look: &Look) -> Plan {
     let tip = (!checks.is_empty() && look.l.state.open_phase().is_some())
         .then(|| ris::review::tip(p, &look.l))
         .flatten();
+    let now = ris::project::now_millis();
+    let held = |s: &AgentName| ris::hold_back::at(p, &s.0, now).map(|h| h.until);
     ris::supervise::plan(
         &look.l,
         &ris::status::supervised(p),
@@ -288,7 +290,8 @@ fn plan_of(look: &Look) -> Plan {
                 tip: tip.as_ref(),
                 running: ris::status::after_merge_running(p),
             },
-            now: ris::project::now_millis(),
+            now,
+            held: &held,
         },
     )
 }

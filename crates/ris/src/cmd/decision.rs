@@ -274,6 +274,7 @@ pub(crate) fn follow_ups(p: &Project) -> Result<Output, CliError> {
 
 /// `ris decision follow`: take a decision's follow-up.
 pub(crate) fn follow(p: &Project, actor: &Actor, decision: DecisionId) -> Result<Output, CliError> {
+    ris::hold_back::takes_new_work(p, actor)?;
     let (l, _) = p.run(&Command::FollowUpTake {
         decision,
         by: actor.clone(),

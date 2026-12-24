@@ -462,6 +462,14 @@ pub struct AgentConfig {
     /// worktree if it has none, and otherwise up and down leave it alone.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub start: bool,
+    /// The usage windows at which the seat holds back
+    /// (`crate::hold_back`): each by its agent tool's name for it, as
+    /// the seat's report gives it, with the share at which the seat
+    /// finishes what it holds and takes nothing new, written as a
+    /// percentage (`hold_back = { five_hour = "90%" }`). Empty: the seat
+    /// claims until its tool stops it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hold_back: BTreeMap<String, crate::hold_back::Percent>,
 }
 
 fn is_true(b: &bool) -> bool {
@@ -745,10 +753,18 @@ impl Config {
         .into_iter()
         .filter(|(_, list, _)| !list.is_empty())
         .map(|(key, list, now)| (key, list_value(list.applied(now))));
+        let thresholds =
+            (!change.hold_back.is_empty() || !change.clear_hold_back.is_empty()).then(|| {
+                (
+                    "hold_back",
+                    thresholds_value(&change.thresholds(&seat.hold_back)),
+                )
+            });
         let out = keys
             .into_iter()
             .flatten()
             .chain(lists)
+            .chain(thresholds)
             .try_fold(text.to_owned(), |out, (key, value)| {
                 with_key(&out, name, key, value)
             })?;
@@ -950,7 +966,13 @@ record = \"off\"
 # the syntax of [runner.allow]:
 #   allow_read = [\"Bash(cat *)\", \"Bash(rg *)\"]
 #   allow_write = [\"Bash(make *)\"]
-# (allow_write on a writing seat only). `ris seat add` writes a seat's
+# (allow_write on a writing seat only). hold_back, where given, has the
+# seat finish what it holds and take nothing new once a usage window of
+# its account reaches a share, until that window resets; each window is
+# named as the seat's tool reports it, which `ris status` shows:
+#   hold_back = { five_hour = \"90%\", seven_day = \"40%\" }
+# Without it, nothing holds the seat back: it claims until its tool
+# stops it. `ris seat add` writes a seat's
 # binding and `ris seat set` changes it, leaving the rest of this file as
 # it is.
 [agents.heron]
@@ -995,6 +1017,11 @@ pub struct Change<'a> {
     pub read: ListChange<'a>,
     /// Entries added to and taken from its own write list.
     pub write: ListChange<'a>,
+    /// Thresholds set, each a window by its tool's name and the share
+    /// at which the seat holds back, in place of any it had.
+    pub hold_back: Vec<(&'a str, crate::hold_back::Percent)>,
+    /// Windows whose threshold is taken out.
+    pub clear_hold_back: Vec<&'a str>,
 }
 
 impl Change<'_> {
@@ -1006,6 +1033,25 @@ impl Change<'_> {
             && self.person_setup.is_none()
             && self.read.is_empty()
             && self.write.is_empty()
+            && self.hold_back.is_empty()
+            && self.clear_hold_back.is_empty()
+    }
+
+    /// `now`, a seat's thresholds, with this change made: those cleared
+    /// taken out, then those set put in, in place of any they replace.
+    pub fn thresholds(
+        &self,
+        now: &BTreeMap<String, crate::hold_back::Percent>,
+    ) -> BTreeMap<String, crate::hold_back::Percent> {
+        now.iter()
+            .filter(|(window, _)| !self.clear_hold_back.contains(&window.as_str()))
+            .map(|(window, share)| (window.clone(), *share))
+            .chain(
+                self.hold_back
+                    .iter()
+                    .map(|(window, share)| ((*window).to_owned(), *share)),
+            )
+            .collect()
     }
 }
 
@@ -1047,6 +1093,22 @@ impl ListChange<'_> {
 fn list_value(list: Vec<String>) -> Option<toml::Value> {
     (!list.is_empty())
         .then(|| toml::Value::Array(list.into_iter().map(toml::Value::String).collect()))
+}
+
+/// A seat's thresholds as the value of its `hold_back` key, an inline
+/// table of window to percentage: `None`, which takes the key out, where
+/// there are none.
+fn thresholds_value(
+    thresholds: &BTreeMap<String, crate::hold_back::Percent>,
+) -> Option<toml::Value> {
+    (!thresholds.is_empty()).then(|| {
+        toml::Value::Table(
+            thresholds
+                .iter()
+                .map(|(window, share)| (window.clone(), toml::Value::String(share.to_string())))
+                .collect(),
+        )
+    })
 }
 
 /// Refused unless a runner adapter has the name `runner`, naming the

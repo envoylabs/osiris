@@ -31,7 +31,9 @@ Every outcome is one JSON document on stdout, success or failure:
   `already_a_project`, `config`, `unknown_agent`, `no_actor`, `contended`, `store`,
   `io`, `other`. `next` is the suggested next step, or null.
 - Some kinds carry details: `refused` has `refusal` (the core's reason,
-  as `{"<reason>": ...}`); `leak` has `hits`, each with `file`, `line`
+  as `{"<reason>": ...}`), or for a seat refused new work while it holds
+  back near its usage limit, which the core does not decide, `seat` and
+  a null `refusal`; `leak` has `hits`, each with `file`, `line`
   and `category` and never the matched text; `checks_failed` has
   `item`, `stage` and `failed` (`check` and `evidence`); `role_forbids`
   has `seat` and `role`.
@@ -369,7 +371,15 @@ is `plugins and MCP servers: not named in this tool's output`.
   `nothing_left` or `holding`, and the supervisor, which is alive,
   starts it again once there is more for its role while the phase it
   stopped in is open, where `[runner] wait_for_work` is on, or once
-  what an item it had stopped with waits for comes); `resets`, for `usage_limit`, when the limit resets in the
+  what an item it had stopped with waits for comes), and `held_back`
+  in place of any of these but `usage_limit`, `setup_fault` and
+  `paused`, while a usage window of its account is at the share its
+  binding's `hold_back` sets: it takes nothing new until that window
+  resets, and its `held_back` gives `windows`, each with `window`, the
+  tool's name for it, `used`, the share used as a whole percentage,
+  `threshold`, the share set (`"90%"`), and `resets_at`, and `until`,
+  the last of their resets, in milliseconds since the epoch (null for
+  any other reason); `resets`, for `usage_limit`, when the limit resets in the
   tool's own words, or null. For example, a tool can report a clock time
   without a date or zone. Clients can display this string verbatim.
   `said_at`, for `usage_limit`, is when the seat's run stopped on the
@@ -381,7 +391,8 @@ is `plugins and MCP servers: not named in this tool's output`.
   tool's words at that time, not a reading taken now, and `words`
   gives the time. It is null where the log records no stop of that run,
   and for any other reason.
-  `restarts_at`, for `usage_limit`, is when the supervisor, which is
+  `restarts_at`, for `usage_limit`, and for `held_back` where its run
+  stopped while it held back, is when the supervisor, which is
   alive, starts the seat again because its limit has reset, in
   milliseconds since the Unix epoch. It is null where nothing starts it
   by itself: the tool gave no reset that names one instant, `[runner]
@@ -443,7 +454,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   null where the tool gave no time. Only the latest report is kept, one
   for each seat, under `.osiris/usage/`, and the log records none; a
   report is a seat's own, and seats on one tool may report different
-  windows.
+  windows. `hold_back` is the usage windows at which the seat holds
+  back, as its binding sets them (`{"five_hour": "90%"}`), empty where
+  nothing holds it back; and `hold_back_unmatched` the windows it names
+  that `usage` does not give, in name order, which have nothing to be
+  compared with and hold nothing back.
   `work` is the work of the seat's `ris done` or `ris merge` that runs
   apart from the command that asked for it, and is empty where none
   runs: each with `item`; `command`, `done` or `merge`; `waited`,
@@ -516,8 +531,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   runs are given (`medium` where none was given), and `person_setup`,
   whether its runs load the person's own setup for its tool. `ris seat
   set`: the seat's binding as it now stands, `seat`, `runner`, `model`
-  (null where it names none), `reasoning`, `person_setup`, and its own
-  allow lists, `allow_read` and `allow_write`. `ris seat allow`: the
+  (null where it names none), `reasoning`, `person_setup`, its own
+  allow lists, `allow_read` and `allow_write`, and `hold_back`, the
+  usage windows at which it holds back, each by its tool's name with
+  the share as a percentage string (`{"five_hour": "90%"}`), empty
+  where nothing holds it back. `ris seat allow`: the
   project-wide allow lists as they now stand, `read` (every seat's) and
   `write` (every writing seat's). `ris seat name-runners`: `seats`, those whose
   bindings named no runner and now name `runner`, in name order, empty
@@ -725,10 +743,13 @@ is `plugins and MCP servers: not named in this tool's output`.
   seat's agent (with `resets_at`, for a run that stopped on its tool's
   usage limit where the tool gave a time that names one instant, when
   the limit resets, in milliseconds since the Unix epoch; left out
-  otherwise; and with `ended_at`, for a stop recorded after the run's
+  otherwise; with `ended_at`, for a stop recorded after the run's
   process was gone, when the run ended, as the last change of its
   output, in milliseconds since the Unix epoch; left out for a stop
-  recorded as the run ended, whose event's time is its end), before
+  recorded as the run ended, whose event's time is its end; and with
+  `held_back_until`, for a run that stopped while its seat held back
+  near its usage limit, when the last window that held it resets, in
+  the same unit; left out otherwise), before
   the `run_stopped` of a run that ended on its tool's usage limit
   while its seat had an item claimed, `checkpoint_made` (`item`,
   `seat`, `commit`, the commit ris made of the seat's unfinished work

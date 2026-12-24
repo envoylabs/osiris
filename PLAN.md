@@ -713,6 +713,12 @@ Functional core, imperative shell; hexagonal between components.
   (`checkpoint_made`, or `checkpoint_refused` with why); the latest
   for an item stands, the item's brief, `ris show` and `ris status`
   name it, and the branch is removed when the item merges.
+  A seat's binding may set `hold_back`, a share of each usage window
+  its tool reports at which the seat holds back (`crate::hold_back`):
+  the commands by which it takes new work are refused, what it holds it
+  finishes, a run that stops while it holds back records when the
+  windows reset (`run_stopped`'s `held_back_until`), and the supervisor
+  starts no seat that holds back until then, and that one at that time.
 - **The supervisor:** one process for a project, `ris supervise`, is
   the only thing that starts a seat's run (D-238). `ris up` writes to
   the log which seats the person brought up (`seat_up`) and starts the

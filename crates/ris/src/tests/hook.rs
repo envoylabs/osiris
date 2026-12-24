@@ -452,6 +452,7 @@ fn a_seat_reads_with_what_its_own_list_allows() {
         allow_read: allow_read.iter().map(|s| (*s).to_owned()).collect(),
         allow_write: Vec::new(),
         start: true,
+        hold_back: std::collections::BTreeMap::new(),
     };
     let limits_of = |cfg: &crate::config::AgentConfig| {
         let extra = runner.allowed(cfg);

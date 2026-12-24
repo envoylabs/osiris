@@ -246,6 +246,7 @@ fn item_of_commit(l: &ris::project::Loaded, commit: &str, named: Option<ItemId>)
 /// `ris claim`: take an item; what it prints is the seat's brief.
 pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let agent = agent_only(actor)?;
+    ris::hold_back::takes_new_work(p, actor)?;
     let (l, _) = p.run(&Command::Claim {
         item,
         agent: agent.clone(),

@@ -49,6 +49,7 @@ fn stop(name: &str) -> Command {
         usage: None,
         resets_at: None,
         ended_at: None,
+        held_back_until: None,
     }
 }
 

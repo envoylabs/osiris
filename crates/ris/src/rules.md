@@ -43,6 +43,9 @@ ris done I-7                    # hands the item over; then end your session
 ris inbox                       # messages to you, newest first; read between items
 ris decision follow-ups         # taken decisions waiting for their work; read between items
 # A claim refused with "paused by the person" means stop and wait.
+# A claim, follow-up or audit queue refused with "held back near its
+# usage limit" means finish and hand over what you hold, take nothing
+# new, and end your session: ris starts you again once the window resets.
 ```
 
 - `ris done` hands the item over and returns at once. ris then runs

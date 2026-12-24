@@ -42,6 +42,63 @@ fn a_claim_s_brief_names_the_rules_file_that_is_there_and_the_seat_s_role() {
     assert!(!out.text.contains("OSIRIS.md"), "{}", out.text);
 }
 
+/// `heron`'s report, kept as its run would keep it, of a five-hour
+/// window at `used` that resets at `resets_at`.
+fn report_usage(p: &ris::project::Project, used: f64, resets_at: u64) {
+    ris::usage_windows::keep(
+        &p.root,
+        "heron",
+        &ris::usage_windows::Report {
+            read_at: ris::project::now_millis(),
+            windows: vec![ris::usage_windows::Window {
+                name: "five_hour".to_owned(),
+                used,
+                resets_at: Some(resets_at),
+            }],
+        },
+    );
+}
+
+/// A seat whose five-hour window is at the threshold its binding sets
+/// is refused a claim, naming the window, the share, the threshold and
+/// the reset, while it still hands back what it holds; below the
+/// threshold, or once the window has reset, it claims.
+#[test]
+fn a_seat_at_its_threshold_is_refused_a_claim_and_still_hands_back_what_it_holds() {
+    let p = own::seated(
+        &own::project("item-claim-held-back"),
+        "[agents.heron]\nrole = \"lead\"\nhold_back = { five_hour = \"90%\" }\n",
+    );
+    open(&p, "the phase goal");
+    add(&p, "the first");
+    add(&p, "the second");
+    let heron = Actor::Agent(AgentName("heron".to_owned()));
+    let reset = ris::project::now_millis() + 3_600_000;
+    report_usage(&p, 0.89, reset);
+    claim(&p, &heron, ItemId(1)).expect("below its threshold it claims");
+    report_usage(&p, 0.92, reset);
+    let refused = own::error(claim(&p, &heron, ItemId(2)));
+    let ris::project::CliError::HeldBack { seat, held } = &refused else {
+        panic!("expected a hold, got {refused:?}");
+    };
+    assert_eq!(seat, "heron");
+    assert_eq!(held.until, reset);
+    let text = refused.to_string();
+    assert!(
+        text.starts_with(
+            "refused: heron is held back near its usage limit: five_hour 92% used, at its \
+             threshold of 90%, resets "
+        ) && text.contains("\n  next: end the session"),
+        "{text}"
+    );
+    assert_eq!(crate::exit_code(&refused), 2, "a refusal's exit status");
+    // What it holds it still hands back.
+    release(&p, &heron, ItemId(1)).expect("a release goes on while it holds back");
+    // A share whose window has reset holds nothing back.
+    report_usage(&p, 0.92, ris::project::now_millis() - 1);
+    claim(&p, &heron, ItemId(2)).expect("the window has reset");
+}
+
 /// `ris item add` with `args` after it, as typed.
 fn item_add(args: &[&str]) -> crate::ItemAdd {
     match crate::tests::parsed(&[&["item", "add"][..], args].concat()) {

@@ -1259,6 +1259,10 @@ pub struct SeatBound {
     pub allow_read: Vec<String>,
     /// What it alone may use to write.
     pub allow_write: Vec<String>,
+    /// The usage windows at which it holds back, each by its agent
+    /// tool's name with the share as a percentage (`"90%"`); empty where
+    /// nothing holds it back (`crate::hold_back`).
+    pub hold_back: std::collections::BTreeMap<String, crate::hold_back::Percent>,
 }
 
 /// `ris seat allow`: the project-wide allow lists as they now stand.

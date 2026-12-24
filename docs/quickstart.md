@@ -191,6 +191,33 @@ that lists the usual ones (`cat`, `ls`, `head`, `tail`, `wc`, `nl`,
 allowed with any arguments, one that runs a program included (`rg
 --pre`): the lists are a guardrail, and the sandbox is the boundary.
 
+A seat can be held back near its usage limit, so that the limit does
+not fall in the middle of an item. Its binding's `hold_back` names
+usage windows, each by its agent tool's name for it, with a share
+written as a percentage:
+
+```sh
+ris seat set rook --hold-back five_hour=90% --hold-back seven_day=40%
+ris seat set rook --clear-hold-back seven_day
+```
+
+Once a window the seat's tool last reported is at its share or past it,
+the seat finishes what it holds and takes nothing new: `ris claim`,
+`ris decision follow` and an auditor's `ris audit` queue are refused to
+it, naming the window, the share used, the threshold and the reset, and
+done, merge, release, reviews, messages and decisions go on. It ends
+its session, and the supervisor starts it again once the window resets;
+`ris up` brings it up but does not start it before then, and says so.
+ris knows nothing of how large an item is, so past its threshold the
+seat takes no item at all. Nothing holds a seat back unless it is set:
+with no `hold_back` it claims until its tool stops it. The windows are
+named as the tool names them, and differ by tool and by model, so a
+threshold is a seat's own: `ris status` shows the windows each seat's
+tool last reported, with the names a threshold takes, and says of a
+threshold whose window the report does not give that it has nothing to
+be compared with. A value that is not a whole percentage from 0% to
+100% is refused when the configuration is read.
+
 A seat checks for itself any fact it takes from documentation outside
 the repository, and a seat on Claude Code reads a web page only from a
 host a list names. To let seats read one documentation host, add a read

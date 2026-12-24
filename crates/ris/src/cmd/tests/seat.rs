@@ -115,6 +115,7 @@ fn a_seat_s_agent_is_started_with_what_its_role_and_the_project_allow() {
         allow_read: Vec::new(),
         allow_write: Vec::new(),
         start: true,
+        hold_back: std::collections::BTreeMap::new(),
     };
     let runner = RunnerConfig {
         write: vec!["cache/of/the/build".to_owned()],
@@ -292,6 +293,7 @@ fn a_seat_loads_the_person_s_setup_unless_its_binding_or_the_runner_says_not() {
                 allow_read: Vec::new(),
                 allow_write: Vec::new(),
                 start: true,
+                hold_back: std::collections::BTreeMap::new(),
             };
             let runner_cfg = RunnerConfig {
                 person_setup: runner,
@@ -356,6 +358,7 @@ fn a_seat_s_own_entry_is_in_its_run_alone() {
             allow_read: allow_read.iter().map(|s| (*s).to_owned()).collect(),
             allow_write: Vec::new(),
             start: true,
+            hold_back: std::collections::BTreeMap::new(),
         };
         let tool = ris::adapter::named(Some(adapter)).unwrap();
         let own = agent_args(
@@ -658,6 +661,7 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
             usage: None,
             resets_at,
             ended_at: None,
+            held_back_until: None,
         },
     );
     let heron_now = |p: &ris::project::Project| {

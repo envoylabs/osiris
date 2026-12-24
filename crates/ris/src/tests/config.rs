@@ -740,3 +740,71 @@ fn a_seat_is_started_where_the_configuration_has_ris_up_start_it() {
     );
     assert_eq!(started(&c.agents, "heron"), None, "no such seat");
 }
+
+#[test]
+fn a_threshold_that_is_no_percentage_is_refused_when_the_configuration_is_read() {
+    let seat = |value: &str| {
+        Config::parse(&format!(
+            "[agents.kite]\nrole = \"builder\"\nhold_back = {{ five_hour = {value} }}\n"
+        ))
+    };
+    let read = seat("\"90%\"").unwrap();
+    assert_eq!(read.agents["kite"].hold_back["five_hour"].get(), 90);
+    for not in ["90", "\"90\"", "\"101%\"", "0.9"] {
+        let refused = seat(not).unwrap_err();
+        assert!(
+            refused.starts_with(CONFIG_FILE) && refused.contains("hold_back"),
+            "{not}: {refused}"
+        );
+    }
+    assert!(
+        seat("\"ninety%\"")
+            .unwrap_err()
+            .contains("is not a percentage")
+    );
+    assert!(
+        Config::parse("[agents.kite]\nrole = \"builder\"\n")
+            .unwrap()
+            .agents["kite"]
+            .hold_back
+            .is_empty(),
+        "with none set, nothing holds the seat back"
+    );
+}
+
+#[test]
+fn a_seats_thresholds_are_set_and_cleared_on_its_lines_alone() {
+    let with_rook =
+        Config::with_seat(Config::TEMPLATE, "rook", &on_claude(Role::Builder), &[]).unwrap();
+    let ninety = crate::hold_back::Percent::parse("90%").unwrap();
+    let forty = crate::hold_back::Percent::parse("40%").unwrap();
+    let set = Change {
+        hold_back: vec![("five_hour", ninety), ("seven_day", forty)],
+        ..Change::default()
+    };
+    let out = Config::with_binding(&with_rook, "rook", &set).unwrap();
+    // The template's comments show the key too, so the seat's own line
+    // is looked for at the start of a line.
+    assert!(
+        out.contains("\nhold_back = { five_hour = \"90%\", seven_day = \"40%\" }\n"),
+        "{out}"
+    );
+    let c = Config::parse(&out).unwrap();
+    assert_eq!(c.agents["rook"].hold_back.len(), 2);
+    assert!(
+        c.agents["heron"].hold_back.is_empty(),
+        "another seat's lines stay"
+    );
+    // One cleared, the other kept; the last cleared takes the key out.
+    let clear = |window: &'static str| Change {
+        clear_hold_back: vec![window],
+        ..Change::default()
+    };
+    let one = Config::with_binding(&out, "rook", &clear("seven_day")).unwrap();
+    assert!(
+        one.contains("\nhold_back = { five_hour = \"90%\" }\n"),
+        "{one}"
+    );
+    let none = Config::with_binding(&one, "rook", &clear("five_hour")).unwrap();
+    assert_eq!(none, with_rook);
+}

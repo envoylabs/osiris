@@ -109,13 +109,18 @@ pub(crate) fn finding(
 }
 
 /// `ris audit`: the review queue, the open phase's items or with `all`
-/// every phase's, written with `styling`.
+/// every phase's, written with `styling`. The queue is how an auditor
+/// takes new work, so it is refused to a seat that holds back near its
+/// usage limit (`ris::hold_back`); `all` only shows, and is not.
 pub(crate) fn queue(
     p: &Project,
     actor: &Actor,
     all: bool,
     styling: ris::style::Styling,
 ) -> Result<Output, CliError> {
+    if !all {
+        ris::hold_back::takes_new_work(p, actor)?;
+    }
     let l = p.load()?;
     let scope = render::Scope::of(&l, all);
     let due = l.spot_check_due.filter(|_| {

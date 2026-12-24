@@ -153,6 +153,7 @@ fn unrelated_run(p: &Project, who: &str) {
             usage: None,
             resets_at: None,
             ended_at: None,
+            held_back_until: None,
         },
     );
 }
@@ -615,6 +616,7 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
             usage: None,
             resets_at: None,
             ended_at: None,
+            held_back_until: None,
         },
     );
 

@@ -2530,6 +2530,27 @@
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
     },
+    "Held": {
+      "description": "Why a seat holds back: the windows that hold it, in its report's\norder, and when the last of them resets (`until`), in milliseconds\nsince the Unix epoch, at which it no longer holds back.",
+      "properties": {
+        "until": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/Holding"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "windows",
+        "until"
+      ],
+      "type": "object"
+    },
     "HeldNext": {
       "description": "What an item a seat has in hand needs next.",
       "properties": {
@@ -2570,6 +2591,34 @@
         "file",
         "line",
         "category"
+      ],
+      "type": "object"
+    },
+    "Holding": {
+      "description": "One window that holds a seat back: its name, the share of it used as\na whole percentage (the report's share, rounded), the threshold it\nhas reached, and when it resets, in milliseconds since the Unix\nepoch.",
+      "properties": {
+        "resets_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "threshold": {
+          "$ref": "#/$defs/Percent"
+        },
+        "used": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "window": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "window",
+        "used",
+        "threshold",
+        "resets_at"
       ],
       "type": "object"
     },
@@ -4311,6 +4360,10 @@
         "failed",
         "waiting"
       ],
+      "type": "string"
+    },
+    "Percent": {
+      "description": "A whole percentage from 0 to 100 with its sign, as \"90%\".",
       "type": "string"
     },
     "Phase": {
@@ -6968,6 +7021,13 @@
           },
           "type": "array"
         },
+        "hold_back": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Percent"
+          },
+          "description": "The usage windows at which it holds back, each by its agent\ntool's name with the share as a percentage (`\"90%\"`); empty where\nnothing holds it back (`crate::hold_back`).",
+          "type": "object"
+        },
         "model": {
           "description": "The model it names; null where it names none and runs on the\ntool's default.",
           "type": [
@@ -6998,7 +7058,8 @@
         "reasoning",
         "person_setup",
         "allow_read",
-        "allow_write"
+        "allow_write",
+        "hold_back"
       ],
       "type": "object"
     },
@@ -7183,6 +7244,20 @@
           },
           "type": "array"
         },
+        "hold_back": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Percent"
+          },
+          "description": "The usage windows at which the seat holds back\n(`crate::hold_back`), each by its agent tool's name with the\nshare as a percentage (`\"90%\"`); empty where nothing holds it back.",
+          "type": "object"
+        },
+        "hold_back_unmatched": {
+          "description": "The windows `hold_back` names that `usage` does not give, in name\norder: thresholds with nothing to be compared with, which hold\nnothing back.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "last_run": {
           "anyOf": [
             {
@@ -7311,6 +7386,8 @@
         "stopped",
         "last_run",
         "usage",
+        "hold_back",
+        "hold_back_unmatched",
         "runner",
         "model",
         "reasoning",
@@ -8020,6 +8097,17 @@
     "Stopped": {
       "description": "Why a seat that is not running stopped, read from how its latest\nrun ended and from the log.",
       "properties": {
+        "held_back": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Held"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `held_back`: the usage windows that hold the seat back, each\nwith the share used, the threshold it reached and its reset, and\nwhen the last of them resets (`crate::hold_back::Held`); null for\nany other reason."
+        },
         "last": {
           "anyOf": [
             {
@@ -8039,7 +8127,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `error` (the agent tool\nreported an error), or `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `error` (the agent tool\nreported an error), `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role, or\n`held_back` while a usage window is at the share the person set\nfor the seat (`held_back` gives the windows).",
           "type": "string"
         },
         "resets": {
@@ -8050,7 +8138,7 @@
           ]
         },
         "restarts_at": {
-          "description": "For `usage_limit`: when the supervisor, which is alive, starts the\nseat again, its limit having reset, in milliseconds since the Unix\nepoch (`crate::supervise::limit_reset`); null where nothing starts\nit again by itself, and for any other reason.",
+          "description": "For `usage_limit` and `held_back`: when the supervisor, which is\nalive, starts the seat again, its limit having reset, in\nmilliseconds since the Unix epoch (`crate::supervise::limit_reset`);\nnull where nothing starts it again by itself, and for any other\nreason.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -8087,6 +8175,7 @@
         "restarts_at",
         "ready",
         "waits_on",
+        "held_back",
         "last"
       ],
       "type": "object"
@@ -8801,7 +8890,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash.",
+          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.",
           "properties": {
             "ended_at": {
               "format": "uint64",
@@ -8814,6 +8903,14 @@
             "event": {
               "const": "run_stopped",
               "type": "string"
+            },
+            "held_back_until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "resets_at": {
               "format": "uint64",

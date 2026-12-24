@@ -129,6 +129,13 @@ pub enum CliError {
         role: crate::config::Role,
         what: &'static str,
     },
+    /// The seat holds back near its usage limit (`crate::hold_back`), and
+    /// the command would take new work: a claim, a follow-up, an
+    /// auditor's queue. A refusal, of the kind `refused`, exit status 2.
+    HeldBack {
+        seat: String,
+        held: crate::hold_back::Held,
+    },
     /// Two writers kept colliding; the caller may retry.
     Contended,
     /// The exit scan found something in a commit or in files. Exit
@@ -197,7 +204,7 @@ impl CliError {
     pub fn kind(&self) -> crate::schema::ErrorKind {
         use crate::schema::ErrorKind;
         match self.cause() {
-            CliError::Refused(_) => ErrorKind::Refused,
+            CliError::Refused(_) | CliError::HeldBack { .. } => ErrorKind::Refused,
             CliError::Leak { .. } => ErrorKind::Leak,
             CliError::RoleForbids { .. } => ErrorKind::RoleForbids,
             CliError::CheckFailed { .. } => ErrorKind::CheckFailed,
@@ -318,6 +325,18 @@ impl std::fmt::Display for CliError {
                     ))
                 )
             }
+            Self::HeldBack { seat, held } => write!(
+                f,
+                "{}",
+                refused(format_args!(
+                    "{seat} is {}, and takes no new work until {}\n  next: end the session: \
+                     what you hold you still finish and hand over (done, merge, release, a \
+                     review, a message, a decision), and ris starts {seat} again once the \
+                     window resets",
+                    crate::hold_back::said(held),
+                    crate::status::clock(held.until)
+                ))
+            ),
             Self::Contended => write!(f, "the log kept moving under this command; try again"),
             Self::Leak { what, hits } => {
                 writeln!(

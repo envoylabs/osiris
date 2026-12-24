@@ -173,6 +173,7 @@ fn seat(runner: Option<&str>) -> AgentConfig {
         allow_read: Vec::new(),
         allow_write: Vec::new(),
         start: true,
+        hold_back: std::collections::BTreeMap::new(),
     }
 }
 

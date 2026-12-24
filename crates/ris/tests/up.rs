@@ -941,7 +941,7 @@ fn status_says_why_each_stopped_seat_stopped() {
         serde_json::json!({
             "reason": "usage_limit", "words": words,
             "resets": "3:20am (UTC)", "said_at": rook["said_at"], "restarts_at": null,
-            "ready": [], "waits_on": [], "last": null
+            "ready": [], "waits_on": [], "held_back": null, "last": null
         })
     );
     assert_eq!(
@@ -949,6 +949,7 @@ fn status_says_why_each_stopped_seat_stopped() {
         serde_json::json!({
             "reason": "nothing_left", "words": "nothing left to claim",
             "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [],
+            "held_back": null,
             "last": null
         })
     );
@@ -957,6 +958,7 @@ fn status_says_why_each_stopped_seat_stopped() {
         serde_json::json!({
             "reason": "no_result", "words": "cut off before its agent tool reported a result",
             "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [],
+            "held_back": null,
             "last": null
         })
     );

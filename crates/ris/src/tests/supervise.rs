@@ -69,6 +69,7 @@ fn run_stop_resetting(p: &Project, seat: &str, resets_at: Option<u64>) {
             usage: None,
             resets_at,
             ended_at: None,
+            held_back_until: None,
         },
     )
     .unwrap();
@@ -101,9 +102,9 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
 /// What the outside answers where a test says nothing of it: every run's
 /// process alive, no checks or merge of a seat's running, no latest run
 /// stopped, the process of every merge in the line alive, no check
-/// that runs after merges, and the look at the start of the epoch. A
-/// test names only the answers it is about, and takes the rest from
-/// here (`..QUIET`).
+/// that runs after merges, the look at the start of the epoch, and no
+/// seat holding back near its usage limit. A test names only the
+/// answers it is about, and takes the rest from here (`..QUIET`).
 const QUIET: Looks<'static> = Looks {
     alive: &|_| true,
     working: &|_| false,
@@ -111,6 +112,7 @@ const QUIET: Looks<'static> = Looks {
     merging: &|_| true,
     after_merge: AfterMerge::NONE,
     now: 0,
+    held: &|_| None,
 };
 
 /// The plan with every run's process `alive` or not and every latest
@@ -309,6 +311,68 @@ fn a_reset_no_later_than_its_stop_is_read_as_none() {
     assert!(plan.acts.is_empty());
     assert!(plan.end);
     assert_eq!(limit_reset(&p.load().unwrap(), &name("rook"), true), None);
+}
+
+#[test]
+fn a_run_stopped_while_its_seat_held_back_is_started_again_when_the_hold_ends() {
+    let p = project("held-back-stop");
+    let until = crate::project::now_millis() + 3_600_000;
+    run_start(&p, "rook");
+    run(
+        &p,
+        &Command::RunStop {
+            seat: name("rook"),
+            actor: Actor::Person,
+            status: Some(0),
+            usage: None,
+            resets_at: None,
+            ended_at: None,
+            held_back_until: Some(until),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        limit_reset(&p.load().unwrap(), &name("rook"), true),
+        Some(until)
+    );
+    let before = limit_plan(&p, Happened::Time, until - 60_000, true, false);
+    assert!(before.acts.is_empty());
+    assert!(!before.end);
+    assert_eq!(
+        limit_plan(&p, Happened::Time, until, true, false).acts,
+        start(Rule::LimitReset)
+    );
+}
+
+#[test]
+fn a_seat_that_holds_back_is_started_by_no_rule_until_its_hold_ends() {
+    let p = project("held-back");
+    person(&p, up, "rook");
+    let until = 7_200_000;
+    let held = |now: u64| {
+        plan(
+            &p.load().unwrap(),
+            &rook(),
+            true,
+            SpotScope::Off,
+            Happened::Log,
+            &Looks {
+                stopped: &|_, _| Some(StopReason::NothingLeft),
+                now,
+                held: &|_| (now < until).then_some(until),
+                ..QUIET
+            },
+        )
+    };
+    // Held back: brought up, it is not started, and the supervisor
+    // looks again by the hold's end, with every rule, and does not end.
+    let during = held(until - 30_000);
+    assert!(during.acts.is_empty(), "{:?}", during.acts);
+    assert_eq!(during.look_again, Some(Duration::from_secs(30)));
+    assert!(during.every_rule_again);
+    assert!(!during.end);
+    // Its hold over, the rule that was due starts it.
+    assert_eq!(held(until).acts, start(Rule::BroughtUp));
 }
 
 #[test]

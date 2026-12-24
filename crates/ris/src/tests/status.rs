@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::written::running_test;
 
@@ -25,6 +27,8 @@ fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
         stopped: None,
         last_run: None,
         usage: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: None,
@@ -85,6 +89,8 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         stopped: None,
         last_run: None,
         usage: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: Some("opus".into()),
@@ -363,6 +369,7 @@ fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
         usage: None,
         resets_at: None,
         ended_at: None,
+        held_back_until: None,
     };
     let never = loaded([open("limits")]);
     assert_eq!(stopped_at(&never, &seat("rook")), None);
@@ -403,6 +410,7 @@ fn a_stop_recorded_late_is_dated_at_its_run_s_end() {
         usage: None,
         resets_at: None,
         ended_at: Some(ended),
+        held_back_until: None,
     };
     let l = after(loaded([open("limits")]), [start, late]);
     let recorded = crate::supervise::latest_stop(&l.log, &seat("rook"))
@@ -522,6 +530,8 @@ fn a_stopped_seat_says_why_beside_it() {
         )),
         last_run: None,
         usage: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: Some("ris up rook".into()),
         runner: "claude".into(),
         model: None,
@@ -928,6 +938,7 @@ fn every_seat_says_its_runner_and_its_model() {
             allow_read: Vec::new(),
             allow_write: Vec::new(),
             start: true,
+            hold_back: BTreeMap::new(),
         };
         Seat {
             seat: "rook".into(),
@@ -949,6 +960,8 @@ fn every_seat_says_its_runner_and_its_model() {
             stopped: None,
             last_run: None,
             usage: None,
+            hold_back: BTreeMap::new(),
+            hold_back_unmatched: Vec::new(),
             next: None,
             runner: runner.into(),
             model: model.map(str::to_owned),
@@ -1023,6 +1036,38 @@ fn every_seat_says_its_runner_and_its_model() {
     assert_eq!(
         serde_json::to_value(&quiet).unwrap()["usage"],
         serde_json::Value::Null
+    );
+    // A seat with thresholds says them beneath its usage, with any whose
+    // window its report does not give.
+    let thresholds: BTreeMap<String, crate::hold_back::Percent> =
+        [("five_hour", "90%"), ("seven_day_opus", "10%")]
+            .into_iter()
+            .map(|(w, s)| (w.to_owned(), crate::hold_back::Percent::parse(s).unwrap()))
+            .collect();
+    let holds = Seat {
+        hold_back: thresholds,
+        hold_back_unmatched: vec!["seven_day_opus".into()],
+        ..reported
+    };
+    let lines: Vec<String> = seat_lines(&holds, "../rook")
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .collect();
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(
+            "holds back at five_hour at 90%, seven_day_opus at 10%; not in its tool's \
+             report, so nothing to be compared with: seven_day_opus"
+        )
+    );
+    let json = serde_json::to_value(&holds).unwrap();
+    assert_eq!(
+        json["hold_back"],
+        serde_json::json!({"five_hour": "90%", "seven_day_opus": "10%"})
+    );
+    assert_eq!(
+        json["hold_back_unmatched"],
+        serde_json::json!(["seven_day_opus"])
     );
 }
 
@@ -1190,6 +1235,79 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     );
 }
 
+/// A seat that holds back near its usage limit is shown so, with the
+/// window, the share, the threshold and the reset, in place of any stop
+/// but one the person has to see to first; and what starts it again.
+#[test]
+fn a_seat_that_holds_back_is_shown_held_back_with_the_window_and_its_reset() {
+    let held = crate::hold_back::Held {
+        windows: vec![crate::hold_back::Holding {
+            window: "five_hour".into(),
+            used: 92,
+            threshold: crate::hold_back::Percent::parse("90%").unwrap(),
+            resets_at: 1_797_066_000_000,
+        }],
+        until: 1_797_066_000_000,
+    };
+    let of = |reason| Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+    for stands in [
+        StopReason::UsageLimit,
+        StopReason::SetupFault,
+        StopReason::Paused,
+    ] {
+        assert_eq!(of(stands).held_back(held.clone()).reason, stands);
+    }
+    for reason in [
+        StopReason::Waiting,
+        StopReason::WorkReady,
+        StopReason::NothingLeft,
+        StopReason::Holding,
+    ] {
+        let shown = of(reason).held_back(held.clone());
+        assert_eq!(shown.reason, StopReason::HeldBack, "{reason:?}");
+        assert_eq!(shown.held_back.as_ref(), Some(&held));
+        assert_eq!(
+            shown.words,
+            "held back near its usage limit: five_hour 92% used, at its threshold of 90%, \
+             resets 2026-12-12 09:00 UTC"
+        );
+    }
+    let seat = |restarts_at| crate::schema::SummarySeat {
+        seat: "rook".into(),
+        role: Role::Builder,
+        running: false,
+        claim: None,
+        claim_state: None,
+        activity: None,
+        stopped: Some(Stopped {
+            restarts_at,
+            ..of(StopReason::NothingLeft).held_back(held.clone())
+        }),
+        attended: false,
+        next: Some("ris up rook".into()),
+        merge_line: None,
+        work: Vec::new(),
+    };
+    assert_eq!(
+        summary_line(&seat(Some(1_797_066_000_000))),
+        "rook       stopped: held back near its usage limit: five_hour 92% used, at its \
+         threshold of 90%, resets 2026-12-12 09:00 UTC, idle; it starts again by itself once \
+         the window resets, at 2026-12-12 09:00 UTC; its threshold is changed with `ris seat \
+         set rook --hold-back` or `--clear-hold-back`"
+    );
+    assert_eq!(
+        summary_line(&seat(None)),
+        "rook       stopped: held back near its usage limit: five_hour 92% used, at its \
+         threshold of 90%, resets 2026-12-12 09:00 UTC, idle; nothing starts it again by \
+         itself: it takes nothing new until the window resets; its threshold is changed with \
+         `ris seat set rook --hold-back` or `--clear-hold-back`, then `ris up rook`"
+    );
+    let json = serde_json::to_value(of(StopReason::NothingLeft).held_back(held)).unwrap();
+    assert_eq!(json["reason"], "held_back");
+    assert_eq!(json["held_back"]["until"], 1_797_066_000_000_u64);
+    assert_eq!(json["held_back"]["windows"][0]["threshold"], "90%");
+}
+
 /// A time as `ris status` writes it: in UTC, to the minute.
 #[test]
 fn a_time_is_written_in_utc_to_the_minute() {
@@ -1324,6 +1442,8 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         stopped: None,
         last_run: None,
         usage: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: Some("opus".into()),
@@ -1386,6 +1506,8 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
         stopped: None,
         last_run: None,
         usage: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: None,
@@ -1508,6 +1630,8 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
         stopped: None,
         last_run: None,
         usage: None,
+        hold_back: BTreeMap::new(),
+        hold_back_unmatched: Vec::new(),
         next: None,
         runner: "claude".into(),
         model: None,

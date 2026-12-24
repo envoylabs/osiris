@@ -58,11 +58,16 @@
 //!   failed since that stop, nor with no phase open or once the phase it
 //!   stopped in has closed. A reset no later than the stop itself is
 //!   read as none, so that a time the tool gives wrongly does not start
-//!   the seat again and again.
+//!   the seat again and again. A run that stopped while its seat held
+//!   back near its usage limit (`crate::hold_back`) records when the
+//!   windows that held it reset (`held_back_until`), and is started
+//!   again then by this rule in the same way.
 //!
 //! A seat is started only by one of these, and only where the
 //! configuration says `ris up` starts it (`start`, true unless the seat
-//! is attended).
+//! is attended). A seat that holds back near its usage limit is started
+//! by none of them until its hold ends ([`Looks::held`]); the supervisor
+//! looks again then, with every rule.
 //!
 //! Beside the seats, the supervisor starts a run of the checks that run
 //! after merges (`ris after-merge`, [`Act::RunAfterMerge`]) where one of
@@ -206,7 +211,10 @@ pub struct Seat {
 /// it for. And of an item whose merge is in the line: whether the
 /// process of its merge is alive (`merging`). And the time of the look
 /// (`now`), in milliseconds since the Unix epoch, as the log keeps its
-/// times, which a usage limit's reset is held to.
+/// times, which a usage limit's reset is held to. And of a seat, until
+/// when it holds back near its usage limit at that time (`held`,
+/// `crate::hold_back::now`), `None` where it does not: a seat that holds
+/// back is started by no rule until then.
 pub struct Looks<'a> {
     pub alive: &'a dyn Fn(&AgentName) -> bool,
     pub working: &'a dyn Fn(&AgentName) -> bool,
@@ -214,6 +222,7 @@ pub struct Looks<'a> {
     pub merging: &'a dyn Fn(ris_core::ids::ItemId) -> bool,
     pub after_merge: AfterMerge<'a>,
     pub now: u64,
+    pub held: &'a dyn Fn(&AgentName) -> Option<u64>,
 }
 
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
@@ -290,7 +299,7 @@ pub fn plan(
     .then_some(RUN_LOOK);
     let reset_look = readings
         .iter()
-        .filter_map(|r| r.reset)
+        .flat_map(|r| r.reset.into_iter().chain(r.held))
         .filter(|at| *at > looks.now)
         .map(|at| Duration::from_millis(at - looks.now).min(RESET_LOOK))
         .min();
@@ -299,19 +308,23 @@ pub fn plan(
         end: acts.is_empty() && !in_line && !after.running && !due(l, seats, &waiting, &busy),
         acts,
         look_again,
-        every_rule_again: readings.iter().any(|r| r.working),
+        // A seat that holds back may be due by any rule once its hold
+        // ends, which writes nothing to the log.
+        every_rule_again: readings.iter().any(|r| r.working || r.held.is_some()),
     }
 }
 
 /// What one look reads of a seat, each thing once: whether its work
 /// runs, the act the first of the rules that read no wait gives, the
-/// reset of its usage limit it waits for ([`limit_reset`]), and its wait
-/// ([`waits`]) where the look reads it.
+/// reset of its usage limit it waits for ([`limit_reset`]), until when it
+/// holds back near its limit ([`Looks::held`]), and its wait ([`waits`])
+/// where the look reads it.
 struct Reading<'a> {
     seat: &'a Seat,
     working: bool,
     act: Option<Act>,
     reset: Option<u64>,
+    held: Option<u64>,
     wait: Option<Waiting>,
 }
 
@@ -349,6 +362,7 @@ impl<'a> Reading<'a> {
             working,
             act,
             reset,
+            held: (looks.held)(&seat.name),
             wait: None,
         }
     }
@@ -361,15 +375,19 @@ impl<'a> Reading<'a> {
 
     /// The seat's act after `happened`: the first rule's, or, where the
     /// log moved, what its wait gives ([`Rule::Hand`], then
-    /// [`Rule::NewWork`]).
+    /// [`Rule::NewWork`]); no start while it holds back near its usage
+    /// limit.
     fn act(&self, l: &Loaded, happened: Happened) -> Option<Act> {
-        self.act.clone().or_else(|| match happened {
-            Happened::Time => None,
-            Happened::Log => self
-                .wait
-                .as_ref()
-                .and_then(|w| hand(l, self.seat, w).or_else(|| new_work(self.seat, w))),
-        })
+        self.act
+            .clone()
+            .or_else(|| match happened {
+                Happened::Time => None,
+                Happened::Log => self
+                    .wait
+                    .as_ref()
+                    .and_then(|w| hand(l, self.seat, w).or_else(|| new_work(self.seat, w))),
+            })
+            .filter(|act| self.held.is_none() || !matches!(act, Act::Start(..)))
     }
 }
 
@@ -435,8 +453,10 @@ fn gone_run(l: &Loaded, seat: &AgentName, looks: &Looks) -> Option<Act> {
 }
 
 /// The time `seat` waits for its usage limit to reset, in milliseconds
-/// since the Unix epoch, for [`Rule::LimitReset`]: the `resets_at` of its
-/// latest `RunStopped`, where `wait_for_work` is on, the reset is later
+/// since the Unix epoch, for [`Rule::LimitReset`]: the later of the
+/// `resets_at` of its latest `RunStopped` and its `held_back_until` (the
+/// run stopped while the seat held back near its limit,
+/// `crate::hold_back`), where `wait_for_work` is on, the reset is later
 /// than that stop, the seat is neither running nor paused, no pause or
 /// setup fault of it is recorded since, and the phase open now was open
 /// at that stop. `None` otherwise, and where the stop records no reset:
@@ -447,12 +467,14 @@ pub fn limit_reset(l: &Loaded, seat: &AgentName, wait_for_work: bool) -> Option<
     }
     let stop = l.event(latest_stop(&l.log, seat)?)?;
     let Structure::RunStopped {
-        resets_at: Some(at),
+        resets_at,
+        held_back_until,
         ..
     } = stop.structure
     else {
         return None;
     };
+    let at = resets_at.into_iter().chain(held_back_until).max()?;
     let phase = l.state.open_phase()?;
     (at > stop.at
         && phase.at <= stop.at

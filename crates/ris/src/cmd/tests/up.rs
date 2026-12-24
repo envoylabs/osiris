@@ -9,9 +9,38 @@ use ris_core::primitives::StopAt;
 
 use super::{
     Doing, Keeps, Outcome, Start, ToolMissing, awake_said, cannot_read, down_said, finish_said,
-    held_back, held_lines, rebase_held_back, said, seats_named, settled_commits, settled_of,
-    stop_at, tools_missing, tools_missing_said, works_in_a_worktree,
+    held_back, held_lines, holding_back, rebase_held_back, said, seats_named, settled_commits,
+    settled_of, stop_at, tools_missing, tools_missing_said, works_in_a_worktree,
 };
+
+/// A seat that holds back near its usage limit is named with why and
+/// until when, and that its threshold is changed with `ris seat set`;
+/// the others are not named.
+#[test]
+fn a_seat_that_holds_back_is_named_with_why_and_until_when() {
+    let held = ris::hold_back::Held {
+        windows: vec![ris::hold_back::Holding {
+            window: "five_hour".into(),
+            used: 92,
+            threshold: ris::hold_back::Percent::parse("90%").unwrap(),
+            resets_at: 1_797_066_000_000,
+        }],
+        until: 1_797_066_000_000,
+    };
+    let seats = ["kite".to_owned(), "rook".to_owned()];
+    let lines = holding_back(&seats, &|seat| (seat == "rook").then(|| held.clone()));
+    assert_eq!(
+        lines,
+        [(
+            "rook".to_owned(),
+            "rook: not started yet: held back near its usage limit: five_hour 92% used, at its \
+             threshold of 90%, resets 2026-12-12 09:00 UTC; the supervisor starts it at \
+             2026-12-12 09:00 UTC; its threshold is changed with `ris seat set rook \
+             --hold-back` or `--clear-hold-back`"
+                .to_owned()
+        )]
+    );
+}
 
 /// A seat's branch is moved past a server's squash or rebase only where
 /// every commit of its own is a merged item of a phase whose work is on
@@ -262,6 +291,7 @@ fn agents(seats: &[(&str, Role)]) -> BTreeMap<String, AgentConfig> {
                     allow_read: Vec::new(),
                     allow_write: Vec::new(),
                     start: true,
+                    hold_back: std::collections::BTreeMap::new(),
                 },
             )
         })

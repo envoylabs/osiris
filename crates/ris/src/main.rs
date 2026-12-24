@@ -774,6 +774,15 @@ enum SeatCmd {
         person_setup: Option<bool>,
         #[command(flatten)]
         lists: ListFlags,
+        /// Have the seat finish what it holds and take nothing new once
+        /// a usage window reaches a share, until that window resets: the
+        /// window by its tool's name, as `ris status` shows it, and the
+        /// share as a percentage (five_hour=90%). Repeatable.
+        #[arg(long = "hold-back", value_name = "WINDOW=N%", value_parser = ris::hold_back::threshold_arg)]
+        hold_back: Vec<(String, ris::hold_back::Percent)>,
+        /// Take a window's threshold out. Repeatable.
+        #[arg(long = "clear-hold-back", value_name = "WINDOW")]
+        clear_hold_back: Vec<String>,
     },
     /// Add entries to, or take them from, the project-wide allow lists
     /// in [runner.allow]: read, which every seat may use, and write,
@@ -1203,6 +1212,10 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             role: Some(*role),
             ..base
         },
+        CliError::HeldBack { seat, .. } => schema::Error {
+            seat: Some(seat.clone()),
+            ..base
+        },
         _ => base,
     };
     json!({ "format": render::JSON_FORMAT, "ok": false, "error": error })
@@ -1365,6 +1378,7 @@ fn exit_code(e: &CliError) -> u8 {
         CliError::Refused(_)
         | CliError::Leak { .. }
         | CliError::RoleForbids { .. }
+        | CliError::HeldBack { .. }
         | CliError::NoActor(_) => 2,
         CliError::ChecksFailed { .. } | CliError::CheckFailed { .. } => 3,
         _ => 1,
@@ -1647,6 +1661,8 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
             reasoning,
             person_setup,
             lists,
+            hold_back,
+            clear_hold_back,
         } => {
             let (read, write) = lists.changes();
             let change = ris::config::Change {
@@ -1660,6 +1676,8 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
                 person_setup: *person_setup,
                 read,
                 write,
+                hold_back: hold_back.iter().map(|(w, s)| (w.as_str(), *s)).collect(),
+                clear_hold_back: clear_hold_back.iter().map(String::as_str).collect(),
             };
             cmd::seat::set(p, actor, seat, &change)
         }

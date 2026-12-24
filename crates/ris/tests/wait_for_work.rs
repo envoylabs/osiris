@@ -145,7 +145,7 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
             serde_json::json!({
                 "reason": "waiting", "words": "waiting for more",
                 "resets": null, "said_at": null, "restarts_at": null, "ready": [], "waits_on": [],
-                "last": null
+                "held_back": null, "last": null
             }),
             "{command}"
         );

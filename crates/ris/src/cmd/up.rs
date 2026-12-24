@@ -90,9 +90,18 @@ pub(crate) fn up(
     // The supervisor starts each seat brought up; this command watches
     // the log for what came of it.
     let asked = not_running(p, &l, &seats);
+    // A seat that holds back near its usage limit is brought up all the
+    // same, and the supervisor starts it once the window resets: it is
+    // named, and its start is not watched for.
+    let holding = holding_back(&asked, &|seat| ris::hold_back::now(p, seat));
     let (from, appended) = bring_up(p, &appended, actor, &asked, finish)?;
     let supervisor = start_supervisor(p)?;
-    let starts = watch_starts(p, &appended, from, &asked)?;
+    let watched: Vec<String> = asked
+        .iter()
+        .filter(|s| !holding.iter().any(|(h, _)| h == *s))
+        .cloned()
+        .collect();
+    let starts = watch_starts(p, &appended, from, &watched)?;
     let running = starts
         .iter()
         .filter(|s| s.outcome == Outcome::Running)
@@ -101,6 +110,7 @@ pub(crate) fn up(
         .chain(left)
         .chain(made.lines)
         .chain(unread.into_iter().map(|(_, said)| said))
+        .chain(holding.into_iter().map(|(_, said)| said))
         .chain(finish_lines)
         .chain(resumed)
         .chain(gone)
@@ -238,6 +248,30 @@ fn cannot_read(
                 let said = ris::adapter::reads_nothing_said(seat, adapter.name());
                 (seat.clone(), format!("{seat}: not started: {said}"))
             })
+        })
+        .collect()
+}
+
+/// The `seats` that hold back near their usage limit, as `held` says of
+/// each (`ris::hold_back::now`), each with the line `ris up` says of it:
+/// such a seat is not started now, since it would take nothing new, and
+/// the supervisor starts it once the window resets
+/// (`ris::supervise::Looks::held`).
+fn holding_back(
+    seats: &[String],
+    held: &dyn Fn(&str) -> Option<ris::hold_back::Held>,
+) -> Vec<(String, String)> {
+    seats
+        .iter()
+        .filter_map(|seat| {
+            let h = held(seat)?;
+            let said = format!(
+                "{seat}: not started yet: {}; the supervisor starts it at {}; its threshold \
+                 is changed with `ris seat set {seat} --hold-back` or `--clear-hold-back`",
+                ris::hold_back::said(&h),
+                ris::status::clock(h.until)
+            );
+            Some((seat.clone(), said))
         })
         .collect()
 }

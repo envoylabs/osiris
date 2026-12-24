@@ -127,7 +127,7 @@ pub(crate) fn set(
         return Err(CliError::Other(format!(
             "nothing to set\n  next: `ris seat set {seat}` with --runner, --model, \
              --default-model, --reasoning, --person-setup, --add-read, --remove-read, \
-             --add-write or --remove-write"
+             --add-write, --remove-write, --hold-back or --clear-hold-back"
         )));
     }
     let (path, text) = read_config(p)?;
@@ -139,9 +139,11 @@ pub(crate) fn set(
         .filter(|(_, list)| !list.is_empty())
         .map(|(name, list)| format!("\n{seat} alone may {name} with: {}", list.join(", ")))
         .collect();
+    let report = ris::usage_windows::latest(&p.root, seat);
+    let holds = noted(ris::hold_back::thresholds_said(&b.hold_back, report.as_ref()).as_deref());
     let note = noted(b.reads_nothing.as_deref());
     let said = format!(
-        "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts{alone}{note}",
+        "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts{alone}{holds}{note}",
         b.words()
     );
     Ok(Output::of(
@@ -154,6 +156,7 @@ pub(crate) fn set(
             person_setup: b.person_setup,
             allow_read: b.allow_read,
             allow_write: b.allow_write,
+            hold_back: b.hold_back,
         },
     ))
 }
@@ -234,6 +237,7 @@ struct Bound {
     person_setup: bool,
     allow_read: Vec<String>,
     allow_write: Vec<String>,
+    hold_back: std::collections::BTreeMap<String, ris::hold_back::Percent>,
     reads_nothing: Option<String>,
 }
 
@@ -264,6 +268,7 @@ fn bound(text: &str, seat: &str) -> Result<Bound, CliError> {
         person_setup: config.runner.loads_person_setup(cfg),
         allow_read: cfg.allow_read.clone(),
         allow_write: cfg.allow_write.clone(),
+        hold_back: cfg.hold_back.clone(),
         reads_nothing: reads_nothing(&config, seat),
     })
 }
@@ -508,6 +513,7 @@ fn taken_over(
             usage: gone_run_used(p, &l, seat),
             resets_at: gone_run_resets(p, &l, seat),
             ended_at: gone_run_ended(p, &l, seat),
+            held_back_until: held_back_until(p, seat),
         })?;
     }
     let started = at
@@ -678,6 +684,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
             usage,
             resets_at: resets(end.as_ref()),
             ended_at: None,
+            held_back_until: held_back_until(p, seat),
         },
     )
     .map_err(|e| handed_on(e, seat, quiet, status))?;
@@ -813,7 +820,17 @@ fn gone_stop(p: &Project, l: &ris::project::Loaded, actor: &Actor, seat: &str) -
         usage: gone_run_used(p, l, seat),
         resets_at: gone_run_resets(p, l, seat),
         ended_at: gone_run_ended(p, l, seat),
+        held_back_until: held_back_until(p, seat),
     }
+}
+
+/// What a run's stop records of its seat holding back
+/// (`Command::RunStop`'s `held_back_until`): when the windows that hold
+/// `seat` back reset, where it holds back as the stop is recorded
+/// (`ris::hold_back::now`), so that the supervisor starts it again then
+/// (`ris::supervise::limit_reset`).
+fn held_back_until(p: &Project, seat: &str) -> Option<u64> {
+    ris::hold_back::now(p, seat).map(|held| held.until)
 }
 
 /// Record the stop of `seat`'s run, which the log `l` has as running and
