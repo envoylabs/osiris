@@ -41,7 +41,7 @@ pub fn phase_state(
         .items
         .values()
         .filter(|i| scope.item(i))
-        .filter(|i| !super::withdrawn(&i.state))
+        .filter(|i| !i.state.is_withdrawn())
         .collect();
     let items = counted.len();
     let merged = counted
@@ -71,7 +71,9 @@ pub fn phase_state(
         .filter(|i| matches!(i.state, ItemState::Blocked { .. }))
         .map(|i| i.id)
         .collect();
-    let open_decisions: Vec<DecisionId> = super::queued(l)
+    let open_decisions: Vec<DecisionId> = l
+        .state
+        .queued_decisions()
         .filter(|d| scope.decision(l, d))
         .map(|d| d.id)
         .collect();
@@ -267,7 +269,7 @@ pub fn summary(
         .items
         .values()
         .filter(|i| {
-            !scope.item(i) && !graph.nodes.contains(&Node::Item(i.id)) && !super::settled(&i.state)
+            !scope.item(i) && !graph.nodes.contains(&Node::Item(i.id)) && !i.state.is_settled()
         })
         .count();
     let (carried_open, carried_sent_back): (Vec<&Decision>, Vec<&Decision>) = l
@@ -354,7 +356,7 @@ pub fn summary(
                 )
             })
             .unwrap_or_default();
-        let open = super::queued(l).count();
+        let open = l.state.queued_decisions().count();
         let open_line = if open > 0 {
             format!(
                 "{open} open decision(s) in all, for the person\n  next: `ris decide` walks them; answer each with one of its options or with your own\n"

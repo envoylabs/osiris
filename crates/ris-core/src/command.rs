@@ -1887,14 +1887,7 @@ pub fn follow_up_on_taking(
     by: &Actor,
     offered: bool,
 ) -> Effect {
-    let in_work = |item: &ItemId| {
-        state.items.get(item).is_some_and(|i| {
-            !matches!(
-                i.state,
-                ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
-            )
-        })
-    };
+    let in_work = |item: &ItemId| state.items.get(item).is_some_and(|i| !i.state.is_settled());
     match state.decisions[&decision].about.filter(in_work) {
         Some(item) if offered => Effect::new(Structure::FollowedUp {
             decision,
@@ -2177,10 +2170,7 @@ fn raise_action(
     }
     for item in informs {
         let i = require_item(state, *item)?;
-        if matches!(
-            i.state,
-            ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
-        ) {
+        if i.state.is_settled() {
             return Err(Refusal::SettledItem(*item));
         }
     }
@@ -2301,12 +2291,7 @@ fn waiting_on_retired(state: &State, item: ItemId, named: &[ItemId]) -> Vec<Item
         .values()
         .filter(|w| {
             !named.contains(&w.id)
-                && !matches!(
-                    w.state,
-                    ItemState::Merged { .. }
-                        | ItemState::Superseded { .. }
-                        | ItemState::Retired { .. }
-                )
+                && !w.state.is_settled()
                 && w.depends_on.iter().any(|d| state.current(*d) == item)
         })
         .map(|w| w.id)

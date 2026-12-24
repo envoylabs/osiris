@@ -290,13 +290,9 @@ impl State {
     /// The items tagged for `phase` that are neither superseded nor
     /// retired, in id order.
     pub fn tagged(&self, phase: PhaseId) -> impl Iterator<Item = &Item> {
-        self.items.values().filter(move |i| {
-            i.phase == Some(phase)
-                && !matches!(
-                    i.state,
-                    ItemState::Superseded { .. } | ItemState::Retired { .. }
-                )
-        })
+        self.items
+            .values()
+            .filter(move |i| i.phase == Some(phase) && !i.state.is_withdrawn())
     }
 
     /// Items an agent may claim now: ready, with every dependency merged.
@@ -501,6 +497,12 @@ impl State {
         self.decisions
             .values()
             .filter(|d| matches!(d.state, DecisionState::Open))
+    }
+
+    /// The person's queue ([`Decision::is_queued`]): the open
+    /// substantive decisions, in the order raised.
+    pub fn queued_decisions(&self) -> impl Iterator<Item = &Decision> {
+        self.decisions.values().filter(|d| d.is_queued())
     }
 
     /// Decisions that wait on someone, open or sent back to be written

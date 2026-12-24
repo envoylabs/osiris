@@ -93,7 +93,9 @@ pub(super) fn report_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, 
         .decisions
         .values()
         .filter(|d| scope.decision(l, d))
-        .filter(|d| matches!(&d.state, DecisionState::Taken { chosen, .. } if super::own_answer(d, *chosen)))
+        .filter(
+            |d| matches!(&d.state, DecisionState::Taken { chosen, .. } if d.is_own_answer(*chosen)),
+        )
         .count();
     let substantive_part = section(
         styling,
@@ -270,7 +272,7 @@ pub fn tally(l: &Loaded, phase: PhaseId) -> Tally {
         None => i.at < closed,
     });
     let (planned, carried_over) = items.fold((0, 0), |(planned, carried_over), i| {
-        let unsettled = !super::settled(&i.state);
+        let unsettled = !i.state.is_settled();
         (
             planned + usize::from(i.added_in == Some(phase)),
             carried_over + usize::from(unsettled),

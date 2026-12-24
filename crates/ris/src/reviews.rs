@@ -140,7 +140,7 @@ pub fn due(l: &Loaded) -> Vec<ReviewKind> {
         .values()
         .filter(|i| i.phase == Some(phase))
         .map(|i| &i.state)
-        .filter(|s| !matches!(s, ItemState::Superseded { .. } | ItemState::Retired { .. }))
+        .filter(|s| !s.is_withdrawn())
         .collect();
     let all_merged = !live.is_empty() && live.iter().all(|s| matches!(s, ItemState::Merged { .. }));
     if all_merged {

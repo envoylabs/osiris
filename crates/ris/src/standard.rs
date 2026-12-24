@@ -22,14 +22,10 @@ use crate::schema::metrics::DecisionsWritten;
 /// The person's queue as far as a seat wrote it: the open substantive
 /// decisions a seat raised, oldest first, each with the seat.
 fn queued(l: &Loaded) -> impl Iterator<Item = (&Decision, &AgentName)> {
-    l.state
-        .decisions
-        .values()
-        .filter(|d| crate::decide::queued(d))
-        .filter_map(|d| match &d.by {
-            Actor::Agent(seat) => Some((d, seat)),
-            Actor::Person => None,
-        })
+    l.state.queued_decisions().filter_map(|d| match &d.by {
+        Actor::Agent(seat) => Some((d, seat)),
+        Actor::Person => None,
+    })
 }
 
 /// The queued decisions no auditor has read as they stand, each with

@@ -18,22 +18,12 @@ use crate::schema;
 use crate::style::Styling;
 use ris_core::command::{Choice, Command};
 use ris_core::ids::{Actor, DecisionId};
-use ris_core::primitives::{Decision, DecisionClass, DecisionState};
+use ris_core::primitives::DecisionState;
 
-/// Whether `d` is in the person's queue: open and substantive, whatever
-/// phase raised it.
-pub fn queued(d: &Decision) -> bool {
-    d.class == DecisionClass::Substantive && d.state == DecisionState::Open
-}
-
-/// The person's queue: every decision [`queued`], oldest first.
+/// The person's queue ([`ris_core::state::State::queued_decisions`]),
+/// oldest first.
 pub fn queue(l: &Loaded) -> Vec<DecisionId> {
-    l.state
-        .decisions
-        .values()
-        .filter(|d| queued(d))
-        .map(|d| d.id)
-        .collect()
+    l.state.queued_decisions().map(|d| d.id).collect()
 }
 
 /// What is said of an empty queue.

@@ -51,7 +51,7 @@ pub fn progress(
         .state
         .items
         .values()
-        .filter(|i| scope.item(i) && !super::withdrawn(&i.state))
+        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
         .collect();
     schema::Progress {
         phase: open.map(|p| phase_head(l, p)),
@@ -66,7 +66,11 @@ pub fn progress(
         items: items.iter().map(|i| progress_item(l, i)).collect(),
         graph: crate::graph::Graph::of_scope(l, scope).json(l),
         seats,
-        decisions: super::queued(l).map(|d| decision_json(l, d)).collect(),
+        decisions: l
+            .state
+            .queued_decisions()
+            .map(|d| decision_json(l, d))
+            .collect(),
         failed_checks: failed_checks(l, &items),
         events: l
             .log
@@ -250,7 +254,7 @@ fn progress_event(l: &Loaded, e: &Event) -> Option<schema::ProgressEvent> {
         } => {
             let d = l.state.decisions.get(decision);
             let answer = match d {
-                Some(d) if super::own_answer(d, *chosen) => "an answer of their own".to_owned(),
+                Some(d) if d.is_own_answer(*chosen) => "an answer of their own".to_owned(),
                 _ => format!("option {chosen}"),
             };
             event(

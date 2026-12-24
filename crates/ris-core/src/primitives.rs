@@ -171,6 +171,18 @@ impl ItemState {
             Self::Retired { .. } => "retired",
         }
     }
+
+    /// Whether the item was taken out of the work without landing:
+    /// superseded or retired.
+    pub fn is_withdrawn(&self) -> bool {
+        matches!(self, Self::Superseded { .. } | Self::Retired { .. })
+    }
+
+    /// Whether the item is settled, with nothing left to do on it:
+    /// merged, or withdrawn.
+    pub fn is_settled(&self) -> bool {
+        matches!(self, Self::Merged { .. }) || self.is_withdrawn()
+    }
 }
 
 /// What an item can be blocked on.
@@ -253,6 +265,18 @@ impl Decision {
     pub fn reading(&self) -> Option<&Reading> {
         let case = self.explained.as_ref()?;
         self.read.as_ref().filter(|read| read.at > case.at)
+    }
+
+    /// Whether the decision is in the person's queue: open and
+    /// substantive, whatever phase raised it.
+    pub fn is_queued(&self) -> bool {
+        self.class == DecisionClass::Substantive && self.state == DecisionState::Open
+    }
+
+    /// Whether `chosen`, the answer the decision was taken with, is the
+    /// person's own: a number past the offered options.
+    pub fn is_own_answer(&self, chosen: usize) -> bool {
+        chosen >= self.options
     }
 }
 

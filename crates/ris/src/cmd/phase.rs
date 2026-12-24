@@ -300,14 +300,7 @@ pub(crate) fn close(
 /// retired by the person) before the phase closes.
 fn require_docs_merged(l: &Loaded, phase: PhaseId) -> Result<(), CliError> {
     let unmerged = l.state.items.values().find(|i| {
-        i.phase == Some(phase)
-            && l.text(i.at, "goal") == DOCS_GOAL
-            && !matches!(
-                i.state,
-                ris_core::primitives::ItemState::Merged { .. }
-                    | ris_core::primitives::ItemState::Superseded { .. }
-                    | ris_core::primitives::ItemState::Retired { .. }
-            )
+        i.phase == Some(phase) && l.text(i.at, "goal") == DOCS_GOAL && !i.state.is_settled()
     });
     match unmerged {
         Some(docs) => Err(CliError::Other(format!(

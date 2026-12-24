@@ -131,14 +131,7 @@ impl Graph {
             let items = s
                 .items
                 .values()
-                .filter(|i| {
-                    !matches!(
-                        i.state,
-                        ItemState::Merged { .. }
-                            | ItemState::Superseded { .. }
-                            | ItemState::Retired { .. }
-                    )
-                })
+                .filter(|i| !i.state.is_settled())
                 .map(|i| Node::Item(i.id));
             decisions.chain(actions).chain(items).collect()
         };
@@ -357,13 +350,7 @@ fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
     let own: BTreeSet<ItemId> = s
         .items
         .values()
-        .filter(|i| {
-            scope.item(i)
-                && !matches!(
-                    i.state,
-                    ItemState::Superseded { .. } | ItemState::Retired { .. }
-                )
-        })
+        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
         .map(|i| i.id)
         .collect();
     // The phase's items and what they wait on, step by step: each step

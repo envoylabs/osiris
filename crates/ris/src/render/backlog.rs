@@ -39,7 +39,7 @@ fn outside(l: &Loaded, i: &Item) -> bool {
         None => true,
         Some(p) => l.state.takes_items(p) && l.state.open_phase().is_none_or(|o| o.id != p),
     };
-    unopened && !super::settled(&i.state)
+    unopened && !i.state.is_settled()
 }
 
 /// What the view says at its top: how many items wait outside the open

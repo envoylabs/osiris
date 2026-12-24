@@ -142,18 +142,6 @@ impl Scope {
     }
 }
 
-/// Whether an item in state `s` was taken out of the work without
-/// landing: superseded or retired.
-fn withdrawn(s: &ItemState) -> bool {
-    matches!(s, ItemState::Superseded { .. } | ItemState::Retired { .. })
-}
-
-/// Whether an item in state `s` is settled, with nothing left to do on
-/// it: merged, or withdrawn.
-fn settled(s: &ItemState) -> bool {
-    matches!(s, ItemState::Merged { .. }) || withdrawn(s)
-}
-
 /// The state word the person and agents see for an item: its stored
 /// state, except that a ready item with an unmerged dependency is
 /// `waiting`, since `ris ready` does not offer it. The graph and the
@@ -271,13 +259,6 @@ fn ahead_of_the_person(l: &Loaded) -> Vec<(ris_core::ids::ItemId, ris_core::ids:
                 .map(|i| (*i, a.id))
         })
         .collect()
-}
-
-/// The person's queue: the open substantive decisions, in order.
-fn queued(l: &Loaded) -> impl Iterator<Item = &Decision> {
-    l.state
-        .open_decisions()
-        .filter(|d| d.class == DecisionClass::Substantive)
 }
 
 /// A decision's class, as a word.
@@ -506,7 +487,7 @@ fn decision_json(l: &Loaded, d: &Decision) -> schema::Decision {
         chosen: taken.map(|(_, chosen, _)| chosen),
         rationale: taken.map(|(.., at)| l.text(at, "rationale").to_owned()),
         other: taken
-            .filter(|(_, chosen, _)| own_answer(d, *chosen))
+            .filter(|(_, chosen, _)| d.is_own_answer(*chosen))
             .map(|(.., at)| l.text(at, "other").to_owned()),
         raised_at_event: None,
         carried_by: l.state.carried_by(d.id).to_vec(),
@@ -664,7 +645,7 @@ fn follow_up_lines(l: &Loaded, d: &Decision) -> String {
 /// the option's text, or the person's own answer for a choice past the
 /// options.
 fn answer_text<'a>(l: &'a Loaded, d: &Decision, chosen: usize, at: u64) -> &'a str {
-    if own_answer(d, chosen) {
+    if d.is_own_answer(chosen) {
         l.text(at, "other")
     } else {
         option_text(l, d, chosen)
@@ -674,12 +655,6 @@ fn answer_text<'a>(l: &'a Loaded, d: &Decision, chosen: usize, at: u64) -> &'a s
 /// The text of a decision's option `n`, as it was last worded.
 fn option_text<'a>(l: &'a Loaded, d: &Decision, n: usize) -> &'a str {
     l.text(d.worded, &format!("option.{n}"))
-}
-
-/// Whether `chosen`, the answer a decision was taken with, is the
-/// person's own: a number past the offered options.
-fn own_answer(d: &Decision, chosen: usize) -> bool {
-    chosen >= d.options
 }
 
 /// `ris eli5`: the full case for a decision. The question, then each
@@ -829,7 +804,7 @@ fn decision_block(l: &Loaded, d: &Decision, styling: Styling) -> String {
             d.id
         ),
         DecisionState::Open => "     open; * marks the recommendation\n".to_owned(),
-        DecisionState::Taken { by, chosen, at } if own_answer(d, *chosen) => format!(
+        DecisionState::Taken { by, chosen, at } if d.is_own_answer(*chosen) => format!(
             "   {} {chosen}: {}\n     taken by {by}: {chosen}, outside the offered options. {}\n",
             styling.other("+"),
             l.text(*at, "other"),
@@ -923,7 +898,7 @@ fn is_current(l: &Loaded, m: &Message) -> bool {
     let about_open_work = m
         .about
         .and_then(|i| l.state.items.get(&i))
-        .is_some_and(|i| !settled(&i.state));
+        .is_some_and(|i| !i.state.is_settled());
     since_open || about_open_work
 }
 
@@ -1051,7 +1026,11 @@ fn inbox_in(
 ) -> (String, schema::Inbox) {
     match actor {
         Actor::Person => {
-            let open: Vec<&Decision> = queued(l).filter(|d| scope.decision(l, d)).collect();
+            let open: Vec<&Decision> = l
+                .state
+                .queued_decisions()
+                .filter(|d| scope.decision(l, d))
+                .collect();
             let decisions = if open.is_empty() {
                 "no decisions waiting\n".to_owned()
             } else {
