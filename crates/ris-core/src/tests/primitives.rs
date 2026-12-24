@@ -54,3 +54,13 @@ fn an_item_awaits_a_seat_s_review_when_done_or_merged_not_its_own_and_not_yet_re
     // Reviewed by it already.
     assert!(!item(merged(), Some("heron"), &["wren"]).awaits_review_by(&wren));
 }
+
+/// An answer of the person's own is recorded as a number past the
+/// offered options: with three offered, 0 to 2 are offered options, and
+/// 3 and past it are the person's own.
+#[test]
+fn an_answer_is_the_person_s_own_from_the_number_after_the_offered_options() {
+    assert!(!Decision::is_own_answer_among(3, 2));
+    assert!(Decision::is_own_answer_among(3, 3));
+    assert!(Decision::is_own_answer_among(3, 4));
+}

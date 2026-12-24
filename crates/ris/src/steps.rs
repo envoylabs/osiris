@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, DecisionId, PhaseId};
+use ris_core::primitives::Decision;
 
 use crate::project::phase_spans;
 
@@ -99,9 +100,10 @@ pub fn step(event: &Structure, started_before: bool) -> Option<StepKind> {
 
 /// How a decision with `options` offered and `recommended` among them
 /// was answered by choosing `chosen`, where an answer of the person's
-/// own is recorded as the option after the offered ones.
+/// own is recorded as the option after the offered ones
+/// ([`Decision::is_own_answer_among`]).
 pub fn answer(options: usize, recommended: usize, chosen: usize) -> Answer {
-    if chosen >= options {
+    if Decision::is_own_answer_among(options, chosen) {
         Answer::OwnAnswer
     } else if chosen == recommended {
         Answer::Recommended

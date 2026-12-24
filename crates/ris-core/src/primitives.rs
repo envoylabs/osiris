@@ -276,7 +276,16 @@ impl Decision {
     /// Whether `chosen`, the answer the decision was taken with, is the
     /// person's own: a number past the offered options.
     pub fn is_own_answer(&self, chosen: usize) -> bool {
-        chosen >= self.options
+        Self::is_own_answer_among(self.options, chosen)
+    }
+
+    /// Whether `chosen` is an answer of the person's own where `options`
+    /// were offered: the one statement of how such an answer is
+    /// recorded, as a number past the offered options. It takes the
+    /// count rather than a decision for a reader that counts the options
+    /// as worded at the take, which a later rewording may change.
+    pub fn is_own_answer_among(options: usize, chosen: usize) -> bool {
+        chosen >= options
     }
 }
 
