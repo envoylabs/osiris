@@ -262,6 +262,9 @@ fn every_refusal_a_merge_makes_opens_as_a_refusal_and_reads_as_a_failed_merge() 
         refusal(still_at(item, "abc123", "def456")),
         refusal(holds_only_the_commit(item, "?? a", Seen::BeforeChecks)),
         refusal(holds_only_the_commit(item, "?? a", Seen::AfterChecks)),
+        refusal(crate::cmd::git::refuse_without_identity(Some(
+            crate::cmd::git::no_identity("the merge of I-7"),
+        ))),
     ];
     for why in refusals.map(|r| r.expect("a refusal")) {
         assert!(why.starts_with(&refused("")), "{why}");
