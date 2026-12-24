@@ -224,6 +224,13 @@ pub enum ActionState {
     },
 }
 
+impl ActionState {
+    /// Whether the action still needs the person's attention.
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Open)
+    }
+}
+
 /// A decision: a question with options and a recommendation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {

@@ -126,7 +126,7 @@ impl Graph {
             let actions = s
                 .actions
                 .values()
-                .filter(|a| a.state == ActionState::Open)
+                .filter(|a| a.state.is_open())
                 .map(|a| Node::Action(a.id));
             let items = s
                 .items
@@ -378,7 +378,7 @@ fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
         .map(Node::Decision);
     let actions = sources()
         .flat_map(|source| s.actions_about(source).iter().copied().collect_vec())
-        .filter(|a| s.actions[a].state == ActionState::Open)
+        .filter(|a| s.actions[a].state.is_open())
         .map(Node::Action);
     items
         .iter()

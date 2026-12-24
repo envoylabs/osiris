@@ -45,12 +45,8 @@ pub(super) fn report_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, 
         // A retired item is out of the work: counted below, never listed.
         .filter(|i| {
             scope.item(i)
-                && !matches!(i.state, ItemState::Retired { .. })
-                && (i.phase == Some(phase.id)
-                    || !matches!(
-                        i.state,
-                        ItemState::Merged { .. } | ItemState::Superseded { .. }
-                    ))
+                && (!i.state.is_settled()
+                    || (i.phase == Some(phase.id) && !matches!(i.state, ItemState::Retired { .. })))
         })
         .collect();
     let (substantive, mechanical): (Vec<&Decision>, Vec<&Decision>) = l

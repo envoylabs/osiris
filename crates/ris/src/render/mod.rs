@@ -1043,7 +1043,7 @@ fn inbox_in(
                 .state
                 .actions
                 .values()
-                .filter(|a| a.state == ActionState::Open)
+                .filter(|a| a.state.is_open())
                 .collect();
             let actions_text = listed(
                 &format!(

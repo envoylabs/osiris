@@ -173,7 +173,7 @@ pub(crate) fn close_checked(
         .state
         .actions
         .values()
-        .filter(|a| a.state == ris_core::primitives::ActionState::Open)
+        .filter(|a| a.state.is_open())
         .filter_map(|a| a.check.map(|at| (a.id, l.text(at, "check").to_owned())))
         .collect();
     let limit = std::time::Duration::from_secs(p.config.action_check_seconds);
