@@ -179,9 +179,9 @@ fn changed_in(p: &Project, here: &std::path::Path, at: &str) -> Result<Output, C
     let blame = git(here, &["blame", "--porcelain", "-L", &range, "--", path])
         .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
     let commit = blamed_commit(&blame);
-    let trailer = commit.and_then(|c| super::git::item_trailer(here, c));
+    let named = commit.and_then(|c| super::git::named_item(here, c));
     let l = p.load()?;
-    let item = commit.and_then(|c| item_of_commit(&l, c, trailer.as_deref()));
+    let item = commit.and_then(|c| item_of_commit(&l, c, named));
     let text = match (commit, item) {
         (None, _) => format!("{at} is not committed yet"),
         (Some(c), Some(item)) => format!("{at} was last changed by {item}, at commit {c}"),
@@ -222,26 +222,24 @@ fn blamed_commit(blame: &str) -> Option<&str> {
 }
 
 /// The item whose work `commit` is: the item the log records as merged
-/// at it, or else the item its `Item:` trailer (`trailer`) names, where
-/// that item is merged. A trailer naming an item not merged (a done
-/// commit in a seat's worktree) names no item: its work is not merged
-/// work, which is what an item that reworks it must name.
-fn item_of_commit(l: &ris::project::Loaded, commit: &str, trailer: Option<&str>) -> Option<ItemId> {
+/// at it, or else the item its message names (`named`, by
+/// `ris::checks::named_item`), where that item is merged. A message
+/// naming an item not merged (a done commit in a seat's worktree) names
+/// no item: its work is not merged work, which is what an item that
+/// reworks it must name.
+fn item_of_commit(l: &ris::project::Loaded, commit: &str, named: Option<ItemId>) -> Option<ItemId> {
     let merged_at = l
         .state
         .items
         .values()
         .find(|i| matches!(&i.state, ItemState::Merged { commit: c, .. } if c.0 == commit));
     merged_at.map(|i| i.id).or_else(|| {
-        trailer?
-            .lines()
-            .find_map(|t| t.trim().parse::<ItemId>().ok())
-            .filter(|i| {
-                l.state
-                    .items
-                    .get(i)
-                    .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
-            })
+        named.filter(|i| {
+            l.state
+                .items
+                .get(i)
+                .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
+        })
     })
 }
 

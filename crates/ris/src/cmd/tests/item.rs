@@ -288,8 +288,8 @@ fn a_commit_s_item_is_the_one_merged_at_it_or_the_merged_one_its_trailer_names()
     merged(&p, 1, "abc");
     let l = p.load().unwrap();
     assert_eq!(item_of_commit(&l, "abc", None), Some(ItemId(1)));
-    assert_eq!(item_of_commit(&l, "def", Some("I-1\n")), Some(ItemId(1)));
-    assert_eq!(item_of_commit(&l, "def", Some("I-2\n")), None);
+    assert_eq!(item_of_commit(&l, "def", Some(ItemId(1))), Some(ItemId(1)));
+    assert_eq!(item_of_commit(&l, "def", Some(ItemId(2))), None);
     assert_eq!(item_of_commit(&l, "def", None), None);
 }
 

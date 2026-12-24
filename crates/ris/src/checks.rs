@@ -226,6 +226,16 @@ pub fn item_trailers(message: &str) -> Vec<Result<ItemId, String>> {
         .collect()
 }
 
+/// The one item a commit message names: its `Item:` trailers, read as
+/// the merge reads them ([`require_trailer`]), are exactly one item id.
+/// A message with none, several, or one that is no id names no item.
+pub fn named_item(message: &str) -> Option<ItemId> {
+    match item_trailers(message).as_slice() {
+        [Ok(item)] => Some(*item),
+        _ => None,
+    }
+}
+
 /// Check that `message` names exactly `item`, and nothing else.
 pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), CliError> {
     let short = short(commit);

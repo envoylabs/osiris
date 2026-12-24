@@ -956,9 +956,9 @@ fn hand_back_conflict(
     // trailer of its head commit.
     let item = s
         .claim
-        .clone()
-        .or_else(|| super::git::item_trailer(dir, &head))
-        .and_then(|i| i.trim().parse::<ItemId>().ok());
+        .as_deref()
+        .and_then(|i| i.trim().parse::<ItemId>().ok())
+        .or_else(|| super::git::named_item(dir, &head));
     let merge = match item {
         Some(i) => format!("`ris done {i}`, which hands it over"),
         None => "`ris done` the item, which hands it over".to_owned(),

@@ -23,17 +23,12 @@ pub(super) fn tracked_changes(dir: &Path) -> Result<String, String> {
     git(dir, &["status", "--porcelain", "--untracked-files=no"])
 }
 
-pub(super) fn item_trailer(dir: &Path, commit: &str) -> Option<String> {
-    git(
-        dir,
-        &[
-            "log",
-            "-1",
-            "--format=%(trailers:key=Item,valueonly)",
-            commit,
-        ],
-    )
-    .ok()
+/// The item `commit`'s message names, read as the merge reads it
+/// (`ris::checks::named_item`), or `None` where git gives no message.
+pub(super) fn named_item(dir: &Path, commit: &str) -> Option<ris_core::ids::ItemId> {
+    ris::checks::commit_message(dir, commit)
+        .ok()
+        .and_then(|message| ris::checks::named_item(&message))
 }
 
 /// The rules files (`ris::adapter::rules_files`, from the top of the
