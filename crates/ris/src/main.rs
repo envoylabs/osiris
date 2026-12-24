@@ -1186,7 +1186,7 @@ fn error_envelope(e: &CliError) -> serde_json::Value {
             ..
         } => schema::Error {
             item: Some(item.to_string()),
-            stage: Some(stage.to_string()),
+            stage: Some(ris::render::item_calls::became(*stage).to_owned()),
             failed: Some(
                 failed
                     .iter()

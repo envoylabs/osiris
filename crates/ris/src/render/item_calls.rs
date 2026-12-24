@@ -4,17 +4,27 @@
 //! for them to tell whether a seat's call succeeded
 //! (`crate::adapter::ItemCall`).
 
-use ris_core::ids::ItemId;
+//! A refusal begins with `ris_core::refusal::REFUSED`, stated where the
+//! core makes its refusals.
 
-/// The word a refusal ris prints begins with: a command's
-/// (`refused: ...`) and the hook's (`refused by osiris: ...`).
-pub const REFUSED: &str = "refused";
+use ris_core::ids::ItemId;
+use ris_core::primitives::CheckStage;
+
+/// What an item becomes when its checks of `stage` pass: `done`, or
+/// `merged`. A failure of those checks prints it ([`not_become`]), and
+/// a command's JSON error gives it as the stage.
+pub fn became(stage: CheckStage) -> &'static str {
+    match stage {
+        CheckStage::Done => "done",
+        CheckStage::Merge => "merged",
+    }
+}
 
 /// The words the line `ris done` or `ris merge` prints when `item`'s
-/// checks fail begin with, `stage` being what the item did not become
-/// (`done` or `merged`), before the count of checks that failed.
-pub fn not_become(item: ItemId, stage: &str) -> String {
-    format!("{item} not {stage}")
+/// checks of `stage` fail begin with, before the count of checks that
+/// failed.
+pub fn not_become(item: ItemId, stage: CheckStage) -> String {
+    format!("{item} not {}", became(stage))
 }
 
 /// The first line `ris claim` prints when it claims `item`.

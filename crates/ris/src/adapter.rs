@@ -183,13 +183,15 @@ impl ItemCall {
         }
     }
 
-    /// Whether `line` is one that ris prints when this call fails
-    /// (`crate::render::item_calls`): a refusal (`refused: ...`, or the
+    /// Whether `line` is one that ris prints when this call fails: a
+    /// refusal (`ris_core::refusal::REFUSED`: `refused: ...`, or the
     /// hook's `refused by osiris: ...`), or a merge whose checks failed
-    /// (`I-n not merged: ...`).
+    /// (`crate::render::item_calls::not_become`: `I-n not merged: ...`).
     fn failed_by(self, line: &str) -> bool {
-        use crate::render::item_calls::{REFUSED, not_become};
-        line.starts_with(REFUSED) || line.starts_with(&not_become(self.item(), "merged"))
+        use crate::render::item_calls::not_become;
+        use ris_core::primitives::CheckStage;
+        use ris_core::refusal::REFUSED;
+        line.starts_with(REFUSED) || line.starts_with(&not_become(self.item(), CheckStage::Merge))
     }
 
     /// Whether the call succeeded, from what its command printed,

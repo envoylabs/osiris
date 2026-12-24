@@ -183,7 +183,7 @@ pub fn respond(limits: &str, input: &str) -> Verdict {
 /// A refusal in the hook's words: `text` after the mark that says the
 /// hook refused it.
 fn refusal(text: &str) -> Verdict {
-    use crate::render::item_calls::REFUSED;
+    use ris_core::refusal::REFUSED;
     Verdict::Refused(format!("{REFUSED} by osiris: {text}"))
 }
 

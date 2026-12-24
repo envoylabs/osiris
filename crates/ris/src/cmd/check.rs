@@ -301,7 +301,7 @@ pub(crate) fn done(
     if !runs.failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,
-            stage: "done",
+            stage: CheckStage::Done,
             failed: runs.failed,
             lines,
         });
@@ -514,7 +514,7 @@ pub(super) fn vet_and_check(
     if !failed.is_empty() {
         return Err(CliError::ChecksFailed {
             item,
-            stage: "merged",
+            stage: CheckStage::Merge,
             failed,
             lines,
         }

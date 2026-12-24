@@ -11,7 +11,7 @@ use ris_core::command::{Command, apply, seal};
 use ris_core::event::{Event, Salt};
 use ris_core::ids::{Actor, AgentName, PhaseId};
 use ris_core::primitives::Phase;
-use ris_core::refusal::Refusal;
+use ris_core::refusal::{Refusal, refused};
 use ris_core::state::State;
 use ris_core::store::{Store, StoreError};
 use ris_core::text::{Policy, Text};
@@ -148,8 +148,10 @@ pub enum CliError {
     /// log and their output is evidence.
     ChecksFailed {
         item: ris_core::ids::ItemId,
-        /// What the item did not become: "done" or "merged".
-        stage: &'static str,
+        /// The checks that failed: those of `ris done` or of a merge,
+        /// which says what the item did not become
+        /// ([`crate::render::item_calls::became`]).
+        stage: ris_core::primitives::CheckStage,
         failed: Vec<(String, ris_core::ids::EvidenceId)>,
         /// The per-check lines already composed for printing.
         lines: Vec<String>,
@@ -185,6 +187,12 @@ pub enum CliError {
 }
 
 impl CliError {
+    /// A refusal the core does not make, said in `body`: printed with
+    /// the opening every refusal has ([`refused`]).
+    pub fn refused(body: impl std::fmt::Display) -> Self {
+        Self::Other(refused(body))
+    }
+
     /// The stable kind used in command failures and supervisor exit records.
     pub fn kind(&self) -> crate::schema::ErrorKind {
         use crate::schema::ErrorKind;
@@ -260,16 +268,22 @@ impl std::fmt::Display for CliError {
             ),
             Self::UnknownSeatMark(a) => write!(
                 f,
-                "refused: {SEAT_MARK}={a} marks a run of a seat that is not in {DIR}/config.toml\n  next: the person adds the seat back with `ris seat add` and starts it with `ris up`; {SEAT_MARK} is set by ris for a seat's run, never by hand"
+                "{}",
+                refused(format_args!(
+                    "{SEAT_MARK}={a} marks a run of a seat that is not in {DIR}/config.toml\n  next: the person adds the seat back with `ris seat add` and starts it with `ris up`; {SEAT_MARK} is set by ris for a seat's run, never by hand"
+                ))
             ),
             Self::NoActor(seats) => write!(
                 f,
-                "refused: RIS_AGENT is not set, so ris does not know who is acting\n  next: set RIS_AGENT={PERSON} if you are the person (once, in your shell profile), or RIS_AGENT=<seat> for an agent{}",
-                if seats.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", seats.join(", "))
-                }
+                "{}",
+                refused(format_args!(
+                    "RIS_AGENT is not set, so ris does not know who is acting\n  next: set RIS_AGENT={PERSON} if you are the person (once, in your shell profile), or RIS_AGENT=<seat> for an agent{}",
+                    if seats.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", seats.join(", "))
+                    }
+                ))
             ),
             Self::RoleForbids { seat, role, what } => {
                 use crate::config::Role;
@@ -298,14 +312,20 @@ impl std::fmt::Display for CliError {
                 };
                 write!(
                     f,
-                    "refused: {seat} is {a} {role}, and {a} {role} does not {what}\n  next: {next}"
+                    "{}",
+                    refused(format_args!(
+                        "{seat} is {a} {role}, and {a} {role} does not {what}\n  next: {next}"
+                    ))
                 )
             }
             Self::Contended => write!(f, "the log kept moving under this command; try again"),
             Self::Leak { what, hits } => {
                 writeln!(
                     f,
-                    "refused: {what} contains what the ground rule keeps out:"
+                    "{}",
+                    refused(format_args!(
+                        "{what} contains what the ground rule keeps out:"
+                    ))
                 )?;
                 for h in hits {
                     writeln!(f, "  {h}")?;
@@ -329,7 +349,7 @@ impl std::fmt::Display for CliError {
                 write!(
                     f,
                     "{}: {} check(s) failed\n  next: read the evidence ({}), fix, and run again",
-                    crate::render::item_calls::not_become(*item, stage),
+                    crate::render::item_calls::not_become(*item, *stage),
                     failed.len(),
                     failed
                         .iter()

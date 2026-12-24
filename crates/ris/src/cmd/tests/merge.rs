@@ -237,6 +237,38 @@ fn a_merge_is_of_the_commit_its_checks_ran_on() {
     );
 }
 
+/// Each refusal `ris merge` makes in words of its own begins with the
+/// opening the core's refusals have, so an adapter reading the run reads
+/// the merge as failed.
+#[test]
+fn every_refusal_a_merge_makes_opens_as_a_refusal_and_reads_as_a_failed_merge() {
+    use ris::adapter::ItemCall;
+    use ris_core::refusal::refused;
+    let item = ItemId(7);
+    let last = |count| CountedFrom::LastMerge {
+        commit: "0123456789abcdef".into(),
+        count,
+    };
+    let conflict = RebaseOutlook::Conflict(vec!["a.rs".into()]);
+    let rules = RebaseOutlook::Clean {
+        rules: vec!["AGENTS.md".into()],
+    };
+    let refusals = [
+        refusal(refuse_rebase(item, "rook", "phase/P-3", conflict, &|_| {
+            true
+        })),
+        refusal(refuse_rebase(item, "rook", "phase/P-3", rules, &|_| false)),
+        refusal(one_commit_from(item, &last(2))),
+        refusal(still_at(item, "abc123", "def456")),
+        refusal(holds_only_the_commit(item, "?? a", Seen::BeforeChecks)),
+        refusal(holds_only_the_commit(item, "?? a", Seen::AfterChecks)),
+    ];
+    for why in refusals.map(|r| r.expect("a refusal")) {
+        assert!(why.starts_with(&refused("")), "{why}");
+        assert!(!ItemCall::Merge(item).succeeded(&why, false), "{why}");
+    }
+}
+
 #[test]
 fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     let item = ItemId(7);
@@ -266,7 +298,7 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     assert_eq!(said(core()), core().to_string());
     let check = || CliError::ChecksFailed {
         item,
-        stage: "merged",
+        stage: ris_core::primitives::CheckStage::Merge,
         failed: Vec::new(),
         lines: Vec::new(),
     };
