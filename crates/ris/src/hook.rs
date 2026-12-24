@@ -231,10 +231,11 @@ fn refused(role: Role, what: String) -> Verdict {
 }
 
 /// How a seat of `role` goes on after a refusal of what its limits do
-/// not allow. Only a lead or a builder holds an item, so only they are
-/// told to release one: an auditor or an advisor is refused `ris
-/// release`.
-fn go_on(role: Role) -> String {
+/// not allow: the one text of it, which a refusal carries and a seat's
+/// start prompt gives ahead of any. Only a lead or a builder holds an
+/// item, so only they are told to release one: an auditor or an advisor
+/// is refused `ris release`.
+pub fn go_on(role: Role) -> String {
     let release = match role {
         Role::Lead | Role::Builder => ", release the item you hold with `ris release I-n`,",
         Role::Auditor | Role::Advisor => "",

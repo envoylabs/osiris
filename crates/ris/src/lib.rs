@@ -21,6 +21,7 @@ pub mod follow;
 pub mod git;
 pub mod graph;
 pub mod hand;
+pub mod home;
 pub mod hook;
 pub mod import;
 pub mod install;

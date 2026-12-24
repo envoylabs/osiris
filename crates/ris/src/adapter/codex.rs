@@ -345,10 +345,7 @@ pub fn with_commands(prompt: &str, held: &Limits) -> String {
 /// A path of `[runner] write` as the tool takes it: a leading `~/`
 /// written out under `home`, anything else as it is.
 fn absolute(path: &str, home: Option<&Path>) -> String {
-    match (path.strip_prefix("~/"), home) {
-        (Some(rest), Some(home)) => home.join(rest).display().to_string(),
-        _ => path.to_owned(),
-    }
+    crate::home::expanded(path, home).display().to_string()
 }
 
 /// A seat's limits as a permissions profile: reading anywhere; writing

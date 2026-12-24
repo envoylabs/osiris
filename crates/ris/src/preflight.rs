@@ -197,10 +197,10 @@ fn covers(allowed: &str, need: &str, home: Option<&Path>) -> bool {
             .trim_end_matches("/**")
             .trim_end_matches("/*")
             .trim_end_matches('/');
-        match s.strip_prefix("~/") {
-            Some(rest) => Some(home?.join(rest)),
-            None if s == "~" => home.map(Path::to_path_buf),
-            None => Some(PathBuf::from(s)),
+        // A bare `~` is the home directory too, here alone.
+        match s {
+            "~" => home.map(Path::to_path_buf),
+            _ => crate::home::under(s, home),
         }
     };
     // Compared as written when there is no home directory to expand.

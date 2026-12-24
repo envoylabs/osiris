@@ -94,17 +94,12 @@ pub fn prompt(seat: &str, role: Role) -> String {
              among it; "
         }
     };
-    // Only a seat that claims items holds one to release.
-    let release = match role {
-        Role::Lead | Role::Builder => ", release the item you hold with `ris release`,",
-        Role::Auditor | Role::Advisor => "",
-    };
+    // What a seat does about a command refused as not allowed is the
+    // hook's text, which the refusal itself carries.
     format!(
         "{common}{work}{out_of_work}stop too when a command is refused because \
-         you are paused. If a command is refused as not allowed, do not work \
-         around it: go on with an allowed command where one does the work. \
-         Where the work cannot be done without what was refused, record that \
-         with `ris seat fault`{release} and then stop."
+         you are paused. A command may be refused as not allowed. {}",
+        crate::hook::go_on(role)
     )
 }
 
