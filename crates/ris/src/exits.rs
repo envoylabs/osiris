@@ -12,7 +12,8 @@ use std::path::Path;
 
 use ris_core::text::{Category, Policy, scan};
 
-use crate::git::git_bytes;
+use crate::diff::Side;
+use crate::git::{git_bytes, records};
 use crate::project::CliError;
 
 /// One line that failed the scan.
@@ -51,74 +52,27 @@ pub fn scan_lines(file: &str, text: &str, policy: &Policy) -> Vec<Hit> {
         .collect()
 }
 
-/// Scan the lines a unified diff adds. Removed and context lines are
-/// not scanned: they are already in history or unchanged.
+/// Scan the lines a unified diff of any number of files adds. Removed
+/// and context lines are not scanned: they are already in history or
+/// unchanged. A hit names the file its part of the diff names as the
+/// new one, or `?` where it names none.
 pub fn scan_diff(diff: &str, policy: &Policy) -> Vec<Hit> {
-    let start = DiffRead {
-        file: String::from("?"),
-        line: 0,
-        hits: Vec::new(),
-    };
-    diff.lines()
-        .fold(start, |read, raw| read.then(raw, policy))
-        .hits
-}
-
-/// Where a diff's reading stands: the file and the new side's line it
-/// is at, and the hits so far.
-struct DiffRead {
-    file: String,
-    line: usize,
-    hits: Vec<Hit>,
-}
-
-impl DiffRead {
-    /// The reading after the diff's line `raw`.
-    fn then(self, raw: &str, policy: &Policy) -> Self {
-        if let Some(rest) = raw.strip_prefix("+++ ") {
-            let file = rest
-                .strip_prefix("b/")
-                .unwrap_or(rest)
-                .split('\t')
-                .next()
-                .unwrap_or(rest)
-                .to_owned();
-            return Self { file, ..self };
-        }
-        if raw.starts_with("--- ") || raw.starts_with("diff ") || raw.starts_with("index ") {
-            return self;
-        }
-        if let Some(rest) = raw.strip_prefix("@@ ") {
-            // "@@ -a,b +c,d @@": the new side starts at line c.
-            let line = rest
-                .split(' ')
-                .find_map(|part| part.strip_prefix('+'))
-                .and_then(|range| range.split(',').next())
-                .and_then(|start| start.parse::<usize>().ok())
-                .unwrap_or(1);
-            return Self { line, ..self };
-        }
-        match raw.chars().next() {
-            Some('+') => {
-                let hit = scan(&raw[1..], policy).map(|category| Hit {
-                    file: self.file.clone(),
-                    line: Some(self.line),
-                    category,
-                });
-                Self {
-                    hits: self.hits.into_iter().chain(hit).collect(),
-                    line: self.line + 1,
-                    file: self.file,
-                }
-            }
-            // "\ No newline at end of file"
-            Some('-' | '\\') => self,
-            _ => Self {
-                line: self.line + 1,
-                ..self
-            },
-        }
-    }
+    crate::diff::files(diff)
+        .into_iter()
+        .flat_map(|file| {
+            let name = crate::diff::new_name(file).unwrap_or("?");
+            crate::diff::placed(file)
+                .into_iter()
+                .filter(|line| line.side == Side::Added)
+                .filter_map(move |line| {
+                    scan(line.text, policy).map(|category| Hit {
+                        file: name.to_owned(),
+                        line: usize::try_from(line.now).ok(),
+                        category,
+                    })
+                })
+        })
+        .collect()
 }
 
 /// The diff a commit introduces against its parent (or against nothing
@@ -183,10 +137,8 @@ pub fn files_to_scan(root: &Path, paths: &[String]) -> Result<Vec<String>, CliEr
                 .then(|| p.strip_prefix("./").unwrap_or(p).to_owned()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let files: std::collections::BTreeSet<String> = String::from_utf8_lossy(&out)
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    let files: std::collections::BTreeSet<String> = records(&out)
+        .into_iter()
         .chain(named.into_iter().flatten())
         .collect();
     Ok(files.into_iter().collect())

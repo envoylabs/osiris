@@ -44,6 +44,71 @@ fn added_lines_are_scanned_with_their_file_and_line() {
     );
 }
 
+/// An added line whose text begins with `++ ` reads in the diff as
+/// `+++ `, the way a header names the new file. It is a line of its hunk
+/// and is scanned as one: the file's name stays, and the line after it
+/// keeps its number.
+#[test]
+fn an_added_line_that_reads_as_a_header_is_scanned_as_a_line() {
+    let diff = format!(
+        "diff --git a/notes.md b/notes.md\n\
+             index 000..111 100644\n\
+             --- a/notes.md\n\
+             +++ b/notes.md\n\
+             @@ -4,0 +5,3 @@\n\
+             +++ {}\n\
+             +-- fine\n\
+             +see {}\n",
+        key_canary(),
+        path_canary()
+    );
+    let hit = |line, category| Hit {
+        file: "notes.md".into(),
+        line: Some(line),
+        category,
+    };
+    assert_eq!(
+        scan_diff(&diff, &Policy::default()),
+        vec![
+            hit(5, scan(&key_canary(), &Policy::default()).unwrap()),
+            hit(7, Category::AbsolutePath),
+        ]
+    );
+}
+
+/// A diff of two files names each hit's own file, and numbers its line
+/// in that file: the second file's header is not read as lines of the
+/// first file's last hunk.
+#[test]
+fn a_diff_of_two_files_names_each_file() {
+    let diff = format!(
+        "diff --git a/src/a.rs b/src/a.rs\n\
+             index 000..111 100644\n\
+             --- a/src/a.rs\n\
+             +++ b/src/a.rs\n\
+             @@ -2,0 +3 @@\n\
+             +let a = \"{path}\";\n\
+             diff --git a/with space.md b/with space.md\n\
+             new file mode 100644\n\
+             index 000..222\n\
+             --- /dev/null\n\
+             +++ b/with space.md\t\n\
+             @@ -0,0 +1,2 @@\n\
+             +fine\n\
+             +see {path}\n",
+        path = path_canary()
+    );
+    let hit = |file: &str, line| Hit {
+        file: file.into(),
+        line: Some(line),
+        category: Category::AbsolutePath,
+    };
+    assert_eq!(
+        scan_diff(&diff, &Policy::default()),
+        vec![hit("src/a.rs", 3), hit("with space.md", 2)]
+    );
+}
+
 /// A git repository in a directory of the test's own, named in its
 /// canonical form, with nothing committed: `ignored.txt` is ignored, by
 /// the repository's own `.gitignore` and no excludes file of the
