@@ -517,7 +517,8 @@ fn the_window_command_is_not_listed_in_help() {
 #[test]
 fn the_root_help_names_the_kinds_of_id() {
     let help = super::command().render_help().to_string();
-    assert!(help.contains(&ris::render::ids::help_line()), "{help}");
+    let line = ris::render::ids::help_line();
+    assert!(help.trim_end().ends_with(line.trim_end()), "{help}");
 }
 
 /// Every `ris <command>` a skill names is a command of the program, so
