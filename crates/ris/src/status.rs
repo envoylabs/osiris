@@ -1022,13 +1022,18 @@ pub fn supervisor_alive(p: &Project) -> bool {
 pub fn supervised(p: &Project) -> Vec<crate::supervise::Seat> {
     p.config
         .agents
-        .iter()
-        .filter(|(_, cfg)| cfg.start)
-        .map(|(name, cfg)| crate::supervise::Seat {
-            name: AgentName(name.clone()),
-            role: cfg.role,
-        })
+        .keys()
+        .filter_map(|name| supervised_seat(p, name))
         .collect()
+}
+
+/// `seat` as the supervisor starts it, where the configuration has
+/// `ris up` start it (`crate::config::started`).
+fn supervised_seat(p: &Project, seat: &str) -> Option<crate::supervise::Seat> {
+    crate::config::started(&p.config.agents, seat).map(|cfg| crate::supervise::Seat {
+        name: AgentName(seat.to_owned()),
+        role: cfg.role,
+    })
 }
 
 /// Whether `seat` waits for the supervisor to start it again, with the
@@ -1042,11 +1047,7 @@ pub fn waits(p: &Project, l: &Loaded, seat: &str) -> bool {
 /// supervisor's rule (`crate::supervise::waits`) under the project's
 /// configuration.
 fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Waiting> {
-    let cfg = p.config.agents.get(seat).filter(|c| c.start)?;
-    let seat = crate::supervise::Seat {
-        name: AgentName(seat.to_owned()),
-        role: cfg.role,
-    };
+    let seat = supervised_seat(p, seat)?;
     crate::supervise::waits(
         l,
         &seat,
@@ -1238,12 +1239,8 @@ fn shown_stop(
 /// starts, by the supervisor's rule (`crate::supervise::limit_reset`)
 /// under the project's configuration.
 fn restart_of(p: &Project, l: &Loaded, seat: &str) -> Option<u64> {
-    p.config.agents.get(seat).filter(|c| c.start)?;
-    crate::supervise::limit_reset(
-        l,
-        &AgentName(seat.to_owned()),
-        p.config.runner.wait_for_work,
-    )
+    let seat = supervised_seat(p, seat)?;
+    crate::supervise::limit_reset(l, &seat.name, p.config.runner.wait_for_work)
 }
 
 /// The stop shown for `seat` while it waits (`w`): `waiting`, with what

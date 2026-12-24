@@ -721,3 +721,22 @@ fn the_default_test_patterns_cover_each_languages_convention() {
         assert!(!is_test(path), "{path} is source");
     }
 }
+
+#[test]
+fn a_seat_is_started_where_the_configuration_has_ris_up_start_it() {
+    let c = Config::parse(
+        "[agents.kite]\nrole = \"builder\"\n\n[agents.wren]\nrole = \"auditor\"\nstart = false\n",
+    )
+    .unwrap();
+    assert_eq!(
+        started(&c.agents, "kite").map(|cfg| cfg.role),
+        Some(Role::Builder),
+        "start is on unless the seat's table turns it off"
+    );
+    assert_eq!(
+        started(&c.agents, "wren"),
+        None,
+        "start = false is the person's"
+    );
+    assert_eq!(started(&c.agents, "heron"), None, "no such seat");
+}

@@ -207,7 +207,7 @@ fn tools_missing(
     seats
         .iter()
         .filter_map(|seat| {
-            let cfg = agents.get(seat).filter(|cfg| cfg.start)?;
+            let cfg = ris::config::started(agents, seat)?;
             let adapter =
                 ris::adapter::named(cfg.runner.as_deref()).filter(|a| a.found_before_start())?;
             let program = adapter.program(runner);

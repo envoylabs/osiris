@@ -549,6 +549,17 @@ impl std::fmt::Display for Role {
     }
 }
 
+/// `seat`'s configuration in `agents` where it is a seat `ris up`
+/// starts, and none for a seat it leaves to the person (`start` false)
+/// or one `agents` does not name. Every place that asks which seats
+/// `ris up` and its supervisor start asks it here.
+pub fn started<'a>(
+    agents: &'a BTreeMap<String, AgentConfig>,
+    seat: &str,
+) -> Option<&'a AgentConfig> {
+    agents.get(seat).filter(|cfg| cfg.start)
+}
+
 impl Config {
     /// The configuration `text` holds, or why it is refused, the refusal
     /// naming the file.
