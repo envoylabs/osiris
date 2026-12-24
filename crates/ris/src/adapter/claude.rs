@@ -99,6 +99,10 @@ impl Adapter for Claude {
     fn run_usage(&self, text: &str, holding: &BTreeSet<ItemId>) -> Option<Used> {
         run_usage(text, holding)
     }
+
+    fn usage_windows(&self, line: &str) -> Option<Vec<crate::usage_windows::Window>> {
+        usage_windows(line)
+    }
 }
 
 /// What leaves the person's own setup out of a run (D-190), from the
@@ -276,6 +280,9 @@ pub fn render_line(line: &str) -> Option<String> {
     let Ok(v) = serde_json::from_str::<Value>(line) else {
         return Some(line.to_owned());
     };
+    if let Some(info) = rate_limit_info(&v) {
+        return rate_limit(info);
+    }
     match v["type"].as_str() {
         Some("assistant") => {
             let parts: Vec<String> = blocks(&v["message"])
@@ -300,7 +307,6 @@ pub fn render_line(line: &str) -> Option<String> {
             v["subtype"].as_str().unwrap_or("result")
         )),
         Some("user" | "system") => None,
-        Some("rate_limit_event") => rate_limit(&v["rate_limit_info"]),
         _ => Some(line.to_owned()),
     }
 }
@@ -395,11 +401,52 @@ pub fn run_end(text: &str) -> RunEnd {
 /// `"status":"rejected","resetsAt":1794540000`). `None` where no such
 /// line carries one.
 pub fn rejected_reset(text: &str) -> Option<u64> {
-    json_lines(text)
-        .rev()
-        .filter(|v| v["type"] == "rate_limit_event" && v["rate_limit_info"]["status"] == "rejected")
-        .find_map(|v| v["rate_limit_info"]["resetsAt"].as_u64())
-        .and_then(|seconds| seconds.checked_mul(1000))
+    json_lines(text).rev().find_map(|v| {
+        let info = rate_limit_info(&v).filter(|info| info["status"] == "rejected")?;
+        millis(&info["resetsAt"])
+    })
+}
+
+/// The `rate_limit_info` of a line of Claude Code's stream JSON whose
+/// `type` is `rate_limit_event`; `None` for any other line. The one
+/// place that event is told apart, for the reset of a limit that stopped
+/// a run ([`rejected_reset`]), the account's usage windows
+/// ([`usage_windows`]) and the line shown for it ([`render_line`]).
+fn rate_limit_info(v: &Value) -> Option<&Value> {
+    (v["type"] == "rate_limit_event").then(|| &v["rate_limit_info"])
+}
+
+/// A time Claude Code gives in seconds since the Unix epoch, as
+/// `resetsAt` is, in milliseconds since the epoch.
+fn millis(seconds: &Value) -> Option<u64> {
+    seconds.as_u64()?.checked_mul(1000)
+}
+
+/// The account's usage windows as one line of a run's output reports
+/// them: the `unifiedWindows` of a `rate_limit_event`, an object holding
+/// a record for each window under Claude Code's own name for it, with
+/// its `utilization` as a fraction and its `resetsAt` (seen in this
+/// project's run files to 2026-12-24: `"unifiedWindows":{"five_hour":
+/// {"utilization":0.37,"resetsAt":1798143000,"status":"allowed"},
+/// "seven_day":{...}}`, with `seven_day_overage_included` beside them on
+/// the runs of some models). The windows are given by name, in the
+/// order of their names; one with no `utilization` is left out. `None`
+/// for a line that is no such event, or whose event holds no window.
+pub fn usage_windows(line: &str) -> Option<Vec<crate::usage_windows::Window>> {
+    let v = serde_json::from_str::<Value>(line).ok()?;
+    let windows: Vec<_> = rate_limit_info(&v)?["unifiedWindows"]
+        .as_object()?
+        .iter()
+        .filter_map(|(name, w)| {
+            Some(crate::usage_windows::Window {
+                name: name.clone(),
+                used: w["utilization"].as_f64()?,
+                resets_at: millis(&w["resetsAt"]),
+            })
+        })
+        .sorted_by(|a, b| a.name.cmp(&b.name))
+        .collect();
+    (!windows.is_empty()).then_some(windows)
 }
 
 /// The model a run used, from its output `text`: the `model` of the

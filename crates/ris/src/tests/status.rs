@@ -24,6 +24,7 @@ fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
         next: None,
         runner: "claude".into(),
         model: None,
@@ -81,6 +82,7 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         faults: vec!["cannot write the build cache".into()],
         stopped: None,
         last_run: None,
+        usage: None,
         next: None,
         runner: "claude".into(),
         model: Some("opus".into()),
@@ -388,6 +390,7 @@ fn a_stopped_seat_says_why_beside_it() {
             None,
         )),
         last_run: None,
+        usage: None,
         next: Some("ris up rook".into()),
         runner: "claude".into(),
         model: None,
@@ -812,6 +815,7 @@ fn every_seat_says_its_runner_and_its_model() {
             faults: Vec::new(),
             stopped: None,
             last_run: None,
+            usage: None,
             next: None,
             runner: runner.into(),
             model: model.map(str::to_owned),
@@ -847,6 +851,43 @@ fn every_seat_says_its_runner_and_its_model() {
         said(seat("codex", None)),
         "on codex without the person's setup, reasoning xhigh, model: the tool's default, \
          which its runs do not record; name one in the seat's binding to know it"
+    );
+    // A seat whose tool reported its usage says it beneath; one whose
+    // tool reported none says nothing of it.
+    let report = crate::usage_windows::Report {
+        read_at: 1_798_138_490_000,
+        windows: vec![crate::usage_windows::Window {
+            name: "five_hour".into(),
+            used: 0.37,
+            resets_at: Some(1_798_143_000_000),
+        }],
+    };
+    let reported = Seat {
+        usage: Some(report.clone()),
+        ..seat("claude", Some("claude-opus-5-5"))
+    };
+    let lines: Vec<String> = seat_lines(&reported, "../rook")
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .collect();
+    assert_eq!(
+        lines[1..],
+        [
+            "on claude with the person's setup, reasoning medium, model claude-opus-5-5".to_owned(),
+            crate::usage_windows::said(&report),
+        ]
+    );
+    let json = serde_json::to_value(&reported).unwrap();
+    assert_eq!(
+        json["usage"],
+        serde_json::json!({"read_at": 1_798_138_490_000_u64, "windows": [
+            {"name": "five_hour", "used": 0.37, "resets_at": 1_798_143_000_000_u64}]})
+    );
+    let quiet = seat("claude", None);
+    assert!(!seat_lines(&quiet, "../rook").contains("usage"));
+    assert_eq!(
+        serde_json::to_value(&quiet).unwrap()["usage"],
+        serde_json::Value::Null
     );
 }
 
@@ -1147,6 +1188,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
         next: None,
         runner: "claude".into(),
         model: Some("opus".into()),
@@ -1206,6 +1248,7 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
         next: None,
         runner: "claude".into(),
         model: None,
@@ -1295,6 +1338,7 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
         faults: Vec::new(),
         stopped: None,
         last_run: None,
+        usage: None,
         next: None,
         runner: "claude".into(),
         model: None,

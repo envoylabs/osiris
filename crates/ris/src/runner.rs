@@ -151,23 +151,30 @@ pub fn protected(root: &Path, rules: &Path, dir: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
-/// Run `program` with `args` in `dir` as `seat`, copying each line it
-/// prints to `log` and, unless `quiet`, to stdout. The exit status, or
-/// `None` when it was ended by a signal.
+/// Where the lines a run prints go: each is kept in `log`, copied to
+/// stdout unless `quiet`, and then given to `each_line`.
+pub struct Outputs<'a> {
+    pub log: &'a Path,
+    pub quiet: bool,
+    pub each_line: &'a dyn Fn(&str),
+}
+
+/// Run `program` with `args` in `dir` as `seat`, each line it prints
+/// going where `out` says. The exit status, or `None` when it was ended
+/// by a signal.
 pub fn run(
     program: &str,
     args: &[String],
     dir: &Path,
     seat: &str,
     root: &Path,
-    log: &Path,
-    quiet: bool,
+    out: &Outputs,
 ) -> std::io::Result<Option<i32>> {
-    if let Some(parent) = log.parent() {
+    if let Some(parent) = out.log.parent() {
         std::fs::create_dir_all(parent)?;
     }
     // Mutable by interface: `std::io::Write` writes through `&mut self`.
-    let mut file = std::fs::File::create(log)?;
+    let mut file = std::fs::File::create(out.log)?;
     let path = path_with_ris(std::env::current_exe().ok().as_deref());
     // Mutable by interface: `std::process::Child` gives up its output,
     // by `take`, and is waited on, by `wait`, through `&mut self`.
@@ -181,15 +188,16 @@ pub fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()?;
-    let out = child.stdout.take().expect("piped");
+    let printed = child.stdout.take().expect("piped");
     let stdout = std::io::stdout();
-    for line in BufReader::new(out).lines() {
+    for line in BufReader::new(printed).lines() {
         let line = line?;
         writeln!(file, "{line}")?;
-        if !quiet {
+        if !out.quiet {
             // A closed reader of our output does not stop the agent.
             let _ = writeln!(stdout.lock(), "{line}");
         }
+        (out.each_line)(&line);
     }
     Ok(child.wait()?.code())
 }

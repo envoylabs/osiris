@@ -646,7 +646,21 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
     let log = ris::runner::run_file(&p.runs_dir(), seat, at);
     let shown_log = shown_run_file(p, seat, at);
     let program = adapter.program(&p.config.runner);
-    let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &log, quiet);
+    let keep_usage = |line: &str| {
+        if let Some(windows) = adapter.usage_windows(line) {
+            let report = ris::usage_windows::Report {
+                read_at: ris::project::now_millis(),
+                windows,
+            };
+            ris::usage_windows::keep(&p.root, seat, &report);
+        }
+    };
+    let outputs = ris::runner::Outputs {
+        log: &log,
+        quiet,
+        each_line: &keep_usage,
+    };
+    let result = ris::runner::run(&program, &args, &dir, seat, &p.root, &outputs);
     let status = result.as_ref().ok().copied().flatten();
     let usage = run_used(p, adapter, &log, &held_at_start(&l, at));
     p.run_after(

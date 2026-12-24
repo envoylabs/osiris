@@ -342,6 +342,14 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// The usage windows of the seat's account, as one line of a run's
+    /// output reports them, each under the tool's own name for it;
+    /// `None` for a line that reports none. Always `None` for a tool
+    /// whose output never reports them.
+    fn usage_windows(&self, _line: &str) -> Option<Vec<crate::usage_windows::Window>> {
+        None
+    }
+
     /// Whether the tool reads files by shell command, having no reading
     /// tools of its own, so that a seat on it reads nothing unless a
     /// command to read with is listed for it (`reads_nothing`).

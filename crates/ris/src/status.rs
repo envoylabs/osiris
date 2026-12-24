@@ -101,6 +101,12 @@ pub struct Seat {
     /// ran, as the log records it when a run stops. Null before a run
     /// has stopped, and for a run whose output reported no use.
     pub last_run: Option<RunUse>,
+    /// How much of each usage window the seat's account had used, as
+    /// its agent tool last reported it in a run, with when that was:
+    /// the tool's figures at that time, not a reading taken now. Each
+    /// window is under the tool's own name for it, and seats may report
+    /// different windows. Null where the seat's tool has reported none.
+    pub usage: Option<crate::usage_windows::Report>,
     /// The command that starts a seat that is not running, as `ris
     /// summary` gives it; `None` while it runs and for an attended seat,
     /// which `ris up` does not start.
@@ -705,6 +711,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 faults,
                 stopped,
                 last_run: last_run_use(l, name),
+                usage: crate::usage_windows::latest(&p.root, name),
                 next,
                 runner: adapter
                     .map(|a| a.name().to_owned())
@@ -1631,7 +1638,8 @@ fn pause_said(stop_at: Option<StopAt>, finishing: bool, running: bool) -> &'stat
 /// about the seat on its first line; for a running seat its last
 /// activity beneath it; for one that stopped, the last line of its run
 /// and what starts it again; its setup faults; then the agent tool that runs it and
-/// the model, and what holds it on that tool.
+/// the model, its account's usage windows as the tool last reported
+/// them, and what holds it on that tool.
 fn seat_lines(s: &Seat, place: &str) -> String {
     let first = format!("{:<10} {:<8} {}", s.seat, role_word(s.role), place);
     let apart = match (s.ahead, s.behind) {
@@ -1686,6 +1694,10 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         .iter()
         .map(|f| format!("\n{:<10} setup fault: {f}", ""));
     let runs = format!("\n{:<10} {}", "", runs_on(s));
+    let usage = s
+        .usage
+        .as_ref()
+        .map(|report| format!("\n{:<10} {}", "", crate::usage_windows::said(report)));
     let held = s
         .held_by
         .iter()
@@ -1705,6 +1717,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         .chain(work)
         .chain(faults)
         .chain([runs])
+        .chain(usage)
         .chain(held)
         .collect()
 }

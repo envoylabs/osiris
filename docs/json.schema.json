@@ -7176,6 +7176,17 @@
             "null"
           ]
         },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UsageReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How much of each usage window the seat's account had used, as\nits agent tool last reported it in a run, with when that was:\nthe tool's figures at that time, not a reading taken now. Each\nwindow is under the tool's own name for it, and seats may report\ndifferent windows. Null where the seat's tool has reported none."
+        },
         "work": {
           "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them; empty where none runs.",
           "items": {
@@ -7209,6 +7220,7 @@
         "faults",
         "stopped",
         "last_run",
+        "usage",
         "runner",
         "model",
         "reasoning",
@@ -10156,6 +10168,58 @@
         "not_in_file",
         "attended",
         "skills_behind"
+      ],
+      "type": "object"
+    },
+    "UsageReport": {
+      "description": "A seat's latest report of its account's usage windows.",
+      "properties": {
+        "read_at": {
+          "description": "When the process that followed the seat's run read the report\nfrom the run's output, in milliseconds since the Unix epoch: the\nfigures are the tool's at that time, not a reading taken now.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windows": {
+          "description": "The windows, in the order their adapter gives them.",
+          "items": {
+            "$ref": "#/$defs/UsageWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "read_at",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "UsageWindow": {
+      "description": "One usage window of an account, as the agent tool reported it.",
+      "properties": {
+        "name": {
+          "description": "The window, by the agent tool's own name for it.",
+          "type": "string"
+        },
+        "resets_at": {
+          "description": "When the window resets, in milliseconds since the Unix epoch;\nnull where the tool gave no time.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "used": {
+          "description": "The share of the window used, as a fraction: 0.37 is 37%. It\nmay pass 1 where the tool lets a run go past its limit.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "used",
+        "resets_at"
       ],
       "type": "object"
     },

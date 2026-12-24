@@ -95,6 +95,76 @@ fn a_usage_limit_s_reset_is_the_last_rejected_rate_limit_s_in_milliseconds() {
     );
 }
 
+/// A rate-limit line whose `unifiedWindows` holds `windows`, each a
+/// name, a utilization and a `resetsAt` in seconds.
+fn windows_line(windows: &[(&str, f64, u64)]) -> String {
+    let unified: serde_json::Map<String, serde_json::Value> = windows
+        .iter()
+        .map(|(name, used, resets)| {
+            (
+                (*name).to_owned(),
+                serde_json::json!({"utilization": used, "resetsAt": resets, "status": "allowed"}),
+            )
+        })
+        .collect();
+    serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed", "resetsAt": 1_798_143_000,
+                            "rateLimitType": "five_hour", "unifiedWindows": unified},
+    })
+    .to_string()
+}
+
+#[test]
+fn an_accounts_usage_windows_are_read_by_the_tools_names_from_a_rate_limit_line() {
+    let window = |name: &str, used: f64, resets_at: Option<u64>| crate::usage_windows::Window {
+        name: name.to_owned(),
+        used,
+        resets_at,
+    };
+    // Two seats on one tool, on models whose accounts report different
+    // windows: each is read as its line gives it, by name.
+    let fable = windows_line(&[
+        ("seven_day_overage_included", 1.03, 1_798_574_400),
+        ("five_hour", 0.37, 1_798_143_000),
+        ("seven_day", 0.52, 1_798_574_400),
+    ]);
+    assert_eq!(
+        Claude.usage_windows(&fable),
+        Some(vec![
+            window("five_hour", 0.37, Some(1_798_143_000_000)),
+            window("seven_day", 0.52, Some(1_798_574_400_000)),
+            window("seven_day_overage_included", 1.03, Some(1_798_574_400_000)),
+        ])
+    );
+    let opus = windows_line(&[("five_hour", 0.02, 1_798_143_000)]);
+    assert_eq!(
+        Claude.usage_windows(&opus),
+        Some(vec![window("five_hour", 0.02, Some(1_798_143_000_000))])
+    );
+    // A window with no reset is kept without one; one with no share
+    // used is left out.
+    let partial = serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.5},
+                                               "seven_day": {"resetsAt": 1}}},
+    })
+    .to_string();
+    assert_eq!(
+        Claude.usage_windows(&partial),
+        Some(vec![window("five_hour", 0.5, None)])
+    );
+    // A rate-limit line with no windows, and every other line, report
+    // none.
+    assert_eq!(
+        Claude.usage_windows(&rate_limit("allowed", 1_794_405_000)),
+        None
+    );
+    assert_eq!(Claude.usage_windows(&windows_line(&[])), None);
+    assert_eq!(Claude.usage_windows(&result(false, "done")), None);
+    assert_eq!(Claude.usage_windows("plain text"), None);
+}
+
 #[test]
 fn an_auditor_cannot_edit_and_a_builder_can_run_its_checks() {
     let a = allowlist(Role::Auditor, &checks(), &[]);

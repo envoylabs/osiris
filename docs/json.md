@@ -409,6 +409,20 @@ is `plugins and MCP servers: not named in this tool's output`.
   tool's own naming or null where the run's output names none or its
   name was left out, `left_out`, true where the output named it and the
   text checks refused the name, and `tokens`, the event's counts for it.
+  `usage` is how much of each usage window the seat's account had used,
+  as its agent tool last reported it in a run, or null where its tool
+  has reported none (the `codex` adapter reads none): `read_at`, when
+  the process that followed the run read the report from its output,
+  in milliseconds since the epoch, so that the figures are the tool's
+  at that time and not a reading taken now; and `windows`, by name,
+  each with `name`, the tool's own name for the window (for `claude`,
+  the keys of its `unifiedWindows`, such as `five_hour` and
+  `seven_day`), `used`, the share used as a fraction, which may pass 1,
+  and `resets_at`, when it resets in milliseconds since the epoch, or
+  null where the tool gave no time. Only the latest report is kept, one
+  for each seat, under `.osiris/usage/`, and the log records none; a
+  report is a seat's own, and seats on one tool may report different
+  windows.
   `work` is the work of the seat's `ris done` or `ris merge` that runs
   apart from the command that asked for it, and is empty where none
   runs: each with `item`; `command`, `done` or `merge`; `waited`,

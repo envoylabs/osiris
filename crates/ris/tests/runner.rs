@@ -693,3 +693,68 @@ fn a_runs_use_is_recorded_once_when_it_stops_and_shown_by_status_and_logs() {
     assert_eq!(last_run(), Value::Null);
     assert!(!r(&["logs", "wren"]).contains("used:"));
 }
+
+#[test]
+fn a_seats_usage_windows_are_its_tools_latest_report_shown_by_status() {
+    let p = UsageProject::new("usage-windows");
+    let event = |windows: Value| {
+        serde_json::json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {"status": "allowed", "resetsAt": 1_798_143_000_u64,
+                                "rateLimitType": "five_hour", "unifiedWindows": windows}
+        })
+    };
+    let earlier = event(serde_json::json!({
+        "five_hour": {"utilization": 0.2, "resetsAt": 1_798_143_000_u64, "status": "allowed"}
+    }));
+    let later = event(serde_json::json!({
+        "five_hour": {"utilization": 0.37, "resetsAt": 1_798_143_000_u64, "status": "allowed"},
+        "seven_day": {"utilization": 0.33, "resetsAt": 1_798_574_400_u64, "status": "allowed"}
+    }));
+    // An event with no windows, after them, leaves the report as it was.
+    let bare = serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed", "rateLimitType": "five_hour"}
+    });
+    let result = serde_json::json!({"type": "result", "subtype": "success", "is_error": false});
+    fs::write(&p.output, format!("{earlier}\n{later}\n{bare}\n{result}\n")).unwrap();
+
+    let usage = |seat: &str| -> Value {
+        let json: Value = serde_json::from_str(&p.ris(&["--json", "status"])).unwrap();
+        json["data"]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["seat"] == seat)
+            .unwrap()["usage"]
+            .clone()
+    };
+    assert_eq!(usage("wren"), Value::Null, "no run has reported");
+
+    p.ris(&["seat", "start", "wren"]);
+    let reported = usage("wren");
+    assert_eq!(
+        reported["windows"],
+        serde_json::json!([
+            {"name": "five_hour", "used": 0.37, "resets_at": 1_798_143_000_000_u64},
+            {"name": "seven_day", "used": 0.33, "resets_at": 1_798_574_400_000_u64}
+        ]),
+        "{reported}"
+    );
+    assert!(reported["read_at"].is_u64(), "{reported}");
+    let status = p.ris(&["status"]);
+    assert!(
+        status.contains(
+            "five_hour 37% used, resets 2026-12-24 20:10 UTC; \
+             seven_day 33% used, resets 2026-12-29 20:00 UTC"
+        ),
+        "{status}"
+    );
+    // A seat whose tool reported nothing shows none.
+    assert_eq!(usage("yew"), Value::Null);
+
+    // A later run that reports nothing leaves the seat's report.
+    fs::write(&p.output, format!("{result}\n")).unwrap();
+    p.ris(&["seat", "start", "wren"]);
+    assert_eq!(usage("wren"), reported);
+}
