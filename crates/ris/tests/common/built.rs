@@ -142,13 +142,18 @@ pub enum Init {
 /// `files`, each a path under `dir` and its text.
 pub fn committed(dir: &Path, files: &[(&str, &str)]) {
     git(dir, &["init", "-q", "-b", "main"]);
-    files.iter().for_each(|(path, text)| {
-        let path = dir.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    });
+    files
+        .iter()
+        .for_each(|(path, text)| written(dir, path, text));
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "base"]);
+}
+
+/// `text` written at `path` under `dir`, with the directories it is in.
+pub fn written(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
 }
 
 /// What builds start with in `dir`: a repository whose one commit holds

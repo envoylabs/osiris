@@ -15,30 +15,15 @@
 //! this file reads the rules as text, and starts nothing.
 
 use crate::common;
-use common::{Run, ok, ris};
+use common::built::git;
+use common::{ok, ris};
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
 /// The project's own part and the rules file, from the repository root.
 const SOURCE: &str = "docs/project-rules.md";
 const RULES_FILE: &str = "AGENTS.md";
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .envs(common::GIT_IDENTITY)
-        .run();
-    assert!(
-        out.status.success(),
-        "git {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
 
 /// The starter rules are the project's own part: none of their headings
 /// is one of the rules every seat is given, and they name neither `ris`
