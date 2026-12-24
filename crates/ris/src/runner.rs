@@ -259,8 +259,15 @@ pub fn last_activity(reads: &dyn Adapter, text: &str, width: usize) -> Option<St
         .into_iter()
         .rev()
         .find_map(|line| reads.render_line(line))?;
-    let last = shown.lines().rev().find(|l| !l.trim().is_empty())?.trim();
-    Some(crate::graph::cut(last, width))
+    Some(crate::graph::cut(last_shown_line(&shown)?, width))
+}
+
+/// The last line of a record as an adapter renders it that holds
+/// anything but blanks, trimmed. `None` where every line is blank. Both
+/// a running seat's last activity and a stopped seat's last line take
+/// what the seat last did from here.
+fn last_shown_line(shown: &str) -> Option<&str> {
+    shown.lines().rev().map(str::trim).find(|l| !l.is_empty())
 }
 
 /// The last line of a run that stopped, as a stopped seat's line shows
@@ -287,12 +294,6 @@ pub struct LastLine {
 pub fn last_line(reads: &dyn Adapter, text: &str, width: usize) -> Option<LastLine> {
     let (complete, _) = lines_from(text, 0, false);
     let first = |s: &str| s.lines().find(|l| !l.trim().is_empty()).map(str::to_owned);
-    let last = |s: &str| {
-        s.lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .map(str::to_owned)
-    };
     complete
         .into_iter()
         .rev()
@@ -301,7 +302,7 @@ pub fn last_line(reads: &dyn Adapter, text: &str, width: usize) -> Option<LastLi
             crate::adapter::Record::Said(said) => first(&said).map(|t| (t, true)),
             crate::adapter::Record::Other => reads
                 .render_line(line)
-                .and_then(|shown| last(&shown))
+                .and_then(|shown| last_shown_line(&shown).map(str::to_owned))
                 .map(|t| (t, false)),
         })
         .map(|(text, own_words)| LastLine {
