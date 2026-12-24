@@ -374,7 +374,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   without a date or zone. Clients can display this string verbatim.
   `said_at`, for `usage_limit`, is when the seat's run stopped on the
   limit, in milliseconds since the Unix epoch, as the log's
-  `run_stopped` of that run records it: `resets` and `words` are the
+  `run_stopped` of that run records it: its `ended_at`, the last change
+  of the run's output, for a stop recorded after the run's process was
+  gone, and otherwise the event's own time, at which the run ended,
+  never the time a late stop was recorded. `resets` and `words` are the
   tool's words at that time, not a reading taken now, and `words`
   gives the time. It is null where the log records no stop of that run,
   and for any other reason.
@@ -722,14 +725,18 @@ is `plugins and MCP servers: not named in this tool's output`.
   seat's agent (with `resets_at`, for a run that stopped on its tool's
   usage limit where the tool gave a time that names one instant, when
   the limit resets, in milliseconds since the Unix epoch; left out
-  otherwise), before the `run_stopped` of a run that ended on its
-  tool's usage limit while its seat had an item claimed,
-  `checkpoint_made` (`item`, `seat`, `commit`, the commit ris made of
-  the seat's unfinished work at the tip of the branch
-  `checkpoint/I-n`, and `left_unmerged`, true where the worktree held
-  an unfinished rebase or unmerged paths, which the commit leaves
-  there) or `checkpoint_refused` (`item`, `seat`, and in its text
-  `why` none was made), and after `run_stopped`, for a run whose output reports
+  otherwise; and with `ended_at`, for a stop recorded after the run's
+  process was gone, when the run ended, as the last change of its
+  output, in milliseconds since the Unix epoch; left out for a stop
+  recorded as the run ended, whose event's time is its end), before
+  the `run_stopped` of a run that ended on its tool's usage limit
+  while its seat had an item claimed, `checkpoint_made` (`item`,
+  `seat`, `commit`, the commit ris made of the seat's unfinished work
+  at the tip of the branch `checkpoint/I-n`, and `left_unmerged`, true
+  where the worktree held an unfinished rebase or unmerged paths,
+  which the commit leaves there) or `checkpoint_refused` (`item`,
+  `seat`, and in its text `why` none was made), and after
+  `run_stopped`, for a run whose output reports
   any use, `run_used`: `seat`; `run`, the sequence number of the run's
   `run_started`; and `usage`, with `partial` (the run ended with no
   closing report of its use, so its numbers are summed from its

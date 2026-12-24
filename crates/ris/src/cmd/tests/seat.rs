@@ -657,6 +657,7 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
             status: Some(1),
             usage: None,
             resets_at,
+            ended_at: None,
         },
     );
     let heron_now = |p: &ris::project::Project| {

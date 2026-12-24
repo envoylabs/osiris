@@ -362,6 +362,7 @@ fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
         status: Some(0),
         usage: None,
         resets_at: None,
+        ended_at: None,
     };
     let never = loaded([open("limits")]);
     assert_eq!(stopped_at(&never, &seat("rook")), None);
@@ -374,6 +375,42 @@ fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
     assert_eq!(stopped_at(&stopped_once, &seat("heron")), None);
     let running_again = after(stopped_once, [start("rook")]);
     assert_eq!(stopped_at(&running_again, &seat("rook")), None);
+}
+
+/// A stop recorded after its run's process was gone, well after the run
+/// ended, is dated at the run's end (`ended_at`), not at its recording.
+#[test]
+fn a_stop_recorded_late_is_dated_at_its_run_s_end() {
+    use crate::written::{after, loaded, open, seat, text};
+    use ris_core::command::Command;
+    use ris_core::ids::Actor;
+    let start = Command::RunStart {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        runner: text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+    };
+    // A log written here dates each event by its place in the log (the
+    // stop is the third), so the run's end is given a time before the
+    // stop's own; which of the two is read is what the test checks.
+    let ended = 1;
+    let late = Command::RunStop {
+        seat: seat("rook"),
+        actor: Actor::Person,
+        status: None,
+        usage: None,
+        resets_at: None,
+        ended_at: Some(ended),
+    };
+    let l = after(loaded([open("limits")]), [start, late]);
+    let recorded = crate::supervise::latest_stop(&l.log, &seat("rook"))
+        .and_then(|n| l.event(n))
+        .map(|e| e.at)
+        .unwrap();
+    assert!(recorded > ended + 1, "the stop is recorded well after");
+    assert_eq!(stopped_at(&l, &seat("rook")), Some(ended));
 }
 
 #[test]

@@ -136,6 +136,7 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
             status: Some(0),
             usage: None,
             resets_at: None,
+            ended_at: None,
         },
     ]);
 

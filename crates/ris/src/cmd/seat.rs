@@ -507,6 +507,7 @@ fn taken_over(
             status,
             usage: gone_run_used(p, &l, seat),
             resets_at: gone_run_resets(p, &l, seat),
+            ended_at: gone_run_ended(p, &l, seat),
         })?;
     }
     let started = at
@@ -676,6 +677,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
             status,
             usage,
             resets_at: resets(end.as_ref()),
+            ended_at: None,
         },
     )
     .map_err(|e| handed_on(e, seat, quiet, status))?;
@@ -810,6 +812,7 @@ fn gone_stop(p: &Project, l: &ris::project::Loaded, actor: &Actor, seat: &str) -
         status: None,
         usage: gone_run_used(p, l, seat),
         resets_at: gone_run_resets(p, l, seat),
+        ended_at: gone_run_ended(p, l, seat),
     }
 }
 
@@ -965,36 +968,51 @@ fn checkpoint_outcome(
 }
 
 /// The run of `seat` that the log `l` says is running, for a stop
-/// recorded after its process is gone: the adapter its start recorded,
-/// which reads it, and the event that started it. `None` where it is not
-/// running.
-fn gone_run(
+/// recorded after its process is gone: the event that started it, and
+/// the file its output is kept in. `None` where it is not running.
+fn gone_run_file(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<(u64, PathBuf)> {
+    let at = *l.state.running.get(&AgentName(seat.to_owned()))?;
+    Some((at, ris::runner::run_file(&p.runs_dir(), seat, at)))
+}
+
+/// The adapter that reads the output of the run of `seat` started by the
+/// event at `at`: the one its start recorded. `None` where the seat has
+/// no configuration.
+fn gone_run_reader(
     p: &Project,
     l: &ris::project::Loaded,
     seat: &str,
-) -> Option<(&'static dyn Adapter, u64)> {
-    let at = *l.state.running.get(&AgentName(seat.to_owned()))?;
+    at: u64,
+) -> Option<&'static dyn Adapter> {
     let cfg = p.config.agents.get(seat)?;
-    Some((ris::adapter::reading(cfg, l.log_text(at, "runner")), at))
+    Some(ris::adapter::reading(cfg, l.log_text(at, "runner")))
 }
 
 /// What the run of `seat` that the log `l` says is running used, for a
-/// stop recorded after its process is gone ([`gone_run`]).
+/// stop recorded after its process is gone ([`gone_run_file`]).
 fn gone_run_used(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<RunUsed> {
-    let (reads, at) = gone_run(p, l, seat)?;
-    run_used(
-        p,
-        reads,
-        &ris::runner::run_file(&p.runs_dir(), seat, at),
-        &held_at_start(l, at),
-    )
+    let (at, file) = gone_run_file(p, l, seat)?;
+    let reads = gone_run_reader(p, l, seat, at)?;
+    run_used(p, reads, &file, &held_at_start(l, at))
 }
 
 /// When the usage limit that stopped the run of `seat` resets, for a
-/// stop recorded after its process is gone ([`gone_run`], [`run_resets`]).
+/// stop recorded after its process is gone ([`gone_run_file`],
+/// [`run_resets`]).
 fn gone_run_resets(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<u64> {
-    let (reads, at) = gone_run(p, l, seat)?;
-    run_resets(reads, &ris::runner::run_file(&p.runs_dir(), seat, at))
+    let (at, file) = gone_run_file(p, l, seat)?;
+    run_resets(gone_run_reader(p, l, seat, at)?, &file)
+}
+
+/// When the run of `seat` that the log `l` says is running ended, for a
+/// stop recorded after its process is gone (`Command::RunStop`'s
+/// `ended_at`): the last modification of its run file
+/// ([`gone_run_file`]), which is when its output last changed. `None`
+/// where it is not running or the file's time cannot be read.
+fn gone_run_ended(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<u64> {
+    let (_, file) = gone_run_file(p, l, seat)?;
+    let modified = std::fs::metadata(file).ok()?.modified().ok()?;
+    Some(ris::project::millis_of(modified))
 }
 
 #[cfg(test)]

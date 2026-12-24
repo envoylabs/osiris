@@ -68,6 +68,7 @@ fn run_stop_resetting(p: &Project, seat: &str, resets_at: Option<u64>) {
             status: Some(0),
             usage: None,
             resets_at,
+            ended_at: None,
         },
     )
     .unwrap();

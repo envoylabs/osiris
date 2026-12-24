@@ -266,7 +266,10 @@ pub struct Stopped {
     pub resets: Option<String>,
     /// For `usage_limit`: when its run stopped on the limit, in
     /// milliseconds since the Unix epoch, as the log's `run_stopped` of
-    /// that run records it: `resets` is the tool's words at that time,
+    /// that run records it (`stopped_at`): its `ended_at` for a stop
+    /// recorded after the run's process was gone, which is the last
+    /// change of the run's output, and otherwise the event's time, at
+    /// which the run ended. `resets` is the tool's words at that time,
     /// not a reading taken now. Null where the log records no stop of
     /// that run, and for any other reason.
     pub said_at: Option<u64>,
@@ -1337,17 +1340,25 @@ fn run_stop(
 }
 
 /// When `seat`'s latest run stopped, in milliseconds since the Unix
-/// epoch, as its `run_stopped` in the log `l` records it: `None` where
-/// the log records no stop since the seat's latest `run_started`, as
-/// for a run whose stop is not recorded yet, since an older stop is
-/// another run's.
+/// epoch, as its `run_stopped` in the log `l` records it: the run's end
+/// (`ended_at`) for a stop recorded after the run's process was gone,
+/// and otherwise the event's own time, which for a stop recorded as the
+/// run ended is that end. `None` where the log records no stop since the
+/// seat's latest `run_started`, as for a run whose stop is not recorded
+/// yet, since an older stop is another run's.
 pub fn stopped_at(l: &Loaded, seat: &AgentName) -> Option<u64> {
     let stop = crate::supervise::latest_stop(&l.log, seat)?;
     let start = crate::supervise::latest_start(&l.log, seat);
-    (start.is_none_or(|start| stop > start))
+    let e = (start.is_none_or(|start| stop > start))
         .then(|| l.event(stop))
-        .flatten()
-        .map(|e| e.at)
+        .flatten()?;
+    match e.structure {
+        Structure::RunStopped {
+            ended_at: Some(ended),
+            ..
+        } => Some(ended),
+        _ => Some(e.at),
+    }
 }
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits
