@@ -54,6 +54,14 @@ If a seat stops mid-item, use `ris status` to see what it holds and
 manual restart, run `ris up <seat>` after the limit resets. The seat
 resumes its item in the same worktree.
 
+Closing the lid or losing the network in the middle of step 2 loses
+nothing finished. `ris status` shows at once which seats no longer run,
+and says so where nothing is left to start them again; `ris up` starts
+them again, each with what it had in hand, and a cut hand-over is
+asked for again with `ris done`, except one cut in the rebase before
+its merge, which `ris done` refuses until that rebase is aborted
+(I-694).
+
 Osiris ships skills for onboarding a project, writing a decision for
 review, reviewing code, simplifying it and reviewing its security.
 `ris skill` lists them, and `ris skill --install` writes them into the skills folder of

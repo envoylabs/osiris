@@ -608,7 +608,6 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
         .agents
         .iter()
         .map(|(name, cfg)| {
-            // A run stays running here until its stop is recorded.
             let Position {
                 claim,
                 claim_state,
@@ -617,7 +616,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 stopped,
                 next,
                 work,
-            } = position(p, l, &beside, name, cfg, &|_| true);
+            } = position(p, l, &beside, name, cfg);
             let adapter = crate::adapter::named(cfg.runner.as_deref());
             // Its own worktree if it writes and has one, whatever that
             // has checked out. Otherwise an auditor, an advisor, and a
@@ -761,19 +760,20 @@ struct Position {
 }
 
 /// The position of the seat `name`, bound as `cfg` says. It is running
-/// where the log has a run of its started and not stopped and `alive`
-/// says that run still has its process; a view that takes the log's
-/// word alone gives an `alive` that is always true.
+/// where the log has a run of its started and not stopped and that run
+/// still has its process ([`run_alive`]). A run whose process is gone
+/// stays in the log as running until a supervisor records its stop, and
+/// a machine cut off may have none; here it is a seat that stopped, with
+/// the reason its run file gives.
 fn position(
     p: &Project,
     l: &Loaded,
     beside: &Beside,
     name: &str,
     cfg: &crate::config::AgentConfig,
-    alive: &dyn Fn(&str) -> bool,
 ) -> Position {
     let (claim, claim_state) = in_hand_of(l, name).unzip();
-    let running = l.state.running.contains_key(&AgentName(name.to_owned())) && alive(name);
+    let running = l.state.running.contains_key(&AgentName(name.to_owned())) && run_alive(p, name);
     let activity = running
         .then(|| {
             activity(
@@ -1323,7 +1323,7 @@ pub fn reads(p: &Project, l: &Loaded) -> Reads {
         .filter(|seat| run_alive(p, &seat.0))
         .cloned()
         .collect();
-    let seats = summary_seats(p, l, &|seat| run_alive(p, seat));
+    let seats = summary_seats(p, l);
     // As the close reads it: the review stands at the tip now.
     let reviewed = crate::review::stands(l, crate::review::tip(p, l).as_ref());
     Reads {
@@ -1353,17 +1353,8 @@ pub fn in_hand_of(l: &Loaded, seat: &str) -> Option<(String, &'static str)> {
 /// the command that brings it back, and the work its commands left
 /// running apart from them. Read from the configuration, the log, the
 /// seats' run files and the workers' records under `.osiris`, with no
-/// call to git.
-///
-/// `alive` says whether a seat's run still has its process. A run
-/// whose process is gone stays in the log as running until `ris up`
-/// clears it; here it is a seat that stopped, with the reason its run
-/// file gives.
-pub fn summary_seats(
-    p: &Project,
-    l: &Loaded,
-    alive: &dyn Fn(&str) -> bool,
-) -> Vec<crate::schema::SummarySeat> {
+/// call to git. A seat is running as [`position`] says.
+pub fn summary_seats(p: &Project, l: &Loaded) -> Vec<crate::schema::SummarySeat> {
     let beside = beside(p, l);
     p.config
         .agents
@@ -1377,7 +1368,7 @@ pub fn summary_seats(
                 stopped,
                 next,
                 work,
-            } = position(p, l, &beside, name, cfg, alive);
+            } = position(p, l, &beside, name, cfg);
             crate::schema::SummarySeat {
                 seat: name.clone(),
                 role: cfg.role,

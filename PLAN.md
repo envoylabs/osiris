@@ -60,6 +60,30 @@ assumptions through a manifest.
    Final facts change only by an explicit new decision that supersedes
    them, never by being edited in place.
 
+4. **An interruption is an ordinary event, and ris comes back from one
+   by itself.** A person working with seats closes the machine's lid at
+   the end of a day or for a meeting, and loses the network while
+   travelling, while seats are in the middle of runs, builds and
+   merges. Any process ris starts or is run by can be cut at any
+   moment: the agent tool, a check, a command of ris, the process that
+   started a run. After a cut:
+   - nothing finished is lost;
+   - `ris status` tells the truth about every seat with nothing done by
+     the person first: a run whose process is gone is not running, and
+     where no supervisor is left to start a seat again, it says so;
+   - a seat started again reads what it has in hand and what comes
+     next; and
+   - the command that was cut, run again, comes to the same end.
+
+   Nothing that records the end of a process is trusted to run, since a
+   cut process records nothing: what reads a seat's state asks the
+   operating system whether the process holding the run is still there,
+   and the supervisor records the stop of a run, or the leaving of a
+   merge, whose process is gone. `crates/ris/tests/cut.rs` cuts a seat's
+   work at each point it passes and holds the four statements there; a
+   point where one does not yet hold is listed in it with the item that
+   fixes it, and the list only shrinks.
+
 ## The cost model
 
 The model is an anchoring design's: one commitment per window covers

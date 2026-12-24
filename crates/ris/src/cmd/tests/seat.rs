@@ -547,6 +547,65 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
     assert!(faults(&p).is_empty());
 }
 
+/// A run the log has started and not stopped is running in `ris status`
+/// only while its run lock is owned: with the lock let go of, as when
+/// the run's process is gone and no supervisor has recorded its stop,
+/// the seat is not running and says why it stopped: its run file, cut
+/// off empty, holds no result.
+#[test]
+fn a_run_whose_lock_is_not_owned_is_not_running() {
+    use crate::cmd::own;
+    use ris::status::StopReason;
+    use ris_core::command::Command;
+    use ris_core::ids::{Actor, AgentName};
+    let p = own::project("seat-run-gone");
+    own::open(&p, "cut");
+    let runner = p.text("runner", "claude").unwrap();
+    own::run(
+        &p,
+        &Command::RunStart {
+            seat: AgentName("heron".to_owned()),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+        },
+    );
+    let started = p.load().unwrap().state.running[&AgentName("heron".to_owned())];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(ris::runner::run_file(&runs, "heron", started), "").unwrap();
+    let heron = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .unwrap()
+    };
+    let held = ris::lock::own(&ris::status::run_lock_file(&p, "heron"))
+        .unwrap()
+        .unwrap();
+    let live = heron(&p);
+    assert!(live.running, "{live:?}");
+    assert!(live.stopped.is_none(), "{live:?}");
+
+    ris::lock::let_go(held).unwrap();
+    let gone = heron(&p);
+    assert!(!gone.running, "{gone:?}");
+    assert_eq!(
+        gone.stopped.map(|s| s.reason),
+        Some(StopReason::NoResult),
+        "the log still has the run started, and its stop is read from its file"
+    );
+    assert!(
+        p.load()
+            .unwrap()
+            .state
+            .running
+            .contains_key(&AgentName("heron".to_owned()))
+    );
+}
+
 /// The person adds a seat, its lines written after the rest with the
 /// comments kept; a seat is refused one, as is a name the file has and
 /// a role there is none of. A name the log has seen is never given to

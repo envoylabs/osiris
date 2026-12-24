@@ -342,7 +342,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   a paused seat goes before it stops, as `ris down` was given it:
   `claim`, `commit` or `now`; null where it is not paused), `finishing`
   (brought up by `ris up --finish` and its run not yet stopped),
-  `running` and `activity`: for a running seat with a run
+  `running` (its agent is running now; a run whose process is gone is
+  not running, though its stop is not yet recorded) and `activity`: for
+  a running seat with a run
   file, `last` (what it last ran or said, or null), `quiet_seconds`
   since its output last changed, and `stuck` (quiet for longer than
   `[runner] quiet_after_seconds`); null otherwise; and `faults`, the
