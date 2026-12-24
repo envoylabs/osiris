@@ -360,6 +360,15 @@ fn up_says_whether_the_machine_is_kept_awake_and_names_the_key() {
          next: install it, or name another program as `keep_awake_with` under [runner] in \
          .osiris/config.toml; `keep_awake = false` leaves this line out"
     );
+    // A program named by a path is looked for there and not on PATH,
+    // and the line says so.
+    assert_eq!(
+        awake_said(&Kept::Missing("tools/guard".to_owned())).unwrap(),
+        "the machine is not kept awake: `tools/guard`, which guards against idle sleep, is \
+         not found, so a machine left alone may sleep in the middle of the work\n  \
+         next: install it, or name another program as `keep_awake_with` under [runner] in \
+         .osiris/config.toml; `keep_awake = false` leaves this line out"
+    );
 }
 
 /// Once a seat's agent is running, `ris up` names how to watch the

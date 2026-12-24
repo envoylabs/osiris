@@ -176,16 +176,33 @@ fn programs_in(command: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether `program` names a path, which is looked for where it says,
+/// and not a bare name, which is looked for on PATH.
+fn is_path(program: &str) -> bool {
+    program.contains('/')
+}
+
 /// Whether `program` is found: a path that exists, or a name in one of
 /// the directories of `path` (PATH as a seat inherits it).
 pub fn on_path(program: &str, path: Option<&str>) -> bool {
-    if program.contains('/') {
+    if is_path(program) {
         return Path::new(program).exists();
     }
     let Some(path) = path else {
         return false;
     };
     std::env::split_paths(path).any(|d| d.join(program).is_file())
+}
+
+/// Why a `program` that [`on_path`] did not find was not found, as a
+/// line says it after "is": a path is not where it says, and a bare name
+/// is not on PATH.
+pub fn not_found(program: &str) -> &'static str {
+    if is_path(program) {
+        "not found"
+    } else {
+        "not on PATH"
+    }
 }
 
 /// Whether a `[runner] write` entry covers `need`: the same path or a

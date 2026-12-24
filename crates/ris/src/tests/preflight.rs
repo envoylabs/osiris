@@ -66,6 +66,24 @@ fn a_cargo_check_needs_its_caches_and_the_registry() {
     );
 }
 
+/// A program is looked for where its name says: a path where it is, a
+/// bare name on PATH, and the cause given for one not found is the one
+/// that applies.
+#[test]
+fn a_path_is_looked_for_where_it_says_and_a_bare_name_on_path() {
+    let (dir, path) = path_with("where-looked-for", "tool");
+    let there = dir.join("tool");
+    let absent = dir.join("no-such-tool");
+    assert!(on_path("tool", Some(&path)));
+    assert!(!on_path("tool", None));
+    // A path is found with no PATH at all, and is not looked for on one.
+    assert!(on_path(there.to_str().unwrap(), None));
+    assert!(!on_path(absent.to_str().unwrap(), Some(&path)));
+    assert_eq!(not_found("no-such-tool"), "not on PATH");
+    assert_eq!(not_found(absent.to_str().unwrap()), "not found");
+    assert_eq!(not_found("tools/guard"), "not found");
+}
+
 #[test]
 fn a_program_not_on_path_is_named() {
     let c = checks("[checks.lint]\ncommand = \"RUST_LOG=off nosuchtool --check\"\n");

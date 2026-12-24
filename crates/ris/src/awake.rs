@@ -98,6 +98,17 @@ pub fn kept_here(runner: &RunnerConfig) -> Kept {
     kept(runner, std::env::consts::OS, path.as_deref())
 }
 
+/// What `guard` is run with for the process whose id is `process`: its
+/// own arguments and then the id.
+fn arguments(guard: &Guard, process: u32) -> Vec<String> {
+    guard
+        .args
+        .iter()
+        .cloned()
+        .chain([process.to_string()])
+        .collect()
+}
+
 /// Start `guard` for the process whose id is `process`. It reads and
 /// prints nothing, and is reaped by a thread of its own when it ends,
 /// which is once that process is gone.
@@ -105,8 +116,7 @@ pub fn hold(guard: &Guard, process: u32) -> std::io::Result<()> {
     // Mutable by interface: `std::process::Child` is waited on, by
     // `wait`, through `&mut self`.
     let mut child = Command::new(&guard.program)
-        .args(&guard.args)
-        .arg(process.to_string())
+        .args(arguments(guard, process))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

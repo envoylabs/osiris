@@ -1,4 +1,4 @@
-use super::{Guard, Kept, hold, kept, of_system};
+use super::{Guard, Kept, arguments, hold, kept, of_system};
 use crate::config::RunnerConfig;
 
 /// A runner table with the two keys of the guard as given, and the rest
@@ -27,6 +27,14 @@ fn path_with_caffeinate(test: &str) -> String {
     dir.to_str().unwrap().to_owned()
 }
 
+/// A file of the test's own, by its path, as the program a
+/// configuration names for the guard: it is looked for and not run.
+fn named_program(test: &str) -> String {
+    let at = crate::scratch::dir(&format!("awake-named-{test}")).join("guard");
+    std::fs::write(&at, "").unwrap();
+    at.to_str().unwrap().to_owned()
+}
+
 #[test]
 fn macos_has_a_guard_and_a_system_ris_has_no_adapter_for_has_none() {
     assert_eq!(of_system("macos"), Some(caffeinate("caffeinate")));
@@ -49,23 +57,22 @@ fn a_configuration_that_says_nothing_keeps_the_machine_awake() {
 fn the_key_turns_the_guard_off_whatever_else_is_there() {
     let path = path_with_caffeinate("off");
     assert_eq!(kept(&runner(false, None), "macos", Some(&path)), Kept::Off);
-    assert_eq!(
-        kept(&runner(false, Some("/bin/sh")), "linux", None),
-        Kept::Off
-    );
+    let named = named_program("off");
+    assert_eq!(kept(&runner(false, Some(&named)), "linux", None), Kept::Off);
 }
 
 #[test]
 fn a_system_with_no_adapter_is_not_kept_awake_unless_a_program_is_named() {
     assert_eq!(kept(&runner(true, None), "linux", None), Kept::NoGuard);
     // A named program is run as caffeinate is, on any system.
+    let named = named_program("named");
     assert_eq!(
-        kept(&runner(true, Some("/bin/sh")), "linux", None),
-        Kept::By(caffeinate("/bin/sh"))
+        kept(&runner(true, Some(&named)), "linux", None),
+        Kept::By(caffeinate(&named))
     );
     assert_eq!(
-        kept(&runner(true, Some("/bin/sh")), "macos", None),
-        Kept::By(caffeinate("/bin/sh"))
+        kept(&runner(true, Some(&named)), "macos", None),
+        Kept::By(caffeinate(&named))
     );
 }
 
@@ -87,28 +94,15 @@ fn a_guard_whose_program_is_not_found_is_named_as_missing() {
     );
 }
 
-/// The guard is started with its arguments and then the process's id.
-/// The stand-in is the shell, which writes the arguments it was given
-/// after its own to the file the test names.
+/// The guard is run with its arguments and then the process's id. That
+/// a guard started is given them is a process's to show, and
+/// `tests/awake.rs` shows it with a stand-in.
 #[test]
-fn the_guard_is_started_with_its_arguments_and_the_id_of_the_process() {
-    let dir = crate::scratch::dir("awake-hold");
-    let given = dir.join("given");
-    let guard = Guard {
-        program: "/bin/sh".to_owned(),
-        args: vec![
-            "-c".to_owned(),
-            "printf '%s\\n' \"$*\" > \"$0.part\" && mv \"$0.part\" \"$0\"".to_owned(),
-            given.to_str().unwrap().to_owned(),
-            "-i".to_owned(),
-            "-w".to_owned(),
-        ],
-    };
-    hold(&guard, 4321).unwrap();
-    let said = crate::until::until_some("the stand-in guard to write its arguments", || {
-        std::fs::read_to_string(&given).ok()
-    });
-    assert_eq!(said, "-i -w 4321\n");
+fn the_guard_is_run_with_its_arguments_and_then_the_id_of_the_process() {
+    assert_eq!(
+        arguments(&caffeinate("caffeinate"), 4321),
+        ["-i", "-w", "4321"]
+    );
 }
 
 #[test]

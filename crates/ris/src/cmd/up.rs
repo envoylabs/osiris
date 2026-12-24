@@ -249,8 +249,11 @@ fn tools_missing_said(absent: &[ToolMissing]) -> String {
         .iter()
         .map(|m| {
             format!(
-                "seat {} has runner = \"{}\", whose program `{}` is not on PATH\n",
-                m.seat, m.runner, m.program
+                "seat {} has runner = \"{}\", whose program `{}` is {}\n",
+                m.seat,
+                m.runner,
+                m.program,
+                ris::preflight::not_found(&m.program)
             )
         })
         .collect();
@@ -355,9 +358,10 @@ fn awake_said(kept: &ris::awake::Kept) -> Option<String> {
         ),
         Kept::Missing(program) => Some(format!(
             "the machine is not kept awake: `{program}`, which guards against idle sleep, is \
-             not on PATH, so a machine left alone may sleep in the middle of the work\n  \
+             {}, so a machine left alone may sleep in the middle of the work\n  \
              next: install it, or name another program as `keep_awake_with` under [runner] in \
-             .osiris/config.toml; `keep_awake = false` leaves this line out"
+             .osiris/config.toml; `keep_awake = false` leaves this line out",
+            ris::preflight::not_found(program)
         )),
     }
 }
