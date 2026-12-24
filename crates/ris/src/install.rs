@@ -60,8 +60,7 @@ pub fn last_merged(log: &[Event]) -> Option<(ItemId, String)> {
 
 /// `~/x` with the home directory in front; anything else as it is.
 fn expand(path: &str) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    crate::home::expanded(path, home.as_deref())
+    crate::home::expanded(path, crate::home::dir().as_deref())
 }
 
 /// Where an installation's files live.

@@ -163,7 +163,7 @@ impl Adapter for Codex {
     /// directory is read from the environment, to write a `~/` path of
     /// `[runner] write` as the absolute path the tool documents.
     fn args(&self, inputs: &Inputs) -> Vec<String> {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let home = crate::home::dir();
         let limits = profile(
             inputs.role.writes(),
             inputs.write,
@@ -234,7 +234,7 @@ impl Adapter for Codex {
     fn setup_undoes_limits(&self) -> Vec<String> {
         let home = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codex")));
+            .or_else(|| crate::home::dir().map(|h| h.join(".codex")));
         home.and_then(|h| std::fs::read_to_string(h.join("config.toml")).ok())
             .map(|text| limits_undone_by(&text))
             .unwrap_or_default()

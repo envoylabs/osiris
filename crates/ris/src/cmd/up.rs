@@ -144,11 +144,11 @@ pub(crate) fn up(
 /// the home directory is unknown or a folder cannot be read: `ris skill
 /// --install --check` says why.
 fn skills_behind(p: &Project) -> Vec<ris::skills::ToolSkills> {
-    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else {
+    let Some(home) = ris::home::dir() else {
         return Vec::new();
     };
     let path = std::env::var("PATH").ok();
-    ris::skills::check(Path::new(&home), &p.config.runner, path.as_deref())
+    ris::skills::check(&home, &p.config.runner, path.as_deref())
         .map(|tools| {
             tools
                 .into_iter()

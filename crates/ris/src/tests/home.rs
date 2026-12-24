@@ -24,3 +24,23 @@ fn with_no_home_directory_the_path_is_not_written_out() {
     assert_eq!(under("~/.cargo", None), None);
     assert_eq!(expanded("~/.cargo", None), PathBuf::from("~/.cargo"));
 }
+
+/// Only where the path names a directory is a bare `~` the home
+/// directory; every other path is as `under` gives it.
+#[test]
+fn a_bare_tilde_is_the_home_directory_where_a_directory_is_named() {
+    let home = Path::new("/h");
+    assert_eq!(at_or_under("~", Some(home)), Some("/h".into()));
+    assert_eq!(at_or_under("~", None), None);
+    assert_eq!(at_or_under("~/.npm", Some(home)), Some("/h/.npm".into()));
+    assert_eq!(at_or_under("~/.npm", None), None);
+    assert_eq!(at_or_under("/opt/x", None), Some("/opt/x".into()));
+}
+
+/// `HOME` unset, or set to nothing, names no home directory.
+#[test]
+fn home_unset_or_empty_names_no_directory() {
+    assert_eq!(named(None), None);
+    assert_eq!(named(Some("".into())), None);
+    assert_eq!(named(Some("/h".into())), Some(PathBuf::from("/h")));
+}

@@ -96,7 +96,7 @@ pub enum Missing {
 
 /// What the writing seats would lack, in check order, each once.
 pub fn check(checks: &ChecksConfig, runner: &RunnerConfig, path: Option<&str>) -> Vec<Missing> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::home::dir();
     let tools = tools();
     checks
         .checks
@@ -197,11 +197,9 @@ fn covers(allowed: &str, need: &str, home: Option<&Path>) -> bool {
             .trim_end_matches("/**")
             .trim_end_matches("/*")
             .trim_end_matches('/');
-        // A bare `~` is the home directory too, here alone.
-        match s {
-            "~" => home.map(Path::to_path_buf),
-            _ => crate::home::under(s, home),
-        }
+        // An entry names a directory, so a bare `~` is the home
+        // directory, here alone.
+        crate::home::at_or_under(s, home)
     };
     // Compared as written when there is no home directory to expand.
     match (expand(allowed), expand(need)) {
