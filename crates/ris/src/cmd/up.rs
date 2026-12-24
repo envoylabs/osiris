@@ -49,7 +49,7 @@ pub(crate) fn up(
     // A seat that cannot would find out mid-item, unattended.
     if seats
         .iter()
-        .any(|s| p.config.agents[s].start && p.config.agents[s].role.writes())
+        .any(|s| ris::config::started(&p.config.agents, s).is_some_and(|c| c.role.writes()))
     {
         let missing = preflight(p);
         if !missing.is_empty() {
@@ -164,7 +164,7 @@ fn skills_behind(p: &Project) -> Vec<ris::skills::ToolSkills> {
 }
 
 fn by_start(p: &Project, seats: impl Iterator<Item = String>) -> (Vec<String>, Vec<String>) {
-    seats.partition(|seat| p.config.agents[seat].start)
+    seats.partition(|seat| ris::config::started(&p.config.agents, seat).is_some())
 }
 
 /// The seats a command is for: those `named`, each of which must be a

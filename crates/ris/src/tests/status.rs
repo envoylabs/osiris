@@ -1368,15 +1368,9 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
 /// seat, and an attended one, which `ris up` does not start, none.
 #[test]
 fn only_a_stopped_seat_ris_up_starts_is_given_the_command_that_starts_it() {
-    let started: crate::config::AgentConfig = toml::from_str("role = \"builder\"").unwrap();
-    let attended: crate::config::AgentConfig =
-        toml::from_str("role = \"builder\"\nstart = false").unwrap();
-    assert_eq!(
-        next_of("rook", false, &started).as_deref(),
-        Some("ris up rook")
-    );
-    assert_eq!(next_of("rook", true, &started), None);
-    assert_eq!(next_of("rook", false, &attended), None);
+    assert_eq!(next_of("rook", false, true).as_deref(), Some("ris up rook"));
+    assert_eq!(next_of("rook", true, true), None);
+    assert_eq!(next_of("rook", false, false), None);
 }
 
 /// The supervisor's line: running; not running while a seat is due,

@@ -815,7 +815,7 @@ fn position(
         running,
         activity,
         stopped,
-        next: next_of(name, running, cfg),
+        next: next_of(name, running, started(p, name)),
         work: work_of(
             &beside.work,
             beside.holder.as_ref(),
@@ -1410,7 +1410,7 @@ pub fn summary_seats(p: &Project, l: &Loaded) -> Vec<crate::schema::SummarySeat>
                 running,
                 activity,
                 stopped,
-                attended: !cfg.start,
+                attended: !started(p, name),
                 next,
                 merge_line: merge_waits(&p.root, &beside.line, name, beside.now_millis),
                 claim,
@@ -1430,11 +1430,16 @@ fn in_hand_words(item: &str, state: Option<&str>) -> String {
     }
 }
 
+/// Whether `ris up` starts the seat `name`, as `config::started` says.
+fn started(p: &Project, name: &str) -> bool {
+    crate::config::started(&p.config.agents, name).is_some()
+}
+
 /// The command that starts the seat `name` when it is not running;
-/// `None` while it runs, and for an attended seat, since `ris up`
-/// starts none: the person runs it.
-fn next_of(name: &str, running: bool, cfg: &crate::config::AgentConfig) -> Option<String> {
-    (!running && cfg.start).then(|| format!("ris up {name}"))
+/// `None` while it runs, and for an attended seat (`started` false),
+/// since `ris up` starts none: the person runs it.
+fn next_of(name: &str, running: bool, started: bool) -> Option<String> {
+    (!running && started).then(|| format!("ris up {name}"))
 }
 
 /// What to do for `seat`, stopped with work ready for it, `next` being
