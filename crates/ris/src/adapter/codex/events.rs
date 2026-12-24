@@ -64,7 +64,7 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
 
-use crate::adapter::{ItemCall, item_calls, json_lines, once_by_id, tool_line};
+use crate::adapter::{ItemCall, Record, item_calls, json_lines, once_by_id, tool_line};
 
 use crate::drill::{COMMAND_TOOL, EDIT_TOOL, ToolUse, WEB_SEARCH_TOOL};
 use crate::runner::RunEnd;
@@ -97,6 +97,23 @@ pub fn render_line(line: &str) -> Option<String> {
         Shown::Text(text) => Some(text),
         Shown::Hidden => None,
         Shown::AsPrinted => Some(line.to_owned()),
+    }
+}
+
+/// What one line of the tool's events is: a completed `agent_message`
+/// item is what the agent said, its `text`; the end of a turn, completed
+/// or failed, ends the run; anything else is other.
+pub fn record(line: &str) -> Record {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Record::Other;
+    };
+    match v["type"].as_str() {
+        Some("turn.completed" | "turn.failed") => Record::End,
+        Some("item.completed") if v["item"]["type"] == "agent_message" => v["item"]["text"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .map_or(Record::Other, |t| Record::Said(t.to_owned())),
+        _ => Record::Other,
     }
 }
 

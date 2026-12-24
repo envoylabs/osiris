@@ -792,7 +792,7 @@ fn summary_says_when_no_seat_is_running() {
         .unwrap()
         .clone();
     assert_eq!(rook["running"], false, "{rook}");
-    assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
+    assert_eq!(rook["stopped"]["reason"], "no_result", "{rook}");
     assert_eq!(rook["next"], "ris up rook", "{rook}");
     assert_eq!(v["data"]["supervisor"]["alive"], false);
     assert_eq!(v["data"]["supervisor"]["due"], true);
@@ -928,15 +928,24 @@ fn status_says_why_each_stopped_seat_stopped() {
     };
     assert_eq!(
         stopped("rook"),
-        serde_json::json!({"reason": "usage_limit", "resets": "3:20am (UTC)", "ready": [], "waits_on": []})
+        serde_json::json!({
+            "reason": "usage_limit", "words": "usage limit, resets 3:20am (UTC)",
+            "resets": "3:20am (UTC)", "ready": [], "waits_on": [], "last": null
+        })
     );
     assert_eq!(
         stopped("heron"),
-        serde_json::json!({"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []})
+        serde_json::json!({
+            "reason": "nothing_left", "words": "nothing left to claim",
+            "resets": null, "ready": [], "waits_on": [], "last": null
+        })
     );
     assert_eq!(
         stopped("wren"),
-        serde_json::json!({"reason": "ended", "resets": null, "ready": [], "waits_on": []})
+        serde_json::json!({
+            "reason": "no_result", "words": "cut off before its agent tool reported a result",
+            "resets": null, "ready": [], "waits_on": [], "last": null
+        })
     );
     // The summary carries the same stops.
     let summary = rig.ris(None, &["--json", "summary"]).stdout;

@@ -88,7 +88,8 @@ fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open(
         StopReason::UsageLimit,
         StopReason::SetupFault,
         StopReason::Paused,
-        StopReason::Ended,
+        StopReason::NoResult,
+        StopReason::Error,
         StopReason::Waiting,
     ] {
         assert!(!waits_after(reason, true), "{reason:?}");

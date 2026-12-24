@@ -419,7 +419,7 @@ fn a_seat_on_the_second_tool_runs_under_a_profile_of_its_limits() {
         .find(|s| s["seat"] == "rook")
         .unwrap()
         .clone();
-    assert_eq!(rook["stopped"]["reason"], "ended", "{rook}");
+    assert_eq!(rook["stopped"]["reason"], "no_result", "{rook}");
     fs::write(&config, was).unwrap();
 
     // An auditor never writes the tree: its directory is not writable,

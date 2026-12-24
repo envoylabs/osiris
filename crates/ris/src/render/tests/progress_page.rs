@@ -100,7 +100,7 @@ fn first() -> Value {
                             "merging_seconds": 240},
              "work": []},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
-             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "resets": null, "ready": [], "waits_on": []},
+             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "words": "nothing left to claim", "resets": null, "ready": [], "waits_on": [], "last": null},
              "attended": false, "next": "ris up wren", "merge_line": null, "work": []}
         ],
         "decisions": [
@@ -195,7 +195,7 @@ fn work_ready() -> Value {
         .chain([json!({
             "seat": "rook", "role": "builder", "running": false, "claim": null,
             "claim_state": null, "activity": null,
-            "stopped": {"reason": "work_ready", "resets": null, "ready": ["I-6", "I-7"], "waits_on": []},
+            "stopped": {"reason": "work_ready", "words": "work ready for it: I-6, I-7", "resets": null, "ready": ["I-6", "I-7"], "waits_on": [], "last": null},
             "attended": false, "next": "ris up rook", "merge_line": null, "work": []
         })])
         .collect();
@@ -246,7 +246,7 @@ fn stopped_checking(check: crate::schema::RunningCheck) -> Value {
         ("claim_state", json!("done")),
         (
             "stopped",
-            json!({"reason": "holding", "resets": null, "ready": [], "waits_on": []}),
+            json!({"reason": "holding", "words": "finished with an item in hand", "resets": null, "ready": [], "waits_on": [], "last": {"text": "→ Bash ris done I-3", "own_words": false}}),
         ),
     ]
     .into_iter()
@@ -351,6 +351,33 @@ fn the_page_draws_the_phase_the_tree_the_seats_the_decisions_the_checks_and_the_
         ready["seats"][2],
         "rook builder stopped: work ready for it: I-6, I-7, idle; ris up rook"
     );
+    // The words drawn for a stop are the status's own, as its JSON
+    // gives them, for a run cut off, one that failed and one that
+    // finished with an item in hand, which read apart; and for a wait.
+    use crate::status::{StopReason, Stopped};
+    for reason in [
+        StopReason::NoResult,
+        StopReason::Error,
+        StopReason::Holding,
+        StopReason::Waiting,
+    ] {
+        let st = Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+        let doc = set(
+            &work_ready(),
+            "/seats/2/stopped",
+            serde_json::to_value(&st).unwrap(),
+        );
+        let shown = if reason == StopReason::Waiting {
+            st.words.clone()
+        } else {
+            format!("stopped: {}", st.words)
+        };
+        assert_eq!(
+            run(&doc).state()["seats"][2],
+            format!("rook builder {shown}, idle; ris up rook"),
+            "{reason:?}"
+        );
+    }
 
     let failed = s["failed"].as_array().unwrap();
     assert!(

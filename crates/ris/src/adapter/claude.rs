@@ -10,7 +10,7 @@ use ris_core::ids::ItemId;
 use itertools::Itertools;
 use serde_json::{Value, json};
 
-use super::{Adapter, Inputs, Used, json_lines, tool_line};
+use super::{Adapter, Inputs, Record, Used, json_lines, tool_line};
 
 mod usage;
 use crate::config::{ChecksConfig, Role, RunnerConfig};
@@ -62,6 +62,10 @@ impl Adapter for Claude {
 
     fn render_line(&self, line: &str) -> Option<String> {
         render_line(line)
+    }
+
+    fn record(&self, line: &str) -> Record {
+        record(line)
     }
 
     fn run_end(&self, text: &str) -> RunEnd {
@@ -298,6 +302,31 @@ pub fn render_line(line: &str) -> Option<String> {
         Some("user" | "system") => None,
         Some("rate_limit_event") => rate_limit(&v["rate_limit_info"]),
         _ => Some(line.to_owned()),
+    }
+}
+
+/// What one line of Claude Code's stream JSON is: an `assistant`
+/// message whose blocks hold text and no `tool_use` is what the agent
+/// said, its text blocks joined; a `result` ends the run; anything else
+/// is other.
+pub fn record(line: &str) -> Record {
+    let Ok(v) = serde_json::from_str::<Value>(line) else {
+        return Record::Other;
+    };
+    match v["type"].as_str() {
+        Some("result") => Record::End,
+        Some("assistant") if !blocks(&v["message"]).any(|c| c["type"] == "tool_use") => {
+            let said: Vec<&str> = blocks(&v["message"])
+                .filter(|c| c["type"] == "text")
+                .filter_map(|c| c["text"].as_str())
+                .collect();
+            if said.is_empty() {
+                Record::Other
+            } else {
+                Record::Said(said.join("\n"))
+            }
+        }
+        _ => Record::Other,
     }
 }
 

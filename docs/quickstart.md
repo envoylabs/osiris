@@ -627,8 +627,14 @@ claim, work ready for it (its run finished holding nothing while the
 open phase has items it could claim, which it names, with `ris logs
 <seat>` to see why and `ris up <seat>` to start it again), finished
 with an item in hand, paused by the person, a setup fault, the agent
-tool's usage limit (with the time it resets, when the tool says), or
-ended for any other ending, read from how its last run ended.
+tool's usage limit (with the time it resets, when the tool says), cut
+off before the agent tool reported a result (killed, or the tool did
+not start), or an error the agent tool reported, read from how its last
+run ended. Beneath that it shows the last line of the run: the start of
+what the seat last said, in quotes, or what it last did. It says too
+whether anything starts the seat again: a seat that waits for more
+starts again by itself while `ris up`'s supervisor runs; any other
+stopped seat is started again by nothing but the command it names.
 
 If a builder hits a usage limit, check `ris summary` for the restart
 command. When it says to start the seat after the reset, run

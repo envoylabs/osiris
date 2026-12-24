@@ -149,17 +149,135 @@ fn a_stop_s_reason_is_written_in_json_as_its_word() {
         (StopReason::WorkReady, "work_ready"),
         (StopReason::NothingLeft, "nothing_left"),
         (StopReason::Holding, "holding"),
-        (StopReason::Ended, "ended"),
+        (StopReason::NoResult, "no_result"),
+        (StopReason::Error, "error"),
         (StopReason::Waiting, "waiting"),
     ] {
-        let st = Stopped {
-            reason,
-            resets: None,
-            ready: Vec::new(),
-            waits_on: Vec::new(),
-        };
-        assert_eq!(serde_json::to_value(&st).unwrap()["reason"], word);
+        let st = Stopped::new(reason, None, Vec::new(), Vec::new(), None);
+        let json = serde_json::to_value(&st).unwrap();
+        assert_eq!(json["reason"], word);
+        // The words every view shows are the JSON's, stated once.
+        assert_eq!(json["words"], st.words.as_str());
     }
+}
+
+/// A stop's words are its own for each reason: no two reasons are said
+/// alike, so a run cut off, a run that failed and a run that finished
+/// with an item in hand read apart.
+#[test]
+fn each_stop_reason_has_words_of_its_own() {
+    use itertools::Itertools;
+    let reasons = [
+        StopReason::UsageLimit,
+        StopReason::SetupFault,
+        StopReason::Paused,
+        StopReason::WorkReady,
+        StopReason::NothingLeft,
+        StopReason::Holding,
+        StopReason::NoResult,
+        StopReason::Error,
+        StopReason::Waiting,
+    ];
+    let words: Vec<String> = reasons
+        .iter()
+        .map(|r| Stopped::new(*r, None, Vec::new(), Vec::new(), None).words)
+        .collect();
+    assert_eq!(words.iter().unique().count(), reasons.len(), "{words:?}");
+    assert_eq!(
+        words[6..8],
+        [
+            "cut off before its agent tool reported a result",
+            "its agent tool reported an error"
+        ]
+    );
+}
+
+/// From run files the test writes: a run cut off with no result, a run
+/// that ended on an error and a run that finished holding an item each
+/// give their own reason and words, and the last line of the run
+/// beside it, leaving out the record that ended it; a closing message
+/// is the seat's own words, from its start.
+#[test]
+fn a_stop_read_from_its_run_file_has_its_reason_and_last_line() {
+    let dir = crate::scratch::dir("stop-of");
+    let claude = crate::adapter::named(Some("claude")).expect("the claude adapter");
+    let codex = crate::adapter::named(Some("codex")).expect("the codex adapter");
+    let said = |text: &str| {
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+            .to_string()
+    };
+    let tool = serde_json::json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": {"command": "cargo test"}}
+    ]}})
+    .to_string();
+    let result = |is_error: bool| {
+        serde_json::json!({"type": "result", "subtype": "x", "is_error": is_error, "result": "r"})
+            .to_string()
+    };
+    let cut_off = [said("Starting I-7."), tool.clone()].join("\n");
+    let failed = [tool.clone(), result(true)].join("\n");
+    let closing = said("I-7 waits on I-5, which has not merged.\nIts changes are put aside.");
+    let finished = [tool, closing, result(false)].join("\n");
+    let codex_finished = [
+        serde_json::json!({"type": "item.completed", "item": {"type": "agent_message", "text": "Done with I-7."}}).to_string(),
+        serde_json::json!({"type": "turn.completed"}).to_string(),
+    ]
+    .join("\n");
+    for (reads, output, holds, reason, last, own_words) in [
+        (
+            claude,
+            cut_off,
+            false,
+            StopReason::NoResult,
+            "→ Bash cargo test",
+            false,
+        ),
+        (
+            claude,
+            failed,
+            false,
+            StopReason::Error,
+            "→ Bash cargo test",
+            false,
+        ),
+        (
+            claude,
+            finished,
+            true,
+            StopReason::Holding,
+            "I-7 waits on I-5, which has not merged.",
+            true,
+        ),
+        (
+            codex,
+            codex_finished,
+            true,
+            StopReason::Holding,
+            "Done with I-7.",
+            true,
+        ),
+    ] {
+        std::fs::write(dir.join("rook-1.jsonl"), format!("{output}\n")).unwrap();
+        let st = stop_of(&dir, "rook", reads, false, false, holds, Vec::new()).unwrap();
+        assert_eq!(st.reason, reason, "{output}");
+        assert_eq!(
+            st.words,
+            Stopped::new(reason, None, Vec::new(), Vec::new(), None).words
+        );
+        assert_eq!(
+            st.last,
+            Some(crate::runner::LastLine {
+                text: last.into(),
+                own_words,
+            }),
+            "{output}"
+        );
+    }
+    // A run that said and did nothing has no last line.
+    std::fs::write(dir.join("rook-1.jsonl"), "").unwrap();
+    let st = stop_of(&dir, "rook", claude, false, false, false, Vec::new()).unwrap();
+    assert_eq!((st.reason, st.last), (StopReason::NoResult, None));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -202,18 +320,19 @@ fn a_stop_s_reason_is_the_first_that_holds() {
             .ready
             .is_empty()
     );
-    // Cut off: ended, held item or not.
+    // Cut off, and failed: each its own reason, held item or not.
     assert_eq!(
         reason(RunEnd::NoResult, false, false, true),
-        StopReason::Ended
+        StopReason::NoResult
     );
     assert_eq!(
         reason(RunEnd::NoResult, false, false, false),
-        StopReason::Ended
+        StopReason::NoResult
     );
+    assert_eq!(reason(RunEnd::Error, false, false, true), StopReason::Error);
     assert_eq!(
         reason(RunEnd::Error, false, false, false),
-        StopReason::Ended
+        StopReason::Error
     );
     // Only the limit carries a reset time.
     assert_eq!(
@@ -260,12 +379,13 @@ fn a_stopped_seat_says_why_beside_it() {
         running: false,
         activity: None,
         faults: Vec::new(),
-        stopped: Some(Stopped {
-            reason: StopReason::UsageLimit,
-            resets: Some("3:20am (UTC)".into()),
-            ready: Vec::new(),
-            waits_on: Vec::new(),
-        }),
+        stopped: Some(Stopped::new(
+            StopReason::UsageLimit,
+            Some("3:20am (UTC)".into()),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )),
         last_run: None,
         next: Some("ris up rook".into()),
         runner: "claude".into(),
@@ -277,7 +397,7 @@ fn a_stopped_seat_says_why_beside_it() {
         work: Vec::new(),
     };
     let text = seat_lines(&s, "../rook");
-    assert_eq!(text.lines().count(), 2, "{text}");
+    assert_eq!(text.lines().count(), 3, "{text}");
     // A seat on a tool that holds it otherwise says by what, a line
     // each beneath the one naming the tool.
     let held = Seat {
@@ -288,10 +408,10 @@ fn a_stopped_seat_says_why_beside_it() {
     };
     let said = seat_lines(&held, "../rook");
     let lines: Vec<&str> = said.lines().collect();
-    assert_eq!(lines.len(), 4, "{said}");
-    assert!(lines[1].trim_start().starts_with("on codex with"), "{said}");
-    assert_eq!(lines[2].trim_start(), "on codex: held by its sandbox");
-    assert_eq!(lines[3].trim_start(), "on codex: a beta feature");
+    assert_eq!(lines.len(), 5, "{said}");
+    assert!(lines[2].trim_start().starts_with("on codex with"), "{said}");
+    assert_eq!(lines[3].trim_start(), "on codex: held by its sandbox");
+    assert_eq!(lines[4].trim_start(), "on codex: a beta feature");
     assert!(
         text.lines()
             .next()
@@ -299,35 +419,81 @@ fn a_stopped_seat_says_why_beside_it() {
             .ends_with("idle  stopped: usage limit, resets 3:20am (UTC)"),
         "{text}"
     );
-    for (reason, words) in [
-        (StopReason::NothingLeft, "nothing left to claim"),
-        (StopReason::Paused, "paused by the person"),
-        (StopReason::SetupFault, "setup fault"),
-        (StopReason::Ended, "ended"),
+    // Beneath the first line, for every stop, what starts the seat
+    // again: nothing by itself, and the command with what comes first.
+    for (reason, words, next) in [
+        (
+            StopReason::UsageLimit,
+            "usage limit",
+            "`ris up rook` once the limit resets",
+        ),
+        (
+            StopReason::NothingLeft,
+            "nothing left to claim",
+            "`ris up rook` once there is more for it",
+        ),
+        (StopReason::Paused, "paused by the person", "`ris up rook`"),
+        (
+            StopReason::SetupFault,
+            "setup fault",
+            "`ris status` says what is missing: allow it in [runner], then `ris up rook`",
+        ),
+        (
+            StopReason::Holding,
+            "finished with an item in hand",
+            "`ris up rook` starts it again to finish what it holds",
+        ),
+        (
+            StopReason::NoResult,
+            "cut off before its agent tool reported a result",
+            "`ris logs rook` shows where it was cut off, `ris up rook` starts it again",
+        ),
+        (
+            StopReason::Error,
+            "its agent tool reported an error",
+            "`ris logs rook` shows the error, `ris up rook` starts it again",
+        ),
     ] {
         let s = Seat {
-            stopped: Some(Stopped {
-                reason,
-                resets: None,
-                ready: Vec::new(),
-                waits_on: Vec::new(),
-            }),
+            stopped: Some(Stopped::new(reason, None, Vec::new(), Vec::new(), None)),
             ..s.clone()
         };
         let text = seat_lines(&s, "../rook");
-        let first = text.lines().next().unwrap();
-        assert!(first.ends_with(&format!("stopped: {words}")), "{text}");
-        assert!(!text.contains("next:"), "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].ends_with(&format!("stopped: {words}")), "{text}");
+        assert_eq!(
+            lines[1].trim_start(),
+            format!("next: nothing starts it again by itself: {next}"),
+            "{text}"
+        );
     }
+    // A waiting seat starts again by itself, and its line says so.
+    let s = Seat {
+        stopped: Some(Stopped::new(
+            StopReason::Waiting,
+            None,
+            Vec::new(),
+            Vec::new(),
+            None,
+        )),
+        ..s.clone()
+    };
+    let text = seat_lines(&s, "../rook");
+    assert_eq!(
+        text.lines().nth(1).unwrap().trim_start(),
+        "next: it starts again by itself, or `ris up rook` starts it now",
+        "{text}"
+    );
 
     // Stopped with work ready: the work named, and beneath it what to do.
     let s = Seat {
-        stopped: Some(Stopped {
-            reason: StopReason::WorkReady,
-            resets: None,
-            ready: vec!["I-3".into(), "I-5".into()],
-            waits_on: Vec::new(),
-        }),
+        stopped: Some(Stopped::new(
+            StopReason::WorkReady,
+            None,
+            vec!["I-3".into(), "I-5".into()],
+            Vec::new(),
+            None,
+        )),
         ..s
     };
     let text = seat_lines(&s, "../rook");
@@ -339,12 +505,44 @@ fn a_stopped_seat_says_why_beside_it() {
     );
     assert_eq!(
         lines[1].trim_start(),
-        "next: `ris logs rook` shows why it stopped, `ris up rook` starts it again"
+        "next: nothing starts it again by itself: \
+         `ris logs rook` shows why it stopped, `ris up rook` starts it again"
     );
     // An attended seat is the person's to run: no command is given.
     let s = Seat { next: None, ..s };
     let text = seat_lines(&s, "../rook");
     assert!(!text.contains("next:"), "{text}");
+
+    // The last line of its run, beneath the first: what it said, marked
+    // as its own words, or what it did.
+    for (own_words, line) in [
+        (
+            true,
+            "last it said: \"I-7 waits on I-5, which has not merged\"",
+        ),
+        (false, "last before it stopped: → Bash cargo test"),
+    ] {
+        let last = crate::runner::LastLine {
+            text: if own_words {
+                "I-7 waits on I-5, which has not merged".into()
+            } else {
+                "→ Bash cargo test".into()
+            },
+            own_words,
+        };
+        let s = Seat {
+            stopped: Some(Stopped::new(
+                StopReason::Holding,
+                None,
+                Vec::new(),
+                Vec::new(),
+                Some(last),
+            )),
+            ..s.clone()
+        };
+        let text = seat_lines(&s, "../rook");
+        assert_eq!(text.lines().nth(1).unwrap().trim_start(), line, "{text}");
+    }
 
     let s = Seat { stopped: None, ..s };
     assert!(!seat_lines(&s, "../rook").contains("stopped"));
@@ -664,15 +862,13 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         claim: None,
         claim_state: None,
         activity: None,
-        stopped: stopped.map(|reason| Stopped {
-            reason,
-            resets: None,
-            ready: if reason == StopReason::WorkReady {
+        stopped: stopped.map(|reason| {
+            let ready = if reason == StopReason::WorkReady {
                 vec!["I-3".into()]
             } else {
                 Vec::new()
-            },
-            waits_on: Vec::new(),
+            };
+            Stopped::new(reason, None, ready, Vec::new(), None)
         }),
         attended: false,
         next: Some("ris up rook".into()),
@@ -682,29 +878,44 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     for (reason, line) in [
         (
             StopReason::UsageLimit,
-            "stopped: usage limit, idle; `ris up rook` once the limit resets",
+            "stopped: usage limit, idle; nothing starts it again by itself: \
+             `ris up rook` once the limit resets",
         ),
         (
             StopReason::SetupFault,
-            "stopped: setup fault, idle; `ris status` says what is missing: \
-             allow it in [runner], then `ris up rook`",
+            "stopped: setup fault, idle; nothing starts it again by itself: \
+             `ris status` says what is missing: allow it in [runner], then `ris up rook`",
         ),
         (
             StopReason::Paused,
-            "stopped: paused by the person, idle; `ris up rook`",
+            "stopped: paused by the person, idle; nothing starts it again by itself: \
+             `ris up rook`",
         ),
         (
             StopReason::WorkReady,
-            "stopped: work ready for it: I-3, idle; \
+            "stopped: work ready for it: I-3, idle; nothing starts it again by itself: \
              `ris logs rook` shows why it stopped, `ris up rook` starts it again",
         ),
         (
             StopReason::NothingLeft,
-            "stopped: nothing left to claim, idle; `ris up rook` once there is more for it",
+            "stopped: nothing left to claim, idle; nothing starts it again by itself: \
+             `ris up rook` once there is more for it",
         ),
         (
-            StopReason::Ended,
-            "stopped: ended, idle; `ris logs rook` shows how it ended, `ris up rook` starts it again",
+            StopReason::Holding,
+            "stopped: finished with an item in hand, idle; nothing starts it again by \
+             itself: `ris up rook` starts it again to finish what it holds",
+        ),
+        (
+            StopReason::NoResult,
+            "stopped: cut off before its agent tool reported a result, idle; nothing starts \
+             it again by itself: `ris logs rook` shows where it was cut off, `ris up rook` \
+             starts it again",
+        ),
+        (
+            StopReason::Error,
+            "stopped: its agent tool reported an error, idle; nothing starts it again by \
+             itself: `ris logs rook` shows the error, `ris up rook` starts it again",
         ),
         (
             StopReason::Waiting,
@@ -757,7 +968,8 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     );
 
     // Stopped with a done item not merged: on it, with its state, and
-    // the command that starts it again to finish it.
+    // that nothing starts it again by itself, and the command that does
+    // to finish it.
     let s = SummarySeat {
         claim: Some("I-7".into()),
         claim_state: Some("done"),
@@ -766,7 +978,7 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     assert_eq!(
         summary_line(&s),
         "rook       stopped: finished with an item in hand, on I-7 (done, not merged); \
-         `ris up rook` starts it again to finish what it holds"
+         nothing starts it again by itself: `ris up rook` starts it again to finish what it holds"
     );
 
     // Attended and not running: the person's to run, so no command.

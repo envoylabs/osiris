@@ -172,7 +172,7 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
     assert!(acts(&p).is_empty());
     run_stop(&p, "rook");
     assert_eq!(
-        plan_of(&p, Happened::Log, false, true, Some(StopReason::Ended)).acts,
+        plan_of(&p, Happened::Log, false, true, Some(StopReason::NoResult)).acts,
         []
     );
 
@@ -302,7 +302,7 @@ fn a_seat_that_stopped_for_want_of_work_is_started_for_work_new_to_it() {
     for reason in [
         StopReason::UsageLimit,
         StopReason::SetupFault,
-        StopReason::Ended,
+        StopReason::NoResult,
         StopReason::Paused,
     ] {
         assert!(
@@ -833,7 +833,7 @@ fn plan_handed(
 fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
     let p = handed_over("ends-after-work", 0);
     for happened in [Happened::Log, Happened::Time] {
-        let checks_run = plan_handed(&p, happened, StopReason::Ended, true, false);
+        let checks_run = plan_handed(&p, happened, StopReason::NoResult, true, false);
         assert!(!checks_run.end, "{happened:?}: {checks_run:?}");
         assert_eq!(checks_run.look_again, Some(RUN_LOOK), "{happened:?}");
     }
@@ -849,7 +849,7 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
     for happened in [Happened::Log, Happened::Time] {
         // Seen by the line alone, whether or not the seat's work is read
         // as running.
-        let in_line = plan_handed(&p, happened, StopReason::Ended, false, true);
+        let in_line = plan_handed(&p, happened, StopReason::NoResult, false, true);
         assert!(!in_line.end, "{happened:?}: {in_line:?}");
         assert!(in_line.acts.is_empty(), "{happened:?}: {in_line:?}");
     }
@@ -861,8 +861,8 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
         },
     )
     .unwrap();
-    assert!(!plan_handed(&p, Happened::Log, StopReason::Ended, true, false).end);
-    let ended = plan_handed(&p, Happened::Log, StopReason::Ended, false, false);
+    assert!(!plan_handed(&p, Happened::Log, StopReason::NoResult, true, false).end);
+    let ended = plan_handed(&p, Happened::Log, StopReason::NoResult, false, false);
     assert!(ended.acts.is_empty() && ended.end, "{ended:?}");
     // A seat that stopped as one that waits keeps it, its queue empty.
     assert!(!plan_handed(&p, Happened::Log, StopReason::Holding, false, false).end);

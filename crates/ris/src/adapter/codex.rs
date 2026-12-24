@@ -200,6 +200,10 @@ impl Adapter for Codex {
         events::render_line(line)
     }
 
+    fn record(&self, line: &str) -> super::Record {
+        events::record(line)
+    }
+
     fn run_end(&self, text: &str) -> RunEnd {
         events::run_end(text)
     }

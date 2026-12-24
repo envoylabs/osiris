@@ -333,18 +333,6 @@
     return s;
   };
 
-  var stopWords = function (st) {
-    switch (st.reason) {
-      case "usage_limit": return st.resets ? "usage limit, resets " + st.resets : "usage limit";
-      case "setup_fault": return "setup fault";
-      case "paused": return "paused by the person";
-      case "work_ready": return "work ready for it: " + st.ready.join(", ");
-      case "nothing_left": return "nothing left to claim";
-      case "holding": return "finished with an item in hand";
-      default: return "ended";
-    }
-  };
-
   // Why a seat is possibly stuck, as `ris status` says it
   // (`crate::status::stuck_said`): from the check its handed-over work
   // runs where any such work runs, and from its quiet where none does.
@@ -392,9 +380,10 @@
       if (seat.running) {
         add(line, el("span", "running", "running, " + doing));
       } else if (seat.stopped && seat.stopped.reason === "waiting") {
-        add(line, el("span", "quiet", "waiting for more, " + doing));
+        // A stop's words are the status's (`crate::status::Stopped`).
+        add(line, el("span", "quiet", seat.stopped.words + ", " + doing));
       } else if (seat.stopped) {
-        add(line, el("span", "stopped", "stopped: " + stopWords(seat.stopped) + ", " + doing));
+        add(line, el("span", "stopped", "stopped: " + seat.stopped.words + ", " + doing));
       } else {
         add(line, el("span", "quiet", (seat.attended ? "attended, " : "not started, ") + doing));
       }

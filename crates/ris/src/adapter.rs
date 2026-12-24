@@ -37,6 +37,20 @@ pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Val
         .filter_map(|line| serde_json::from_str(line).ok())
 }
 
+/// What one line of a run's output is, by the record's own type as the
+/// tool writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Record {
+    /// What the agent said, in its own words, with no tool used in the
+    /// same record.
+    Said(String),
+    /// The record that ends the run: the tool's result, or the end of
+    /// its turn.
+    End,
+    /// Anything else: a tool used, an error, a line not understood.
+    Other,
+}
+
 /// A tool's use as a line of a run's text, the same for every tool:
 /// `→ NAME DETAIL`, the tool's name in the drill's terms
 /// (`crate::drill`) and what it was given, or `→ NAME` where there is
@@ -273,6 +287,10 @@ pub trait Adapter: Sync {
     /// was used, anything not understood shown as it is; `None` for a
     /// bookkeeping line with nothing to read.
     fn render_line(&self, line: &str) -> Option<String>;
+
+    /// What one line of a run's output is, as the last line of a run
+    /// that stopped is read (`crate::runner::last_line`).
+    fn record(&self, line: &str) -> Record;
 
     /// How a run ended, from its whole output.
     fn run_end(&self, text: &str) -> RunEnd;

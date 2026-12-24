@@ -3162,6 +3162,24 @@
       ],
       "type": "object"
     },
+    "LastLine": {
+      "description": "The last line of a run that stopped, as a stopped seat's line shows\nit.",
+      "properties": {
+        "own_words": {
+          "description": "Whether it is the seat's own words: the start of what it last\nsaid. Otherwise it is the last line of what it last did, a tool\nit ran, an error or a line not understood, as a running seat's\nlast activity shows it.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The line, on one line and cut to the width of a running seat's\nlast activity.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "own_words"
+      ],
+      "type": "object"
+    },
     "LineChanged": {
       "description": "`ris item changed`: what last changed one line of a file.",
       "properties": {
@@ -7893,6 +7911,17 @@
     "Stopped": {
       "description": "Why a seat that is not running stopped, read from how its latest\nrun ended and from the log.",
       "properties": {
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastLine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last line of its latest run, leaving out the record that\nended it (`crate::runner::last_line`); null where the run said\nand did nothing, or its file cannot be read."
+        },
         "ready": {
           "description": "For `work_ready`: the open phase's items the seat could claim\nnow, in id order; empty for any other reason.",
           "items": {
@@ -7901,7 +7930,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `ended`, or\n`waiting` while the supervisor, which is alive, will start it\nagain once there is more for its role.",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `error` (the agent tool\nreported an error), or `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role.",
           "type": "string"
         },
         "resets": {
@@ -7917,13 +7946,19 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "words": {
+          "description": "The reason in words, as `ris status`, `ris summary` and the\nProgress view say it after `stopped: `, or, for `waiting`, in\nplace of it.",
+          "type": "string"
         }
       },
       "required": [
         "reason",
+        "words",
         "resets",
         "ready",
-        "waits_on"
+        "waits_on",
+        "last"
       ],
       "type": "object"
     },

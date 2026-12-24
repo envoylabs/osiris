@@ -142,7 +142,10 @@ fn a_seat_with_nothing_left_waits_and_starts_again_once_there_is_an_item() {
     for command in ["status", "summary"] {
         assert_eq!(
             rig.stopped(command),
-            serde_json::json!({"reason": "waiting", "resets": null, "ready": [], "waits_on": []}),
+            serde_json::json!({
+                "reason": "waiting", "words": "waiting for more",
+                "resets": null, "ready": [], "waits_on": [], "last": null
+            }),
             "{command}"
         );
     }

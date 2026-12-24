@@ -263,6 +263,53 @@ pub fn last_activity(reads: &dyn Adapter, text: &str, width: usize) -> Option<St
     Some(crate::graph::cut(last, width))
 }
 
+/// The last line of a run that stopped, as a stopped seat's line shows
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+pub struct LastLine {
+    /// The line, on one line and cut to the width of a running seat's
+    /// last activity.
+    pub text: String,
+    /// Whether it is the seat's own words: the start of what it last
+    /// said. Otherwise it is the last line of what it last did, a tool
+    /// it ran, an error or a line not understood, as a running seat's
+    /// last activity shows it.
+    pub own_words: bool,
+}
+
+/// The last line of a run that stopped, from its output as `reads`
+/// reads it, cut to `width` characters: the last record with anything
+/// to read, leaving out the record that ends the run, which the stop's
+/// reason already says. Where that record is what the seat said, the
+/// first line of it, so that a closing message shows its start; where
+/// it is anything else, its last line, as [`last_activity`] gives it.
+/// `None` where the run said and did nothing.
+pub fn last_line(reads: &dyn Adapter, text: &str, width: usize) -> Option<LastLine> {
+    let (complete, _) = lines_from(text, 0, false);
+    let first = |s: &str| s.lines().find(|l| !l.trim().is_empty()).map(str::to_owned);
+    let last = |s: &str| {
+        s.lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .map(str::to_owned)
+    };
+    complete
+        .into_iter()
+        .rev()
+        .find_map(|line| match reads.record(line) {
+            crate::adapter::Record::End => None,
+            crate::adapter::Record::Said(said) => first(&said).map(|t| (t, true)),
+            crate::adapter::Record::Other => reads
+                .render_line(line)
+                .and_then(|shown| last(&shown))
+                .map(|t| (t, false)),
+        })
+        .map(|(text, own_words)| LastLine {
+            text: crate::graph::cut(text.trim(), width),
+            own_words,
+        })
+}
+
 /// The line `ris logs` shows at the top of a run whose output names the
 /// model it used (`used`): that model, and beside it what the run was
 /// started with where that differs (an alias of the tool's, or a model
