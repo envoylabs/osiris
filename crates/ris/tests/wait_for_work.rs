@@ -8,6 +8,7 @@
 //! nothing, so the seat holds what the test gave it.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 use std::fs;
@@ -38,30 +39,27 @@ const PROJECT: common::Build = common::Build {
 fn project(repo: &std::path::Path) {
     common::built::repository(repo, common::built::README, common::built::Init::Local);
     fs::write(
-        repo.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        repo.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.rook]\nrole = \"builder\"\n",
-    )
-    .unwrap();
+    common::built::configure(
+        repo,
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n"
+        ),
+    );
     common::built::person(repo, &["phase", "open", "waiting"]);
 }
 
 impl Rig {
     fn new(name: &str) -> Self {
-        let base = std::env::temp_dir().join(format!("ris-wait-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
+        let base = common::scratch(&format!("wait-{name}"));
         let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
         fs::create_dir_all(&bin).unwrap();
-        common::stand_in(&bin.join("fake-agent"), FINISHING_AGENT);
+        common::stand_in(&bin.join(AGENT_PROGRAM), FINISHING_AGENT);
         Self { repo, bin }
     }
 
@@ -84,14 +82,7 @@ impl Rig {
     }
 
     fn ok(&self, args: &[&str]) -> String {
-        let out = self.ris(args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(args))
     }
 
     /// How many runs of a seat the log has recorded as started.
@@ -204,16 +195,7 @@ fn a_seat_waiting_with_a_done_item_is_started_at_once_by_up() {
     );
     rig.ok(&["down", "--at-commit", "rook"]);
     fs::write(tree.join("work.txt"), "work\n").unwrap();
-    let git = |args: &[&str]| common::built::git(&tree, args);
-    git(&["add", "-A"]);
-    git(&[
-        "commit",
-        "-q",
-        "-m",
-        "feat: work",
-        "-m",
-        "Item: I-1\nAgent: rook",
-    ]);
+    common::built::commit_item(&tree, "feat: work", "I-1", "rook");
     let handed = common::worked(&tree, "rook", &["done", "I-1"]);
     assert!(
         String::from_utf8_lossy(&handed.stderr).contains("its merge waits for `ris up rook`"),
@@ -259,16 +241,12 @@ fn a_wait_ends_when_the_phase_closes() {
 #[test]
 fn with_wait_for_work_off_up_starts_one_run() {
     let rig = Rig::new("off");
-    let config = rig.repo.join(".osiris/config.toml");
-    let text = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
+    common::built::reconfigure(&rig.repo, |text| {
         text.replace(
             "preflight = false\n",
             "preflight = false\nwait_for_work = false\n",
-        ),
-    )
-    .unwrap();
+        )
+    });
     rig.ok(&["up"]);
     // The process up started has ended once it has printed its last line.
     common::until("rook's start ended", || {

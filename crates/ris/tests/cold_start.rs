@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
-use common::built::git;
 
 struct Scratch {
     base: PathBuf,
@@ -23,8 +23,7 @@ struct Scratch {
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let base = std::env::temp_dir().join(format!("ris-cold-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh(&format!("cold-{name}"));
         let repo = base.join("repo");
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
@@ -32,21 +31,18 @@ impl Scratch {
         // The fake agent tool plays the transcript it is given, as the
         // agent tool's stream JSON on its output.
         common::stand_in(
-            &bin.join("fake-agent"),
+            &bin.join(AGENT_PROGRAM),
             "cat \"$RIS_ROOT/.osiris/transcript\"\n",
         );
         let s = Self { base, repo, bin };
-        git(&s.repo, &["init", "-q", "-b", "main"]);
-        fs::write(s.repo.join("README"), "base\n").unwrap();
-        git(&s.repo, &["add", "-A"]);
-        git(&s.repo, &["commit", "-q", "-m", "base"]);
+        common::built::committed(&s.repo, common::built::README);
         s.ok(&["init", "--local"]);
-        fs::write(
-            s.repo.join(".osiris/config.toml"),
-            "denylist = [\"example client\"]\ndocs_item = false\n\
-             [runner]\nprogram = \"fake-agent\"\n[agents.rook]\nrole = \"builder\"\n",
-        )
-        .unwrap();
+        common::built::configure(
+            &s.repo,
+            &format!(
+                "[runner]\nprogram = \"{AGENT_PROGRAM}\"\n[agents.rook]\nrole = \"builder\"\n"
+            ),
+        );
         s.ok(&["phase", "open", "a scratch phase"]);
         s.ok(&["item", "add", "something to do"]);
         s.ok(&["worktree", "rook"]);
@@ -66,13 +62,7 @@ impl Scratch {
     }
 
     fn ok(&self, args: &[&str]) {
-        let out = self.ris(args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        common::passed(args, self.ris(args));
     }
 
     /// Start the fresh seat on `transcript` and return the drill's

@@ -4,7 +4,7 @@
 //! the log alone ([`crate::log_follower`]).
 
 use crate::log_follower::Follower;
-use crate::progress::{Followed, STALE_AFTER};
+use crate::progress::{STALE_AFTER, followed};
 use crate::project::Project;
 use crate::schema;
 
@@ -13,11 +13,7 @@ use crate::schema;
 /// with a leading slash.
 pub const ASKS: &str = "decisions";
 
-impl Followed for schema::Decisions {
-    fn with_look_error(self, look_error: Option<String>) -> Self {
-        Self { look_error, ..self }
-    }
-}
+followed!(schema::Decisions);
 
 /// The document a first build that failed is carried in: no decisions,
 /// and a line that says none could be read.

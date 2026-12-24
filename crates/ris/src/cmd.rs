@@ -33,15 +33,25 @@ pub(crate) mod work;
 pub(crate) mod own;
 
 use ris::project::CliError;
+use ris::render::comma_list;
 use ris_core::ids::{Actor, AgentName, ItemId};
 
-/// Item ids as a line of text reads them: `I-3, I-7`.
-fn id_list(items: &[ItemId]) -> String {
-    items
+fn items_made_ready(events: &[ris_core::Event]) -> Vec<ItemId> {
+    events
         .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
+        .filter_map(|event| match event.structure {
+            ris_core::Structure::ItemReady { item, .. } => Some(item),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ready_again(items: &[ItemId]) -> String {
+    if items.is_empty() {
+        String::new()
+    } else {
+        format!("; ready again: {}", comma_list(items))
+    }
 }
 
 /// The seat running a command that is an agent's only.

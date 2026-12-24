@@ -7,19 +7,20 @@ use ris::project::CliError;
 
 /// Run git in `dir`, as the library runs it (`ris::git::git`).
 pub(crate) use ris::git::git;
+pub(super) use ris::git::{
+    branch_exists, branch_tip, current_branch, head, is_ancestor, is_repository,
+};
 
-/// Whether the repository of `dir` has a branch of this name.
-pub(crate) fn branch_exists(dir: &Path, name: &str) -> bool {
-    git(
-        dir,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{name}"),
-        ],
-    )
-    .is_ok()
+pub(super) fn tracked_changes(dir: &Path) -> Result<String, String> {
+    git(dir, &["status", "--porcelain", "--untracked-files=no"])
+}
+
+/// The item `commit`'s message names, read as the merge reads it
+/// (`ris::checks::named_item`), or `None` where git gives no message.
+pub(super) fn named_item(dir: &Path, commit: &str) -> Option<ris_core::ids::ItemId> {
+    ris::checks::commit_message(dir, commit)
+        .ok()
+        .and_then(|message| ris::checks::named_item(&message))
 }
 
 /// The rules files (`ris::adapter::rules_files`, from the top of the
@@ -43,11 +44,16 @@ pub(crate) fn rules_changed(dir: &Path, from: &str, to: &str) -> Result<String, 
 /// and how to set it, instead of reading the failed merge or rebase as
 /// a conflict. `what` names the step that commits.
 pub(crate) fn require_git_identity(dir: &Path, what: &str) -> Result<(), CliError> {
-    match git_identity_missing(dir, what) {
+    refuse_without_identity(git_identity_missing(dir, what))
+}
+
+/// The refusal for an identity git is `missing` (what
+/// [`git_identity_missing`] gives), with the opening every refusal has,
+/// or `Ok` where nothing is missing.
+pub(crate) fn refuse_without_identity(missing: Option<String>) -> Result<(), CliError> {
+    match missing {
         None => Ok(()),
-        Some(why) => Err(CliError::Other(format!(
-            "refused: {why}, then run it again"
-        ))),
+        Some(why) => Err(CliError::refused(format!("{why}, then run it again"))),
     }
 }
 
@@ -61,7 +67,7 @@ pub(crate) fn git_identity_missing(dir: &Path, what: &str) -> Option<String> {
 
 /// What is said where git has no identity and `what` makes a commit:
 /// what is missing, and the commands that set it.
-fn no_identity(what: &str) -> String {
+pub(crate) fn no_identity(what: &str) -> String {
     format!(
         "git has no identity to commit with here, and {what} makes a commit\n  \
          next: `git config user.name \"<your name>\"` and `git config user.email \"<your address>\"` \

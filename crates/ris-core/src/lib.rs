@@ -31,3 +31,7 @@ pub use text::{Category, Policy, Text};
 #[cfg(all(test, feature = "schema"))]
 #[path = "tests/schema.rs"]
 mod schema_tests;
+
+#[cfg(test)]
+#[path = "tests/clock.rs"]
+mod clock;

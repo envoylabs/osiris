@@ -37,6 +37,17 @@ pub fn json_lines(text: &str) -> impl DoubleEndedIterator<Item = serde_json::Val
         .filter_map(|line| serde_json::from_str(line).ok())
 }
 
+/// A tool's use as a line of a run's text, the same for every tool:
+/// `→ NAME DETAIL`, the tool's name in the drill's terms
+/// (`crate::drill`) and what it was given, or `→ NAME` where there is
+/// no `detail`.
+pub fn tool_line(name: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) => format!("→ {name} {detail}"),
+        None => format!("→ {name}"),
+    }
+}
+
 /// `records` each once by the id `id` reads of it, the first that
 /// carries it, in order; a record with no id is one of its own. Both
 /// tools print a record again as it changes, under the id it had.
@@ -160,22 +171,27 @@ impl ItemCall {
         matches!(self, Self::Claim(_))
     }
 
-    /// Whether `line` is the line ris prints when this call succeeds:
-    /// `claimed I-n` (`cmd::item::claim`), `I-n merged at <commit>`
-    /// (`cmd::merge`), `released I-n; ...` (`cmd::item::release`).
+    /// Whether `line` is the line ris prints when this call succeeds
+    /// (`crate::render::item_calls`): `claimed I-n`, `I-n merged at
+    /// <commit>`, `released I-n; ...`.
     fn done_by(self, line: &str) -> bool {
+        use crate::render::item_calls::{claimed, merged_at, released_from};
         match self {
-            Self::Claim(item) => line == format!("claimed {item}"),
-            Self::Merge(item) => line.starts_with(&format!("{item} merged at ")),
-            Self::Release(item) => line.starts_with(&format!("released {item};")),
+            Self::Claim(item) => line == claimed(item),
+            Self::Merge(item) => line.starts_with(&merged_at(item)),
+            Self::Release(item) => line.starts_with(&released_from(item)),
         }
     }
 
     /// Whether `line` is one that ris prints when this call fails: a
-    /// refusal (`refused: ...`, or the hook's `refused by osiris: ...`),
-    /// or a merge whose checks failed (`I-n not merged: ...`).
+    /// refusal (`ris_core::refusal::REFUSED`: `refused: ...`, or the
+    /// hook's `refused by osiris: ...`), or a merge whose checks failed
+    /// (`crate::render::item_calls::not_become`: `I-n not merged: ...`).
     fn failed_by(self, line: &str) -> bool {
-        line.starts_with("refused") || line.starts_with(&format!("{} not merged", self.item()))
+        use crate::render::item_calls::not_become;
+        use ris_core::primitives::CheckStage;
+        use ris_core::refusal::REFUSED;
+        line.starts_with(REFUSED) || line.starts_with(&not_become(self.item(), CheckStage::Merge))
     }
 
     /// Whether the call succeeded, from what its command printed,
@@ -345,6 +361,10 @@ pub trait Adapter: Sync {
 /// The commands a seat on a tool that reads by shell command needs to
 /// read the tree, as entries of an allow list. None is built in (D-185):
 /// these are what `ris up` and the docs name, for the person to list.
+/// The starter configuration (`Config::TEMPLATE`) writes them again as a
+/// literal in its commented `read = [...]` line, and
+/// `config::tests::the_templates_read_line_lists_the_read_commands`
+/// holds the two in agreement.
 pub const READ_COMMANDS: &[&str] = &[
     "Bash(cat *)",
     "Bash(ls *)",
@@ -380,7 +400,8 @@ pub fn reads_nothing_said(seat: &str, runner: &str) -> String {
     )
 }
 
-/// Every adapter. The first is the one a seat gets when it names none.
+/// Every adapter. The first is `default`, the one a seat gets when it
+/// names none.
 static ALL: &[&dyn Adapter] = &[&claude::Claude, &codex::Codex];
 
 /// Every adapter, the one a seat naming none gets first.
@@ -393,11 +414,17 @@ pub fn names() -> Vec<&'static str> {
     ALL.iter().map(|a| a.name()).collect()
 }
 
-/// The adapter a seat's `runner` field names, unset meaning the first;
+/// The adapter a seat gets when its `runner` field is unset: the first
+/// of `ALL`.
+pub fn default() -> &'static dyn Adapter {
+    ALL[0]
+}
+
+/// The adapter a seat's `runner` field names, unset meaning `default`;
 /// `None` when no adapter has that name.
 pub fn named(runner: Option<&str>) -> Option<&'static dyn Adapter> {
     match runner {
-        None => ALL.first().copied(),
+        None => Some(default()),
         Some(name) => ALL.iter().copied().find(|a| a.name() == name),
     }
 }

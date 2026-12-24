@@ -93,6 +93,23 @@ fn trailers_are_read_from_message_lines() {
     assert!(require_trailer("Item: seven\n", ItemId(7), "abc").is_err());
 }
 
+/// The item a message names is read as the merge reads it: an `Item:`
+/// line in a paragraph before the last counts, which git's own trailer
+/// reading (the last paragraph only) would not see.
+#[test]
+fn the_item_a_message_names_agrees_with_the_merge() {
+    let earlier = "feat: x\n\nItem: I-7\n\nA closing paragraph.\n";
+    assert_eq!(named_item(earlier), Some(ItemId(7)));
+    assert!(require_trailer(earlier, ItemId(7), "abc").is_ok());
+    for refused in ["no trailer\n", "Item: I-1\nItem: I-2\n", "Item: seven\n"] {
+        assert_eq!(named_item(refused), None, "{refused}");
+        assert!(
+            require_trailer(refused, ItemId(1), "abc").is_err(),
+            "{refused}"
+        );
+    }
+}
+
 #[test]
 fn a_checks_evidence_says_how_long_it_ran() {
     assert_eq!(

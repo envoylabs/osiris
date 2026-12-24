@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Where each build of [`PROJECT`] leaves a directory of its own, outside
 /// what it builds, so that a test can count the builds.
 fn builds() -> PathBuf {
-    std::env::temp_dir().join(format!("ris-built-test-builds-{}", std::process::id()))
+    common::place("built-test-builds")
 }
 
 /// A git repository with a project in it, and a directory in [`builds`]
@@ -33,10 +33,7 @@ const PROJECT: Build = Build {
 
 /// A directory of this test's own, empty, in its canonical form.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-built-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(dir).unwrap()
+    common::scratch(&format!("built-{name}"))
 }
 
 #[test]

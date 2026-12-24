@@ -13,7 +13,7 @@
 
 use crate::common;
 use common::built::git;
-use common::ris;
+use common::{ok, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,40 +23,13 @@ use std::process::Output;
 /// `I-2` and `finch` `I-3`.
 const SEATS: [&str; 3] = ["rook", "kite", "finch"];
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
 fn err(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn toml_string(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-/// Whether some process holds the lock on `path`, as a shared probe
-/// finds it.
-fn locked_exclusively(path: &Path) -> bool {
-    let Ok(file) = fs::File::open(path) else {
-        return false;
-    };
-    matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
-}
-
 /// The message of `seat`'s one commit, for its item `item`.
 fn message(seat: &str, item: &str) -> [String; 2] {
-    [
-        format!("feat: {seat}"),
-        format!("Item: {item}\nAgent: {seat}"),
-    ]
+    [format!("feat: {seat}"), common::built::trailers(item, seat)]
 }
 
 /// `seat`'s item `item` done and not merged, in its worktree `tree`, as
@@ -98,18 +71,10 @@ const PROJECT: common::Build = common::Build {
 /// writes the whole file.
 fn project(main: &Path) {
     common::built::repository(main, common::built::README, common::built::Init::Local);
-    let config = main.join(".osiris/config.toml");
+    common::built::denylist(main);
     fs::write(
-        &config,
-        fs::read_to_string(&config).unwrap().replace(
-            "denylist = []",
-            "denylist = [\"example client\"]\ndocs_item = false",
-        ),
-    )
-    .unwrap();
-    fs::write(
-        main.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        main.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
     SEATS.iter().for_each(|seat| {
@@ -144,11 +109,7 @@ struct Project {
 impl Project {
     fn new(name: &str) -> Self {
         // Canonical, as the stand-in's command and the project name it.
-        let base = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("ris-merge-line-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh(&format!("merge-line-{name}"));
         let (main, steer) = (PROJECT.copy_to(&base.join("proj")), base.join("steer"));
         fs::create_dir_all(&steer).unwrap();
         // The stand-in runs in the worktree of the seat whose merge it
@@ -163,10 +124,10 @@ impl Project {
         // Every declared check is one `ris merge` runs; `ris done` runs
         // the item's own, which is `ok`.
         fs::write(
-            main.join(".osiris/checks.toml"),
+            main.join(common::built::CHECKS_FILE),
             format!(
                 "[checks.ok]\ncommand = \"true\"\n\n[checks.held]\ncommand = {}\n",
-                toml_string(&stand_in)
+                common::built::toml_string(&stand_in)
             ),
         )
         .unwrap();
@@ -275,7 +236,7 @@ impl Project {
             .into_iter()
             .flatten()
             .flatten()
-            .any(|work| locked_exclusively(&work.path().join("out")))
+            .any(|work| common::locked(&work.path().join("out")))
     }
 }
 

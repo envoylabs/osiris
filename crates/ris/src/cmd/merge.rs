@@ -228,8 +228,8 @@ fn land(
         (commit, lines, appended)
     } else {
         if commit.is_some() {
-            return Err(CliError::Other(format!(
-                "refused: --commit is for the main checkout; from a seat's worktree, the merge \
+            return Err(CliError::refused(format!(
+                "--commit is for the main checkout; from a seat's worktree, the merge \
                  is of the commit the worktree is at\n  \
                  next: run `ris merge {item}` with no --commit"
             ))
@@ -246,7 +246,7 @@ fn land(
     )?;
     let text = lines
         .into_iter()
-        .chain([format!("{item} merged at {commit}")])
+        .chain([ris::render::item_calls::merged(item, &commit)])
         .join("\n");
     Ok(Output::of(text, &schema::Merged { item, commit }))
 }
@@ -269,10 +269,10 @@ fn commit_in_main_checkout(
     commit: Option<&str>,
 ) -> Result<String, LandingError> {
     if let Some(phase) = ris::status::phase_branch(p, l) {
-        let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+        let here = super::git::current_branch(&p.root).unwrap_or_default();
         if here != phase {
-            return Err(CliError::Other(format!(
-                "refused: the main checkout is not on {phase}, so a commit here is not on the phase\n  \
+            return Err(CliError::refused(format!(
+                "the main checkout is not on {phase}, so a commit here is not on the phase\n  \
                  next: work in a seat's worktree (`ris up` makes one for each writing seat) and merge from there"
             )).into());
         }
@@ -289,13 +289,9 @@ fn commit_in_main_checkout(
 /// the log records a merged commit as git blame and every lookup give
 /// it, whether `--commit` was given a short hash, a full one or a ref.
 fn full_hash(p: &Project, name: &str) -> Result<String, CliError> {
-    git(
-        &p.work,
-        &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")],
-    )
-    .map_err(|_| {
-        CliError::Other(format!(
-            "refused: {name} names no commit here\n  \
+    ris::git::commit(&p.work, name).map_err(|_| {
+        CliError::refused(format!(
+            "{name} names no commit here\n  \
              next: give --commit a commit's hash (`git log --oneline` lists them), or leave it out to merge HEAD"
         ))
     })
@@ -320,8 +316,7 @@ fn require_one_commit(p: &Project, l: &Loaded, item: ItemId, commit: &str) -> Re
         .parse()
         .ok()
     };
-    let is_ancestor =
-        |base: &str| git(&p.work, &["merge-base", "--is-ancestor", base, commit]).is_ok();
+    let is_ancestor = |base: &str| super::git::is_ancestor(&p.work, base, commit);
     // The nearest merge that the commit builds on.
     let merged = merged_since(&l.log, phase.at)
         .into_iter()
@@ -332,7 +327,7 @@ fn require_one_commit(p: &Project, l: &Loaded, item: ItemId, commit: &str) -> Re
         Some((count, commit)) => CountedFrom::LastMerge { commit, count },
         None => {
             // On the main line itself there is no fork point to count from.
-            let branch = git(&p.work, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+            let branch = super::git::current_branch(&p.work).unwrap_or_default();
             if branch == p.config.main_line {
                 return Ok(());
             }
@@ -382,7 +377,7 @@ fn one_commit_from(item: ItemId, from: &CountedFrom) -> Result<(), CliError> {
     let (count, base) = match from {
         CountedFrom::LastMerge { commit, count } => (
             *count,
-            format!("the last merge ({})", &commit[..commit.len().min(8)]),
+            format!("the last merge ({})", ris::git::short(commit)),
         ),
         CountedFrom::PhaseStart { main_line, count } => {
             (*count, format!("where the phase left {main_line}"))
@@ -393,8 +388,8 @@ fn one_commit_from(item: ItemId, from: &CountedFrom) -> Result<(), CliError> {
         0 => Err(CliError::Other(format!(
             "nothing to merge: no commit for {item} beyond {base}\n  next: commit the item first"
         ))),
-        n => Err(CliError::Other(format!(
-            "refused: {n} commits since {base}; {item} merges as one commit\n  \
+        n => Err(CliError::refused(format!(
+            "{n} commits since {base}; {item} merges as one commit\n  \
              next: squash them (`git reset --soft` to that commit, then commit once with the trailers)"
         ))),
     }
@@ -418,6 +413,9 @@ pub(crate) enum RebaseOutlook {
 /// touched. The two are merged as trees, which for a branch of one
 /// commit is the merge its rebase performs.
 pub(crate) fn rebase_outlook(dir: &Path, onto: &str) -> RebaseOutlook {
+    // Git is run here and not through `crate::git::git_bytes`: an exit of
+    // one is an answer (the trees conflict), with the conflicting files on
+    // stdout, where `git_bytes` gives back only stderr for any failure.
     let Ok(out) = std::process::Command::new("git")
         .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
         .args([onto, "HEAD"])
@@ -471,6 +469,21 @@ fn can_write(path: &Path) -> bool {
     }
 }
 
+/// The commit at the tip of `branch`, the branch `item` lands on, in the
+/// repository at `dir`; refused in words naming the branch where it is
+/// not there (deleted since it was found, or a branch with no commit
+/// yet). Git says nothing itself, since the tip is asked for quietly.
+fn landing_tip(dir: &Path, item: ItemId, branch: &str) -> Result<String, CliError> {
+    super::git::branch_tip(dir, branch).map_err(|_| {
+        CliError::refused(format!(
+            "the branch {branch} that {item} lands on is not in this repository, so \
+             nothing moved\n  \
+             next: the person puts {branch} back or checks out the branch merges land on, and \
+             `ris done {item}` is run again"
+        ))
+    })
+}
+
 /// Width above one. Under the merge lock: rebase the builder's branch
 /// onto the phase branch, require exactly one commit on top, vet it and
 /// run every check on the combined tree, then fast-forward the phase
@@ -498,12 +511,11 @@ fn merge_from_worktree(
     let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load_after(&appended)?;
     let phase = ris::status::landing_branch(p, &l)?;
-    let old =
-        git(&p.root, &["rev-parse", &format!("refs/heads/{phase}")]).map_err(CliError::Other)?;
+    let old = landing_tip(&p.root, item, &phase)?;
     // What the rebase would meet is found before it starts, so a merge
     // that cannot go through leaves the worktree as it was. A branch
     // already on top of the phase branch has nothing to rebase.
-    if git(&p.work, &["merge-base", "--is-ancestor", &phase, "HEAD"]).is_err() {
+    if !super::git::is_ancestor(&p.work, &phase, "HEAD") {
         require_git_identity(&p.work, &format!("the rebase onto {phase}"))?;
         // The top of the worktree, asked for only if a rules file is
         // tried.
@@ -529,8 +541,8 @@ fn merge_from_worktree(
         let _ = git(&p.work, &["rebase", "--abort"]);
         return Err(LandingError(
             MergeReason::Conflict,
-            CliError::Other(format!(
-                "refused: {item} conflicts with work merged to {phase} before it ({})\n  \
+            CliError::refused(format!(
+                "{item} conflicts with work merged to {phase} before it ({})\n  \
              next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris done {item}` again",
                 e.lines().next().unwrap_or("rebase failed")
             )),
@@ -638,15 +650,15 @@ pub(super) fn holds_only_the_commit(
         0 => String::new(),
         n => format!(" and {n} more"),
     };
-    Err(CliError::Other(match seen {
+    Err(CliError::refused(match seen {
         Seen::BeforeChecks => format!(
-            "refused: your worktree holds changes that are not in {item}'s commit ({named}{more}), \
+            "your worktree holds changes that are not in {item}'s commit ({named}{more}), \
              and the checks would run on them and not on the commit alone\n  \
              next: put what belongs to {item} into its one commit (`git commit --amend`), \
              clear the rest, and run `ris done {item}` again"
         ),
         Seen::AfterChecks => format!(
-            "refused: your worktree changed while {item}'s checks ran ({named}{more}), \
+            "your worktree changed while {item}'s checks ran ({named}{more}), \
              so they did not run on the commit alone\n  \
              next: clear the changes and run `ris done {item}` again, leaving the worktree \
              as it is until the merge ends; a file a check writes is named in .gitignore"
@@ -662,14 +674,13 @@ fn still_at(item: ItemId, commit: &str, head: &str) -> Result<(), CliError> {
     if head == commit {
         return Ok(());
     }
-    let short = |hash: &str| hash[..hash.len().min(8)].to_owned();
-    Err(CliError::Other(format!(
-        "refused: your branch moved while {item}'s checks ran, from {} to {}, so they were not \
+    Err(CliError::refused(format!(
+        "your branch moved while {item}'s checks ran, from {} to {}, so they were not \
          of the commit that is there now\n  \
          next: run `ris done {item}` again, and leave the branch as it is from when the checks \
          start until the merge ends",
-        short(commit),
-        short(head)
+        ris::git::short(commit),
+        ris::git::short(head)
     )))
 }
 
@@ -705,8 +716,8 @@ fn refuse_rebase(
     writable: &dyn Fn(&str) -> bool,
 ) -> Result<(), CliError> {
     match outlook {
-        RebaseOutlook::Conflict(files) => Err(CliError::Other(format!(
-            "refused: {item} conflicts with work merged to {phase} before it (in {})\n  \
+        RebaseOutlook::Conflict(files) => Err(CliError::refused(format!(
+            "{item} conflicts with work merged to {phase} before it (in {})\n  \
              next: `git rebase {phase}` in your worktree, resolve, keep one commit, and run `ris done {item}` again",
             files.join(", ")
         ))),
@@ -715,8 +726,8 @@ fn refuse_rebase(
             if locked.is_empty() {
                 return Ok(());
             }
-            Err(CliError::Other(format!(
-                "refused: {phase} changed {} since your branch left it, and this seat \
+            Err(CliError::refused(format!(
+                "{phase} changed {} since your branch left it, and this seat \
                  cannot write a rules file, so it cannot rebase onto {phase}\n  \
                  next: stop and say so; the person's `ris up {author}` brings your branch \
                  up to {phase}, and then `ris done {item}` goes through",

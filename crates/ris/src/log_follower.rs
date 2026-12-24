@@ -7,22 +7,13 @@
 //! the progress follower keeps its own ([`crate::progress::Latest`]),
 //! and the window answers the page's requests with it. Such a document
 //! changes only when the log does, so it is built again when the log's
-//! head has moved, and otherwise once every [`STALE`], so that its age
-//! on the page says the window is still following.
-
-use std::time::Duration;
+//! head has moved, and otherwise once every [`crate::progress::STALE`],
+//! so that its age on the page says the window is still following.
 
 use ris_core::ids::Hash;
 
-use crate::progress::{Followed, Latest, Moment, STALE};
+use crate::progress::{Followed, Latest, Looks, Moment, due_at};
 use crate::project::{CliError, Loaded, Project};
-
-/// Whether to build the document again: the log's head, `head`, is not
-/// the one it was built at, or it was built `age` ago and that is
-/// [`STALE`]. The first look always builds it.
-pub fn due(built: Option<&(u64, Hash)>, head: &(u64, Hash), age: Duration) -> bool {
-    built != Some(head) || age >= STALE
-}
 
 /// Keeps the latest document for a window, building it again when the
 /// log moves.
@@ -58,8 +49,8 @@ impl<D: Followed> Follower<D> {
     }
 
     /// One look at the log, at `now`: the document is built again when
-    /// it is [`due`], its age by the longer of the two clocks' spans
-    /// ([`Moment::since`]). Whether it was built. A look that fails
+    /// it is due, the log's head being what is seen ([`due_at`]).
+    /// Whether it was built. A look that fails
     /// leaves the document as it was, naming why, until a look succeeds;
     /// a first look that fails leaves the unread document, naming why.
     ///
@@ -85,16 +76,12 @@ impl<D: Followed> Follower<D> {
         }
     }
 
-    /// Build the document at `now` where it is [`due`], and hand it to
-    /// what the window is given: the log's head it was built at, or
-    /// `None` where it was not due.
+    /// Build the document at `now` where it is due ([`due_at`]), and
+    /// hand it to what the window is given: the log's head it was built
+    /// at, or `None` where it was not due.
     fn built_at(&self, now: Moment) -> Result<Option<(u64, Hash)>, CliError> {
         let head = self.p.head()?;
-        let age = self
-            .built
-            .as_ref()
-            .map_or(Duration::MAX, |(_, at)| now.since(*at));
-        if !due(self.built.as_ref().map(|(h, _)| h), &head, age) {
+        if !due_at(self.built.as_ref(), &head, now) {
             return Ok(None);
         }
         let doc = (self.build)(&self.p.load()?, now.wall);
@@ -103,14 +90,14 @@ impl<D: Followed> Follower<D> {
     }
 }
 
-/// Look at the log when it changes, and at least every `every`, until
-/// `stop` says to. A look that fails is passed over: the document stays
-/// as it was, naming why, until a look succeeds.
-pub fn follow<D: Followed>(follower: Follower<D>, every: Duration, stop: impl Fn() -> bool) {
-    let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, follower, |follower| {
-        follower.looked(Moment::now()).0
-    });
+impl<D: Followed> Looks for Follower<D> {
+    fn project(&self) -> &Project {
+        &self.p
+    }
+
+    fn look(self, now: Moment) -> Self {
+        self.looked(now).0
+    }
 }
 
 #[cfg(test)]

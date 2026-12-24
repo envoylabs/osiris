@@ -14,30 +14,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 fn ok(dir: &Path, agent: &str, args: &[&str]) -> Output {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
+    common::passed(args, ris(dir, agent, args))
 }
 
 fn commit(dir: &Path, file: &str, item: &str) -> String {
     fs::write(dir.join(file), format!("{file}\n")).unwrap();
-    git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {file}"),
-            "-m",
-            &format!("Item: {item}\nAgent: heron"),
-        ],
-    );
+    common::built::commit_item(dir, &format!("feat: {file}"), item, "heron");
     git(dir, &["rev-parse", "HEAD"])
 }
 
@@ -49,8 +31,7 @@ fn setup(name: &str) -> (PathBuf, PathBuf) {
 
 /// The configuration every project here starts from: the lead heron,
 /// and no `[install]`, which each test adds with paths of its own.
-const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n\
-    [agents.heron]\nrole = \"lead\"\n";
+const CONFIG: &str = "[agents.heron]\nrole = \"lead\"\n";
 
 /// The project every test starts from, built once and copied.
 const PROJECT: common::Build = common::Build {
@@ -64,11 +45,11 @@ const PROJECT: common::Build = common::Build {
 fn project(dir: &Path) {
     common::built::repository(dir, common::built::README, common::built::Init::Local);
     fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        dir.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(dir.join(".osiris/config.toml"), CONFIG).unwrap();
+    common::built::configure(dir, CONFIG);
     common::built::person(dir, &["phase", "open", "install the last good build"]);
     git(dir, &["switch", "-q", "phase/P-1"]);
     common::built::person(dir, &["item", "add", "first", "--check", "ok"]);
@@ -78,16 +59,15 @@ fn project(dir: &Path) {
 /// The same project, whose build makes `out/ris` with `make`, a shell
 /// command.
 fn setup_building(name: &str, make: &str) -> (PathBuf, PathBuf) {
-    let base = std::env::temp_dir().join(format!("ris-install-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh(&format!("install-{name}"));
     let dir = PROJECT.copy_to(&base.join("proj"));
     // Paths outside the repository, assembled at runtime: absolute
     // paths are never written into the tree.
     let to = base.join("bin").join("ris");
     let build = base.join("build");
-    fs::write(
-        dir.join(".osiris/config.toml"),
-        format!(
+    common::built::configure(
+        &dir,
+        &format!(
             "{CONFIG}[install]\n\
              build = {command:?}\n\
              artifact = \"out/ris\"\n\
@@ -97,8 +77,7 @@ fn setup_building(name: &str, make: &str) -> (PathBuf, PathBuf) {
             to = to.to_string_lossy(),
             build = build.to_string_lossy(),
         ),
-    )
-    .unwrap();
+    );
     (dir, base)
 }
 
@@ -280,10 +259,7 @@ fn work_started_during_the_build_holds_the_install_back() {
     // build has begun, `go` lets it finish. The build's own wait is
     // bounded by the tests' deadline, so a test that fails first leaves
     // no build polling.
-    let probe = std::env::temp_dir().join(format!("ris-install-race-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&probe);
-    fs::create_dir_all(&probe).unwrap();
-    let probe = fs::canonicalize(&probe).unwrap();
+    let probe = common::scratch("install-race");
     let (started, go) = (probe.join("started"), probe.join("go"));
     let tries = common::DEADLINE.as_millis() / 50;
     let (dir, base) = setup_building(

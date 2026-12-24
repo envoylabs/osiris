@@ -1,18 +1,119 @@
 //! Git as ris asks it: one call in a directory, and its answer.
 
+use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
-/// Run git with `args` in `dir`: its trimmed stdout, or its trimmed
-/// stderr as the error.
-pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
+/// Run git with `args` in `dir`, reading nothing from ris's own input:
+/// its stdout as it printed it, or its trimmed stderr as the error.
+pub fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = Command::new("git")
         .args(args)
         .current_dir(dir)
+        .stdin(Stdio::null())
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        Ok(out.stdout)
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
     }
 }
+
+/// Run git with `args` in `dir`, given `input` on its stdin: what it
+/// printed on stdout, whatever its exit, with its stderr dropped. The
+/// input is written from a thread of its own, so a git that answers as
+/// it reads cannot fill both pipes and stop.
+pub fn git_fed(dir: &Path, args: &[&str], input: Vec<u8>) -> std::io::Result<Vec<u8>> {
+    // Mutable by interface: `std::process::Child` gives up the pipe to
+    // its stdin only through `&mut self` (`child.stdin.take()`).
+    let mut child = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Mutable by interface: `std::io::Write::write_all` takes the pipe
+    // it writes to through `&mut self`.
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let writer = std::thread::spawn(move || {
+        // A git that stops reading early has said what it will say: its
+        // stdout is the answer, and the failed write is not one.
+        let _ = stdin.write_all(&input);
+    });
+    let out = child.wait_with_output()?;
+    let _ = writer.join();
+    Ok(out.stdout)
+}
+
+/// Run git with `args` in `dir`: its trimmed stdout, or its trimmed
+/// stderr as the error.
+pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    git_bytes(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_owned())
+}
+
+/// The full hash of the commit `name` names in the repository at `dir`
+/// (a branch, a tag, a hash, or any of them with `^1` and the like
+/// after it); an error where it names none.
+pub fn commit(dir: &Path, name: &str) -> Result<String, String> {
+    git(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ],
+    )
+}
+
+/// The full hash of the commit at the tip of the branch `name` in the
+/// repository at `dir`; an error where it has no branch of that name.
+pub fn branch_tip(dir: &Path, name: &str) -> Result<String, String> {
+    commit(dir, &format!("refs/heads/{name}"))
+}
+
+/// Whether the repository at `dir` has a branch of this name.
+pub fn branch_exists(dir: &Path, name: &str) -> bool {
+    branch_tip(dir, name).is_ok()
+}
+
+/// The branch checked out in `dir`, or `HEAD` where it is on none.
+pub fn current_branch(dir: &Path) -> Result<String, String> {
+    git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
+}
+
+/// The full hash at HEAD, or git's error when HEAD cannot be resolved.
+pub fn head(dir: &Path) -> Result<String, String> {
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// Whether git finds a repository from `dir`.
+pub fn is_repository(dir: &Path) -> bool {
+    git_bytes(dir, &["rev-parse", "--git-dir"]).is_ok()
+}
+
+/// Whether `older` is `newer` or a commit it descends from. A name git
+/// does not know makes it false.
+pub fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
+    git_bytes(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
+}
+
+/// The records of what git printed with `-z`: each ended by a NUL, the
+/// empty ones left out, and bytes that are not UTF-8 replaced.
+pub fn records(out: &[u8]) -> Vec<String> {
+    out.split(|b| *b == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| String::from_utf8_lossy(record).into_owned())
+        .collect()
+}
+
+/// A commit as ris names it to a reader: its first twelve characters.
+pub fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(12)]
+}
+
+#[cfg(test)]
+#[path = "tests/git.rs"]
+mod tests;

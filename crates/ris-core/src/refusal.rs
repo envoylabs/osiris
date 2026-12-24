@@ -10,11 +10,22 @@ use crate::standard::{self, Fault};
 use crate::text::Category;
 use crate::transitions::CommandKind;
 
+/// The word every refusal ris prints begins with: a command's
+/// (`refused: ...`, [`refused`]) and the hook's (`refused by osiris:
+/// ...`). An adapter reads a run's output for it to tell that a seat's
+/// call was refused, so it is stated here and nowhere else.
+pub const REFUSED: &str = "refused";
+
+/// `body` as a command prints a refusal of it: `refused: <body>`.
+pub fn refused(body: impl std::fmt::Display) -> String {
+    format!("{REFUSED}: {body}")
+}
+
 /// Why a command was not applied.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, derive_more::Display)]
 #[serde(rename_all = "snake_case")]
-#[display("{}", self.line())]
+#[display("{}", refused(self.body()))]
 pub enum Refusal {
     /// A free-text field failed the confidentiality scan. The match is
     /// never echoed: only the field and the category are named.
@@ -434,62 +445,61 @@ fn join(ids: &[ItemId]) -> String {
 }
 
 impl Refusal {
-    /// The refusal in one line, as it is printed.
-    fn line(&self) -> String {
+    /// What the refusal says, in one line, without the opening every
+    /// refusal is printed with ([`refused`]).
+    fn body(&self) -> String {
         match self {
             Self::Confidential { field, category } => {
-                format!("refused: `{field}` contains {}", category.description())
+                format!("`{field}` contains {}", category.description())
             }
-            Self::NoOpenPhase => String::from("refused: no phase is open"),
-            Self::SpotPickChanged => String::from("refused: the phase or its spot check changed"),
-            Self::PhaseAlreadyOpen => String::from("refused: a phase is already open"),
-            Self::UnknownItem(id) => format!("refused: no item {id}"),
-            Self::UnknownDecision(id) => format!("refused: no decision {id}"),
+            Self::NoOpenPhase => String::from("no phase is open"),
+            Self::SpotPickChanged => String::from("the phase or its spot check changed"),
+            Self::PhaseAlreadyOpen => String::from("a phase is already open"),
+            Self::UnknownItem(id) => format!("no item {id}"),
+            Self::UnknownDecision(id) => format!("no decision {id}"),
             Self::IllegalItemTransition {
                 item,
                 state,
                 command,
-            } => format!("refused: {item} is {state}, which does not accept {command:?}"),
+            } => format!("{item} is {state}, which does not accept {command:?}"),
             Self::IllegalDecisionTransition {
                 decision,
                 state,
                 command,
-            } => format!("refused: {decision} is {state}, which does not accept {command:?}"),
+            } => format!("{decision} is {state}, which does not accept {command:?}"),
             Self::DependenciesOpen { item, waiting_on } => {
-                format!("refused: {item} waits on {}", join(waiting_on))
+                format!("{item} waits on {}", join(waiting_on))
             }
             Self::NotTheClaimant { item, holder } => {
-                format!("refused: {item} is held by {holder}")
+                format!("{item} is held by {holder}")
             }
-            Self::NoEvidence(item) => format!("refused: {item} has no evidence attached"),
+            Self::NoEvidence(item) => format!("{item} has no evidence attached"),
             Self::NoSuchOption {
                 decision,
                 chosen,
                 options,
-            } => format!("refused: {decision} has {options} options; {chosen} is not one of them"),
+            } => format!("{decision} has {options} options; {chosen} is not one of them"),
             Self::MalformedDecision => {
-                String::from("refused: a decision needs options and a recommendation among them")
+                String::from("a decision needs options and a recommendation among them")
             }
             Self::SubstantiveIsForThePerson(id) => {
-                format!("refused: {id} is substantive and is the person's to take")
+                format!("{id} is substantive and is the person's to take")
             }
-            Self::MessageToSelf => {
-                String::from("refused: a message cannot be addressed to its sender")
-            }
+            Self::MessageToSelf => String::from("a message cannot be addressed to its sender"),
             Self::AuditOwnWork(item) => {
-                format!("refused: {item} is your own work; an auditor reviews others'")
+                format!("{item} is your own work; an auditor reviews others'")
             }
             Self::AlreadyAudited { item, by } => {
-                format!("refused: {by} has already reviewed {item}")
+                format!("{by} has already reviewed {item}")
             }
             Self::NotTheRaiser(d) => {
-                format!("refused: only {d}'s raiser or the person explains it")
+                format!("only {d}'s raiser or the person explains it")
             }
             Self::ThinExplanation(d) => format!(
-                "refused: {d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
+                "{d}'s explanation leaves an option without a pro or a con, or has no summary or reason"
             ),
             Self::NotAsADecisionIsWritten { faults } => format!(
-                "refused: the decision is not written as one put to the person is: {}",
+                "the decision is not written as one put to the person is: {}",
                 faults
                     .iter()
                     .map(|fault| format!("{}: {}", fault.field, fault.point.said()))
@@ -497,124 +507,122 @@ impl Refusal {
                     .join("; ")
             ),
             Self::SendBackIsForThePerson(d) => {
-                format!("refused: only the person sends {d} back")
+                format!("only the person sends {d} back")
             }
             Self::SendBackNeedsReason(d) => {
-                format!("refused: {d} is sent back with no line saying what is unclear")
+                format!("{d} is sent back with no line saying what is unclear")
             }
             Self::RewriteIsForTheRaiser(d) => {
-                format!("refused: only {d}'s raiser writes it again")
+                format!("only {d}'s raiser writes it again")
             }
             Self::ReadIsOfASeatsDecision(d) => {
-                format!("refused: {d} is the person's own, and is not read")
+                format!("{d} is the person's own, and is not read")
             }
             Self::ReadOwnDecision(d) => {
-                format!("refused: {d} is your own; an auditor reads others' decisions")
+                format!("{d} is your own; an auditor reads others' decisions")
             }
-            Self::NoCaseToRead(d) => format!("refused: {d} has no case to read yet"),
+            Self::NoCaseToRead(d) => format!("{d} has no case to read yet"),
             Self::FailedReadingNamesNoPoint(d) => {
-                format!("refused: the reading fails {d} and names no point it fails")
+                format!("the reading fails {d} and names no point it fails")
             }
-            Self::SeatPaused(seat) => format!("refused: {seat} is paused by the person"),
+            Self::SeatPaused(seat) => format!("{seat} is paused by the person"),
             Self::MergeWaitsForUp { seat, item } => format!(
-                "refused: {seat} is paused by the person at its commit: the commit of {item} is \
+                "{seat} is paused by the person at its commit: the commit of {item} is \
                  kept, and its merge waits for `ris up {seat}`"
             ),
             Self::SeatControlIsForThePerson => {
-                String::from("refused: only the person pauses and resumes seats")
+                String::from("only the person pauses and resumes seats")
             }
-            Self::UnknownAction(a) => format!("refused: no action {a}"),
+            Self::UnknownAction(a) => format!("no action {a}"),
             Self::IllegalActionTransition {
                 action,
                 state,
                 command,
-            } => format!("refused: {action} is {state}, which does not accept {command:?}"),
-            Self::ActionIsForThePerson(a) => format!("refused: only the person does {a}"),
+            } => format!("{action} is {state}, which does not accept {command:?}"),
+            Self::ActionIsForThePerson(a) => format!("only the person does {a}"),
             Self::RaiseActionIsForThePerson => {
-                String::from("refused: only the person raises a person action")
+                String::from("only the person raises a person action")
             }
             Self::ActionNeedsResult(a) => {
-                format!("refused: {a} needs evidence or a note to be done")
+                format!("{a} needs evidence or a note to be done")
             }
             Self::MalformedAction => {
-                String::from("refused: an action needs what to do and how to tell it is done")
+                String::from("an action needs what to do and how to tell it is done")
             }
-            Self::SettledItem(i) => format!("refused: {i} is settled"),
+            Self::SettledItem(i) => format!("{i} is settled"),
             Self::AlreadyRunning { seat, since } => {
-                format!("refused: {seat} is already running (since event {since})")
+                format!("{seat} is already running (since event {since})")
             }
-            Self::NotRunning(seat) => format!("refused: {seat} is not running"),
+            Self::NotRunning(seat) => format!("{seat} is not running"),
             Self::SupersedeIsForThePerson(item) => {
-                format!("refused: only the person supersedes {item}")
+                format!("only the person supersedes {item}")
             }
             Self::NotAReplacement { item, by } => {
-                format!("refused: {by} cannot replace {item}")
+                format!("{by} cannot replace {item}")
             }
             Self::NotInOpenPhase {
                 item,
                 phase: Some(phase),
             } => {
-                format!("refused: {item} is in {phase}, not the open phase")
+                format!("{item} is in {phase}, not the open phase")
             }
             Self::NotInOpenPhase { item, phase: None } => {
-                format!("refused: {item} has no phase, so is not in the open one")
+                format!("{item} has no phase, so is not in the open one")
             }
             Self::BringInIsForThePerson(item) => {
-                format!("refused: only the person brings {item} into the phase")
+                format!("only the person brings {item} into the phase")
             }
             Self::AlreadyInOpenPhase(item) => {
-                format!("refused: {item} is already in the open phase")
+                format!("{item} is already in the open phase")
             }
             Self::PhaseIsClosed(phase) => {
-                format!("refused: {phase} is closed and takes no more items")
+                format!("{phase} is closed and takes no more items")
             }
             Self::AlreadyTagged {
                 item,
                 phase: Some(phase),
-            } => format!("refused: {item} is already tagged for {phase}"),
+            } => format!("{item} is already tagged for {phase}"),
             Self::AlreadyTagged { item, phase: None } => {
-                format!("refused: {item} already has no phase")
+                format!("{item} already has no phase")
             }
             Self::ScopeIsForThePerson(item) => {
-                format!("refused: only the person moves {item} into or out of the open phase")
+                format!("only the person moves {item} into or out of the open phase")
             }
-            Self::ReviewIsForThePerson => {
-                String::from("refused: only the person reviews the phase")
-            }
-            Self::RetireIsForThePerson => String::from("refused: only the person retires items"),
-            Self::RetireNeedsReason => String::from("refused: a retirement needs a reason"),
-            Self::NothingToRetire => String::from("refused: no item named to retire"),
+            Self::ReviewIsForThePerson => String::from("only the person reviews the phase"),
+            Self::RetireIsForThePerson => String::from("only the person retires items"),
+            Self::RetireNeedsReason => String::from("a retirement needs a reason"),
+            Self::NothingToRetire => String::from("no item named to retire"),
             Self::RetireWaitedOn { item, waiting } => {
-                format!("refused: {} waits on {item}", join(waiting))
+                format!("{} waits on {item}", join(waiting))
             }
             Self::DependsOnRetired(item) => {
-                format!("refused: {item} is retired and will never merge")
+                format!("{item} is retired and will never merge")
             }
-            Self::ReworksUnmerged(item) => format!(
-                "refused: {item} has not merged, so there is no merged work of it to correct"
-            ),
+            Self::ReworksUnmerged(item) => {
+                format!("{item} has not merged, so there is no merged work of it to correct")
+            }
             Self::FindingNotReworked { message, item } => format!(
-                "refused: the goal names {message}, a finding about {item}, which has merged, \
+                "the goal names {message}, a finding about {item}, which has merged, \
                  and does not say whether the item corrects {item}'s work"
             ),
             Self::NoFollowUp(d) => {
-                format!("refused: {d} is not a taken substantive decision, so has no follow-up")
+                format!("{d} is not a taken substantive decision, so has no follow-up")
             }
             Self::FollowUpHeld { decision, holder } => {
-                format!("refused: {holder} holds {decision}'s follow-up")
+                format!("{holder} holds {decision}'s follow-up")
             }
-            Self::FollowUpNotHeld(d) => format!("refused: no one holds {d}'s follow-up"),
+            Self::FollowUpNotHeld(d) => format!("no one holds {d}'s follow-up"),
             Self::AlreadyFollowedUp(d) => {
-                format!("refused: {d} is already followed up")
+                format!("{d} is already followed up")
             }
             Self::FollowUpNeedsReason(d) => {
-                format!("refused: {d}'s follow-up names no item and gives no reason")
+                format!("{d}'s follow-up names no item and gives no reason")
             }
-            Self::UnknownPhase(phase) => format!("refused: no phase {phase}"),
+            Self::UnknownPhase(phase) => format!("no phase {phase}"),
             Self::PhaseNotClosed(phase) => {
-                format!("refused: {phase} is not closed, so it has no push")
+                format!("{phase} is not closed, so it has no push")
             }
-            Self::PushRecorded(phase) => format!("refused: {phase}'s push is already recorded"),
+            Self::PushRecorded(phase) => format!("{phase}'s push is already recorded"),
         }
     }
 }

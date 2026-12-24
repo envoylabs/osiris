@@ -35,7 +35,7 @@ pub(crate) fn install(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     let commit = ris::install::place(&p.root, cfg, staged)?;
     let installed = format!(
         "installed ris from {} ({item}, the last merge) to {}",
-        ris::install::short(&commit),
+        ris::git::short(&commit),
         cfg.to
     );
     let text = match ris::install::installed_under(&ris::install::running_items(&p.root)) {

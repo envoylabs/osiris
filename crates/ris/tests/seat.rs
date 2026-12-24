@@ -4,41 +4,23 @@
 //! beside them (`crates/ris/src/cmd/tests/seat.rs`).
 
 use crate::common;
-use common::ris;
-use std::fs;
-use std::path::Path;
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
+use common::ok;
 
 #[test]
 fn a_seat_the_person_adds_works_at_once() {
-    let dir = std::env::temp_dir().join(format!("ris-seat-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::scratch("seat");
     ok(&dir, "person", &["init"]);
-    let config = dir.join(".osiris/config.toml");
     ok(
         &dir,
         "person",
         &["seat", "add", "rook", "--role", "builder"],
     );
-    fs::write(
-        &config,
-        fs::read_to_string(&config).unwrap().replace(
+    common::built::reconfigure(&dir, |written| {
+        written.replace(
             "denylist = []",
             "confirm_empty_denylist = true\ndenylist = []",
-        ),
-    )
-    .unwrap();
+        )
+    });
     ok(&dir, "person", &["phase", "open", "seats"]);
     ok(&dir, "person", &["item", "add", "a task"]);
     assert!(ok(&dir, "rook", &["claim", "I-1"]).contains("I-1"));

@@ -4,6 +4,28 @@
 
 use super::*;
 
+/// Every refusal is printed with the one opening, `refused: `, ahead of
+/// what it says; the hook's opening begins with the same word.
+#[test]
+fn every_refusal_opens_with_the_one_opening() {
+    assert_eq!(refused("no item I-1"), "refused: no item I-1");
+    let refusals = [
+        Refusal::NoOpenPhase,
+        Refusal::UnknownItem(ItemId(1)),
+        Refusal::SeatPaused(AgentName("heron".to_owned())),
+        Refusal::MergeWaitsForUp {
+            seat: AgentName("heron".to_owned()),
+            item: ItemId(1),
+        },
+        Refusal::PushRecorded(PhaseId(1)),
+    ];
+    for r in refusals {
+        let said = r.to_string();
+        assert!(said.starts_with(&refused("")), "{said}");
+        assert!(said.starts_with(REFUSED), "{said}");
+    }
+}
+
 /// A claim of an item with no phase says where the item is, and its
 /// next step names the command by which the person brings it in.
 #[test]

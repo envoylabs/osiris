@@ -88,28 +88,17 @@ pub fn lock_file(p: &Project) -> PathBuf {
 /// Whether a live process holds the lock on `file`: whether a window on
 /// the project is open. With no such file, none ever was.
 pub fn held(file: &Path) -> bool {
-    match File::open(file) {
-        // Taken here, it was free, and is let go of at once, not left
-        // to the closing of the file (`crate::lock::let_go` says why).
-        // Where it cannot be let go of, it is held.
-        Ok(lock) => lock.try_lock().is_err() || crate::lock::let_go(lock).is_err(),
-        Err(_) => false,
-    }
+    crate::lock::held(file)
 }
 
-/// Take the lock on `file`, making the file if it is not there. The
-/// lock is held for as long as what is returned lives; `None` when
-/// another process holds it.
+/// Take the lock on `file`, making the file and its directory if they
+/// are not there (`crate::lock::own`). The lock is held for as long as
+/// what is returned lives; `None` when another process holds it.
 pub fn take(file: &Path) -> std::io::Result<Option<File>> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(file)?;
-    Ok(lock.try_lock().is_ok().then_some(lock))
+    crate::lock::own(file)
 }
 
 /// What is said when a window is asked for and one is open.

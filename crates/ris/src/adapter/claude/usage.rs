@@ -27,7 +27,7 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::Value;
 
-use super::tool_uses_in;
+use super::{blocks, tool_uses_in};
 use crate::adapter::{ItemCall, Used, item_calls, json_lines, once_by_id};
 
 /// What a run used and how large it was, from its whole output `text`,
@@ -187,10 +187,7 @@ fn item_changes<'a>(
 /// shell commands that claim, merge or release an item, each command
 /// line's in order. A use that makes none is left out.
 fn calling_uses(message: &Value) -> Vec<(&str, Vec<ItemCall>)> {
-    message["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    blocks(message)
         .filter(|c| c["type"] == "tool_use" && c["name"] == "Bash")
         .filter_map(|c| {
             let made = item_calls(c["input"]["command"].as_str()?);
@@ -204,10 +201,7 @@ fn calling_uses(message: &Value) -> Vec<(&str, Vec<ItemCall>)> {
 /// as an error. What it printed is the result's `content`, a string or
 /// a list of text blocks.
 fn tool_results(message: &Value) -> Vec<(&str, String, bool)> {
-    message["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    blocks(message)
         .filter(|c| c["type"] == "tool_result")
         .filter_map(|c| {
             let printed = match &c["content"] {
@@ -236,10 +230,16 @@ fn nano_usd(v: &Value) -> Option<u64> {
 
 /// A message's prompt: its input, cache read and cache write tokens.
 fn prompt(usage: &Value) -> u64 {
-    count(usage, "input_tokens")
-        + count(usage, "cache_read_input_tokens")
-        + count(usage, "cache_creation_input_tokens")
+    let t = with_prompt(ModelTokens::default(), usage);
+    t.input + t.cache_read + t.cache_write
 }
+
+/// The key of a model's output tokens in a closing result's
+/// `modelUsage`.
+const CLOSING_OUTPUT: &str = "outputTokens";
+/// The key of a model's spend in US dollars in a closing result's
+/// `modelUsage`.
+const CLOSING_SPEND: &str = "costUSD";
 
 /// The tokens by model from a closing result's `modelUsage`, with each
 /// model's name and its spend in billionths of a dollar.
@@ -249,11 +249,11 @@ fn closing_models(by_model: &serde_json::Map<String, Value>) -> Vec<(Option<Stri
         .map(|(name, u)| {
             let tokens = ModelTokens {
                 input: count(u, "inputTokens"),
-                output: Some(count(u, "outputTokens")),
+                output: Some(count(u, CLOSING_OUTPUT)),
                 cache_read: count(u, "cacheReadInputTokens"),
                 cache_write: count(u, "cacheCreationInputTokens"),
                 reasoning_output: None,
-                spend_nano_usd: nano_usd(&u["costUSD"]),
+                spend_nano_usd: nano_usd(&u[CLOSING_SPEND]),
             };
             (Some(name.clone()), tokens)
         })
@@ -389,8 +389,10 @@ fn stretch_owns(results: &[&Value], name: &str) -> Vec<(u64, u64)> {
         .map(|j| {
             let upto = || results[..=j].iter().rev().map(|r| &r["modelUsage"][name]);
             (
-                upto().find_map(|u| u["outputTokens"].as_u64()).unwrap_or(0),
-                upto().find_map(|u| nano_usd(&u["costUSD"])).unwrap_or(0),
+                upto().find_map(|u| u[CLOSING_OUTPUT].as_u64()).unwrap_or(0),
+                upto()
+                    .find_map(|u| nano_usd(&u[CLOSING_SPEND]))
+                    .unwrap_or(0),
             )
         })
         .collect();

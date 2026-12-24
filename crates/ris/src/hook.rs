@@ -69,7 +69,7 @@ impl Limits {
     /// of digits and letters is the same word either way.
     pub fn encoded(&self) -> String {
         let text = serde_json::to_string(self).expect("limits serialise");
-        text.bytes().map(|b| format!("{b:02x}")).collect()
+        ris_core::ids::encode_hex(text.as_bytes())
     }
 
     /// The limits `encoded` wrote; `None` for anything else.
@@ -172,17 +172,24 @@ const SHOWN: usize = 120;
 /// Limits or input that cannot be read refuse the call.
 pub fn respond(limits: &str, input: &str) -> Verdict {
     let Some(limits) = Limits::decoded(limits) else {
-        return Verdict::Refused(
-            "refused by osiris: the hook could not read the seat's limits from its command line"
-                .into(),
-        );
+        return refusal("the hook could not read the seat's limits from its command line");
     };
     match serde_json::from_str::<Value>(input) {
         Ok(call) => decide(&limits, &call),
-        Err(_) => Verdict::Refused(
-            "refused by osiris: the hook could not read the tool call it was given".into(),
-        ),
+        Err(_) => unread_call(),
     }
+}
+
+/// A refusal in the hook's words: `text` after the mark that says the
+/// hook refused it.
+fn refusal(text: &str) -> Verdict {
+    use ris_core::refusal::REFUSED;
+    Verdict::Refused(format!("{REFUSED} by osiris: {text}"))
+}
+
+/// The refusal of a tool call the hook could not read.
+pub fn unread_call() -> Verdict {
+    refusal("the hook could not read the tool call it was given")
 }
 
 /// Whether `call`, a tool call in the documented shape, is one the
@@ -221,14 +228,15 @@ pub fn decide(limits: &Limits, call: &Value) -> Verdict {
 /// with the reason recorded in ris and nothing held, not only in the
 /// run's output.
 fn refused(role: Role, what: String) -> Verdict {
-    Verdict::Refused(format!("refused by osiris: {what}. {}", go_on(role)))
+    refusal(&format!("{what}. {}", go_on(role)))
 }
 
 /// How a seat of `role` goes on after a refusal of what its limits do
-/// not allow. Only a lead or a builder holds an item, so only they are
-/// told to release one: an auditor or an advisor is refused `ris
-/// release`.
-fn go_on(role: Role) -> String {
+/// not allow: the one text of it, which a refusal carries and a seat's
+/// start prompt gives ahead of any. Only a lead or a builder holds an
+/// item, so only they are told to release one: an auditor or an advisor
+/// is refused `ris release`.
+pub fn go_on(role: Role) -> String {
     let release = match role {
         Role::Lead | Role::Builder => ", release the item you hold with `ris release I-n`,",
         Role::Auditor | Role::Advisor => "",
@@ -244,8 +252,8 @@ fn go_on(role: Role) -> String {
 /// the form was refused, and to send it again as plain commands. The
 /// command may be one the role is allowed, so the run goes on.
 fn refused_for_form(what: String) -> Verdict {
-    Verdict::Refused(format!(
-        "refused by osiris: {what}. {ONE_COMMAND} This is not a reason to stop: \
+    refusal(&format!(
+        "{what}. {ONE_COMMAND} This is not a reason to stop: \
          send the commands again that way."
     ))
 }
@@ -422,12 +430,7 @@ fn shown(text: &str) -> String {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    if line.chars().count() > SHOWN {
-        let cut: String = line.chars().take(SHOWN - 1).collect();
-        format!("{cut}…")
-    } else {
-        line
-    }
+    crate::graph::cut(&line, SHOWN)
 }
 
 /// The verdict on a file edit: `patch` as the tool's edit tool takes it

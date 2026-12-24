@@ -12,6 +12,7 @@ pub mod config;
 pub mod connect;
 pub mod decide;
 pub mod decisions;
+pub(crate) mod diff;
 pub mod drill;
 pub mod evidence;
 pub mod exits;
@@ -20,6 +21,7 @@ pub mod follow;
 pub mod git;
 pub mod graph;
 pub mod hand;
+pub mod home;
 pub mod hook;
 pub mod import;
 pub mod install;
@@ -84,3 +86,27 @@ pub(crate) mod written;
 #[cfg(test)]
 #[path = "tests/scratch.rs"]
 pub(crate) mod scratch;
+
+#[cfg(test)]
+#[path = "tests/git_apart.rs"]
+pub(crate) mod git_apart;
+
+#[cfg(test)]
+#[path = "tests/git_identity.rs"]
+pub(crate) mod git_identity;
+
+#[cfg(test)]
+#[path = "tests/map_scan.rs"]
+pub(crate) mod map_scan;
+
+#[cfg(test)]
+#[path = "tests/json_keys.rs"]
+pub(crate) mod json_keys;
+
+#[cfg(test)]
+#[path = "tests/log_fixture.rs"]
+pub(crate) mod log_fixture;
+
+#[cfg(test)]
+#[path = "tests/merge_events.rs"]
+pub(crate) mod merge_events;

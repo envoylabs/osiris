@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::git_identity as identity;
+
 // Canaries are assembled at runtime so that no secret-shaped literal
 // sits in the tree: the exit scan would rightly refuse the commit
 // that added it. The assembly is the contortion the no-exceptions
@@ -44,10 +46,70 @@ fn added_lines_are_scanned_with_their_file_and_line() {
     );
 }
 
-/// A repository the machine's git configuration does not reach, from
-/// the file the program's tests use too, so that both are stated once.
-#[path = "git_apart.rs"]
-mod apart;
+/// An added line whose text begins with `++ ` reads in the diff as
+/// `+++ `, the way a header names the new file. It is a line of its hunk
+/// and is scanned as one: the file's name stays, and the line after it
+/// keeps its number.
+#[test]
+fn an_added_line_that_reads_as_a_header_is_scanned_as_a_line() {
+    let diff = format!(
+        "diff --git a/notes.md b/notes.md\n\
+             index 000..111 100644\n\
+             --- a/notes.md\n\
+             +++ b/notes.md\n\
+             @@ -4,0 +5,3 @@\n\
+             +++ {}\n\
+             +-- fine\n\
+             +see {}\n",
+        key_canary(),
+        path_canary()
+    );
+    let hit = |line, category| Hit {
+        file: "notes.md".into(),
+        line: Some(line),
+        category,
+    };
+    assert_eq!(
+        scan_diff(&diff, &Policy::default()),
+        vec![
+            hit(5, scan(&key_canary(), &Policy::default()).unwrap()),
+            hit(7, Category::AbsolutePath),
+        ]
+    );
+}
+
+/// A diff of two files names each hit's own file, and numbers its line
+/// in that file: the second file's header is not read as lines of the
+/// first file's last hunk.
+#[test]
+fn a_diff_of_two_files_names_each_file() {
+    let diff = format!(
+        "diff --git a/src/a.rs b/src/a.rs\n\
+             index 000..111 100644\n\
+             --- a/src/a.rs\n\
+             +++ b/src/a.rs\n\
+             @@ -2,0 +3 @@\n\
+             +let a = \"{path}\";\n\
+             diff --git a/with space.md b/with space.md\n\
+             new file mode 100644\n\
+             index 000..222\n\
+             --- /dev/null\n\
+             +++ b/with space.md\t\n\
+             @@ -0,0 +1,2 @@\n\
+             +fine\n\
+             +see {path}\n",
+        path = path_canary()
+    );
+    let hit = |file: &str, line| Hit {
+        file: file.into(),
+        line: Some(line),
+        category: Category::AbsolutePath,
+    };
+    assert_eq!(
+        scan_diff(&diff, &Policy::default()),
+        vec![hit("src/a.rs", 3), hit("with space.md", 2)]
+    );
+}
 
 /// A git repository in a directory of the test's own, named in its
 /// canonical form, with nothing committed: `ignored.txt` is ignored, by
@@ -55,7 +117,7 @@ mod apart;
 /// machine, and `new.md` and `ignored.txt` both hold a home path.
 fn untracked_repo(name: &str) -> std::path::PathBuf {
     let dir = crate::scratch::dir(&format!("exits-{name}"));
-    apart::repository(|args| crate::git::git(&dir, args));
+    crate::git_apart::repository(|args| crate::git::git(&dir, args));
     std::fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
     std::fs::write(dir.join("README"), "base\n").unwrap();
     let canary = format!("see {}", path_canary());
@@ -120,6 +182,57 @@ fn the_scan_reads_untracked_files_and_an_ignored_file_only_when_named() {
         ),
         other => panic!("expected a missing path to be refused, got {other:?}"),
     }
+}
+
+/// A commit with two parents is scanned for every line it adds to its
+/// first: a line that neither parent holds, which the merge itself
+/// wrote, gives a hit at its file and line, and so does a line the
+/// second parent brought.
+#[test]
+fn a_merge_commit_is_scanned_against_its_first_parent() {
+    let dir = crate::scratch::dir("exits-merge");
+    let run = |args: &[&str]| crate::git::git(&dir, args).unwrap();
+    crate::git_apart::repository(|args| crate::git::git(&dir, args));
+    run(&["config", "user.name", identity::NAME]);
+    run(&["config", "user.email", identity::EMAIL]);
+    let commit = |file: &str, text: &str, message: &str| {
+        std::fs::write(dir.join(file), text).unwrap();
+        run(&["add", file]);
+        run(&["commit", "-q", "--no-gpg-sign", "-m", message]);
+    };
+    commit("a.txt", "base\n", "base");
+    run(&["checkout", "-q", "-b", "side"]);
+    commit("b.txt", &format!("fine\n{}\n", key_canary()), "side");
+    run(&["checkout", "-q", "main"]);
+    commit("c.txt", "main\n", "main");
+    run(&["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    commit(
+        "a.txt",
+        &format!("base\nsee {}\n", path_canary()),
+        "merge side",
+    );
+    assert_eq!(
+        run(&["rev-list", "--parents", "-1", "HEAD"])
+            .split_whitespace()
+            .count(),
+        3,
+        "the commit scanned has two parents"
+    );
+
+    let policy = Policy::default();
+    let hit = |file: &str, category| Hit {
+        file: file.into(),
+        line: Some(2),
+        category,
+    };
+    assert_eq!(
+        scan_commit(&dir, "HEAD", "merge side", &policy).unwrap(),
+        vec![
+            hit("a.txt", Category::AbsolutePath),
+            hit("b.txt", scan(&key_canary(), &policy).unwrap()),
+        ]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

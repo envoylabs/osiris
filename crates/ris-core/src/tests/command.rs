@@ -1,12 +1,12 @@
+#[path = "command_inputs.rs"]
+mod command_inputs;
 use super::*;
+use crate::clock::AT;
 use crate::ids::PhaseId;
 use crate::primitives::PhaseState;
 use crate::text::Policy;
 use crate::transitions::PhaseStateKind;
-
-fn t(s: &str) -> Text {
-    Text::new("test", s, &Policy::default()).unwrap()
-}
+use command_inputs::{salt_at, t};
 
 fn agent(name: &str) -> AgentName {
     AgentName(name.into())
@@ -23,19 +23,10 @@ fn evidence(n: u8) -> EvidenceId {
     EvidenceId(Hash([n; 32]))
 }
 
-/// The time every event the tests seal is given.
-const AT: u64 = 1_700_000_000_000;
-
 /// A deterministic shell: applies, seals and folds, keeping the log.
 struct Harness {
     state: State,
     log: Vec<Event>,
-}
-
-/// The salt the harness gives the event sealed at `seq`: one of its own
-/// for each event, wrapping after 255.
-fn salt_at(seq: u64) -> Salt {
-    Salt([seq.to_le_bytes()[0]; 16])
 }
 
 impl Harness {

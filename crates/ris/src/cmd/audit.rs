@@ -13,11 +13,7 @@ use super::agent_only;
 pub(crate) fn pick(p: &Project, actor: &Actor) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
     let l = p.load()?;
-    let phase = l
-        .state
-        .open_phase()
-        .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
-        .id;
+    let phase = l.state.require_open_phase()?.id;
     if p.config.spot_check.scope == ris::config::SpotScope::Off {
         return Ok(Output::of(
             "spot check is off in configuration",
@@ -74,11 +70,7 @@ pub(crate) fn finding(
 ) -> Result<Output, CliError> {
     let by = agent_only(actor)?;
     let l = p.load()?;
-    let phase = l
-        .state
-        .open_phase()
-        .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
-        .id;
+    let phase = l.state.require_open_phase()?.id;
     let places = ris::spot::recorded(&l, pick)?;
     let entry = place
         .checked_sub(1)
@@ -164,11 +156,7 @@ pub(crate) fn review(
                 "spot-check findings are recorded with the pick; omit --raised".into(),
             ));
         }
-        let phase = l
-            .state
-            .open_phase()
-            .ok_or(ris_core::Refusal::NoOpenPhase)?
-            .id;
+        let phase = l.state.require_open_phase()?.id;
         l.log
             .iter()
             .filter_map(|event| match event.structure {
@@ -187,11 +175,7 @@ pub(crate) fn review(
         tip: tip.clone(),
         raised: raised.clone(),
     })?;
-    let phase = l
-        .state
-        .open_phase()
-        .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
-        .id;
+    let phase = l.state.require_open_phase()?.id;
     let left = ris::reviews::due_lines(&l.state.reviews_missing(phase));
     let next = if left.is_empty() {
         "each of the three reviews is recorded".to_owned()
@@ -217,11 +201,7 @@ pub(crate) fn review(
 /// `open` changed and its `map` shows; the refusal says so without
 /// repeating the path that was typed.
 fn changed_on_map(map: &schema::Map, open: PhaseId, path: &str) -> Result<(), CliError> {
-    if map
-        .nodes
-        .iter()
-        .any(|n| n.path == *path && n.status != "unchanged")
-    {
+    if map.nodes.iter().any(|n| n.path == *path && n.changed()) {
         return Ok(());
     }
     Err(CliError::Other(format!(
@@ -248,11 +228,7 @@ pub(crate) fn risk(
     };
     let by = agent_only(actor)?;
     let l = p.load()?;
-    let open = l
-        .state
-        .open_phase()
-        .ok_or(ris_core::refusal::Refusal::NoOpenPhase)?
-        .id;
+    let open = l.state.require_open_phase()?.id;
     let range = ris::map::range(p, &l, Some(open))?;
     changed_on_map(&ris::map::survey(p, &l, &range)?, open, path)?;
     p.run(&Command::JudgeRisk {

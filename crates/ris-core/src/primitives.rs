@@ -156,6 +156,35 @@ pub enum ItemState {
     Retired { at: u64 },
 }
 
+impl ItemState {
+    /// The state's name as refusals and views spell it. It is not the
+    /// stored form: the log stores the variant by its serde name
+    /// (`Ready`, `Claimed`, ...).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Claimed { .. } => "claimed",
+            Self::Blocked { .. } => "blocked",
+            Self::Done { .. } => "done",
+            Self::Merged { .. } => "merged",
+            Self::Superseded { .. } => "superseded",
+            Self::Retired { .. } => "retired",
+        }
+    }
+
+    /// Whether the item was taken out of the work without landing:
+    /// superseded or retired.
+    pub fn is_withdrawn(&self) -> bool {
+        matches!(self, Self::Superseded { .. } | Self::Retired { .. })
+    }
+
+    /// Whether the item is settled, with nothing left to do on it:
+    /// merged, or withdrawn.
+    pub fn is_settled(&self) -> bool {
+        matches!(self, Self::Merged { .. }) || self.is_withdrawn()
+    }
+}
+
 /// What an item can be blocked on.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +222,13 @@ pub enum ActionState {
         at: u64,
         evidence: Vec<EvidenceId>,
     },
+}
+
+impl ActionState {
+    /// Whether the action still needs the person's attention.
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Open)
+    }
 }
 
 /// A decision: a question with options and a recommendation.
@@ -236,6 +272,29 @@ impl Decision {
     pub fn reading(&self) -> Option<&Reading> {
         let case = self.explained.as_ref()?;
         self.read.as_ref().filter(|read| read.at > case.at)
+    }
+
+    /// Whether the decision is in the person's queue: open and
+    /// substantive, whatever phase raised it.
+    pub fn is_queued(&self) -> bool {
+        self.class == DecisionClass::Substantive && self.state == DecisionState::Open
+    }
+
+    /// Whether `chosen`, the answer the decision was taken with, is the
+    /// person's own: a number past the offered options.
+    pub fn is_own_answer(&self, chosen: usize) -> bool {
+        Self::is_own_answer_among(self.options, chosen)
+    }
+
+    /// The number recorded for the person's own answer, one past the last offered index.
+    pub fn own_answer_number(options: usize) -> usize {
+        options
+    }
+
+    /// Whether `chosen` is the person's own answer given the option count
+    /// at the time of the take. A later rewording may change that count.
+    pub fn is_own_answer_among(options: usize, chosen: usize) -> bool {
+        chosen >= Self::own_answer_number(options)
     }
 }
 
@@ -352,11 +411,9 @@ impl WorkKind {
 
     /// The kind `word` names, if it names one.
     pub fn from_word(word: &str) -> Option<Self> {
-        match word {
-            "done" => Some(Self::Done),
-            "merge" => Some(Self::Merge),
-            _ => None,
-        }
+        [Self::Done, Self::Merge]
+            .into_iter()
+            .find(|kind| kind.word() == word)
     }
 }
 

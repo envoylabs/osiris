@@ -29,6 +29,13 @@ pub struct Function {
     pub end: u64,
 }
 
+impl Function {
+    /// Whether `line` is one of its lines.
+    pub fn holds(&self, line: u64) -> bool {
+        self.start <= line && line <= self.end
+    }
+}
+
 /// A qualified name the code uses, and the line it is on.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Reference {
@@ -356,16 +363,39 @@ fn found_in<'t, T>(node: Node<'t>, visit: &dyn Fn(Node<'t>) -> (Vec<T>, bool)) -
     found.into_iter().chain(within).collect()
 }
 
+/// What `node` is written in, from the nearest out.
+fn ancestors<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+    std::iter::successors(node.parent(), |n| n.parent())
+}
+
 /// The nearest enclosing node of one of `kinds`, if any.
 fn enclosing<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
-    std::iter::successors(node.parent(), |n| n.parent()).find(|n| kinds.contains(&n.kind()))
+    ancestors(node).find(|n| kinds.contains(&n.kind()))
 }
 
 /// The outermost enclosing node of one of `kinds`, if any.
 fn outermost<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
-    std::iter::successors(node.parent(), |n| n.parent())
-        .filter(|n| kinds.contains(&n.kind()))
-        .last()
+    ancestors(node).filter(|n| kinds.contains(&n.kind())).last()
+}
+
+/// The function a parse finds at `n`, under `name`: its lines are the
+/// node's.
+fn function_at(n: Node, name: String) -> Found {
+    Found::Function(Function {
+        name,
+        start: first_line(n),
+        end: last_line(n),
+    })
+}
+
+/// The call a parse finds at `n`: what it calls, as its name and its
+/// module.
+fn call_at(n: Node, (name, module): (String, Option<String>)) -> Found {
+    Found::Call(Call {
+        line: first_line(n),
+        name,
+        module,
+    })
 }
 
 /// Where Rust binds a name: each kind of node that does, and the field
@@ -483,14 +513,11 @@ fn rust_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Vec<F
         "function_item" => {
             let function = n.child_by_field_name("name").map(|name| {
                 let name = text(name, src);
-                Found::Function(Function {
-                    name: match rust_owner(n) {
-                        Some(o) => format!("{}::{name}", bare_type(text(o, src))),
-                        None => name.to_owned(),
-                    },
-                    start: first_line(n),
-                    end: last_line(n),
-                })
+                let name = match rust_owner_type(n, src) {
+                    Some(owner) => format!("{owner}::{name}"),
+                    None => name.to_owned(),
+                };
+                function_at(n, name)
             });
             (function.into_iter().collect(), true)
         }
@@ -511,10 +538,9 @@ fn rust_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Vec<F
         "scoped_identifier" | "scoped_type_identifier" => {
             // The whole path once; the shorter paths inside it are not
             // visited.
-            let name: String = text(n, src).split_whitespace().collect();
             let reference = Found::Reference(Reference {
                 line: first_line(n),
-                name: resolve(&name, "::", aliases),
+                name: resolve(&rust_path(n, src), "::", aliases),
             });
             (vec![reference], false)
         }
@@ -607,8 +633,7 @@ fn rust_call(callee: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> Op
         }
         // `crate::store::load(..)`, `Store::new(..)`.
         "scoped_identifier" => {
-            let path: String = text(callee, src).split_whitespace().collect();
-            let resolved = resolve(&path, "::", aliases);
+            let resolved = resolve(&rust_path(callee, src), "::", aliases);
             // `Self` is the type of the `impl` it is written in.
             let own = resolved.strip_prefix("Self::").and_then(|rest| {
                 let ty = enclosing(callee, &["impl_item"])?.child_by_field_name("type")?;
@@ -644,15 +669,24 @@ fn rust_owner<'t>(n: Node<'t>) -> Option<Node<'t>> {
     })
 }
 
+/// [`rust_owner`] as the name its methods carry.
+fn rust_owner_type(n: Node, src: &[u8]) -> Option<String> {
+    rust_owner(n).map(|owner| bare_type(text(owner, src)))
+}
+
+/// A path as it is named: its text with the white space it may be
+/// written with left out.
+fn rust_path(n: Node, src: &[u8]) -> String {
+    text(n, src).split_whitespace().collect()
+}
+
 /// A written type as the name its methods carry: `&mut Store` and
 /// `store::Store` are `Store`, `Self` is the type of the `impl` it is
 /// written in. `None` for a type with no one name (a tuple, a closure,
 /// `impl Trait`).
 fn rust_type(t: Node, src: &[u8]) -> Option<String> {
     match t.kind() {
-        "type_identifier" if text(t, src) == "Self" => {
-            rust_owner(t).map(|o| bare_type(text(o, src)))
-        }
+        "type_identifier" if text(t, src) == "Self" => rust_owner_type(t, src),
         "type_identifier" => Some(text(t, src).to_owned()),
         "reference_type" | "generic_type" => rust_type(t.child_by_field_name("type")?, src),
         "scoped_type_identifier" => Some(text(t.child_by_field_name("name")?, src).to_owned()),
@@ -689,9 +723,7 @@ fn rust_value_type(value: Node, src: &[u8]) -> Option<String> {
                 return None;
             }
             match ty.kind() {
-                "identifier" if text(ty, src) == "Self" => {
-                    rust_owner(ty).map(|o| bare_type(text(o, src)))
-                }
+                "identifier" if text(ty, src) == "Self" => rust_owner_type(ty, src),
                 "identifier" if is_type(text(ty, src)) => Some(text(ty, src).to_owned()),
                 "scoped_identifier" => ty
                     .child_by_field_name("name")
@@ -713,7 +745,7 @@ fn rust_value_type(value: Node, src: &[u8]) -> Option<String> {
 /// the call is not in, whose meaning at the call takes the scopes.
 fn rust_receiver(value: Node, src: &[u8]) -> Option<String> {
     if value.kind() == "self" {
-        return rust_owner(value).map(|o| bare_type(text(o, src)));
+        return rust_owner_type(value, src);
     }
     if value.kind() != "identifier" {
         return None;
@@ -728,7 +760,7 @@ fn rust_receiver(value: Node, src: &[u8]) -> Option<String> {
     // The nearest closure or function that takes the name says its type;
     // a closure's parameter with no type written says nothing.
     // What the call is written in, from the nearest out to the function.
-    let around_call: Vec<Node> = std::iter::successors(value.parent(), |n| n.parent())
+    let around_call: Vec<Node> = ancestors(value)
         .take_while_inclusive(|n| n.kind() != "function_item")
         .collect();
     let binds = |p: &Node| {
@@ -790,22 +822,22 @@ fn join_rust(prefix: &str, s: &str) -> String {
 /// name) to the whole path.
 /// Each is a name and the path it stands for, in the order written.
 fn rust_use(n: Node, prefix: &str, src: &[u8]) -> Vec<(String, String)> {
+    // A path under the name it brings in: its last segment.
+    let named = |full: String| {
+        let last = full.rsplit("::").next().unwrap_or(&full).to_owned();
+        (last, full)
+    };
     match n.kind() {
         "scoped_identifier" | "identifier" | "crate" | "super" => {
-            let full = join_rust(prefix, &text(n, src).split_whitespace().collect::<String>());
-            let last = full.rsplit("::").next().unwrap_or(&full).to_owned();
-            vec![(last, full)]
+            vec![named(join_rust(prefix, &rust_path(n, src)))]
         }
         // `self` in a list names the list's own path.
-        "self" if !prefix.is_empty() => {
-            let last = prefix.rsplit("::").next().unwrap_or(prefix).to_owned();
-            vec![(last, prefix.to_owned())]
-        }
+        "self" if !prefix.is_empty() => vec![named(prefix.to_owned())],
         "use_as_clause" => n
             .child_by_field_name("path")
             .zip(n.child_by_field_name("alias"))
             .map(|(path, alias)| {
-                let path: String = text(path, src).split_whitespace().collect();
+                let path = rust_path(path, src);
                 let full = if path == "self" {
                     prefix.to_owned()
                 } else {
@@ -817,7 +849,7 @@ fn rust_use(n: Node, prefix: &str, src: &[u8]) -> Vec<(String, String)> {
             .collect(),
         "scoped_use_list" => {
             let inner = match n.child_by_field_name("path") {
-                Some(p) => join_rust(prefix, &text(p, src).split_whitespace().collect::<String>()),
+                Some(p) => join_rust(prefix, &rust_path(p, src)),
                 None => prefix.to_owned(),
             };
             n.child_by_field_name("list")
@@ -876,7 +908,7 @@ fn typescript_parameter(name: Node, src: &[u8]) -> Option<String> {
     {
         return None;
     }
-    let parameter = std::iter::successors(name.parent(), |n| n.parent())
+    let parameter = ancestors(name)
         .filter_map(|n| n.child_by_field_name("parameters"))
         .flat_map(named_children)
         .find(|p| p.child_by_field_name("pattern").map(|b| text(b, src)) == Some(wanted))?;
@@ -1069,13 +1101,7 @@ fn typescript_found(
     imports: &BTreeMap<String, TypescriptImport>,
     aliases: &BTreeMap<String, String>,
 ) -> (Vec<Found>, bool) {
-    let function = |name: String| {
-        Found::Function(Function {
-            name,
-            start: first_line(n),
-            end: last_line(n),
-        })
-    };
+    let function = |name: String| function_at(n, name);
     match n.kind() {
         "import_statement" => (Vec::new(), false),
         "function_declaration" | "generator_function_declaration" => {
@@ -1104,13 +1130,7 @@ fn typescript_found(
             (named.into_iter().collect(), true)
         }
         "call_expression" => {
-            let call = typescript_call(n, src, imports).map(|(name, module)| {
-                Found::Call(Call {
-                    line: first_line(n),
-                    name,
-                    module,
-                })
-            });
+            let call = typescript_call(n, src, imports).map(|called| call_at(n, called));
             (call.into_iter().collect(), true)
         }
         "member_expression" => {
@@ -1183,7 +1203,7 @@ fn go_parameter(name: Node, src: &[u8]) -> Option<String> {
     if bindings(outermost(name, &functions)?, wanted, src, GO_BINDERS) != 1 {
         return None;
     }
-    let parameter = std::iter::successors(name.parent(), |n| n.parent())
+    let parameter = ancestors(name)
         .flat_map(|n| {
             ["receiver", "parameters"]
                 .into_iter()
@@ -1259,13 +1279,7 @@ fn go_call(
 
 /// What a Go file's parse finds at `n`, and whether to go into it.
 fn go_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Vec<Found>, bool) {
-    let function = |name: String| {
-        Found::Function(Function {
-            name,
-            start: first_line(n),
-            end: last_line(n),
-        })
-    };
+    let function = |name: String| function_at(n, name);
     match n.kind() {
         "import_declaration" => (Vec::new(), false),
         "function_declaration" => {
@@ -1287,13 +1301,7 @@ fn go_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Vec<Fou
             (method.into_iter().collect(), true)
         }
         "call_expression" => {
-            let call = go_call(n, src, aliases).map(|(name, module)| {
-                Found::Call(Call {
-                    line: first_line(n),
-                    name,
-                    module,
-                })
-            });
+            let call = go_call(n, src, aliases).map(|called| call_at(n, called));
             (call.into_iter().collect(), true)
         }
         // `pkg.Name` as a value, and as a type.
@@ -1443,39 +1451,31 @@ fn clojure_found(n: Node, src: &[u8], aliases: &BTreeMap<String, String>) -> (Ve
         .get(1)
         .filter(|_| defines)
         .and_then(|m| symbol(*m, src))
-        .map(|name| {
-            Found::Function(Function {
-                name,
-                start: first_line(n),
-                end: last_line(n),
-            })
-        });
+        .map(|name| function_at(n, name));
+    // `ns/f` as written: the namespace the alias `ns` stands for, or
+    // `ns` itself, and `f`.
+    let qualified = head
+        .split_once('/')
+        .filter(|(ns, f)| !ns.is_empty() && !f.is_empty())
+        .map(|(ns, f)| (aliases.get(ns).map_or(ns, String::as_str), f));
     // The call: `ns/f`, a referred `f`, or the file's own `f`.
-    let (called, module) = match head.split_once('/') {
-        Some((ns, f)) if !ns.is_empty() && !f.is_empty() => (
-            f.to_owned(),
-            Some(aliases.get(ns).map_or(ns, String::as_str).to_owned()),
-        ),
-        _ => match aliases.get(&head).and_then(|full| full.split_once('/')) {
+    let (called, module) = match qualified {
+        Some((ns, f)) => (f.to_owned(), Some(ns.to_owned())),
+        None => match aliases.get(&head).and_then(|full| full.split_once('/')) {
             Some((ns, f)) => (f.to_owned(), Some(ns.to_owned())),
             None => (head.clone(), None),
         },
     };
     let line = forms.first().map_or(first_line(n), |h| first_line(*h));
-    let special = matches!(
-        head.as_str(),
-        "defn" | "defn-" | "defmacro" | "defmethod" | "def" | "fn" | "let" | "if" | "do"
-    );
+    let special = defines || matches!(head.as_str(), "def" | "fn" | "let" | "if" | "do");
     let call = (!special).then_some(Found::Call(Call {
         line,
         name: called,
         module,
     }));
-    let name = match head.split_once('/') {
-        Some((ns, name)) if !ns.is_empty() && !name.is_empty() => {
-            format!("{}/{name}", aliases.get(ns).map_or(ns, String::as_str))
-        }
-        _ => aliases
+    let name = match qualified {
+        Some((ns, name)) => format!("{ns}/{name}"),
+        None => aliases
             .get(&head)
             .cloned()
             .unwrap_or_else(|| format!("clojure.core/{head}")),

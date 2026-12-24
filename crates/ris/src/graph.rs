@@ -126,19 +126,12 @@ impl Graph {
             let actions = s
                 .actions
                 .values()
-                .filter(|a| a.state == ActionState::Open)
+                .filter(|a| a.state.is_open())
                 .map(|a| Node::Action(a.id));
             let items = s
                 .items
                 .values()
-                .filter(|i| {
-                    !matches!(
-                        i.state,
-                        ItemState::Merged { .. }
-                            | ItemState::Superseded { .. }
-                            | ItemState::Retired { .. }
-                    )
-                })
+                .filter(|i| !i.state.is_settled())
                 .map(|i| Node::Item(i.id));
             decisions.chain(actions).chain(items).collect()
         };
@@ -186,9 +179,13 @@ impl Graph {
         }
     }
 
+    /// The nodes an edge leads to: those with a parent.
+    fn children(&self) -> impl Iterator<Item = Node> {
+        self.edges.values().flatten().map(|(child, _)| *child)
+    }
+
     fn linked(&self) -> BTreeSet<Node> {
-        let children = self.edges.values().flatten().map(|(child, _)| *child);
-        self.edges.keys().copied().chain(children).collect()
+        self.edges.keys().copied().chain(self.children()).collect()
     }
 
     /// The tree as lines, with what was left out counted.
@@ -242,11 +239,7 @@ impl Graph {
     /// second pass its nodes and edges would vanish from the drawing.
     pub fn rows(&self) -> Vec<Row> {
         let linked = self.shown();
-        let has_parent: BTreeSet<Node> = self
-            .edges
-            .values()
-            .flat_map(|c| c.iter().map(|(n, _)| *n))
-            .collect();
+        let has_parent: BTreeSet<Node> = self.children().collect();
         // The rows so far and the nodes drawn in them, with `node` walked
         // as a root where no row has drawn it yet.
         let walked = |(rows, drawn): (Vec<Row>, BTreeSet<Node>), node: &Node| {
@@ -357,13 +350,7 @@ fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
     let own: BTreeSet<ItemId> = s
         .items
         .values()
-        .filter(|i| {
-            scope.item(i)
-                && !matches!(
-                    i.state,
-                    ItemState::Superseded { .. } | ItemState::Retired { .. }
-                )
-        })
+        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
         .map(|i| i.id)
         .collect();
     // The phase's items and what they wait on, step by step: each step
@@ -391,7 +378,7 @@ fn phase_nodes(l: &Loaded, scope: Scope) -> BTreeSet<Node> {
         .map(Node::Decision);
     let actions = sources()
         .flat_map(|source| s.actions_about(source).iter().copied().collect_vec())
-        .filter(|a| s.actions[a].state == ActionState::Open)
+        .filter(|a| s.actions[a].state.is_open())
         .map(Node::Action);
     items
         .iter()
@@ -487,7 +474,7 @@ pub(crate) fn cut(s: &str, width: usize) -> String {
     if s.chars().count() <= width {
         return s.to_owned();
     }
-    let kept: String = s.chars().take(width - 1).collect();
+    let kept: String = s.chars().take(width.saturating_sub(1)).collect();
     format!("{kept}…")
 }
 

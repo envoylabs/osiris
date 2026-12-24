@@ -12,7 +12,7 @@ use super::*;
 
 /// Git's answer in this repository, trimmed, or `None` when git refuses.
 fn git_here(args: &[&str]) -> Option<String> {
-    git_line(Path::new(env!("CARGO_MANIFEST_DIR")), args).ok()
+    git(Path::new(env!("CARGO_MANIFEST_DIR")), args).ok()
 }
 
 /// The map of the latest closed phase whose closing merge's subject

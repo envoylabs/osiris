@@ -123,17 +123,24 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
         );
     }
     match role_of(&name.0) {
-        Some(Role::Auditor) => match command {
-            Cmd::Claim { .. } => refuse(&name.0, Role::Auditor, "claim items"),
-            Cmd::Done { .. } => refuse(&name.0, Role::Auditor, "finish items"),
-            Cmd::Merge { .. } => refuse(&name.0, Role::Auditor, "merge items"),
-            _ => Ok(()),
+        Some(Role::Auditor) => match item_work(command) {
+            Some(what) => refuse(&name.0, Role::Auditor, what),
+            None => Ok(()),
         },
         Some(Role::Advisor) => match advisor_forbids(command) {
             Some(what) => refuse(&name.0, Role::Advisor, what),
             None => Ok(()),
         },
         _ => Ok(()),
+    }
+}
+
+fn item_work(command: &Cmd) -> Option<&'static str> {
+    match command {
+        Cmd::Claim { .. } => Some("claim items"),
+        Cmd::Done { .. } => Some("finish items"),
+        Cmd::Merge { .. } => Some("merge items"),
+        _ => None,
     }
 }
 
@@ -144,6 +151,9 @@ pub(crate) fn forbidden_by_role(p: &Project, actor: &Actor, command: &Cmd) -> Re
 /// may, record a phase's push, and run a tool that only reads. A mechanical decision is taken as it is raised, which is
 /// deciding, so an advisor raises only substantive ones.
 fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
+    if let Some(what) = item_work(command) {
+        return Some(what);
+    }
     match command {
         Cmd::Ready
         | Cmd::Inbox { .. }
@@ -199,9 +209,7 @@ fn advisor_forbids(command: &Cmd) -> Option<&'static str> {
             action: DecisionCmd::Raise(d),
         } => (!d.substantive)
             .then_some("take a decision: raise it with --substantive, for the person to take"),
-        Cmd::Claim { .. } => Some("claim items"),
-        Cmd::Done { .. } => Some("finish items"),
-        Cmd::Merge { .. } => Some("merge items"),
+
         Cmd::Decide { .. } => Some("take decisions"),
         Cmd::Release { .. } => Some("release items"),
         Cmd::Audit { item: Some(_), .. } => Some("record reviews"),

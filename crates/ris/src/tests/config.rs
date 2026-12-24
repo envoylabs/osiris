@@ -462,6 +462,24 @@ fn a_binding_with_no_runner_is_read_as_the_first() {
     );
 }
 
+/// The starter file's commented `[runner.allow]` lines, with their comment
+/// marks taken off as the file says to, list for every seat the commands
+/// `READ_COMMANDS` names, in its order: the template writes them as a
+/// literal, so this holds the two in agreement.
+#[test]
+fn the_templates_read_line_lists_the_read_commands() {
+    let on = ["# [runner.allow]", "# read = ", "# write = "]
+        .iter()
+        .fold(Config::TEMPLATE.to_owned(), |t, line| {
+            t.replace(line, &line[2..])
+        });
+    let c = Config::parse(&on).unwrap();
+    assert_eq!(
+        c.runner.read_entries(&c.agents["heron"]),
+        crate::adapter::READ_COMMANDS
+    );
+}
+
 /// A configuration with allow lists for every seat, for every writing
 /// seat, for a role, and for one seat of each kind.
 const LISTS: &str = "\

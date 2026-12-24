@@ -13,7 +13,6 @@
 //! own works there at width one.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
@@ -27,85 +26,109 @@ use crate::config::Role;
 use crate::project::{CliError, Loaded, Project};
 use crate::render::Output;
 
+/// Git's answer in `dir` (`crate::git::git`), or `None` where it failed.
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    crate::git::git(dir, args).ok()
 }
 
-/// One seat's position.
+/// Where a seat works: its worktree, and the words it is shown by.
 #[derive(Clone, Debug, Serialize)]
+#[serde(into = "String")]
+pub struct Place {
+    pub path: PathBuf,
+    /// The path as `ris status` gives it, in text and in JSON: relative
+    /// to the main checkout, or `main checkout` for the checkout itself.
+    pub shown: String,
+}
+
+impl From<Place> for String {
+    fn from(place: Place) -> String {
+        place.shown
+    }
+}
+
+// One seat's position, which is also its row in the JSON of `ris
+// status`. A doc comment here is a description in the committed schema
+// (`docs/json.schema.json`), so the type, and each field the schema
+// gives no description, carries a plain comment; a field that is no
+// part of the JSON is skipped.
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[schemars(rename = "SeatStatus")]
 pub struct Seat {
     pub seat: String,
     pub role: Role,
-    /// The worktree it works in; `None` when it has none yet.
-    pub worktree: Option<PathBuf>,
-    /// The branch its worktree has checked out; `None` when its head is
-    /// detached, as it is while a rebase is unfinished there.
+    // The worktree it works in; `None` when it has none yet.
+    #[schemars(with = "Option<String>")]
+    pub worktree: Option<Place>,
+    // The branch its worktree has checked out; `None` when its head is
+    // detached, as it is while a rebase is unfinished there.
     pub branch: Option<String>,
-    /// A rebase left unfinished in its worktree, which is the seat's to
-    /// finish.
+    /// A rebase left unfinished in the seat's worktree: the branch it
+    /// is of and what it is onto; null when none is. While one is,
+    /// `branch` is null, since git leaves the head detached for it.
     pub rebase: Option<Rebase>,
-    /// The item it has in hand, if any: one it claimed, or one it
-    /// finished that has not merged.
+    /// The item it has in hand: one it claimed, or one it finished
+    /// (done) that has not merged; null when it is idle.
     pub claim: Option<String>,
-    /// That item's state: `claimed` or `done`.
+    /// That item's state, `claimed` or `done`; null when it is idle.
     pub claim_state: Option<&'static str>,
-    /// Commits on its branch not on the phase branch, and the reverse.
+    // Commits on its branch not on the phase branch, and the reverse.
     pub ahead: Option<u32>,
     pub behind: Option<u32>,
-    /// Files with uncommitted changes in its worktree.
+    // Files with uncommitted changes in its worktree.
     pub uncommitted: Option<u32>,
-    /// Paused by the person: takes nothing new until resumed.
+    // Paused by the person: takes nothing new until resumed.
     pub paused: bool,
-    /// How far a paused seat goes before it stops (`ris down`); `None`
-    /// where it is not paused.
+    /// How far a paused seat goes before it stops, as `ris down` was
+    /// given it: `claim`, `commit` or `now`; null where it is not paused.
     pub stop_at: Option<StopAt>,
-    /// Brought up to finish what it holds and take nothing new (`ris up
-    /// --finish`), its run not yet stopped.
+    /// Brought up by `ris up --finish` to finish what it holds and take
+    /// nothing new, its run not yet stopped.
     pub finishing: bool,
-    /// Started by the runner and not yet seen to stop.
+    // Started by the runner and not yet seen to stop.
     pub running: bool,
-    /// For a running seat: what its latest run last did, and how long
-    /// ago its output last changed.
+    // For a running seat: what its latest run last did, and how long
+    // ago its output last changed.
     pub activity: Option<Activity>,
-    /// Faults in its setup it reported (`ris fault`) since its latest
-    /// run started, oldest first: what the person fixes in the
-    /// configuration before the next `ris up`.
+    // Faults in its setup it reported (`ris seat fault`) since its
+    // latest run started, oldest first: what the person fixes in the
+    // configuration before the next `ris up`.
     pub faults: Vec<String>,
-    /// For a seat not running that has run: why it stopped.
+    /// For a seat not running that has run: why it stopped. Null while
+    /// it runs and before its first run.
     pub stopped: Option<Stopped>,
-    /// What its latest stopped run used, as the log records it.
+    /// What the seat's latest run that has stopped used and how long it
+    /// ran, as the log records it when a run stops. Null before a run
+    /// has stopped, and for a run whose output reported no use.
     pub last_run: Option<RunUse>,
     /// The command that starts a seat that is not running, as `ris
     /// summary` gives it; `None` while it runs and for an attended seat,
     /// which `ris up` does not start.
+    #[serde(skip)]
     pub next: Option<String>,
-    /// The runner adapter its next run uses, by name; the name its
-    /// `runner` field gives when no adapter has it.
+    /// The runner adapter the seat's next run uses, by name.
     pub runner: String,
-    /// The model its binding asks for, in the tool's own naming; `None`
-    /// for the tool's default.
+    /// The model the seat's binding asks for, in the agent tool's own
+    /// naming; null where the binding names none and the seat runs on
+    /// the tool's default.
     pub model: Option<String>,
     /// Whether that tool's output names the model a run used
     /// (`Adapter::names_model`), so that a default is known after a run.
+    #[serde(skip)]
     pub runs_name_model: bool,
-    /// The reasoning level its next run is given: its binding's, or
-    /// `medium` where it names none.
+    /// The reasoning level the seat's next run is given, in the agent
+    /// tool's own naming: its binding's, or `medium` where the binding
+    /// names none.
     pub reasoning: String,
-    /// Whether its next run loads the person's own setup for its tool
-    /// (`crate::config::RunnerConfig::loads_person_setup`).
+    /// Whether the seat's next run loads the person's own setup for its
+    /// agent tool: as its binding says, else as `[runner] person_setup`
+    /// says, else true.
     pub person_setup: bool,
-    /// What holds it on that agent tool, a line each, where that is
-    /// not the per-role list of commands (`Adapter::held_by`).
+    /// What holds the seat on that agent tool, a line each, where that
+    /// is not the per-role list of commands; empty where it is.
     pub held_by: Vec<String>,
-    /// The work of `ris done` or `ris merge` its commands left running
-    /// apart from them (`crate::work`), which it waits on.
+    /// The work of `ris done` or `ris merge` that the seat's commands
+    /// left running apart from them; empty where none runs.
     pub work: Vec<crate::schema::SeatWork>,
 }
 
@@ -196,9 +219,7 @@ pub fn run_use(l: &Loaded, seat: &str, run: u64) -> Option<RunUse> {
             .iter()
             .enumerate()
             .map(|(n, tokens)| ModelUse {
-                model: l
-                    .log_text(event.seq, &format!("model.{n}"))
-                    .map(str::to_owned),
+                model: crate::render::used_model(l, event.seq, n).map(str::to_owned),
                 left_out: u32::try_from(n).is_ok_and(|n| left_out.contains(&n)),
                 tokens: tokens.clone(),
             })
@@ -219,7 +240,8 @@ pub struct Stopped {
     /// it claimed, or one it finished that has not merged), `ended`, or
     /// `waiting` while the supervisor, which is alive, will start it
     /// again once there is more for its role.
-    pub reason: &'static str,
+    #[schemars(with = "String")]
+    pub reason: StopReason,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
     pub resets: Option<String>,
@@ -231,6 +253,30 @@ pub struct Stopped {
     /// has the supervisor start it again; empty where it had none, and
     /// for any other reason.
     pub waits_on: Vec<String>,
+}
+
+/// Why a seat's run stopped. In JSON it is written as its variant's
+/// name in snake case (`usage_limit`, `work_ready`); a reason is matched
+/// by its variant, never by that word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// The agent tool's usage limit was reached.
+    UsageLimit,
+    /// The seat reported a setup fault in its run.
+    SetupFault,
+    /// The person paused the seat.
+    Paused,
+    /// It finished holding no item, with items it could claim.
+    WorkReady,
+    /// It finished holding no item, with none it could claim.
+    NothingLeft,
+    /// It finished with an item in hand.
+    Holding,
+    /// It was killed, or ended in an error.
+    Ended,
+    /// The supervisor, which is alive, will start it again.
+    Waiting,
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
@@ -252,15 +298,15 @@ pub fn stopped(
 ) -> Stopped {
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
-        RunEnd::UsageLimit { resets } => ("usage_limit", resets),
-        _ if faulted => ("setup_fault", None),
-        _ if paused => ("paused", None),
-        RunEnd::Finished if holds => ("holding", None),
-        RunEnd::Finished if !claimable.is_empty() => ("work_ready", None),
-        RunEnd::Finished => ("nothing_left", None),
-        _ => ("ended", None),
+        RunEnd::UsageLimit { resets } => (StopReason::UsageLimit, resets),
+        _ if faulted => (StopReason::SetupFault, None),
+        _ if paused => (StopReason::Paused, None),
+        RunEnd::Finished if holds => (StopReason::Holding, None),
+        RunEnd::Finished if !claimable.is_empty() => (StopReason::WorkReady, None),
+        RunEnd::Finished => (StopReason::NothingLeft, None),
+        _ => (StopReason::Ended, None),
     };
-    let ready = if reason == "work_ready" {
+    let ready = if reason == StopReason::WorkReady {
         claimable
     } else {
         Vec::new()
@@ -293,15 +339,15 @@ pub fn claimable(l: &Loaded, role: Role) -> Vec<String> {
 /// A stop's reason in a few words, as the status line says it.
 pub fn stopped_words(s: &Stopped) -> String {
     match (s.reason, &s.resets) {
-        ("usage_limit", Some(at)) => format!("usage limit, resets {at}"),
-        ("usage_limit", None) => "usage limit".into(),
-        ("setup_fault", _) => "setup fault".into(),
-        ("paused", _) => "paused by the person".into(),
-        ("work_ready", _) => format!("work ready for it: {}", s.ready.join(", ")),
-        ("nothing_left", _) => "nothing left to claim".into(),
-        ("holding", _) => "finished with an item in hand".into(),
-        ("waiting", _) => "waiting for more".into(),
-        _ => "ended".into(),
+        (StopReason::UsageLimit, Some(at)) => format!("usage limit, resets {at}"),
+        (StopReason::UsageLimit, None) => "usage limit".into(),
+        (StopReason::SetupFault, _) => "setup fault".into(),
+        (StopReason::Paused, _) => "paused by the person".into(),
+        (StopReason::WorkReady, _) => format!("work ready for it: {}", s.ready.join(", ")),
+        (StopReason::NothingLeft, _) => "nothing left to claim".into(),
+        (StopReason::Holding, _) => "finished with an item in hand".into(),
+        (StopReason::Waiting, _) => "waiting for more".into(),
+        (StopReason::Ended, _) => "ended".into(),
     }
 }
 
@@ -493,16 +539,7 @@ pub fn phase_branch(p: &Project, l: &Loaded) -> Option<String> {
         return None;
     }
     let name = l.phase_branch(l.state.open_phase()?);
-    git(
-        &p.root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{name}"),
-        ],
-    )?;
-    Some(name)
+    crate::git::branch_exists(&p.root, &name).then_some(name)
 }
 
 /// The branch a merge from a worktree lands on: the phase's branch,
@@ -512,8 +549,7 @@ pub fn landing_branch(p: &Project, l: &Loaded) -> Result<String, CliError> {
     if let Some(phase) = phase_branch(p, l) {
         return Ok(phase);
     }
-    let here = crate::git::git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .map_err(CliError::Other)?;
+    let here = crate::git::current_branch(&p.root).map_err(CliError::Other)?;
     if here == "HEAD" {
         return Err(CliError::Other(
             "refused: the main checkout is on no branch, so there is none for the merge to land \
@@ -535,35 +571,39 @@ pub fn checked_out(root: &Path, branch: &str) -> Option<PathBuf> {
 
 pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
     let trees = worktrees(&p.root);
-    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let here = crate::git::current_branch(&p.root).ok();
     let phase_branch = phase_branch(p, l).or_else(|| here.clone());
-    let runs = p.runs_dir();
-    let work = crate::work::running(&p.root);
-    let holder = crate::merge_lock::holder(&p.root);
-    let line = crate::merge_line::line(&l.log);
-    let clock = clock_of(p, l, &work);
-    let now_millis = crate::project::now_millis();
-    let now = SystemTime::now();
-    let quiet_after = p.config.runner.quiet_after_seconds;
-    let supervised = supervisor_alive(p);
+    let beside = beside(p, l);
     p.config
         .agents
         .iter()
         .map(|(name, cfg)| {
-            let (claim, claim_state) = in_hand_of(l, name).unzip();
-            let reads = reads_latest(l, &runs, name, cfg);
+            // A run stays running here until its stop is recorded.
+            let Position {
+                claim,
+                claim_state,
+                running,
+                activity,
+                stopped,
+                next,
+                work,
+            } = position(p, l, &beside, name, cfg, &|_| true);
             let adapter = crate::adapter::named(cfg.runner.as_deref());
             // Its own worktree if it writes and has one, whatever that
             // has checked out. Otherwise an auditor, an advisor, and a
             // lead working at width one, use the main checkout; a
             // builder without one has nowhere to work yet.
-            let (worktree, branch, rebase) = match seat_worktree(p, &trees, name) {
+            let (path, branch, rebase) = match seat_worktree(p, &trees, name) {
                 Some(t) if cfg.role.writes() => {
                     (Some(t.path.clone()), t.branch.clone(), rebase_in(&t.path))
                 }
                 _ if cfg.role != Role::Builder => (Some(p.root.clone()), here.clone(), None),
                 _ => (None, None, None),
             };
+            let worktree = path.map(|path| Place {
+                shown: shown(p, &path),
+                path,
+            });
             // While a rebase is unfinished, its branch is the seat's
             // work, measured against the phase branch as any other.
             let measured = branch
@@ -594,10 +634,9 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 (Some(_), Some(_)) => (Some(0), Some(0)),
                 _ => (None, None),
             };
-            let running = l.state.running.contains_key(&AgentName(name.clone()));
-            let uncommitted = worktree
-                .as_deref()
-                .and_then(|w| git(w, &["status", "--porcelain"]).map(|s| s.lines().count() as u32));
+            let uncommitted = worktree.as_ref().and_then(|w| {
+                git(&w.path, &["status", "--porcelain"]).map(|s| s.lines().count() as u32)
+            });
             let faults: Vec<String> = l
                 .state
                 .faults
@@ -607,11 +646,6 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 .map(|at| l.text(*at, "what").to_owned())
                 .collect();
             let paused = l.state.paused.contains(&AgentName(name.clone()));
-            let stopped = if running {
-                None
-            } else {
-                shown_stop(p, l, name, supervised, run_stop(l, &runs, name, cfg))
-            };
             Seat {
                 seat: name.clone(),
                 role: cfg.role,
@@ -627,13 +661,11 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 stop_at: l.state.stop_at(&AgentName(name.clone())),
                 finishing: l.state.finishing.contains(&AgentName(name.clone())),
                 running,
-                activity: running
-                    .then(|| activity(&runs, name, reads, quiet_after, now))
-                    .flatten(),
+                activity,
                 faults,
                 stopped,
                 last_run: last_run_use(l, name),
-                next: next_of(name, running, cfg),
+                next,
                 runner: adapter
                     .map(|a| a.name().to_owned())
                     .or_else(|| cfg.runner.clone())
@@ -647,18 +679,105 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                     .flat_map(|a| a.held_by())
                     .map(|line| (*line).to_owned())
                     .collect(),
-                work: work_of(
-                    &work,
-                    holder.as_ref(),
-                    &line,
-                    &clock,
-                    now_millis,
-                    &l.state,
-                    name,
-                ),
+                work,
             }
         })
         .collect()
+}
+
+/// What a seat's position is read from beside the log and the
+/// configuration, read once for every seat of a view.
+struct Beside {
+    /// Where the seats' run files are kept.
+    runs: PathBuf,
+    now: SystemTime,
+    /// The same moment in milliseconds since the Unix epoch, as the log
+    /// keeps its times.
+    now_millis: u64,
+    /// Whether the supervisor is alive, and so starts a waiting seat.
+    supervised: bool,
+    line: crate::merge_line::Line,
+    work: Vec<crate::work::Running>,
+    holder: Option<crate::merge_lock::Holder>,
+    clock: crate::check_clock::Clock,
+}
+
+fn beside(p: &Project, l: &Loaded) -> Beside {
+    let work = crate::work::running(&p.root);
+    Beside {
+        runs: p.runs_dir(),
+        now: SystemTime::now(),
+        now_millis: crate::project::now_millis(),
+        supervised: supervisor_alive(p),
+        line: crate::merge_line::line(&l.log),
+        holder: crate::merge_lock::holder(&p.root),
+        clock: clock_of(p, l, &work),
+        work,
+    }
+}
+
+/// What a seat is doing, as `ris status` and `ris summary` both give
+/// it: what it holds, whether its agent runs and what that last did,
+/// why it stopped where it does not, the command that starts it, and
+/// the work its commands left running apart from them.
+struct Position {
+    claim: Option<String>,
+    claim_state: Option<&'static str>,
+    running: bool,
+    activity: Option<Activity>,
+    stopped: Option<Stopped>,
+    next: Option<String>,
+    work: Vec<crate::schema::SeatWork>,
+}
+
+/// The position of the seat `name`, bound as `cfg` says. It is running
+/// where the log has a run of its started and not stopped and `alive`
+/// says that run still has its process; a view that takes the log's
+/// word alone gives an `alive` that is always true.
+fn position(
+    p: &Project,
+    l: &Loaded,
+    beside: &Beside,
+    name: &str,
+    cfg: &crate::config::AgentConfig,
+    alive: &dyn Fn(&str) -> bool,
+) -> Position {
+    let (claim, claim_state) = in_hand_of(l, name).unzip();
+    let running = l.state.running.contains_key(&AgentName(name.to_owned())) && alive(name);
+    let activity = running
+        .then(|| {
+            activity(
+                &beside.runs,
+                name,
+                reads_latest(l, &beside.runs, name, cfg),
+                p.config.runner.quiet_after_seconds,
+                beside.now,
+            )
+        })
+        .flatten();
+    let stopped = if running {
+        None
+    } else {
+        let stop = run_stop(l, &beside.runs, name, cfg);
+        shown_stop(p, l, name, beside.supervised, stop)
+    };
+    Position {
+        claim,
+        claim_state,
+        running,
+        activity,
+        stopped,
+        next: next_of(name, running, cfg),
+        work: work_of(
+            &beside.work,
+            beside.holder.as_ref(),
+            &beside.line,
+            &beside.clock,
+            beside.now_millis,
+            &l.state,
+            name,
+        ),
+    }
 }
 
 /// The checks the running `work` is on, as the log in `l` has them, with
@@ -898,7 +1017,7 @@ fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Wait
 
 /// Why a seat's latest run stopped, with the log as given, as the
 /// supervisor's rules ask it (`crate::supervise::Stopped`).
-pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<&'static str> + '_ {
+pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<StopReason> + '_ {
     move |l, seat| stop_reason(p, l, &seat.0).map(|st| st.reason)
 }
 
@@ -1067,7 +1186,7 @@ fn shown_stop(
 /// the items it had at its stop wait for (`crate::hand::waits_on`).
 pub fn waiting_stop(w: &crate::supervise::Waiting, seat: &AgentName) -> Stopped {
     Stopped {
-        reason: "waiting",
+        reason: StopReason::Waiting,
         resets: None,
         ready: Vec::new(),
         waits_on: crate::hand::waits_on(&crate::supervise::hand_at_stop(w, seat), seat),
@@ -1105,7 +1224,7 @@ fn run_stop(
 /// for, its role's work and then what its items wait for, or why it
 /// stopped.
 pub fn stop_said(st: &Stopped, role: Role) -> String {
-    if st.reason == "waiting" {
+    if st.reason == StopReason::Waiting {
         let all: Vec<String> = std::iter::once(crate::wait::waits_for(role).to_owned())
             .chain(st.waits_on.iter().cloned())
             .collect();
@@ -1129,15 +1248,14 @@ pub fn working(p: &Project, seat: &str) -> bool {
     crate::work::running(&p.root).iter().any(|w| w.seat == seat)
 }
 
-/// Whether a seat that follows decisions up is running now: any seat
-/// but an auditor, whose queue is `ris audit`, whose run still has its
-/// process.
+/// Whether a seat that follows decisions up (`Role::follows_up`) is
+/// running now: one whose run still has its process.
 pub fn follower_running(p: &Project, l: &Loaded) -> bool {
     l.state.running.keys().any(|seat| {
         p.config
             .agents
             .get(&seat.0)
-            .is_some_and(|c| c.role != Role::Auditor)
+            .is_some_and(|c| c.role.follows_up())
             && run_alive(p, &seat.0)
     })
 }
@@ -1212,50 +1330,32 @@ pub fn summary_seats(
     l: &Loaded,
     alive: &dyn Fn(&str) -> bool,
 ) -> Vec<crate::schema::SummarySeat> {
-    let runs = p.runs_dir();
-    let now = SystemTime::now();
-    let quiet_after = p.config.runner.quiet_after_seconds;
-    let supervised = supervisor_alive(p);
-    let line = crate::merge_line::line(&l.log);
-    let work = crate::work::running(&p.root);
-    let holder = crate::merge_lock::holder(&p.root);
-    let clock = clock_of(p, l, &work);
-    let now_millis = crate::project::now_millis();
+    let beside = beside(p, l);
     p.config
         .agents
         .iter()
         .map(|(name, cfg)| {
-            let seat = AgentName(name.clone());
-            let (claim, claim_state) = in_hand_of(l, name).unzip();
-            let reads = reads_latest(l, &runs, name, cfg);
-            let running = l.state.running.contains_key(&seat) && alive(name);
-            let stopped = if running {
-                None
-            } else {
-                shown_stop(p, l, name, supervised, run_stop(l, &runs, name, cfg))
-            };
+            let Position {
+                claim,
+                claim_state,
+                running,
+                activity,
+                stopped,
+                next,
+                work,
+            } = position(p, l, &beside, name, cfg, alive);
             crate::schema::SummarySeat {
                 seat: name.clone(),
                 role: cfg.role,
                 running,
-                activity: running
-                    .then(|| activity(&runs, name, reads, quiet_after, now))
-                    .flatten(),
+                activity,
                 stopped,
                 attended: !cfg.start,
-                next: next_of(name, running, cfg),
-                merge_line: merge_waits(&p.root, &line, name, now_millis),
+                next,
+                merge_line: merge_waits(&p.root, &beside.line, name, beside.now_millis),
                 claim,
                 claim_state,
-                work: work_of(
-                    &work,
-                    holder.as_ref(),
-                    &line,
-                    &clock,
-                    now_millis,
-                    &l.state,
-                    name,
-                ),
+                work,
             }
         })
         .collect()
@@ -1311,19 +1411,23 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
     };
     let then = s.next.as_ref().map_or(String::new(), |next| {
         match s.stopped.as_ref().map(|st| st.reason) {
-            Some("usage_limit") => format!("; `{next}` once the limit resets"),
-            Some("setup_fault") => {
+            Some(StopReason::UsageLimit) => format!("; `{next}` once the limit resets"),
+            Some(StopReason::SetupFault) => {
                 format!("; `ris status` says what is missing: allow it in [runner], then `{next}`")
             }
-            Some("work_ready") => format!("; {}", work_ready_next(&s.seat, next)),
-            Some("nothing_left") => format!("; `{next}` once there is more for it"),
-            Some("holding") => format!("; `{next}` starts it again to finish what it holds"),
-            Some("waiting") => format!("; it starts again by itself, or `{next}` starts it now"),
-            Some("ended") => format!(
+            Some(StopReason::WorkReady) => format!("; {}", work_ready_next(&s.seat, next)),
+            Some(StopReason::NothingLeft) => format!("; `{next}` once there is more for it"),
+            Some(StopReason::Holding) => {
+                format!("; `{next}` starts it again to finish what it holds")
+            }
+            Some(StopReason::Waiting) => {
+                format!("; it starts again by itself, or `{next}` starts it now")
+            }
+            Some(StopReason::Ended) => format!(
                 "; `ris logs {}` shows how it ended, `{next}` starts it again",
                 s.seat
             ),
-            _ => format!("; `{next}`"),
+            Some(StopReason::Paused) | None => format!("; `{next}`"),
         }
     });
     format!("{name}{state}{then}")
@@ -1483,7 +1587,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         )
     });
     let next = match (s.stopped.as_ref().map(|st| st.reason), &s.next) {
-        (Some("work_ready"), Some(next)) => Some(format!(
+        (Some(StopReason::WorkReady), Some(next)) => Some(format!(
             "\n{:<10} next: {}",
             "",
             work_ready_next(&s.seat, next)
@@ -1534,7 +1638,7 @@ fn place(shown: Option<String>, seat: &str) -> String {
 pub fn render(p: &Project, l: &Loaded) -> Output {
     let seats = seats(p, l);
     let seat_text = seats.iter().map(|s| {
-        let place = place(s.worktree.as_deref().map(|w| shown(p, w)), &s.seat);
+        let place = place(s.worktree.as_ref().map(|w| w.shown.clone()), &s.seat);
         format!("{}\n", seat_lines(s, &place))
     });
     let none = seats
@@ -1548,7 +1652,7 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
     let follow_ups = l.state.follow_ups().len();
     let waiting = follow_ups_line(
         follow_ups,
-        seats.iter().any(|s| s.running && s.role != Role::Auditor),
+        seats.iter().any(|s| s.running && s.role.follows_up()),
     );
     let reviews = l
         .state
@@ -1577,39 +1681,10 @@ pub fn render(p: &Project, l: &Loaded) -> Output {
             "--\n+n -n: commits ahead of and behind the phase branch".to_owned(),
         ])
         .collect();
-    let rows = seats
-        .iter()
-        .map(|s| crate::schema::SeatStatus {
-            seat: s.seat.clone(),
-            role: s.role,
-            worktree: s.worktree.as_deref().map(|w| shown(p, w)),
-            branch: s.branch.clone(),
-            rebase: s.rebase.clone(),
-            claim: s.claim.clone(),
-            claim_state: s.claim_state,
-            ahead: s.ahead,
-            behind: s.behind,
-            uncommitted: s.uncommitted,
-            paused: s.paused,
-            stop_at: s.stop_at,
-            finishing: s.finishing,
-            running: s.running,
-            activity: s.activity.clone(),
-            faults: s.faults.clone(),
-            stopped: s.stopped.clone(),
-            last_run: s.last_run.clone(),
-            runner: s.runner.clone(),
-            model: s.model.clone(),
-            reasoning: s.reasoning.clone(),
-            person_setup: s.person_setup,
-            held_by: s.held_by.clone(),
-            work: s.work.clone(),
-        })
-        .collect();
     Output::of(
         text,
         &crate::schema::Status {
-            seats: rows,
+            seats,
             follow_ups,
             spot_check,
             reviews,

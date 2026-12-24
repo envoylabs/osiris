@@ -62,7 +62,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   `"M-3"`, and evidence as `"E-<64 hex>"`.
 - What an item is blocked on is typed: `{"kind": "decision", "id": "D-5"}`,
   `{"kind": "item", "id": "I-3"}` or `{"kind": "action", "id": "A-2"}`.
-- An item's `state` is its stored state. A `ready` item with an
+- An item record gives its `state` as a lowercase word (`ready`,
+  `claimed`, `blocked`, `done`, `merged`, `superseded` or `retired`).
+  A `ready` item with an
   unmerged dependency also has `waiting_on`, the ids it waits on; the
   text output shows it as `waiting`, and `ris ready` leaves it out.
 - Graph edges (`ris summary`'s `graph`) have `from`, `to` and `kind`:

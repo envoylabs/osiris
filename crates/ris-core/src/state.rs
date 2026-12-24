@@ -275,6 +275,11 @@ impl State {
             .find(|p| matches!(p.state, PhaseState::Open))
     }
 
+    /// The current phase for an operation that needs one.
+    pub fn require_open_phase(&self) -> Result<&Phase, crate::Refusal> {
+        self.open_phase().ok_or(crate::Refusal::NoOpenPhase)
+    }
+
     /// Whether an item may be tagged for `phase`: the open phase, or a
     /// later one, which is any that has not been opened yet. A closed
     /// phase takes no more items.
@@ -285,13 +290,9 @@ impl State {
     /// The items tagged for `phase` that are neither superseded nor
     /// retired, in id order.
     pub fn tagged(&self, phase: PhaseId) -> impl Iterator<Item = &Item> {
-        self.items.values().filter(move |i| {
-            i.phase == Some(phase)
-                && !matches!(
-                    i.state,
-                    ItemState::Superseded { .. } | ItemState::Retired { .. }
-                )
-        })
+        self.items
+            .values()
+            .filter(move |i| i.phase == Some(phase) && !i.state.is_withdrawn())
     }
 
     /// Items an agent may claim now: ready, with every dependency merged.
@@ -498,6 +499,12 @@ impl State {
             .filter(|d| matches!(d.state, DecisionState::Open))
     }
 
+    /// The person's queue ([`Decision::is_queued`]): the open
+    /// substantive decisions, in the order raised.
+    pub fn queued_decisions(&self) -> impl Iterator<Item = &Decision> {
+        self.decisions.values().filter(|d| d.is_queued())
+    }
+
     /// Decisions that wait on someone, open or sent back to be written
     /// again ([`DecisionState::is_pending`]), in the order raised.
     pub fn pending_decisions(&self) -> impl Iterator<Item = &Decision> {
@@ -537,19 +544,19 @@ impl State {
     }
 
     pub fn next_phase_id(&self) -> PhaseId {
-        PhaseId(self.phases.size() as u32 + 1)
+        PhaseId(next_number(self.phases.size()))
     }
 
     pub fn next_item_id(&self) -> ItemId {
-        ItemId(self.items.size() as u32 + 1)
+        ItemId(next_number(self.items.size()))
     }
 
     pub fn next_decision_id(&self) -> DecisionId {
-        DecisionId(self.decisions.size() as u32 + 1)
+        DecisionId(next_number(self.decisions.size()))
     }
 
     pub fn next_action_id(&self) -> crate::ids::ActionId {
-        crate::ids::ActionId(self.actions.size() as u32 + 1)
+        crate::ids::ActionId(next_number(self.actions.size()))
     }
 
     /// Person actions that block or inform `item`, in the order raised.
@@ -558,6 +565,11 @@ impl State {
     }
 
     pub fn next_message_id(&self) -> MessageId {
-        MessageId(self.messages.len() as u32 + 1)
+        MessageId(next_number(self.messages.len()))
     }
+}
+
+/// IDs in each series start at one and are never reused.
+fn next_number(count: usize) -> u32 {
+    count as u32 + 1
 }

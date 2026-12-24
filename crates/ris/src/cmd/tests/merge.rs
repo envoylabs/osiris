@@ -4,8 +4,9 @@ use ris_core::ids::{CommitHash, ItemId};
 use ris_core::store::StoreError;
 
 use super::{
-    CountedFrom, RebaseOutlook, Seen, full_hash, holds_only_the_commit, merge_left_unrecorded,
-    merged_since, one_commit_beyond, one_commit_from, refuse_rebase, still_at, with_next,
+    CountedFrom, RebaseOutlook, Seen, full_hash, holds_only_the_commit, landing_tip,
+    merge_left_unrecorded, merged_since, one_commit_beyond, one_commit_from, refuse_rebase,
+    still_at, with_next,
 };
 use crate::cmd::own::{self, run};
 use ris_core::command::Command;
@@ -183,12 +184,12 @@ fn at_width_one_an_item_is_one_commit_from_the_last_merge_or_the_phase_start() {
     );
     let why = refusal(one_commit_from(item, &last(2))).unwrap();
     assert!(
-        why.starts_with("refused: 2 commits since the last merge (01234567); I-2 merges"),
+        why.starts_with("refused: 2 commits since the last merge (0123456789ab); I-2 merges"),
         "{why}"
     );
     assert_eq!(
         refusal(one_commit_from(item, &last(0))).unwrap(),
-        "nothing to merge: no commit for I-2 beyond the last merge (01234567)\n  \
+        "nothing to merge: no commit for I-2 beyond the last merge (0123456789ab)\n  \
          next: commit the item first"
     );
 }
@@ -236,6 +237,41 @@ fn a_merge_is_of_the_commit_its_checks_ran_on() {
     );
 }
 
+/// Each refusal `ris merge` makes in words of its own begins with the
+/// opening the core's refusals have, so an adapter reading the run reads
+/// the merge as failed.
+#[test]
+fn every_refusal_a_merge_makes_opens_as_a_refusal_and_reads_as_a_failed_merge() {
+    use ris::adapter::ItemCall;
+    use ris_core::refusal::refused;
+    let item = ItemId(7);
+    let last = |count| CountedFrom::LastMerge {
+        commit: "0123456789abcdef".into(),
+        count,
+    };
+    let conflict = RebaseOutlook::Conflict(vec!["a.rs".into()]);
+    let rules = RebaseOutlook::Clean {
+        rules: vec!["AGENTS.md".into()],
+    };
+    let refusals = [
+        refusal(refuse_rebase(item, "rook", "phase/P-3", conflict, &|_| {
+            true
+        })),
+        refusal(refuse_rebase(item, "rook", "phase/P-3", rules, &|_| false)),
+        refusal(one_commit_from(item, &last(2))),
+        refusal(still_at(item, "abc123", "def456")),
+        refusal(holds_only_the_commit(item, "?? a", Seen::BeforeChecks)),
+        refusal(holds_only_the_commit(item, "?? a", Seen::AfterChecks)),
+        refusal(crate::cmd::git::refuse_without_identity(Some(
+            crate::cmd::git::no_identity("the merge of I-7"),
+        ))),
+    ];
+    for why in refusals.map(|r| r.expect("a refusal")) {
+        assert!(why.starts_with(&refused("")), "{why}");
+        assert!(!ItemCall::Merge(item).succeeded(&why, false), "{why}");
+    }
+}
+
 #[test]
 fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     let item = ItemId(7);
@@ -265,7 +301,7 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
     assert_eq!(said(core()), core().to_string());
     let check = || CliError::ChecksFailed {
         item,
-        stage: "merged",
+        stage: ris_core::primitives::CheckStage::Merge,
         failed: Vec::new(),
         lines: Vec::new(),
     };
@@ -280,6 +316,27 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
         }),
     );
     assert!(matches!(newer, CliError::Store(_)), "{newer}");
+}
+
+/// The branch a merge lands on is read at its tip; one not in the
+/// repository is refused in words that name it and say what is next,
+/// though git itself says nothing of it.
+#[test]
+fn a_landing_branch_not_in_the_repository_is_refused_naming_it() {
+    let p = crate::cmd::own::project("merge-landing-tip");
+    crate::cmd::own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "base line\n").unwrap();
+    let full = crate::cmd::own::commit(&p, &["notes.txt"], "base");
+    let here = crate::cmd::git::current_branch(&p.root).unwrap();
+    assert_eq!(landing_tip(&p.root, ItemId(7), &here).unwrap(), full);
+    let why = refusal(landing_tip(&p.root, ItemId(7), "phase/P-9").map(|_| ())).unwrap();
+    assert_eq!(
+        why,
+        "refused: the branch phase/P-9 that I-7 lands on is not in this repository, so \
+         nothing moved\n  \
+         next: the person puts phase/P-9 back or checks out the branch merges land on, and \
+         `ris done I-7` is run again"
+    );
 }
 
 /// `--commit` given a short hash or a ref is recorded at the commit's
@@ -317,15 +374,7 @@ fn a_merge_given_a_short_hash_is_recorded_at_the_full_hash() {
             agent: heron(),
         },
     );
-    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
-    run(
-        &p,
-        &Command::Done {
-            item,
-            by: heron(),
-            evidence: vec![evidence],
-        },
-    );
+    own::finish(&p, item, heron());
     std::fs::write(p.root.join("notes.txt"), "a line\n").unwrap();
     let full = own::commit(&p, &["notes.txt"], "a note\n\nItem: I-1\nAgent: heron");
 

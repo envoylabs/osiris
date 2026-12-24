@@ -7,6 +7,7 @@
 //! fault`), which stands until its next run, is `cmd::seat::fault`'s.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 use std::fs;
@@ -20,23 +21,19 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("ris-preflight-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh("preflight");
         let repo = base.join("repo");
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         // The agent tool and the build tool, as stand-ins on PATH.
-        common::stand_in(&bin.join("fake-agent"), "exit 0\n");
+        common::stand_in(&bin.join(AGENT_PROGRAM), "exit 0\n");
         common::stand_in(&bin.join("cargo"), "exit 0\n");
         let rig = Self { repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
+        common::built::committed(&rig.repo, common::built::README);
         rig.ok(None, &["init", "--local"]);
         fs::write(
-            rig.repo.join(".osiris/checks.toml"),
+            rig.repo.join(common::built::CHECKS_FILE),
             "[checks.test]\ncommand = \"cargo test --workspace\"\n",
         )
         .unwrap();
@@ -45,19 +42,13 @@ impl Rig {
     }
 
     fn config(&self, runner: &str) {
-        fs::write(
-            self.repo.join(".osiris/config.toml"),
-            format!(
-                "denylist = [\"example client\"]\ndocs_item = false\n\
-                 [runner]\nprogram = \"fake-agent\"\n{runner}\n\
+        common::built::configure(
+            &self.repo,
+            &format!(
+                "[runner]\nprogram = \"{AGENT_PROGRAM}\"\n{runner}\n\
                  [agents.rook]\nrole = \"builder\"\n"
             ),
-        )
-        .unwrap();
-    }
-
-    fn git(&self, args: &[&str]) {
-        common::built::git(&self.repo, args);
+        );
     }
 
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {
@@ -73,14 +64,7 @@ impl Rig {
     }
 
     fn ok(&self, agent: Option<&str>, args: &[&str]) -> String {
-        let out = self.ris(agent, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(agent, args))
     }
 
     /// The seat's entry in `ris status`.

@@ -10,7 +10,7 @@ use ris_core::ids::ItemId;
 use itertools::Itertools;
 use serde_json::{Value, json};
 
-use super::{Adapter, Inputs, Used, json_lines};
+use super::{Adapter, Inputs, Used, json_lines, tool_line};
 
 mod usage;
 use crate::config::{ChecksConfig, Role, RunnerConfig};
@@ -274,19 +274,17 @@ pub fn render_line(line: &str) -> Option<String> {
     };
     match v["type"].as_str() {
         Some("assistant") => {
-            let parts: Vec<String> = v["message"]["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
+            let parts: Vec<String> = blocks(&v["message"])
                 .filter_map(|c| match c["type"].as_str() {
                     Some("text") => c["text"].as_str().map(str::to_owned),
-                    Some("tool_use") => Some(format!(
-                        "→ {} {}",
+                    Some("tool_use") => Some(tool_line(
                         c["name"].as_str().unwrap_or("tool"),
-                        c["input"]["command"]
-                            .as_str()
-                            .or(c["input"]["file_path"].as_str())
-                            .unwrap_or("")
+                        Some(
+                            c["input"]["command"]
+                                .as_str()
+                                .or(c["input"]["file_path"].as_str())
+                                .unwrap_or(""),
+                        ),
                     )),
                     _ => None,
                 })
@@ -404,13 +402,20 @@ pub fn tool_uses_in(records: &[Value]) -> Vec<ToolUse> {
     records
         .iter()
         .filter(|v| v["type"] == "assistant")
-        .flat_map(|v| v["message"]["content"].as_array().into_iter().flatten())
+        .flat_map(|v| blocks(&v["message"]))
         .filter(|c| c["type"] == "tool_use")
         .map(|c| ToolUse {
             name: c["name"].as_str().unwrap_or_default().to_owned(),
             input: c["input"].clone(),
         })
         .collect()
+}
+
+/// The blocks of a message of Claude Code's stream JSON, in order: its
+/// `content`, a list of objects each with its `type` (`text`,
+/// `tool_use`, `tool_result`); none where it holds no list.
+fn blocks(message: &Value) -> impl Iterator<Item = &Value> {
+    message["content"].as_array().into_iter().flatten()
 }
 
 #[cfg(test)]

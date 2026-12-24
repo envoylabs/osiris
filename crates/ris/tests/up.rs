@@ -5,6 +5,7 @@
 //! for the agent tool.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 use common::built::{git, git_command};
 
@@ -38,21 +39,22 @@ const PROJECT: common::Build = common::Build {
 fn project(repo: &Path) {
     common::built::repository(repo, common::built::README, common::built::Init::Local);
     fs::write(
-        repo.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        repo.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
     // ris up starts each seat for one run: these tests read how a run
     // ended, and the wait for more work that ris up otherwise asks for
     // is tested in wait_for_work.rs.
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n[runner]\nprogram = \"fake-agent\"\n\
+    common::built::configure(
+        repo,
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\n\
          wait_for_work = false\n\
          [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n\
-         [agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
+         [agents.wren]\nrole = \"auditor\"\n"
+        ),
+    );
     common::built::person(repo, &["phase", "open", "up"]);
 }
 
@@ -63,13 +65,12 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str, agent_script: &str) -> Self {
-        let base = std::env::temp_dir().join(format!("ris-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh(name);
         let repo = base.join("repo");
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        common::stand_in(&bin.join("fake-agent"), agent_script);
+        common::stand_in(&bin.join(AGENT_PROGRAM), agent_script);
         PROJECT.copy_to(&repo);
         Self { repo, bin }
     }
@@ -96,14 +97,7 @@ impl Rig {
     }
 
     fn ok(&self, agent: Option<&str>, args: &[&str]) -> String {
-        let out = self.ris(agent, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(agent, args))
     }
 
     fn events(&self, name: &str) -> Vec<Value> {
@@ -117,7 +111,7 @@ impl Rig {
     /// Write every seat's stop file, so its fake agent exits.
     fn stop_all(&self) {
         for seat in ["heron", "rook", "wren"] {
-            let _ = fs::write(self.repo.join(format!(".osiris/stop-{seat}")), "");
+            let _ = fs::write(common::stop_file(&self.repo, seat), "");
         }
     }
 
@@ -145,7 +139,7 @@ impl Rig {
             "kill {name}"
         );
         self.until(&format!("{name} is free"), |r| {
-            !lock_owned(&r.repo.join(".osiris/runs").join(name))
+            !common::locked(&r.repo.join(".osiris/runs").join(name))
         });
     }
 
@@ -159,16 +153,6 @@ impl Rig {
     fn until_seats(&self, seats: &[&str], what: &str, f: impl Fn(&Self) -> bool) {
         common::until_seats(&self.repo, seats, what, || f(self));
     }
-}
-
-/// Whether a process holds the lock on the file at `path`, exclusively
-/// as its owner does: a probe that cannot take it shared.
-fn lock_owned(path: &std::path::Path) -> bool {
-    fs::File::open(path).is_ok_and(|f| match f.try_lock_shared() {
-        Ok(()) => false,
-        Err(fs::TryLockError::WouldBlock) => true,
-        Err(fs::TryLockError::Error(_)) => false,
-    })
 }
 
 /// A failing test must not leave agents running in the background:
@@ -277,9 +261,11 @@ impl Follower {
 /// The fake agent prints who it is and waits until a file appears, so
 /// the test decides when each agent stops. As it exits it leaves a
 /// file saying so, which a test can wait for.
-const WAITING_AGENT: &str = "printf 'hello from %s\\n' \"$RIS_AGENT\"\n\
-    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
-    : > \"$RIS_ROOT/.osiris/gone-$RIS_AGENT\"\nexit 0\n";
+const WAITING_AGENT: &str = concat!(
+    "printf 'hello from %s\\n' \"$RIS_AGENT\"\n",
+    common::until_stopped!(),
+    ": > \"$RIS_ROOT/.osiris/gone-$RIS_AGENT\"\nexit 0\n"
+);
 
 /// The wait these tests use ends as soon as its condition holds, and
 /// with a deadline as long as it is, waits no longer than that.
@@ -314,9 +300,9 @@ fn a_wait_for_what_never_happens_fails_naming_it() {
 #[test]
 fn up_puts_a_worktree_where_the_configuration_says() {
     let rig = Rig::new("up-placed", WAITING_AGENT);
-    let config = rig.repo.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(&config, format!("worktrees = \".seats/{{seat}}\"\n{c}")).unwrap();
+    common::built::reconfigure(&rig.repo, |c| {
+        format!("worktrees = \".seats/{{seat}}\"\n{c}")
+    });
 
     let out = rig.ok(None, &["up", "rook"]);
     assert!(out.contains("rook: worktree at .seats/rook"), "{out}");
@@ -398,7 +384,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     let out = rig.ok(None, &["down"]);
     assert!(out.contains("rook: paused"), "{out}");
     for seat in SEATS {
-        fs::write(rig.repo.join(format!(".osiris/stop-{seat}")), "").unwrap();
+        fs::write(common::stop_file(&rig.repo, seat), "").unwrap();
     }
     rig.until_seats(&SEATS, "all stopped", |r| running(r).is_empty());
     assert_eq!(rig.events("run_stopped").len(), 3);
@@ -414,7 +400,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
 
     // Up after down resumes and starts again; only the named seat.
     for seat in ["heron", "rook", "wren"] {
-        fs::remove_file(rig.repo.join(format!(".osiris/stop-{seat}"))).unwrap();
+        fs::remove_file(common::stop_file(&rig.repo, seat)).unwrap();
     }
     let out = rig.ok(None, &["up", "rook"]);
     assert!(
@@ -423,7 +409,7 @@ fn up_does_only_the_difference_and_down_stops_without_losing_work() {
     );
     assert!(!out.contains("heron"), "{out}");
     rig.until("rook running", |r| running(r) == ["rook"]);
-    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    fs::write(common::stop_file(&rig.repo, "rook"), "").unwrap();
     rig.until_seats(&["rook"], "rook stopped", |r| running(r).is_empty());
 
     // Followed with --json, every line out is an envelope: JSON lines,
@@ -702,7 +688,7 @@ fn a_supervisor_started_again_records_a_run_that_ended_without_it_and_starts_the
     rig.kill("rook.lock");
     // Its agent is left behind; let it go too, then clear the way for
     // the next one.
-    let stop = rig.repo.join(".osiris/stop-rook");
+    let stop = common::stop_file(&rig.repo, "rook");
     let gone = rig.repo.join(".osiris/gone-rook");
     fs::write(&stop, "").unwrap();
     rig.until("rook's left-behind agent exits", |_| gone.exists());
@@ -787,7 +773,7 @@ fn summary_says_when_no_seat_is_running() {
     // records the stop.
     rig.kill("supervisor.lock");
     rig.kill("rook.lock");
-    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    fs::write(common::stop_file(&rig.repo, "rook"), "").unwrap();
     rig.until("the gone run is not counted", |r| {
         state(r)["running"] == serde_json::json!([])
     });
@@ -822,9 +808,9 @@ fn summary_says_when_no_seat_is_running() {
 #[test]
 fn up_reports_a_start_that_fails() {
     let rig = Rig::new("up-fails", WAITING_AGENT);
-    let config = rig.repo.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(&config, c.replace("fake-agent", "no-such-agent-tool")).unwrap();
+    common::built::reconfigure(&rig.repo, |c| {
+        c.replace(AGENT_PROGRAM, "no-such-agent-tool")
+    });
     let out = rig.ok(None, &["up", "wren"]);
     let failure = "could not run `no-such-agent-tool`";
     assert!(
@@ -844,16 +830,12 @@ fn up_reports_a_start_that_fails() {
 #[test]
 fn up_and_down_leave_an_attended_seat_alone() {
     let rig = Rig::new("up-attended", WAITING_AGENT);
-    let config = rig.repo.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
+    common::built::reconfigure(&rig.repo, |c| {
         c.replace(
             "[agents.rook]\nrole = \"builder\"\n",
             "[agents.rook]\nrole = \"builder\"\nstart = false\n",
-        ),
-    )
-    .unwrap();
+        )
+    });
     let seats_of = |r: &Rig, event: &str| -> Vec<String> {
         r.events(event)
             .iter()
@@ -1012,13 +994,9 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
 
     // With no quiet time allowed, a seat that has said nothing since is
     // marked.
-    let config = rig.repo.join(".osiris/config.toml");
-    let c = fs::read_to_string(&config).unwrap();
-    fs::write(
-        &config,
-        c.replace("[runner]\n", "[runner]\nquiet_after_seconds = 0\n"),
-    )
-    .unwrap();
+    common::built::reconfigure(&rig.repo, |c| {
+        c.replace("[runner]\n", "[runner]\nquiet_after_seconds = 0\n")
+    });
     // Stuck is quiet for longer than zero seconds, measured from the run
     // file's modification time, whose resolution differs between file
     // systems: wait until it shows.
@@ -1091,10 +1069,11 @@ fn every_seat_is_watched_in_one_stream_and_a_quiet_one_is_marked() {
 
 /// The fake agent writes the arguments it was started with, one to a
 /// line, where the test reads them, then waits as `WAITING_AGENT` does.
-const TELLING_AGENT: &str = "\
-    printf '%s\\n' \"$@\" > \"$RIS_ROOT/.osiris/args-$RIS_AGENT\"\n\
-    while [ ! -f \"$RIS_ROOT/.osiris/stop-$RIS_AGENT\" ]; do sleep 0.05; done\n\
-    exit 0\n";
+const TELLING_AGENT: &str = concat!(
+    "printf '%s\\n' \"$@\" > \"$RIS_ROOT/.osiris/args-$RIS_AGENT\"\n",
+    common::until_stopped!(),
+    "exit 0\n"
+);
 
 /// A seat's run can end in the middle of the rebase it does before `ris
 /// merge`, leaving its worktree on a detached head with a conflict. The
@@ -1162,7 +1141,7 @@ fn a_worktree_with_an_unfinished_rebase_is_still_the_seats() {
 
     // Up starts it there, making no other, and the run is told of the
     // rebase.
-    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+    fs::remove_file(common::stop_file(&rig.repo, "rook")).unwrap();
     let args = rig.repo.join(".osiris/args-rook");
     fs::remove_file(&args).unwrap();
     let out = rig.ok(None, &["up", "rook"]);
@@ -1322,7 +1301,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
     let lock = rig.repo.join(".osiris/runs/rook.lock");
     rig.pid("rook.lock");
     fs::write(&lock, format!("{}\n", named.id)).unwrap();
-    assert!(lock_owned(&lock), "the run still holds its lock");
+    assert!(common::locked(&lock), "the run still holds its lock");
 
     // A work directory no command made, said to be rook's, whose worker
     // the log is made to name.
@@ -1354,7 +1333,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
     rig.until_seats(
         &["rook"],
         "rook's run to end and its stop to be recorded",
-        |r| !lock_owned(&lock) && r.events("run_stopped").len() == 1,
+        |r| !common::locked(&lock) && r.events("run_stopped").len() == 1,
     );
     assert!(
         !rig.repo.join(".osiris/gone-rook").exists(),
@@ -1369,10 +1348,10 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
     // The stop of the run was recorded while the work made by hand still
     // holds its lock. The supervisor looks for as long as it does, and
     // ends once it is let go.
-    assert!(lock_owned(&work.join("out")), "the work's lock is held");
+    assert!(common::locked(&work.join("out")), "the work's lock is held");
     out.unlock().unwrap();
     rig.until("the supervisor to end", |r| {
-        !lock_owned(&r.repo.join(".osiris/runs/supervisor.lock"))
+        !common::locked(&r.repo.join(".osiris/runs/supervisor.lock"))
     });
     assert_eq!(
         bystander.try_wait().unwrap(),
@@ -1400,18 +1379,7 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
 
     let tree = rig.repo.with_file_name("repo-rook");
     fs::write(tree.join("work.txt"), "the work\n").unwrap();
-    git(&tree, &["add", "-A"]);
-    git(
-        &tree,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: the work",
-            "-m",
-            "Item: I-1\nAgent: rook",
-        ],
-    );
+    common::built::commit_item(&tree, "feat: the work", "I-1", "rook");
 
     // The work `ris done` starts records the item done and is refused
     // its merge; the words of both are `handed_said`'s and the refusal's
@@ -1428,11 +1396,11 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
 
     // The agent ends its session; `ris up` starts it again, and its inbox
     // names the hand-over as next.
-    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    fs::write(common::stop_file(&rig.repo, "rook"), "").unwrap();
     rig.until_seats(&["rook"], "rook's run to stop", |r| {
         r.events("run_stopped").len() == 1
     });
-    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+    fs::remove_file(common::stop_file(&rig.repo, "rook")).unwrap();
     let up = rig.ok(None, &["up", "rook"]);
     assert!(up.contains("rook: resumed"), "{up}");
     let inbox = rig.ok(Some("rook"), &["inbox"]);
@@ -1450,11 +1418,11 @@ fn down_at_commit_keeps_the_commit_and_the_merge_waits_for_up() {
 fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
     let rig = rook_running_with_an_item("up-finish");
     rig.ok(None, &["down", "rook"]);
-    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    fs::write(common::stop_file(&rig.repo, "rook"), "").unwrap();
     rig.until_seats(&["rook"], "rook's run to stop", |r| {
         r.events("run_stopped").len() == 1
     });
-    fs::remove_file(rig.repo.join(".osiris/stop-rook")).unwrap();
+    fs::remove_file(common::stop_file(&rig.repo, "rook")).unwrap();
 
     rig.ok(None, &["up", "--finish", "rook", "heron"]);
     rig.until_seats(&["rook"], "rook's second run to start", |r| {
@@ -1471,7 +1439,7 @@ fn up_finish_starts_a_seat_only_to_finish_what_it_holds() {
     );
 
     // Its run stops: it is down again.
-    fs::write(rig.repo.join(".osiris/stop-rook"), "").unwrap();
+    fs::write(common::stop_file(&rig.repo, "rook"), "").unwrap();
     rig.until_seats(&["rook"], "rook's second run to stop", |r| {
         r.events("run_stopped").len() == 2
     });

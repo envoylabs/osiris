@@ -11,13 +11,13 @@ use ris_core::command::{Command, apply, seal};
 use ris_core::event::{Event, Salt};
 use ris_core::ids::{Actor, AgentName, PhaseId};
 use ris_core::primitives::Phase;
-use ris_core::refusal::Refusal;
+use ris_core::refusal::{Refusal, refused};
 use ris_core::state::State;
 use ris_core::store::{Store, StoreError};
 use ris_core::text::{Policy, Text};
 use ris_store_sqlite::SqliteStore;
 
-use crate::config::{ChecksConfig, Config};
+use crate::config::{CHECKS_FILE, CONFIG_FILE, ChecksConfig, Config};
 use crate::evidence::EvidenceStore;
 
 /// The directory name.
@@ -38,6 +38,16 @@ pub const PERSON: &str = "person";
 /// `RIS_AGENT=person` as the refusal for an unset one advises; no shell
 /// startup sets this, so a seat's commands stay the seat's.
 pub const SEAT_MARK: &str = "RIS_SEAT";
+
+/// The variable that names who runs a command: a seat's name, or
+/// [`PERSON`].
+pub const AGENT_VAR: &str = "RIS_AGENT";
+
+/// The variable that names the project a seat's run was started in.
+pub const ROOT_VAR: &str = "RIS_ROOT";
+
+/// The store's file, in `.osiris/`.
+pub const STORE_FILE: &str = "store.sqlite";
 
 /// The agents' rules, generic to any project.
 pub const RULES: &str = include_str!("rules.md");
@@ -138,8 +148,10 @@ pub enum CliError {
     /// log and their output is evidence.
     ChecksFailed {
         item: ris_core::ids::ItemId,
-        /// What the item did not become: "done" or "merged".
-        stage: &'static str,
+        /// The checks that failed: those of `ris done` or of a merge,
+        /// which says what the item did not become
+        /// ([`crate::render::item_calls::became`]).
+        stage: ris_core::primitives::CheckStage,
         failed: Vec<(String, ris_core::ids::EvidenceId)>,
         /// The per-check lines already composed for printing.
         lines: Vec<String>,
@@ -175,6 +187,12 @@ pub enum CliError {
 }
 
 impl CliError {
+    /// A refusal the core does not make, said in `body`: printed with
+    /// the opening every refusal has ([`refused`]).
+    pub fn refused(body: impl std::fmt::Display) -> Self {
+        Self::Other(refused(body))
+    }
+
     /// The stable kind used in command failures and supervisor exit records.
     pub fn kind(&self) -> crate::schema::ErrorKind {
         use crate::schema::ErrorKind;
@@ -250,16 +268,22 @@ impl std::fmt::Display for CliError {
             ),
             Self::UnknownSeatMark(a) => write!(
                 f,
-                "refused: {SEAT_MARK}={a} marks a run of a seat that is not in {DIR}/config.toml\n  next: the person adds the seat back with `ris seat add` and starts it with `ris up`; {SEAT_MARK} is set by ris for a seat's run, never by hand"
+                "{}",
+                refused(format_args!(
+                    "{SEAT_MARK}={a} marks a run of a seat that is not in {DIR}/config.toml\n  next: the person adds the seat back with `ris seat add` and starts it with `ris up`; {SEAT_MARK} is set by ris for a seat's run, never by hand"
+                ))
             ),
             Self::NoActor(seats) => write!(
                 f,
-                "refused: RIS_AGENT is not set, so ris does not know who is acting\n  next: set RIS_AGENT={PERSON} if you are the person (once, in your shell profile), or RIS_AGENT=<seat> for an agent{}",
-                if seats.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({})", seats.join(", "))
-                }
+                "{}",
+                refused(format_args!(
+                    "RIS_AGENT is not set, so ris does not know who is acting\n  next: set RIS_AGENT={PERSON} if you are the person (once, in your shell profile), or RIS_AGENT=<seat> for an agent{}",
+                    if seats.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", seats.join(", "))
+                    }
+                ))
             ),
             Self::RoleForbids { seat, role, what } => {
                 use crate::config::Role;
@@ -288,14 +312,20 @@ impl std::fmt::Display for CliError {
                 };
                 write!(
                     f,
-                    "refused: {seat} is {a} {role}, and {a} {role} does not {what}\n  next: {next}"
+                    "{}",
+                    refused(format_args!(
+                        "{seat} is {a} {role}, and {a} {role} does not {what}\n  next: {next}"
+                    ))
                 )
             }
             Self::Contended => write!(f, "the log kept moving under this command; try again"),
             Self::Leak { what, hits } => {
                 writeln!(
                     f,
-                    "refused: {what} contains what the ground rule keeps out:"
+                    "{}",
+                    refused(format_args!(
+                        "{what} contains what the ground rule keeps out:"
+                    ))
                 )?;
                 for h in hits {
                     writeln!(f, "  {h}")?;
@@ -318,7 +348,8 @@ impl std::fmt::Display for CliError {
                 }
                 write!(
                     f,
-                    "{item} not {stage}: {} check(s) failed\n  next: read the evidence ({}), fix, and run again",
+                    "{}: {} check(s) failed\n  next: read the evidence ({}), fix, and run again",
+                    crate::render::item_calls::not_become(*item, *stage),
                     failed.len(),
                     failed
                         .iter()
@@ -441,26 +472,58 @@ impl Loaded {
     }
 }
 
-/// Where in `log` the open phase changes: the sequence number of each
-/// event that opens or closes a phase, in order, with the phase open
-/// from that event on (none after a close).
-pub fn phases_open(log: &[Event]) -> Vec<(u64, Option<PhaseId>)> {
+/// Each opening of a phase in `log`, in order, with the events the phase
+/// was open for, as their places in `log`: from its opening to its close,
+/// or to the event before another phase opens, or to the end of the log.
+/// The opening and the close are both among them, being steps taken in
+/// the phase. This is the one statement of a phase's bounds in the log:
+/// whatever asks which events a phase holds, or which phase an event is
+/// in, asks here.
+pub fn phase_spans(log: &[Event]) -> Vec<(PhaseId, std::ops::Range<usize>)> {
     use ris_core::event::Structure;
     log.iter()
-        .filter_map(|e| match e.structure {
-            Structure::PhaseOpened { phase } => Some((e.seq, Some(phase))),
-            Structure::PhaseClosed { .. } => Some((e.seq, None)),
+        .enumerate()
+        .filter_map(|(o, e)| match &e.structure {
+            Structure::PhaseOpened { phase } => {
+                let end = log[o + 1..]
+                    .iter()
+                    .position(|later| {
+                        matches!(
+                            later.structure,
+                            Structure::PhaseClosed { .. } | Structure::PhaseOpened { .. }
+                        )
+                    })
+                    .map_or(log.len(), |k| {
+                        let at = o + 1 + k;
+                        match log[at].structure {
+                            Structure::PhaseClosed { .. } => at + 1,
+                            _ => at,
+                        }
+                    });
+                Some((*phase, o..end))
+            }
             _ => None,
         })
         .collect()
 }
 
-/// The phase open at the event `seq`, by the changes `open` lists
-/// ([`phases_open`]); none before the first phase opens. An event that
-/// opens or closes a phase counts as after its own change.
-pub fn open_at(open: &[(u64, Option<PhaseId>)], seq: u64) -> Option<PhaseId> {
-    let before = open.partition_point(|(at, _)| *at <= seq);
-    before.checked_sub(1).and_then(|n| open[n].1)
+/// The events of `log` written while `phase` was open, over each of its
+/// openings ([`phase_spans`]).
+pub fn during(log: &[Event], phase: PhaseId) -> impl Iterator<Item = &Event> {
+    phase_spans(log)
+        .into_iter()
+        .filter(move |(p, _)| *p == phase)
+        .flat_map(move |(_, span)| &log[span])
+}
+
+/// The phase each event of `log` was written in ([`phase_spans`]), by
+/// the event's sequence number. An event written while no phase was open
+/// is absent.
+pub fn phase_of_each(log: &[Event]) -> BTreeMap<u64, PhaseId> {
+    phase_spans(log)
+        .into_iter()
+        .flat_map(|(phase, span)| log[span].iter().map(move |e| (e.seq, phase)))
+        .collect()
 }
 
 /// The name a phase's branch takes when it is given none.
@@ -482,8 +545,8 @@ impl ConfigText {
     /// Read both from the project whose `.osiris/` is in `root`.
     pub fn read(root: &Path) -> Result<Self, CliError> {
         let dir = root.join(DIR);
-        let config = fs::read_to_string(dir.join("config.toml"))?;
-        let checks = match fs::read_to_string(dir.join("checks.toml")) {
+        let config = fs::read_to_string(dir.join(CONFIG_FILE))?;
+        let checks = match fs::read_to_string(dir.join(CHECKS_FILE)) {
             Ok(t) => Some(t),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
@@ -599,7 +662,7 @@ impl Project {
     }
 
     fn locate(start: &Path) -> Option<PathBuf> {
-        if let Some(root) = env::var_os("RIS_ROOT") {
+        if let Some(root) = env::var_os(ROOT_VAR) {
             let root = PathBuf::from(root);
             return root.join(DIR).is_dir().then_some(root);
         }
@@ -624,11 +687,11 @@ impl Project {
             return Err(CliError::AlreadyAProject(dir));
         }
         fs::create_dir_all(&dir)?;
-        fs::write(dir.join("config.toml"), Config::TEMPLATE)?;
-        fs::write(dir.join("checks.toml"), ChecksConfig::TEMPLATE)?;
+        fs::write(dir.join(CONFIG_FILE), Config::TEMPLATE)?;
+        fs::write(dir.join(CHECKS_FILE), ChecksConfig::TEMPLATE)?;
         crate::rules_file::init(root, local)?;
         if local {
-            if git_path(root, &["rev-parse", "--git-dir"]).is_some() {
+            if crate::git::is_repository(root) {
                 exclude_locally(root, &[&format!("{DIR}/"), LOCAL_IMPORT_FILE])?;
                 // The agent tool's local rules file imports the rules.
                 // An existing one is left alone.
@@ -643,13 +706,9 @@ impl Project {
         if root.join(".git").exists() {
             let gitignore = root.join(".gitignore");
             let existing = fs::read_to_string(&gitignore).unwrap_or_default();
-            if !existing.lines().any(|l| l.trim() == format!("{DIR}/")) {
-                let sep = if existing.is_empty() || existing.ends_with('\n') {
-                    ""
-                } else {
-                    "\n"
-                };
-                fs::write(&gitignore, format!("{existing}{sep}{DIR}/\n"))?;
+            let ignored = with_lines(&existing, &[&format!("{DIR}/")]);
+            if ignored != existing {
+                fs::write(&gitignore, ignored)?;
             }
         }
         Self::open(root)
@@ -668,7 +727,7 @@ impl Project {
         let (config, checks) = ConfigText::read(root)?.parse()?;
         let policy = config.policy();
         let evidence = EvidenceStore::open(dir.join("evidence"))?;
-        let store = SqliteStore::open(&dir.join("store.sqlite"))?;
+        let store = SqliteStore::open(&dir.join(STORE_FILE))?;
         Ok(Self {
             root: root.to_path_buf(),
             work: work.to_path_buf(),
@@ -708,8 +767,8 @@ impl Project {
     /// Who is acting, from the environment as [`actor_from`] reads it.
     pub fn actor(&self) -> Result<Actor, CliError> {
         let mark = env::var(SEAT_MARK).ok();
-        let run_root = env::var_os("RIS_ROOT").map(PathBuf::from);
-        let agent = env::var("RIS_AGENT").ok();
+        let run_root = env::var_os(ROOT_VAR).map(PathBuf::from);
+        let agent = env::var(AGENT_VAR).ok();
         actor_from(
             mark.as_deref(),
             run_root.as_deref(),
@@ -885,16 +944,10 @@ pub fn actor_from(
 
 /// Run git in `dir` and read one path from its output.
 fn git_path(dir: &Path, args: &[&str]) -> Option<PathBuf> {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (!s.is_empty()).then(|| PathBuf::from(s))
+    crate::git::git(dir, args)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
 /// The shell's clock: milliseconds since the Unix epoch.

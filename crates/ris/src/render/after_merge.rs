@@ -10,9 +10,9 @@ use crate::after_merge::COMMAND;
 use crate::schema;
 use crate::schema::OnTip;
 
-/// A commit as the lines show it (`crate::install::short`).
+/// A commit as the lines show it (`crate::git::short`).
 fn short(c: &CommitHash) -> &str {
-    crate::install::short(&c.0)
+    crate::git::short(&c.0)
 }
 
 /// The items of `since`, as a line names them.

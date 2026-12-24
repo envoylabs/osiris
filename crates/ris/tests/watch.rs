@@ -5,7 +5,6 @@
 use crate::common;
 use common::{ris, ris_command};
 
-use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -15,34 +14,17 @@ use std::sync::mpsc;
 use itertools::Itertools;
 
 fn ok(dir: &Path, args: &[&str]) -> Output {
-    let out = ris(dir, "person", args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
+    common::passed(args, ris(dir, "person", args))
 }
 
 #[test]
 fn a_watcher_sees_what_another_process_appends() {
-    let dir = std::env::temp_dir().join(format!("ris-watch-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = common::scratch("watch");
     ok(&dir, &["init"]);
-    let config = dir.join(".osiris/config.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config)
-            .unwrap()
-            .replace(
-                "denylist = []",
-                "denylist = [\"example client\"]\ndocs_item = false",
-            )
-            .replace("phase_branches = true", "phase_branches = false"),
-    )
-    .unwrap();
+    common::built::denylist(&dir);
+    common::built::reconfigure(&dir, |written| {
+        written.replace("phase_branches = true", "phase_branches = false")
+    });
     ok(&dir, &["phase", "open", "watching"]);
 
     // A running watcher sees only what comes after it started. A replay

@@ -1,9 +1,10 @@
 //! What a seat's items at its stop wait for, each from events the test
 //! makes: each wake at its own event and at no other.
 
+use crate::merge_events::{left, merged, refused};
 use ris_core::event::{Event, Salt, Structure};
-use ris_core::ids::{Actor, CommitHash, DecisionId, Hash, MessageId};
-use ris_core::primitives::{MergeReason, MessageKind};
+use ris_core::ids::{Actor, DecisionId, Hash, MessageId};
+use ris_core::primitives::MessageKind;
 
 use super::*;
 
@@ -73,10 +74,6 @@ fn an_item_handed_over_is_woken_by_what_comes_of_its_work_from_its_hand_over() {
         evidence: ris_core::ids::EvidenceId(Hash::ZERO),
     };
     assert_eq!(at(9, passed), None);
-}
-
-fn left(item: u32) -> Structure {
-    Structure::MergeLeft { item: ItemId(item) }
 }
 
 /// A merge of an item handed over that leaves the line of merges, its
@@ -227,25 +224,11 @@ fn every_wake_is_given_in_the_order_of_the_log() {
     assert_eq!(all, vec![Wake::Merged, Wake::Told]);
 }
 
-fn refused(item: u32) -> Structure {
-    Structure::MergeRefused {
-        item: ItemId(item),
-        reason: MergeReason::Check,
-    }
-}
-
 fn taken(decision: u32) -> Structure {
     Structure::DecisionTaken {
         decision: DecisionId(decision),
         by: Actor::Person,
         chosen: 0,
-    }
-}
-
-fn merged(item: u32) -> Structure {
-    Structure::ItemMerged {
-        item: ItemId(item),
-        commit: CommitHash("abc".to_owned()),
     }
 }
 

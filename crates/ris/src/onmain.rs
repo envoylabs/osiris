@@ -22,9 +22,9 @@
 //! resolve by hand makes a different change and is not found: the
 //! person names its commit ([`named`]).
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+
+use crate::git::{branch_tip, commit, git, git_bytes, git_fed, is_ancestor, short};
 
 /// How the phase's work reached the main line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,75 +76,24 @@ pub enum Found {
     Missing,
 }
 
-fn short(commit: &str) -> &str {
-    &commit[..commit.len().min(12)]
-}
-
-fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
-    if out.status.success() {
-        Ok(out.stdout)
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
-}
-
-fn line(dir: &Path, args: &[&str]) -> Result<String, String> {
-    git(dir, args).map(|b| String::from_utf8_lossy(&b).trim().to_owned())
-}
-
 fn lines(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
-    Ok(line(dir, args)?
+    Ok(git(dir, args)?
         .lines()
         .map(str::to_owned)
         .filter(|l| !l.is_empty())
         .collect())
 }
 
-fn commit(dir: &Path, name: &str) -> Result<String, String> {
-    line(
-        dir,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{name}^{{commit}}"),
-        ],
-    )
-}
-
-pub(crate) fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
-    git(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
-}
-
 /// The patch id of the change from `from` to `to`: the same for two
 /// diffs that make the same change at different places in their files.
 /// `None` when there is no change, or it cannot be taken.
 fn patch_id(dir: &Path, from: &str, to: &str) -> Option<String> {
-    let diff = git(dir, &["diff-tree", "-p", "--no-ext-diff", from, to]).ok()?;
+    let diff = git_bytes(dir, &["diff-tree", "-p", "--no-ext-diff", from, to]).ok()?;
     if diff.is_empty() {
         return None;
     }
-    // Mutable by interface: `std::process::Child` gives up the pipe to
-    // its stdin only through `&mut self` (`child.stdin.take()`).
-    let mut child = Command::new("git")
-        .args(["patch-id", "--stable"])
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    // It prints one line, once its input ends, so writing all of the
-    // diff first cannot fill a pipe it is not reading.
-    child.stdin.take()?.write_all(&diff).ok()?;
-    let out = child.wait_with_output().ok()?;
-    String::from_utf8_lossy(&out.stdout)
+    let out = git_fed(dir, &["patch-id", "--stable"], diff).ok()?;
+    String::from_utf8_lossy(&out)
         .split_whitespace()
         .next()
         .map(str::to_owned)
@@ -156,14 +105,14 @@ fn patch_id(dir: &Path, from: &str, to: &str) -> Option<String> {
 /// branch's tip, nothing in git says where the phase's work starts, and
 /// the first of them on the branch does.
 pub fn find(dir: &Path, main: &str, branch: &str, merged: &[String]) -> Result<Found, String> {
-    let tip = commit(dir, &format!("refs/heads/{branch}"))
+    let tip = branch_tip(dir, branch)
         .map_err(|_| format!("the branch {branch} is not in this repository"))?;
-    let head = commit(dir, &format!("refs/heads/{main}"))
+    let head = branch_tip(dir, main)
         .map_err(|_| format!("the main line {main} is not in this repository"))?;
     if is_ancestor(dir, &tip, &head) {
         return Ok(reachable(dir, &tip, &head, merged));
     }
-    let Ok(fork) = line(dir, &["merge-base", &head, &tip]) else {
+    let Ok(fork) = git(dir, &["merge-base", &head, &tip]) else {
         return Ok(Found::Missing);
     };
     if let Some(found) = rebased(dir, &head, &tip)? {

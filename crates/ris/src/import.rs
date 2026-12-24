@@ -283,8 +283,8 @@ fn item_entry(
         .checks
         .iter()
         .flatten()
-        .filter(|c| !checks.checks.contains_key(*c))
-        .map(|c| format!("{label}: check `{c}` is not in .osiris/checks.toml"));
+        .filter_map(|c| checks.unknown(c))
+        .map(|why| format!("{label}: {why}"));
     // A key names the first earlier item that has it, by the id the
     // plan gives that item.
     let keyed = |key: &str| {
@@ -370,7 +370,7 @@ fn decision_entry(
         .options
         .iter()
         .enumerate()
-        .map(|(i, o)| text(&label, &format!("option.{i}"), o, policy))
+        .map(|(i, o)| text(&label, &ris_core::event::key::option(i), o, policy))
         .collect();
     let rationale = text(&label, "rationale", &d.rationale, policy);
     let few = (count < 2).then(|| format!("{label}: give at least two options"));

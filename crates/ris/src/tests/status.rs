@@ -138,6 +138,30 @@ fn a_detached_worktree_is_listed_with_no_branch() {
     );
 }
 
+/// A stop's reason is written in JSON as its word, the words the JSON
+/// contract (`docs/json.md`) and the progress page read.
+#[test]
+fn a_stop_s_reason_is_written_in_json_as_its_word() {
+    for (reason, word) in [
+        (StopReason::UsageLimit, "usage_limit"),
+        (StopReason::SetupFault, "setup_fault"),
+        (StopReason::Paused, "paused"),
+        (StopReason::WorkReady, "work_ready"),
+        (StopReason::NothingLeft, "nothing_left"),
+        (StopReason::Holding, "holding"),
+        (StopReason::Ended, "ended"),
+        (StopReason::Waiting, "waiting"),
+    ] {
+        let st = Stopped {
+            reason,
+            resets: None,
+            ready: Vec::new(),
+            waits_on: Vec::new(),
+        };
+        assert_eq!(serde_json::to_value(&st).unwrap()["reason"], word);
+    }
+}
+
 #[test]
 fn a_stop_s_reason_is_the_first_that_holds() {
     use crate::runner::RunEnd;
@@ -149,24 +173,48 @@ fn a_stop_s_reason_is_the_first_that_holds() {
     let idle =
         |end, faulted, paused, holds| stopped(end, faulted, paused, holds, Vec::new()).reason;
     // The limit is the run's own ending, whatever else holds.
-    assert_eq!(reason(limit(), true, true, true), "usage_limit");
-    assert_eq!(reason(RunEnd::Finished, true, true, false), "setup_fault");
-    assert_eq!(reason(RunEnd::Error, false, true, true), "paused");
+    assert_eq!(reason(limit(), true, true, true), StopReason::UsageLimit);
+    assert_eq!(
+        reason(RunEnd::Finished, true, true, false),
+        StopReason::SetupFault
+    );
+    assert_eq!(reason(RunEnd::Error, false, true, true), StopReason::Paused);
     // Finished holding nothing: with work it could claim, and with none.
-    assert_eq!(reason(RunEnd::Finished, false, false, false), "work_ready");
-    assert_eq!(idle(RunEnd::Finished, false, false, false), "nothing_left");
+    assert_eq!(
+        reason(RunEnd::Finished, false, false, false),
+        StopReason::WorkReady
+    );
+    assert_eq!(
+        idle(RunEnd::Finished, false, false, false),
+        StopReason::NothingLeft
+    );
     // Finished with an item in hand: holding, whatever is ready.
-    assert_eq!(reason(RunEnd::Finished, false, false, true), "holding");
-    assert_eq!(idle(RunEnd::Finished, false, false, true), "holding");
+    assert_eq!(
+        reason(RunEnd::Finished, false, false, true),
+        StopReason::Holding
+    );
+    assert_eq!(
+        idle(RunEnd::Finished, false, false, true),
+        StopReason::Holding
+    );
     assert!(
         stopped(RunEnd::Finished, false, false, true, work())
             .ready
             .is_empty()
     );
     // Cut off: ended, held item or not.
-    assert_eq!(reason(RunEnd::NoResult, false, false, true), "ended");
-    assert_eq!(reason(RunEnd::NoResult, false, false, false), "ended");
-    assert_eq!(reason(RunEnd::Error, false, false, false), "ended");
+    assert_eq!(
+        reason(RunEnd::NoResult, false, false, true),
+        StopReason::Ended
+    );
+    assert_eq!(
+        reason(RunEnd::NoResult, false, false, false),
+        StopReason::Ended
+    );
+    assert_eq!(
+        reason(RunEnd::Error, false, false, false),
+        StopReason::Ended
+    );
     // Only the limit carries a reset time.
     assert_eq!(
         stopped(limit(), false, false, false, work())
@@ -213,7 +261,7 @@ fn a_stopped_seat_says_why_beside_it() {
         activity: None,
         faults: Vec::new(),
         stopped: Some(Stopped {
-            reason: "usage_limit",
+            reason: StopReason::UsageLimit,
             resets: Some("3:20am (UTC)".into()),
             ready: Vec::new(),
             waits_on: Vec::new(),
@@ -252,10 +300,10 @@ fn a_stopped_seat_says_why_beside_it() {
         "{text}"
     );
     for (reason, words) in [
-        ("nothing_left", "nothing left to claim"),
-        ("paused", "paused by the person"),
-        ("setup_fault", "setup fault"),
-        ("ended", "ended"),
+        (StopReason::NothingLeft, "nothing left to claim"),
+        (StopReason::Paused, "paused by the person"),
+        (StopReason::SetupFault, "setup fault"),
+        (StopReason::Ended, "ended"),
     ] {
         let s = Seat {
             stopped: Some(Stopped {
@@ -275,7 +323,7 @@ fn a_stopped_seat_says_why_beside_it() {
     // Stopped with work ready: the work named, and beneath it what to do.
     let s = Seat {
         stopped: Some(Stopped {
-            reason: "work_ready",
+            reason: StopReason::WorkReady,
             resets: None,
             ready: vec!["I-3".into(), "I-5".into()],
             waits_on: Vec::new(),
@@ -609,7 +657,7 @@ fn every_seat_says_its_runner_and_its_model() {
 #[test]
 fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     use crate::schema::SummarySeat;
-    let seat = |stopped: Option<&'static str>| SummarySeat {
+    let seat = |stopped: Option<StopReason>| SummarySeat {
         seat: "rook".into(),
         role: Role::Builder,
         running: false,
@@ -619,7 +667,7 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         stopped: stopped.map(|reason| Stopped {
             reason,
             resets: None,
-            ready: if reason == "work_ready" {
+            ready: if reason == StopReason::WorkReady {
                 vec!["I-3".into()]
             } else {
                 Vec::new()
@@ -633,33 +681,33 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     };
     for (reason, line) in [
         (
-            "usage_limit",
+            StopReason::UsageLimit,
             "stopped: usage limit, idle; `ris up rook` once the limit resets",
         ),
         (
-            "setup_fault",
+            StopReason::SetupFault,
             "stopped: setup fault, idle; `ris status` says what is missing: \
              allow it in [runner], then `ris up rook`",
         ),
         (
-            "paused",
+            StopReason::Paused,
             "stopped: paused by the person, idle; `ris up rook`",
         ),
         (
-            "work_ready",
+            StopReason::WorkReady,
             "stopped: work ready for it: I-3, idle; \
              `ris logs rook` shows why it stopped, `ris up rook` starts it again",
         ),
         (
-            "nothing_left",
+            StopReason::NothingLeft,
             "stopped: nothing left to claim, idle; `ris up rook` once there is more for it",
         ),
         (
-            "ended",
+            StopReason::Ended,
             "stopped: ended, idle; `ris logs rook` shows how it ended, `ris up rook` starts it again",
         ),
         (
-            "waiting",
+            StopReason::Waiting,
             "waiting for an item to claim, a decision to follow up or one sent back to write \
              again, idle; it starts again by itself, or `ris up rook` starts it now",
         ),
@@ -713,7 +761,7 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
     let s = SummarySeat {
         claim: Some("I-7".into()),
         claim_state: Some("done"),
-        ..seat(Some("holding"))
+        ..seat(Some(StopReason::Holding))
     };
     assert_eq!(
         summary_line(&s),
@@ -984,7 +1032,10 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
     let seat = |worktree: Option<&str>, branch: Option<&str>, rebase: Option<Rebase>| Seat {
         seat: "rook".into(),
         role: Role::Builder,
-        worktree: worktree.map(PathBuf::from),
+        worktree: worktree.map(|w| Place {
+            path: PathBuf::from(w),
+            shown: w.to_owned(),
+        }),
         branch: branch.map(str::to_owned),
         rebase,
         claim: None,

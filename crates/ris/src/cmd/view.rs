@@ -59,32 +59,26 @@ pub(crate) fn show(
 /// `ris show E-<hex>`: one piece of evidence, by full hash or a unique
 /// prefix. Content-addressed, so the bytes are checked against the id.
 fn show_evidence(p: &Project, hex: &str) -> Result<Output, CliError> {
-    let dir = p.root.join(ris::project::DIR).join("evidence");
-    let matches: Vec<String> = std::fs::read_dir(&dir)?
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with(hex))
-        .collect();
-    let name = match matches.as_slice() {
-        [one] => one,
-        [] => return Err(CliError::Other(format!("no evidence E-{hex}"))),
-        many => {
+    use ris::evidence::Found;
+    let (id, bytes) = match p.evidence.find(hex)? {
+        Found::One(id, bytes) => (id, bytes),
+        Found::None => return Err(CliError::Other(format!("no evidence E-{hex}"))),
+        Found::Many(n) => {
             return Err(CliError::Other(format!(
-                "E-{hex} matches {} pieces of evidence; give more of the hash",
-                many.len()
+                "E-{hex} matches {n} pieces of evidence; give more of the hash"
+            )));
+        }
+        Found::Changed(id) => {
+            return Err(CliError::Other(format!(
+                "evidence {id} does not match its hash; it was changed after it was stored"
             )));
         }
     };
-    let bytes = std::fs::read(dir.join(name))?;
-    if ris::evidence::EvidenceStore::id_of(&bytes).to_string() != format!("E-{name}") {
-        return Err(CliError::Other(format!(
-            "evidence E-{name} does not match its hash; it was changed after it was stored"
-        )));
-    }
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(Output::of(
         text.trim_end().to_owned(),
         &schema::Show::Evidence(schema::EvidenceContent {
-            evidence: format!("E-{name}"),
+            evidence: id.to_string(),
             content: text.clone(),
         }),
     ))

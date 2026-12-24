@@ -5,7 +5,7 @@
 //! ([`crate::log_follower`]).
 
 use crate::log_follower::Follower;
-use crate::progress::{Followed, STALE_AFTER};
+use crate::progress::{STALE_AFTER, followed};
 use crate::project::Project;
 use crate::schema;
 
@@ -14,11 +14,7 @@ use crate::schema;
 /// this path with a leading slash.
 pub const ASKS: &str = "metrics";
 
-impl Followed for schema::MetricsView {
-    fn with_look_error(self, look_error: Option<String>) -> Self {
-        Self { look_error, ..self }
-    }
-}
+followed!(schema::MetricsView);
 
 /// The document a first build that failed is carried in: no phases,
 /// and a line that says none could be read.

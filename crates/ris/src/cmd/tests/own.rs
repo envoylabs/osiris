@@ -36,7 +36,7 @@ pub(crate) fn refused(result: Result<Output, CliError>) -> String {
 /// canonical form. `name` is the test's, and no other test's in this
 /// program. Not a git repository: a test that asks git makes it one.
 pub(crate) fn project(name: &str) -> Project {
-    Project::init(&dir(name), false).expect("the project is made")
+    writes::init(&dir(name))
 }
 
 /// An empty directory of the test's own, named in its canonical form,
@@ -62,7 +62,7 @@ pub(crate) fn seated(p: &Project, seats: &str) -> Project {
 
 #[path = "../../tests/project_writes.rs"]
 mod writes;
-pub(crate) use writes::{add, add_for, open, run, with_file};
+pub(crate) use writes::{add, add_for, finish, in_phase, open, run, with_file};
 
 /// Reopen with passing build and test checks.
 pub(crate) fn with_build_and_test(p: &Project) -> Project {
@@ -83,7 +83,12 @@ mod newer_kind;
 /// `event` that is stored there (`newer_kind::plant_after_next`): what a
 /// command meets that writes `event` and then reads or writes again.
 pub(crate) fn newer_writes_after(p: &Project, event: &str) {
-    newer_kind::plant_after_next(&p.root.join(ris::project::DIR).join("store.sqlite"), event);
+    newer_kind::plant_after_next(
+        &p.root
+            .join(ris::project::DIR)
+            .join(ris::project::STORE_FILE),
+        event,
+    );
 }
 
 /// Hold that a command stopped at the event a newer ris wrote
@@ -197,22 +202,20 @@ pub(crate) fn commit(p: &Project, files: &[&str], message: &str) -> String {
 pub(crate) fn merged(p: &Project, item: u32, commit: &str) {
     use ris_core::ids::{AgentName, CommitHash, ItemId};
     let heron = AgentName("heron".to_owned());
-    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
-    for command in [
-        Command::Claim {
-            item: ItemId(item),
+    let item = ItemId(item);
+    run(
+        p,
+        &Command::Claim {
+            item,
             agent: heron.clone(),
         },
-        Command::Done {
-            item: ItemId(item),
-            by: heron.clone(),
-            evidence: vec![evidence],
-        },
-        Command::Merge {
-            item: ItemId(item),
+    );
+    finish(p, item, heron);
+    run(
+        p,
+        &Command::Merge {
+            item,
             commit: CommitHash(commit.to_owned()),
         },
-    ] {
-        run(p, &command);
-    }
+    );
 }

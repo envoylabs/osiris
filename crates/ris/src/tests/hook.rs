@@ -209,7 +209,7 @@ fn only_a_seat_that_holds_items_is_told_to_release_one() {
         assert!(said.contains("then stop"), "{said}");
         assert_eq!(said.contains("ris release"), told, "{said}");
         let prompt = crate::runner::prompt("finch", role);
-        assert!(prompt.contains("`ris seat fault`"), "{prompt}");
+        assert!(prompt.contains("`ris seat fault"), "{prompt}");
         assert_eq!(prompt.contains("ris release"), told, "{prompt}");
     }
 }

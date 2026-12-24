@@ -131,6 +131,11 @@ impl Hand {
     fn handed_before(&self, item: ItemId, seq: u64) -> bool {
         self.handed.iter().any(|(i, at)| *i == item && *at < seq)
     }
+
+    /// Whether `item` is one of the hand's handed over, whenever.
+    fn is_handed(&self, item: ItemId) -> bool {
+        self.handed_before(item, u64::MAX)
+    }
 }
 
 /// What, of what a hand waits for, came.
@@ -184,7 +189,7 @@ pub fn wakes<'a>(
             hand.done
                 .iter()
                 .chain(&hand.claimed)
-                .filter(|i| !hand.handed.iter().any(|(h, _)| h == *i))
+                .filter(|i| !hand.is_handed(**i))
                 .any(|i| !started_holding.contains(i))
                 .then_some(Wake::Once)
         }))
@@ -298,10 +303,9 @@ fn work_said(raw: &str, recorded: bool, policy: &Policy) -> String {
 /// of its items: empty where it holds nothing.
 pub fn waits_on(hand: &Hand, seat: &AgentName) -> Vec<String> {
     let items = hand.items();
-    let handed = |i: &ItemId| hand.handed.iter().any(|(h, _)| h == i);
     hand.done
         .iter()
-        .filter(|i| !handed(i))
+        .filter(|i| !hand.is_handed(**i))
         .map(|i| format!("a refusal of {i}'s merge"))
         .chain(
             hand.handed

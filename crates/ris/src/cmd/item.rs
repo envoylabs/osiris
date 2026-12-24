@@ -17,12 +17,8 @@ use crate::{ItemAdd, PhaseTag};
 /// in the backlog, with the checks it must pass.
 pub(crate) fn add(p: &Project, actor: &Actor, a: &ItemAdd) -> Result<Output, CliError> {
     let goal = p.text("goal", &a.goal)?;
-    for c in &a.checks {
-        if !p.checks.checks.contains_key(c) {
-            return Err(CliError::Config(format!(
-                "check `{c}` is not in .osiris/checks.toml"
-            )));
-        }
+    if let Some(why) = a.checks.iter().find_map(|c| p.checks.unknown(c)) {
+        return Err(CliError::Config(why));
     }
     let tag = match a.phase {
         None => Tag::Open,
@@ -183,16 +179,9 @@ fn changed_in(p: &Project, here: &std::path::Path, at: &str) -> Result<Output, C
     let blame = git(here, &["blame", "--porcelain", "-L", &range, "--", path])
         .map_err(|e| CliError::Other(format!("git blame could not read {at}: {e}")))?;
     let commit = blamed_commit(&blame);
-    let trailer = match commit {
-        Some(c) => git(
-            here,
-            &["log", "-1", "--format=%(trailers:key=Item,valueonly)", c],
-        )
-        .ok(),
-        None => None,
-    };
+    let named = commit.and_then(|c| super::git::named_item(here, c));
     let l = p.load()?;
-    let item = commit.and_then(|c| item_of_commit(&l, c, trailer.as_deref()));
+    let item = commit.and_then(|c| item_of_commit(&l, c, named));
     let text = match (commit, item) {
         (None, _) => format!("{at} is not committed yet"),
         (Some(c), Some(item)) => format!("{at} was last changed by {item}, at commit {c}"),
@@ -233,26 +222,24 @@ fn blamed_commit(blame: &str) -> Option<&str> {
 }
 
 /// The item whose work `commit` is: the item the log records as merged
-/// at it, or else the item its `Item:` trailer (`trailer`) names, where
-/// that item is merged. A trailer naming an item not merged (a done
-/// commit in a seat's worktree) names no item: its work is not merged
-/// work, which is what an item that reworks it must name.
-fn item_of_commit(l: &ris::project::Loaded, commit: &str, trailer: Option<&str>) -> Option<ItemId> {
+/// at it, or else the item its message names (`named`, by
+/// `ris::checks::named_item`), where that item is merged. A message
+/// naming an item not merged (a done commit in a seat's worktree) names
+/// no item: its work is not merged work, which is what an item that
+/// reworks it must name.
+fn item_of_commit(l: &ris::project::Loaded, commit: &str, named: Option<ItemId>) -> Option<ItemId> {
     let merged_at = l
         .state
         .items
         .values()
         .find(|i| matches!(&i.state, ItemState::Merged { commit: c, .. } if c.0 == commit));
     merged_at.map(|i| i.id).or_else(|| {
-        trailer?
-            .lines()
-            .find_map(|t| t.trim().parse::<ItemId>().ok())
-            .filter(|i| {
-                l.state
-                    .items
-                    .get(i)
-                    .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
-            })
+        named.filter(|i| {
+            l.state
+                .items
+                .get(i)
+                .is_some_and(|item| matches!(item.state, ItemState::Merged { .. }))
+        })
     })
 }
 
@@ -287,7 +274,10 @@ pub(crate) fn claim(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, 
             content,
         },
     );
-    Ok(Output::of(format!("claimed {item}\n{text}"), &data))
+    Ok(Output::of(
+        format!("{}\n{text}", ris::render::item_calls::claimed(item)),
+        &data,
+    ))
 }
 
 /// `ris release`: return a claimed item to ready.
@@ -297,7 +287,7 @@ pub(crate) fn release(p: &Project, actor: &Actor, item: ItemId) -> Result<Output
         by: actor.clone(),
     })?;
     Ok(Output::of(
-        format!("released {item}; it is ready again"),
+        ris::render::item_calls::released(item),
         &schema::ItemRef { item },
     ))
 }

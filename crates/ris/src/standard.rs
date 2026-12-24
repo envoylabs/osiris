@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, DecisionId};
-use ris_core::primitives::{Decision, DecisionClass, DecisionState, Reading};
+use ris_core::primitives::{Decision, DecisionClass, Reading};
 
 use crate::project::Loaded;
 use crate::schema::metrics::DecisionsWritten;
@@ -22,14 +22,10 @@ use crate::schema::metrics::DecisionsWritten;
 /// The person's queue as far as a seat wrote it: the open substantive
 /// decisions a seat raised, oldest first, each with the seat.
 fn queued(l: &Loaded) -> impl Iterator<Item = (&Decision, &AgentName)> {
-    l.state
-        .decisions
-        .values()
-        .filter(|d| d.class == DecisionClass::Substantive && d.state == DecisionState::Open)
-        .filter_map(|d| match &d.by {
-            Actor::Agent(seat) => Some((d, seat)),
-            Actor::Person => None,
-        })
+    l.state.queued_decisions().filter_map(|d| match &d.by {
+        Actor::Agent(seat) => Some((d, seat)),
+        Actor::Person => None,
+    })
 }
 
 /// The queued decisions no auditor has read as they stand, each with

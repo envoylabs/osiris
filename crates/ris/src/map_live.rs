@@ -20,21 +20,15 @@
 //! A change to the project's configuration, which names the main line
 //! and the map's settings, builds it again too.
 
-use std::time::Duration;
-
 use ris_core::event::Structure;
 use ris_core::ids::{Hash, PhaseId};
 
 use crate::colour::Syntaxes;
-use crate::progress::{Followed, Latest, Moment, Reread, STALE, STALE_AFTER};
+use crate::progress::{Latest, Looks, Moment, Reread, STALE, STALE_AFTER, followed};
 use crate::project::{CliError, Loaded, Project};
 use crate::schema;
 
-impl Followed for schema::MapLive {
-    fn with_look_error(self, look_error: Option<String>) -> Self {
-        Self { look_error, ..self }
-    }
-}
+followed!(schema::MapLive);
 
 /// What a map shows, as far as says whether one built earlier is still
 /// the map: two looks that see the same would build the same map.
@@ -73,17 +67,6 @@ fn phase_of(l: &Loaded) -> Phase {
             .get(&open.id)
             .and_then(|seqs| seqs.last().copied()),
     }
-}
-
-/// The commit the open phase's work is at, as `crate::map::range` finds
-/// it for an open phase: the tip of its branch while the branch exists,
-/// and otherwise the checkout's.
-fn tip_of(p: &Project, branch: &str) -> Option<String> {
-    let commit = |name: &str| {
-        let name = format!("{name}^{{commit}}");
-        crate::map::git_line(&p.work, &["rev-parse", "--verify", "--quiet", &name]).ok()
-    };
-    commit(&format!("refs/heads/{branch}")).or_else(|| commit("HEAD"))
 }
 
 /// What a page asks the window for to follow the map, relative to the
@@ -291,20 +274,26 @@ impl Follower {
     fn seen(&self, phase: &Phase) -> Shown {
         Shown {
             phase: phase.id,
-            tip: phase.branch.as_deref().and_then(|b| tip_of(&self.p, b)),
+            // The commit `crate::map::range` finds for the open phase.
+            tip: phase
+                .branch
+                .as_deref()
+                .and_then(|branch| crate::map::open_tip(&self.p.work, branch))
+                .map(|(tip, _)| tip),
             judged: phase.judged,
         }
     }
 }
 
-/// Look at the work when the log changes, and at least every `every`,
-/// until `stop` says to. A look that fails is passed over: the document
-/// stays as it was, naming why, until a look succeeds. A merge moves
-/// the branch's tip before the log records it; the log's change brings
-/// the look that sees both.
-pub fn follow(follower: Follower, every: Duration, stop: impl Fn() -> bool) {
-    let paths = crate::wake::paths(&follower.p);
-    crate::wake::follow(&paths, every, stop, follower, |follower| {
-        follower.looked(Moment::now()).0
-    });
+/// Followed by [`crate::progress::follow`]: a merge moves the branch's
+/// tip before the log records it, and the log's change brings the look
+/// that sees both.
+impl Looks for Follower {
+    fn project(&self) -> &Project {
+        &self.p
+    }
+
+    fn look(self, now: Moment) -> Self {
+        self.looked(now).0
+    }
 }

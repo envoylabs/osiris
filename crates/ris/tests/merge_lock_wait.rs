@@ -8,19 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::common;
-use common::built::git;
-use common::ris;
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
+use common::ok;
 
 /// The project [`project`] copies, built once.
 const PROJECT: common::Build = common::Build {
@@ -33,18 +21,10 @@ const PROJECT: common::Build = common::Build {
 /// with one item.
 fn build(main: &Path) {
     common::built::repository(main, common::built::README, common::built::Init::Local);
-    let config = main.join(".osiris/config.toml");
+    common::built::denylist(main);
     fs::write(
-        &config,
-        fs::read_to_string(&config).unwrap().replace(
-            "denylist = []",
-            "denylist = [\"example client\"]\ndocs_item = false",
-        ),
-    )
-    .unwrap();
-    fs::write(
-        main.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        main.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
     ["rook", "kite"].iter().for_each(|seat| {
@@ -58,28 +38,13 @@ fn build(main: &Path) {
 /// canonical form, and rook's item `I-1` committed in rook's worktree;
 /// returns the base to remove, the main checkout and rook's worktree.
 fn project() -> (PathBuf, PathBuf, PathBuf) {
-    let base = std::env::temp_dir()
-        .canonicalize()
-        .unwrap()
-        .join(format!("ris-merge-lock-wait-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh("merge-lock-wait");
     let main = PROJECT.copy_to(&base.join("proj"));
     ok(&main, "person", &["worktree", "rook"]);
     let rook = base.join("proj-rook");
     ok(&rook, "rook", &["claim", "I-1"]);
     fs::write(rook.join("a.txt"), "a\n").unwrap();
-    git(&rook, &["add", "-A"]);
-    git(
-        &rook,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "feat: a",
-            "-m",
-            "Item: I-1\nAgent: rook",
-        ],
-    );
+    common::built::commit_item(&rook, "feat: a", "I-1", "rook");
     (base, main, rook)
 }
 

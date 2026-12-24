@@ -6,17 +6,11 @@
 //! graph's drawing is not run, the list, the view switch and the diff
 //! pane are.
 
+use crate::map_scan::tree;
 use itertools::Itertools;
 
 use super::*;
 use crate::page_stand_in::{Page, with};
-
-fn tree(files: &[(&str, &str)]) -> Tree {
-    files
-        .iter()
-        .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
-        .collect()
-}
 
 /// The map page's helpers for the stand-in, and d3's stub.
 const HELPERS: &str = include_str!("map_page.js");

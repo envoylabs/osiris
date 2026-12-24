@@ -18,10 +18,17 @@ use std::path::Path;
 use ris_core::event::{Event, Salt, Structure, TextPart};
 use ris_core::ids::Hash;
 use ris_core::store::{Store, StoreError, check_follows};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 /// The schema this build writes. A file with another version is refused.
 pub const SCHEMA_VERSION: i64 = 3;
+
+// Each statement uses the column order that StoredRow::read and insert_on share.
+macro_rules! event_columns {
+    () => {
+        "seq, version, prev, at, structure, text_hash, salt, text, hash"
+    };
+}
 
 /// A store backed by one SQLite file.
 pub struct SqliteStore {
@@ -30,6 +37,17 @@ pub struct SqliteStore {
 
 fn backend(e: impl std::fmt::Display) -> StoreError {
     StoreError::Backend(e.to_string())
+}
+
+/// Both appends and schema upgrades reserve the writer before reading the log.
+///
+/// `Transaction::new_unchecked` takes the connection shared and fails at
+/// run time if a transaction is already open on it. None is: every
+/// transaction this store opens on its connection ends within the call
+/// that opened it (`upgrade_old` and `append`), and the merge lock's
+/// transaction is held on a connection of its own (`MergeLock::open`).
+fn write_transaction(conn: &Connection) -> Result<Transaction<'_>, StoreError> {
+    Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(backend)
 }
 
 impl SqliteStore {
@@ -101,48 +119,39 @@ impl SqliteStore {
     /// under the current format, and bump the schema, in one
     /// transaction.
     fn upgrade_old(conn: &Connection) -> Result<(), StoreError> {
-        conn.execute_batch("BEGIN IMMEDIATE").map_err(backend)?;
-        let result = (|| {
-            let has_at: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM pragma_table_info('events') WHERE name = 'at'",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(backend)?;
-            if has_at == 0 {
-                conn.execute_batch("ALTER TABLE events ADD COLUMN at INTEGER NOT NULL DEFAULT 0")
-                    .map_err(backend)?;
-            }
-            let old = Self::read_raw_on(conn)?;
-            let new = ris_core::event::upgrade(&old)?;
-            conn.execute_batch("DELETE FROM events").map_err(backend)?;
-            Self::insert_on(conn, &new)?;
-            conn.execute(
-                "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
-                params![SCHEMA_VERSION.to_string()],
+        let tx = write_transaction(conn)?;
+        let has_at: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('events') WHERE name = 'at'",
+                [],
+                |r| r.get(0),
             )
             .map_err(backend)?;
-            Ok(())
-        })();
-        match result {
-            Ok(()) => conn.execute_batch("COMMIT").map_err(backend),
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
+        if has_at == 0 {
+            tx.execute_batch("ALTER TABLE events ADD COLUMN at INTEGER NOT NULL DEFAULT 0")
+                .map_err(backend)?;
         }
+        let old = Self::read_raw_on(&tx)?;
+        let new = ris_core::event::upgrade(&old)?;
+        tx.execute_batch("DELETE FROM events").map_err(backend)?;
+        Self::insert_on(&tx, &new)?;
+        tx.execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+            params![SCHEMA_VERSION.to_string()],
+        )
+        .map_err(backend)?;
+        tx.commit().map_err(backend)
     }
 
     fn insert_on(conn: &Connection, events: &[Event]) -> Result<(), StoreError> {
         // Mutable by interface: `rusqlite::Statement::execute` takes the
         // prepared statement through `&mut self`.
         let mut insert = conn
-            .prepare_cached(
-                "INSERT INTO events
-                 (seq, version, prev, at, structure, text_hash, salt, text, hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            )
+            .prepare_cached(concat!(
+                "INSERT INTO events (",
+                event_columns!(),
+                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+            ))
             .map_err(backend)?;
         events.iter().try_for_each(|e| {
             let structure = serde_json::to_string(&e.structure).map_err(backend)?;
@@ -171,14 +180,15 @@ impl SqliteStore {
         // Mutable by interface: `rusqlite::Statement::query_map` takes the
         // prepared statement through `&mut self`.
         let mut stmt = conn
-            .prepare_cached(
-                "SELECT seq, version, prev, at, structure, text_hash, salt, text, hash
-                 FROM events WHERE seq >= ?1 ORDER BY seq",
-            )
+            .prepare_cached(concat!(
+                "SELECT ",
+                event_columns!(),
+                " FROM events WHERE seq >= ?1 ORDER BY seq"
+            ))
             .map_err(backend)?;
-        stmt.query_map(params![from as i64], row_to_event)
+        stmt.query_map(params![from as i64], StoredRow::read)
             .map_err(backend)?
-            .map(|row| row.map_err(backend)?)
+            .map(|row| row.map_err(backend)?.event())
             .collect()
     }
 
@@ -188,51 +198,16 @@ impl SqliteStore {
         // Mutable by interface: `rusqlite::Statement::query_map` takes the
         // prepared statement through `&mut self`.
         let mut stmt = conn
-            .prepare(
-                "SELECT seq, version, prev, at, structure, text_hash, salt, text, hash
-                 FROM events ORDER BY seq",
-            )
-            .map_err(backend)?;
-        stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, Vec<u8>>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, Vec<u8>>(5)?,
-                r.get::<_, Option<Vec<u8>>>(6)?,
-                r.get::<_, Option<String>>(7)?,
-                r.get::<_, Vec<u8>>(8)?,
+            .prepare(concat!(
+                "SELECT ",
+                event_columns!(),
+                " FROM events ORDER BY seq"
             ))
-        })
-        .map_err(backend)?
-        .map(|row| {
-            let (seq, version, prev, at, structure, text_hash, salt, text, hash) =
-                row.map_err(backend)?;
-            let salt = match salt {
-                Some(s) => Some(Salt(s.as_slice().try_into().map_err(|_| {
-                    StoreError::Backend(format!("event {seq}: salt is not 16 bytes"))
-                })?)),
-                None => None,
-            };
-            let text: Option<TextPart> = match text {
-                Some(t) => Some(serde_json::from_str(&t).map_err(backend)?),
-                None => None,
-            };
-            Ok(ris_core::RawEvent {
-                seq: seq as u64,
-                version: version as u16,
-                prev: hash_from(&prev)?,
-                at: at as u64,
-                structure,
-                text_hash: hash_from(&text_hash)?,
-                salt,
-                text,
-                hash: hash_from(&hash)?,
-            })
-        })
-        .collect()
+            .map_err(backend)?;
+        stmt.query_map([], StoredRow::read)
+            .map_err(backend)?
+            .map(|row| row.map_err(backend)?.raw_event())
+            .collect()
     }
 
     fn head_on(conn: &Connection) -> Result<(u64, Hash), StoreError> {
@@ -276,40 +251,94 @@ fn hash_from(bytes: &[u8]) -> Result<Hash, StoreError> {
     Ok(Hash(arr))
 }
 
-fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Event, StoreError>> {
-    let seq: i64 = r.get(0)?;
-    let version: i64 = r.get(1)?;
-    let prev: Vec<u8> = r.get(2)?;
-    let at: i64 = r.get(3)?;
-    let structure: String = r.get(4)?;
-    let text_hash: Vec<u8> = r.get(5)?;
-    let salt: Option<Vec<u8>> = r.get(6)?;
-    let text: Option<String> = r.get(7)?;
-    let hash: Vec<u8> = r.get(8)?;
-    Ok((|| {
-        let structure = decode_structure(seq as u64, &structure)?;
-        let text: Option<TextPart> = match text {
-            Some(t) => Some(serde_json::from_str(&t).map_err(backend)?),
-            None => None,
-        };
-        let salt = match salt {
-            Some(s) => Some(Salt(s.try_into().map_err(|_| {
-                StoreError::Backend("a stored salt is not 16 bytes".into())
-            })?)),
-            None => None,
-        };
-        Ok(Event {
-            seq: seq as u64,
-            version: version as u16,
-            prev: hash_from(&prev)?,
-            at: at as u64,
-            structure,
-            text_hash: hash_from(&text_hash)?,
+struct StoredRow {
+    seq: i64,
+    version: i64,
+    prev: Vec<u8>,
+    at: i64,
+    structure: String,
+    text_hash: Vec<u8>,
+    salt: Option<Vec<u8>>,
+    text: Option<String>,
+    hash: Vec<u8>,
+}
+
+impl StoredRow {
+    fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            seq: r.get(0)?,
+            version: r.get(1)?,
+            prev: r.get(2)?,
+            at: r.get(3)?,
+            structure: r.get(4)?,
+            text_hash: r.get(5)?,
+            salt: r.get(6)?,
+            text: r.get(7)?,
+            hash: r.get(8)?,
+        })
+    }
+
+    fn salt(&self, invalid: impl FnOnce() -> String) -> Result<Option<Salt>, StoreError> {
+        self.salt
+            .as_deref()
+            .map(|bytes| {
+                bytes
+                    .try_into()
+                    .map(Salt)
+                    .map_err(|_| StoreError::Backend(invalid()))
+            })
+            .transpose()
+    }
+
+    fn text(&self) -> Result<Option<TextPart>, StoreError> {
+        self.text
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(backend)
+    }
+
+    fn raw_event(self) -> Result<ris_core::RawEvent, StoreError> {
+        let salt = self.salt(|| format!("event {}: salt is not 16 bytes", self.seq))?;
+        let text = self.text()?;
+        self.parts(salt, text)
+    }
+
+    fn parts(
+        self,
+        salt: Option<Salt>,
+        text: Option<TextPart>,
+    ) -> Result<ris_core::RawEvent, StoreError> {
+        Ok(ris_core::RawEvent {
+            seq: self.seq as u64,
+            version: self.version as u16,
+            prev: hash_from(&self.prev)?,
+            at: self.at as u64,
+            structure: self.structure,
+            text_hash: hash_from(&self.text_hash)?,
             salt,
             text,
-            hash: hash_from(&hash)?,
+            hash: hash_from(&self.hash)?,
         })
-    })())
+    }
+
+    fn event(self) -> Result<Event, StoreError> {
+        let structure = decode_structure(self.seq as u64, &self.structure)?;
+        let text = self.text()?;
+        let salt = self.salt(|| "a stored salt is not 16 bytes".into())?;
+        let raw = self.parts(salt, text)?;
+        Ok(Event {
+            seq: raw.seq,
+            version: raw.version,
+            prev: raw.prev,
+            at: raw.at,
+            structure,
+            text_hash: raw.text_hash,
+            salt: raw.salt,
+            text: raw.text,
+            hash: raw.hash,
+        })
+    }
 }
 
 impl Store for SqliteStore {
@@ -317,15 +346,7 @@ impl Store for SqliteStore {
         if events.is_empty() {
             return Ok(());
         }
-        // `Transaction::new_unchecked` takes the connection shared and
-        // fails at run time if a transaction is already open on it. None
-        // is: every transaction this store opens ends within the call
-        // that opened it.
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )
-        .map_err(backend)?;
+        let tx = write_transaction(&self.conn)?;
         let (len, head) = Self::head_on(&tx)?;
         check_follows(len, head, events)?;
         Self::insert_on(&tx, events)?;

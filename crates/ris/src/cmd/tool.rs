@@ -93,8 +93,7 @@ pub(crate) fn run(
 /// on.
 fn held(p: &Project, role: Option<Role>) -> Result<Held, CliError> {
     if role.is_some_and(|r| !r.writes()) {
-        let branch = ris::git::git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"])
-            .map_err(CliError::Other)?;
+        let branch = super::git::current_branch(&p.root).map_err(CliError::Other)?;
         Ok(if super::git::same_dir(&p.work, &p.root) {
             Held::CheckedOut(branch)
         } else {

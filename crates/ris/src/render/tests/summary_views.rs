@@ -9,10 +9,10 @@
 
 use std::collections::BTreeSet;
 
+use crate::written::{before_retirement, linked_action, set_aside};
 use itertools::Itertools;
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, CommitHash, ItemId};
-use ris_core::primitives::DecisionClass;
 use serde_json::{Value, json};
 
 use super::{Output, phase_state, ready, report, show, summary};
@@ -21,8 +21,8 @@ use crate::page_schema::validate_data;
 use crate::project::Loaded;
 use crate::style::Styling;
 use crate::written::{
-    add, after, agent, claim, decide, depending, done, loaded_with, never_run, open, raise,
-    raise_action, retire_all, reworking, seat, send_back, supersede,
+    add, after, agent, claim, decide, depending, done, loaded_with, never_run, open, retire_all,
+    reworking, seat, send_back, supersede,
 };
 
 /// The seats of a project made with the template.
@@ -80,17 +80,6 @@ fn worked(item: u32) -> Vec<Command> {
     std::iter::once(claim(item, "heron"))
         .chain(landed(item))
         .collect()
-}
-
-/// heron's substantive decision about I-<about>.
-fn set_aside(about: u32, question: &str) -> Command {
-    raise(
-        agent("heron"),
-        Some(about),
-        DecisionClass::Substantive,
-        question,
-        &["a", "b"],
-    )
 }
 
 /// The ids of a list of records.
@@ -817,20 +806,14 @@ fn a_waiting_item_has_one_state_on_every_screen() {
 /// counts them.
 #[test]
 fn every_phase_s_summary_leaves_retired_items_out_and_counts_them() {
-    let l = written([
-        open("first"),
-        add("done never merged", Tag::Open),
-        add("set aside", Tag::Open),
-        add("never started", Tag::Open),
-        add("still wanted", Tag::Open),
-        claim(1, "heron"),
-        done(1, "heron"),
-        claim(2, "heron"),
-        set_aside(2, "which way"),
-        retire_all(&[1, 2, 3], "not needed"),
-        Command::PhaseClose,
-        open("second"),
-    ]);
+    let l = after(
+        written(before_retirement()),
+        [
+            retire_all(&[1, 2, 3], "not needed"),
+            Command::PhaseClose,
+            open("second"),
+        ],
+    );
     let all = summary_of(&l, HERON, true).text;
     for goal in ["done never merged", "set aside", "never started"] {
         assert!(!all.contains(goal), "{goal} is in summary --all: {all}");
@@ -862,12 +845,7 @@ fn a_rework_is_an_edge_of_its_own_kind() {
 /// that goes ahead.
 #[test]
 fn a_person_action_is_drawn_to_what_it_blocks_and_what_it_informs() {
-    let l = written([
-        open("actions"),
-        add("the runner", Tag::Open),
-        add("go", Tag::Open),
-        raise_action("add a builder seat", "ris status lists it", &[1], &[2]),
-    ]);
+    let l = written(linked_action());
     assert_eq!(
         summary_of(&l, HERON, false).json["graph"]["edges"],
         json!([

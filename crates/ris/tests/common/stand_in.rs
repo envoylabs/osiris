@@ -29,6 +29,38 @@
 
 use std::path::{Path, PathBuf};
 
+/// The executable name shared by the runner configuration and its stand-in.
+pub const AGENT_PROGRAM: &str = "fake-agent";
+
+/// Where a seat's stop file is, from the project's root, up to the
+/// seat's name, which ends it: a literal, so that the script's line
+/// ([`until_stopped`]) and the path ([`stop_file`]) are both made of it.
+macro_rules! stop_file_before_seat {
+    () => {
+        ".osiris/stop-"
+    };
+}
+
+/// A line of a stand-in agent's script that waits until the test tells
+/// the seat to stop, by writing its stop file ([`stop_file`]): a literal,
+/// so that a script that is a constant is made of it with `concat!`.
+macro_rules! until_stopped {
+    () => {
+        concat!(
+            "while [ ! -f \"$RIS_ROOT/",
+            $crate::common::stop_file_before_seat!(),
+            "$RIS_AGENT\" ]; do sleep 0.05; done\n"
+        )
+    };
+}
+pub(crate) use {stop_file_before_seat, until_stopped};
+
+/// The file whose being there tells the stand-in agent of `seat`, in the
+/// project at `root`, to stop waiting ([`until_stopped`]).
+pub fn stop_file(root: &Path, seat: &str) -> PathBuf {
+    root.join(format!(concat!(stop_file_before_seat!(), "{}"), seat))
+}
+
 /// The committed file every stand-in is a link to.
 const RUNS_ITS_SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stand-in");
 

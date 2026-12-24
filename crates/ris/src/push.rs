@@ -13,8 +13,9 @@ use ris_core::ids::PhaseId;
 use ris_core::primitives::{PhaseState, PushSource};
 
 use crate::config::{Config, PushRecord};
-use crate::map::{closing_merge, git_line};
-use crate::onmain::is_ancestor;
+use crate::git::git;
+use crate::git::is_ancestor;
+use crate::map::closing_merge;
 use crate::project::{Appended, CliError, Loaded, Project, now_millis};
 use crate::schema::PushRecorded;
 
@@ -79,7 +80,7 @@ pub fn arrival(entries: &[Entry], holds: impl Fn(&str) -> bool) -> Option<(u64, 
 pub fn tracking_ref(dir: &Path, config: &Config) -> Option<String> {
     match (&config.push.remote, &config.push.branch) {
         (Some(remote), Some(branch)) => Some(format!("refs/remotes/{remote}/{branch}")),
-        _ => git_line(
+        _ => git(
             dir,
             &[
                 "rev-parse",
@@ -171,7 +172,7 @@ pub fn look(p: &Project) -> Result<(Look, Appended), CliError> {
         .filter_map(|ph| Some((ph.id, closing_commit(&dir, &p.config, &l, ph.id)?)))
         .filter(|(_, commit)| is_ancestor(&dir, commit, &branch))
         .collect();
-    let reflog = git_line(&dir, &["log", "-g", "--date=unix", REFLOG_FORMAT, &branch])
+    let reflog = git(&dir, &["log", "-g", "--date=unix", REFLOG_FORMAT, &branch])
         .map(|text| reflog_entries(&text))
         .unwrap_or_default();
     let arrived: Vec<(PhaseId, u64, PushSource)> = waiting

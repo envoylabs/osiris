@@ -9,10 +9,11 @@
 //! runtime so the literal is never in the tree.
 
 use std::path::Path;
-use std::process::Command;
 
 use ris_core::text::{Category, Policy, scan};
 
+use crate::diff::Side;
+use crate::git::{git_bytes, records};
 use crate::project::CliError;
 
 /// One line that failed the scan.
@@ -51,94 +52,57 @@ pub fn scan_lines(file: &str, text: &str, policy: &Policy) -> Vec<Hit> {
         .collect()
 }
 
-/// Scan the lines a unified diff adds. Removed and context lines are
-/// not scanned: they are already in history or unchanged.
+/// Scan the lines a unified diff of any number of files adds. Removed
+/// and context lines are not scanned: they are already in history or
+/// unchanged. A hit names the file its part of the diff names as the
+/// new one, or `?` where it names none.
 pub fn scan_diff(diff: &str, policy: &Policy) -> Vec<Hit> {
-    let start = DiffRead {
-        file: String::from("?"),
-        line: 0,
-        hits: Vec::new(),
-    };
-    diff.lines()
-        .fold(start, |read, raw| read.then(raw, policy))
-        .hits
+    crate::diff::files(diff)
+        .into_iter()
+        .flat_map(|file| {
+            let name = crate::diff::new_name(file).unwrap_or("?");
+            crate::diff::placed(file)
+                .into_iter()
+                .filter(|line| line.side == Side::Added)
+                .filter_map(move |line| {
+                    scan(line.text, policy).map(|category| Hit {
+                        file: name.to_owned(),
+                        line: usize::try_from(line.now).ok(),
+                        category,
+                    })
+                })
+        })
+        .collect()
 }
 
-/// Where a diff's reading stands: the file and the new side's line it
-/// is at, and the hits so far.
-struct DiffRead {
-    file: String,
-    line: usize,
-    hits: Vec<Hit>,
-}
-
-impl DiffRead {
-    /// The reading after the diff's line `raw`.
-    fn then(self, raw: &str, policy: &Policy) -> Self {
-        if let Some(rest) = raw.strip_prefix("+++ ") {
-            let file = rest
-                .strip_prefix("b/")
-                .unwrap_or(rest)
-                .split('\t')
-                .next()
-                .unwrap_or(rest)
-                .to_owned();
-            return Self { file, ..self };
-        }
-        if raw.starts_with("--- ") || raw.starts_with("diff ") || raw.starts_with("index ") {
-            return self;
-        }
-        if let Some(rest) = raw.strip_prefix("@@ ") {
-            // "@@ -a,b +c,d @@": the new side starts at line c.
-            let line = rest
-                .split(' ')
-                .find_map(|part| part.strip_prefix('+'))
-                .and_then(|range| range.split(',').next())
-                .and_then(|start| start.parse::<usize>().ok())
-                .unwrap_or(1);
-            return Self { line, ..self };
-        }
-        match raw.chars().next() {
-            Some('+') => {
-                let hit = scan(&raw[1..], policy).map(|category| Hit {
-                    file: self.file.clone(),
-                    line: Some(self.line),
-                    category,
-                });
-                Self {
-                    hits: self.hits.into_iter().chain(hit).collect(),
-                    line: self.line + 1,
-                    file: self.file,
-                }
-            }
-            // "\ No newline at end of file"
-            Some('-' | '\\') => self,
-            _ => Self {
-                line: self.line + 1,
-                ..self
-            },
-        }
-    }
-}
-
-/// The diff a commit introduces against its parent (or against nothing
-/// for a root commit), with no colour and no context lines.
+/// The diff a commit introduces against its first parent (or against
+/// nothing for a root commit), with no colour and no context lines.
+///
+/// A commit with two parents is asked for in the same format as any
+/// other. Left to itself `git show` writes a combined diff for one,
+/// which is another format (`diff --cc`, `@@@` hunk headers, a sign for
+/// each parent) that [`crate::diff`] does not read, and which leaves out
+/// what one parent already held. git-show(1) of Git 2.50.1, under
+/// `--diff-merges=<format>`, read 2026-12-24: "Specify diff format to
+/// be used for merge commits. Default is `dense-combined` unless
+/// --first-parent is in use", and of `first-parent`: "Show full diff
+/// with respect to first parent. This is the same format as --patch
+/// produces for non-merge commits."
 pub fn commit_diff(root: &Path, commit: &str) -> Result<String, CliError> {
-    let out = Command::new("git")
-        .args([
+    git_bytes(
+        root,
+        &[
             "show",
             "--format=",
             "--no-color",
             "--unified=0",
             "--no-ext-diff",
+            "--diff-merges=first-parent",
             commit,
-        ])
-        .current_dir(root)
-        .output()?;
-    if !out.status.success() {
-        return Err(CliError::Other(format!("git show {commit} failed")));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        ],
+    )
+    .map(|out| String::from_utf8_lossy(&out).into_owned())
+    .map_err(|_| CliError::Other(format!("git show {commit} failed")))
 }
 
 /// Scan a commit's message and added lines.
@@ -159,21 +123,18 @@ pub fn scan_commit(
 /// path that does not exist is an error, so a typo is not reported
 /// clean.
 pub fn files_to_scan(root: &Path, paths: &[String]) -> Result<Vec<String>, CliError> {
-    let out = Command::new("git")
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-        ])
-        .args(paths)
-        .current_dir(root)
-        .output()?;
-    if !out.status.success() {
-        return Err(CliError::Other("git ls-files failed".into()));
-    }
+    let args = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+    ]
+    .into_iter()
+    .chain(paths.iter().map(String::as_str))
+    .collect::<Vec<_>>();
+    let out = git_bytes(root, &args).map_err(|_| CliError::Other("git ls-files failed".into()))?;
     let named = paths
         .iter()
         .map(|p| {
@@ -188,10 +149,8 @@ pub fn files_to_scan(root: &Path, paths: &[String]) -> Result<Vec<String>, CliEr
                 .then(|| p.strip_prefix("./").unwrap_or(p).to_owned()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let files: std::collections::BTreeSet<String> = String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    let files: std::collections::BTreeSet<String> = records(&out)
+        .into_iter()
         .chain(named.into_iter().flatten())
         .collect();
     Ok(files.into_iter().collect())

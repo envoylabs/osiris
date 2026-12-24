@@ -7,84 +7,57 @@
 //! `crates/ris/src/tests/map_fixture.rs`, on the same fixture.
 
 use crate::common;
-use common::built::git;
-use common::ris;
+use common::built::{committed, git, written};
+use common::{keys, ok, ris};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
 /// `ris --json <args>`'s data, as the person.
 fn data(dir: &Path, args: &[&str]) -> Value {
-    let all = [&["--json"][..], args].concat();
-    let v: Value = serde_json::from_str(&ok(dir, "person", &all)).unwrap();
-    v["data"].clone()
-}
-
-fn write(dir: &Path, file: &str, text: &str) {
-    let path = dir.join(file);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+    common::data(dir, "person", args)
 }
 
 /// A one-package Rust repository on `main` with a project in it: a
 /// library of three modules, a document that is a contract, and files
 /// that are neither source nor contract.
 fn setup(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-map-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    write(&dir, "Cargo.toml", "[package]\nname = \"fixture\"\n");
-    write(&dir, "README.md", "a fixture\n");
-    write(&dir, "docs/wire.md", "# The wire format\n\nOne frame.\n");
-    write(
+    let dir = common::scratch(&format!("map-{name}"));
+    committed(
         &dir,
-        "src/lib.rs",
-        "pub mod old;\npub mod store;\npub mod wire;\n",
+        &[
+            ("Cargo.toml", "[package]\nname = \"fixture\"\n"),
+            ("README.md", "a fixture\n"),
+            ("docs/wire.md", "# The wire format\n\nOne frame.\n"),
+            (
+                "src/lib.rs",
+                "pub mod old;\npub mod store;\npub mod wire;\n",
+            ),
+            ("src/old.rs", "pub fn gone() {}\n"),
+            (
+                "src/store.rs",
+                "use std::fs;\n\nuse crate::wire::Frame;\n\npub fn save(_: Frame) {\n    let _ = fs::read(\"frames\");\n}\n",
+            ),
+            ("src/wire.rs", "pub struct Frame;\n// one\n"),
+            (
+                "tests/wire.rs",
+                "use fixture::wire::Frame;\n\n#[test]\nfn frame() {\n    let _ = Frame;\n}\n",
+            ),
+        ],
     );
-    write(&dir, "src/old.rs", "pub fn gone() {}\n");
-    write(
-        &dir,
-        "src/store.rs",
-        "use std::fs;\n\nuse crate::wire::Frame;\n\npub fn save(_: Frame) {\n    let _ = fs::read(\"frames\");\n}\n",
-    );
-    write(&dir, "src/wire.rs", "pub struct Frame;\n// one\n");
-    write(
-        &dir,
-        "tests/wire.rs",
-        "use fixture::wire::Frame;\n\n#[test]\nfn frame() {\n    let _ = Frame;\n}\n",
-    );
-    git(&dir, &["add", "-A"]);
-    git(&dir, &["commit", "-q", "-m", "base"]);
     ok(&dir, "person", &["init", "--local"]);
     // A check that passes, for the closing merge.
     fs::write(
-        dir.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        dir.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    let config = dir.join(".osiris/config.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config).unwrap().replace(
-            "denylist = []",
-            "denylist = [\"example client\"]\ndocs_item = false",
-        ) + "\n[map]\ncontracts = [\"docs/*.md\"]\n",
-    )
-    .unwrap();
+    common::built::denylist(&dir);
+    common::built::reconfigure(&dir, |written| {
+        format!("{written}\n[map]\ncontracts = [\"docs/*.md\"]\n")
+    });
     dir
 }
 
@@ -94,30 +67,30 @@ fn setup(name: &str) -> PathBuf {
 /// (left off the map) changed: one modified, one added.
 fn work(dir: &Path) {
     git(dir, &["switch", "-q", "phase/P-1"]);
-    write(dir, "src/wire.rs", "pub struct Frame;\n// two\n// three\n");
-    write(
+    written(dir, "src/wire.rs", "pub struct Frame;\n// two\n// three\n");
+    written(
         dir,
         "src/net.rs",
         "use std::net::TcpStream;\n\nuse super::wire::Frame;\n\npub fn send(_: Frame, _: TcpStream) {}\n",
     );
-    write(
+    written(
         dir,
         "src/lib.rs",
         "pub mod net;\npub mod store;\npub mod wire;\n",
     );
     fs::remove_file(dir.join("src/old.rs")).unwrap();
-    write(
+    written(
         dir,
         "docs/wire.md",
         "# The wire format\n\nOne frame.\nSent over TCP.\n",
     );
-    write(dir, "README.md", "a fixture, changed\n");
-    write(
+    written(dir, "README.md", "a fixture, changed\n");
+    written(
         dir,
         "tests/wire.rs",
         "use fixture::wire::Frame;\n\n#[test]\nfn frame() {\n    let _ = Frame;\n    let _ = Frame;\n}\n",
     );
-    write(
+    written(
         dir,
         "tests/net.rs",
         "use fixture::net::send;\n\n#[test]\nfn sends() {}\n",
@@ -134,10 +107,6 @@ fn node<'a>(doc: &'a Value, path: &str) -> &'a Value {
         .iter()
         .find(|n| n["path"] == path)
         .unwrap_or_else(|| panic!("no node {path} in {doc}"))
-}
-
-fn keys(v: &Value) -> Vec<&str> {
-    v.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
 /// The document a page embeds, from the file the library's tests use

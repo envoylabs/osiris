@@ -19,6 +19,7 @@
 //! gives in `src/cmd/tests/check.rs`.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 use std::fs;
@@ -40,13 +41,13 @@ const PROJECT: common::Build = common::Build {
 /// which nothing before it reads.
 fn project(repo: &Path) {
     common::built::repository(repo, common::built::README, common::built::Init::Local);
-    fs::write(
-        repo.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [runner]\nprogram = \"fake-agent\"\nwait_for_work = false\n\
-         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
+    common::built::configure(
+        repo,
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\nwait_for_work = false\n\
+         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n"
+        ),
+    );
     common::built::person(repo, &["phase", "open", "the work"]);
     common::built::git(repo, &["switch", "-q", "phase/P-1"]);
 }
@@ -61,23 +62,17 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str, checks: &str) -> Self {
-        let base =
-            std::env::temp_dir().join(format!("ris-after-merge-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
+        let base = common::fresh(&format!("after-merge-{name}"));
         let repo = base.join("repo");
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        // Named in its canonical form, as the checks' commands name it.
-        let base = fs::canonicalize(&base).unwrap();
-        let repo = base.join("repo");
-        let bin = base.join("bin");
         common::stand_in(
-            &bin.join("fake-agent"),
+            &bin.join(AGENT_PROGRAM),
             ": > \"$RIS_ROOT/.osiris/ran-$RIS_AGENT\"\nexit 0\n",
         );
         PROJECT.copy_to(&repo);
-        fs::write(repo.join(".osiris/checks.toml"), checks).unwrap();
+        fs::write(repo.join(common::built::CHECKS_FILE), checks).unwrap();
         Self { base, repo, bin }
     }
 
@@ -118,14 +113,7 @@ impl Rig {
     }
 
     fn ok(&self, agent: &str, args: &[&str]) -> String {
-        let out = self.ris(agent, args);
-        assert!(
-            out.status.success(),
-            "ris {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).unwrap()
+        common::printed(args, self.ris(agent, args))
     }
 
     /// The person's `ris after-merge`, as data: the runs it made, each
@@ -144,9 +132,7 @@ impl Rig {
     }
 
     fn refused(&self, args: &[&str]) -> String {
-        let out = self.ris("person", args);
-        assert!(!out.status.success(), "ris {} passed", args.join(" "));
-        String::from_utf8_lossy(&out.stderr).into_owned()
+        common::refusal(args, self.ris("person", args))
     }
 
     fn events(&self, name: &str) -> Vec<Value> {
@@ -184,7 +170,7 @@ impl Rig {
             "-m",
             &format!("feat: {file}"),
             "-m",
-            &format!("Item: {item}\nAgent: heron"),
+            &common::built::trailers(&item, "heron"),
         ]);
         let out = self.worked("heron", &["done", &item]);
         let merged = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -246,7 +232,7 @@ fn ris_runs_the_slow_check_after_merges_once_on_the_newest_head() {
     let rig = Rig::new("newest", "");
     let (log, gate) = (rig.file("e2e-runs"), rig.file("gate"));
     fs::write(
-        rig.repo.join(".osiris/checks.toml"),
+        rig.repo.join(common::built::CHECKS_FILE),
         checks(&format!(
             "echo run >> {log}; while [ ! -e {gate} ]; do sleep 0.05; done"
         )),
@@ -353,7 +339,7 @@ fn a_failure_not_of_the_code_is_cleared_by_running_it_again_on_the_same_commit()
     let rig = Rig::new("again", "");
     let once = rig.file("failed-once");
     fs::write(
-        rig.repo.join(".osiris/checks.toml"),
+        rig.repo.join(common::built::CHECKS_FILE),
         checks(&format!("test -e {once} || {{ : > {once}; exit 1; }}")),
     )
     .unwrap();
@@ -383,7 +369,7 @@ fn the_supervisors_run_takes_a_check_with_no_run_and_leaves_one_that_failed() {
     let rig = Rig::new("unrun", "");
     let once = rig.file("failed-once");
     let e2e = checks(&format!("test -e {once} || {{ : > {once}; exit 1; }}"));
-    let file = rig.repo.join(".osiris/checks.toml");
+    let file = rig.repo.join(common::built::CHECKS_FILE);
     fs::write(&file, &e2e).unwrap();
     let (_, head) = rig.merge("one.rs", "pub fn one() {}\n");
     assert!(!Rig::passed(&rig.after_merge()));
@@ -412,7 +398,7 @@ fn a_checks_file_with_no_when_line_runs_every_check_at_the_merge() {
     let rig = Rig::new("unchanged", "");
     let log = rig.file("slow-runs");
     fs::write(
-        rig.repo.join(".osiris/checks.toml"),
+        rig.repo.join(common::built::CHECKS_FILE),
         format!(
             "[checks.ok]\ncommand = \"true\"\n\n[checks.slow]\ncommand = 'echo run >> {log}'\n"
         ),

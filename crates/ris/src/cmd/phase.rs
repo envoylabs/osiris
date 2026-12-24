@@ -207,10 +207,7 @@ pub(crate) fn close(
     styling: Styling,
 ) -> Result<Output, CliError> {
     let l = p.load()?;
-    let phase = l
-        .state
-        .open_phase()
-        .ok_or(CliError::Refused(ris_core::Refusal::NoOpenPhase))?;
+    let phase = l.state.require_open_phase()?;
     let (phase_id, goal) = (phase.id, l.text(phase.at, "goal").to_owned());
     // Facts become final here: check the derived index
     // against a scan before anything is written.
@@ -303,14 +300,7 @@ pub(crate) fn close(
 /// retired by the person) before the phase closes.
 fn require_docs_merged(l: &Loaded, phase: PhaseId) -> Result<(), CliError> {
     let unmerged = l.state.items.values().find(|i| {
-        i.phase == Some(phase)
-            && l.text(i.at, "goal") == DOCS_GOAL
-            && !matches!(
-                i.state,
-                ris_core::primitives::ItemState::Merged { .. }
-                    | ris_core::primitives::ItemState::Superseded { .. }
-                    | ris_core::primitives::ItemState::Retired { .. }
-            )
+        i.phase == Some(phase) && l.text(i.at, "goal") == DOCS_GOAL && !i.state.is_settled()
     });
     match unmerged {
         Some(docs) => Err(CliError::Other(format!(
@@ -345,7 +335,7 @@ fn closing_of(
     merged_at: Option<&str>,
 ) -> Result<Closing, CliError> {
     let named = l.phase_branch(&l.state.phases[&phase]);
-    let elsewhere = !p.config.merge_on_close && git(&p.root, &["rev-parse", "--git-dir"]).is_ok();
+    let elsewhere = !p.config.merge_on_close && super::git::is_repository(&p.root);
     if elsewhere {
         let opened = l.state.phases[&phase].at;
         let merged: Vec<String> = l
@@ -436,7 +426,7 @@ fn merged_elsewhere(
 ) -> Result<Closing, CliError> {
     use ris::onmain::Found;
     let main = p.config.main_line.clone();
-    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
+    let here = super::git::current_branch(&p.root).map_err(CliError::Other)?;
     let made = p.config.phase_branches && branch_exists(&p.root, &named);
     let at = |on: &ris::onmain::OnMain| made_elsewhere(phase, &main, on);
     if let Some(name) = merged_at {
@@ -465,14 +455,12 @@ fn merged_elsewhere(
         )));
     } else if here == main {
         return Ok(Closing {
-            line: format!("closing merge: none needed; the phase's work is already on {main}"),
+            line: already_on_main(&main),
             on_main: None,
             drop: None,
         });
     } else if here == "HEAD" {
-        return Err(CliError::Other(format!(
-            "the main worktree is detached; check out {main} there"
-        )));
+        return Err(detached_main(&main));
     } else {
         here
     };
@@ -506,22 +494,19 @@ fn closing_merge(
 ) -> Result<String, CliError> {
     // Closing a phase is the person's alone.
     let _lock = super::merge::merge_lock(p, &phase.to_string(), ris::project::PERSON)?;
-    if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
+    if !super::git::is_repository(&p.root) {
         return Ok("closing merge: none; the project is not a git repository".to_owned());
     }
     let main = p.config.main_line.clone();
-    let here = git(&p.root, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(CliError::Other)?;
+    let here = super::git::current_branch(&p.root).map_err(CliError::Other)?;
     // The phase's branch, checked out nowhere since D-43; without one,
     // whatever the main checkout is on (phase branches off, or a layout
     // from before).
     let made = p.config.phase_branches && branch_exists(&p.root, &named);
     let Some(branch) = branch_to_merge(&main, &here, named, made)? else {
-        return Ok(format!(
-            "closing merge: none needed; the phase's work is already on {main}"
-        ));
+        return Ok(already_on_main(&main));
     };
-    let dirty = git(&p.root, &["status", "--porcelain", "--untracked-files=no"])
-        .map_err(CliError::Other)?;
+    let dirty = super::git::tracked_changes(&p.root).map_err(CliError::Other)?;
     if !dirty.is_empty() {
         return Err(CliError::Other(format!(
             "the main worktree has uncommitted changes; commit or stash them before closing\n  \
@@ -545,7 +530,7 @@ fn closing_merge(
     // Where the main line stands before the merge. The merge commit is
     // amended when a rules file is rendered into it, so the way back
     // is to this commit by name.
-    let before = git(&p.root, &["rev-parse", "HEAD"]).map_err(CliError::Other)?;
+    let before = super::git::head(&p.root).map_err(CliError::Other)?;
     let undo = |p: &Project| {
         let _ = git(&p.root, &["merge", "--abort"]);
         let _ = git(&p.root, &["reset", "--quiet", "--hard", &before]);
@@ -587,7 +572,7 @@ fn closing_merge(
             failed.join(", ")
         )));
     }
-    let head = git(&p.root, &["rev-parse", "HEAD"]).map_err(CliError::Other)?;
+    let head = super::git::head(&p.root).map_err(CliError::Other)?;
     // A phase branch the harness made is deleted once merged; `-d`
     // refuses if it were somehow not merged.
     let deleted = made && git(&p.root, &["branch", "--quiet", "-d", &branch]).is_ok();
@@ -611,9 +596,7 @@ fn branch_to_merge(
         return Ok(None);
     }
     if here == "HEAD" {
-        return Err(CliError::Other(format!(
-            "the main worktree is detached; check out {main} there"
-        )));
+        return Err(detached_main(main));
     }
     Ok(Some(branch))
 }
@@ -688,7 +671,7 @@ fn refuse_branch_name(p: &Project, given: &str) -> Result<(), CliError> {
     // branch has it already.
     let why = if !p.config.phase_branches {
         Some(BadName::Off)
-    } else if git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
+    } else if !super::git::is_repository(&p.root) {
         Some(BadName::NotGit)
     } else if given.starts_with('-')
         || git(&p.root, &["check-ref-format", "--branch", given]).is_err()
@@ -765,7 +748,7 @@ fn open_phase_branch(
     phase: PhaseId,
     given: Option<&str>,
 ) -> Result<Option<String>, CliError> {
-    if !p.config.phase_branches || git(&p.root, &["rev-parse", "--git-dir"]).is_err() {
+    if !p.config.phase_branches || !super::git::is_repository(&p.root) {
         return Ok(None);
     }
     let main = &p.config.main_line;
@@ -788,3 +771,13 @@ fn open_phase_branch(
 #[cfg(test)]
 #[path = "tests/phase.rs"]
 mod tests;
+
+fn already_on_main(main: &str) -> String {
+    format!("closing merge: none needed; the phase's work is already on {main}")
+}
+
+fn detached_main(main: &str) -> CliError {
+    CliError::Other(format!(
+        "the main worktree is detached; check out {main} there"
+    ))
+}

@@ -13,6 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::event::key;
 use crate::ids::{DecisionId, ItemId, named_in};
 
 /// The skill that says how a decision is written, as `ris skill` names
@@ -170,7 +171,7 @@ pub fn wording(question: &str, options: &[&str]) -> Vec<Fault> {
     });
     let of_options = options.iter().enumerate().flat_map(|(n, option)| {
         names(option).map(move |point| Fault {
-            field: format!("option.{n}"),
+            field: key::option(n),
             point,
         })
     });
@@ -187,7 +188,7 @@ pub fn case(summary: &str, points: &[usize]) -> Vec<Fault> {
     today
         .into_iter()
         .chain(unpointed(points).map(|n| Fault {
-            field: format!("option.{n}"),
+            field: key::option(n),
             point: Point::EveryOption,
         }))
         .collect()

@@ -45,12 +45,8 @@ pub(super) fn report_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, 
         // A retired item is out of the work: counted below, never listed.
         .filter(|i| {
             scope.item(i)
-                && !matches!(i.state, ItemState::Retired { .. })
-                && (i.phase == Some(phase.id)
-                    || !matches!(
-                        i.state,
-                        ItemState::Merged { .. } | ItemState::Superseded { .. }
-                    ))
+                && (!i.state.is_settled()
+                    || (i.phase == Some(phase.id) && !matches!(i.state, ItemState::Retired { .. })))
         })
         .collect();
     let (substantive, mechanical): (Vec<&Decision>, Vec<&Decision>) = l
@@ -63,12 +59,7 @@ pub(super) fn report_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, 
         .map(|(places, items)| schema::SpotTotals { places, items });
     let spot_line = spot_check
         .as_ref()
-        .map(|t| {
-            format!(
-                "spot check: {} place(s), {} finding item(s)\n",
-                t.places, t.items
-            )
-        })
+        .map(|t| super::spot_line(t.places, t.items))
         .unwrap_or_default();
     let items_part = format!(
         "items: {}\n{}",
@@ -98,7 +89,9 @@ pub(super) fn report_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, 
         .decisions
         .values()
         .filter(|d| scope.decision(l, d))
-        .filter(|d| matches!(&d.state, DecisionState::Taken { chosen, .. } if *chosen >= d.options))
+        .filter(
+            |d| matches!(&d.state, DecisionState::Taken { chosen, .. } if d.is_own_answer(*chosen)),
+        )
         .count();
     let substantive_part = section(
         styling,
@@ -275,10 +268,7 @@ pub fn tally(l: &Loaded, phase: PhaseId) -> Tally {
         None => i.at < closed,
     });
     let (planned, carried_over) = items.fold((0, 0), |(planned, carried_over), i| {
-        let unsettled = !matches!(
-            i.state,
-            ItemState::Merged { .. } | ItemState::Superseded { .. } | ItemState::Retired { .. }
-        );
+        let unsettled = !i.state.is_settled();
         (
             planned + usize::from(i.added_in == Some(phase)),
             carried_over + usize::from(unsettled),

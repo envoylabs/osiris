@@ -7,6 +7,7 @@
 
 use std::io::Write;
 
+use crate::git::short;
 use crate::project::{Appended, CliError, Loaded, Project};
 use crate::render::Output;
 use crate::schema;
@@ -52,10 +53,6 @@ pub fn unreviewed(l: &Loaded, phase: PhaseId, now: Option<&CommitHash>) -> Optio
     }
 }
 
-fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(12)]
-}
-
 /// Run the review. `state` is the phase's state as `ris summary` gives
 /// it, printed first; `out` is where the review writes as it goes, and
 /// `styling` how the decisions it walks are written there. With `walk` false (the `--json` form), the decisions are not walked:
@@ -73,7 +70,7 @@ pub fn run(
         return Err(CliError::Refused(Refusal::ReviewIsForThePerson));
     }
     let l = p.load()?;
-    let phase = l.state.open_phase().ok_or(Refusal::NoOpenPhase)?.id;
+    let phase = l.state.require_open_phase()?.id;
     if walk {
         writeln!(out, "{state}\n")?;
     }

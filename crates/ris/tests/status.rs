@@ -5,43 +5,19 @@
 //! (`status::tests::a_seat_s_status_line_says_where_it_works_and_what_it_holds`).
 
 use std::fs;
-use std::path::Path;
 
 use crate::common;
 use common::built::git;
-use common::ris;
-
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
+use common::ok;
 
 #[test]
 fn status_shows_where_each_seat_is() {
-    let base = std::env::temp_dir().join(format!("ris-status-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh("status");
     let main = base.join("proj");
     fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q", "-b", "main"]);
-    fs::write(main.join("README"), "base\n").unwrap();
-    git(&main, &["add", "-A"]);
-    git(&main, &["commit", "-q", "-m", "base"]);
+    common::built::committed(&main, common::built::README);
     ok(&main, "person", &["init", "--local"]);
-    let config = main.join(".osiris/config.toml");
-    fs::write(
-        &config,
-        fs::read_to_string(&config).unwrap().replace(
-            "denylist = []",
-            "denylist = [\"example client\"]\ndocs_item = false",
-        ),
-    )
-    .unwrap();
+    common::built::denylist(&main);
     ok(
         &main,
         "person",

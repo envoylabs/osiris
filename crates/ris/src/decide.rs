@@ -18,18 +18,16 @@ use crate::schema;
 use crate::style::Styling;
 use ris_core::command::{Choice, Command};
 use ris_core::ids::{Actor, DecisionId};
-use ris_core::primitives::{DecisionClass, DecisionState};
+use ris_core::primitives::DecisionState;
 
-/// The person's queue: every open substantive decision, oldest first,
-/// whatever phase raised it.
+/// The person's queue ([`ris_core::state::State::queued_decisions`]),
+/// oldest first.
 pub fn queue(l: &Loaded) -> Vec<DecisionId> {
-    l.state
-        .decisions
-        .values()
-        .filter(|d| d.class == DecisionClass::Substantive && d.state == DecisionState::Open)
-        .map(|d| d.id)
-        .collect()
+    l.state.queued_decisions().map(|d| d.id).collect()
 }
+
+/// What is said of an empty queue.
+const NO_QUEUE: &str = "no open substantive decisions";
 
 /// `ris decide --json` with no decision: the queue, each entry the
 /// document `ris eli5 --json` gives for it, for an editor mode or a GUI
@@ -41,7 +39,7 @@ pub fn queue_output(l: &Loaded) -> Output {
         .map(|id| render::case(l, &l.state.decisions[id]))
         .collect();
     let text = if ids.is_empty() {
-        "no open substantive decisions".to_owned()
+        NO_QUEUE.to_owned()
     } else {
         ids.iter()
             .map(|id| id.to_string())
@@ -234,7 +232,7 @@ pub fn walk<I: Input>(
     let ids = queue(&p.load()?);
     if ids.is_empty() {
         let none = Output::of(
-            "no open substantive decisions",
+            NO_QUEUE,
             &schema::Decide::Walk {
                 taken: Vec::new(),
                 open: Vec::new(),

@@ -7,6 +7,8 @@
 //! in `crate::built_from_a_log`; the schema's process test
 //! (`tests/schema.rs`) runs every other command of the schema.
 
+use crate::json_keys::keys;
+use crate::written::retag;
 use std::collections::BTreeSet;
 
 use ris_core::command::{Choice, Command, Tag};
@@ -118,15 +120,6 @@ fn closed_by_check(n: u32) -> Command {
         by: Actor::Person,
         evidence: vec![EvidenceId(Hash::ZERO)],
         note: None,
-    }
-}
-
-/// The person's `ris item phase I-<item> <phase>`.
-fn tag(item: u32, phase: Option<u32>) -> Command {
-    Command::Tag {
-        item: ItemId(item),
-        phase: phase.map(PhaseId),
-        actor: Actor::Person,
     }
 }
 
@@ -337,8 +330,8 @@ fn every_view() -> Vec<Data> {
                 item: ItemId(3),
                 actor: Actor::Person,
             },
-            tag(3, Some(9)),
-            tag(3, None),
+            retag(3, Some(9)),
+            retag(3, None),
             add("for a later phase", Tag::Phase(PhaseId(9))),
         ],
     );
@@ -369,15 +362,6 @@ fn the_data_each_view_builds_from_the_log_fits_the_committed_schema() {
     }
     let validated: BTreeSet<&str> = views.iter().map(|(command, _)| *command).collect();
     assert_eq!(validated, COMMANDS.iter().copied().collect::<BTreeSet<_>>());
-}
-
-/// The top-level keys of a JSON object, in order.
-fn keys(v: &Value) -> Vec<&str> {
-    v.as_object()
-        .expect("an object")
-        .keys()
-        .map(String::as_str)
-        .collect()
 }
 
 /// The top-level keys of the data a client reads most, on a phase whose

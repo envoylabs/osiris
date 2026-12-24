@@ -34,26 +34,28 @@ use ris_core::command::{Rework, Tag};
 use ris_core::primitives::Item;
 use ris_core::{Command, ItemId, Policy, Salt, State, Text, apply, seal};
 
+// The command tests' inputs, so the log timed here is sealed with the
+// same salts and texts as theirs.
+#[path = "../src/tests/command_inputs.rs"]
+mod command_inputs;
+use command_inputs::{salt_at, t};
+
 /// About the number of items this repository's own log holds.
 const ITEMS: u32 = 400;
 
 /// How many times each measured thing is done; the mean is printed.
 const ROUNDS: u32 = 2_000;
 
-fn text(s: &str) -> Text {
-    Text::new("bench", s, &Policy::default()).expect("plain text passes the scan")
-}
-
 /// The log of a phase with `ITEMS` items in it, sealed through the core.
 fn log() -> Vec<ris_core::Event> {
     let commands = std::iter::once(Command::PhaseOpen {
-        goal: text("a phase"),
+        goal: t("a phase"),
         move_on: false,
         branch: None,
     })
     .chain((0..ITEMS).map(|n| Command::ItemAdd {
         tag: Tag::Open,
-        goal: text(&format!("item number {n}")),
+        goal: t(&format!("item number {n}")),
         checks: vec![],
         depends_on: vec![],
         carries: vec![],
@@ -62,7 +64,7 @@ fn log() -> Vec<ris_core::Event> {
     commands
         .fold((Vec::new(), State::default()), |(log, state), c| {
             let effects = apply(&state, &c).expect("the command applies");
-            let events = seal(&state, effects, 1, |seq| Salt([seq as u8; 16]));
+            let events = seal(&state, effects, 1, salt_at);
             let state = state.after(&events).expect("the events fold");
             ([log, events].concat(), state)
         })

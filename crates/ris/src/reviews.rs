@@ -15,6 +15,7 @@ use ris_core::ids::{ItemId, PhaseId};
 use ris_core::primitives::{ItemState, ReviewKind};
 
 use crate::config::{Config, Role};
+use crate::git::short;
 use crate::project::Loaded;
 use crate::schema;
 
@@ -22,9 +23,9 @@ use crate::schema;
 /// The spot check follows none, and has its own words in the place.
 pub fn skill(kind: ReviewKind) -> &'static str {
     match kind {
-        ReviewKind::Code => "osiris-review",
-        ReviewKind::Simplify => "osiris-simplify",
-        ReviewKind::Security => "osiris-security",
+        ReviewKind::Code => crate::skills::REVIEW,
+        ReviewKind::Simplify => crate::skills::SIMPLIFY,
+        ReviewKind::Security => crate::skills::SECURITY,
         ReviewKind::SpotCheck => "spot check",
     }
 }
@@ -139,7 +140,7 @@ pub fn due(l: &Loaded) -> Vec<ReviewKind> {
         .values()
         .filter(|i| i.phase == Some(phase))
         .map(|i| &i.state)
-        .filter(|s| !matches!(s, ItemState::Superseded { .. } | ItemState::Retired { .. }))
+        .filter(|s| !s.is_withdrawn())
         .collect();
     let all_merged = !live.is_empty() && live.iter().all(|s| matches!(s, ItemState::Merged { .. }));
     if all_merged {
@@ -318,10 +319,6 @@ pub fn lines(standing: &[schema::KindReview]) -> Vec<String> {
 /// which kinds are done and which are missing.
 pub fn line(standing: &[schema::KindReview]) -> String {
     format!("reviews: {}", lines(standing).join("; "))
-}
-
-fn short(sha: &str) -> &str {
-    &sha[..sha.len().min(12)]
 }
 
 #[cfg(test)]

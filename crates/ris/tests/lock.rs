@@ -36,10 +36,8 @@ const CHILDREN: usize = 200;
 /// which bounds the rounds too, since they go on while a child runs.
 #[test]
 fn a_lock_let_go_of_is_free_though_a_child_is_being_started() {
-    let dir = std::env::temp_dir().join(format!("ris-lock-let-go-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = std::fs::canonicalize(&dir).unwrap().join("seat.wait");
+    let dir = crate::common::scratch("lock-let-go");
+    let path = dir.join("seat.wait");
     let program = std::env::current_exe().unwrap();
     let starting = std::thread::spawn(move || {
         (0..CHILDREN).for_each(|_| {

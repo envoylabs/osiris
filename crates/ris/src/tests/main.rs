@@ -1,3 +1,6 @@
+#[path = "json_keys.rs"]
+mod json_keys;
+use json_keys::keys;
 use std::collections::BTreeSet;
 
 use clap::CommandFactory;
@@ -509,6 +512,15 @@ fn the_window_command_is_not_listed_in_help() {
     );
 }
 
+/// The root help ends with the line naming the kinds of id `ris` knows,
+/// written from the one list in `render::ids`.
+#[test]
+fn the_root_help_names_the_kinds_of_id() {
+    let help = super::command().render_help().to_string();
+    let line = ris::render::ids::help_line();
+    assert!(help.trim_end().ends_with(line.trim_end()), "{help}");
+}
+
 /// Every `ris <command>` a skill names is a command of the program, so
 /// the skills cannot drift from it unnoticed. A named command is read as
 /// its first word.
@@ -617,15 +629,6 @@ fn envelope(p: &Printed) -> Value {
         [one] => serde_json::from_str(one).expect("the line is JSON"),
         lines => panic!("one line on stdout, got {lines:?}"),
     }
-}
-
-/// The top-level keys of a JSON object, in order.
-fn keys(v: &Value) -> Vec<&str> {
-    v.as_object()
-        .expect("an object")
-        .keys()
-        .map(String::as_str)
-        .collect()
 }
 
 /// Without `--json` a command's text goes to stdout and a failure's to

@@ -155,16 +155,13 @@ fn write_skills<'a>(home: &Path, t: &'a ToolSkills) -> Done<'a> {
 
 /// The home directory, under which each tool's skills folder is.
 fn home() -> Result<PathBuf, CliError> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            CliError::Config(
-                "HOME is not set, so no agent tool's skills folder can be found\n  \
-                 next: run it again with HOME set to your home directory"
-                    .into(),
-            )
-        })
+    ris::home::dir().ok_or_else(|| {
+        CliError::Config(
+            "HOME is not set, so no agent tool's skills folder can be found\n  \
+             next: run it again with HOME set to your home directory"
+                .into(),
+        )
+    })
 }
 
 /// What `ris skill --install` says: a line for each tool, then with

@@ -49,9 +49,9 @@ During step 2, `ris status` shows an item's checks and merge after its
 builder hands it over. The builder's session ends at handover. The last
 merge can still leave checks to run and phase reviews for the auditor.
 
-The skills osiris ships (onboarding a project, a code review, a simplify
-pass and a security review) are built into `ris`: `ris skill` lists
-them, and `ris skill --install` writes them into the skills folder of
+Osiris ships skills for onboarding a project, writing a decision for
+review, reviewing code, simplifying it and reviewing its security.
+`ris skill` lists them, and `ris skill --install` writes them into the skills folder of
 each agent tool whose program it finds on PATH; for a tool it does not
 find it writes nothing and says so. When a seat's run stops, what it used is recorded:
 `ris logs <seat>` shows the run's tokens and spend, and `ris show I-n`

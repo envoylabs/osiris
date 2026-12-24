@@ -17,10 +17,7 @@ use ris::wake::{Change, Woke};
 /// A project in a directory of the test's own, named in its canonical
 /// form.
 fn project(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ris-wake-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let dir = fs::canonicalize(&dir).unwrap();
+    let dir = common::scratch(&format!("wake-{name}"));
     Project::init(&dir, false).unwrap();
     dir
 }

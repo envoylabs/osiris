@@ -45,11 +45,7 @@ pub(crate) fn supervise(
     handed_over: bool,
     previous: Option<u64>,
 ) -> Result<Output, CliError> {
-    if *actor != Actor::Person {
-        return Err(CliError::Refused(
-            ris_core::Refusal::SeatControlIsForThePerson,
-        ));
-    }
+    ris_core::command::require_seat_control(actor)?;
     // The supervisor resumes its loop on hand-over, so its writes stand alone.
     if handed_over {
         p.run(&Command::SupervisorEnded {
@@ -430,7 +426,7 @@ fn begun_at_a_look(
     if ended {
         return Ok(Some(Begun::Failed));
     }
-    ris::log_wait::past(p, l.state.len, Some(Instant::now() + ris::wake::SAFETY))?;
+    ris::log_wait::a_while(p, l.state.len)?;
     Ok(None)
 }
 
@@ -464,7 +460,7 @@ pub(crate) fn spawn(p: &Project, args: &[&str], out: &Path) -> Result<Child, Cli
     Ok(std::process::Command::new(std::env::current_exe()?)
         .args(args)
         .current_dir(&p.root)
-        .env("RIS_AGENT", ris::project::PERSON)
+        .env(ris::project::AGENT_VAR, ris::project::PERSON)
         .stdin(std::process::Stdio::null())
         .stdout(file.try_clone()?)
         .stderr(file)

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::once::Keyed;
-use super::{GIT_IDENTITY, Run, panic_text, ris_command};
+use super::{GIT_IDENTITY, Run, panic_text, passed, ris_command, scratch};
 
 /// git in `dir` with [`GIT_IDENTITY`] for the commits it makes, so that
 /// nothing depends on the machine's git configuration: the command, for
@@ -58,13 +58,73 @@ pub fn person(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .env("HOME", dir.join("no-home"))
         .run();
-    assert!(
-        out.status.success(),
-        "ris {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stderr)
+    String::from_utf8_lossy(&passed(args, out).stdout).into_owned()
+}
+
+/// Where a project keeps its configuration, from its root.
+pub const CONFIG_FILE: &str = ".osiris/config.toml";
+
+/// Where a project keeps its checks, from its root.
+pub const CHECKS_FILE: &str = ".osiris/checks.toml";
+
+/// A checks file whose one check, `ok`, passes: for a project whose
+/// items need a check to name and nothing of what it runs.
+pub const CHECK_OK: &str = "[checks.ok]\ncommand = \"true\"\n";
+
+/// What a test project's configuration says before its own lines: a
+/// denylist, as a phase opens only with one, and no docs item, so that
+/// the project's items are the test's own.
+pub const CONFIG: &str = "denylist = [\"example client\"]\ndocs_item = false\n";
+
+/// Write the configuration of the project at `dir`: [`CONFIG`], then
+/// `more`, the seats and the tables the test's project has.
+pub fn configure(dir: &Path, more: &str) {
+    fs::write(dir.join(CONFIG_FILE), format!("{CONFIG}{more}")).unwrap();
+}
+
+/// Give the configuration `ris init` wrote at `dir` what [`CONFIG`]
+/// says in place of its empty denylist, and keep the rest of it.
+pub fn denylist(dir: &Path) {
+    reconfigure(dir, |written| {
+        written.replace("denylist = []", CONFIG.trim_end())
+    });
+}
+
+/// Write the configuration of the project at `dir` again, as `change`
+/// makes it from what is written there.
+pub fn reconfigure(dir: &Path, change: impl FnOnce(&str) -> String) {
+    let config = dir.join(CONFIG_FILE);
+    let written = fs::read_to_string(&config).unwrap();
+    fs::write(&config, change(&written)).unwrap();
+}
+
+/// The trailers the commit of an item's work carries: the item, and the
+/// seat whose work it is.
+pub fn trailers(item: &str, agent: &str) -> String {
+    format!("Item: {item}\nAgent: {agent}")
+}
+
+/// Commit what is staged in `dir` as `agent`'s work on `item`, under
+/// `summary`, with the item's [`trailers`].
+pub fn commit_staged(dir: &Path, summary: &str, item: &str, agent: &str) {
+    git(
+        dir,
+        &["commit", "-q", "-m", summary, "-m", &trailers(item, agent)],
     );
-    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Commit everything in the tree at `dir` as `agent`'s work on `item`
+/// ([`commit_staged`]).
+pub fn commit_item(dir: &Path, summary: &str, item: &str, agent: &str) {
+    git(dir, &["add", "-A"]);
+    commit_staged(dir, summary, item, agent);
+}
+
+/// `s` as a TOML string, quoted and escaped as the `toml` crate writes
+/// one, for a value a test writes into a project's configuration or its
+/// checks file.
+pub fn toml_string(s: &str) -> String {
+    toml::Value::String(s.to_owned()).to_string()
 }
 
 /// The one file most builds commit: a README.
@@ -78,18 +138,28 @@ pub enum Init {
     Tracked,
 }
 
-/// What builds start with in `dir`: a repository on `main` whose one
-/// commit holds `files`, each a path under `dir` and its text, and a
-/// project made in it as `init` says.
-pub fn repository(dir: &Path, files: &[(&str, &str)], init: Init) {
+/// A repository in `dir` on `main` whose one commit, `base`, holds
+/// `files`, each a path under `dir` and its text.
+pub fn committed(dir: &Path, files: &[(&str, &str)]) {
     git(dir, &["init", "-q", "-b", "main"]);
-    files.iter().for_each(|(path, text)| {
-        let path = dir.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    });
+    files
+        .iter()
+        .for_each(|(path, text)| written(dir, path, text));
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "base"]);
+}
+
+/// `text` written at `path` under `dir`, with the directories it is in.
+pub fn written(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// What builds start with in `dir`: a repository whose one commit holds
+/// `files` ([`committed`]), and a project made in it as `init` says.
+pub fn repository(dir: &Path, files: &[(&str, &str)], init: Init) {
+    committed(dir, files);
     match init {
         Init::Local => person(dir, &["init", "--local"]),
         Init::Tracked => person(dir, &["init"]),
@@ -157,14 +227,14 @@ impl Build {
     /// canonical form, and work out whether it can be copied. A build
     /// that panics is a failure kept as the outcome, with what it said.
     fn build(&self) -> Outcome {
-        let dir =
-            std::env::temp_dir().join(format!("ris-built-{}-{}", self.name, std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
-        let dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
         // `make` is a function with no state of its own, so a panic in it
         // leaves nothing half-changed but the directory, which is not used.
-        catch_unwind(AssertUnwindSafe(|| (self.make)(&dir))).map_err(panic_text)?;
+        let dir = catch_unwind(AssertUnwindSafe(|| {
+            let dir = scratch(&format!("built-{}", self.name));
+            (self.make)(&dir);
+            dir
+        }))
+        .map_err(panic_text)?;
         Ok(Built {
             copyable: copyable(&dir),
             dir,

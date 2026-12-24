@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::Role;
+use crate::written::agent;
 use crate::written::{add, loaded, open};
 use ris_core::command::Tag;
 
@@ -15,8 +16,9 @@ fn each_line_is_added_once_and_only_where_missing() {
 }
 
 /// Every event of a log is placed in the phase open at it: none before
-/// the first opens and none between a close and the next open, and an
-/// event that opens or closes a phase counts as after its own change.
+/// the first opens and none between a close and the next open, and a
+/// phase's opening and its close are both in it. The events a phase
+/// holds and the phase an event is in are one reading of the log.
 #[test]
 fn each_event_is_placed_in_the_phase_open_at_it() {
     let l = loaded([
@@ -29,34 +31,40 @@ fn each_event_is_placed_in_the_phase_open_at_it() {
         add("in the second", Tag::None),
     ]);
     use ris_core::event::Structure;
-    let open = phases_open(&l.log);
     // The events the commands are about, by what they record: the
     // other events a command writes beside them are not looked at.
+    let what = |e: &Event| match &e.structure {
+        Structure::ItemAdded { item, .. } => Some(item.to_string()),
+        Structure::PhaseOpened { .. } => Some("opened".to_owned()),
+        Structure::PhaseClosed { .. } => Some("closed".to_owned()),
+        _ => None,
+    };
+    let phase_of = phase_of_each(&l.log);
     let placed: Vec<(String, Option<PhaseId>)> = l
         .log
         .iter()
-        .filter_map(|e| {
-            let what = match &e.structure {
-                Structure::ItemAdded { item, .. } => item.to_string(),
-                Structure::PhaseOpened { .. } => "opened".to_owned(),
-                Structure::PhaseClosed { .. } => "closed".to_owned(),
-                _ => return None,
-            };
-            Some((what, open_at(&open, e.seq)))
-        })
+        .filter_map(|e| Some((what(e)?, phase_of.get(&e.seq).copied())))
         .collect();
     let (p1, p2) = (Some(PhaseId(1)), Some(PhaseId(2)));
     let expected = [
         ("I-1", None),
         ("opened", p1),
         ("I-2", p1),
-        ("closed", None),
+        ("closed", p1),
         ("I-3", None),
         ("opened", p2),
         ("I-4", p2),
     ]
     .map(|(what, phase)| (what.to_owned(), phase));
     assert_eq!(placed, expected);
+    let held = |phase| -> Vec<String> { during(&l.log, PhaseId(phase)).filter_map(what).collect() };
+    assert_eq!(held(1), ["opened", "I-2", "closed"]);
+    assert_eq!(held(2), ["opened", "I-4"]);
+    let spans: Vec<Vec<String>> = phase_spans(&l.log)
+        .into_iter()
+        .map(|(_, span)| l.log[span].iter().filter_map(what).collect())
+        .collect();
+    assert_eq!(spans, [held(1), held(2)]);
 }
 
 /// Each role's refusal names its own next step: only an auditor is
@@ -112,10 +120,6 @@ fn the_rules_say_a_test_does_not_depend_on_its_machine() {
 /// A project with the seats rook and wren.
 fn two_seats() -> Config {
     Config::parse("[agents.rook]\nrole = \"builder\"\n[agents.wren]\nrole = \"auditor\"\n").unwrap()
-}
-
-fn agent(name: &str) -> Actor {
-    Actor::Agent(AgentName(name.to_owned()))
 }
 
 /// A seat's command run in a shell that replayed the person's startup

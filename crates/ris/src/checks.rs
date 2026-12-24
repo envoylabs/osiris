@@ -14,6 +14,7 @@ use ris_core::ids::{EvidenceId, ItemId};
 
 use crate::config::CheckConfig;
 use crate::evidence::EvidenceStore;
+use crate::git::{git_bytes, short};
 use crate::project::CliError;
 
 /// One check's run.
@@ -192,48 +193,52 @@ pub fn run_limited(
 
 /// `git rev-parse HEAD` in `root`.
 pub fn git_head(root: &Path) -> Result<String, CliError> {
-    let out = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(root)
-        .output()?;
-    if !out.status.success() {
-        return Err(CliError::Other(
-            "git rev-parse HEAD failed; pass --commit <hash>".into(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    crate::git::head(root)
+        .map_err(|_| CliError::Other("git rev-parse HEAD failed; pass --commit <hash>".into()))
 }
 
 /// The full message of `commit`.
 pub fn commit_message(root: &Path, commit: &str) -> Result<String, CliError> {
-    let out = Command::new("git")
-        .args(["log", "-1", "--format=%B", commit])
-        .current_dir(root)
-        .output()?;
-    if !out.status.success() {
-        return Err(CliError::Other(format!(
-            "git does not know commit {commit}\n  next: commit the work first, with `Item: <id>` as a trailer"
-        )));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    git_bytes(root, &["log", "-1", "--format=%B", commit])
+        .map(|out| String::from_utf8_lossy(&out).into_owned())
+        .map_err(|_| {
+            CliError::Other(format!(
+                "git does not know commit {commit}\n  next: commit the work first, with `Item: <id>` as a trailer"
+            ))
+        })
 }
 
-/// The items named by `Item:` trailers in a commit message. A trailer
-/// is a line `Item: I-n`, as git's own trailers are written.
-pub fn item_trailers(message: &str) -> Vec<Result<ItemId, String>> {
+/// The values of the `key` trailers in a commit message, each trimmed.
+/// A trailer is a line `Key: value`, as git's own trailers are written.
+fn trailers<'m>(message: &'m str, key: &str) -> Vec<&'m str> {
     message
         .lines()
-        .filter_map(|line| line.strip_prefix("Item:"))
-        .map(|rest| {
-            let rest = rest.trim();
-            rest.parse::<ItemId>().map_err(|_| rest.to_owned())
-        })
+        .filter_map(|line| line.strip_prefix(key)?.strip_prefix(':'))
+        .map(str::trim)
         .collect()
+}
+
+/// The items named by `Item:` trailers in a commit message.
+pub fn item_trailers(message: &str) -> Vec<Result<ItemId, String>> {
+    trailers(message, "Item")
+        .into_iter()
+        .map(|rest| rest.parse::<ItemId>().map_err(|_| rest.to_owned()))
+        .collect()
+}
+
+/// The one item a commit message names: its `Item:` trailers, read as
+/// the merge reads them ([`require_trailer`]), are exactly one item id.
+/// A message with none, several, or one that is no id names no item.
+pub fn named_item(message: &str) -> Option<ItemId> {
+    match item_trailers(message).as_slice() {
+        [Ok(item)] => Some(*item),
+        _ => None,
+    }
 }
 
 /// Check that `message` names exactly `item`, and nothing else.
 pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), CliError> {
-    let short = &commit[..commit.len().min(12)];
+    let short = short(commit);
     let trailers = item_trailers(message);
     match trailers.as_slice() {
         [Ok(found)] if *found == item => Ok(()),
@@ -257,12 +262,8 @@ pub fn require_trailer(message: &str, item: ItemId, commit: &str) -> Result<(), 
 /// records co-authorship: by the agent's alias, with no address and no
 /// model, so the message scan needs no exceptions.
 pub fn require_agent_trailer(message: &str, agent: &str, commit: &str) -> Result<(), CliError> {
-    let short = &commit[..commit.len().min(12)];
-    let found: Vec<&str> = message
-        .lines()
-        .filter_map(|l| l.strip_prefix("Agent:"))
-        .map(str::trim)
-        .collect();
+    let short = short(commit);
+    let found = trailers(message, "Agent");
     match found.as_slice() {
         [one] if *one == agent => Ok(()),
         [] => Err(CliError::Other(format!(

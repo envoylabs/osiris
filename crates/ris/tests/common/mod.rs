@@ -10,9 +10,11 @@ use serde_json::Value;
 pub mod built;
 mod caught;
 mod first_run;
+mod lock;
 mod once;
 mod ris;
 mod run;
+mod scratch;
 mod seat;
 mod sources;
 mod stand_in;
@@ -24,9 +26,16 @@ pub use caught::panic_text;
 #[allow(unused_imports)]
 pub use first_run::first_run;
 #[allow(unused_imports)]
-pub use ris::{RIS, lands, program_command, ris, ris_command, work_after, worked};
+pub use lock::{lock_owned, locked};
 #[allow(unused_imports)]
-pub use run::{Run, Spawned, describe, exited, finish, finish_within, stop};
+pub use ris::{
+    RIS, data, json, lands, ok, passed, printed, program_command, refusal, refused, ris,
+    ris_command, valid_data, work_after, worked,
+};
+#[allow(unused_imports)]
+pub use run::{Run, Spawned, describe, exited, finish, finish_within, gone, stop};
+#[allow(unused_imports)]
+pub use scratch::{fresh, place, scratch};
 #[allow(unused_imports)]
 pub use seat::{run_described, until_seats};
 #[allow(unused_imports)]
@@ -35,7 +44,9 @@ pub use sources::{
     read_test_sources, rust_sources, tests_dir, workspace_crates, workspace_root,
 };
 #[allow(unused_imports)]
-pub use stand_in::stand_in;
+pub use stand_in::{AGENT_PROGRAM, stand_in, stop_file};
+#[allow(unused_imports)]
+pub(crate) use stand_in::{stop_file_before_seat, until_stopped};
 
 /// The tests' one wait and its deadline, from the file the library's
 /// unit tests use too, so that both are stated once.
@@ -60,6 +71,13 @@ pub const GIT_IDENTITY: [(&str, &str); 4] = [
 
 #[path = "../../src/tests/git_identity.rs"]
 mod identity;
+
+/// A JSON object's keys in order, from the file the library's unit
+/// tests use too, so that both are stated once.
+#[path = "../../src/tests/json_keys.rs"]
+mod json_keys;
+#[allow(unused_imports)]
+pub(crate) use json_keys::keys;
 
 /// The committed schema and its closing, from the file the library's
 /// unit tests use too, so that both are stated once.

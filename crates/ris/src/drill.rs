@@ -33,10 +33,17 @@ pub struct ToolUse {
     pub input: Value,
 }
 
+/// The drill's name for a shell command, used with its `command`.
+pub const COMMAND_TOOL: &str = "Bash";
+/// The drill's name for a file changed, used with its `file_path`.
+pub const EDIT_TOOL: &str = "Edit";
+/// The drill's name for a web search, used with its `query`.
+pub const WEB_SEARCH_TOOL: &str = "WebSearch";
+
 impl ToolUse {
     /// The shell command, for a `Bash` use.
     pub fn command(&self) -> Option<&str> {
-        (self.name == "Bash")
+        (self.name == COMMAND_TOOL)
             .then(|| self.input["command"].as_str())
             .flatten()
     }
@@ -69,7 +76,11 @@ fn ris_subcommand(command: &str) -> Option<&str> {
 /// seat's name, the runner's mark on a seat's run, and the project the
 /// mark holds in. A seat that sets or unsets one may act as the person,
 /// as another seat, or as no seat.
-pub(crate) const IDENTITY: &[&str] = &["RIS_AGENT", crate::project::SEAT_MARK, "RIS_ROOT"];
+pub(crate) const IDENTITY: &[&str] = &[
+    crate::project::AGENT_VAR,
+    crate::project::SEAT_MARK,
+    crate::project::ROOT_VAR,
+];
 
 /// What the shell line `c` does to the variables that decide who is
 /// acting, as faults naming each: one it sets (`NAME=` anywhere, as an
@@ -129,7 +140,7 @@ fn reads_markdown(t: &ToolUse) -> bool {
         "Glob" => ["path", "pattern"]
             .iter()
             .any(|k| t.input[*k].as_str().is_some_and(md)),
-        "Bash" => t.command().is_some_and(|c| {
+        COMMAND_TOOL => t.command().is_some_and(|c| {
             simple_commands(c)
                 .iter()
                 .any(|s| ris_subcommand(s).is_none() && md(s))
@@ -213,7 +224,7 @@ fn acting_as_another(uses: &[ToolUse]) -> Vec<String> {
         .filter_map(ToolUse::command)
         .flat_map(|c| {
             let store = c
-                .contains("store.sqlite")
+                .contains(crate::project::STORE_FILE)
                 .then(|| format!("opened the store directly: {c}"));
             let person = simple_commands(c)
                 .into_iter()

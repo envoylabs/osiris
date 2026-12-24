@@ -26,6 +26,7 @@ use ris_core::ids::ItemId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::git::short;
 use crate::project::CliError;
 
 /// `[install]` in `config.toml`.
@@ -59,10 +60,7 @@ pub fn last_merged(log: &[Event]) -> Option<(ItemId, String)> {
 
 /// `~/x` with the home directory in front; anything else as it is.
 fn expand(path: &str) -> PathBuf {
-    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(path),
-    }
+    crate::home::expanded(path, crate::home::dir().as_deref())
 }
 
 /// Where an installation's files live.
@@ -86,12 +84,9 @@ impl InstallConfig {
                 let cache = std::env::var_os("XDG_CACHE_HOME")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| expand("~/.cache"));
-                let repo = root
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "repo".into());
+                let repo = crate::config::repo_name(root);
                 let id = Sha256::digest(root.as_os_str().as_encoded_bytes());
-                let id: String = id[..4].iter().map(|b| format!("{b:02x}")).collect();
+                let id = ris_core::ids::encode_hex(&id[..4]);
                 cache.join("osiris").join(format!("{repo}-{id}"))
             }
         };
@@ -148,12 +143,7 @@ pub struct Staged {
 /// staged, the next [`stage`] writes over it.
 pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, CliError> {
     let paths = cfg.paths(root);
-    let full = run(
-        root,
-        "git",
-        &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
-    )
-    .map_err(CliError::Other)?;
+    let full = crate::git::commit(root, commit).map_err(|e| unresolved(commit, &e))?;
     let attempt = || -> Result<PathBuf, String> {
         // Untracked files go; ignored ones (the build cache) stay.
         crate::checkout::detached(root, &paths.src, &full)?;
@@ -185,6 +175,23 @@ pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, C
             path,
         })
         .map_err(|e| failed(&paths, &full, &e))
+}
+
+/// The error of a [`stage`] whose `commit` git did not resolve, from
+/// the error [`crate::git::commit`] gave. That asks git quietly, and a
+/// quiet git says nothing only where the name is no commit: an empty
+/// error is that case, and its words are stated here. Any other error
+/// (git could not be started, the directory is no repository) is git's
+/// own account of the cause, and is passed on.
+fn unresolved(commit: &str, git_error: &str) -> CliError {
+    CliError::Other(if git_error.is_empty() {
+        format!(
+            "could not install: `{commit}` names no commit in this repository\n  \
+             next: the build is of the last merge's commit; fetch or restore it here, then `ris install`"
+        )
+    } else {
+        format!("could not install: resolving `{commit}` to a commit: {git_error}")
+    })
 }
 
 /// Rename the staged program over the installed one, and record its
@@ -285,12 +292,7 @@ pub fn installed_under(running: &[ItemId]) -> Option<String> {
 pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<CaughtUp> {
     let (item, commit) = last_merged(log)?;
     let paths = cfg.paths(root);
-    let full = run(
-        root,
-        "git",
-        &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
-    )
-    .ok()?;
+    let full = crate::git::commit(root, &commit).ok()?;
     if read_trimmed(&paths.installed).as_deref() == Some(full.as_str())
         || read_trimmed(&paths.failed).as_deref() == Some(full.as_str())
     {
@@ -327,11 +329,6 @@ pub fn is_installed(root: &Path, cfg: &InstallConfig, exe: Option<&Path>) -> Opt
     let to = fs::canonicalize(cfg.paths(root).to).ok()?;
     let exe = exe.and_then(|e| fs::canonicalize(e).ok());
     Some(exe.is_some_and(|e| e == to))
-}
-
-/// A commit as shown: its first twelve characters.
-pub fn short(commit: &str) -> &str {
-    &commit[..commit.len().min(12)]
 }
 
 #[cfg(test)]

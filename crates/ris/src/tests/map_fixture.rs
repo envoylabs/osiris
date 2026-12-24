@@ -6,6 +6,8 @@
 //! three languages besides Rust. What git is read to say of a range is
 //! tested once in `tests/map.rs` and `tests/map_languages.rs`.
 
+use crate::json_keys::keys;
+use crate::map_scan::tree;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -18,14 +20,6 @@ use crate::schema::Map;
 
 /// A file's status and the lines a diff added and removed, by path.
 type Diff = BTreeMap<String, (&'static str, u64, u64)>;
-
-/// `files` as the tree of a tip.
-fn tree(files: &[(&str, &str)]) -> Tree {
-    files
-        .iter()
-        .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
-        .collect()
-}
 
 /// `changed` as a diff.
 fn diff(changed: &[(&str, &'static str, u64, u64)]) -> Diff {
@@ -129,10 +123,6 @@ fn node<'a>(doc: &'a Value, path: &str) -> &'a Value {
         .iter()
         .find(|n| n["path"] == path)
         .unwrap_or_else(|| panic!("no node {path} in {doc}"))
-}
-
-fn keys(v: &Value) -> Vec<&str> {
-    v.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
 /// The rows of a map's text that name a file, in order: the lines

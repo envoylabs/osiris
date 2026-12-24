@@ -2,6 +2,20 @@
 
 use super::Project;
 use ris_core::command::{Command, Tag};
+use ris_core::ids::{AgentName, ItemId};
+use std::path::Path;
+
+/// A project with default settings in the test's empty directory.
+pub(crate) fn init(dir: &Path) -> Project {
+    Project::init(dir, false).expect("the project is made")
+}
+
+/// A default project with its first phase open.
+pub(crate) fn in_phase(dir: &Path) -> Project {
+    let p = init(dir);
+    open(&p, "the phase");
+    p
+}
 
 /// Write a project settings file and reopen the project with those settings.
 pub(crate) fn with_file(p: &Project, file: &str, contents: &str) -> Project {
@@ -23,6 +37,19 @@ pub(crate) fn open(p: &Project, goal: &str) {
             goal,
             move_on: false,
             branch: None,
+        },
+    );
+}
+
+/// An item finished by its seat, with evidence put in the project's store.
+pub(crate) fn finish(p: &Project, item: ItemId, by: AgentName) {
+    let evidence = p.evidence.put(b"check: test\nexit: 0\n").unwrap();
+    run(
+        p,
+        &Command::Done {
+            item,
+            by,
+            evidence: vec![evidence],
         },
     );
 }

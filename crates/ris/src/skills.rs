@@ -35,6 +35,12 @@ pub struct Skill {
 /// not one it can follow.
 const READS_GIT: &[Role] = &[Role::Lead, Role::Builder, Role::Auditor];
 
+/// The skills the three reviews of a phase follow, as `ris skill` names
+/// them (`crate::reviews::skill`).
+pub const REVIEW: &str = "osiris-review";
+pub const SECURITY: &str = "osiris-security";
+pub const SIMPLIFY: &str = "osiris-simplify";
+
 /// Every skill osiris ships, by name.
 pub const SHIPPED: &[Skill] = &[
     Skill {
@@ -48,17 +54,17 @@ pub const SHIPPED: &[Skill] = &[
         roles: &[Role::Lead, Role::Builder],
     },
     Skill {
-        name: "osiris-review",
+        name: REVIEW,
         text: include_str!("../../../skills/osiris-review/SKILL.md"),
         roles: READS_GIT,
     },
     Skill {
-        name: "osiris-security",
+        name: SECURITY,
         text: include_str!("../../../skills/osiris-security/SKILL.md"),
         roles: READS_GIT,
     },
     Skill {
-        name: "osiris-simplify",
+        name: SIMPLIFY,
         text: include_str!("../../../skills/osiris-simplify/SKILL.md"),
         roles: READS_GIT,
     },

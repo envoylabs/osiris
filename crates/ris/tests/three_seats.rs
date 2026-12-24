@@ -10,65 +10,35 @@
 //! decide them (`cmd/tests/role.rs`, `ris-core`'s `tests/command.rs`).
 
 use crate::common;
-use common::built::git;
-use common::{Run, ris};
+use common::{Run, ok};
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn ok(dir: &Path, agent: &str, args: &[&str]) -> String {
-    let out = ris(dir, agent, args);
-    assert!(
-        out.status.success(),
-        "{agent}: ris {} failed: {}{}",
-        args.join(" "),
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
-}
-
 fn commit(dir: &Path, file: &str, item: &str, agent: &str) {
     fs::write(dir.join(file), format!("{file}\n")).unwrap();
-    git(dir, &["add", "-A"]);
-    git(
-        dir,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("feat: {file}"),
-            "-m",
-            &format!("Item: {item}\nAgent: {agent}"),
-        ],
-    );
+    common::built::commit_item(dir, &format!("feat: {file}"), item, agent);
 }
 
 #[test]
 fn a_lead_and_a_builder_merge_at_once_and_both_land() {
-    let base = std::env::temp_dir().join(format!("ris-three-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let base = common::fresh("three");
     let main: PathBuf = base.join("repo");
     fs::create_dir_all(&main).unwrap();
-    git(&main, &["init", "-q", "-b", "main"]);
-    fs::write(main.join("README"), "base\n").unwrap();
-    git(&main, &["add", "-A"]);
-    git(&main, &["commit", "-q", "-m", "base"]);
+    common::built::committed(&main, common::built::README);
     ok(&main, "person", &["init", "--local"]);
     fs::write(
-        main.join(".osiris/checks.toml"),
-        "[checks.ok]\ncommand = \"true\"\n",
+        main.join(common::built::CHECKS_FILE),
+        common::built::CHECK_OK,
     )
     .unwrap();
-    fs::write(
-        main.join(".osiris/config.toml"),
-        "denylist = [\"example client\"]\ndocs_item = false\n\
-         [agents.heron]\nrole = \"lead\"\n\
+    common::built::configure(
+        &main,
+        "[agents.heron]\nrole = \"lead\"\n\
          [agents.rook]\nrole = \"builder\"\n\
          [agents.wren]\nrole = \"auditor\"\n",
-    )
-    .unwrap();
+    );
     ok(&main, "person", &["phase", "open", "three seats"]);
     ok(&main, "person", &["item", "add", "the store"]);
     ok(&main, "person", &["item", "add", "the cli"]);

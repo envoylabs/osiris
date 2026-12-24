@@ -2,6 +2,7 @@
 //! test's own, changed through the core's commands as the shell's would
 //! change it. No test waits: each look is one call.
 
+use crate::written::seat;
 use ris_core::command::{Choice, Command};
 use ris_core::ids::{Actor, AgentName, CommitHash, EvidenceId, Hash, ItemId};
 use ris_core::primitives::{DecisionClass, ReviewKind};
@@ -15,7 +16,7 @@ use crate::project::writes as own;
 /// form, with a phase open. Not a git repository: nothing here asks git.
 fn project(name: &str) -> Project {
     let dir = crate::scratch::dir(&format!("wait-{name}"));
-    let p = with_spot_scope(&Project::init(&dir, false).unwrap(), "off");
+    let p = with_spot_scope(&own::init(&dir), "off");
     own::open(&p, "the phase");
     p
 }
@@ -33,10 +34,6 @@ fn with_spot_scope(p: &Project, scope: &str) -> Project {
     )
 }
 
-fn seat(name: &str) -> AgentName {
-    AgentName(name.to_owned())
-}
-
 /// `by` hands `item` over at a commit the test names, as `ris done`
 /// records it; nothing here reads the commit.
 fn hand_over(p: &Project, item: ItemId, by: &str) {
@@ -46,6 +43,19 @@ fn hand_over(p: &Project, item: ItemId, by: &str) {
             item,
             by: seat(by),
             commit: CommitHash("abc".into()),
+        },
+    );
+}
+
+/// Rook finishes the item with a fixture evidence id. The core only records it.
+fn done_by_rook(p: &Project, item: ItemId) {
+    own::run(p, &crate::written::claim(item.0, "rook"));
+    own::run(
+        p,
+        &Command::Done {
+            item,
+            by: seat("rook"),
+            evidence: vec![EvidenceId(Hash([1; 32]))],
         },
     );
 }
@@ -66,12 +76,22 @@ fn a_due_spot_check_wakes_the_auditor_once_for_the_phase() {
 
 #[test]
 fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open() {
-    for reason in ["nothing_left", "work_ready", "holding"] {
-        assert!(waits_after(reason, true), "{reason}");
-        assert!(!waits_after(reason, false), "{reason} with no phase open");
+    for reason in [
+        StopReason::NothingLeft,
+        StopReason::WorkReady,
+        StopReason::Holding,
+    ] {
+        assert!(waits_after(reason, true), "{reason:?}");
+        assert!(!waits_after(reason, false), "{reason:?} with no phase open");
     }
-    for reason in ["usage_limit", "setup_fault", "paused", "ended", "waiting"] {
-        assert!(!waits_after(reason, true), "{reason}");
+    for reason in [
+        StopReason::UsageLimit,
+        StopReason::SetupFault,
+        StopReason::Paused,
+        StopReason::Ended,
+        StopReason::Waiting,
+    ] {
+        assert!(!waits_after(reason, true), "{reason:?}");
     }
 }
 
@@ -184,22 +204,7 @@ fn a_waiting_auditor_starts_again_for_a_done_item_it_did_not_write_and_has_not_r
     own::add(&p, "the work");
     let since = since_now(&p, &seat("wren"), Role::Auditor);
     let item = ItemId(1);
-    own::run(
-        &p,
-        &Command::Claim {
-            item,
-            agent: seat("rook"),
-        },
-    );
-    // The core asks for evidence and does not read it.
-    own::run(
-        &p,
-        &Command::Done {
-            item,
-            by: seat("rook"),
-            evidence: vec![EvidenceId(Hash([1; 32]))],
-        },
-    );
+    done_by_rook(&p, item);
     // Done with no commit handed over, it has no change to read, and
     // does not start the auditor.
     let l = p.load().unwrap();
@@ -269,21 +274,7 @@ fn ris_audit_names_a_done_item_with_no_commit_as_waiting_and_lists_it_once_hande
     let p = project("audit-commit");
     own::add(&p, "the work");
     let item = ItemId(1);
-    own::run(
-        &p,
-        &Command::Claim {
-            item,
-            agent: seat("rook"),
-        },
-    );
-    own::run(
-        &p,
-        &Command::Done {
-            item,
-            by: seat("rook"),
-            evidence: vec![EvidenceId(Hash([1; 32]))],
-        },
-    );
+    done_by_rook(&p, item);
 
     let waiting = audit(&p, "wren");
     assert!(
@@ -339,21 +330,7 @@ fn a_done_item_not_merged_heads_its_seat_s_queue_and_only_new_work_starts_it() {
     let rook = seat("rook");
     own::add(&p, "the work");
     let item = ItemId(1);
-    own::run(
-        &p,
-        &Command::Claim {
-            item,
-            agent: rook.clone(),
-        },
-    );
-    own::run(
-        &p,
-        &Command::Done {
-            item,
-            by: rook.clone(),
-            evidence: vec![EvidenceId(Hash([1; 32]))],
-        },
-    );
+    done_by_rook(&p, item);
     // Nothing is ready: the done item alone is its work, and another
     // builder holds none of it.
     let l = p.load().unwrap();
@@ -385,22 +362,8 @@ fn a_waiting_auditor_starts_again_for_the_reviews_of_the_phase_once_every_item_h
     let p = project("reviews");
     own::add(&p, "the work");
     let item = ItemId(1);
-    let (rook, wren) = (seat("rook"), seat("wren"));
-    own::run(
-        &p,
-        &Command::Claim {
-            item,
-            agent: rook.clone(),
-        },
-    );
-    own::run(
-        &p,
-        &Command::Done {
-            item,
-            by: rook,
-            evidence: vec![EvidenceId(Hash([1; 32]))],
-        },
-    );
+    let wren = seat("wren");
+    done_by_rook(&p, item);
     own::run(
         &p,
         &Command::Audit {

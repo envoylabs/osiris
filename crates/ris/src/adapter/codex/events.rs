@@ -64,9 +64,9 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::{ModelTokens, RunUsage, Share, ShareTo};
 use serde_json::{Value, json};
 
-use crate::adapter::{ItemCall, item_calls, json_lines, once_by_id};
+use crate::adapter::{ItemCall, item_calls, json_lines, once_by_id, tool_line};
 
-use crate::drill::ToolUse;
+use crate::drill::{COMMAND_TOOL, EDIT_TOOL, ToolUse, WEB_SEARCH_TOOL};
 use crate::runner::RunEnd;
 
 /// One line of a run's output as text: what the agent said, each
@@ -115,13 +115,18 @@ enum Shown {
 fn render_item(item: &Value, completed: bool) -> Shown {
     match (item["type"].as_str(), completed) {
         (Some("reasoning" | "todo_list"), _) => Shown::Hidden,
-        (Some("command_execution"), false) => Shown::Text(format!("→ Bash {}", command(item))),
+        (Some("command_execution"), false) => {
+            Shown::Text(tool_line(COMMAND_TOOL, Some(&command(item))))
+        }
         (Some("command_execution"), true) => match item["status"].as_str() {
             Some("completed") => Shown::Hidden,
-            status => Shown::Text(format!(
-                "→ Bash {}{}",
-                command(item),
-                outcome(status, item["exit_code"].as_i64())
+            status => Shown::Text(tool_line(
+                COMMAND_TOOL,
+                Some(&format!(
+                    "{}{}",
+                    command(item),
+                    outcome(status, item["exit_code"].as_i64())
+                )),
             )),
         },
         (Some("agent_message" | "file_change" | "error"), false) => Shown::Hidden,
@@ -150,13 +155,16 @@ fn render_item(item: &Value, completed: bool) -> Shown {
         // Where one is given and is not `completed`, the line says how
         // the search ended, as a failed MCP call's does.
         (Some("web_search"), false) => Shown::Hidden,
-        (Some("web_search"), true) => Shown::Text(format!(
-            "→ WebSearch {}{}",
-            item["query"].as_str().unwrap_or(""),
-            match item["status"].as_str() {
-                None | Some("completed") => String::new(),
-                status => outcome(status, None),
-            }
+        (Some("web_search"), true) => Shown::Text(tool_line(
+            WEB_SEARCH_TOOL,
+            Some(&format!(
+                "{}{}",
+                item["query"].as_str().unwrap_or(""),
+                match item["status"].as_str() {
+                    None | Some("completed") => String::new(),
+                    status => outcome(status, None),
+                }
+            )),
         )),
         _ => Shown::AsPrinted,
     }
@@ -170,17 +178,17 @@ const ARGUMENTS_SHOWN: usize = 80;
 /// short with `…` past `ARGUMENTS_SHOWN` characters and left off when
 /// there are none.
 fn mcp_call(item: &Value) -> String {
-    let name = mcp_name(item);
     let arguments = &item["arguments"];
-    if arguments.is_null() {
-        return format!("→ {name}");
-    }
-    let text = arguments.to_string();
-    if text.chars().count() <= ARGUMENTS_SHOWN {
-        return format!("→ {name} {text}");
-    }
-    let cut: String = text.chars().take(ARGUMENTS_SHOWN - 1).collect();
-    format!("→ {name} {cut}…")
+    let shown = (!arguments.is_null()).then(|| {
+        let text = arguments.to_string();
+        if text.chars().count() <= ARGUMENTS_SHOWN {
+            text
+        } else {
+            let cut: String = text.chars().take(ARGUMENTS_SHOWN - 1).collect();
+            format!("{cut}…")
+        }
+    });
+    tool_line(&mcp_name(item), shown.as_deref())
 }
 
 /// An MCP call's tool as the drill names it: `mcp__SERVER__TOOL`.
@@ -220,11 +228,12 @@ fn changes(item: &Value) -> Shown {
         .filter_map(|c| {
             let path = c["path"].as_str()?;
             let kind = c["kind"].as_str().unwrap_or("change");
-            Some(if failed {
-                format!("→ Edit {path} ({kind}, failed)")
+            let how = if failed {
+                format!("{path} ({kind}, failed)")
             } else {
-                format!("→ Edit {path} ({kind})")
-            })
+                format!("{path} ({kind})")
+            };
+            Some(tool_line(EDIT_TOOL, Some(&how)))
         })
         .collect();
     if lines.is_empty() {
@@ -370,18 +379,21 @@ fn item_uses(item: &Value) -> Vec<ToolUse> {
     let used = |name: String, input: Value| ToolUse { name, input };
     match item["type"].as_str() {
         Some("command_execution") => {
-            vec![used("Bash".into(), json!({ "command": command(item) }))]
+            vec![used(
+                COMMAND_TOOL.into(),
+                json!({ "command": command(item) }),
+            )]
         }
         Some("file_change") => item["changes"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|c| c["path"].as_str())
-            .map(|path| used("Edit".into(), json!({ "file_path": path })))
+            .map(|path| used(EDIT_TOOL.into(), json!({ "file_path": path })))
             .collect(),
         Some("mcp_tool_call") => vec![used(mcp_name(item), item["arguments"].clone())],
         Some("web_search") => vec![used(
-            "WebSearch".into(),
+            WEB_SEARCH_TOOL.into(),
             json!({ "query": item["query"].clone() }),
         )],
         _ => Vec::new(),

@@ -168,6 +168,14 @@ pub fn stop(child: &mut Child) {
     });
 }
 
+/// Whether the process `pid` has ended and been reaped: no process has
+/// its id. For a process a test did not start itself and so cannot wait
+/// on, such as the child of a stand-in.
+pub fn gone(pid: i32) -> bool {
+    rustix::process::Pid::from_raw(pid)
+        .is_none_or(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
+}
+
 /// A child a test spawned, held from the spawn until [`Spawned::finish`]
 /// waits for it. Dropped before then, as when the test fails between
 /// the spawn and its wait, it stops the child and everything in its

@@ -10,11 +10,11 @@ use std::cmp::Reverse;
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
-use ris_core::primitives::{DecisionClass, Item, ItemState, MessageKind};
+use ris_core::primitives::{Item, ItemState, MessageKind};
 
 use super::{
-    Scope, blocker_id, class_name, decision_json, next_phase, next_phase_json, phase_head,
-    phase_state, shown_state,
+    Scope, about_words, blocker_id, class_name, decision_json, next_phase, next_phase_json,
+    phase_head, phase_state, shown_state,
 };
 use crate::project::Loaded;
 use crate::schema;
@@ -51,13 +51,7 @@ pub fn progress(
         .state
         .items
         .values()
-        .filter(|i| {
-            scope.item(i)
-                && !matches!(
-                    i.state,
-                    ItemState::Superseded { .. } | ItemState::Retired { .. }
-                )
-        })
+        .filter(|i| scope.item(i) && !i.state.is_withdrawn())
         .collect();
     schema::Progress {
         phase: open.map(|p| phase_head(l, p)),
@@ -74,8 +68,7 @@ pub fn progress(
         seats,
         decisions: l
             .state
-            .open_decisions()
-            .filter(|d| d.class == DecisionClass::Substantive)
+            .queued_decisions()
             .map(|d| decision_json(l, d))
             .collect(),
         failed_checks: failed_checks(l, &items),
@@ -103,18 +96,17 @@ pub(super) const PAGE: &str = include_str!("../../assets/progress.html");
 /// `showProgress` function, the same way; in the window, it asks for
 /// each later one (`crate::follow`).
 pub fn progress_page(doc: &schema::Progress) -> String {
-    embed(&serde_json::to_value(doc).expect("the document serialises"))
+    embed(&super::document(doc))
 }
 
 /// The page with the states' colours, the following script and `doc`
 /// written in: the document last, so no text in it is taken for
-/// another's place; the document whole, as JSON in a script element the
-/// page reads back, with `<` written as its escape so no text in it can
-/// end the element.
+/// another's place; the document whole, in a script element
+/// (`super::in_script`).
 fn embed(doc: &serde_json::Value) -> String {
     PAGE.replacen("/*STATES*/", super::state_style::STATES, 1)
         .replacen("/*FOLLOW*/", crate::follow::SCRIPT, 1)
-        .replacen("/*DATA*/", &doc.to_string().replace('<', "\\u003c"), 1)
+        .replacen("/*DATA*/", &super::in_script(doc), 1)
 }
 
 /// An item as the page lists it: the start of its goal, its state as
@@ -262,7 +254,7 @@ fn progress_event(l: &Loaded, e: &Event) -> Option<schema::ProgressEvent> {
         } => {
             let d = l.state.decisions.get(decision);
             let answer = match d {
-                Some(d) if *chosen >= d.options => "an answer of their own".to_owned(),
+                Some(d) if d.is_own_answer(*chosen) => "an answer of their own".to_owned(),
                 _ => format!("option {chosen}"),
             };
             event(
@@ -290,11 +282,6 @@ fn who(actor: &Actor) -> String {
         Actor::Person => "the person".to_owned(),
         Actor::Agent(seat) => seat.to_string(),
     }
-}
-
-/// ` about I-n` for an event about an item; nothing otherwise.
-fn about_words(item: Option<ItemId>) -> String {
-    item.map(|i| format!(" about {i}")).unwrap_or_default()
 }
 
 #[cfg(test)]

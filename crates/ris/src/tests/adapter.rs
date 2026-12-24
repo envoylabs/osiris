@@ -114,6 +114,55 @@ fn a_call_succeeded_as_what_ris_printed_says() {
     assert!(release.succeeded("released I-7; it is ready again", true));
 }
 
+/// The lines ris prints when a merge fails, a check of it failing or the
+/// merge refused, by the core or by the command, are read as failed
+/// whatever the tool's flag says: each is the error's own text, as
+/// `ris merge` prints it.
+#[test]
+fn the_lines_a_failed_merge_prints_are_read_as_failed() {
+    use crate::project::CliError;
+    let item = ItemId(265);
+    let merge = ItemCall::Merge(item);
+    // The stage `cmd/check.rs` gives the checks of a merge.
+    let check = CliError::ChecksFailed {
+        item,
+        stage: ris_core::primitives::CheckStage::Merge,
+        failed: Vec::new(),
+        lines: vec!["I-265: check test failed (E-1)".into()],
+    };
+    let refused = CliError::Refused(ris_core::Refusal::UnknownItem(item));
+    let by_command = CliError::refused("I-265 conflicts with work merged before it");
+    for printed in [
+        check.to_string(),
+        refused.to_string(),
+        by_command.to_string(),
+    ] {
+        assert!(!merge.succeeded(&printed, false), "{printed}");
+    }
+}
+
+/// Checks that fail print what the item did not become, by their stage,
+/// and the line of `ris done`'s checks failing is not read as a merge
+/// that failed: the two stages are told apart.
+#[test]
+fn only_a_failed_merge_s_checks_are_read_as_a_failed_merge() {
+    use crate::project::CliError;
+    use ris_core::primitives::CheckStage;
+    let item = ItemId(265);
+    let failed = |stage| {
+        CliError::ChecksFailed {
+            item,
+            stage,
+            failed: Vec::new(),
+            lines: Vec::new(),
+        }
+        .to_string()
+    };
+    assert!(failed(CheckStage::Merge).starts_with("I-265 not merged: "));
+    assert!(failed(CheckStage::Done).starts_with("I-265 not done: "));
+    assert!(ItemCall::Merge(item).succeeded(&failed(CheckStage::Done), false));
+}
+
 fn seat(runner: Option<&str>) -> AgentConfig {
     AgentConfig {
         role: Role::Builder,

@@ -10,8 +10,6 @@ use ris::schema;
 use ris_core::command::Command;
 use ris_core::ids::{ActionId, Actor, ItemId};
 
-use super::id_list;
-
 /// `ris action raise`: something only the person can do, linked to the
 /// items it blocks or informs, with a check that closes it if one is
 /// given.
@@ -95,18 +93,8 @@ pub(crate) fn done(
         evidence: ids,
         note,
     })?;
-    let ready: Vec<ItemId> = events
-        .iter()
-        .filter_map(|e| match &e.structure {
-            ris_core::event::Structure::ItemReady { item, .. } => Some(*item),
-            _ => None,
-        })
-        .collect();
-    let again = if ready.is_empty() {
-        String::new()
-    } else {
-        format!("; ready again: {}", id_list(&ready))
-    };
+    let ready: Vec<ItemId> = super::items_made_ready(&events);
+    let again = super::ready_again(&ready);
     let text = format!("{action} done{again}");
     Ok(Output::of(text, &schema::ActionDone { action, ready }))
 }
@@ -185,7 +173,7 @@ pub(crate) fn close_checked(
         .state
         .actions
         .values()
-        .filter(|a| a.state == ris_core::primitives::ActionState::Open)
+        .filter(|a| a.state.is_open())
         .filter_map(|a| a.check.map(|at| (a.id, l.text(at, "check").to_owned())))
         .collect();
     let limit = std::time::Duration::from_secs(p.config.action_check_seconds);
