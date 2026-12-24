@@ -806,8 +806,7 @@
           "$ref": "#/$defs/MessageId"
         },
         "kind": {
-          "description": "`handoff`, `interfacechanged`, `question` or `finding`.",
-          "type": "string"
+          "$ref": "#/$defs/MessageKind"
         }
       },
       "required": [
@@ -3809,8 +3808,7 @@
           "$ref": "#/$defs/MessageId"
         },
         "kind": {
-          "description": "`handoff`, `interfacechanged`, `question` or `finding`.",
-          "type": "string"
+          "$ref": "#/$defs/MessageKind"
         },
         "to": {
           "$ref": "#/$defs/AgentName"

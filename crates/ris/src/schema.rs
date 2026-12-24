@@ -21,7 +21,7 @@ use ris_core::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
     MessageId, PhaseId,
 };
-use ris_core::primitives::{Blocker, DecisionClass};
+use ris_core::primitives::{Blocker, DecisionClass, MessageKind};
 use ris_core::refusal::Refusal;
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -233,8 +233,7 @@ pub struct Message {
     pub id: MessageId,
     pub from: Actor,
     pub to: AgentName,
-    /// `handoff`, `interfacechanged`, `question` or `finding`.
-    pub kind: String,
+    pub kind: MessageKind,
     pub about: Option<ItemId>,
     pub body: String,
 }
@@ -718,8 +717,7 @@ pub struct Brief {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct BriefMessage {
     pub id: MessageId,
-    /// `handoff`, `interfacechanged`, `question` or `finding`.
-    pub kind: String,
+    pub kind: MessageKind,
     pub from: Actor,
 }
 

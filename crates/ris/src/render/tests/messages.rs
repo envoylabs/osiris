@@ -5,15 +5,17 @@
 //! item's brief, as `ris claim` prints it, and `ris show` name the
 //! messages about the item that the reader did not send.
 
+use itertools::Itertools;
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, ItemId};
+use ris_core::primitives::MessageKind;
 use serde_json::Value;
 
 use super::brief::{BRIEF_MAX, BRIEF_MESSAGES, Rules, brief};
 use super::{Held, MESSAGE_START, Output, inbox, show};
 use crate::project::Loaded;
 use crate::style::Styling;
-use crate::written::{add, after, agent, claim, loaded, open, retire, send};
+use crate::written::{add, after, agent, claim, loaded, open, retire, seat, send, text};
 
 /// The built-in rules, as the brief names them in a project with no
 /// rules file.
@@ -198,6 +200,59 @@ fn the_brief_names_the_messages_about_the_item_the_reader_did_not_send() {
     );
     let v = shown(&l, "I-3", &agent("heron")).json;
     assert_eq!(v["messages"][0]["body"], "first line\nsecond line");
+}
+
+/// The JSON of `ris inbox`, of `ris show` and of a claim's brief gives
+/// each kind of message by the name the log holds for it.
+#[test]
+fn a_message_s_kind_in_json_is_its_name_in_the_log() {
+    let kinds = [
+        MessageKind::Handoff,
+        MessageKind::InterfaceChanged,
+        MessageKind::Question,
+        MessageKind::Finding,
+    ];
+    let l = loaded(
+        [open("first"), add("the work", Tag::Open)]
+            .into_iter()
+            .chain(kinds.map(|kind| Command::MessageSend {
+                from: agent("wren"),
+                to: seat("heron"),
+                kind,
+                about: Some(ItemId(1)),
+                body: text("a note"),
+            }))
+            .chain([claim(1, "heron")]),
+    );
+    // Each message's id with its kind as the log names it: M-1 to M-4,
+    // in the order they were sent.
+    let logged: Vec<(String, Value)> = kinds
+        .iter()
+        .zip(1..)
+        .map(|(kind, n)| (format!("M-{n}"), serde_json::to_value(kind).unwrap()))
+        .collect();
+    assert_eq!(logged[1].1, "interface_changed");
+    // The views differ in the order they list messages in, which is not
+    // what is checked here, so each list is read in the order of its ids.
+    let kinds_of = |messages: &Value| -> Vec<(String, Value)> {
+        messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["id"].as_str().unwrap().to_owned(), m["kind"].clone()))
+            .sorted_by(|a, b| a.0.cmp(&b.0))
+            .collect()
+    };
+
+    let inbox = inbox_of(&l, "heron", false).json;
+    assert_eq!(kinds_of(&inbox["messages"]), logged, "{inbox}");
+    let item = shown(&l, "I-1", &agent("heron")).json;
+    assert_eq!(kinds_of(&item["messages"]), logged, "{item}");
+    let message = shown(&l, "M-2", &agent("heron")).json;
+    assert_eq!(message["kind"], "interface_changed", "{message}");
+    let (_, data) = brief(&l, ItemId(1), &agent("heron"), "lead", &RULES);
+    let data = serde_json::to_value(&data).unwrap();
+    assert_eq!(kinds_of(&data["messages"]), logged, "{data}");
 }
 
 #[test]

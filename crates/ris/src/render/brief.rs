@@ -205,7 +205,7 @@ pub fn brief(
             .iter()
             .map(|m| schema::BriefMessage {
                 id: m.id,
-                kind: super::kind_json(m),
+                kind: m.kind,
                 from: m.from.clone(),
             })
             .collect(),

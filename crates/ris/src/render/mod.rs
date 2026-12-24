@@ -840,17 +840,12 @@ fn decision_line(l: &Loaded, d: &Decision) -> String {
     )
 }
 
-/// A message's kind as a message's JSON gives it.
-fn kind_json(m: &Message) -> String {
-    format!("{:?}", m.kind).to_lowercase()
-}
-
 fn message_json(l: &Loaded, m: &Message) -> schema::Message {
     schema::Message {
         id: m.id,
         from: m.from.clone(),
         to: m.to.clone(),
-        kind: kind_json(m),
+        kind: m.kind,
         about: m.about,
         body: l.text(m.at, "body").to_owned(),
     }
