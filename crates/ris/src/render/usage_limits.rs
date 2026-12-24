@@ -1,14 +1,18 @@
 //! What the agent tools' usage limits came to while a phase was open:
 //! the seats started again at a limit's reset, the checkpoints made, the
 //! items passed on, and how long a seat stopped on a limit held each
-//! item. Worked out from the events the log records for them, by kind
-//! and by the ids they carry.
+//! item, and how often and how long each seat held back near its limit.
+//! Worked out from the events the log records for them, by kind and by
+//! the ids they carry.
 
+use std::collections::BTreeMap;
+
+use itertools::Itertools;
 use ris_core::event::{Event, Structure};
 use ris_core::ids::{AgentName, ItemId};
 
-use super::elapsed;
-use crate::schema::metrics::{HeldAtLimit, HeldUntil, Measure, UsageLimits};
+use super::{elapsed, sum};
+use crate::schema::metrics::{HeldAtLimit, HeldBack, HeldUntil, Measure, UsageLimits};
 
 /// What the usage limits came to in a phase whose events are `during`,
 /// `log` being the whole log, for what came before and after them.
@@ -29,7 +33,42 @@ pub(super) fn usage_limits(log: &[Event], during: &[&Event]) -> UsageLimits {
                 _ => None,
             })
             .collect(),
+        held_back: held_back(log, during),
     }
+}
+
+/// How often each seat held back near its usage limit while a phase was
+/// open, and for how long: each hold that began then (a `HoldBegan`
+/// among `during`, the phase's events), timed to the `HoldEnded` of its
+/// seat that next follows it in `log`.
+fn held_back(log: &[Event], during: &[&Event]) -> BTreeMap<AgentName, HeldBack> {
+    during
+        .iter()
+        .filter_map(|e| match &e.structure {
+            Structure::HoldBegan { seat, .. } => Some((seat.clone(), hold_length(log, e, seat))),
+            _ => None,
+        })
+        .into_group_map()
+        .into_iter()
+        .map(|(seat, lengths)| {
+            let held = HeldBack {
+                times: lengths.len(),
+                held_ms: sum(lengths.iter()),
+            };
+            (seat, held)
+        })
+        .collect()
+}
+
+/// The time from `began`, a `HoldBegan` of `seat`, to the next
+/// `HoldEnded` of that seat in `log`: not known where none follows.
+fn hold_length(log: &[Event], began: &Event, seat: &AgentName) -> Measure<u64> {
+    let ended = log
+        .iter()
+        .skip_while(|e| e.seq <= began.seq)
+        .find(|e| matches!(&e.structure, Structure::HoldEnded { seat: s } if s == seat))
+        .map(|e| e.at);
+    elapsed(Some(began.at), ended, "a hold of the seat has not ended")
 }
 
 /// Whether `e` is a run the supervisor started at a usage limit's reset:

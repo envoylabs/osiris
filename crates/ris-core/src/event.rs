@@ -333,6 +333,22 @@ pub enum Structure {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreachable: bool,
     },
+    /// `seat` began to hold back near its usage limit: a run of it
+    /// started or stopped holding back where the log had it holding back
+    /// no longer, or never. `until` is when the last window that held it
+    /// resets, as that start or stop gave it, in milliseconds since the
+    /// Unix epoch. Written once for each hold, with the `RunStarted` or
+    /// `RunStopped` that found it, and not again while the hold lasts.
+    HoldBegan {
+        seat: AgentName,
+        until: u64,
+    },
+    /// `seat`, which the log had holding back (`HoldBegan`), no longer
+    /// holds back: a run of it started, or stopped, with no window
+    /// holding it. Written once, with that `RunStarted` or `RunStopped`.
+    HoldEnded {
+        seat: AgentName,
+    },
     /// What a seat's run used, as its agent tool reported it, written
     /// with the `RunStopped` of a run whose output reports any use.
     /// `run` is the `RunStarted` event of the run, whose sequence number

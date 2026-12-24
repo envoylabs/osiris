@@ -546,6 +546,7 @@ fn a_setup_fault_is_a_seat_s_and_stands_until_its_next_run() {
             reasoning: None,
             process: None,
             at_reset: false,
+            held_back_until: None,
         },
     );
     assert!(faults(&p).is_empty());
@@ -575,6 +576,7 @@ fn a_run_whose_lock_is_not_owned_is_not_running() {
             reasoning: None,
             process: None,
             at_reset: false,
+            held_back_until: None,
         },
     );
     let started = p.load().unwrap().state.running[&AgentName("heron".to_owned())];
@@ -635,6 +637,7 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
             reasoning: None,
             process: None,
             at_reset: false,
+            held_back_until: None,
         },
     );
     let started = p.load().unwrap().state.running[&heron];
@@ -718,6 +721,7 @@ fn a_run_that_reached_no_service_is_recorded_so_and_shown_with_its_next_start() 
             reasoning: None,
             process: None,
             at_reset: false,
+            held_back_until: None,
         },
     );
     let l = p.load().unwrap();

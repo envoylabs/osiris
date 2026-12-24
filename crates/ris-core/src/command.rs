@@ -398,7 +398,11 @@ pub enum Command {
     /// `process` is the process that runs the agent, as it named
     /// itself. `at_reset` is true where the supervisor starts the seat
     /// because the time its previous stop recorded for its usage limit
-    /// to reset has come.
+    /// to reset has come. `held_back_until` is when the windows its seat
+    /// holds back for reset, in milliseconds since the Unix epoch, where
+    /// the seat holds back as the run starts, as on `RunStop`: the start
+    /// records the hold's beginning or end where it changes it
+    /// (`HoldBegan`, `HoldEnded`).
     RunStart {
         seat: AgentName,
         actor: Actor,
@@ -407,6 +411,7 @@ pub enum Command {
         reasoning: Option<Text>,
         process: Option<Process>,
         at_reset: bool,
+        held_back_until: Option<u64>,
     },
     /// The seat's agent stopped. `usage` is what the run used, where its
     /// output reports any; `resets_at` when its tool's usage limit
@@ -417,8 +422,10 @@ pub enum Command {
     /// end; `None` for a stop recorded as the run ended, whose event's
     /// time is its end. `held_back_until` is when the windows its seat
     /// held back for reset, in the same unit, where the seat held back as
-    /// the run stopped. `unreachable` says that the run ended because
-    /// its agent tool could not reach its service.
+    /// the run stopped; the stop records the hold's beginning or end
+    /// where it changes it (`HoldBegan`, `HoldEnded`). `unreachable` says
+    /// that the run ended because its agent tool could not reach its
+    /// service.
     RunStop {
         seat: AgentName,
         actor: Actor,
@@ -1123,6 +1130,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             reasoning,
             process,
             at_reset,
+            held_back_until,
         } => run_start(
             state,
             seat,
@@ -1131,7 +1139,12 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             *at_reset,
             runner,
             [("model", model), ("reasoning", reasoning)],
-        ),
+        )
+        .map(|started| {
+            std::iter::once(started)
+                .chain(hold_moved(state, seat, *held_back_until))
+                .collect()
+        }),
 
         Command::RunStop {
             seat,
@@ -1155,6 +1168,7 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 held_back_until: *held_back_until,
                 unreachable: *unreachable,
             },
+            *held_back_until,
         ),
 
         Command::SetupFault { seat, what } => Ok(vec![
@@ -2176,7 +2190,8 @@ fn audit(
 
 /// A run's start, naming the items its seat holds as it starts and the
 /// `process` that runs it, its text the runner and each of `given` (the
-/// model and the reasoning level) that the run was given.
+/// model and the reasoning level) that the run was given. What the start
+/// changes of its seat's hold ([`hold_moved`]) the caller adds after it.
 fn run_start(
     state: &State,
     seat: &AgentName,
@@ -2185,7 +2200,7 @@ fn run_start(
     at_reset: bool,
     runner: &Text,
     given: [(&'static str, &Option<Text>); 2],
-) -> Result<Vec<Effect>, Refusal> {
+) -> Result<Effect, Refusal> {
     require_seat_control(actor)?;
     require_active_seat(state, seat)?;
     if let Some(at) = state.running.get(seat) {
@@ -2202,23 +2217,44 @@ fn run_start(
         at_reset,
     })
     .with("runner", runner);
-    let e = given.into_iter().fold(started, |e, (field, text)| {
+    Ok(given.into_iter().fold(started, |e, (field, text)| {
         e.with_some(field, text.as_ref())
-    });
-    Ok(vec![e])
+    }))
+}
+
+/// What a run's start or stop that finds `seat` holding back until
+/// `held_back_until` (or, with `None`, not holding back) records of the
+/// hold, by what the log last recorded of it (`State::holding_back`):
+/// that a hold began, where the log has none standing; that it ended,
+/// where the log has one standing and the seat no longer holds back;
+/// and nothing where neither changes, so that each hold is recorded
+/// once, however many runs start and stop during it.
+fn hold_moved(state: &State, seat: &AgentName, held_back_until: Option<u64>) -> Option<Effect> {
+    let standing = state.holding_back.contains_key(seat);
+    match held_back_until {
+        Some(until) if !standing => Some(Effect::new(Structure::HoldBegan {
+            seat: seat.clone(),
+            until,
+        })),
+        None if standing => Some(Effect::new(Structure::HoldEnded { seat: seat.clone() })),
+        _ => None,
+    }
 }
 
 /// A run's stop, and what it used where its output reports any: the
 /// use as an event of its own beside the stop, naming the run by the
 /// event that started it, with each model's name in its text and the
 /// position of each name left out in its `left_out`. `stopped` is the
-/// stop's event, with what the command gave of it kept as given.
+/// stop's event, with what the command gave of it kept as given, and
+/// after it comes the change the stop makes to its seat's hold, where
+/// `held_back_until` makes one ([`hold_moved`]).
 fn run_stop(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
     used: Option<&RunUsed>,
     stopped: Structure,
+    held_back_until: Option<u64>,
 ) -> Result<Vec<Effect>, Refusal> {
     require_seat_control(actor)?;
     let Some(run) = state.running.get(seat) else {
@@ -2226,7 +2262,10 @@ fn run_stop(
     };
     let stopped = Effect::new(stopped);
     let used = used.map(|used| run_used_effect(seat, *run, used));
-    Ok(std::iter::once(stopped).chain(used).collect())
+    Ok(std::iter::once(stopped)
+        .chain(used)
+        .chain(hold_moved(state, seat, held_back_until))
+        .collect())
 }
 
 /// The event that records what became of `seat`'s unfinished work on

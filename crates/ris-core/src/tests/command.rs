@@ -1578,6 +1578,7 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
         reasoning: None,
         process: None,
         at_reset: false,
+        held_back_until: None,
     });
     // What it holds it finishes; nothing new does it take.
     let h = h.must(Command::Done {
@@ -1818,6 +1819,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         reasoning: Some(t("medium")),
         process: Some(Process { id: 41, group: 41 }),
         at_reset: true,
+        held_back_until: None,
     };
     assert_eq!(
         h.answer(&start(Actor::Agent(agent("heron")))),
@@ -2023,6 +2025,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
         reasoning: None,
         process: None,
         at_reset: false,
+        held_back_until: None,
     };
     let holding = |h: &Harness| match &h.log.last().unwrap().structure {
         Structure::RunStarted { holding, .. } => holding.clone(),
@@ -2046,6 +2049,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         reasoning: None,
         process: None,
         at_reset: false,
+        held_back_until: None,
     });
     let run = h.log.last().unwrap().seq;
     let usage = crate::primitives::RunUsage {
@@ -2106,6 +2110,79 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
 }
 
 #[test]
+fn a_hold_is_recorded_once_as_it_begins_and_once_as_it_ends() {
+    let rook = agent("rook");
+    let start = |held_back_until| Command::RunStart {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        runner: t("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until,
+    };
+    let stop = |held_back_until| Command::RunStop {
+        seat: agent("rook"),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until,
+        unreachable: false,
+    };
+    let written = |h: &Harness, before: usize| -> Vec<Structure> {
+        h.log[before..]
+            .iter()
+            .map(|e| e.structure.clone())
+            .collect()
+    };
+    let h = with_phase_and_item().must(start(None));
+    let before = h.log.len();
+    let h = h.must(stop(Some(9_000)));
+    let began = h.log.last().unwrap().seq;
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [
+            Structure::RunStopped { .. },
+            Structure::HoldBegan { seat, until: 9_000 },
+        ] if *seat == rook
+    ));
+    assert_eq!(h.state.holding_back.get(&rook), Some(&began));
+    // Started and stopped again while it holds back, as a seat is to
+    // finish the item it has in hand: the hold that stands is not
+    // recorded again, whatever the time its windows reset.
+    let before = h.log.len();
+    let h = h.must(start(Some(9_000))).must(stop(Some(9_500)));
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [Structure::RunStarted { .. }, Structure::RunStopped { .. }]
+    ));
+    assert_eq!(h.state.holding_back.get(&rook), Some(&began));
+    // Started again with nothing holding it: the hold ends with the start.
+    let before = h.log.len();
+    let h = h.must(start(None));
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [
+            Structure::RunStarted { .. },
+            Structure::HoldEnded { seat },
+        ] if *seat == rook
+    ));
+    assert!(h.state.holding_back.is_empty());
+    // And a stop with nothing holding it, with no hold standing,
+    // records nothing of a hold.
+    let before = h.log.len();
+    let h = h.must(stop(None));
+    assert!(matches!(
+        written(&h, before).as_slice(),
+        [Structure::RunStopped { .. }]
+    ));
+    assert_eq!(State::fold(&h.log).unwrap(), h.state);
+}
+
+#[test]
 fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
     let h = with_phase_and_item();
     let h = h.must(Command::RunStart {
@@ -2116,6 +2193,7 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         reasoning: None,
         process: None,
         at_reset: false,
+        held_back_until: None,
     });
     let tokens = |input| crate::primitives::ModelTokens {
         input,

@@ -232,6 +232,14 @@ impl State {
                 }
             }
             Structure::RunStopped { seat, .. } => self.run_stopped(seat),
+            Structure::HoldBegan { seat, .. } => Self {
+                holding_back: self.holding_back.insert(seat.clone(), seq),
+                ..self
+            },
+            Structure::HoldEnded { seat } => Self {
+                holding_back: self.holding_back.remove(seat),
+                ..self
+            },
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
             Structure::RunUsed { .. }

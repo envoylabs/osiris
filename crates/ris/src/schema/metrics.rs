@@ -227,6 +227,10 @@ pub struct UsageLimits {
     /// Each item a seat held when its run ended on a usage limit (an
     /// item a checkpoint was due for), a row for each such stop.
     pub held: Vec<HeldAtLimit>,
+    /// How often each seat held back near its usage limit while the
+    /// phase was open, and for how long, by seat; a seat that did not
+    /// hold back is absent, so a phase in which none did gives none.
+    pub held_back: BTreeMap<AgentName, HeldBack>,
 }
 
 /// An item a seat held when its run ended on a usage limit, and for how
@@ -255,6 +259,18 @@ pub enum HeldUntil {
     /// Nothing yet: the seat still holds it stopped, or its run's stop
     /// is not recorded yet.
     StillHeld,
+}
+
+/// How often one seat held back near its usage limit in a phase, and
+/// for how long.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct HeldBack {
+    /// The holds that began while the phase was open (`hold_began`).
+    pub times: usize,
+    /// The time from the beginning of each of them to its end
+    /// (`hold_ended`), summed; not known while one of them has not
+    /// ended.
+    pub held_ms: Measure<u64>,
 }
 
 /// How the substantive decisions seats raised for the person were

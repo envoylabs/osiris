@@ -655,6 +655,7 @@ fn start_once(
             reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
             process: Some(ris::process::own()),
             at_reset,
+            held_back_until: held_back_until(p, seat),
         },
     )?;
     let at = l.state.running[&name];
@@ -876,11 +877,12 @@ fn stop(
     }
 }
 
-/// What a run's stop records of its seat holding back
-/// (`Command::RunStop`'s `held_back_until`): when the windows that hold
-/// `seat` back reset, where it holds back as the stop is recorded
-/// (`ris::hold_back::now`), so that the supervisor starts it again then
-/// (`ris::supervise::limit_reset`).
+/// What a run's start or stop records of its seat holding back
+/// (`held_back_until` on `Command::RunStart` and `Command::RunStop`):
+/// when the windows that hold `seat` back reset, where it holds back as
+/// the start or stop is recorded (`ris::hold_back::now`), so that the
+/// supervisor starts it again then (`ris::supervise::limit_reset`) and
+/// the log has when each hold began and ended.
 fn held_back_until(p: &Project, seat: &str) -> Option<u64> {
     ris::hold_back::now(p, seat).map(|held| held.until)
 }

@@ -79,6 +79,11 @@ pub struct State {
     /// Seats whose agent the runner started and has not seen stop, with
     /// the event that started it.
     pub running: Map<crate::ids::AgentName, u64>,
+    /// Seats that hold back near their usage limit, as the log last
+    /// recorded it, with the `HoldBegan` event of each one's hold; a
+    /// `HoldEnded` removes it.
+    #[serde(default)]
+    pub holding_back: Map<crate::ids::AgentName, u64>,
     /// Setup faults each seat reported since its latest run started, as
     /// the events that recorded them, oldest first.
     #[serde(default)]

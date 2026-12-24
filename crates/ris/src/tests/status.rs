@@ -363,6 +363,7 @@ fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
         reasoning: None,
         process: None,
         at_reset: false,
+        held_back_until: None,
     };
     let stop = |name: &str| Command::RunStop {
         seat: seat(name),
@@ -402,6 +403,7 @@ fn a_stop_recorded_late_is_dated_at_its_run_s_end() {
         reasoning: None,
         process: None,
         at_reset: false,
+        held_back_until: None,
     };
     // A log written here dates each event by its place in the log (the
     // stop is the third), so the run's end is given a time before the

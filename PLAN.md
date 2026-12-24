@@ -534,6 +534,7 @@ enum Structure {                              // an event's structural part
     ActionRaised { action, by, blocks, informs }, ActionCheckSet { action },
     ActionDone { action, evidence },
     RunStarted { seat, by? }, RunStopped { seat, status },
+    HoldBegan { seat, until }, HoldEnded { seat }, // a seat began, or ended, holding back near its usage limit
     RunUsed { seat, run, usage },             // what a run used, and its tokens given to the items it worked
     SetupFault { seat },                      // a seat's sandbox or permissions lack something
     ConfigChanged { command },                // a command of the person's changed the configuration
@@ -733,6 +734,10 @@ Functional core, imperative shell; hexagonal between components.
   finishes, a run that stops while it holds back records when the
   windows reset (`run_stopped`'s `held_back_until`), and the supervisor
   starts no seat that holds back until then, and that one at that time.
+  The log records each hold once, as it begins and as it ends
+  (`hold_began`, `hold_ended`, written with the run's start or stop
+  that changes it), and `ris metrics` counts them by seat with their
+  length.
   Where `[runner] pass_on_after` gives a length (`30m`, `2h`; off
   unless set), and the limit resets further off than it or at a time
   not known, the same process then passes the item on

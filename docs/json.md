@@ -716,6 +716,20 @@ is `plugins and MCP servers: not named in this tool's output`.
   they stand failed, each with `decision`, `raised_by`, `read_by` and
   `failed`. The two lists are of the queue as the review began,
   whatever phase raised each decision.
+- How seats held back near their usage limit, counted. A run's start
+  or stop that finds its seat holding back, where the log has no hold
+  of that seat standing, is followed by a `hold_began` event (`seat`,
+  and `until`, when the last window that held it resets, in
+  milliseconds since the Unix epoch); a start or stop that finds it no
+  longer holding back, where one stands, by a `hold_ended` event
+  (`seat`). Each hold is written once, however many runs start and
+  stop during it, as a seat that holds back is started to finish the
+  item it has in hand. `ris metrics P-n` carries `held_back` in its
+  `usage_limits`, an object by seat, each with `times` (the `hold_began` events of the
+  seat while the phase was open) and `held_ms` (the time from each of
+  them to the seat's next `hold_ended`, summed; not known while one of
+  them has no `hold_ended`); a seat that did not hold back is absent,
+  so the object is empty for a phase in which none did.
 - What follows from a taken substantive decision. A decision record
   carries `carried_by`, the items that carry it out, in id order, when
   there are any, and `follow_up` once it is taken: `state` (`queued`,
@@ -767,7 +781,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   near its usage limit, when the last window that held it resets, in
   the same unit; left out otherwise; and with `unreachable`, true for a
   run that ended because its agent tool could not reach its service,
-  and left out otherwise), before
+  and left out otherwise; each followed by `hold_began` or `hold_ended`
+  where it changes whether the seat holds back, as under how seats
+  held back, counted), before
   the `run_stopped` of a run that ended on its tool's usage limit
   while its seat had an item claimed, `checkpoint_made` (`item`,
   `seat`, `commit`, the commit ris made of the seat's unfinished work
@@ -1005,7 +1021,10 @@ the item returned to ready, set aside, merged or retired; or
 `still_held`), and `held_ms`, from the run's end (its `run_stopped`'s
 `ended_at`, or else its time) to that event. An item passed on is taken
 from the seat before its stop is recorded, so its `held_ms` is 0; one
-still held has `held_ms` unknown.
+still held has `held_ms` unknown. `held_back` gives, by seat, how often
+and for how long each seat held back near its limit, as "How seats
+held back near their usage limit, counted" under "What a client reads
+most" says.
 `where_time_went` says where the time of the phase's items went
 between their adding and their merge, and how full the line of merges
 was, from the events the log records for them. `hand_overs` counts the

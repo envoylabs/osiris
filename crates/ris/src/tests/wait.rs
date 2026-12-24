@@ -143,6 +143,7 @@ fn unrelated_run(p: &Project, who: &str) {
             reasoning: None,
             process: None,
             at_reset: false,
+            held_back_until: None,
         },
     );
     own::run(
@@ -603,6 +604,7 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
             reasoning: None,
             process: None,
             at_reset: false,
+            held_back_until: None,
         },
     );
     let l = p.load().unwrap();

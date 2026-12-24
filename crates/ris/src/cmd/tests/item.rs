@@ -125,6 +125,7 @@ fn a_seat_at_its_threshold_is_shown_held_back_only_with_nothing_in_hand() {
             reasoning: None,
             process: None,
             at_reset: false,
+            held_back_until: None,
         },
     );
     // The run's output, which its stop is read from.

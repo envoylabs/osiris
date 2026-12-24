@@ -525,6 +525,82 @@ fn phase_reports_the_spot_check_done_or_skipped() {
     assert!(shown.text.contains("spot check review"), "{}", shown.text);
 }
 
+/// The start of `name`'s run, holding back until `held_back_until` where
+/// it is given, as `ris seat start` records it.
+fn start(name: &str, held_back_until: Option<u64>) -> ris_core::command::Command {
+    ris_core::command::Command::RunStart {
+        seat: crate::written::seat(name),
+        actor: Actor::Person,
+        runner: crate::written::text("claude"),
+        model: None,
+        reasoning: None,
+        process: None,
+        at_reset: false,
+        held_back_until,
+    }
+}
+
+/// The stop of `name`'s run, as [`start`] gives its start.
+fn stop(name: &str, held_back_until: Option<u64>) -> ris_core::command::Command {
+    ris_core::command::Command::RunStop {
+        seat: crate::written::seat(name),
+        actor: Actor::Person,
+        status: Some(0),
+        usage: None,
+        resets_at: None,
+        ended_at: None,
+        held_back_until,
+        unreachable: false,
+    }
+}
+
+/// A phase in which rook holds back once, through a run it is started
+/// for in the meantime, counts the hold once with its length, from the
+/// stop that began it to the start that ended it; kite, which never
+/// held back, is absent; a hold that has not ended has no length.
+#[test]
+fn a_hold_is_counted_once_by_seat_with_its_length() {
+    use crate::written::{loaded, open};
+    // Each command's events are sealed at one more than the number of
+    // events before them: the phase's opening is the first event.
+    let until = Some(1_000);
+    let l = loaded([
+        open("one"),
+        // At 2.
+        start("rook", None),
+        // At 3, a stop and the hold's beginning.
+        stop("rook", until),
+        // At 5 and 6: started to finish its item, and stopped, held.
+        start("rook", until),
+        stop("rook", until),
+        // At 7, a seat that never holds back.
+        start("kite", None),
+        // At 8: started again with nothing holding it; the hold ends.
+        start("rook", None),
+    ]);
+    let m = phase(&l, PhaseId(1));
+    let held_back = &m.json["usage_limits"]["held_back"];
+    assert_eq!(held_back["rook"]["times"], 1);
+    assert_eq!(held_back["rook"]["held_ms"], 8 - 3);
+    assert_eq!(held_back.as_object().unwrap().len(), 1);
+    assert!(
+        limits_text(&m.text)
+            .contains("\n  held back\n    rook\n      held ms: 5\n      times: 1\n"),
+        "{}",
+        m.text
+    );
+    // Stopped, held again, and not started since: the second hold is
+    // counted and has no length yet, so the total is not known.
+    let still = crate::written::after(l, [stop("rook", until)]);
+    let m = phase(&still, PhaseId(1));
+    let held_back = &m.json["usage_limits"]["held_back"];
+    assert_eq!(held_back["rook"]["times"], 2);
+    assert_eq!(
+        held_back["rook"]["held_ms"]["unknown"],
+        "a hold of the seat has not ended"
+    );
+}
+
 /// The Metrics view's document holds every phase, the newest first, each
 /// with what `ris metrics P-n --json` and `ris metrics I-n --json` give,
 /// and opens on the newest phase, the open one here.
@@ -683,6 +759,7 @@ fn a_phase_counts_its_restarts_at_a_reset_its_checkpoints_and_its_items_passed_o
                     until: HeldUntil::PassedOn,
                 },
             ],
+            held_back: BTreeMap::new(),
         }
     );
     // The JSON and the text say the same.
@@ -698,7 +775,7 @@ fn a_phase_counts_its_restarts_at_a_reset_its_checkpoints_and_its_items_passed_o
         "usage limits\n  checkpoints: 2\n  checkpoints refused: 0\n  held\n    \
          held ms: 700\n    item: I-1\n    seat: rook\n    until: restarted\n    \
          held ms: 0\n    item: I-2\n    seat: heron\n    until: passed_on\n  \
-         passed on: 1\n  restarts: 1"
+         held back: {}\n  passed on: 1\n  restarts: 1"
     );
 }
 
@@ -740,20 +817,23 @@ fn a_seat_still_stopped_on_its_limit_holds_its_item_for_a_time_not_known_yet() {
     );
 }
 
+/// A phase in which no seat stopped on a usage limit or held back near
+/// one says none, in the JSON and in the text.
 #[test]
-fn a_phase_with_no_stop_at_a_limit_says_none() {
+fn a_phase_with_no_stop_or_hold_at_a_limit_says_none() {
     let none = UsageLimits {
         restarts: 0,
         checkpoints: 0,
         checkpoints_refused: 0,
         passed_on: 0,
         held: vec![],
+        held_back: BTreeMap::new(),
     };
     let l = two_phases();
     assert_eq!(phase_metrics(&l, PhaseId(1)).usage_limits, none);
     assert_eq!(
         limits_text(&phase(&l, PhaseId(1)).text),
         "usage limits\n  checkpoints: 0\n  checkpoints refused: 0\n  held: []\n  \
-         passed on: 0\n  restarts: 0"
+         held back: {}\n  passed on: 0\n  restarts: 0"
     );
 }
