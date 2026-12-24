@@ -29,6 +29,9 @@
 
 use std::path::{Path, PathBuf};
 
+/// The executable name shared by the runner configuration and its stand-in.
+pub const AGENT_PROGRAM: &str = "fake-agent";
+
 /// Where a seat's stop file is, from the project's root, up to the
 /// seat's name, which ends it: a literal, so that the script's line
 /// ([`until_stopped`]) and the path ([`stop_file`]) are both made of it.

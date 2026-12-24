@@ -8,6 +8,7 @@
 //! nothing, so the seat holds what the test gave it.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 use std::fs;
@@ -44,8 +45,10 @@ fn project(repo: &std::path::Path) {
     .unwrap();
     common::built::configure(
         repo,
-        "[runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.rook]\nrole = \"builder\"\n",
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n"
+        ),
     );
     common::built::person(repo, &["phase", "open", "waiting"]);
 }
@@ -56,7 +59,7 @@ impl Rig {
         let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
         fs::create_dir_all(&bin).unwrap();
-        common::stand_in(&bin.join("fake-agent"), FINISHING_AGENT);
+        common::stand_in(&bin.join(AGENT_PROGRAM), FINISHING_AGENT);
         Self { repo, bin }
     }
 

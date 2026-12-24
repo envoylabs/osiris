@@ -7,6 +7,7 @@
 //! fault`), which stands until its next run, is `cmd::seat::fault`'s.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 use std::fs;
@@ -26,13 +27,10 @@ impl Rig {
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         // The agent tool and the build tool, as stand-ins on PATH.
-        common::stand_in(&bin.join("fake-agent"), "exit 0\n");
+        common::stand_in(&bin.join(AGENT_PROGRAM), "exit 0\n");
         common::stand_in(&bin.join("cargo"), "exit 0\n");
         let rig = Self { repo, bin };
-        rig.git(&["init", "-q", "-b", "main"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&["add", "-A"]);
-        rig.git(&["commit", "-q", "-m", "base"]);
+        common::built::committed(&rig.repo, common::built::README);
         rig.ok(None, &["init", "--local"]);
         fs::write(
             rig.repo.join(common::built::CHECKS_FILE),
@@ -47,14 +45,10 @@ impl Rig {
         common::built::configure(
             &self.repo,
             &format!(
-                "[runner]\nprogram = \"fake-agent\"\n{runner}\n\
+                "[runner]\nprogram = \"{AGENT_PROGRAM}\"\n{runner}\n\
                  [agents.rook]\nrole = \"builder\"\n"
             ),
         );
-    }
-
-    fn git(&self, args: &[&str]) {
-        common::built::git(&self.repo, args);
     }
 
     fn ris(&self, agent: Option<&str>, args: &[&str]) -> Output {

@@ -44,7 +44,7 @@ pub use sources::{
     read_test_sources, rust_sources, tests_dir, workspace_crates, workspace_root,
 };
 #[allow(unused_imports)]
-pub use stand_in::{stand_in, stop_file};
+pub use stand_in::{AGENT_PROGRAM, stand_in, stop_file};
 #[allow(unused_imports)]
 pub(crate) use stand_in::{stop_file_before_seat, until_stopped};
 

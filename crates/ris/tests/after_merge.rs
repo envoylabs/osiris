@@ -19,6 +19,7 @@
 //! gives in `src/cmd/tests/check.rs`.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 use std::fs;
@@ -42,8 +43,10 @@ fn project(repo: &Path) {
     common::built::repository(repo, common::built::README, common::built::Init::Local);
     common::built::configure(
         repo,
-        "[runner]\nprogram = \"fake-agent\"\nwait_for_work = false\n\
-         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\nwait_for_work = false\n\
+         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n"
+        ),
     );
     common::built::person(repo, &["phase", "open", "the work"]);
     common::built::git(repo, &["switch", "-q", "phase/P-1"]);
@@ -65,7 +68,7 @@ impl Rig {
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
         common::stand_in(
-            &bin.join("fake-agent"),
+            &bin.join(AGENT_PROGRAM),
             ": > \"$RIS_ROOT/.osiris/ran-$RIS_AGENT\"\nexit 0\n",
         );
         PROJECT.copy_to(&repo);

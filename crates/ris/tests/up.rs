@@ -5,6 +5,7 @@
 //! for the agent tool.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 use common::built::{git, git_command};
 
@@ -47,10 +48,12 @@ fn project(repo: &Path) {
     // is tested in wait_for_work.rs.
     common::built::configure(
         repo,
-        "[runner]\nprogram = \"fake-agent\"\n\
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\n\
          wait_for_work = false\n\
          [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n\
-         [agents.wren]\nrole = \"auditor\"\n",
+         [agents.wren]\nrole = \"auditor\"\n"
+        ),
     );
     common::built::person(repo, &["phase", "open", "up"]);
 }
@@ -67,7 +70,7 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        common::stand_in(&bin.join("fake-agent"), agent_script);
+        common::stand_in(&bin.join(AGENT_PROGRAM), agent_script);
         PROJECT.copy_to(&repo);
         Self { repo, bin }
     }
@@ -805,7 +808,9 @@ fn summary_says_when_no_seat_is_running() {
 #[test]
 fn up_reports_a_start_that_fails() {
     let rig = Rig::new("up-fails", WAITING_AGENT);
-    common::built::reconfigure(&rig.repo, |c| c.replace("fake-agent", "no-such-agent-tool"));
+    common::built::reconfigure(&rig.repo, |c| {
+        c.replace(AGENT_PROGRAM, "no-such-agent-tool")
+    });
     let out = rig.ok(None, &["up", "wren"]);
     let failure = "could not run `no-such-agent-tool`";
     assert!(

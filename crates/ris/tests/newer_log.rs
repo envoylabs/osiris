@@ -11,6 +11,7 @@
 //! handed; a stand-in for the agent tool runs until the test lets it end.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 use common::built::git;
 
@@ -42,9 +43,13 @@ use newer_kind::KIND;
 
 /// The configuration every [`Rig`] starts from: the seat rook, whose
 /// agent is the stand-in, and no `[install]`.
-const CONFIG: &str = "\
-    [runner]\nprogram = \"fake-agent\"\npreflight = false\nwait_for_work = false\n\
-    [agents.rook]\nrole = \"builder\"\n";
+fn config() -> String {
+    format!(
+        "\
+    [runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\nwait_for_work = false\n\
+    [agents.rook]\nrole = \"builder\"\n"
+    )
+}
 
 /// The project every [`Rig`] starts from, built once and copied.
 const PROJECT: common::Build = common::Build {
@@ -53,7 +58,7 @@ const PROJECT: common::Build = common::Build {
 };
 
 /// A repository on `main` with one commit, a project in it with
-/// [`CONFIG`], a check that leaves a file, so a test can tell whether it
+/// [`config`], a check that leaves a file, so a test can tell whether it
 /// ran, and its phase open.
 fn project(repo: &Path) {
     common::built::repository(repo, common::built::README, common::built::Init::Local);
@@ -62,7 +67,7 @@ fn project(repo: &Path) {
         "[checks.ran]\ncommand = \"touch check-ran\"\n",
     )
     .unwrap();
-    common::built::configure(repo, CONFIG);
+    common::built::configure(repo, &config());
     common::built::person(repo, &["phase", "open", "newer"]);
 }
 
@@ -79,7 +84,7 @@ impl Rig {
         let repo = PROJECT.copy_to(&base.join("repo"));
         let bin = base.join("bin");
         fs::create_dir_all(&bin).unwrap();
-        for (file, body) in [("fake-agent", AGENT), ("installed-ris", INSTALLED)] {
+        for (file, body) in [(AGENT_PROGRAM, AGENT), ("installed-ris", INSTALLED)] {
             common::stand_in(&bin.join(file), body);
         }
         // The install's own directory is the test's, so nothing of the
@@ -88,8 +93,9 @@ impl Rig {
             common::built::configure(
                 &repo,
                 &format!(
-                    "{CONFIG}[install]\nbuild = \"true\"\nartifact = \"ris\"\nto = \"{}\"\n\
+                    "{}[install]\nbuild = \"true\"\nartifact = \"ris\"\nto = \"{}\"\n\
                      dir = \"{}\"\n",
+                    config(),
                     bin.join("installed-ris").display(),
                     base.join("install").display()
                 ),

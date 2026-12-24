@@ -11,8 +11,8 @@ use std::process::Output;
 use serde_json::Value;
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
-use common::built::git;
 
 /// The project the tests after the first start from, built once and
 /// copied: a repository on `main` with one commit, a project in it, its
@@ -67,20 +67,21 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     // The fake agent: prints who and where it is and every argument,
     // then exits 3 so the status is seen to be carried through.
     common::stand_in(
-        &bin.join("fake-agent"),
+        &bin.join(AGENT_PROGRAM),
         "printf 'AGENT %s\\n' \"$RIS_AGENT\"\nprintf 'DIR %s\\n' \"$(basename \"$PWD\")\"\n\
          printf 'RIS %s\\n' \"$(command -v ris)\"\n\
          for a in \"$@\"; do printf 'ARG %s\\n' \"$a\"; done\nexit 3\n",
     );
 
-    git(&repo, &["init", "-q", "-b", "main"]);
-    fs::write(repo.join("README"), "base\n").unwrap();
-    // The project's own rules are AGENTS.md, imported by CLAUDE.md, as
-    // in a project whose rules predate osiris.
-    fs::write(repo.join("AGENTS.md"), "# rules\n").unwrap();
-    fs::write(repo.join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["commit", "-q", "-m", "base"]);
+    // The project's own rules are AGENTS.md, imported by CLAUDE.md.
+    common::built::committed(
+        &repo,
+        &[
+            ("README", "base\n"),
+            ("AGENTS.md", "# rules\n"),
+            ("CLAUDE.md", "@AGENTS.md\n"),
+        ],
+    );
     let r = |agent: &str, args: &[&str]| ris(&repo, &bin, agent, args);
     assert!(r("person", &["init", "--local"]).status.success());
     fs::write(
@@ -90,11 +91,13 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     .unwrap();
     common::built::configure(
         &repo,
-        "[runner]\nprogram = \"fake-agent\"\nwrite = [\"~/.cargo\"]\n\
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\nwrite = [\"~/.cargo\"]\n\
          [runner.allow]\nbuilder = [\"Bash(cargo *)\"]\n\
          read = [\"WebFetch(domain:docs.example.com)\"]\n\
          [agents.rook]\nrole = \"builder\"\nmodel = \"some-model\"\n\
-         [agents.wren]\nrole = \"auditor\"\n",
+         [agents.wren]\nrole = \"auditor\"\n"
+        ),
     );
     assert!(r("person", &["phase", "open", "runner"]).status.success());
 
@@ -259,7 +262,7 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
     assert!(kept.contains("DIR repo"), "{kept}");
 
     // A tool that is not there: refused, and not left recorded as running.
-    common::built::reconfigure(&repo, |c| c.replace("fake-agent", "no-such-agent-tool"));
+    common::built::reconfigure(&repo, |c| c.replace(AGENT_PROGRAM, "no-such-agent-tool"));
     let out = r("person", &["seat", "start", "rook"]);
     assert!(!out.status.success());
     let status: Value = serde_json::from_slice(&r("person", &["--json", "status"]).stdout).unwrap();
@@ -276,11 +279,13 @@ fn a_seat_runs_in_its_directory_as_itself_within_its_role() {
 fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
     let (repo, bin) = copied(
         "shell",
-        "[runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.rook]\nrole = \"builder\"\n",
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\n\
+         [agents.rook]\nrole = \"builder\"\n"
+        ),
     );
     common::stand_in(
-        &bin.join("fake-agent"),
+        &bin.join(AGENT_PROGRAM),
         "exec sh -c 'RIS_AGENT=person; export RIS_AGENT; \
          printf \"AGENT %s\\n\" \"$RIS_AGENT\"; ris claim I-1 2>&1; ris phase close 2>&1'\n",
     );
@@ -311,11 +316,13 @@ fn a_seats_commands_are_its_own_in_a_shell_that_says_it_is_the_person() {
 fn status_names_each_seats_model_and_logs_the_one_a_run_used() {
     let (repo, bin) = copied(
         "model",
-        "[runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+        &format!(
+            "[runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\n\
          [agents.wren]\nrole = \"auditor\"\nmodel = \"opus\"\nreasoning = \"high\"\n\
-         [agents.kite]\nrole = \"advisor\"\n",
+         [agents.kite]\nrole = \"advisor\"\n"
+        ),
     );
-    let fake = bin.join("fake-agent");
+    let fake = bin.join(AGENT_PROGRAM);
     let agent = |init: bool| {
         let starts = if init {
             "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\
@@ -407,15 +414,17 @@ impl UsageProject {
     fn new(tag: &str) -> UsageProject {
         let (repo, bin) = copied(
             tag,
-            "[runner]\nprogram = \"fake-agent\"\npreflight = false\n\
+            &format!(
+                "[runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\n\
              [agents.wren]\nrole = \"auditor\"\n\
-             [agents.yew]\nrole = \"builder\"\n",
+             [agents.yew]\nrole = \"builder\"\n"
+            ),
         );
         // The stand-in prints the run the test wrote, so its JSON needs
         // no quoting for the shell.
         let output = bin.with_file_name("output.jsonl");
         common::stand_in(
-            &bin.join("fake-agent"),
+            &bin.join(AGENT_PROGRAM),
             &format!("cat '{}'\n", output.display()),
         );
         UsageProject { repo, bin, output }

@@ -28,12 +28,7 @@ impl Sandbox {
         // resolves symlinks, as macOS's /var to /private/var) is the
         // one the transcript replaces with `<dir>` on every system.
         let dir = common::scratch("cli-test");
-        let git = Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(&dir)
-            .run()
-            .status;
-        assert!(git.success());
+        common::built::git(&dir, &["init", "-q", "-b", "main"]);
         Self { dir, transcript }
     }
 

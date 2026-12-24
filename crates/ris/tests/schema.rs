@@ -8,6 +8,7 @@
 //! A fake agent program on PATH stands in for the agent tool.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run as _;
 
 use std::collections::BTreeSet;
@@ -40,7 +41,7 @@ impl Run {
         let repo = base.join("repo");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(base.join("bin")).unwrap();
-        common::stand_in(&base.join("bin/fake-agent"), AGENT);
+        common::stand_in(&base.join("bin").join(AGENT_PROGRAM), AGENT);
         Self {
             base,
             repo,
@@ -150,10 +151,7 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     let heron = Some("heron");
     let wren = Some("wren");
     let person = Some("person");
-    r.git(&["init", "-q", "-b", "main"]);
-    fs::write(r.repo.join("README"), "base\n").unwrap();
-    r.git(&["add", "-A"]);
-    r.git(&["commit", "-q", "-m", "base"]);
+    common::built::committed(&r.repo, common::built::README);
 
     // Before there is a project.
     r.fails(&r.repo, person, &["ready"], "not_a_project");
@@ -172,9 +170,11 @@ fn every_command_s_real_output_fits_the_committed_schema() {
     .unwrap();
     common::built::configure(
         &r.repo,
-        "phase_branches = false\n\
-         [runner]\nprogram = \"fake-agent\"\npreflight = false\n\
-         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n",
+        &format!(
+            "phase_branches = false\n\
+         [runner]\nprogram = \"{AGENT_PROGRAM}\"\npreflight = false\n\
+         [agents.heron]\nrole = \"lead\"\n[agents.wren]\nrole = \"auditor\"\n"
+        ),
     );
     let added = r.ok(None, &["seat", "add", "rook", "--role", "builder"]);
     assert_eq!(added["runner"], "claude", "{added}");

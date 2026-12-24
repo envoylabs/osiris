@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 struct Scratch {
@@ -30,7 +31,7 @@ impl Scratch {
         // The fake agent tool plays the transcript it is given, as the
         // agent tool's stream JSON on its output.
         common::stand_in(
-            &bin.join("fake-agent"),
+            &bin.join(AGENT_PROGRAM),
             "cat \"$RIS_ROOT/.osiris/transcript\"\n",
         );
         let s = Self { base, repo, bin };
@@ -38,7 +39,9 @@ impl Scratch {
         s.ok(&["init", "--local"]);
         common::built::configure(
             &s.repo,
-            "[runner]\nprogram = \"fake-agent\"\n[agents.rook]\nrole = \"builder\"\n",
+            &format!(
+                "[runner]\nprogram = \"{AGENT_PROGRAM}\"\n[agents.rook]\nrole = \"builder\"\n"
+            ),
         );
         s.ok(&["phase", "open", "a scratch phase"]);
         s.ok(&["item", "add", "something to do"]);

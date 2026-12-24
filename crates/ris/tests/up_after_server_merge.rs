@@ -15,6 +15,7 @@
 //! `src/cmd/tests/up.rs`.
 
 use crate::common;
+use common::AGENT_PROGRAM;
 use common::Run;
 
 use std::fs;
@@ -42,21 +43,18 @@ impl Rig {
         let bin = base.join("bin");
         fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&bin).unwrap();
-        common::stand_in(&bin.join("fake-agent"), WAITING_AGENT);
+        common::stand_in(&bin.join(AGENT_PROGRAM), WAITING_AGENT);
         let rig = Self {
             rook: base.join("repo-rook"),
             base,
             repo,
             bin,
         };
-        rig.git(&rig.repo, &["init", "-q", "-b", "main"]);
+        common::built::committed(&rig.repo, common::built::README);
         // A seat's merge rebases, which makes a commit: it needs an
         // identity, set here so no machine's own is read.
         rig.git(&rig.repo, &["config", "user.name", "ris"]);
         rig.git(&rig.repo, &["config", "user.email", "ris@localhost"]);
-        fs::write(rig.repo.join("README"), "base\n").unwrap();
-        rig.git(&rig.repo, &["add", "-A"]);
-        rig.git(&rig.repo, &["commit", "-q", "-m", "base"]);
         rig.ok(&rig.repo, "person", &["init", "--local"]);
         fs::write(
             rig.repo.join(common::built::CHECKS_FILE),
@@ -65,9 +63,11 @@ impl Rig {
         .unwrap();
         common::built::configure(
             &rig.repo,
-            "merge_on_close = false\n\
-             [runner]\nprogram = \"fake-agent\"\n\
-             [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n",
+            &format!(
+                "merge_on_close = false\n\
+             [runner]\nprogram = \"{AGENT_PROGRAM}\"\n\
+             [agents.heron]\nrole = \"lead\"\n[agents.rook]\nrole = \"builder\"\n"
+            ),
         );
         rig.ok(&rig.repo, "person", &["phase", "open", "the first"]);
         rig.ok(&rig.repo, "person", &["up", "rook"]);
