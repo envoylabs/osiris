@@ -20,14 +20,18 @@ use ris_core::primitives::FollowUp;
 
 use crate::config::Role;
 use crate::project::Loaded;
+use crate::status::StopReason;
 
-/// Whether a seat whose run stopped for `reason` (a reason of
-/// `crate::status::Stopped`) waits for more: a run that finished
-/// normally, with an item in hand or with none, with or without work
-/// ready for it, and not for a usage limit, a setup fault or a pause;
-/// and only while a phase is open.
-pub fn waits_after(reason: &str, phase_open: bool) -> bool {
-    phase_open && matches!(reason, "nothing_left" | "work_ready" | "holding")
+/// Whether a seat whose run stopped for `reason` waits for more: a run
+/// that finished normally, with an item in hand or with none, with or
+/// without work ready for it, and not for a usage limit, a setup fault
+/// or a pause; and only while a phase is open.
+pub fn waits_after(reason: StopReason, phase_open: bool) -> bool {
+    phase_open
+        && matches!(
+            reason,
+            StopReason::NothingLeft | StopReason::WorkReady | StopReason::Holding
+        )
 }
 
 /// What a waiting seat in `role` waits for, in a few words.

@@ -180,8 +180,8 @@ pub struct Seat {
 /// so that the rules have no effect: whether the process holding its
 /// run is alive; whether checks or a merge of its run apart from their
 /// command (`crate::work`); and why its latest run stopped with the log
-/// as the [`Loaded`] given held it (a reason of `crate::status::Stopped`;
-/// `None` when it has none). Each is asked only of a seat a rule needs
+/// as the [`Loaded`] given held it (`crate::status::StopReason`; `None`
+/// when it has none). Each is asked only of a seat a rule needs
 /// it for. And of an item whose merge is in the line: whether the
 /// process of its merge is alive (`merging`).
 pub struct Looks<'a> {
@@ -194,7 +194,7 @@ pub struct Looks<'a> {
 
 /// Why `seat`'s latest run stopped, with the log as the [`Loaded`] given
 /// held it.
-pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<&'static str> + 'a;
+pub type Stopped<'a> = dyn Fn(&Loaded, &AgentName) -> Option<crate::status::StopReason> + 'a;
 
 /// What the supervisor does, with the log as `l` holds it, for `seats`
 /// after `happened`: for each seat the first of its rules that gives an

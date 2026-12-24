@@ -76,12 +76,22 @@ fn a_due_spot_check_wakes_the_auditor_once_for_the_phase() {
 
 #[test]
 fn a_seat_waits_after_a_run_that_finished_holding_nothing_while_a_phase_is_open() {
-    for reason in ["nothing_left", "work_ready", "holding"] {
-        assert!(waits_after(reason, true), "{reason}");
-        assert!(!waits_after(reason, false), "{reason} with no phase open");
+    for reason in [
+        StopReason::NothingLeft,
+        StopReason::WorkReady,
+        StopReason::Holding,
+    ] {
+        assert!(waits_after(reason, true), "{reason:?}");
+        assert!(!waits_after(reason, false), "{reason:?} with no phase open");
     }
-    for reason in ["usage_limit", "setup_fault", "paused", "ended", "waiting"] {
-        assert!(!waits_after(reason, true), "{reason}");
+    for reason in [
+        StopReason::UsageLimit,
+        StopReason::SetupFault,
+        StopReason::Paused,
+        StopReason::Ended,
+        StopReason::Waiting,
+    ] {
+        assert!(!waits_after(reason, true), "{reason:?}");
     }
 }
 

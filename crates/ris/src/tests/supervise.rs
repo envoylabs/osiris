@@ -14,6 +14,7 @@ use ris_core::primitives::StopAt;
 use super::*;
 use crate::hand::AsideOn;
 use crate::project::Project;
+use crate::status::StopReason;
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with a phase open. Not a git repository: nothing here asks git.
@@ -109,7 +110,7 @@ fn plan_of(
     happened: Happened,
     wait_for_work: bool,
     alive: bool,
-    stopped: Option<&'static str>,
+    stopped: Option<StopReason>,
 ) -> Plan {
     plan(
         &p.load().unwrap(),
@@ -128,7 +129,7 @@ fn plan_of(
 /// The acts of the plan for a log that moved, with runs alive and the
 /// latest run stopped for want of work.
 fn acts(p: &Project) -> Vec<Act> {
-    plan_of(p, Happened::Log, true, true, Some("nothing_left")).acts
+    plan_of(p, Happened::Log, true, true, Some(StopReason::NothingLeft)).acts
 }
 
 fn start(rule: Rule) -> Vec<Act> {
@@ -171,7 +172,7 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
     assert!(acts(&p).is_empty());
     run_stop(&p, "rook");
     assert_eq!(
-        plan_of(&p, Happened::Log, false, true, Some("ended")).acts,
+        plan_of(&p, Happened::Log, false, true, Some(StopReason::Ended)).acts,
         []
     );
 
@@ -188,7 +189,7 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
     )
     .unwrap();
     assert!(
-        plan_of(&p, Happened::Log, false, true, Some("setup_fault"))
+        plan_of(&p, Happened::Log, false, true, Some(StopReason::SetupFault))
             .acts
             .is_empty()
     );
@@ -254,7 +255,8 @@ fn a_run_s_stop_reason_is_asked_as_the_log_stood_at_the_stop() {
     add_item(&p, "work new to it");
     let stop = latest_stop(&p.load().unwrap().log, &name("rook")).unwrap();
     // The answer is `nothing_left` only for the log as it was at the stop.
-    let at_stop = |l: &Loaded, _: &AgentName| (l.state.len == stop).then_some("nothing_left");
+    let at_stop =
+        |l: &Loaded, _: &AgentName| (l.state.len == stop).then_some(StopReason::NothingLeft);
     let plan = plan(
         &p.load().unwrap(),
         &rook(),
@@ -285,18 +287,29 @@ fn a_seat_that_stopped_for_want_of_work_is_started_for_work_new_to_it() {
     assert_eq!(acts(&p), start(Rule::NewWork));
     // Only where the configuration has it wait for work.
     assert!(
-        plan_of(&p, Happened::Log, false, true, Some("nothing_left"))
-            .acts
-            .is_empty()
+        plan_of(
+            &p,
+            Happened::Log,
+            false,
+            true,
+            Some(StopReason::NothingLeft)
+        )
+        .acts
+        .is_empty()
     );
     // Only after a stop it waits after: not a usage limit, a setup
     // fault or a run that ended otherwise.
-    for reason in ["usage_limit", "setup_fault", "ended", "paused"] {
+    for reason in [
+        StopReason::UsageLimit,
+        StopReason::SetupFault,
+        StopReason::Ended,
+        StopReason::Paused,
+    ] {
         assert!(
             plan_of(&p, Happened::Log, true, true, Some(reason))
                 .acts
                 .is_empty(),
-            "{reason}"
+            "{reason:?}"
         );
     }
     // With a run of it going, nothing is started.
@@ -347,7 +360,14 @@ fn the_supervisor_ends_when_nothing_is_left_it_could_do_without_the_person() {
     let p = project("ends");
     // Each latest run stopped for want of work, and its process alive.
     let ends_now = |p: &Project, wait_for_work: bool| {
-        plan_of(p, Happened::Log, wait_for_work, true, Some("nothing_left")).end
+        plan_of(
+            p,
+            Happened::Log,
+            wait_for_work,
+            true,
+            Some(StopReason::NothingLeft),
+        )
+        .end
     };
     // A seat that never ran waits for nothing: only `ris up` starts it.
     assert!(ends_now(&p, true));
@@ -470,7 +490,7 @@ fn a_run_that_stops_while_its_seat_is_paused_waits_for_nothing_after_a_resume() 
     let at_stop = l.as_at(stop, SpotScope::Off).unwrap();
     assert_eq!(
         crate::status::stop_reason_in(&p)(&at_stop, &name("rook")),
-        Some("paused")
+        Some(StopReason::Paused)
     );
     assert_eq!(status_waits(&p), (false, false));
     assert!(status_plan(&p).acts.is_empty());
@@ -669,7 +689,7 @@ fn plan_working(p: &Project, working: bool) -> Plan {
         Happened::Log,
         &Looks {
             working: &|_| working,
-            stopped: &|_, _| Some("holding"),
+            stopped: &|_, _| Some(StopReason::Holding),
             // A hand-over's merge is made by its work.
             merging: &|_| working,
             ..QUIET
@@ -784,7 +804,7 @@ fn a_message_after_a_merge_that_starts_nothing_starts_the_seat() {
 fn plan_handed(
     p: &Project,
     happened: Happened,
-    stopped: &'static str,
+    stopped: StopReason,
     working: bool,
     merging: bool,
 ) -> Plan {
@@ -813,7 +833,7 @@ fn plan_handed(
 fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
     let p = handed_over("ends-after-work", 0);
     for happened in [Happened::Log, Happened::Time] {
-        let checks_run = plan_handed(&p, happened, "ended", true, false);
+        let checks_run = plan_handed(&p, happened, StopReason::Ended, true, false);
         assert!(!checks_run.end, "{happened:?}: {checks_run:?}");
         assert_eq!(checks_run.look_again, Some(RUN_LOOK), "{happened:?}");
     }
@@ -829,7 +849,7 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
     for happened in [Happened::Log, Happened::Time] {
         // Seen by the line alone, whether or not the seat's work is read
         // as running.
-        let in_line = plan_handed(&p, happened, "ended", false, true);
+        let in_line = plan_handed(&p, happened, StopReason::Ended, false, true);
         assert!(!in_line.end, "{happened:?}: {in_line:?}");
         assert!(in_line.acts.is_empty(), "{happened:?}: {in_line:?}");
     }
@@ -841,11 +861,11 @@ fn the_supervisor_does_not_end_while_a_hand_over_s_work_is_open() {
         },
     )
     .unwrap();
-    assert!(!plan_handed(&p, Happened::Log, "ended", true, false).end);
-    let ended = plan_handed(&p, Happened::Log, "ended", false, false);
+    assert!(!plan_handed(&p, Happened::Log, StopReason::Ended, true, false).end);
+    let ended = plan_handed(&p, Happened::Log, StopReason::Ended, false, false);
     assert!(ended.acts.is_empty() && ended.end, "{ended:?}");
     // A seat that stopped as one that waits keeps it, its queue empty.
-    assert!(!plan_handed(&p, Happened::Log, "holding", false, false).end);
+    assert!(!plan_handed(&p, Happened::Log, StopReason::Holding, false, false).end);
 }
 
 /// The seats with something in their queue and no run: a builder with an
@@ -1090,7 +1110,7 @@ fn a_seat_that_stops_with_an_item_in_hand_is_started_once_and_not_again() {
     claim(&p);
     run_stop(&p, "rook");
     assert!(
-        plan_of(&p, Happened::Log, true, true, Some("usage_limit"))
+        plan_of(&p, Happened::Log, true, true, Some(StopReason::UsageLimit))
             .acts
             .is_empty()
     );
@@ -1290,7 +1310,7 @@ fn a_start_that_failed_after_a_wait_for_work_ends_the_wait_until_ris_up() {
     add_item(&p, "work new to it");
     assert_eq!(acts(&p), start(Rule::NewWork));
     start_failed(&p, "rook");
-    let after = plan_of(&p, Happened::Log, true, true, Some("nothing_left"));
+    let after = plan_of(&p, Happened::Log, true, true, Some(StopReason::NothingLeft));
     assert!(after.acts.is_empty(), "{after:?}");
     assert!(after.end, "it no longer waits: {after:?}");
     add_item(&p, "more work new to it");

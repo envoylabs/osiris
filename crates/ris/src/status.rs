@@ -210,7 +210,8 @@ pub struct Stopped {
     /// it claimed, or one it finished that has not merged), `ended`, or
     /// `waiting` while the supervisor, which is alive, will start it
     /// again once there is more for its role.
-    pub reason: &'static str,
+    #[schemars(with = "String")]
+    pub reason: StopReason,
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
     pub resets: Option<String>,
@@ -222,6 +223,51 @@ pub struct Stopped {
     /// has the supervisor start it again; empty where it had none, and
     /// for any other reason.
     pub waits_on: Vec<String>,
+}
+
+/// Why a seat's run stopped. Its word (`as_str`) is how it is printed
+/// and how it is written in JSON, so a reason is matched by its variant
+/// and its word is stated only here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// The agent tool's usage limit was reached.
+    UsageLimit,
+    /// The seat reported a setup fault in its run.
+    SetupFault,
+    /// The person paused the seat.
+    Paused,
+    /// It finished holding no item, with items it could claim.
+    WorkReady,
+    /// It finished holding no item, with none it could claim.
+    NothingLeft,
+    /// It finished with an item in hand.
+    Holding,
+    /// It was killed, or ended in an error.
+    Ended,
+    /// The supervisor, which is alive, will start it again.
+    Waiting,
+}
+
+impl StopReason {
+    /// The reason's word, as it is printed and serialised.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StopReason::UsageLimit => "usage_limit",
+            StopReason::SetupFault => "setup_fault",
+            StopReason::Paused => "paused",
+            StopReason::WorkReady => "work_ready",
+            StopReason::NothingLeft => "nothing_left",
+            StopReason::Holding => "holding",
+            StopReason::Ended => "ended",
+            StopReason::Waiting => "waiting",
+        }
+    }
+}
+
+impl Serialize for StopReason {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
@@ -243,15 +289,15 @@ pub fn stopped(
 ) -> Stopped {
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
-        RunEnd::UsageLimit { resets } => ("usage_limit", resets),
-        _ if faulted => ("setup_fault", None),
-        _ if paused => ("paused", None),
-        RunEnd::Finished if holds => ("holding", None),
-        RunEnd::Finished if !claimable.is_empty() => ("work_ready", None),
-        RunEnd::Finished => ("nothing_left", None),
-        _ => ("ended", None),
+        RunEnd::UsageLimit { resets } => (StopReason::UsageLimit, resets),
+        _ if faulted => (StopReason::SetupFault, None),
+        _ if paused => (StopReason::Paused, None),
+        RunEnd::Finished if holds => (StopReason::Holding, None),
+        RunEnd::Finished if !claimable.is_empty() => (StopReason::WorkReady, None),
+        RunEnd::Finished => (StopReason::NothingLeft, None),
+        _ => (StopReason::Ended, None),
     };
-    let ready = if reason == "work_ready" {
+    let ready = if reason == StopReason::WorkReady {
         claimable
     } else {
         Vec::new()
@@ -284,15 +330,15 @@ pub fn claimable(l: &Loaded, role: Role) -> Vec<String> {
 /// A stop's reason in a few words, as the status line says it.
 pub fn stopped_words(s: &Stopped) -> String {
     match (s.reason, &s.resets) {
-        ("usage_limit", Some(at)) => format!("usage limit, resets {at}"),
-        ("usage_limit", None) => "usage limit".into(),
-        ("setup_fault", _) => "setup fault".into(),
-        ("paused", _) => "paused by the person".into(),
-        ("work_ready", _) => format!("work ready for it: {}", s.ready.join(", ")),
-        ("nothing_left", _) => "nothing left to claim".into(),
-        ("holding", _) => "finished with an item in hand".into(),
-        ("waiting", _) => "waiting for more".into(),
-        _ => "ended".into(),
+        (StopReason::UsageLimit, Some(at)) => format!("usage limit, resets {at}"),
+        (StopReason::UsageLimit, None) => "usage limit".into(),
+        (StopReason::SetupFault, _) => "setup fault".into(),
+        (StopReason::Paused, _) => "paused by the person".into(),
+        (StopReason::WorkReady, _) => format!("work ready for it: {}", s.ready.join(", ")),
+        (StopReason::NothingLeft, _) => "nothing left to claim".into(),
+        (StopReason::Holding, _) => "finished with an item in hand".into(),
+        (StopReason::Waiting, _) => "waiting for more".into(),
+        (StopReason::Ended, _) => "ended".into(),
     }
 }
 
@@ -888,7 +934,7 @@ fn wait_of(p: &Project, l: &Loaded, seat: &str) -> Option<crate::supervise::Wait
 
 /// Why a seat's latest run stopped, with the log as given, as the
 /// supervisor's rules ask it (`crate::supervise::Stopped`).
-pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<&'static str> + '_ {
+pub fn stop_reason_in(p: &Project) -> impl Fn(&Loaded, &AgentName) -> Option<StopReason> + '_ {
     move |l, seat| stop_reason(p, l, &seat.0).map(|st| st.reason)
 }
 
@@ -1057,7 +1103,7 @@ fn shown_stop(
 /// the items it had at its stop wait for (`crate::hand::waits_on`).
 pub fn waiting_stop(w: &crate::supervise::Waiting, seat: &AgentName) -> Stopped {
     Stopped {
-        reason: "waiting",
+        reason: StopReason::Waiting,
         resets: None,
         ready: Vec::new(),
         waits_on: crate::hand::waits_on(&crate::supervise::hand_at_stop(w, seat), seat),
@@ -1095,7 +1141,7 @@ fn run_stop(
 /// for, its role's work and then what its items wait for, or why it
 /// stopped.
 pub fn stop_said(st: &Stopped, role: Role) -> String {
-    if st.reason == "waiting" {
+    if st.reason == StopReason::Waiting {
         let all: Vec<String> = std::iter::once(crate::wait::waits_for(role).to_owned())
             .chain(st.waits_on.iter().cloned())
             .collect();
@@ -1300,19 +1346,23 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
     };
     let then = s.next.as_ref().map_or(String::new(), |next| {
         match s.stopped.as_ref().map(|st| st.reason) {
-            Some("usage_limit") => format!("; `{next}` once the limit resets"),
-            Some("setup_fault") => {
+            Some(StopReason::UsageLimit) => format!("; `{next}` once the limit resets"),
+            Some(StopReason::SetupFault) => {
                 format!("; `ris status` says what is missing: allow it in [runner], then `{next}`")
             }
-            Some("work_ready") => format!("; {}", work_ready_next(&s.seat, next)),
-            Some("nothing_left") => format!("; `{next}` once there is more for it"),
-            Some("holding") => format!("; `{next}` starts it again to finish what it holds"),
-            Some("waiting") => format!("; it starts again by itself, or `{next}` starts it now"),
-            Some("ended") => format!(
+            Some(StopReason::WorkReady) => format!("; {}", work_ready_next(&s.seat, next)),
+            Some(StopReason::NothingLeft) => format!("; `{next}` once there is more for it"),
+            Some(StopReason::Holding) => {
+                format!("; `{next}` starts it again to finish what it holds")
+            }
+            Some(StopReason::Waiting) => {
+                format!("; it starts again by itself, or `{next}` starts it now")
+            }
+            Some(StopReason::Ended) => format!(
                 "; `ris logs {}` shows how it ended, `{next}` starts it again",
                 s.seat
             ),
-            _ => format!("; `{next}`"),
+            Some(StopReason::Paused) | None => format!("; `{next}`"),
         }
     });
     format!("{name}{state}{then}")
@@ -1472,7 +1522,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         )
     });
     let next = match (s.stopped.as_ref().map(|st| st.reason), &s.next) {
-        (Some("work_ready"), Some(next)) => Some(format!(
+        (Some(StopReason::WorkReady), Some(next)) => Some(format!(
             "\n{:<10} next: {}",
             "",
             work_ready_next(&s.seat, next)
