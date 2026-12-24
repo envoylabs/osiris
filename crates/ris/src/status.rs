@@ -225,10 +225,11 @@ pub struct Stopped {
     pub waits_on: Vec<String>,
 }
 
-/// Why a seat's run stopped. Its word (`as_str`) is how it is printed
-/// and how it is written in JSON, so a reason is matched by its variant
-/// and its word is stated only here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why a seat's run stopped. In JSON it is written as its variant's
+/// name in snake case (`usage_limit`, `work_ready`); a reason is matched
+/// by its variant, never by that word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StopReason {
     /// The agent tool's usage limit was reached.
     UsageLimit,
@@ -246,28 +247,6 @@ pub enum StopReason {
     Ended,
     /// The supervisor, which is alive, will start it again.
     Waiting,
-}
-
-impl StopReason {
-    /// The reason's word, as it is printed and serialised.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StopReason::UsageLimit => "usage_limit",
-            StopReason::SetupFault => "setup_fault",
-            StopReason::Paused => "paused",
-            StopReason::WorkReady => "work_ready",
-            StopReason::NothingLeft => "nothing_left",
-            StopReason::Holding => "holding",
-            StopReason::Ended => "ended",
-            StopReason::Waiting => "waiting",
-        }
-    }
-}
-
-impl Serialize for StopReason {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.as_str())
-    }
 }
 
 /// Why a seat stopped, the first that holds: the agent tool's usage
