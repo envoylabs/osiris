@@ -68,6 +68,17 @@ pub fn commit(dir: &Path, name: &str) -> Result<String, String> {
     )
 }
 
+/// The full hash of the commit at the tip of the branch `name` in the
+/// repository at `dir`; an error where it has no branch of that name.
+pub fn branch_tip(dir: &Path, name: &str) -> Result<String, String> {
+    commit(dir, &format!("refs/heads/{name}"))
+}
+
+/// Whether the repository at `dir` has a branch of this name.
+pub fn branch_exists(dir: &Path, name: &str) -> bool {
+    branch_tip(dir, name).is_ok()
+}
+
 /// The branch checked out in `dir`, or `HEAD` where it is on none.
 pub fn current_branch(dir: &Path) -> Result<String, String> {
     git(dir, &["rev-parse", "--abbrev-ref", "HEAD"])

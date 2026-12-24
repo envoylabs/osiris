@@ -509,16 +509,7 @@ pub fn phase_branch(p: &Project, l: &Loaded) -> Option<String> {
         return None;
     }
     let name = l.phase_branch(l.state.open_phase()?);
-    git(
-        &p.root,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{name}"),
-        ],
-    )?;
-    Some(name)
+    crate::git::branch_exists(&p.root, &name).then_some(name)
 }
 
 /// The branch a merge from a worktree lands on: the phase's branch,

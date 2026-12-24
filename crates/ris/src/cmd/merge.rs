@@ -496,8 +496,7 @@ fn merge_from_worktree(
     let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load_after(&appended)?;
     let phase = ris::status::landing_branch(p, &l)?;
-    let old =
-        git(&p.root, &["rev-parse", &format!("refs/heads/{phase}")]).map_err(CliError::Other)?;
+    let old = super::git::branch_tip(&p.root, &phase).map_err(CliError::Other)?;
     // What the rebase would meet is found before it starts, so a merge
     // that cannot go through leaves the worktree as it was. A branch
     // already on top of the phase branch has nothing to rebase.

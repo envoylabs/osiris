@@ -1375,7 +1375,7 @@ const CHECKOUT: &str = "HEAD";
 /// The commit at the tip of `branch`, with the branch as what names
 /// it, while the branch exists.
 fn branch_tip(dir: &Path, branch: &str) -> Option<(String, String)> {
-    let tip = crate::git::commit(dir, &format!("refs/heads/{branch}")).ok()?;
+    let tip = crate::git::branch_tip(dir, branch).ok()?;
     Some((tip, branch.to_owned()))
 }
 

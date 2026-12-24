@@ -24,7 +24,7 @@
 
 use std::path::Path;
 
-use crate::git::{commit, git, git_bytes, git_fed, is_ancestor, short};
+use crate::git::{branch_tip, commit, git, git_bytes, git_fed, is_ancestor, short};
 
 /// How the phase's work reached the main line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,9 +105,9 @@ fn patch_id(dir: &Path, from: &str, to: &str) -> Option<String> {
 /// branch's tip, nothing in git says where the phase's work starts, and
 /// the first of them on the branch does.
 pub fn find(dir: &Path, main: &str, branch: &str, merged: &[String]) -> Result<Found, String> {
-    let tip = commit(dir, &format!("refs/heads/{branch}"))
+    let tip = branch_tip(dir, branch)
         .map_err(|_| format!("the branch {branch} is not in this repository"))?;
-    let head = commit(dir, &format!("refs/heads/{main}"))
+    let head = branch_tip(dir, main)
         .map_err(|_| format!("the main line {main} is not in this repository"))?;
     if is_ancestor(dir, &tip, &head) {
         return Ok(reachable(dir, &tip, &head, merged));

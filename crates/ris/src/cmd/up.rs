@@ -938,12 +938,11 @@ fn hand_back_conflict(
     ) else {
         return fallback("its commits could not be read".to_owned());
     };
-    let short = |c: &str| c.chars().take(12).collect::<String>();
-    let kept = format!("{seat}-kept-{}", short(&head));
+    let kept = format!("{seat}-kept-{}", ris::git::short(&head));
     // The name carries the head, so a branch already there under it from
     // an earlier run holds these same commits.
     let made = git(dir, &["branch", &kept, &head]).is_ok()
-        || git(dir, &["rev-parse", &format!("refs/heads/{kept}")]).ok() == Some(head.clone());
+        || super::git::branch_tip(dir, &kept).ok() == Some(head.clone());
     if !made {
         return fallback(format!("the branch {kept} could not be made to keep them"));
     }
@@ -964,7 +963,7 @@ fn hand_back_conflict(
         Some(i) => format!("`ris done {i}`, which hands it over"),
         None => "`ris done` the item, which hands it over".to_owned(),
     };
-    let range = format!("{}..{kept}", short(&fork));
+    let range = format!("{}..{kept}", ris::git::short(&fork));
     let body = format!(
         "ris up moved your worktree to {phase}: your commits conflict with it (in {in_files}), \
          and it changed a rules file your sandbox cannot write, so you could not rebase. Your \

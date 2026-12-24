@@ -7,8 +7,9 @@ use ris::project::CliError;
 
 /// Run git in `dir`, as the library runs it (`ris::git::git`).
 pub(crate) use ris::git::git;
-/// The branch checked out, and ancestry, as the library asks them.
-pub(super) use ris::git::{current_branch, is_ancestor};
+/// The branch checked out, a branch's tip and ancestry, as the library
+/// asks them.
+pub(super) use ris::git::{branch_exists, branch_tip, current_branch, is_ancestor};
 
 pub(super) fn head(dir: &Path) -> Result<String, String> {
     git(dir, &["rev-parse", "HEAD"])
@@ -33,20 +34,6 @@ pub(super) fn item_trailer(dir: &Path, commit: &str) -> Option<String> {
         ],
     )
     .ok()
-}
-
-/// Whether the repository of `dir` has a branch of this name.
-pub(crate) fn branch_exists(dir: &Path, name: &str) -> bool {
-    git(
-        dir,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{name}"),
-        ],
-    )
-    .is_ok()
 }
 
 /// The rules files (`ris::adapter::rules_files`, from the top of the
