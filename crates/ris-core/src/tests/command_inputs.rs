@@ -1,4 +1,7 @@
-//! Deterministic inputs for commands applied in memory or to SQLite.
+//! Deterministic inputs for commands applied in memory or to SQLite,
+//! shared by the command tests and the fold benchmark
+//! (`crates/ris-core/benches/fold.rs`), which include this file by path:
+//! what it names comes from the module that includes it.
 
 use super::{Policy, Salt, Text};
 
