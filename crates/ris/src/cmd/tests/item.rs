@@ -148,6 +148,7 @@ fn a_seat_at_its_threshold_is_shown_held_back_only_with_nothing_in_hand() {
             resets_at: None,
             ended_at: None,
             held_back_until: None,
+            unreachable: false,
         },
     );
     let reason = |p: &ris::project::Project| {

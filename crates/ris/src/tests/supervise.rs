@@ -60,6 +60,24 @@ fn run_stop(p: &Project, seat: &str) {
 /// Record the stop of `seat`'s run, with the time its usage limit
 /// resets where `resets_at` gives one.
 fn run_stop_resetting(p: &Project, seat: &str, resets_at: Option<u64>) {
+    run_stop_as(p, seat, resets_at, false);
+}
+
+/// Record the stop of `seat`'s run as one that ended because its agent
+/// tool could not reach its service, and give the time of that stop as
+/// the log has it.
+fn run_stop_unreachable(p: &Project, seat: &str) -> u64 {
+    run_stop_as(p, seat, None, true);
+    let l = p.load().unwrap();
+    l.event(latest_stop(&l.log, &name(seat)).unwrap())
+        .unwrap()
+        .at
+}
+
+/// Record the stop of `seat`'s run with what a stop records of how its
+/// run ended: `resets_at` and `unreachable`, as `Command::RunStop` takes
+/// them.
+fn run_stop_as(p: &Project, seat: &str, resets_at: Option<u64>, unreachable: bool) {
     run(
         p,
         &Command::RunStop {
@@ -70,6 +88,7 @@ fn run_stop_resetting(p: &Project, seat: &str, resets_at: Option<u64>) {
             resets_at,
             ended_at: None,
             held_back_until: None,
+            unreachable,
         },
     )
     .unwrap();
@@ -217,6 +236,47 @@ fn limit_plan(
     wait_for_work: bool,
     working: bool,
 ) -> Plan {
+    plan_at(
+        p,
+        happened,
+        now,
+        wait_for_work,
+        working,
+        StopReason::UsageLimit,
+    )
+}
+
+/// The plan at `now` for a log that holds rook's run stopped because its
+/// agent tool could not reach its service, with the rest as
+/// [`limit_plan`] takes it.
+fn reach_plan(
+    p: &Project,
+    happened: Happened,
+    now: u64,
+    wait_for_work: bool,
+    working: bool,
+) -> Plan {
+    plan_at(
+        p,
+        happened,
+        now,
+        wait_for_work,
+        working,
+        StopReason::Unreachable,
+    )
+}
+
+/// The plan at `now` for the log as `p` holds it, rook's latest run
+/// having stopped for `stopped`, every run's process alive, with
+/// `wait_for_work` and whether rook's work runs (`working`) as given.
+fn plan_at(
+    p: &Project,
+    happened: Happened,
+    now: u64,
+    wait_for_work: bool,
+    working: bool,
+    stopped: StopReason,
+) -> Plan {
     plan(
         &p.load().unwrap(),
         &rook(),
@@ -224,12 +284,17 @@ fn limit_plan(
         SpotScope::Off,
         happened,
         &Looks {
-            stopped: &|_, _| Some(StopReason::UsageLimit),
+            stopped: &|_, _| Some(stopped),
             working: &|_| working,
             now,
             ..QUIET
         },
     )
+}
+
+/// What a duration is in the log's milliseconds.
+fn millis(wait: Duration) -> u64 {
+    u64::try_from(wait.as_millis()).unwrap()
 }
 
 /// rook's run started and stopped on its usage limit, which resets an
@@ -310,7 +375,163 @@ fn a_reset_no_later_than_its_stop_is_read_as_none() {
     let plan = limit_plan(&p, Happened::Log, u64::MAX, true, false);
     assert!(plan.acts.is_empty());
     assert!(plan.end);
-    assert_eq!(limit_reset(&p.load().unwrap(), &name("rook"), true), None);
+    assert_eq!(restart(&p.load().unwrap(), &name("rook"), true), None);
+}
+
+#[test]
+fn a_seat_whose_tool_could_not_reach_its_service_is_started_again_after_a_wait() {
+    let p = project("reach-again");
+    run_start(&p, "rook");
+    let stop = run_stop_unreachable(&p, "rook");
+    let due = stop + millis(REACH_FIRST);
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true),
+        Some(Restart {
+            at: due,
+            rule: Rule::Reach
+        })
+    );
+    for happened in [Happened::Log, Happened::Time] {
+        // A second before: nothing yet, a look again when the wait is
+        // over, and the supervisor does not end.
+        let before = reach_plan(&p, happened, due - 1000, true, false);
+        assert!(before.acts.is_empty(), "{happened:?}");
+        assert_eq!(
+            before.look_again,
+            Some(Duration::from_secs(1)),
+            "{happened:?}"
+        );
+        assert!(!before.end, "{happened:?}");
+        // When the wait is over, and after it, the seat is started.
+        for now in [due, due + 1] {
+            assert_eq!(
+                reach_plan(&p, happened, now, true, false).acts,
+                start(Rule::Reach),
+                "{happened:?} at {now}"
+            );
+        }
+    }
+    // Started, it is running and not started again for the same stop.
+    run_start(&p, "rook");
+    assert!(
+        reach_plan(&p, Happened::Log, due, true, false)
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_wait_after_each_run_in_a_row_that_reached_nothing_doubles_to_the_longest() {
+    assert_eq!(reach_wait(0), None);
+    assert_eq!(reach_wait(1), Some(REACH_FIRST));
+    assert_eq!(reach_wait(2), Some(REACH_FIRST * 2));
+    assert_eq!(reach_wait(5), Some(REACH_FIRST * 16));
+    // The sixth would be 32 times the first, which is past the longest.
+    assert!(REACH_FIRST * 32 > REACH_LONGEST);
+    assert_eq!(reach_wait(6), Some(REACH_LONGEST));
+    assert_eq!(reach_wait(REACH_ATTEMPTS), Some(REACH_LONGEST));
+    assert_eq!(reach_wait(REACH_ATTEMPTS + 1), None);
+    assert_eq!(reach_wait(u32::MAX), None);
+
+    // From the log: the second such run in a row waits twice the first.
+    let p = project("reach-longer");
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    run_start(&p, "rook");
+    let second = run_stop_unreachable(&p, "rook");
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true).map(|r| r.at),
+        Some(second + millis(REACH_FIRST * 2))
+    );
+}
+
+#[test]
+fn a_run_that_ended_another_way_is_not_started_again_and_ends_the_row() {
+    let p = project("reach-other");
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    // The next run reaches its service and stops as any run does: this
+    // rule starts nothing after it.
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    assert_eq!(restart(&p.load().unwrap(), &name("rook"), true), None);
+    let plan = plan_at(&p, Happened::Log, u64::MAX, true, false, StopReason::Error);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+    // A run after it that reaches nothing is the first of its row.
+    run_start(&p, "rook");
+    let stop = run_stop_unreachable(&p, "rook");
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true).map(|r| r.at),
+        Some(stop + millis(REACH_FIRST))
+    );
+}
+
+#[test]
+fn past_its_attempts_a_seat_waits_for_the_person_whose_ris_up_gives_them_anew() {
+    let p = project("reach-bound");
+    for _ in 0..REACH_ATTEMPTS {
+        run_start(&p, "rook");
+        run_stop_unreachable(&p, "rook");
+    }
+    // The last run that is followed by another.
+    assert!(restart(&p.load().unwrap(), &name("rook"), true).is_some());
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    assert_eq!(restart(&p.load().unwrap(), &name("rook"), true), None);
+    let plan = reach_plan(&p, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert_eq!(plan.look_again, None);
+    assert!(plan.end);
+    // The person brings the seat up, and its run reaches nothing again:
+    // the first of a new row.
+    person(&p, up, "rook");
+    run_start(&p, "rook");
+    let stop = run_stop_unreachable(&p, "rook");
+    assert_eq!(
+        restart(&p.load().unwrap(), &name("rook"), true),
+        Some(Restart {
+            at: stop + millis(REACH_FIRST),
+            rule: Rule::Reach
+        })
+    );
+}
+
+#[test]
+fn a_service_not_reached_starts_no_seat_where_a_limit_s_reset_would_not() {
+    let p = project("reach-no-wait");
+    run_start(&p, "rook");
+    run_stop_unreachable(&p, "rook");
+    // Without the wait for work.
+    let plan = reach_plan(&p, Happened::Log, u64::MAX, false, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+    // While its work runs, at any look.
+    for happened in [Happened::Log, Happened::Time] {
+        assert!(
+            reach_plan(&p, happened, u64::MAX, true, true)
+                .acts
+                .is_empty(),
+            "{happened:?}"
+        );
+    }
+
+    let paused = project("reach-paused");
+    run_start(&paused, "rook");
+    run_stop_unreachable(&paused, "rook");
+    person(&paused, pause, "rook");
+    person(&paused, resume, "rook");
+    let plan = reach_plan(&paused, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+
+    let closed = project("reach-closed");
+    run_start(&closed, "rook");
+    run_stop_unreachable(&closed, "rook");
+    run(&closed, &Command::PhaseClose).unwrap();
+    let plan = reach_plan(&closed, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
 }
 
 #[test]
@@ -328,12 +549,16 @@ fn a_run_stopped_while_its_seat_held_back_is_started_again_when_the_hold_ends() 
             resets_at: None,
             ended_at: None,
             held_back_until: Some(until),
+            unreachable: false,
         },
     )
     .unwrap();
     assert_eq!(
-        limit_reset(&p.load().unwrap(), &name("rook"), true),
-        Some(until)
+        restart(&p.load().unwrap(), &name("rook"), true),
+        Some(Restart {
+            at: until,
+            rule: Rule::LimitReset
+        })
     );
     let before = limit_plan(&p, Happened::Time, until - 60_000, true, false);
     assert!(before.acts.is_empty());

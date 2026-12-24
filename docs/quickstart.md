@@ -659,8 +659,8 @@ open phase has items it could claim, which it names, with `ris logs
 with an item in hand, paused by the person, a setup fault, the agent
 tool's usage limit (with the time it resets, when the tool says), cut
 off before the agent tool reported a result (killed, or the tool did
-not start), or an error the agent tool reported, read from how its last
-run ended. Beneath that it shows the last line of the run: the start of
+not start), a service its agent tool could not reach, or another error
+the agent tool reported, read from how its last run ended. Beneath that it shows the last line of the run: the start of
 what the seat last said, in quotes, or what it last did. It says too
 whether anything starts the seat again: a seat that waits for more
 starts again by itself while `ris up`'s supervisor runs; any other
@@ -674,6 +674,21 @@ the seat again once that time comes, while `[runner] wait_for_work` is
 on, and `ris status` and `ris summary` say when, in UTC. Otherwise
 they say to start it after the reset: run `ris up <seat>` then. On
 restart it reads `ris inbox` and continues from its worktree.
+
+If a seat's run ends because its agent tool could not reach its
+service (the network was down, or the machine woke without one), the
+claim and uncommitted edits stay with the seat as well, and `ris
+status` names that end. While `[runner] wait_for_work` is on, the
+supervisor starts the seat again a minute later. ris does not test the
+network itself: the new run is the attempt, since only the agent tool
+knows how its service is reached. A run that cannot reach it ends the
+same way, and the next start waits twice as long, up to thirty minutes
+between starts. After 25 such runs in a row, which is ten hours of
+waiting, nothing starts the seat by itself; `ris up <seat>` starts it,
+and its attempts begin again. `ris status` and `ris summary` say when
+the next start is, in UTC. Claude Code's runs are read this way; a run
+of the OpenAI CLI that could not reach its service is shown as an
+error, and is started again with `ris up <seat>`.
 
 The edits it had not committed are also kept where another seat can
 reach them. When the run ends on the limit with an item claimed, ris

@@ -260,8 +260,9 @@ pub struct Stopped {
     /// `nothing_left`, `holding` (it finished with an item in hand: one
     /// it claimed, or one it finished that has not merged), `no_result`
     /// (its run was cut off before the agent tool reported a result:
-    /// killed, or the tool did not start), `error` (the agent tool
-    /// reported an error), `waiting` while the supervisor, which is
+    /// killed, or the tool did not start), `unreachable` (the agent tool
+    /// could not reach its service), `error` (the agent tool reported an
+    /// error of another kind), `waiting` while the supervisor, which is
     /// alive, will start it again once there is more for its role, or
     /// `held_back` while a usage window is at the share the person set
     /// for the seat (`held_back` gives the windows).
@@ -283,11 +284,12 @@ pub struct Stopped {
     /// not a reading taken now. Null where the log records no stop of
     /// that run, and for any other reason.
     pub said_at: Option<u64>,
-    /// For `usage_limit` and `held_back`: when the supervisor, which is
-    /// alive, starts the seat again, its limit having reset, in
-    /// milliseconds since the Unix epoch (`crate::supervise::limit_reset`);
-    /// null where nothing starts it again by itself, and for any other
-    /// reason.
+    /// For `usage_limit`, `held_back` and `unreachable`: when the
+    /// supervisor, which is alive, starts the seat again, in milliseconds
+    /// since the Unix epoch (`crate::supervise::restart`): for a usage
+    /// limit or a seat held back, when the limit resets, and for a
+    /// service not reached, when the seat's next run tries it again; null
+    /// where nothing starts it again by itself, and for any other reason.
     pub restarts_at: Option<u64>,
     /// For `work_ready`: the open phase's items the seat could claim
     /// now, in id order; empty for any other reason.
@@ -389,7 +391,9 @@ pub enum StopReason {
     /// Its run was cut off before the agent tool reported a result:
     /// killed, or the tool did not start.
     NoResult,
-    /// The agent tool reported an error.
+    /// The agent tool could not reach its service.
+    Unreachable,
+    /// The agent tool reported an error of another kind.
     Error,
     /// The supervisor, which is alive, will start it again.
     Waiting,
@@ -409,7 +413,8 @@ pub enum StopReason {
 /// normally with an item in hand (`State::in_hand`), which is `holding`,
 /// since that item is the seat's to carry to its merge; and otherwise
 /// as the run ended: `no_result` where the tool reported no result,
-/// `error` where it reported an error. The stop has no last line;
+/// `unreachable` where it could not reach its service, `error` where it
+/// reported an error of another kind. The stop has no last line;
 /// [`stop_of`] gives it one from the run's file.
 pub fn stopped(
     end: crate::runner::RunEnd,
@@ -427,6 +432,7 @@ pub fn stopped(
         RunEnd::Finished if !claimable.is_empty() => (StopReason::WorkReady, None),
         RunEnd::Finished => (StopReason::NothingLeft, None),
         RunEnd::NoResult => (StopReason::NoResult, None),
+        RunEnd::Unreachable => (StopReason::Unreachable, None),
         RunEnd::Error => (StopReason::Error, None),
     };
     let ready = if reason == StopReason::WorkReady {
@@ -471,6 +477,7 @@ fn reason_words(
         StopReason::NothingLeft => "nothing left to claim".into(),
         StopReason::Holding => "finished with an item in hand".into(),
         StopReason::NoResult => "cut off before its agent tool reported a result".into(),
+        StopReason::Unreachable => "its agent tool could not reach its service".into(),
         StopReason::Error => "its agent tool reported an error".into(),
         StopReason::Waiting => "waiting for more".into(),
         // Its words are worked out from the windows that hold it
@@ -1323,7 +1330,7 @@ pub fn supervisor_line(s: &Supervisor) -> String {
 /// A stopped seat's stop as shown: `waiting` while the supervisor is
 /// alive (`supervised`) and will start it again ([`wait_of`]), with the
 /// last line of the run that stopped, and otherwise as its run ended,
-/// with when the supervisor starts it again once its usage limit resets
+/// with when the supervisor starts it again by what its stop records
 /// ([`restart_of`]); either way `held_back` in its place while the seat
 /// holds back near its usage limit (`Stopped::held_back`) with no item in
 /// hand: one with an item in hand is started to finish it as any seat
@@ -1359,13 +1366,14 @@ fn shown_stop(
     })
 }
 
-/// When the supervisor starts `seat` again once its usage limit resets,
-/// with the log as `l` holds it: where the seat is one the supervisor
-/// starts, by the supervisor's rule (`crate::supervise::limit_reset`)
-/// under the project's configuration.
+/// When the supervisor starts `seat` again by what its latest stop
+/// records (its usage limit's reset, or that its service was not
+/// reached), with the log as `l` holds it: where the seat is one the
+/// supervisor starts, by the supervisor's rules
+/// (`crate::supervise::restart`) under the project's configuration.
 fn restart_of(p: &Project, l: &Loaded, seat: &str) -> Option<u64> {
     let seat = supervised_seat(p, seat)?;
-    crate::supervise::limit_reset(l, &seat.name, p.config.runner.wait_for_work)
+    crate::supervise::restart(l, &seat.name, p.config.runner.wait_for_work).map(|r| r.at)
 }
 
 /// The stop shown for `seat` while it waits (`w`): `waiting`, with what
@@ -1627,8 +1635,9 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
 
 /// What starts `seat` again, stopped as `st` says, `next` being the
 /// command that starts it: for a seat that waits, that it starts again
-/// by itself, and for one stopped on its usage limit that the supervisor
-/// starts again, when; for any other stop, that nothing does, since no
+/// by itself, and for one stopped on its usage limit or for a service
+/// not reached that the supervisor starts again, when; for any other
+/// stop, that nothing does, since no
 /// process waits for it (`crate::wait::waits_after` and [`shown_stop`]),
 /// and what to do before `next` where something comes first.
 fn next_said(seat: &str, st: &Stopped, next: &str) -> String {
@@ -1662,6 +1671,16 @@ fn next_said(seat: &str, st: &Stopped, next: &str) -> String {
         (StopReason::Holding, _) => format!("`{next}` starts it again to finish what it holds"),
         (StopReason::NoResult, _) => {
             format!("`ris logs {seat}` shows where it was cut off, `{next}` starts it again")
+        }
+        (StopReason::Unreachable, Some(at)) => {
+            return format!(
+                "it starts again by itself at {}, to try its service again, or `{next}` starts \
+                 it now",
+                clock(at)
+            );
+        }
+        (StopReason::Unreachable, None) => {
+            format!("`{next}` once its agent tool's service can be reached")
         }
         (StopReason::Error, _) => {
             format!("`ris logs {seat}` shows the error, `{next}` starts it again")

@@ -310,6 +310,10 @@ pub enum Structure {
     /// the threshold the person set for the seat), when the last window
     /// that held it resets, in the same unit; absent otherwise, and on
     /// events written before it existed, which keep their hash.
+    /// `unreachable` says that the run ended because its agent tool
+    /// could not reach its service, as the tool's adapter read the run's
+    /// result; left out where it did not, and read as not so on events
+    /// written before it existed, which keep their hash.
     RunStopped {
         seat: AgentName,
         status: Option<i32>,
@@ -319,6 +323,8 @@ pub enum Structure {
         ended_at: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held_back_until: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreachable: bool,
     },
     /// What a seat's run used, as its agent tool reported it, written
     /// with the `RunStopped` of a run whose output reports any use.

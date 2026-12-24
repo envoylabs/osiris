@@ -338,6 +338,7 @@ fn a_stop_for_another_reason_carries_no_time() {
         StopReason::NothingLeft,
         StopReason::Holding,
         StopReason::NoResult,
+        StopReason::Unreachable,
         StopReason::Error,
         StopReason::Waiting,
     ] {
@@ -370,6 +371,7 @@ fn a_run_s_stop_time_is_its_latest_stop_after_its_latest_start() {
         resets_at: None,
         ended_at: None,
         held_back_until: None,
+        unreachable: false,
     };
     let never = loaded([open("limits")]);
     assert_eq!(stopped_at(&never, &seat("rook")), None);
@@ -411,6 +413,7 @@ fn a_stop_recorded_late_is_dated_at_its_run_s_end() {
         resets_at: None,
         ended_at: Some(ended),
         held_back_until: None,
+        unreachable: false,
     };
     let l = after(loaded([open("limits")]), [start, late]);
     let recorded = crate::supervise::latest_stop(&l.log, &seat("rook"))
@@ -475,6 +478,20 @@ fn a_stop_s_reason_is_the_first_that_holds() {
     assert_eq!(
         reason(RunEnd::Error, false, false, false),
         StopReason::Error
+    );
+    // A service not reached is told apart from an error, held item or
+    // not; a setup fault or a pause still comes first.
+    assert_eq!(
+        reason(RunEnd::Unreachable, false, false, true),
+        StopReason::Unreachable
+    );
+    assert_eq!(
+        reason(RunEnd::Unreachable, false, false, false),
+        StopReason::Unreachable
+    );
+    assert_eq!(
+        reason(RunEnd::Unreachable, false, true, false),
+        StopReason::Paused
     );
     // Only the limit carries a reset time.
     assert_eq!(
@@ -594,6 +611,11 @@ fn a_stopped_seat_says_why_beside_it() {
             StopReason::NoResult,
             "cut off before its agent tool reported a result",
             "`ris logs rook` shows where it was cut off, `ris up rook` starts it again",
+        ),
+        (
+            StopReason::Unreachable,
+            "its agent tool could not reach its service",
+            "`ris up rook` once its agent tool's service can be reached",
         ),
         (
             StopReason::Error,
@@ -1232,6 +1254,23 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         "rook       stopped: usage limit, resets Dec 12th, 2026 9:00 AM UTC, idle; it starts \
          again by itself once its limit resets, at 2026-12-12 09:00 UTC, or `ris up rook` \
          starts it now"
+    );
+
+    // Stopped because its tool could not reach its service, which the
+    // supervisor starts it again from to try once more: when, in UTC.
+    let unreachable = Stopped::new(StopReason::Unreachable, None, Vec::new(), Vec::new(), None);
+    let s = SummarySeat {
+        stopped: Some(Stopped {
+            restarts_at: Some(1_797_066_000_000),
+            ..unreachable
+        }),
+        ..seat(None)
+    };
+    assert_eq!(
+        summary_line(&s),
+        "rook       stopped: its agent tool could not reach its service, idle; it starts again \
+         by itself at 2026-12-12 09:00 UTC, to try its service again, or `ris up rook` starts \
+         it now"
     );
 }
 

@@ -138,6 +138,7 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
             resets_at: None,
             ended_at: None,
             held_back_until: None,
+            unreachable: false,
         },
     ]);
 

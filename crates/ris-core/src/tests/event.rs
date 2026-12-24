@@ -86,6 +86,34 @@ fn sample_log() -> Vec<Event> {
         })
 }
 
+/// A stop of a run that reached its service is written as it was before
+/// `unreachable` existed, so such an event keeps its hash, and one
+/// written then is read as not unreachable; only a run that could not
+/// reach its service writes the key.
+#[test]
+fn a_run_s_stop_writes_unreachable_only_where_it_holds() {
+    let stop = |unreachable| Structure::RunStopped {
+        seat: AgentName("heron".into()),
+        status: Some(1),
+        resets_at: None,
+        ended_at: None,
+        held_back_until: None,
+        unreachable,
+    };
+    let before = serde_json::json!({"event": "run_stopped", "seat": "heron", "status": 1});
+    assert_eq!(serde_json::to_value(stop(false)).unwrap(), before);
+    assert_eq!(
+        serde_json::from_value::<Structure>(before).unwrap(),
+        stop(false)
+    );
+    let unreachable = serde_json::to_value(stop(true)).unwrap();
+    assert_eq!(unreachable["unreachable"], true);
+    assert_eq!(
+        serde_json::from_value::<Structure>(unreachable).unwrap(),
+        stop(true)
+    );
+}
+
 #[test]
 fn every_kind_this_build_writes_is_known_and_no_other() {
     for e in sample_log() {

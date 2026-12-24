@@ -650,20 +650,22 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
     std::fs::write(ris::runner::run_file(&runs, "heron", started), output).unwrap();
     // The stop as the run's process records it, from that output.
     let reads = ris::adapter::named(Some("claude")).unwrap();
-    let resets_at = super::run_resets(reads, &ris::runner::run_file(&runs, "heron", started));
-    assert_eq!(resets_at, Some(reset_seconds * 1000));
-    own::run(
-        &p,
-        &Command::RunStop {
-            seat: heron.clone(),
-            actor: Actor::Person,
-            status: Some(1),
-            usage: None,
-            resets_at,
-            ended_at: None,
-            held_back_until: None,
-        },
+    let end = super::run_end(reads, &ris::runner::run_file(&runs, "heron", started));
+    let stop = super::stop(
+        heron.clone(),
+        &Actor::Person,
+        Some(1),
+        None,
+        end.as_ref(),
+        None,
+        None,
     );
+    assert!(matches!(
+        stop,
+        Command::RunStop { resets_at, unreachable: false, .. }
+            if resets_at == Some(reset_seconds * 1000)
+    ));
+    own::run(&p, &stop);
     let heron_now = |p: &ris::project::Project| {
         ris::status::seats(p, &p.load().unwrap())
             .into_iter()
@@ -684,6 +686,92 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
     assert!(
         ris::status::supervisor(&p, &p.load().unwrap()).due,
         "a seat waits for its limit, which only a supervisor acts on"
+    );
+}
+
+/// A run that ended because its agent tool could not reach its service
+/// has its stop recorded as such, from what its run file holds, and
+/// `ris status` then names that end and, while the supervisor is alive,
+/// when the seat is started again to try once more; with none alive,
+/// nothing starts it.
+#[test]
+fn a_run_that_reached_no_service_is_recorded_so_and_shown_with_its_next_start() {
+    use crate::cmd::own;
+    use ris::status::StopReason;
+    use ris_core::command::Command;
+    use ris_core::event::Structure;
+    use ris_core::ids::{Actor, AgentName};
+    let p = own::project("seat-unreachable");
+    own::open(&p, "unreachable");
+    let heron = AgentName("heron".to_owned());
+    let runner = p.text("runner", "claude").unwrap();
+    own::run(
+        &p,
+        &Command::RunStart {
+            seat: heron.clone(),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+        },
+    );
+    let l = p.load().unwrap();
+    let started = l.state.running[&heron];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    // The run's output as Claude Code ends a run whose service it could
+    // not reach, after its own retries.
+    let output = [
+        serde_json::json!({"type": "system", "subtype": "api_retry", "attempt": 10,
+            "max_retries": 10}),
+        serde_json::json!({"type": "result", "subtype": "success", "is_error": true,
+            "api_error_status": null, "api_error": "connection_failed",
+            "result": "API Error: Can't reach the API server"}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    std::fs::write(ris::runner::run_file(&runs, "heron", started), output).unwrap();
+    // The stop as it is recorded for a run whose process is gone, from
+    // that output.
+    own::run(&p, &super::gone_stop(&p, &l, &Actor::Person, "heron", None));
+    let l = p.load().unwrap();
+    let stop = l
+        .event(ris::supervise::latest_stop(&l.log, &heron).unwrap())
+        .unwrap();
+    assert!(matches!(
+        stop.structure,
+        Structure::RunStopped {
+            unreachable: true,
+            resets_at: None,
+            ..
+        }
+    ));
+    let heron_now = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .unwrap()
+    };
+
+    let lock = ris::status::supervisor_lock_file(&p);
+    let held = ris::lock::own(&lock).unwrap().unwrap();
+    let supervised = heron_now(&p).stopped.unwrap();
+    assert_eq!(supervised.reason, StopReason::Unreachable);
+    assert_eq!(
+        supervised.words,
+        "its agent tool could not reach its service"
+    );
+    let first = u64::try_from(ris::supervise::REACH_FIRST.as_millis()).unwrap();
+    assert_eq!(supervised.restarts_at, Some(stop.at + first));
+
+    ris::lock::let_go(held).unwrap();
+    let alone = heron_now(&p).stopped.unwrap();
+    assert_eq!(alone.reason, StopReason::Unreachable);
+    assert_eq!(alone.restarts_at, None, "no supervisor starts it");
+    assert!(
+        ris::status::supervisor(&p, &p.load().unwrap()).due,
+        "a seat waits to try its service again, which only a supervisor acts on"
     );
 }
 

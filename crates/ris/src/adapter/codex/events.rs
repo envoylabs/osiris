@@ -290,7 +290,11 @@ pub fn script(line: &str) -> String {
 /// Unknown: whether a usage limit arrives in `turn.failed` or in
 /// `error`, so both are read; how TIME is written, so it is kept as the
 /// tool wrote it; and whether one run is one turn, so the run's ending
-/// is its last turn's.
+/// is its last turn's. And what the tool prints when it cannot reach its
+/// service: no such run has been seen, and the documentation read for
+/// this module gives no sample of one, so such a run is read as an error
+/// of another kind (`RunEnd::Error`) and never as `RunEnd::Unreachable`,
+/// until its words are seen and recorded here.
 pub fn run_end(text: &str) -> RunEnd {
     let records: Vec<Value> = json_lines(text).collect();
     let Some(last) = records.iter().rev().find(|v| ends(v)) else {

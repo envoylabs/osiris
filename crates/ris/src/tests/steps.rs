@@ -50,6 +50,7 @@ fn stop(name: &str) -> Command {
         resets_at: None,
         ended_at: None,
         held_back_until: None,
+        unreachable: false,
     }
 }
 

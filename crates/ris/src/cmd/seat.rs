@@ -309,7 +309,7 @@ pub(crate) fn name_runners(p: &Project, actor: &Actor) -> Result<Output, CliErro
 /// `ris seat stopped`: record that a seat's agent stopped when its
 /// process is gone without ris seeing it end.
 pub(crate) fn stopped(p: &Project, actor: &Actor, seat: &str) -> Result<Output, CliError> {
-    p.run(&gone_stop(p, &p.load()?, actor, seat))?;
+    p.run(&gone_stop(p, &p.load()?, actor, seat, None))?;
     Ok(Output::of(
         format!("{seat} recorded as stopped"),
         &schema::SeatRef {
@@ -506,15 +506,7 @@ fn taken_over(
     let name = AgentName(seat.to_owned());
     let at = l.state.running.get(&name).copied();
     if at.is_some() && !ris::status::run_alive(p, seat) {
-        p.run(&Command::RunStop {
-            seat: name.clone(),
-            actor: actor.clone(),
-            status,
-            usage: gone_run_used(p, &l, seat),
-            resets_at: gone_run_resets(p, &l, seat),
-            ended_at: gone_run_ended(p, &l, seat),
-            held_back_until: held_back_until(p, seat),
-        })?;
+        p.run(&gone_stop(p, &l, actor, seat, status))?;
     }
     let started = at
         .or_else(|| ris::supervise::latest_start(&l.log, &name))
@@ -683,15 +675,15 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
     let started = passed_on(p, actor, &started, &name, &ran, end.as_ref());
     p.run_after(
         &started,
-        &Command::RunStop {
-            seat: name,
-            actor: actor.clone(),
+        &stop(
+            name,
+            actor,
             status,
             usage,
-            resets_at: resets(end.as_ref()),
-            ended_at: None,
-            held_back_until: held_back_until(p, seat),
-        },
+            end.as_ref(),
+            None,
+            held_back_until(p, seat),
+        ),
     )
     .map_err(|e| handed_on(e, seat, quiet, status))?;
     ris::lock::let_go(held)?;
@@ -818,15 +810,52 @@ pub(crate) fn start_of(seat: &str, outcome: Outcome, said: &str) -> Start {
     }
 }
 
-fn gone_stop(p: &Project, l: &ris::project::Loaded, actor: &Actor, seat: &str) -> Command {
+/// The stop of `seat`'s run, which the log `l` has as running and whose
+/// process is gone, having ended with `status` where that was seen: with
+/// what its run file says it used and how it ended, and when
+/// ([`gone_run_ended`]).
+fn gone_stop(
+    p: &Project,
+    l: &ris::project::Loaded,
+    actor: &Actor,
+    seat: &str,
+    status: Option<i32>,
+) -> Command {
+    stop(
+        AgentName(seat.to_owned()),
+        actor,
+        status,
+        gone_run_used(p, l, seat),
+        gone_run_end(p, l, seat).as_ref(),
+        gone_run_ended(p, l, seat),
+        held_back_until(p, seat),
+    )
+}
+
+/// The command that records the stop of `seat`'s run, which ended with
+/// `status`, used `usage` and ended as `end` says ([`run_end`]): the one
+/// place that says what a stop records of how its run ended, the reset
+/// of a usage limit ([`resets`]) and that the tool could not reach its
+/// service. `ended_at` and `held_back_until` are as `Command::RunStop`
+/// takes them.
+fn stop(
+    seat: AgentName,
+    actor: &Actor,
+    status: Option<i32>,
+    usage: Option<RunUsed>,
+    end: Option<&RunEnd>,
+    ended_at: Option<u64>,
+    held_back_until: Option<u64>,
+) -> Command {
     Command::RunStop {
-        seat: AgentName(seat.to_owned()),
+        seat,
         actor: actor.clone(),
-        status: None,
-        usage: gone_run_used(p, l, seat),
-        resets_at: gone_run_resets(p, l, seat),
-        ended_at: gone_run_ended(p, l, seat),
-        held_back_until: held_back_until(p, seat),
+        status,
+        usage,
+        resets_at: resets(end),
+        ended_at,
+        held_back_until,
+        unreachable: matches!(end, Some(RunEnd::Unreachable)),
     }
 }
 
@@ -848,7 +877,7 @@ pub(crate) fn record_gone_stop(
     l: &ris::project::Loaded,
     seat: &str,
 ) -> Result<(), CliError> {
-    match p.run(&gone_stop(p, l, actor, seat)) {
+    match p.run(&gone_stop(p, l, actor, seat, None)) {
         Ok(_) => Ok(()),
         // `l` was read before this: the run recorded its own stop since,
         // on its way out, and there is nothing left to record.
@@ -923,12 +952,6 @@ fn resets(end: Option<&RunEnd>) -> Option<u64> {
         Some(RunEnd::UsageLimit { resets_at, .. }) => *resets_at,
         _ => None,
     }
-}
-
-/// When the usage limit that stopped the run kept in `log` resets
-/// ([`resets`]), as `reads` reads its output.
-fn run_resets(reads: &dyn Adapter, log: &Path) -> Option<u64> {
-    resets(run_end(reads, log).as_ref())
 }
 
 /// What `seat` left unfinished in its worktree `dir` is kept, where its
@@ -1092,12 +1115,12 @@ fn gone_run_used(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<Ru
     run_used(p, reads, &file, &held_at_start(l, at))
 }
 
-/// When the usage limit that stopped the run of `seat` resets, for a
+/// How the run of `seat` that the log `l` says is running ended, for a
 /// stop recorded after its process is gone ([`gone_run_file`],
-/// [`run_resets`]).
-fn gone_run_resets(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<u64> {
+/// [`run_end`]).
+fn gone_run_end(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<RunEnd> {
     let (at, file) = gone_run_file(p, l, seat)?;
-    run_resets(gone_run_reader(p, l, seat, at)?, &file)
+    run_end(gone_run_reader(p, l, seat, at)?, &file)
 }
 
 /// When the run of `seat` that the log `l` says is running ended, for a

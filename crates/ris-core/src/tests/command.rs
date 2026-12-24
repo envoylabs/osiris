@@ -1599,6 +1599,7 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
         resets_at: None,
         ended_at: None,
         held_back_until: None,
+        unreachable: false,
     });
     assert_eq!(h.state.stop_at(&heron), Some(StopAt::Claim));
     assert!(h.state.finishing.is_empty());
@@ -1847,6 +1848,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         resets_at: None,
         ended_at: None,
         held_back_until: None,
+        unreachable: false,
     };
     let h = h.must(stop.clone());
     assert_eq!(h.answer(&stop), Err(Refusal::NotRunning(agent("rook"))));
@@ -2075,6 +2077,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         resets_at: None,
         ended_at: None,
         held_back_until: None,
+        unreachable: false,
     });
     let written = &h.log[before..];
     assert_eq!(written.len(), 2, "the stop and one record of its use");
@@ -2133,6 +2136,7 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         resets_at: None,
         ended_at: None,
         held_back_until: None,
+        unreachable: false,
     });
     let recorded = &h.log[before + 1];
     let Structure::RunUsed {

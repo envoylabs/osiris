@@ -369,12 +369,28 @@ fn rate_limit(info: &Value) -> Option<String> {
 /// text says the limit was hit, as Claude Code writes it ("You've hit
 /// your 5-hour limit · resets 3:20am (UTC)"); the reset time
 /// is the text after "resets", and as a time [`rejected_reset`].
+///
+/// A run that ended because the tool could not reach its service is an
+/// error result whose `api_error` is `connection_failed`, which Claude
+/// Code writes after its own retries (lines of type `system`, subtype
+/// `api_retry`). Seen in this project's run files to 2026-12-24:
+/// `"is_error":true,...,"api_error_status":null,"api_error":
+/// "connection_failed","result":"API Error: Can't reach the API server —
+/// check your internet or DNS (ENOTFOUND)"`. It is read from that field
+/// and not from the words of the result. The same files hold one other
+/// `api_error` of an error that is no usage limit, `no_response` ("API
+/// Error: No response from API (waited 3m, then 10m on the retry)"),
+/// seen once: whether the service could be reached then is not known, so
+/// it is read as an error of another kind.
 pub fn run_end(text: &str) -> RunEnd {
     let Some(result) = json_lines(text).rev().find(|v| v["type"] == "result") else {
         return RunEnd::NoResult;
     };
     if result["is_error"] != true {
         return RunEnd::Finished;
+    }
+    if result["api_error"] == "connection_failed" {
+        return RunEnd::Unreachable;
     }
     let said = result["result"].as_str().unwrap_or("");
     let lower = said.to_lowercase();

@@ -494,6 +494,10 @@ pub enum RunEnd {
         resets: Option<String>,
         resets_at: Option<u64>,
     },
+    /// The tool could not reach its service, and gave up after its own
+    /// retries: the run did no wrong, and can be made again once the
+    /// service can be reached.
+    Unreachable,
     /// The tool reported an error of another kind.
     Error,
     /// The tool finished the run normally.

@@ -56,6 +56,52 @@ fn a_run_s_end_is_read_from_its_last_result_record() {
     assert_eq!(run_end("hello from rook\n"), RunEnd::NoResult);
 }
 
+/// An error result as Claude Code writes it with the kind of error the
+/// service gave or the tool met (`api_error`), with only the keys read.
+fn api_error(kind: &str, said: &str) -> String {
+    serde_json::json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": true,
+        "api_error_status": null,
+        "api_error": kind,
+        "result": said,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_run_that_could_not_reach_its_service_is_told_apart_by_its_result_s_api_error() {
+    // The result as seen in this project's run files.
+    let said = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+    assert_eq!(
+        run_end(&api_error("connection_failed", said)),
+        RunEnd::Unreachable
+    );
+    // By the field, not the words: the same words under another kind of
+    // error, or with none named, are an error of another kind.
+    assert_eq!(run_end(&api_error("no_response", said)), RunEnd::Error);
+    assert_eq!(run_end(&result(true, said)), RunEnd::Error);
+    // A usage limit names its own kind, and stays a usage limit.
+    assert!(matches!(
+        run_end(&api_error(
+            "usage_limit_reached",
+            "You've hit your 5-hour limit · resets 3:20am (UTC)"
+        )),
+        RunEnd::UsageLimit { .. }
+    ));
+    // The last result counts: a run that went on after such a result and
+    // finished is finished.
+    let done = result(false, "nothing left");
+    assert_eq!(
+        run_end(&format!(
+            "{}\n{done}\n",
+            api_error("connection_failed", said)
+        )),
+        RunEnd::Finished
+    );
+}
+
 /// A rate-limit line as Claude Code writes it, with only the keys read.
 fn rate_limit(status: &str, resets_at: u64) -> String {
     serde_json::json!({

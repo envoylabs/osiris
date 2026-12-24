@@ -8201,7 +8201,7 @@
           "type": "array"
         },
         "reason": {
-          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `error` (the agent tool\nreported an error), `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role, or\n`held_back` while a usage window is at the share the person set\nfor the seat (`held_back` gives the windows).",
+          "description": "`usage_limit`, `setup_fault`, `paused`, `work_ready`,\n`nothing_left`, `holding` (it finished with an item in hand: one\nit claimed, or one it finished that has not merged), `no_result`\n(its run was cut off before the agent tool reported a result:\nkilled, or the tool did not start), `unreachable` (the agent tool\ncould not reach its service), `error` (the agent tool reported an\nerror of another kind), `waiting` while the supervisor, which is\nalive, will start it again once there is more for its role, or\n`held_back` while a usage window is at the share the person set\nfor the seat (`held_back` gives the windows).",
           "type": "string"
         },
         "resets": {
@@ -8212,7 +8212,7 @@
           ]
         },
         "restarts_at": {
-          "description": "For `usage_limit` and `held_back`: when the supervisor, which is\nalive, starts the seat again, its limit having reset, in\nmilliseconds since the Unix epoch (`crate::supervise::limit_reset`);\nnull where nothing starts it again by itself, and for any other\nreason.",
+          "description": "For `usage_limit`, `held_back` and `unreachable`: when the\nsupervisor, which is alive, starts the seat again, in milliseconds\nsince the Unix epoch (`crate::supervise::restart`): for a usage\nlimit or a seat held back, when the limit resets, and for a\nservice not reached, when the seat's next run tries it again; null\nwhere nothing starts it again by itself, and for any other reason.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -8964,7 +8964,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.",
+          "description": "The seat's agent stopped, with its exit status when it had one.\n`resets_at` is when the agent tool's usage limit resets, in\nmilliseconds since the Unix epoch, for a run that stopped on that\nlimit where the tool gave a time that names one instant; absent\notherwise, and on events written before it existed, which keep\ntheir hash. `ended_at` is when the run ended, in milliseconds\nsince the Unix epoch, for a stop recorded after the run's process\nwas gone, where the event's own time is when it was recorded;\nabsent for a stop recorded as the run ended, whose event's time is\nits end, and on events written before it existed, which keep their\nhash. `held_back_until` is, for a run that stopped while its\nseat held back near its usage limit (a share of a usage window at\nthe threshold the person set for the seat), when the last window\nthat held it resets, in the same unit; absent otherwise, and on\nevents written before it existed, which keep their hash.\n`unreachable` says that the run ended because its agent tool\ncould not reach its service, as the tool's adapter read the run's\nresult; left out where it did not, and read as not so on events\nwritten before it existed, which keep their hash.",
           "properties": {
             "ended_at": {
               "format": "uint64",
@@ -9003,6 +9003,9 @@
                 "integer",
                 "null"
               ]
+            },
+            "unreachable": {
+              "type": "boolean"
             }
           },
           "required": [

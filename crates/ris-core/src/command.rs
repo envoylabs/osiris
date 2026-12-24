@@ -414,7 +414,8 @@ pub enum Command {
     /// end; `None` for a stop recorded as the run ended, whose event's
     /// time is its end. `held_back_until` is when the windows its seat
     /// held back for reset, in the same unit, where the seat held back as
-    /// the run stopped.
+    /// the run stopped. `unreachable` says that the run ended because
+    /// its agent tool could not reach its service.
     RunStop {
         seat: AgentName,
         actor: Actor,
@@ -423,6 +424,7 @@ pub enum Command {
         resets_at: Option<u64>,
         ended_at: Option<u64>,
         held_back_until: Option<u64>,
+        unreachable: bool,
     },
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
@@ -1134,16 +1136,19 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             resets_at,
             ended_at,
             held_back_until,
+            unreachable,
         } => run_stop(
             state,
             seat,
             actor,
-            *status,
             usage.as_ref(),
-            StopTimes {
+            Structure::RunStopped {
+                seat: seat.clone(),
+                status: *status,
                 resets_at: *resets_at,
                 ended_at: *ended_at,
                 held_back_until: *held_back_until,
+                unreachable: *unreachable,
             },
         ),
 
@@ -2199,45 +2204,20 @@ fn run_start(
 /// A run's stop, and what it used where its output reports any: the
 /// use as an event of its own beside the stop, naming the run by the
 /// event that started it, with each model's name in its text and the
-/// The times a run's stop carries, each in milliseconds since the Unix
-/// epoch and each kept on the stop as given: when the tool's usage limit
-/// resets, when the run ended where it was recorded late, and when the
-/// windows its seat held back for reset.
-struct StopTimes {
-    resets_at: Option<u64>,
-    ended_at: Option<u64>,
-    held_back_until: Option<u64>,
-}
-
-/// A run's stop, and what it used where its output reports any: the
-/// use as an event of its own beside the stop, naming the run by the
-/// event that started it, with each model's name in its text and the
-/// position of each name left out in its `left_out`. The stop carries
-/// `times` as given.
+/// position of each name left out in its `left_out`. `stopped` is the
+/// stop's event, with what the command gave of it kept as given.
 fn run_stop(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
-    status: Option<i32>,
     used: Option<&RunUsed>,
-    times: StopTimes,
+    stopped: Structure,
 ) -> Result<Vec<Effect>, Refusal> {
     require_seat_control(actor)?;
     let Some(run) = state.running.get(seat) else {
         return Err(Refusal::NotRunning(seat.clone()));
     };
-    let StopTimes {
-        resets_at,
-        ended_at,
-        held_back_until,
-    } = times;
-    let stopped = Effect::new(Structure::RunStopped {
-        seat: seat.clone(),
-        status,
-        resets_at,
-        ended_at,
-        held_back_until,
-    });
+    let stopped = Effect::new(stopped);
     let used = used.map(|used| run_used_effect(seat, *run, used));
     Ok(std::iter::once(stopped).chain(used).collect())
 }

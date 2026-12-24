@@ -700,6 +700,20 @@ Functional core, imperative shell; hexagonal between components.
   seat again once that time comes, where `[runner] wait_for_work` is
   on; `ris status` says when. Where it gives none, a manual restart is
   needed, and `ris summary` gives the command to run after the reset.
+  A run that ended because its agent tool could not reach its service
+  is told apart from an error of another kind: the adapter reads it
+  from the run's result (for Claude Code, an error result whose
+  `api_error` is `connection_failed`; what the OpenAI CLI prints for
+  it has not been seen, so such a run of it is read as an error), and
+  the stop records it (`run_stopped`'s `unreachable`). Only the agent
+  tool knows where its service is, so the attempt to reach it again is
+  a run of the seat: the supervisor starts the seat again a minute
+  after the stop, where `[runner] wait_for_work` is on, and after each
+  further run in a row that ends the same way waits twice as long, to
+  thirty minutes at most. After 25 such runs in a row (ten hours of
+  waits) nothing starts it but `ris up`, which gives it its attempts
+  anew. The seat keeps its claim and its worktree throughout, and
+  `ris status` says when the next start is.
   A run that ends on the limit while its seat has an item claimed
   leaves a checkpoint: the process that ran it (`ris seat start`)
   commits what the seat had committed and its worktree's changed and

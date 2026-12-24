@@ -374,7 +374,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   `holding` (its run finished normally with an item in hand, claimed
   or done and not merged), `no_result` (its run was cut off before
   the agent tool reported a result: killed, or the tool did not
-  start), `error` (the agent tool reported an error) and `waiting`
+  start), `unreachable` (the agent tool could not reach its service,
+  as the log's `run_stopped` of that run records), `error` (the agent
+  tool reported an error of another kind) and `waiting`
   (its run finished as for `work_ready`,
   `nothing_left` or `holding`, and the supervisor, which is alive,
   starts it again once there is more for its role while the phase it
@@ -406,6 +408,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   by itself: the tool gave no reset that names one instant, `[runner]
   wait_for_work` is off, the seat was paused or a start of it failed
   since, the phase it stopped in has closed, or no supervisor is alive.
+  For `unreachable`, `restarts_at` is when the supervisor starts the
+  seat again for its next run to try the service: a minute after the
+  stop, and after each further run in a row that ended the same way
+  twice as long, to thirty minutes at most. It is null after 25 such
+  runs in a row, since when the person last brought the seat up, and
+  where a usage limit's would be.
   `ready`, for `work_ready`, gives the ids of
   the items it could claim, in id order, and empty for any other
   reason; and `waits_on`, for `waiting`, what the items it had when its
@@ -754,10 +762,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   otherwise; with `ended_at`, for a stop recorded after the run's
   process was gone, when the run ended, as the last change of its
   output, in milliseconds since the Unix epoch; left out for a stop
-  recorded as the run ended, whose event's time is its end; and with
+  recorded as the run ended, whose event's time is its end; with
   `held_back_until`, for a run that stopped while its seat held back
   near its usage limit, when the last window that held it resets, in
-  the same unit; left out otherwise), before
+  the same unit; left out otherwise; and with `unreachable`, true for a
+  run that ended because its agent tool could not reach its service,
+  and left out otherwise), before
   the `run_stopped` of a run that ended on its tool's usage limit
   while its seat had an item claimed, `checkpoint_made` (`item`,
   `seat`, `commit`, the commit ris made of the seat's unfinished work

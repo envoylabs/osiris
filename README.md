@@ -54,7 +54,9 @@ If a seat stops mid-item, use `ris status` to see what it holds and
 limit is started again by itself once the limit resets, where its tool
 says when as a time that names one instant; `ris status` says when.
 Otherwise run `ris up <seat>` after the limit resets. The seat resumes
-its item in the same worktree.
+its item in the same worktree. A seat whose agent tool could not reach
+its service is started again by itself too, a minute later and then at
+lengthening intervals for up to ten hours.
 
 Closing the lid or losing the network in the middle of step 2 loses
 nothing finished. `ris status` shows at once which seats no longer run,
