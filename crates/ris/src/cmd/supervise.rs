@@ -26,7 +26,7 @@ use ris::log_wait::Moved;
 use ris::project::{CliError, Loaded, Project};
 use ris::render::Output;
 use ris::schema;
-use ris::supervise::{Act, AfterMerge, Happened, Looks, Plan};
+use ris::supervise::{Act, AfterMerge, Happened, Looks, Plan, Rule};
 use ris_core::command::Command;
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName};
@@ -320,7 +320,7 @@ fn act_on(p: &Project, actor: &Actor, l: &Loaded, act: &Act) -> Result<String, C
             super::seat::record_gone_stop(p, actor, l, &seat.0)
                 .map(|()| "its run's stop recorded".to_owned()),
         ),
-        Act::Start(seat, rule) => (seat, rule, start(p, seat, l.state.len)),
+        Act::Start(seat, rule) => (seat, rule, start(p, seat, *rule, l.state.len)),
     };
     match done {
         Ok(what) => Ok(format!("{seat}: {what} ({})", rule.said())),
@@ -360,17 +360,17 @@ enum Begun {
 }
 
 /// Start `seat` by running `ris seat start` for it in the background,
-/// the log having held `from` events before, and wait until its run's
-/// start is in the log or the process has ended without one, so that
-/// the next look sees the seat running. A start that ends without a run
-/// is recorded as a setup fault of the seat, with the first line it
-/// printed, so that it is not tried again until the person brings the
-/// seat up again; the words said of it.
-fn start(p: &Project, seat: &AgentName, from: u64) -> Result<String, CliError> {
+/// by `rule`, the log having held `from` events before, and wait until
+/// its run's start is in the log or the process has ended without one,
+/// so that the next look sees the seat running ([`start_args`]). A
+/// start that ends without a run is recorded as a setup fault of the
+/// seat, with the first line it printed, so that it is not tried again
+/// until the person brings the seat up again; the words said of it.
+fn start(p: &Project, seat: &AgentName, rule: Rule, from: u64) -> Result<String, CliError> {
     let out_file = start_file(p, &seat.0);
     // Mutable by interface: `std::process::Child` is waited on, by
     // `try_wait` and `wait`, through `&mut self`.
-    let mut child = spawn(p, &["seat", "start", &seat.0, "--quiet"], &out_file)?;
+    let mut child = spawn(p, &start_args(seat, rule), &out_file)?;
     let begun = begun(p, seat, from, &mut child);
     // Waited on in a thread of its own for as long as the run goes, so
     // that its process is reaped when it ends.
@@ -397,6 +397,16 @@ fn start(p: &Project, seat: &AgentName, from: u64) -> Result<String, CliError> {
             Ok(format!("failed to start: {first}"))
         }
     }
+}
+
+/// The arguments of the `ris seat start` that starts `seat` by `rule`:
+/// a start by [`Rule::LimitReset`] is recorded as one at a reset
+/// (`--at-reset`), and a start by any other rule is not.
+fn start_args(seat: &AgentName, rule: Rule) -> Vec<&str> {
+    ["seat", "start", &seat.0, "--quiet"]
+        .into_iter()
+        .chain((rule == Rule::LimitReset).then_some("--at-reset"))
+        .collect()
 }
 
 /// Look until `seat`'s run has started after event `from`, or the `ris

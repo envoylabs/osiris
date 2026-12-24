@@ -13,6 +13,9 @@ use serde_json::Value;
 #[path = "tests/metrics.rs"]
 pub(super) mod tests;
 
+#[path = "usage_limits.rs"]
+mod usage_limits;
+
 use super::{Output, show::item_tokens};
 use crate::project::{Loaded, during};
 use crate::schema::{self, ItemTokens, metrics::*};
@@ -635,6 +638,7 @@ fn phase_of_items(
             .into_iter()
             .map(|(k, n)| (name(&k), n))
             .collect(),
+        usage_limits: usage_limits::usage_limits(&l.log, &during),
     }
 }
 

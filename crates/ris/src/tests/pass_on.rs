@@ -35,6 +35,7 @@ fn run_start(seat: &str) -> Command {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
     }
 }
 

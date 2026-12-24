@@ -286,6 +286,11 @@ pub enum Structure {
     /// `process` is the process that runs the agent and waits for it,
     /// as it named itself, a record that nothing signals by; absent on
     /// events written before it existed, which keep their hash.
+    /// `at_reset` is true for a run the supervisor started because the
+    /// time the seat's previous stop recorded for its usage limit to
+    /// reset (`resets_at`, or `held_back_until`) had come; absent where
+    /// false, and on events written before it existed, which keep their
+    /// hash.
     RunStarted {
         seat: AgentName,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -294,6 +299,8 @@ pub enum Structure {
         holding: Vec<ItemId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         process: Option<Process>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        at_reset: bool,
     },
     /// The seat's agent stopped, with its exit status when it had one.
     /// `resets_at` is when the agent tool's usage limit resets, in

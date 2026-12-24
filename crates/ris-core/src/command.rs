@@ -396,7 +396,9 @@ pub enum Command {
     /// text records the runner, and the model and the reasoning level
     /// the run was given where it was given them.
     /// `process` is the process that runs the agent, as it named
-    /// itself.
+    /// itself. `at_reset` is true where the supervisor starts the seat
+    /// because the time its previous stop recorded for its usage limit
+    /// to reset has come.
     RunStart {
         seat: AgentName,
         actor: Actor,
@@ -404,6 +406,7 @@ pub enum Command {
         model: Option<Text>,
         reasoning: Option<Text>,
         process: Option<Process>,
+        at_reset: bool,
     },
     /// The seat's agent stopped. `usage` is what the run used, where its
     /// output reports any; `resets_at` when its tool's usage limit
@@ -1119,11 +1122,13 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             model,
             reasoning,
             process,
+            at_reset,
         } => run_start(
             state,
             seat,
             actor,
             *process,
+            *at_reset,
             runner,
             [("model", model), ("reasoning", reasoning)],
         ),
@@ -2177,6 +2182,7 @@ fn run_start(
     seat: &AgentName,
     actor: &Actor,
     process: Option<Process>,
+    at_reset: bool,
     runner: &Text,
     given: [(&'static str, &Option<Text>); 2],
 ) -> Result<Vec<Effect>, Refusal> {
@@ -2193,6 +2199,7 @@ fn run_start(
         by: Some(actor.clone()),
         holding: state.held_by(seat),
         process,
+        at_reset,
     })
     .with("runner", runner);
     let e = given.into_iter().fold(started, |e, (field, text)| {

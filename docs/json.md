@@ -863,7 +863,11 @@ is `plugins and MCP servers: not named in this tool's output`.
   carries `process`, with `id` and `group`: the process id and the
   process group of the process that runs the seat's agent, as that
   process named itself; `process` is absent on events written before it
-  existed. `item_scoped` carries `by`, the actor who tagged the
+  existed. It carries `at_reset`, `true`, for a run the supervisor
+  started because the time the seat's previous stop recorded for its
+  usage limit to reset (`resets_at`, or `held_back_until`) had come;
+  `at_reset` is left out where false, and an event written before it
+  existed, which has none, was not started at a reset. `item_scoped` carries `by`, the actor who tagged the
   item or brought it in, and `item_ready` carries `by`, the actor who
   released it; each is absent where the harness wrote the event (an
   item added with a tag, a phase opening or closing, blockers that
@@ -986,6 +990,22 @@ time) it is unknown, as `pushed before the phase's close was recorded`.
 `push_source` says how the push was learned, as `ris phase pushed`'s
 `source` does, or is null where none is recorded; a `first_seen` time
 is when ris first saw the work on the remote, not when it arrived.
+`usage_limits` counts, from the events written while the phase was
+open, what the agent tools' usage limits came to: `restarts`, the runs
+the supervisor started at a limit's reset (a `run_started` with
+`at_reset` whose seat's previous `run_stopped` carries `resets_at`; a
+start once a hold near the limit ends is not one); `checkpoints` and
+`checkpoints_refused`, the `checkpoint_made` and `checkpoint_refused`
+events; and `passed_on`, the `item_passed_on` events. `held` has a row
+for each item a seat held when its run ended on a usage limit (each
+`checkpoint_made` or `checkpoint_refused`, which ris writes for such an
+item as the run ends): the `item`, the `seat`, `until`, what ended the
+hold (`restarted`, the seat's next run started; `passed_on`; `left`,
+the item returned to ready, set aside, merged or retired; or
+`still_held`), and `held_ms`, from the run's end (its `run_stopped`'s
+`ended_at`, or else its time) to that event. An item passed on is taken
+from the seat before its stop is recorded, so its `held_ms` is 0; one
+still held has `held_ms` unknown.
 
 ## The schema
 

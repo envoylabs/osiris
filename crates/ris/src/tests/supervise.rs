@@ -48,6 +48,7 @@ fn run_start(p: &Project, seat: &str) {
             model: None,
             reasoning: None,
             process: None,
+            at_reset: false,
         },
     )
     .unwrap();

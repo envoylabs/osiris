@@ -1343,6 +1343,7 @@ fn down_now_stops_no_process_that_the_log_or_a_file_names() {
                 by: Some(Actor::Person),
                 holding: vec![ItemId(1)],
                 process: Some(named),
+                at_reset: false,
             },
             Structure::WorkBegun {
                 item: ItemId(1),

@@ -445,22 +445,17 @@ fn refuse_setup_undoing_limits(
 /// supervisor (`ris::supervise`) runs it to start a seat; whether the
 /// seat is started again afterwards is the supervisor's to decide.
 ///
-/// With `after_run`, the process is one an older ris handed over
-/// (`ris::newer`) once the run it was watching had ended, with the exit
-/// status it saw: that run takes the place of the start, its stop
-/// recorded here where the older ris could not record it. Where this
-/// process in turn meets an event of a kind it does not know after a run
-/// has begun, it hands itself over the same way.
+/// How it begins is `begin`.
 pub(crate) fn start(
     p: &Project,
     actor: &Actor,
     seat: &str,
     quiet: bool,
-    after_run: Option<Option<i32>>,
+    begin: Begin,
 ) -> Result<Output, CliError> {
-    let ran = match after_run {
-        Some(status) => taken_over(p, actor, seat, status)?,
-        None => start_once(p, actor, seat, quiet)?,
+    let ran = match begin {
+        Begin::AfterRun(status) => taken_over(p, actor, seat, status)?,
+        Begin::Run { at_reset } => start_once(p, actor, seat, quiet, at_reset)?,
     };
     Ok(Output::of(
         ran.line(seat),
@@ -470,6 +465,21 @@ pub(crate) fn start(
             log: ran.log,
         },
     ))
+}
+
+/// How a `ris seat start` begins.
+pub(crate) enum Begin {
+    /// With a run of its own. `at_reset` where the supervisor starts the
+    /// seat because the time its previous stop recorded for its usage
+    /// limit to reset has come, which the run's start records.
+    Run { at_reset: bool },
+    /// As a process an older ris handed over (`ris::newer`) once the run
+    /// it was watching had ended, with the exit status it saw: that run
+    /// takes the place of the start, its stop recorded here where the
+    /// older ris could not record it. Where this process in turn meets an
+    /// event of a kind it does not know after a run has begun, it hands
+    /// itself over the same way.
+    AfterRun(Option<i32>),
 }
 
 /// One run of a seat's agent: its status (`None` when ended by a
@@ -551,8 +561,14 @@ fn carry_on_args(seat: &str, quiet: bool, status: Option<i32>) -> Vec<String> {
 }
 
 /// One run of a seat's agent through the runner, its start and stop
-/// recorded around it.
-fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran, CliError> {
+/// recorded around it; `at_reset` as [`Begin::Run`] says.
+fn start_once(
+    p: &Project,
+    actor: &Actor,
+    seat: &str,
+    quiet: bool,
+    at_reset: bool,
+) -> Result<Ran, CliError> {
     let cfg = p
         .config
         .agents
@@ -638,6 +654,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
                 .transpose()?,
             reasoning: Some(p.text("reasoning", cfg.reasoning_level())?),
             process: Some(ris::process::own()),
+            at_reset,
         },
     )?;
     let at = l.state.running[&name];

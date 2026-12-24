@@ -129,6 +129,7 @@ fn the_document_carries_the_phase_its_items_seats_decisions_checks_and_events() 
             model: None,
             reasoning: None,
             process: None,
+            at_reset: false,
         },
         Command::RunStop {
             seat: seat("wren"),

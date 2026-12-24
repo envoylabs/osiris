@@ -818,6 +818,12 @@ enum SeatCmd {
             allow_negative_numbers = true
         )]
         status: Option<i32>,
+        /// Record on the run's start that the supervisor started it
+        /// because the time the seat's previous stop recorded for its
+        /// usage limit to reset had come. Given by the supervisor, never
+        /// by hand.
+        #[arg(long, hide = true, conflicts_with = "after_run")]
+        at_reset: bool,
     },
     /// Record that a seat's agent stopped when its process is gone
     /// without ris seeing it end.
@@ -1691,7 +1697,20 @@ fn seat(p: &Project, actor: &Actor, json: bool, action: &SeatCmd) -> Result<Outp
             quiet,
             after_run,
             status,
-        } => cmd::seat::start(p, actor, seat, *quiet || json, after_run.then_some(*status)),
+            at_reset,
+        } => cmd::seat::start(
+            p,
+            actor,
+            seat,
+            *quiet || json,
+            if *after_run {
+                cmd::seat::Begin::AfterRun(*status)
+            } else {
+                cmd::seat::Begin::Run {
+                    at_reset: *at_reset,
+                }
+            },
+        ),
         SeatCmd::Stopped { seat } => cmd::seat::stopped(p, actor, seat),
         SeatCmd::Pause(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), true),
         SeatCmd::Resume(set) => cmd::seat::set_paused(p, actor, set.seat.as_deref(), false),

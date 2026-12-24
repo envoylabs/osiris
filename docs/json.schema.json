@@ -2568,6 +2568,31 @@
       ],
       "type": "object"
     },
+    "HeldAtLimit": {
+      "description": "An item a seat held when its run ended on a usage limit, and for how\nlong it held it stopped.",
+      "properties": {
+        "held_ms": {
+          "$ref": "#/$defs/Measure",
+          "description": "From the run's end to what `until` names; 0 for an item passed\non, which ris takes from the seat before it records the stop."
+        },
+        "item": {
+          "$ref": "#/$defs/ItemId"
+        },
+        "seat": {
+          "$ref": "#/$defs/AgentName"
+        },
+        "until": {
+          "$ref": "#/$defs/HeldUntil"
+        }
+      },
+      "required": [
+        "item",
+        "seat",
+        "held_ms",
+        "until"
+      ],
+      "type": "object"
+    },
     "HeldNext": {
       "description": "What an item a seat has in hand needs next.",
       "properties": {
@@ -2584,6 +2609,31 @@
         "next"
       ],
       "type": "object"
+    },
+    "HeldUntil": {
+      "description": "What ended a stopped seat's hold on an item.",
+      "oneOf": [
+        {
+          "const": "restarted",
+          "description": "The seat's next run started.",
+          "type": "string"
+        },
+        {
+          "const": "passed_on",
+          "description": "ris passed the item on to another seat.",
+          "type": "string"
+        },
+        {
+          "const": "left",
+          "description": "The item left the seat otherwise: returned to ready, set aside,\nmerged or retired.",
+          "type": "string"
+        },
+        {
+          "const": "still_held",
+          "description": "Nothing yet: the seat still holds it stopped, or its run's stop\nis not recorded yet.",
+          "type": "string"
+        }
+      ]
     },
     "Hit": {
       "properties": {
@@ -4673,6 +4723,9 @@
         "turns": {
           "$ref": "#/$defs/RunSizes"
         },
+        "usage_limits": {
+          "$ref": "#/$defs/UsageLimits"
+        },
         "usage_notes": {
           "items": {
             "type": "string"
@@ -4701,7 +4754,8 @@
         "decisions_taken",
         "decisions_written",
         "steps",
-        "answers"
+        "answers",
+        "usage_limits"
       ],
       "type": "object"
     },
@@ -8920,8 +8974,11 @@
         },
         {
           "additionalProperties": false,
-          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.",
+          "description": "The runner started a seat's agent. The text part carries\n`runner` and, when configured, `model`: the binding behind the\nseat's name for this run. `by` is who started it; absent on\nevents written before it existed, which keep their hash.\n`holding` is the items the seat held as the run started\n(`State::held_by`), which the run's token split counts as worked\nfrom its first message; left out where it held none, and read as\nnone on events written before it existed, which keep their hash.\n`process` is the process that runs the agent and waits for it,\nas it named itself, a record that nothing signals by; absent on\nevents written before it existed, which keep their hash.\n`at_reset` is true for a run the supervisor started because the\ntime the seat's previous stop recorded for its usage limit to\nreset (`resets_at`, or `held_back_until`) had come; absent where\nfalse, and on events written before it existed, which keep their\nhash.",
           "properties": {
+            "at_reset": {
+              "type": "boolean"
+            },
             "by": {
               "anyOf": [
                 {
@@ -10534,6 +10591,50 @@
         "not_in_file",
         "attended",
         "skills_behind"
+      ],
+      "type": "object"
+    },
+    "UsageLimits": {
+      "description": "What the agent tools' usage limits came to while a phase was open,\ncounted from the events written in it.",
+      "properties": {
+        "checkpoints": {
+          "description": "The checkpoints made of work a seat left unfinished when its run\nended on a usage limit (`checkpoint_made`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "checkpoints_refused": {
+          "description": "The attempts at one that made none (`checkpoint_refused`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "held": {
+          "description": "Each item a seat held when its run ended on a usage limit (an\nitem a checkpoint was due for), a row for each such stop.",
+          "items": {
+            "$ref": "#/$defs/HeldAtLimit"
+          },
+          "type": "array"
+        },
+        "passed_on": {
+          "description": "The items taken from a seat stopped on a usage limit for another\nseat to take (`item_passed_on`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "restarts": {
+          "description": "The runs the supervisor started because the time a seat's\nprevious run, stopped on its usage limit, recorded for the limit\nto reset had come (`at_reset` on `run_started`, after a\n`run_stopped` with `resets_at`). A start once a hold near the\nlimit ends is not among them.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "restarts",
+        "checkpoints",
+        "checkpoints_refused",
+        "passed_on",
+        "held"
       ],
       "type": "object"
     },

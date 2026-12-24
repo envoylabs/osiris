@@ -8,7 +8,9 @@ use ris::project::{CliError, Project};
 use ris_core::command::Command;
 use ris_core::ids::{Actor, AgentName};
 
-use super::{Round, after_looks, ended_said, last_look, owned_said, rounds};
+use ris::supervise::Rule;
+
+use super::{Round, after_looks, ended_said, last_look, owned_said, rounds, start_args};
 
 /// A project in a directory of the test's own, named in its canonical
 /// form, with the builder rook and no wait for work, so that nothing is
@@ -339,4 +341,30 @@ fn with_nothing_new_the_supervisor_ends_after_its_last_look() {
     );
     // The lock is free once it has ended.
     assert_eq!(ris::lock::owned(&lock), Some(false));
+}
+
+#[test]
+fn a_seat_started_at_its_limits_reset_is_recorded_as_started_at_one() {
+    let rook = AgentName("rook".into());
+    assert_eq!(
+        start_args(&rook, Rule::LimitReset),
+        ["seat", "start", "rook", "--quiet", "--at-reset"]
+    );
+    // No other rule starts a seat at a reset.
+    [
+        Rule::GoneRun,
+        Rule::BroughtUp,
+        Rule::NewWork,
+        Rule::Hand(ris::hand::Wake::Merged),
+        Rule::GoneMerge,
+        Rule::CheckFailed,
+    ]
+    .into_iter()
+    .for_each(|rule| {
+        assert_eq!(
+            start_args(&rook, rule),
+            ["seat", "start", "rook", "--quiet"],
+            "{rule:?}"
+        )
+    });
 }

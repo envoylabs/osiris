@@ -1577,6 +1577,7 @@ fn a_seat_brought_up_to_finish_takes_nothing_new_and_is_down_once_its_run_stops(
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
     });
     // What it holds it finishes; nothing new does it take.
     let h = h.must(Command::Done {
@@ -1816,6 +1817,7 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
         model: None,
         reasoning: Some(t("medium")),
         process: Some(Process { id: 41, group: 41 }),
+        at_reset: true,
     };
     assert_eq!(
         h.answer(&start(Actor::Agent(agent("heron")))),
@@ -1828,11 +1830,13 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
     assert_eq!(said("runner").as_deref(), Some("claude"));
     assert_eq!(said("reasoning").as_deref(), Some("medium"));
     assert_eq!(said("model"), None);
-    // And the process that runs it, as it was given.
+    // And the process that runs it, and that it was started at a
+    // limit's reset, as they were given.
     assert!(matches!(
         started.structure,
         Structure::RunStarted {
             process: Some(Process { id: 41, group: 41 }),
+            at_reset: true,
             ..
         }
     ));
@@ -2018,6 +2022,7 @@ fn a_run_start_names_the_items_its_seat_holds() {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
     };
     let holding = |h: &Harness| match &h.log.last().unwrap().structure {
         Structure::RunStarted { holding, .. } => holding.clone(),
@@ -2040,6 +2045,7 @@ fn a_stop_with_use_records_one_run_used_naming_its_run_and_models() {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
     });
     let run = h.log.last().unwrap().seq;
     let usage = crate::primitives::RunUsage {
@@ -2109,6 +2115,7 @@ fn a_run_used_takes_its_models_tokens_from_the_names_beside_them() {
         model: None,
         reasoning: None,
         process: None,
+        at_reset: false,
     });
     let tokens = |input| crate::primitives::ModelTokens {
         input,

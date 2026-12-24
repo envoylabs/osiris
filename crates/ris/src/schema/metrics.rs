@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::{ItemTokens, KindReview, RaisedByReview};
 
-#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Measure<T> {
     Known(T),
@@ -124,6 +124,58 @@ pub struct PhaseMetrics {
     pub decisions_written: BTreeMap<AgentName, DecisionsWritten>,
     pub steps: BTreeMap<String, u64>,
     pub answers: BTreeMap<String, u64>,
+    pub usage_limits: UsageLimits,
+}
+
+/// What the agent tools' usage limits came to while a phase was open,
+/// counted from the events written in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UsageLimits {
+    /// The runs the supervisor started because the time a seat's
+    /// previous run, stopped on its usage limit, recorded for the limit
+    /// to reset had come (`at_reset` on `run_started`, after a
+    /// `run_stopped` with `resets_at`). A start once a hold near the
+    /// limit ends is not among them.
+    pub restarts: usize,
+    /// The checkpoints made of work a seat left unfinished when its run
+    /// ended on a usage limit (`checkpoint_made`).
+    pub checkpoints: usize,
+    /// The attempts at one that made none (`checkpoint_refused`).
+    pub checkpoints_refused: usize,
+    /// The items taken from a seat stopped on a usage limit for another
+    /// seat to take (`item_passed_on`).
+    pub passed_on: usize,
+    /// Each item a seat held when its run ended on a usage limit (an
+    /// item a checkpoint was due for), a row for each such stop.
+    pub held: Vec<HeldAtLimit>,
+}
+
+/// An item a seat held when its run ended on a usage limit, and for how
+/// long it held it stopped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct HeldAtLimit {
+    pub item: ItemId,
+    pub seat: AgentName,
+    /// From the run's end to what `until` names; 0 for an item passed
+    /// on, which ris takes from the seat before it records the stop.
+    pub held_ms: Measure<u64>,
+    pub until: HeldUntil,
+}
+
+/// What ended a stopped seat's hold on an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldUntil {
+    /// The seat's next run started.
+    Restarted,
+    /// ris passed the item on to another seat.
+    PassedOn,
+    /// The item left the seat otherwise: returned to ready, set aside,
+    /// merged or retired.
+    Left,
+    /// Nothing yet: the seat still holds it stopped, or its run's stop
+    /// is not recorded yet.
+    StillHeld,
 }
 
 /// How the substantive decisions seats raised for the person were
