@@ -114,6 +114,26 @@ fn a_call_succeeded_as_what_ris_printed_says() {
     assert!(release.succeeded("released I-7; it is ready again", true));
 }
 
+/// The lines ris prints when a merge fails, a check of it failing or the
+/// merge refused, are read as failed whatever the tool's flag says: each
+/// is the error's own text, as `ris merge` prints it.
+#[test]
+fn the_lines_a_failed_merge_prints_are_read_as_failed() {
+    use crate::project::CliError;
+    let item = ItemId(265);
+    let merge = ItemCall::Merge(item);
+    let check = CliError::ChecksFailed {
+        item,
+        stage: "merged",
+        failed: Vec::new(),
+        lines: vec!["I-265: check test failed (E-1)".into()],
+    };
+    let refused = CliError::Refused(ris_core::Refusal::UnknownItem(item));
+    for printed in [check.to_string(), refused.to_string()] {
+        assert!(!merge.succeeded(&printed, false), "{printed}");
+    }
+}
+
 fn seat(runner: Option<&str>) -> AgentConfig {
     AgentConfig {
         role: Role::Builder,

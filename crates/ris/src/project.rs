@@ -328,7 +328,8 @@ impl std::fmt::Display for CliError {
                 }
                 write!(
                     f,
-                    "{item} not {stage}: {} check(s) failed\n  next: read the evidence ({}), fix, and run again",
+                    "{}: {} check(s) failed\n  next: read the evidence ({}), fix, and run again",
+                    crate::render::item_calls::not_become(*item, stage),
                     failed.len(),
                     failed
                         .iter()
