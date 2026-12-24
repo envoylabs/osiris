@@ -7,8 +7,8 @@ use ris::project::CliError;
 
 /// Run git in `dir`, as the library runs it (`ris::git::git`).
 pub(crate) use ris::git::git;
-/// The branch checked out, a branch's tip and ancestry, as the library
-/// asks them.
+/// The branch checked out, whether a branch exists, a branch's tip and
+/// ancestry, as the library asks them.
 pub(super) use ris::git::{branch_exists, branch_tip, current_branch, is_ancestor};
 
 pub(super) fn head(dir: &Path) -> Result<String, String> {

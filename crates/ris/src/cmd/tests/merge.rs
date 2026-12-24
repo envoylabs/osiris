@@ -4,8 +4,9 @@ use ris_core::ids::{CommitHash, ItemId};
 use ris_core::store::StoreError;
 
 use super::{
-    CountedFrom, RebaseOutlook, Seen, full_hash, holds_only_the_commit, merge_left_unrecorded,
-    merged_since, one_commit_beyond, one_commit_from, refuse_rebase, still_at, with_next,
+    CountedFrom, RebaseOutlook, Seen, full_hash, holds_only_the_commit, landing_tip,
+    merge_left_unrecorded, merged_since, one_commit_beyond, one_commit_from, refuse_rebase,
+    still_at, with_next,
 };
 use crate::cmd::own::{self, run};
 use ris_core::command::Command;
@@ -280,6 +281,27 @@ fn every_refusal_of_a_merge_ends_with_what_to_do_next() {
         }),
     );
     assert!(matches!(newer, CliError::Store(_)), "{newer}");
+}
+
+/// The branch a merge lands on is read at its tip; one not in the
+/// repository is refused in words that name it and say what is next,
+/// though git itself says nothing of it.
+#[test]
+fn a_landing_branch_not_in_the_repository_is_refused_naming_it() {
+    let p = crate::cmd::own::project("merge-landing-tip");
+    crate::cmd::own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "base line\n").unwrap();
+    let full = crate::cmd::own::commit(&p, &["notes.txt"], "base");
+    let here = crate::cmd::git::current_branch(&p.root).unwrap();
+    assert_eq!(landing_tip(&p.root, ItemId(7), &here).unwrap(), full);
+    let why = refusal(landing_tip(&p.root, ItemId(7), "phase/P-9").map(|_| ())).unwrap();
+    assert_eq!(
+        why,
+        "refused: the branch phase/P-9 that I-7 lands on is not in this repository, so \
+         nothing moved\n  \
+         next: the person puts phase/P-9 back or checks out the branch merges land on, and \
+         `ris done I-7` is run again"
+    );
 }
 
 /// `--commit` given a short hash or a ref is recorded at the commit's

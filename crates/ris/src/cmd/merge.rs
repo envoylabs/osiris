@@ -469,6 +469,21 @@ fn can_write(path: &Path) -> bool {
     }
 }
 
+/// The commit at the tip of `branch`, the branch `item` lands on, in the
+/// repository at `dir`; refused in words naming the branch where it is
+/// not there (deleted since it was found, or a branch with no commit
+/// yet). Git says nothing itself, since the tip is asked for quietly.
+fn landing_tip(dir: &Path, item: ItemId, branch: &str) -> Result<String, CliError> {
+    super::git::branch_tip(dir, branch).map_err(|_| {
+        CliError::Other(format!(
+            "refused: the branch {branch} that {item} lands on is not in this repository, so \
+             nothing moved\n  \
+             next: the person puts {branch} back or checks out the branch merges land on, and \
+             `ris done {item}` is run again"
+        ))
+    })
+}
+
 /// Width above one. Under the merge lock: rebase the builder's branch
 /// onto the phase branch, require exactly one commit on top, vet it and
 /// run every check on the combined tree, then fast-forward the phase
@@ -496,7 +511,7 @@ fn merge_from_worktree(
     let _lock = merge_lock(p, &item.to_string(), author)?;
     let l = p.load_after(&appended)?;
     let phase = ris::status::landing_branch(p, &l)?;
-    let old = super::git::branch_tip(&p.root, &phase).map_err(CliError::Other)?;
+    let old = landing_tip(&p.root, item, &phase)?;
     // What the rebase would meet is found before it starts, so a merge
     // that cannot go through leaves the worktree as it was. A branch
     // already on top of the phase branch has nothing to rebase.
