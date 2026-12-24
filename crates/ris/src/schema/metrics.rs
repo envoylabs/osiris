@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use ris_core::ids::{AgentName, ItemId, PhaseId};
-use ris_core::primitives::{ModelTokens, PushSource};
+use ris_core::ids::{AgentName, CheckId, ItemId, PhaseId};
+use ris_core::primitives::{CheckStage, ModelTokens, PushSource};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -125,6 +125,85 @@ pub struct PhaseMetrics {
     pub steps: BTreeMap<String, u64>,
     pub answers: BTreeMap<String, u64>,
     pub usage_limits: UsageLimits,
+    pub where_time_went: WhereTimeWent,
+}
+
+/// Where the time of a phase's items went between their adding and
+/// their merge, step by step, and how full the line of merges was,
+/// worked out from the events the log records for them.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct WhereTimeWent {
+    /// The hand-overs of the phase's items (`item_handed_over`), each
+    /// counted.
+    pub hand_overs: usize,
+    /// The phase's items handed over at least once.
+    pub items_handed_over: usize,
+    /// Those of them handed over more than once.
+    pub items_handed_over_again: usize,
+    /// From an item's adding to its first claim, one for each item.
+    pub added_to_claimed: StepTimes,
+    /// From the claim, or from the failure of the hand-over before, to
+    /// a hand-over, one for each hand-over.
+    pub claimed_to_handed_over: StepTimes,
+    /// From a hand-over to its checks passed on the commit handed over
+    /// (`item_done`), one for each hand-over.
+    pub handed_over_to_checks_passed: StepTimes,
+    /// From a merge's asking to the start of its turn, one for each
+    /// turn.
+    pub asked_to_turn: StepTimes,
+    /// From the start of a turn to its end, one for each turn.
+    pub turn: StepTimes,
+    /// The turns of the phase's items' merges that have ended: the
+    /// merge at the head of the line, from when it came to the head to
+    /// when it left the line, made, refused or gone.
+    pub turns: usize,
+    pub turns_merged: usize,
+    /// The turns that ended refused, by the reason of the refusal.
+    pub turns_refused: BTreeMap<String, usize>,
+    /// The turns whose merge left the line neither made nor refused.
+    pub turns_left: usize,
+    /// The turns in which a check ran on the rebased tree.
+    pub turns_rechecked: Measure<usize>,
+    /// The time of each check at each stage, over the phase's items.
+    pub checks: Measure<Vec<CheckTimes>>,
+    /// How much of the phase's building window a turn was running in.
+    pub line: Measure<LineUse>,
+}
+
+/// One step of an item's way to its merge, over each time a phase's
+/// items took it.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct StepTimes {
+    /// How many times the step is measured, and so summed.
+    pub measured: usize,
+    pub median_ms: Measure<f64>,
+    pub total_ms: Measure<u64>,
+    /// The times the step is left out of the sum, by reason:
+    /// `not_claimed`, `no_claim_or_failure_before_it`, `check_failed`,
+    /// `no_item_done`, or `no_time` where no event time measures it. A
+    /// reason nothing has is not listed.
+    pub left_out: BTreeMap<String, usize>,
+}
+
+/// How long one check took at one stage, from its `check_started` to
+/// its `check_ran`.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct CheckTimes {
+    pub check: CheckId,
+    pub stage: CheckStage,
+    pub runs: usize,
+    pub median_ms: f64,
+}
+
+/// How full the line of merges was in a phase's building window, from
+/// its opening to its last merge.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct LineUse {
+    pub window_ms: u64,
+    /// The part of the window in which a turn of any item was running.
+    pub busy_ms: u64,
+    /// `busy_ms` over `window_ms`.
+    pub busy_share: f64,
 }
 
 /// What the agent tools' usage limits came to while a phase was open,

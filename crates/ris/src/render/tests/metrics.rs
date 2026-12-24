@@ -4,7 +4,7 @@ use ris_core::ids::{Actor, AgentName, CheckId, CommitHash, EvidenceId, Hash, Ite
 use ris_core::primitives::{MergeReason, RunUsage, Share};
 use ris_core::state::State;
 
-fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
+pub(in crate::render) fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
     Structure::ItemAdded {
         item: ItemId(id),
         phase: Some(PhaseId(phase)),
@@ -14,7 +14,8 @@ fn added(id: u32, phase: u32, reworks: Option<ItemId>) -> Structure {
     }
 }
 
-fn loaded(events: Vec<Structure>) -> Loaded {
+/// A log of `events`, each at its sequence number times 100 ms.
+pub(in crate::render) fn loaded(events: Vec<Structure>) -> Loaded {
     let log = events
         .into_iter()
         .fold(Vec::new(), |log: Vec<Event>, structure| {
@@ -603,7 +604,7 @@ fn run_stopped(seat: &str, resets_at: Option<u64>, held_back_until: Option<u64>)
     }
 }
 
-fn claimed(item: u32, seat: &str) -> Structure {
+pub(in crate::render) fn claimed(item: u32, seat: &str) -> Structure {
     Structure::ItemClaimed {
         item: ItemId(item),
         agent: AgentName(seat.into()),

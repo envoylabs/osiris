@@ -1940,6 +1940,58 @@ fn the_metrics_view_writes_each_unit_and_counts_nothing() {
     );
 }
 
+/// The Metrics view draws where the items' time went: each step's
+/// median, total and what it leaves out, each check's time, and how full
+/// the line of merges was, with what is not known said so.
+#[test]
+fn the_metrics_view_draws_where_the_items_time_went() {
+    let address = format!("{}&metrics_phase=P-1", at("metrics"));
+    let page = open(&progress("show the work"), &first_map(), &address);
+    let s = metrics_state(&page);
+    assert_eq!(sum_line(&s, "hand-overs"), "hand-overs: 0");
+    // I-1 was claimed 100 ms after its adding; I-2 never was.
+    assert_eq!(
+        sum_line(&s, "added to claimed, median"),
+        "added to claimed, median: 100 ms"
+    );
+    assert_eq!(
+        sum_line(&s, "added to claimed, left out"),
+        "added to claimed, left out: not claimed 1"
+    );
+    assert_eq!(
+        sum_line(&s, "the turn, total"),
+        "the turn, total: not known (no merge of the phase's items has had its turn)"
+    );
+    assert_eq!(
+        sum_line(&s, "time of each check"),
+        "time of each check: not known (the log records no check_started for the checks \
+         that ran on the phase's items)"
+    );
+    // From the opening at 100 ms to the merge at 700 ms, with no turn.
+    assert_eq!(sum_line(&s, "building window"), "building window: 600 ms");
+    assert_eq!(
+        sum_line(&s, "share of the window a turn ran in"),
+        "share of the window a turn ran in: 0%"
+    );
+
+    // A check's time, where the document has one, is a row of its own.
+    let doc = set(
+        &metrics(),
+        "/phases/1/metrics/where_time_went/checks",
+        json!([{"check": "test", "stage": "merge", "runs": 2, "median_ms": 8_600.0}]),
+    );
+    let docs = Docs {
+        metrics: doc,
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let s = metrics_state(&open_all(&docs, &address, View::Progress));
+    let titles: Vec<(String, String)> = serde_json::from_value(s["titles"].clone()).unwrap();
+    assert!(
+        titles.contains(&("8s".to_owned(), "8600".to_owned())),
+        "{titles:?}"
+    );
+}
+
 /// The page written to open on the Metrics view, as `ris ui --view
 /// metrics` writes it, opens on it where its address names no view.
 #[test]

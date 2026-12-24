@@ -53,10 +53,33 @@ fn the_committed_schema_is_the_generated_one() {
         .join("../..")
         .join(PATH);
     let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    let generated = text();
     assert!(
-        committed == text(),
-        "{PATH} is not what the output types generate\n  \
+        committed == generated,
+        "{PATH} is not what the output types generate{}\n  \
              next: `cargo run -p ris -- schema > {PATH}`, read the diff, and commit it; \
-             a key removed, renamed or reshaped there is a new format, not format {JSON_FORMAT}"
+             a key removed, renamed or reshaped there is a new format, not format {JSON_FORMAT}",
+        first_difference(&committed, &generated)
     );
+}
+
+/// Where `committed` first differs from `generated`, line by line: the
+/// line's number and each side's text, or nothing where they agree.
+fn first_difference(committed: &str, generated: &str) -> String {
+    let (ours, theirs) = (committed.lines(), generated.lines());
+    ours.map(Some)
+        .chain(std::iter::repeat(None))
+        .zip(theirs.map(Some).chain(std::iter::repeat(None)))
+        .take_while(|pair| *pair != (None, None))
+        .enumerate()
+        .find(|(_, (a, b))| a != b)
+        .map(|(n, (a, b))| {
+            format!(
+                ": line {} is {:?} where the types generate {:?}",
+                n + 1,
+                a.unwrap_or("(the end)"),
+                b.unwrap_or("(the end)")
+            )
+        })
+        .unwrap_or_default()
 }

@@ -1227,6 +1227,33 @@
       ],
       "type": "string"
     },
+    "CheckTimes": {
+      "description": "How long one check took at one stage, from its `check_started` to\nits `check_ran`.",
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "median_ms": {
+          "format": "double",
+          "type": "number"
+        },
+        "runs": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "$ref": "#/$defs/CheckStage"
+        }
+      },
+      "required": [
+        "check",
+        "stage",
+        "runs",
+        "median_ms"
+      ],
+      "type": "object"
+    },
     "Checkpoint": {
       "description": "A checkpoint: the work a seat left unfinished on an item when its run\nended on its agent tool's usage limit, which ris committed to a branch\nnamed for the item. The commit is ris's and no item's: `ris merge`\ndoes not take it. The latest for an item stands until the item\nmerges, when the branch is removed.",
       "properties": {
@@ -3495,6 +3522,33 @@
       ],
       "type": "object"
     },
+    "LineUse": {
+      "description": "How full the line of merges was in a phase's building window, from\nits opening to its last merge.",
+      "properties": {
+        "busy_ms": {
+          "description": "The part of the window in which a turn of any item was running.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "busy_share": {
+          "description": "`busy_ms` over `window_ms`.",
+          "format": "double",
+          "type": "number"
+        },
+        "window_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "window_ms",
+        "busy_ms",
+        "busy_share"
+      ],
+      "type": "object"
+    },
     "LogHead": {
       "properties": {
         "head": {
@@ -3926,6 +3980,65 @@
       "anyOf": [
         {
           "$ref": "#/$defs/TokenTotals"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure4": {
+      "anyOf": [
+        {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure5": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/CheckTimes"
+          },
+          "type": "array"
+        },
+        {
+          "properties": {
+            "unknown": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "unknown"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Measure6": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LineUse"
         },
         {
           "properties": {
@@ -4731,6 +4844,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "where_time_went": {
+          "$ref": "#/$defs/WhereTimeWent"
         }
       },
       "required": [
@@ -4755,7 +4871,8 @@
         "decisions_written",
         "steps",
         "answers",
-        "usage_limits"
+        "usage_limits",
+        "where_time_went"
       ],
       "type": "object"
     },
@@ -8202,6 +8319,39 @@
       ],
       "type": "object"
     },
+    "StepTimes": {
+      "description": "One step of an item's way to its merge, over each time a phase's\nitems took it.",
+      "properties": {
+        "left_out": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "The times the step is left out of the sum, by reason:\n`not_claimed`, `no_claim_or_failure_before_it`, `check_failed`,\n`no_item_done`, or `no_time` where no event time measures it. A\nreason nothing has is not listed.",
+          "type": "object"
+        },
+        "measured": {
+          "description": "How many times the step is measured, and so summed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "median_ms": {
+          "$ref": "#/$defs/Measure2"
+        },
+        "total_ms": {
+          "$ref": "#/$defs/Measure"
+        }
+      },
+      "required": [
+        "measured",
+        "median_ms",
+        "total_ms",
+        "left_out"
+      ],
+      "type": "object"
+    },
     "StopAt": {
       "description": "How far a seat the person pauses goes before it stops (`ris down`).",
       "oneOf": [
@@ -10715,6 +10865,105 @@
         "len",
         "head",
         "missing_text"
+      ],
+      "type": "object"
+    },
+    "WhereTimeWent": {
+      "description": "Where the time of a phase's items went between their adding and\ntheir merge, step by step, and how full the line of merges was,\nworked out from the events the log records for them.",
+      "properties": {
+        "added_to_claimed": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From an item's adding to its first claim, one for each item."
+        },
+        "asked_to_turn": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From a merge's asking to the start of its turn, one for each\nturn."
+        },
+        "checks": {
+          "$ref": "#/$defs/Measure5",
+          "description": "The time of each check at each stage, over the phase's items."
+        },
+        "claimed_to_handed_over": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From the claim, or from the failure of the hand-over before, to\na hand-over, one for each hand-over."
+        },
+        "hand_overs": {
+          "description": "The hand-overs of the phase's items (`item_handed_over`), each\ncounted.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handed_over_to_checks_passed": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From a hand-over to its checks passed on the commit handed over\n(`item_done`), one for each hand-over."
+        },
+        "items_handed_over": {
+          "description": "The phase's items handed over at least once.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "items_handed_over_again": {
+          "description": "Those of them handed over more than once.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "$ref": "#/$defs/Measure6",
+          "description": "How much of the phase's building window a turn was running in."
+        },
+        "turn": {
+          "$ref": "#/$defs/StepTimes",
+          "description": "From the start of a turn to its end, one for each turn."
+        },
+        "turns": {
+          "description": "The turns of the phase's items' merges that have ended: the\nmerge at the head of the line, from when it came to the head to\nwhen it left the line, made, refused or gone.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns_left": {
+          "description": "The turns whose merge left the line neither made nor refused.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns_merged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turns_rechecked": {
+          "$ref": "#/$defs/Measure4",
+          "description": "The turns in which a check ran on the rebased tree."
+        },
+        "turns_refused": {
+          "additionalProperties": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "The turns that ended refused, by the reason of the refusal.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "hand_overs",
+        "items_handed_over",
+        "items_handed_over_again",
+        "added_to_claimed",
+        "claimed_to_handed_over",
+        "handed_over_to_checks_passed",
+        "asked_to_turn",
+        "turn",
+        "turns",
+        "turns_merged",
+        "turns_refused",
+        "turns_left",
+        "turns_rechecked",
+        "checks",
+        "line"
       ],
       "type": "object"
     },

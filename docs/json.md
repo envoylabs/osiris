@@ -1006,6 +1006,41 @@ the item returned to ready, set aside, merged or retired; or
 `ended_at`, or else its time) to that event. An item passed on is taken
 from the seat before its stop is recorded, so its `held_ms` is 0; one
 still held has `held_ms` unknown.
+`where_time_went` says where the time of the phase's items went
+between their adding and their merge, and how full the line of merges
+was, from the events the log records for them. `hand_overs` counts the
+items' `item_handed_over` events, `items_handed_over` the items with
+one, and `items_handed_over_again` those with more than one. Each step
+gives `measured`, how many times it is measured; `median_ms` and
+`total_ms` over those; and `left_out`, the times it is not, by reason.
+`added_to_claimed` runs from an item's `item_added` to its first
+`item_claimed`, once for each item (`not_claimed` where it has none).
+`claimed_to_handed_over` runs to each hand-over from the last event
+before it, since the hand-over before, that gave the item back to its
+seat to build: its `item_claimed`, a `check_ran` that failed, or a
+`merge_refused` or `merge_left` (`no_claim_or_failure_before_it` where
+there is none). `handed_over_to_checks_passed` runs from each
+hand-over to the `item_done` after it (`check_failed` where a check
+failed first, `no_item_done` where none followed, as for a hand-over by
+`ris merge` of an item already done). A turn is a merge's time at the
+head of the line of merges, as `ris status` reads the line: from when it
+came to the head (its `merge_asked`, or the end of the turn before it)
+to the `item_merged`, `merge_refused` or `merge_left` that took it out
+of the line; a merge that leaves from behind another had no turn.
+`asked_to_turn` runs from the `merge_asked` to the start of the turn,
+and `turn` over the turn, once for each turn that has ended. `turns`
+counts those, `turns_merged` the merged, `turns_refused` the refused by
+reason, `turns_left` those gone with neither, and `turns_rechecked`
+those in which a check started at the `merge` stage. `checks` gives,
+for each check and stage (`done` or `merge`), the `runs` whose
+`check_started` and `check_ran` the log holds and their `median_ms`.
+Both are unknown on a log that records a `check_ran` of the phase's
+items and no `check_started`, which ris wrote before it recorded a
+check's start. A step is unknown where it is never measured. `line`
+gives the building window, `window_ms`, from the phase's opening to
+its last `item_merged`; `busy_ms`, the part of it in which a turn of
+any item ran; and `busy_share`, the one over the other. It is unknown
+before the phase's first merge.
 
 ## The schema
 

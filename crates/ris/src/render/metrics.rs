@@ -16,6 +16,9 @@ pub(super) mod tests;
 #[path = "usage_limits.rs"]
 mod usage_limits;
 
+#[path = "where_time_went.rs"]
+mod where_time_went;
+
 use super::{Output, show::item_tokens};
 use crate::project::{Loaded, during};
 use crate::schema::{self, ItemTokens, metrics::*};
@@ -440,22 +443,28 @@ fn sizes(values: Vec<Option<u64>>) -> RunSizes {
     } else {
         "one or more runs did not report the measure"
     };
-    let Some(values) = values
+    let Some((largest, median)) = values
         .into_iter()
         .collect::<Option<Vec<_>>>()
-        .filter(|v| !v.is_empty())
-        .map(|v| v.into_iter().sorted_unstable().collect::<Vec<_>>())
+        .and_then(|v| v.iter().max().copied().zip(median(&v)))
     else {
         return RunSizes {
             largest: Measure::unknown(why),
             median: Measure::unknown(why),
         };
     };
-    let n = values.len();
     RunSizes {
-        largest: Measure::Known(values[n - 1]),
-        median: Measure::Known((values[(n - 1) / 2] as f64 + values[n / 2] as f64) / 2.),
+        largest: Measure::Known(largest),
+        median: Measure::Known(median),
     }
+}
+
+/// The median of `values`, the mean of the middle two where they are
+/// even in number; none for none.
+fn median(values: &[u64]) -> Option<f64> {
+    let sorted: Vec<u64> = values.iter().copied().sorted_unstable().collect();
+    let n = sorted.len();
+    (n > 0).then(|| (sorted[(n - 1) / 2] as f64 + sorted[n / 2] as f64) / 2.)
 }
 
 fn phase_metrics(l: &Loaded, phase: PhaseId) -> PhaseMetrics {
@@ -639,6 +648,11 @@ fn phase_of_items(
             .map(|(k, n)| (name(&k), n))
             .collect(),
         usage_limits: usage_limits::usage_limits(&l.log, &during),
+        where_time_went: where_time_went::where_time_went(
+            &l.log,
+            &during,
+            &items.iter().map(|i| i.item).collect(),
+        ),
     }
 }
 

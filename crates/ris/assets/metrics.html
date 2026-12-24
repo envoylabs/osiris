@@ -263,6 +263,45 @@
     m.usage_notes.forEach(function (n) { add(box, el("div", "sum unknown", n)); });
   };
 
+  // Where the items' time went between their adding and their merge,
+  // step by step, and how full the line of merges was.
+  var drawWhereTimeWent = function (box, w) {
+    add(box, el("h3", "", "where the items' time went"));
+    sum(box, "hand-overs", w.hand_overs, "count");
+    sum(box, "items handed over", w.items_handed_over, "count");
+    sum(box, "items handed over more than once", w.items_handed_over_again, "count");
+    [["added to claimed", w.added_to_claimed],
+      ["claimed to handed over", w.claimed_to_handed_over],
+      ["handed over to its checks passed", w.handed_over_to_checks_passed],
+      ["asked to its turn", w.asked_to_turn],
+      ["the turn", w.turn]].forEach(function (s) {
+      sum(box, s[0] + ", median", s[1].median_ms, "ms");
+      sum(box, s[0] + ", total", s[1].total_ms, "ms");
+      sum(box, s[0] + ", measured", s[1].measured, "count");
+      byKind(box, s[0] + ", left out", s[1].left_out, "count");
+    });
+    sum(box, "turns", w.turns, "count");
+    sum(box, "turns merged", w.turns_merged, "count");
+    byKind(box, "turns refused, by reason", w.turns_refused, "count");
+    sum(box, "turns gone with neither", w.turns_left, "count");
+    sum(box, "turns that ran checks again", w.turns_rechecked, "count");
+    if (!Array.isArray(w.checks)) {
+      sum(box, "time of each check", w.checks, "count");
+    } else if (w.checks.length) {
+      table(box, ["check", "stage", "runs", "median"], w.checks, function (c) {
+        return [[c.check], [c.stage], [c.runs, "count"], [c.median_ms, "ms"]];
+      });
+    }
+    if ("unknown" in w.line) {
+      sum(box, "the line of merges", w.line, "count");
+      return;
+    }
+    sum(box, "building window", w.line.window_ms, "ms");
+    sum(box, "a turn running", w.line.busy_ms, "ms");
+    add(box, el("div", "sum", "share of the window a turn ran in: " +
+      Math.round(w.line.busy_share * 100) + "%"));
+  };
+
   // The phase's sums, in the order the view gives them.
   var drawSums = function (box, m) {
     drawTokens(box, m);
@@ -279,6 +318,7 @@
     covers(box, m.totals.to_merge_covers);
     sum(box, "to the phase's close", m.totals.to_phase_close_ms, "ms");
     sum(box, "to the push", m.totals.to_push_ms, "ms");
+    drawWhereTimeWent(box, m.where_time_went);
     add(box, el("h3", "", "the push"));
     sum(box, "from the close to the push", m.close_to_push_ms, "ms");
     if (m.push_source !== null) {
