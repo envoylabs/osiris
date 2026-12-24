@@ -165,8 +165,10 @@ fn start(p: &Project, seat: &str, item: ItemId, kind: Kind) -> Result<bool, CliE
 /// `actor`: name its own process in the log, and, for a seat's work,
 /// end itself with the checks it runs once the log has the seat brought
 /// down at once (`ris::process`). The person is never brought down, so
-/// their work runs to its end.
+/// their work runs to its end. The machine is kept awake while the
+/// worker lives (`ris::awake`).
 pub(crate) fn begun(p: &Project, actor: &Actor, item: ItemId, kind: Kind) -> Result<(), CliError> {
+    ris::awake::hold_own(&p.config.runner);
     p.run(&Command::WorkBegin {
         item,
         kind,

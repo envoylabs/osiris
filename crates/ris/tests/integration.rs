@@ -9,6 +9,7 @@
 mod common;
 
 mod after_merge;
+mod awake;
 mod bounded_waits;
 mod built;
 mod cold_start;

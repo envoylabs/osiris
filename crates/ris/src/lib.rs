@@ -3,6 +3,7 @@
 
 pub mod adapter;
 pub mod after_merge;
+pub mod awake;
 pub mod backlog;
 pub mod check_clock;
 pub mod checkout;

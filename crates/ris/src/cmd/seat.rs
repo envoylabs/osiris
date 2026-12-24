@@ -642,6 +642,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
     )?;
     let at = l.state.running[&name];
     ris::process::end_on_stop(&p.root, &name, ris::process::Ends::Run);
+    ris::awake::hold_own(&p.config.runner);
     let log = ris::runner::run_file(&p.runs_dir(), seat, at);
     let shown_log = shown_run_file(p, seat, at);
     let program = adapter.program(&p.config.runner);

@@ -114,8 +114,13 @@ pub(crate) fn up(
         .collect();
     let behind = skills_behind(p);
     let behind_line = noted(ris::skills::behind_line(&behind).as_deref());
+    // Said where this command brought a seat up, of the machine it runs on.
+    let awake = (!asked.is_empty())
+        .then(|| awake_said(&ris::awake::kept_here(&p.config.runner)))
+        .flatten();
+    let awake_line = noted(awake.as_deref());
     let text = format!(
-        "{}{behind_line}",
+        "{}{awake_line}{behind_line}",
         said(
             &changed,
             &retired,
@@ -321,6 +326,40 @@ fn said(
     };
     let left_alone = attended_note(attended);
     format!("{done}{next}{not_in_file}{left_alone}")
+}
+
+/// What `ris up` says of keeping the machine awake while the seats it
+/// brought up work, `kept` being whether it is kept and by what
+/// (`ris::awake`): that it is, what that does not prevent and the key
+/// that turns it off, or why it is not. Nothing where the configuration
+/// turns it off.
+fn awake_said(kept: &ris::awake::Kept) -> Option<String> {
+    use ris::awake::Kept;
+    match kept {
+        Kept::Off => None,
+        Kept::By(guard) => Some(format!(
+            "the machine is kept from sleeping for want of input while a seat's run, its \
+             handed-over work or the checks after a merge go (`{}`); a closed lid still sleeps \
+             it, and `ris up` starts the seats again after one\n  \
+             to leave the machine to sleep: `keep_awake = false` under [runner] in \
+             .osiris/config.toml",
+            guard.program
+        )),
+        Kept::NoGuard => Some(
+            "the machine is not kept awake: ris has no guard against idle sleep for this \
+             system, so a machine left alone may sleep in the middle of the work\n  \
+             next: set the system not to sleep while the seats run, or name a program that \
+             takes the arguments of macOS's caffeinate as `keep_awake_with` under [runner] in \
+             .osiris/config.toml; `keep_awake = false` leaves this line out"
+                .to_owned(),
+        ),
+        Kept::Missing(program) => Some(format!(
+            "the machine is not kept awake: `{program}`, which guards against idle sleep, is \
+             not on PATH, so a machine left alone may sleep in the middle of the work\n  \
+             next: install it, or name another program as `keep_awake_with` under [runner] in \
+             .osiris/config.toml; `keep_awake = false` leaves this line out"
+        )),
+    }
 }
 
 fn attended_note(attended: &[String]) -> String {

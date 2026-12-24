@@ -8,9 +8,9 @@ use ris_core::ids::ItemId;
 use ris_core::primitives::StopAt;
 
 use super::{
-    Doing, Keeps, Outcome, Start, ToolMissing, cannot_read, down_said, finish_said, held_back,
-    held_lines, rebase_held_back, said, seats_named, settled_commits, settled_of, stop_at,
-    tools_missing, tools_missing_said, works_in_a_worktree,
+    Doing, Keeps, Outcome, Start, ToolMissing, awake_said, cannot_read, down_said, finish_said,
+    held_back, held_lines, rebase_held_back, said, seats_named, settled_commits, settled_of,
+    stop_at, tools_missing, tools_missing_said, works_in_a_worktree,
 };
 
 /// A seat's branch is moved past a server's squash or rebase only where
@@ -323,6 +323,42 @@ fn up_says_what_changed_or_that_nothing_did_and_names_the_seats_left_alone() {
     assert_eq!(
         said(&lines(&["rook: resumed"]), &[], &lines(&["wren"]), 0, true),
         "rook: resumed\nattended (start = false), left alone: wren"
+    );
+}
+
+/// `ris up` says that the machine is kept awake, what that does not
+/// prevent and the key that turns it off; where it is not kept awake,
+/// why, and what to do; and nothing where the key is off.
+#[test]
+fn up_says_whether_the_machine_is_kept_awake_and_names_the_key() {
+    use ris::awake::{Guard, Kept};
+    assert_eq!(awake_said(&Kept::Off), None);
+    let guard = Guard {
+        program: "caffeinate".to_owned(),
+        args: vec!["-i".to_owned(), "-w".to_owned()],
+    };
+    assert_eq!(
+        awake_said(&Kept::By(guard)).unwrap(),
+        "the machine is kept from sleeping for want of input while a seat's run, its \
+         handed-over work or the checks after a merge go (`caffeinate`); a closed lid still \
+         sleeps it, and `ris up` starts the seats again after one\n  \
+         to leave the machine to sleep: `keep_awake = false` under [runner] in \
+         .osiris/config.toml"
+    );
+    assert_eq!(
+        awake_said(&Kept::NoGuard).unwrap(),
+        "the machine is not kept awake: ris has no guard against idle sleep for this \
+         system, so a machine left alone may sleep in the middle of the work\n  \
+         next: set the system not to sleep while the seats run, or name a program that \
+         takes the arguments of macOS's caffeinate as `keep_awake_with` under [runner] in \
+         .osiris/config.toml; `keep_awake = false` leaves this line out"
+    );
+    assert_eq!(
+        awake_said(&Kept::Missing("caffeinate".to_owned())).unwrap(),
+        "the machine is not kept awake: `caffeinate`, which guards against idle sleep, is \
+         not on PATH, so a machine left alone may sleep in the middle of the work\n  \
+         next: install it, or name another program as `keep_awake_with` under [runner] in \
+         .osiris/config.toml; `keep_awake = false` leaves this line out"
     );
 }
 

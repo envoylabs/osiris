@@ -138,6 +138,7 @@ check_stuck_multiple = 3               # or, while its handed-over checks run, o
 preflight = true                       # ris up checks the seats can run the checks first
 person_setup = true                    # seats load your own setup for their tool (the default)
 wait_for_work = true                   # a seat with nothing left starts again once there is more (the default)
+keep_awake = true                      # the machine does not sleep for want of input while the work goes (the default)
 
 [runner.allow]
 read = ["Bash(cat *)", "Bash(ls *)"]   # every seat may read with these
@@ -691,6 +692,21 @@ setup fault, which `ris status` shows), or with `ris down`, and only
 limit, a setup fault or a pause is not followed by a wait. Set
 `[runner] wait_for_work = false` for one run per `ris up`. `ris seat
 start` is one run, in the foreground.
+
+A machine left alone sleeps for want of input, and a sleep cuts the
+work in the middle. So while a seat's run goes, and while ris runs the
+checks and the merge of an item handed over or the checks after a
+merge, ris holds the system's own guard against idle sleep: on macOS
+the `caffeinate` tool, started for the process doing the work and
+ending with it. `ris up` says that it does, and on a system ris has no
+guard for it says that the machine is not kept awake; `[runner]
+keep_awake_with` names a program to run as the guard there, with the
+arguments `caffeinate` takes (`-i -w` and a process id). Set `[runner]
+keep_awake = false` to leave the machine to sleep. The guard is against
+idle sleep and nothing else: a sleep the system begins for another
+cause, a closed lid among them (the system's power log names it
+Clamshell Sleep), is outside it. Seats stopped that way are started
+again with `ris up`.
 
 The supervisor keeps nothing of its own: killed and started again with
 `ris up`, it carries on from the log. It exits when it has no action

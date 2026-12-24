@@ -299,6 +299,17 @@ pub struct RunnerConfig {
     /// Unset: on.
     #[serde(default = "default_true")]
     pub wait_for_work: bool,
+    /// Whether ris keeps the machine from sleeping for want of input
+    /// while a seat's run, its handed-over work or the checks after a
+    /// merge go (`crate::awake`). Unset: on.
+    #[serde(default = "default_true")]
+    pub keep_awake: bool,
+    /// The program that keeps the machine awake, in place of the
+    /// system's own: it is run as macOS's `caffeinate` is, with `-i -w`
+    /// and a process id, and is to end once that process is gone. Unset:
+    /// the system's own, where ris has one for the system.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_awake_with: Option<String>,
 }
 
 fn default_quiet_after_seconds() -> u64 {
@@ -374,6 +385,8 @@ impl Default for RunnerConfig {
             preflight: true,
             person_setup: None,
             wait_for_work: true,
+            keep_awake: true,
+            keep_awake_with: None,
         }
     }
 }
@@ -833,12 +846,17 @@ worktrees = \"../{repo}-{seat}\"
 # build needs none of that. A seat ris up starts whose run ends with
 # nothing left for it waits, while the phase is open, and starts again
 # in a fresh session once there is something for its role; set
-# wait_for_work = false for one run per ris up.
+# wait_for_work = false for one run per ris up. While a seat's run, its
+# handed-over checks and merge or the checks after a merge go, ris keeps
+# the machine from sleeping for want of input, with the system's own
+# tool (caffeinate on macOS; ris up says where it has none); a closed lid
+# still sleeps it. Set keep_awake = false to leave the machine to sleep.
 [runner]
 quiet_after_seconds = 600
 check_stuck_multiple = 3
 preflight = true
 wait_for_work = true
+keep_awake = true
 
 # What seats may use beyond their role's built-in list and the project's
 # checks, in Claude Code's syntax: Bash(command *) for a command, a tool's

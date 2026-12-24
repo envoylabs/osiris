@@ -723,7 +723,15 @@ Functional core, imperative shell; hexagonal between components.
   the item's checks and merge without an agent, so this work can keep
   the supervisor up after the seat's session ends. The last merge can
   make an after-merge check due and put the phase reviews in the
-  auditor's queue. When the
+  auditor's queue. Each process that does the work with nobody at the
+  machine (a seat's run, the worker of an item handed over, a run of
+  the after-merge checks) holds the system's guard against idle sleep
+  for as long as it lives (`awake`): a port with one adapter for each
+  system, `caffeinate` on macOS, started with the process's id and
+  ending after it, so nothing stops or records it. `[runner]
+  keep_awake = false` turns it off, and `ris up` says where the machine
+  is not kept awake. A sleep begun for another cause, a closed lid
+  among them, is outside it. When the
   supervisor meets an event of a kind it does not know, it hands itself
   over to the installed ris (`newer`), which carries on from the log. `ris
   status` and `ris summary` say whether it is alive, and where it is not

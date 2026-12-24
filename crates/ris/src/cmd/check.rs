@@ -90,6 +90,7 @@ pub(crate) fn after_merge(
     let Some(held) = ris::lock::own(&ris::status::after_merge_lock_file(p))? else {
         return Ok(none_ran(None, "another run of them is going"));
     };
+    ris::awake::hold_own(&p.config.runner);
     let ran = after_merge_held(p, again);
     ris::lock::let_go(held)?;
     ran
