@@ -38,6 +38,7 @@ pub mod merge_lock;
 pub mod metrics_view;
 pub mod newer;
 pub mod onmain;
+pub mod pass_on;
 pub mod preflight;
 pub mod process;
 pub mod progress;

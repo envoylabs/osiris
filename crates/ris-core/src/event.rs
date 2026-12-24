@@ -365,6 +365,20 @@ pub enum Structure {
         item: ItemId,
         seat: AgentName,
     },
+    /// ris took `item` from `seat`, which had it claimed, for another
+    /// seat to take: the seat's run ended on its agent tool's usage
+    /// limit, which resets further off than the project waits for, or at
+    /// a time not known (`resets_at`, milliseconds since the Unix epoch,
+    /// left out where not known). The text part carries `files`, the
+    /// files the item's checkpoint changes, a line each, and `words`, the
+    /// last of the seat's own words in that run, each where recorded. An
+    /// `item_ready` follows it, which returns the item to ready.
+    ItemPassedOn {
+        item: ItemId,
+        seat: AgentName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+    },
     /// The person changed the harness's configuration with one of its
     /// commands: a seat's binding or an allow list. It names the
     /// command and nothing it wrote: no value from the configuration.

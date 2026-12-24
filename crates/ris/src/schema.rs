@@ -104,6 +104,11 @@ pub struct Item {
     /// `ris show I-n` only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<Checkpoint>,
+    /// Where the work stood when ris passed the item on from a seat
+    /// stopped on a usage limit; absent when it was not passed on. In
+    /// `ris show I-n` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed_on: Option<PassedOn>,
 }
 
 /// A checkpoint: the work a seat left unfinished on an item when its run
@@ -124,6 +129,31 @@ pub struct Checkpoint {
     /// and nothing of the worktree. False where it holds the worktree's
     /// changed and new files.
     pub left_unmerged: bool,
+}
+
+/// An item ris took from a seat whose run ended on its agent tool's
+/// usage limit and returned to ready, for another seat to build on its
+/// checkpoint (`[runner] pass_on_after`): the latest such, until the
+/// item merges. A note of where the work stood, made by rule and by no
+/// agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct PassedOn {
+    /// The seat it was taken from.
+    pub from: AgentName,
+    /// When, in milliseconds since the Unix epoch.
+    pub at: u64,
+    /// When the seat's limit resets, in milliseconds since the Unix
+    /// epoch; absent where its tool gave no time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+    /// The files its checkpoint changes from where the seat's branch left
+    /// the phase's work; absent where they were not recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
+    /// The last of the seat's own words in the run that stopped; absent
+    /// where it said nothing or the words did not pass the text checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
 }
 
 /// An attempt at a checkpoint of an item that made none, with no later
@@ -749,6 +779,9 @@ pub struct Brief {
     /// The checkpoint that stands for the item, to build on; null when
     /// none does.
     pub checkpoint: Option<Checkpoint>,
+    /// Where the work stood when ris passed the item on from a seat
+    /// stopped on a usage limit; null when it was not passed on.
+    pub passed_on: Option<PassedOn>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

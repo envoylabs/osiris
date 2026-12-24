@@ -687,6 +687,36 @@ scan a merge runs, and `ris status` then says why. Where the limit fell
 in the middle of a rebase, the checkpoint holds the builder's branch as
 it was and says that the unfinished rebase is left in the worktree.
 
+By default the item waits for its builder, however long the limit
+takes to reset. To have another seat take it instead, set a length in
+`.osiris/config.toml`:
+
+```toml
+[runner]
+pass_on_after = "2h"   # or "30m"; "off", the default, never passes an item on
+```
+
+With a length set, when a builder's run ends on its usage limit and the
+limit resets further off than that, or its tool gave no time, ris
+returns the item to ready. Any seat of the item's role can then claim
+it, as it claims any item; a seat that was waiting for work is started
+again by the supervisor. Since a limit belongs to an account with a
+tool and not to a seat, the seat that takes it is in practice one on
+another tool. Its brief names the checkpoint and gives a note of where
+the work stood, made by ris and by no agent: the check runs recorded
+for the item, the files the checkpoint changes, and the last of the
+builder's own words in its run. It says to start from the checkpoint
+with `git merge --squash checkpoint/I-n`, so the item still lands as
+one commit. The builder the item was taken from has its worktree put
+back on the phase branch, its unfinished work being in the checkpoint,
+and finds a handoff in its inbox at its next start saying so. ris
+passes an item on only where it can do all of that without loss: where
+the checkpoint at this stop holds the whole worktree (not one left with
+an unfinished rebase), where every item the builder holds is a claimed
+item that can go (not one done and waiting to merge, whose commit is
+on the builder's branch), and with phase branches on. Otherwise the
+item stays with the builder, as with the key off.
+
 A seat has in hand the items it claimed and the items it finished that
 have not merged. `ris status` shows a seat on a done item as holding
 it, `done, not merged`, and the seat's `ris inbox` names the item with

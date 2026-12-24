@@ -256,6 +256,10 @@ impl State {
             // A checkpoint is read from the log by what names it; nothing
             // in the state depends on it.
             Structure::CheckpointMade { .. } | Structure::CheckpointRefused { .. } => self,
+            // The item's return to ready is the `ItemReady` that follows;
+            // what it was passed on with is read from the log by what
+            // names it.
+            Structure::ItemPassedOn { .. } => self,
             // A check's start is read from the log by what says which
             // check is running; the state keeps the run once it ends.
             Structure::CheckStarted { .. } => self,

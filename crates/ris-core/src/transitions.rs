@@ -100,6 +100,9 @@ pub enum CommandKind {
     /// Recording what became of the work a seat left unfinished when its
     /// run ended on a usage limit: a checkpoint, or why none was made.
     Checkpoint,
+    /// Returning to ready, for another seat, an item claimed by a seat
+    /// whose run ended on a usage limit too far off to wait for.
+    PassOn,
     /// The person recording that a command of theirs changed the
     /// harness's configuration.
     ConfigChange,
@@ -175,6 +178,7 @@ impl CommandKind {
         Self::RunStop,
         Self::SetupFault,
         Self::Checkpoint,
+        Self::PassOn,
         Self::ConfigChange,
         Self::JudgeRisk,
         Self::SpotPick,
@@ -264,6 +268,9 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // Until leases arrive with the daemon, a stuck claim is released
         // by hand.
         (S::Claimed, C::Release, Move::To(S::Ready)),
+        // A claim whose seat stopped on a usage limit too far off to
+        // wait for is passed on by ris, for another seat to take.
+        (S::Claimed, C::PassOn, Move::To(S::Ready)),
         // The last blocker clearing returns the item to Ready; while
         // blockers remain, the decision is logged and the item stays.
         (S::Blocked, C::Decide, Move::To(S::Ready)),

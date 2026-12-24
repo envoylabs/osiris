@@ -310,6 +310,93 @@ pub struct RunnerConfig {
     /// the system's own, where ris has one for the system.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_awake_with: Option<String>,
+    /// How long a seat's usage limit may take to reset before ris passes
+    /// the item the seat holds on to another seat (`crate::pass_on`):
+    /// `off`, or a length such as `30m` or `2h`. Unset: off, and the
+    /// item stays with the seat until it starts again.
+    #[serde(default)]
+    pub pass_on_after: PassOnAfter,
+}
+
+/// `[runner] pass_on_after`: whether an item held by a seat whose run
+/// ended on its agent tool's usage limit is passed on to another seat,
+/// and past how long a wait for the reset. Written as `off`, or as a
+/// whole number of minutes or hours (`30m`, `2h`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+pub enum PassOnAfter {
+    /// Never: the item stays with the seat.
+    #[default]
+    Off,
+    /// Where the reset is further off than this many milliseconds, or
+    /// not known.
+    After(u64),
+}
+
+impl PassOnAfter {
+    /// The key's words: `off`, or a number and a unit, `m` for minutes
+    /// and `h` for hours. Anything else is refused, with what it takes.
+    pub fn parse(words: &str) -> Result<Self, String> {
+        let refused = || {
+            format!(
+                "[runner] pass_on_after is `{words}`; it takes `off`, or a whole number of \
+                 minutes or hours, such as `30m` or `2h`"
+            )
+        };
+        if words == "off" {
+            return Ok(Self::Off);
+        }
+        let unit = match words.chars().last() {
+            Some('m') => 60_000,
+            Some('h') => 3_600_000,
+            _ => return Err(refused()),
+        };
+        let number = &words[..words.len() - 1];
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(refused());
+        }
+        number
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| n.checked_mul(unit))
+            .map(Self::After)
+            .ok_or_else(refused)
+    }
+
+    /// The key as it is written: `off`, or the length in the largest unit
+    /// that gives a whole number.
+    pub fn words(self) -> String {
+        match self {
+            Self::Off => "off".to_owned(),
+            Self::After(ms) if ms % 3_600_000 == 0 => format!("{}h", ms / 3_600_000),
+            Self::After(ms) => format!("{}m", ms / 60_000),
+        }
+    }
+
+    /// Whether an item is passed on, its seat's limit resetting at
+    /// `resets_at` (milliseconds since the Unix epoch, `None` where not
+    /// known) and the run having stopped at `now`: never while off;
+    /// otherwise where the reset is not known or further off than the
+    /// length.
+    pub fn passes_on(self, resets_at: Option<u64>, now: u64) -> bool {
+        match self {
+            Self::Off => false,
+            Self::After(ms) => resets_at.is_none_or(|at| at.saturating_sub(now) > ms),
+        }
+    }
+}
+
+impl TryFrom<String> for PassOnAfter {
+    type Error = String;
+    fn try_from(words: String) -> Result<Self, String> {
+        Self::parse(&words)
+    }
+}
+
+impl From<PassOnAfter> for String {
+    fn from(after: PassOnAfter) -> Self {
+        after.words()
+    }
 }
 
 fn default_quiet_after_seconds() -> u64 {
@@ -387,6 +474,7 @@ impl Default for RunnerConfig {
             wait_for_work: true,
             keep_awake: true,
             keep_awake_with: None,
+            pass_on_after: PassOnAfter::Off,
         }
     }
 }
@@ -878,12 +966,18 @@ worktrees = \"../{repo}-{seat}\"
 # the machine from sleeping for want of input, with the system's own
 # tool (caffeinate on macOS; ris up says where it has none); a closed lid
 # still sleeps it. Set keep_awake = false to leave the machine to sleep.
+# A seat whose run ends on its agent tool's usage limit while it holds an
+# item keeps the item until it starts again. Set pass_on_after to a length
+# (30m, 2h) and ris returns the item to ready, for another seat to build
+# on its checkpoint, where the limit resets further off than that or at a
+# time not known; off, the default, never does.
 [runner]
 quiet_after_seconds = 600
 check_stuck_multiple = 3
 preflight = true
 wait_for_work = true
 keep_awake = true
+pass_on_after = \"off\"
 
 # What seats may use beyond their role's built-in list and the project's
 # checks, in Claude Code's syntax: Bash(command *) for a command, a tool's

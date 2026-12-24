@@ -92,6 +92,65 @@ fn recording_a_push_is_off_unless_set_and_names_its_branch_whole() {
     assert!(Config::parse("[push]\nrecord = \"on\"\n").is_err());
 }
 
+/// Passing an item on is off unless set; the key takes `off` or a whole
+/// number of minutes or hours, and any other word is refused as the
+/// configuration is read, saying what it takes.
+#[test]
+fn passing_an_item_on_is_off_unless_set_and_takes_a_length_in_words() {
+    let read = |words: &str| {
+        Config::parse(&format!("[runner]\npass_on_after = \"{words}\"\n"))
+            .map(|c| c.runner.pass_on_after)
+    };
+    assert_eq!(
+        Config::parse("").unwrap().runner.pass_on_after,
+        PassOnAfter::Off
+    );
+    assert_eq!(
+        Config::parse(Config::TEMPLATE)
+            .unwrap()
+            .runner
+            .pass_on_after,
+        PassOnAfter::Off,
+        "written as off"
+    );
+    assert_eq!(read("off"), Ok(PassOnAfter::Off));
+    assert_eq!(read("30m"), Ok(PassOnAfter::After(30 * 60_000)));
+    assert_eq!(read("2h"), Ok(PassOnAfter::After(2 * 3_600_000)));
+    for refused in [
+        "",
+        "on",
+        "2",
+        "h",
+        "2 h",
+        "-2h",
+        "1.5h",
+        "2d",
+        "30M",
+        "99999999999999999h",
+    ] {
+        let e = read(refused).expect_err(refused);
+        assert!(
+            e.contains("it takes `off`, or a whole number of minutes or hours"),
+            "{refused}: {e}"
+        );
+    }
+    assert_eq!(PassOnAfter::After(90 * 60_000).words(), "90m");
+    assert_eq!(PassOnAfter::After(2 * 3_600_000).words(), "2h");
+}
+
+/// Under a length, an item is passed on where the reset is further off
+/// than it or not known, and never while off.
+#[test]
+fn an_item_is_passed_on_past_the_length_or_with_no_reset_known() {
+    let hour = 3_600_000;
+    let after = PassOnAfter::After(hour);
+    assert!(!PassOnAfter::Off.passes_on(None, 0));
+    assert!(after.passes_on(None, 0));
+    assert!(!after.passes_on(Some(hour), 0));
+    assert!(after.passes_on(Some(hour + 1), 0));
+    assert!(!after.passes_on(Some(5), 10), "a reset already past");
+}
+
 #[test]
 fn a_key_in_the_wrong_table_is_an_error() {
     let misplaced = "[agents.wren]\nrole = \"auditor\"\ndenylist = [\"acme\"]\n";

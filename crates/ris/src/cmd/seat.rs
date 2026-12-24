@@ -13,7 +13,7 @@ use ris::schema;
 use ris_core::command::{Checkpointed, Command, ModelName, RunUsed};
 use ris_core::event::Structure;
 use ris_core::ids::{Actor, AgentName, CommitHash, ItemId};
-use ris_core::primitives::ConfigCommand;
+use ris_core::primitives::{ConfigCommand, MessageKind};
 
 use super::agent_only;
 use super::git::git;
@@ -675,6 +675,12 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
     // Made before the stop is recorded, while the run's lock is still
     // held, so that nothing starts the seat in its worktree meanwhile.
     let started = checkpointed(p, actor, &started, &name, &dir, end.as_ref());
+    let ran = RanIn {
+        dir: &dir,
+        log: &log,
+        reads: adapter,
+    };
+    let started = passed_on(p, actor, &started, &name, &ran, end.as_ref());
     p.run_after(
         &started,
         &Command::RunStop {
@@ -959,6 +965,79 @@ fn checkpointed(
             })
             .map_or_else(|| appended.clone(), |(_, _, after)| after);
         ((), after)
+    });
+    appended
+}
+
+/// Where a seat's run that has ended ran: its worktree, the file its
+/// output is kept in, and the adapter that reads that output.
+struct RanIn<'a> {
+    dir: &'a Path,
+    log: &'a Path,
+    reads: &'a dyn Adapter,
+}
+
+/// The items `seat` held that its run's end passes on to another seat
+/// (`ris::pass_on::due`, under `[runner] pass_on_after`, by how the run
+/// ended, `end`): each is recorded passed on, with the files its
+/// checkpoint changes and the last of the seat's own words (each left
+/// out where it does not pass the text checks), which returns it to
+/// ready; the seat's worktree is put back on the phase branch; and the
+/// seat is told by a handoff, which it reads at its next start. Nothing
+/// is passed on with no phase branch to put the worktree back on. What
+/// the process has appended afterwards is given back, `appended` being
+/// what it had before. It never fails: an item whose pass cannot be
+/// recorded stays with the seat, its worktree as it was.
+fn passed_on(
+    p: &Project,
+    actor: &Actor,
+    appended: &Appended,
+    seat: &AgentName,
+    ran: &RanIn,
+    end: Option<&RunEnd>,
+) -> Appended {
+    let Some((l, end)) = p.load_after(appended).ok().zip(end) else {
+        return appended.clone();
+    };
+    let now = ris::project::now_millis();
+    let due = ris::pass_on::due(p.config.runner.pass_on_after, end, now, &l, seat);
+    let Some(phase) = ris::status::phase_branch(p, &l).filter(|_| !due.is_empty()) else {
+        return appended.clone();
+    };
+    let words = std::fs::read_to_string(ran.log)
+        .ok()
+        .and_then(|text| ris::runner::last_said(ran.reads, &text))
+        .and_then(|words| p.text("words", &words).ok());
+    let (_, appended) = ris::project::each_after(appended, due, |appended, item| {
+        let files = ris::checkpoint::standing(&l, item)
+            .and_then(|c| ris::pass_on::files(ran.dir, &phase, &c.commit.0).ok())
+            .and_then(|files| p.text("files", &files.join("\n")).ok());
+        let record = Command::PassOn {
+            item,
+            seat: seat.clone(),
+            actor: actor.clone(),
+            resets_at: resets(Some(end)),
+            files,
+            words: words.clone(),
+        };
+        let Ok((_, _, passed)) = p.run_after(appended, &record) else {
+            return ((), appended.clone());
+        };
+        let put = ris::pass_on::put_back(ran.dir, &phase);
+        let body = ris::pass_on::handoff(item, &ris::checkpoint::branch(item), &phase, &put);
+        let told = p.text("body", &body).and_then(|body| {
+            p.run_after(
+                &passed,
+                &Command::MessageSend {
+                    from: Actor::Person,
+                    to: seat.clone(),
+                    kind: MessageKind::Handoff,
+                    about: Some(item),
+                    body,
+                },
+            )
+        });
+        ((), told.map_or(passed, |(_, _, told)| told))
     });
     appended
 }

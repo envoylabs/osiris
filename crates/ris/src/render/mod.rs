@@ -199,6 +199,7 @@ fn item_json(l: &Loaded, i: &Item) -> schema::Item {
         tokens: None,
         metrics: None,
         checkpoint: None,
+        passed_on: None,
     }
 }
 
@@ -349,6 +350,60 @@ fn checks_line(i: &Item) -> String {
         } else {
             comma_list(&i.checks)
         }
+    )
+}
+
+/// How many of the files a passed-on item's checkpoint changes its brief
+/// names; `ris show` names them all.
+const PASSED_ON_FILES: usize = 8;
+
+/// How much of a passed-on item's note to give: the brief's, within its
+/// size, or the whole, as `ris show` gives it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Note {
+    Brief,
+    Whole,
+}
+
+/// The lines that say where the work on item `i` stood when ris passed
+/// it on (`passed`): from which seat and when, the reset of its limit,
+/// the check runs recorded for it until then, the files its checkpoint
+/// changes, the last of the seat's own words, and how to build on the
+/// checkpoint. For `Note::Brief`, at most [`PASSED_ON_FILES`] files and
+/// the start of the words, with where to read the rest.
+fn passed_on_lines(passed: &schema::PassedOn, i: &Item, note: Note) -> String {
+    let in_full = format!(" (in full: ris show {})", i.id);
+    let files = match &passed.files {
+        None => "not recorded".to_owned(),
+        Some(files) if files.is_empty() => "none".to_owned(),
+        Some(files) if note == Note::Brief && files.len() > PASSED_ON_FILES => format!(
+            "{}, and {} more{in_full}",
+            files[..PASSED_ON_FILES].join(", "),
+            files.len() - PASSED_ON_FILES
+        ),
+        Some(files) => files.join(", "),
+    };
+    let words = match &passed.words {
+        None => "none kept".to_owned(),
+        Some(words) if note == Note::Whole => words.clone(),
+        Some(words) => {
+            let start = progress::goal_start(words);
+            if start == *words {
+                start
+            } else {
+                format!("{start}{in_full}")
+            }
+        }
+    };
+    format!(
+        "  passed on: from {} at {}, whose usage limit {}\n    \
+         checks run: {}\n    files changed: {files}\n    its last words: {words}\n    \
+         to build on it: {}\n",
+        passed.from,
+        crate::status::clock(passed.at),
+        crate::pass_on::reset_said(passed),
+        crate::pass_on::checks_said(passed, &i.check_runs),
+        crate::pass_on::build_on(&crate::checkpoint::branch(i.id)),
     )
 }
 

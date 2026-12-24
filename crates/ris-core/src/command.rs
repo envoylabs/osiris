@@ -442,6 +442,22 @@ pub enum Command {
         actor: Actor,
         outcome: Checkpointed,
     },
+    /// Returning `item`, which `seat` has claimed, to ready, so that
+    /// another seat can take it: the seat's run ended on its agent
+    /// tool's usage limit, and the limit resets further off than the
+    /// project waits for, or at a time not known (`resets_at`, in
+    /// milliseconds since the Unix epoch, where known). `files` are the
+    /// files the item's checkpoint changes, a line each, and `words` the
+    /// last of the seat's own words in that run, each where it is
+    /// recorded. Whoever starts the seats records it.
+    PassOn {
+        item: ItemId,
+        seat: AgentName,
+        actor: Actor,
+        resets_at: Option<u64>,
+        files: Option<Text>,
+        words: Option<Text>,
+    },
     /// A command of the person's changed the harness's configuration (a
     /// seat's binding, an allow list). Recorded by its name alone, so the
     /// person's steps can be counted. The person's only.
@@ -622,6 +638,7 @@ impl Command {
             Self::RunStop { .. } => CommandKind::RunStop,
             Self::SetupFault { .. } => CommandKind::SetupFault,
             Self::Checkpoint { .. } => CommandKind::Checkpoint,
+            Self::PassOn { .. } => CommandKind::PassOn,
             Self::ConfigChange { .. } => CommandKind::ConfigChange,
             Self::JudgeRisk { .. } => CommandKind::JudgeRisk,
             Self::SpotPick { .. } => CommandKind::SpotPick,
@@ -1145,6 +1162,32 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
                 return Err(Refusal::UnknownItem(*item));
             }
             Ok(vec![checkpoint_effect(*item, seat, outcome)])
+        }
+
+        Command::PassOn {
+            item,
+            seat,
+            actor,
+            resets_at,
+            files,
+            words,
+        } => {
+            item_move(state, *item, kind)?;
+            require_seat_control(actor)?;
+            require_claimant(state, *item, &Actor::Agent(seat.clone()))?;
+            Ok(vec![
+                Effect::new(Structure::ItemPassedOn {
+                    item: *item,
+                    seat: seat.clone(),
+                    resets_at: *resets_at,
+                })
+                .with_some("files", files.as_ref())
+                .with_some("words", words.as_ref()),
+                Effect::new(Structure::ItemReady {
+                    item: *item,
+                    by: Some(actor.clone()),
+                }),
+            ])
         }
 
         Command::ConfigChange { command, actor } => {

@@ -740,6 +740,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "passed_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PassedOn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the work stood when ris passed the item on from a seat\nstopped on a usage limit; null when it was not passed on."
+        },
         "project": {
           "$ref": "#/$defs/BriefProject"
         },
@@ -759,7 +770,8 @@
         "decisions_left_out",
         "messages",
         "messages_left_out",
-        "checkpoint"
+        "checkpoint",
+        "passed_on"
       ],
       "type": "object"
     },
@@ -1452,6 +1464,11 @@
         {
           "const": "Checkpoint",
           "description": "Recording what became of the work a seat left unfinished when its\nrun ended on a usage limit: a checkpoint, or why none was made.",
+          "type": "string"
+        },
+        {
+          "const": "PassOn",
+          "description": "Returning to ready, for another seat, an item claimed by a seat\nwhose run ended on a usage limit too far off to wait for.",
           "type": "string"
         },
         {
@@ -2938,6 +2955,17 @@
             }
           ]
         },
+        "passed_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PassedOn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the work stood when ris passed the item on from a seat\nstopped on a usage limit; absent when it was not passed on. In\n`ris show I-n` only."
+        },
         "phase": {
           "anyOf": [
             {
@@ -4361,6 +4389,52 @@
         "waiting"
       ],
       "type": "string"
+    },
+    "PassedOn": {
+      "description": "An item ris took from a seat whose run ended on its agent tool's\nusage limit and returned to ready, for another seat to build on its\ncheckpoint (`[runner] pass_on_after`): the latest such, until the\nitem merges. A note of where the work stood, made by rule and by no\nagent.",
+      "properties": {
+        "at": {
+          "description": "When, in milliseconds since the Unix epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "The files its checkpoint changes from where the seat's branch left\nthe phase's work; absent where they were not recorded.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/AgentName",
+          "description": "The seat it was taken from."
+        },
+        "resets_at": {
+          "description": "When the seat's limit resets, in milliseconds since the Unix\nepoch; absent where its tool gave no time.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "words": {
+          "description": "The last of the seat's own words in the run that stopped; absent\nwhere it said nothing or the words did not pass the text checks.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "at"
+      ],
+      "type": "object"
     },
     "Percent": {
       "description": "A whole percentage from 0 to 100 with its sign, as \"90%\".",
@@ -9032,6 +9106,36 @@
             },
             "item": {
               "$ref": "#/$defs/ItemId"
+            },
+            "seat": {
+              "$ref": "#/$defs/AgentName"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "seat"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "ris took `item` from `seat`, which had it claimed, for another\nseat to take: the seat's run ended on its agent tool's usage\nlimit, which resets further off than the project waits for, or at\na time not known (`resets_at`, milliseconds since the Unix epoch,\nleft out where not known). The text part carries `files`, the\nfiles the item's checkpoint changes, a line each, and `words`, the\nlast of the seat's own words in that run, each where recorded. An\n`item_ready` follows it, which returns the item to ready.",
+          "properties": {
+            "event": {
+              "const": "item_passed_on",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "resets_at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "seat": {
               "$ref": "#/$defs/AgentName"

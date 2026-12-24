@@ -265,7 +265,7 @@ pub fn refused_for(l: &Loaded, seat: &AgentName) -> Vec<schema::CheckpointRefuse
 }
 
 /// `item`, where the log `l` holds it and it has not merged.
-fn unmerged(l: &Loaded, item: ItemId) -> Option<ItemId> {
+pub(crate) fn unmerged(l: &Loaded, item: ItemId) -> Option<ItemId> {
     let state = &l.state.items.get(&item)?.state;
     (!matches!(state, ItemState::Merged { .. })).then_some(item)
 }

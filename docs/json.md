@@ -287,7 +287,15 @@ is `plugins and MCP servers: not named in this tool's output`.
   `checkpoint`, the checkpoint that stands for the item, as `ris
   status` gives one (`item`, `branch`, `seat`, `commit`,
   `left_unmerged`), or null where none does; `ris show I-n` carries
-  the same under `checkpoint`, left out where none does. `ris show I-n`
+  the same under `checkpoint`, left out where none does. It carries
+  `passed_on`, where ris last passed the item on from a seat stopped
+  on a usage limit and it has not merged since: `from`, the seat; `at`,
+  when, and `resets_at`, when that seat's limit resets, in milliseconds
+  since the Unix epoch, left out where its tool gave no time; `files`,
+  the files the checkpoint changes; and `words`, the last of the seat's
+  own words; the last two left out where not recorded. It is null
+  where the item was not passed on; `ris show I-n` carries the same
+  under `passed_on`, left out then. `ris show I-n`
   carries the same messages in full under `messages`, every one, as
   the seat or person running it reads them. It also carries `tokens`,
   what the runs that worked the item used on it, summed over every
@@ -756,7 +764,17 @@ is `plugins and MCP servers: not named in this tool's output`.
   at the tip of the branch `checkpoint/I-n`, and `left_unmerged`, true
   where the worktree held an unfinished rebase or unmerged paths,
   which the commit leaves there) or `checkpoint_refused` (`item`,
-  `seat`, and in its text `why` none was made), and after
+  `seat`, and in its text `why` none was made); after those, where
+  `[runner] pass_on_after` gives a length that the limit's reset is
+  further off than, or the reset is not known, and every item the seat
+  had in hand is claimed and had its checkpoint made whole at this
+  stop, `item_passed_on` for each (`item`, `seat`, the seat it was
+  taken from, `resets_at`, left out where not known, and in its text
+  `files`, the files its checkpoint changes, a line each, and `words`,
+  the last of the seat's own words in the run, each left out where not
+  recorded), followed by the `item_ready` that returns it to ready
+  (`by` the person) and the `message_sent` handoff that tells the seat;
+  and after
   `run_stopped`, for a run whose output reports
   any use, `run_used`: `seat`; `run`, the sequence number of the run's
   `run_started`; and `usage`, with `partial` (the run ended with no

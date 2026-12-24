@@ -215,6 +215,14 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             item,
             by: agent("wren"),
         },
+        CommandKind::PassOn => Command::PassOn {
+            item,
+            seat: agent("heron"),
+            actor: Actor::Person,
+            resets_at: None,
+            files: None,
+            words: None,
+        },
         CommandKind::Supersede => supersede(item, ItemId(2), Actor::Person),
         CommandKind::Retire => retire(&[1], Actor::Person),
         // Run by the table test after a new phase opens, so I-1 is
@@ -1911,6 +1919,66 @@ fn a_checkpoint_is_recorded_by_the_person_about_an_item_the_log_holds() {
     );
     assert_eq!(refused.state.items, h.state.items);
     assert_eq!(State::fold(&refused.log).unwrap(), refused.state);
+}
+
+/// An item claimed by a seat whose run stopped on a usage limit is
+/// passed on by whoever starts the seats, and only from the seat that
+/// holds it: the log records what it was passed on with, and the item
+/// is ready again, held by no seat.
+#[test]
+fn an_item_is_passed_on_by_the_person_from_the_seat_that_holds_it() {
+    let h = with_phase_and_item().must(Command::Claim {
+        item: ItemId(1),
+        agent: agent("rook"),
+    });
+    let pass_on = |seat: &str, actor| Command::PassOn {
+        item: ItemId(1),
+        seat: agent(seat),
+        actor,
+        resets_at: Some(7_200_000),
+        files: Some(t("src/a.rs\nsrc/b.rs")),
+        words: Some(t("halfway through the parser")),
+    };
+    assert_eq!(
+        h.answer(&pass_on("rook", Actor::Agent(agent("rook")))),
+        Err(Refusal::SeatControlIsForThePerson)
+    );
+    assert_eq!(
+        h.answer(&pass_on("heron", Actor::Person)),
+        Err(Refusal::NotTheClaimant {
+            item: ItemId(1),
+            holder: agent("rook"),
+        })
+    );
+    let passed = h.must(pass_on("rook", Actor::Person));
+    let [on, ready] = &passed.log[passed.log.len() - 2..] else {
+        panic!("two events: {:?}", passed.log);
+    };
+    assert_eq!(
+        on.structure,
+        Structure::ItemPassedOn {
+            item: ItemId(1),
+            seat: agent("rook"),
+            resets_at: Some(7_200_000),
+        }
+    );
+    assert_eq!(
+        on.text_field("files").map(|t| t.as_str()),
+        Some("src/a.rs\nsrc/b.rs")
+    );
+    assert_eq!(
+        on.text_field("words").map(|t| t.as_str()),
+        Some("halfway through the parser")
+    );
+    assert_eq!(
+        ready.structure,
+        Structure::ItemReady {
+            item: ItemId(1),
+            by: Some(Actor::Person),
+        }
+    );
+    assert_eq!(passed.state.items[&ItemId(1)].state, ItemState::Ready);
+    assert_eq!(State::fold(&passed.log).unwrap(), passed.state);
 }
 
 #[test]

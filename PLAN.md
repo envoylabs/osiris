@@ -719,6 +719,17 @@ Functional core, imperative shell; hexagonal between components.
   finishes, a run that stops while it holds back records when the
   windows reset (`run_stopped`'s `held_back_until`), and the supervisor
   starts no seat that holds back until then, and that one at that time.
+  Where `[runner] pass_on_after` gives a length (`30m`, `2h`; off
+  unless set), and the limit resets further off than it or at a time
+  not known, the same process then passes the item on
+  (`crate::pass_on`): it records `item_passed_on`, with the files the
+  checkpoint changes and the last of the seat's own words, and the
+  item returns to ready for any seat of its role to claim, its brief
+  naming the checkpoint and giving that note with the item's check
+  runs. The seat's worktree is put back on the phase branch, and a
+  handoff tells it so at its next start. Only where nothing is lost:
+  every item the seat holds is claimed and its checkpoint at this stop
+  holds the whole worktree, and phase branches are on.
 - **The supervisor:** one process for a project, `ris supervise`, is
   the only thing that starts a seat's run (D-238). `ris up` writes to
   the log which seats the person brought up (`seat_up`) and starts the

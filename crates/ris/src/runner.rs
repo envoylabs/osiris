@@ -319,6 +319,22 @@ pub fn last_line(reads: &dyn Adapter, text: &str, width: usize) -> Option<LastLi
         })
 }
 
+/// The last of a run's own words, from its output as `reads` reads it:
+/// the whole of the last record that is what the seat said, trimmed.
+/// `None` where it said nothing.
+pub fn last_said(reads: &dyn Adapter, text: &str) -> Option<String> {
+    let (complete, _) = lines_from(text, 0, false);
+    complete
+        .into_iter()
+        .rev()
+        .find_map(|line| match reads.record(line) {
+            crate::adapter::Record::Said(said) => {
+                Some(said.trim().to_owned()).filter(|s| !s.is_empty())
+            }
+            _ => None,
+        })
+}
+
 /// The line `ris logs` shows at the top of a run whose output names the
 /// model it used (`used`): that model, and beside it what the run was
 /// started with where that differs (an alias of the tool's, or a model

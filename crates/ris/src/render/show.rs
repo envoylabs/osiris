@@ -148,6 +148,10 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
     let checkpoint_line = checkpoint
         .as_ref()
         .map(|c| format!("  checkpoint: {}\n", crate::checkpoint::said(c)));
+    let passed_on = crate::pass_on::standing(l, i.id);
+    let passed_on_lines = passed_on
+        .as_ref()
+        .map(|p| super::passed_on_lines(p, i, super::Note::Whole));
     let decisions: Vec<&Decision> = l
         .state
         .decisions
@@ -199,6 +203,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         .chain(reworked)
         .chain(state_lines(l, &i.state))
         .chain(checkpoint_line)
+        .chain(passed_on_lines)
         .chain(audited)
         .chain([
             decisions_part,
@@ -225,6 +230,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
         tokens: item_tokens,
         metrics: Some(metrics),
         checkpoint,
+        passed_on,
         ..item_json(l, i)
     };
     Output::of(s.trim_end(), &schema::Show::Item(Box::new(data)))

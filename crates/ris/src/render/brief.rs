@@ -77,9 +77,15 @@ pub fn brief(
     let checkpoint_line = checkpoint.as_ref().map_or_else(String::new, |c| {
         format!("  checkpoint: {}\n", crate::checkpoint::said(c))
     });
+    // Where that work stood when ris took the item from a seat stopped
+    // on a usage limit.
+    let passed_on = crate::pass_on::standing(l, item);
+    let passed_on_lines = passed_on.as_ref().map_or_else(String::new, |p| {
+        super::passed_on_lines(p, i, super::Note::Brief)
+    });
     let head = format!(
         "{rules_line}project: {} {phase_goal}\n         you are {role}\n\
-         item:    {item} {goal}\n{}{checkpoint_line}",
+         item:    {item} {goal}\n{}{checkpoint_line}{passed_on_lines}",
         phase.id,
         super::checks_line(i)
     );
@@ -216,6 +222,7 @@ pub fn brief(
             .collect(),
         messages_left_out: about.len() - listed.len(),
         checkpoint,
+        passed_on,
     };
     (text.trim_end().to_owned(), data)
 }
