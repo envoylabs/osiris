@@ -8,6 +8,7 @@ use ris::schema;
 use ris_core::Refusal;
 use ris_core::command::{Choice, Command, Verdict};
 use ris_core::event::Structure;
+use ris_core::event::key::{self, Side};
 use ris_core::ids::{Actor, DecisionId, ItemId};
 use ris_core::primitives::{DecisionClass, FollowUp};
 use ris_core::standard::{Fault, ReaderPoint};
@@ -66,8 +67,8 @@ struct Case {
 fn case(p: &Project, c: &DecisionCase) -> Result<Case, CliError> {
     Ok(Case {
         summary: p.text("summary", &c.summary)?,
-        pros: points(p, "pro", &c.pros)?,
-        cons: points(p, "con", &c.cons)?,
+        pros: points(p, Side::Pro, &c.pros)?,
+        cons: points(p, Side::Con, &c.cons)?,
         why: p.text("why", &c.reason)?,
     })
 }
@@ -79,7 +80,7 @@ fn wording(p: &Project, w: &DecisionWording) -> Result<(Text, Vec<Text>), CliErr
         .options
         .iter()
         .enumerate()
-        .map(|(n, o)| p.text(&format!("option.{n}"), o))
+        .map(|(n, o)| p.text(&key::option(n), o))
         .collect::<Result<Vec<_>, _>>()?;
     Ok((question, options))
 }
@@ -135,9 +136,11 @@ pub(crate) fn rewrite(p: &Project, actor: &Actor, r: &DecisionRewrite) -> Result
     ))
 }
 
-/// The points for or against (`field` is `pro` or `con`) as they are
-/// typed, each "<option number>: <text>", as the option and its text.
-fn points(p: &Project, field: &str, list: &[String]) -> Result<Vec<(usize, Text)>, CliError> {
+/// The points on `side` as they are typed, each "<option number>:
+/// <text>", as the option and its text. The flag that takes them has
+/// the side's word for its name.
+fn points(p: &Project, side: Side, list: &[String]) -> Result<Vec<(usize, Text)>, CliError> {
+    let field = side.name();
     list.iter()
         .map(|raw| {
             let (n, text) = raw
@@ -148,7 +151,7 @@ fn points(p: &Project, field: &str, list: &[String]) -> Result<Vec<(usize, Text)
                         "--{field} takes \"<option number>: <text>\", as in --{field} \"0: cheaper to reverse\""
                     ))
                 })?;
-            Ok((n, p.text(&format!("option.{n}.{field}"), text)?))
+            Ok((n, p.text(&key::points(n, side), text)?))
         })
         .collect()
 }

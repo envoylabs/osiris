@@ -370,7 +370,7 @@ fn decision_entry(
         .options
         .iter()
         .enumerate()
-        .map(|(i, o)| text(&label, &format!("option.{i}"), o, policy))
+        .map(|(i, o)| text(&label, &ris_core::event::key::option(i), o, policy))
         .collect();
     let rationale = text(&label, "rationale", &d.rationale, policy);
     let few = (count < 2).then(|| format!("{label}: give at least two options"));

@@ -526,8 +526,10 @@ pub enum Structure {
 
 /// The free-text part of an event, by field name. Which names an event
 /// kind carries is documented on [`Structure`]'s variants; the fold
-/// never reads this.
+/// never reads this. The names that carry a number are given by [`key`].
 pub type TextPart = BTreeMap<String, Text>;
+
+pub mod key;
 
 /// One entry in the log.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

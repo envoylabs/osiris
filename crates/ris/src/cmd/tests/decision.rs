@@ -334,7 +334,7 @@ fn a_point_names_its_option_by_number() {
     let p = own::project("decision-points");
     let typed = |list: &[&str]| {
         let list: Vec<String> = list.iter().map(|s| (*s).to_owned()).collect();
-        points(&p, "pro", &list)
+        points(&p, ris_core::event::key::Side::Pro, &list)
     };
     let read = typed(&["0: bundled, nothing to install", " 1 :fast appends"]).unwrap();
     let read: Vec<(usize, &str)> = read.iter().map(|(n, t)| (*n, t.as_str())).collect();

@@ -42,6 +42,7 @@ pub use work::{Firsts, work_page};
 use std::collections::BTreeMap;
 
 use itertools::Itertools;
+use ris_core::event::key::{self, Side};
 use ris_core::ids::{Actor, AgentName, DecisionId, ItemId, PhaseId};
 use ris_core::primitives::{
     Action, ActionState, Blocker, Decision, DecisionClass, DecisionState, FollowUp, Item,
@@ -323,7 +324,7 @@ fn phase_line(l: &Loaded, phase: &ris_core::primitives::Phase) -> String {
 /// The name of the `n`th model the `run_used` event at `seq` reports,
 /// where the run's output named it.
 pub(crate) fn used_model(l: &Loaded, seq: u64, n: usize) -> Option<&str> {
-    l.log_text(seq, &format!("model.{n}"))
+    l.log_text(seq, &key::model(n))
 }
 
 /// A page's document as JSON.
@@ -650,7 +651,7 @@ fn answer_text<'a>(l: &'a Loaded, d: &Decision, chosen: usize, at: u64) -> &'a s
 
 /// The text of a decision's option `n`, as it was last worded.
 fn option_text<'a>(l: &'a Loaded, d: &Decision, n: usize) -> &'a str {
-    l.text(d.worded, &format!("option.{n}"))
+    l.text(d.worded, &key::option(n))
 }
 
 /// `ris eli5`: the full case for a decision. The question, then each
@@ -756,10 +757,10 @@ pub fn case(l: &Loaded, d: &Decision) -> schema::Case {
                     option: n,
                     text: option_text(l, d, n).to_owned(),
                     pros: (0..e.pros[n])
-                        .map(|k| l.text(e.at, &format!("option.{n}.pro.{k}")).to_owned())
+                        .map(|k| l.text(e.at, &key::point(n, Side::Pro, k)).to_owned())
                         .collect(),
                     cons: (0..e.cons[n])
-                        .map(|k| l.text(e.at, &format!("option.{n}.con.{k}")).to_owned())
+                        .map(|k| l.text(e.at, &key::point(n, Side::Con, k)).to_owned())
                         .collect(),
                 })
                 .collect(),

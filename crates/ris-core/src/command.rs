@@ -7,6 +7,7 @@
 
 use itertools::Itertools;
 
+use crate::event::key::{self, Side};
 use crate::event::{Event, Salt, Structure, TextPart};
 use crate::ids::{
     ActionId, Actor, AgentName, CheckId, CommitHash, DecisionId, EvidenceId, Hash, ItemId,
@@ -1617,7 +1618,7 @@ fn worded(effect: Effect, question: &Text, options: &[Text]) -> Effect {
         .iter()
         .enumerate()
         .fold(effect.with("question", question), |e, (n, o)| {
-            e.with(&format!("option.{n}"), o)
+            e.with(&key::option(n), o)
         })
 }
 
@@ -1695,14 +1696,14 @@ fn case_effect(
     if empty || standard::unpointed(&points).next().is_some() {
         return Err(Refusal::ThinExplanation(decision));
     }
-    let points = [("pro", case.pros), ("con", case.cons)]
+    let points = [(Side::Pro, case.pros), (Side::Con, case.cons)]
         .into_iter()
-        .flat_map(|(label, list)| {
+        .flat_map(|(side, list)| {
             (0..options).flat_map(move |n| {
                 list.iter()
                     .filter(move |(o, _)| *o == n)
                     .enumerate()
-                    .map(move |(k, (_, text))| (format!("option.{n}.{label}.{k}"), text))
+                    .map(move |(k, (_, text))| (key::point(n, side, k), text))
             })
         });
     let explained = Effect::new(Structure::DecisionExplained {
@@ -2117,7 +2118,7 @@ fn run_used_effect(seat: &AgentName, run: u64, used: &RunUsed) -> Effect {
         .iter()
         .enumerate()
         .fold(event, |e, (n, model)| match model {
-            ModelName::Named(name) => e.with(&format!("model.{n}"), name),
+            ModelName::Named(name) => e.with(&key::model(n), name),
             ModelName::NotGiven | ModelName::LeftOut => e,
         })
 }
