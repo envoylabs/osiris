@@ -18,6 +18,7 @@ mod backlog;
 pub mod brief;
 mod decisions;
 pub mod help;
+pub mod ids;
 pub mod item_calls;
 pub mod merge_line;
 pub mod metrics;
@@ -1000,8 +1001,9 @@ fn person_footer() -> String {
         "--\n{}\n   \
          and   ris action done A-n --reason \"what happened\" (or --evidence <file>)\n\
          look:    ris eli5 D-n (a decision's full case)    ris show <id>    ris ready    ris report\n\
-         ids:     I-n item   D-n decision   A-n action   P-n phase   M-n message   E-<hash> evidence\n",
-        answer_lines("D-n")
+         {}\n",
+        answer_lines("D-n"),
+        ids::footer_line()
     )
 }
 

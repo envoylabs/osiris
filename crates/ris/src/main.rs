@@ -31,9 +31,7 @@ mod cmd;
     version,
     disable_version_flag = true,
     disable_help_subcommand = true,
-    about = "osiris: decide at the boundaries, build in between",
-    after_help = "Ids: I-n item (a unit of work, one commit), D-n decision, A-n person action, \
-                  P-n phase, M-n message, E-<hash> evidence. `ris show <id>` prints any of them."
+    about = "osiris: decide at the boundaries, build in between"
 )]
 struct Cli {
     /// Print JSON instead of text.
@@ -90,13 +88,16 @@ const COMMAND_AREAS: &[(&str, &[&str])] = &[
 
 /// The command line as clap reads it, with the root help listing the
 /// commands by area, several to a line, in place of one line each, so
-/// that it fits one screen however many commands there are.
+/// that it fits one screen however many commands there are, and ending
+/// with the kinds of id.
 fn command() -> clap::Command {
     let areas = render::help::command_areas(COMMAND_AREAS);
-    Cli::command().help_template(format!(
-        "{{about}}\n{{usage-heading}} {{usage}}\n\nCommands:\n{areas}\n\
-         Options:\n{{options}}\n{{after-help}}"
-    ))
+    Cli::command()
+        .help_template(format!(
+            "{{about}}\n{{usage-heading}} {{usage}}\n\nCommands:\n{areas}\n\
+             Options:\n{{options}}\n{{after-help}}"
+        ))
+        .after_help(render::ids::help_line())
 }
 
 /// The flags that once gave a command's reason under another name. The

@@ -107,9 +107,7 @@ pub fn show(l: &Loaded, id: &str, reader: &Actor, styling: Styling) -> Result<Ou
             &schema::Show::Message(message_json(l, m)),
         ));
     }
-    Err(format!(
-        "`{id}` is not an id; use I-n (item), D-n (decision), P-n (phase), M-n (message) or E-<hash> (evidence); the hyphen is optional"
-    ))
+    Err(super::ids::not_an_id(id))
 }
 
 /// An item in full, with the messages about it that `reader` did not

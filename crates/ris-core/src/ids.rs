@@ -31,6 +31,11 @@ macro_rules! sequential_id {
         #[display("{}-{}", $prefix, _0)]
         pub struct $name(pub u32);
 
+        impl $name {
+            /// The letters an id of this kind begins with, before its dash.
+            pub const PREFIX: &'static str = $prefix;
+        }
+
         /// Stored and shown in its display form, `I-1`.
         impl Serialize for $name {
             fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -226,8 +231,13 @@ impl<'de> Deserialize<'de> for Hash {
     )
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, derive_more::Display)]
-#[display("E-{_0}")]
+#[display("{}-{_0}", Self::PREFIX)]
 pub struct EvidenceId(pub Hash);
+
+impl EvidenceId {
+    /// The letter an evidence id begins with, before its dash.
+    pub const PREFIX: &'static str = "E";
+}
 
 impl std::str::FromStr for EvidenceId {
     type Err = IdParseError;
@@ -235,9 +245,13 @@ impl std::str::FromStr for EvidenceId {
     /// `E-<hex>` or `E<hex>`, either case, the full 64 characters.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let rest = s
-            .strip_prefix(['E', 'e'])
+            .get(..Self::PREFIX.len())
+            .filter(|p| p.eq_ignore_ascii_case(Self::PREFIX))
+            .map(|_| &s[Self::PREFIX.len()..])
             .map(|r| r.strip_prefix('-').unwrap_or(r))
-            .ok_or(IdParseError::WrongPrefix { expected: "E" })?;
+            .ok_or(IdParseError::WrongPrefix {
+                expected: Self::PREFIX,
+            })?;
         Hash::from_hex(rest)
             .map(Self)
             .ok_or(IdParseError::NotANumber)
