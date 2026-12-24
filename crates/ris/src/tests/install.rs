@@ -74,3 +74,25 @@ fn the_work_running_is_each_item_once_and_never_work_that_ended() {
     assert_eq!(running_items(&root), vec![item(3)]);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A name that is no commit fails the stage in words of ris's own,
+/// before anything is built or recorded as a failed build.
+#[test]
+fn a_name_that_is_no_commit_is_said_to_name_none() {
+    let root = scratch("no-commit");
+    let cfg = InstallConfig {
+        build: "true".into(),
+        artifact: "out/ris".into(),
+        to: root.join("bin/ris").to_string_lossy().into_owned(),
+        dir: Some(root.join("kept").to_string_lossy().into_owned()),
+    };
+    let why = stage(&root, &cfg, "no-such-commit")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.starts_with("could not install: `no-such-commit` names no commit in this repository"),
+        "{why}"
+    );
+    assert!(!cfg.paths(&root).failed.exists());
+    let _ = fs::remove_dir_all(&root);
+}

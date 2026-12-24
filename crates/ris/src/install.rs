@@ -146,12 +146,7 @@ pub struct Staged {
 /// staged, the next [`stage`] writes over it.
 pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, CliError> {
     let paths = cfg.paths(root);
-    let full = run(
-        root,
-        "git",
-        &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
-    )
-    .map_err(CliError::Other)?;
+    let full = crate::git::commit(root, commit).map_err(|_| no_commit(commit))?;
     let attempt = || -> Result<PathBuf, String> {
         // Untracked files go; ignored ones (the build cache) stay.
         crate::checkout::detached(root, &paths.src, &full)?;
@@ -183,6 +178,16 @@ pub fn stage(root: &Path, cfg: &InstallConfig, commit: &str) -> Result<Staged, C
             path,
         })
         .map_err(|e| failed(&paths, &full, &e))
+}
+
+/// The error of a [`stage`] whose `commit` names none in the
+/// repository. [`crate::git::commit`] asks git quietly, so the words
+/// are stated here and git's are not passed on.
+fn no_commit(commit: &str) -> CliError {
+    CliError::Other(format!(
+        "could not install: `{commit}` names no commit in this repository\n  \
+         next: the build is of the last merge's commit; fetch or restore it here, then `ris install`"
+    ))
 }
 
 /// Rename the staged program over the installed one, and record its
@@ -283,12 +288,7 @@ pub fn installed_under(running: &[ItemId]) -> Option<String> {
 pub fn catch_up(root: &Path, cfg: &InstallConfig, log: &[Event]) -> Option<CaughtUp> {
     let (item, commit) = last_merged(log)?;
     let paths = cfg.paths(root);
-    let full = run(
-        root,
-        "git",
-        &["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
-    )
-    .ok()?;
+    let full = crate::git::commit(root, &commit).ok()?;
     if read_trimmed(&paths.installed).as_deref() == Some(full.as_str())
         || read_trimmed(&paths.failed).as_deref() == Some(full.as_str())
     {
