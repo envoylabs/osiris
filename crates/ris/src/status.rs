@@ -36,8 +36,8 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
 #[serde(into = "String")]
 pub struct Place {
     pub path: PathBuf,
-    /// The path as `ris status` gives it, in text and in JSON
-    /// ([`shown`]).
+    /// The path as `ris status` gives it, in text and in JSON: relative
+    /// to the main checkout, or `main checkout` for the checkout itself.
     pub shown: String,
 }
 
