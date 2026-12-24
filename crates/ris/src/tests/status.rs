@@ -285,6 +285,7 @@ fn a_stop_s_reason_is_the_first_that_holds() {
     use crate::runner::RunEnd;
     let limit = || RunEnd::UsageLimit {
         resets: Some("3:20am (UTC)".into()),
+        resets_at: Some(1_794_540_000_000),
     };
     let work = || vec!["I-3".to_owned(), "I-5".to_owned()];
     let reason = |end, faulted, paused, holds| stopped(end, faulted, paused, holds, work()).reason;
@@ -988,6 +989,37 @@ fn a_summary_line_says_what_brings_a_stopped_seat_back() {
         ..seat(None)
     };
     assert_eq!(summary_line(&s), "rook       attended, idle");
+
+    // Stopped on its limit, which the supervisor starts it again from
+    // once the limit resets: when, in UTC.
+    let limit = Stopped::new(
+        StopReason::UsageLimit,
+        Some("Dec 12th, 2026 9:00 AM UTC".into()),
+        Vec::new(),
+        Vec::new(),
+        None,
+    );
+    let s = SummarySeat {
+        stopped: Some(Stopped {
+            restarts_at: Some(1_797_066_000_000),
+            ..limit
+        }),
+        ..seat(None)
+    };
+    assert_eq!(
+        summary_line(&s),
+        "rook       stopped: usage limit, resets Dec 12th, 2026 9:00 AM UTC, idle; it starts \
+         again by itself once its limit resets, at 2026-12-12 09:00 UTC, or `ris up rook` \
+         starts it now"
+    );
+}
+
+/// A time as `ris status` writes it: in UTC, to the minute.
+#[test]
+fn a_time_is_written_in_utc_to_the_minute() {
+    assert_eq!(clock(1_797_066_000_000), "2026-12-12 09:00 UTC");
+    assert_eq!(clock(1_797_066_059_999), "2026-12-12 09:00 UTC");
+    assert_eq!(clock(0), "1970-01-01 00:00 UTC");
 }
 
 /// Follow-ups waiting are taken up by a running seat at its next item;

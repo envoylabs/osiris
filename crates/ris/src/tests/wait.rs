@@ -151,6 +151,7 @@ fn unrelated_run(p: &Project, who: &str) {
             actor: Actor::Person,
             status: Some(0),
             usage: None,
+            resets_at: None,
         },
     );
 }
@@ -611,6 +612,7 @@ fn a_wait_ends_when_the_seat_is_paused_runs_again_or_the_phase_closes() {
             actor: Actor::Person,
             status: Some(0),
             usage: None,
+            resets_at: None,
         },
     );
 

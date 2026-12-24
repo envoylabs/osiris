@@ -23,13 +23,17 @@ fn a_run_s_end_is_read_from_its_last_result_record() {
     assert_eq!(
         run_end(&format!("{start}\n{limit}\n")),
         RunEnd::UsageLimit {
-            resets: Some("3:20am (UTC)".into())
+            resets: Some("3:20am (UTC)".into()),
+            resets_at: None,
         }
     );
     // Said without a time, it is still the limit.
     assert_eq!(
         run_end(&result(true, "Usage limit reached.")),
-        RunEnd::UsageLimit { resets: None }
+        RunEnd::UsageLimit {
+            resets: None,
+            resets_at: None,
+        }
     );
     assert_eq!(run_end(&result(true, "API Error: 500")), RunEnd::Error);
     // A finished run, though its text mentions a limit.
@@ -50,6 +54,45 @@ fn a_run_s_end_is_read_from_its_last_result_record() {
     // Cut off before any result, or a program that writes none.
     assert_eq!(run_end(&format!("{start}\n")), RunEnd::NoResult);
     assert_eq!(run_end("hello from rook\n"), RunEnd::NoResult);
+}
+
+/// A rate-limit line as Claude Code writes it, with only the keys read.
+fn rate_limit(status: &str, resets_at: u64) -> String {
+    serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": status, "resetsAt": resets_at, "rateLimitType": "five_hour"},
+    })
+    .to_string()
+}
+
+#[test]
+fn a_usage_limit_s_reset_is_the_last_rejected_rate_limit_s_in_milliseconds() {
+    let limit = result(true, "You've hit your 5-hour limit · resets 3:20am (UTC)");
+    let run = [
+        rate_limit("allowed", 1_794_405_000),
+        rate_limit("allowed_warning", 1_794_508_800),
+        rate_limit("rejected", 1_794_530_000),
+        rate_limit("rejected", 1_794_540_000),
+        rate_limit("allowed", 1_794_600_000),
+        limit.clone(),
+    ]
+    .join("\n");
+    assert_eq!(
+        run_end(&run),
+        RunEnd::UsageLimit {
+            resets: Some("3:20am (UTC)".into()),
+            resets_at: Some(1_794_540_000_000),
+        }
+    );
+    // With no rejected line, the limit has no time to wait for.
+    let warned = [rate_limit("allowed_warning", 1_794_508_800), limit].join("\n");
+    assert_eq!(
+        run_end(&warned),
+        RunEnd::UsageLimit {
+            resets: Some("3:20am (UTC)".into()),
+            resets_at: None,
+        }
+    );
 }
 
 #[test]

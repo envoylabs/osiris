@@ -368,6 +368,12 @@ is `plugins and MCP servers: not named in this tool's output`.
   what an item it had stopped with waits for comes); `resets`, for `usage_limit`, when the limit resets in the
   tool's own words, or null. For example, a tool can report a clock time
   without a date or zone. Clients can display this string verbatim.
+  `restarts_at`, for `usage_limit`, is when the supervisor, which is
+  alive, starts the seat again because its limit has reset, in
+  milliseconds since the Unix epoch. It is null where nothing starts it
+  by itself: the tool gave no reset that names one instant, `[runner]
+  wait_for_work` is off, the seat was paused or a start of it failed
+  since, the phase it stopped in has closed, or no supervisor is alive.
   `ready`, for `work_ready`, gives the ids of
   the items it could claim, in id order, and empty for any other
   reason; and `waits_on`, for `waiting`, what the items it had when its
@@ -681,7 +687,10 @@ is `plugins and MCP servers: not named in this tool's output`.
 - `ris watch`: every event as it is appended, including `run_started`
   (its text `runner`, and `model` and `reasoning` where the run was
   given them) and `run_stopped` when the runner starts and stops a
-  seat's agent, and after `run_stopped`, for a run whose output reports
+  seat's agent (with `resets_at`, for a run that stopped on its tool's
+  usage limit where the tool gave a time that names one instant, when
+  the limit resets, in milliseconds since the Unix epoch; left out
+  otherwise), and after `run_stopped`, for a run whose output reports
   any use, `run_used`: `seat`; `run`, the sequence number of the run's
   `run_started`; and `usage`, with `partial` (the run ended with no
   closing report of its use, so its numbers are summed from its

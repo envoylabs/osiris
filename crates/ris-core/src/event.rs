@@ -296,9 +296,16 @@ pub enum Structure {
         process: Option<Process>,
     },
     /// The seat's agent stopped, with its exit status when it had one.
+    /// `resets_at` is when the agent tool's usage limit resets, in
+    /// milliseconds since the Unix epoch, for a run that stopped on that
+    /// limit where the tool gave a time that names one instant; absent
+    /// otherwise, and on events written before it existed, which keep
+    /// their hash.
     RunStopped {
         seat: AgentName,
         status: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
     },
     /// What a seat's run used, as its agent tool reported it, written
     /// with the `RunStopped` of a run whose output reports any use.

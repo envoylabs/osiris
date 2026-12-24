@@ -308,9 +308,13 @@ pub fn run_end(text: &str) -> RunEnd {
         .filter_map(failure)
         .collect();
     match failures.iter().find(|said| names_a_limit(said)) {
-        Some(said) => RunEnd::UsageLimit {
-            resets: resets(said),
-        },
+        Some(said) => {
+            let resets = resets(said);
+            RunEnd::UsageLimit {
+                resets_at: resets.as_deref().and_then(reset_time),
+                resets,
+            }
+        }
         None => RunEnd::Error,
     }
 }
@@ -350,6 +354,55 @@ fn resets(said: &str) -> Option<String> {
         .map(|from| said[from..].trim().trim_end_matches('.').trim())
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
+}
+
+/// A reset in the tool's words (`resets`) as a time, in milliseconds
+/// since the Unix epoch, where the words name one instant: a date, a
+/// clock time and a zone, as "Dec 12th, 2026 9:00 AM UTC", the day with
+/// or without its ordinal ending, the zone `UTC` or `GMT`, bare or in
+/// brackets, or an offset such as `+01:00`. A clock time with no date,
+/// or a date and time with no zone, names no instant and gives `None`,
+/// as do words in any other form (D-341).
+///
+/// Unknown: how TIME is written (see the module's notes). The forms
+/// read here are the date and clock time of the forms on record with a
+/// zone after them; whether the tool ever writes a zone is not
+/// established.
+pub fn reset_time(resets: &str) -> Option<u64> {
+    let (when, zone) = resets.trim().rsplit_once(' ')?;
+    let offset = zone_offset(zone)?;
+    let format = time::macros::format_description!(
+        "[month repr:short case_sensitive:false] [day padding:none], [year] \
+         [hour repr:12 padding:none]:[minute] [period case_sensitive:false]"
+    );
+    let at = time::PrimitiveDateTime::parse(&without_ordinal(when), &format)
+        .ok()?
+        .assume_offset(offset);
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
+/// The zone at the end of a reset's words as an offset from UTC: `UTC`
+/// or `GMT`, bare or in brackets, or `+HH:MM` and `-HH:MM`.
+fn zone_offset(zone: &str) -> Option<time::UtcOffset> {
+    let bare = zone.trim_start_matches('(').trim_end_matches(')');
+    if bare.eq_ignore_ascii_case("utc") || bare.eq_ignore_ascii_case("gmt") {
+        return Some(time::UtcOffset::UTC);
+    }
+    let format = time::macros::format_description!("[offset_hour sign:mandatory]:[offset_minute]");
+    time::UtcOffset::parse(bare, &format).ok()
+}
+
+/// A date's words with the ordinal ending of its day taken off ("Dec
+/// 12th, 2026" to "Dec 12, 2026"): the letters that follow the digits of
+/// the word before the first comma.
+fn without_ordinal(when: &str) -> String {
+    match when.split_once(',') {
+        Some((date, rest)) => format!(
+            "{},{rest}",
+            date.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+        ),
+        None => when.to_owned(),
+    }
 }
 
 /// Every tool use in a run's output, in order, in the drill's terms:

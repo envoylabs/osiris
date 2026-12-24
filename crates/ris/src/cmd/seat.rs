@@ -500,12 +500,12 @@ fn taken_over(
     let name = AgentName(seat.to_owned());
     let at = l.state.running.get(&name).copied();
     if at.is_some() && !ris::status::run_alive(p, seat) {
-        let usage = gone_run_used(p, &l, seat);
         p.run(&Command::RunStop {
             seat: name.clone(),
             actor: actor.clone(),
             status,
-            usage,
+            usage: gone_run_used(p, &l, seat),
+            resets_at: gone_run_resets(p, &l, seat),
         })?;
     }
     let started = at
@@ -656,6 +656,7 @@ fn start_once(p: &Project, actor: &Actor, seat: &str, quiet: bool) -> Result<Ran
             actor: actor.clone(),
             status,
             usage,
+            resets_at: run_resets(adapter, &log),
         },
     )
     .map_err(|e| handed_on(e, seat, quiet, status))?;
@@ -789,6 +790,7 @@ fn gone_stop(p: &Project, l: &ris::project::Loaded, actor: &Actor, seat: &str) -
         actor: actor.clone(),
         status: None,
         usage: gone_run_used(p, l, seat),
+        resets_at: gone_run_resets(p, l, seat),
     }
 }
 
@@ -859,19 +861,49 @@ fn run_used(
     Some(RunUsed::new(used.usage().clone(), models))
 }
 
-/// What the run of `seat` that the log `l` says is running used, for a
-/// stop recorded after its process is gone: read from its run file by
-/// the adapter its start recorded. `None` where it is not running.
-fn gone_run_used(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<RunUsed> {
-    let at = l.state.running.get(&AgentName(seat.to_owned()))?;
+/// When the usage limit that stopped the run kept in `log` resets, as a
+/// time (`Command::RunStop`'s `resets_at`), as `reads` reads its output:
+/// `None` where the file cannot be read, the run did not stop on its
+/// limit, or the tool gave no time that names one instant.
+fn run_resets(reads: &dyn Adapter, log: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(log).ok()?;
+    match reads.run_end(&text) {
+        ris::runner::RunEnd::UsageLimit { resets_at, .. } => resets_at,
+        _ => None,
+    }
+}
+
+/// The run of `seat` that the log `l` says is running, for a stop
+/// recorded after its process is gone: the adapter its start recorded,
+/// which reads it, and the event that started it. `None` where it is not
+/// running.
+fn gone_run(
+    p: &Project,
+    l: &ris::project::Loaded,
+    seat: &str,
+) -> Option<(&'static dyn Adapter, u64)> {
+    let at = *l.state.running.get(&AgentName(seat.to_owned()))?;
     let cfg = p.config.agents.get(seat)?;
-    let reads = ris::adapter::reading(cfg, l.log_text(*at, "runner"));
+    Some((ris::adapter::reading(cfg, l.log_text(at, "runner")), at))
+}
+
+/// What the run of `seat` that the log `l` says is running used, for a
+/// stop recorded after its process is gone ([`gone_run`]).
+fn gone_run_used(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<RunUsed> {
+    let (reads, at) = gone_run(p, l, seat)?;
     run_used(
         p,
         reads,
-        &ris::runner::run_file(&p.runs_dir(), seat, *at),
-        &held_at_start(l, *at),
+        &ris::runner::run_file(&p.runs_dir(), seat, at),
+        &held_at_start(l, at),
     )
+}
+
+/// When the usage limit that stopped the run of `seat` resets, for a
+/// stop recorded after its process is gone ([`gone_run`], [`run_resets`]).
+fn gone_run_resets(p: &Project, l: &ris::project::Loaded, seat: &str) -> Option<u64> {
+    let (reads, at) = gone_run(p, l, seat)?;
+    run_resets(reads, &ris::runner::run_file(&p.runs_dir(), seat, at))
 }
 
 #[cfg(test)]

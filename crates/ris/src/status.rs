@@ -251,6 +251,11 @@ pub struct Stopped {
     /// For `usage_limit`: when the limit resets, in the agent tool's
     /// own words; null when it did not say, and for any other reason.
     pub resets: Option<String>,
+    /// For `usage_limit`: when the supervisor, which is alive, starts the
+    /// seat again, its limit having reset, in milliseconds since the Unix
+    /// epoch (`crate::supervise::limit_reset`); null where nothing starts
+    /// it again by itself, and for any other reason.
+    pub restarts_at: Option<u64>,
     /// For `work_ready`: the open phase's items the seat could claim
     /// now, in id order; empty for any other reason.
     pub ready: Vec<String>,
@@ -278,6 +283,7 @@ impl Stopped {
             words: reason_words(reason, resets.as_deref(), &ready),
             reason,
             resets,
+            restarts_at: None,
             ready,
             waits_on,
             last,
@@ -333,7 +339,7 @@ pub fn stopped(
 ) -> Stopped {
     use crate::runner::RunEnd;
     let (reason, resets) = match end {
-        RunEnd::UsageLimit { resets } => (StopReason::UsageLimit, resets),
+        RunEnd::UsageLimit { resets, .. } => (StopReason::UsageLimit, resets),
         _ if faulted => (StopReason::SetupFault, None),
         _ if paused => (StopReason::Paused, None),
         RunEnd::Finished if holds => (StopReason::Holding, None),
@@ -453,6 +459,18 @@ pub fn activity(
         quiet_seconds: quiet.as_secs(),
         stuck: quiet > Duration::from_secs(quiet_after),
     })
+}
+
+/// A time in milliseconds since the Unix epoch as people read it, in
+/// UTC to the minute: `2026-12-24 15:30 UTC`. Its milliseconds as they
+/// are where the time is past what a date can hold.
+pub fn clock(millis: u64) -> String {
+    let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute] UTC");
+    i128::from(millis)
+        .checked_mul(1_000_000)
+        .and_then(|nanos| time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok())
+        .and_then(|at| at.format(&format).ok())
+        .unwrap_or_else(|| format!("{millis} ms after the epoch"))
 }
 
 /// A span of seconds as people say it: `45s`, `12m`, `3h`, `2d`.
@@ -1087,7 +1105,9 @@ pub struct Queued {
 /// Where the project's supervisor stands, with the log as `l` holds it.
 pub fn supervisor(p: &Project, l: &Loaded) -> Supervisor {
     let seats = supervised(p);
-    let waiting = |s: &crate::supervise::Seat| waits(p, l, &s.name.0);
+    let waiting = |s: &crate::supervise::Seat| {
+        waits(p, l, &s.name.0) || restart_of(p, l, &s.name.0).is_some()
+    };
     let busy = |s: &crate::supervise::Seat| working(p, &s.name.0);
     let alive = supervisor_alive(p);
     Supervisor {
@@ -1189,7 +1209,9 @@ pub fn supervisor_line(s: &Supervisor) -> String {
 
 /// A stopped seat's stop as shown: `waiting` while the supervisor is
 /// alive (`supervised`) and will start it again ([`wait_of`]), with the
-/// last line of the run that stopped, and otherwise as its run ended.
+/// last line of the run that stopped, and otherwise as its run ended,
+/// with when the supervisor starts it again once its usage limit resets
+/// ([`restart_of`]).
 fn shown_stop(
     p: &Project,
     l: &Loaded,
@@ -1203,8 +1225,24 @@ fn shown_stop(
                 last: st.last,
                 ..waiting_stop(&w, &AgentName(seat.to_owned()))
             },
-            None => st,
+            None => Stopped {
+                restarts_at: supervised.then(|| restart_of(p, l, seat)).flatten(),
+                ..st
+            },
         },
+    )
+}
+
+/// When the supervisor starts `seat` again once its usage limit resets,
+/// with the log as `l` holds it: where the seat is one the supervisor
+/// starts, by the supervisor's rule (`crate::supervise::limit_reset`)
+/// under the project's configuration.
+fn restart_of(p: &Project, l: &Loaded, seat: &str) -> Option<u64> {
+    p.config.agents.get(seat).filter(|c| c.start)?;
+    crate::supervise::limit_reset(
+        l,
+        &AgentName(seat.to_owned()),
+        p.config.runner.wait_for_work,
     )
 }
 
@@ -1427,39 +1465,47 @@ pub fn summary_line(s: &crate::schema::SummarySeat) -> String {
         None if s.attended => format!("attended, {doing}"),
         None => format!("not started, {doing}"),
     };
-    let then = s.next.as_ref().map_or(String::new(), |next| {
-        match s.stopped.as_ref().map(|st| st.reason) {
-            Some(reason) => format!("; {}", next_said(&s.seat, reason, next)),
+    let then = s
+        .next
+        .as_ref()
+        .map_or(String::new(), |next| match s.stopped.as_ref() {
+            Some(st) => format!("; {}", next_said(&s.seat, st, next)),
             None => format!("; `{next}`"),
-        }
-    });
+        });
     format!("{name}{state}{then}")
 }
 
-/// What starts `seat` again, stopped for `reason`, `next` being the
+/// What starts `seat` again, stopped as `st` says, `next` being the
 /// command that starts it: for a seat that waits, that it starts again
-/// by itself; for any other stop, that nothing does, since no process
-/// waits for it (`crate::wait::waits_after` and [`shown_stop`]), and
-/// what to do before `next` where something comes first.
-fn next_said(seat: &str, reason: StopReason, next: &str) -> String {
-    let then = match reason {
-        StopReason::Waiting => {
+/// by itself, and for one stopped on its usage limit that the supervisor
+/// starts again, when; for any other stop, that nothing does, since no
+/// process waits for it (`crate::wait::waits_after` and [`shown_stop`]),
+/// and what to do before `next` where something comes first.
+fn next_said(seat: &str, st: &Stopped, next: &str) -> String {
+    let then = match (st.reason, st.restarts_at) {
+        (StopReason::Waiting, _) => {
             return format!("it starts again by itself, or `{next}` starts it now");
         }
-        StopReason::UsageLimit => format!("`{next}` once the limit resets"),
-        StopReason::SetupFault => {
+        (StopReason::UsageLimit, Some(at)) => {
+            return format!(
+                "it starts again by itself once its limit resets, at {}, or `{next}` starts it now",
+                clock(at)
+            );
+        }
+        (StopReason::UsageLimit, None) => format!("`{next}` once the limit resets"),
+        (StopReason::SetupFault, _) => {
             format!("`ris status` says what is missing: allow it in [runner], then `{next}`")
         }
-        StopReason::WorkReady => work_ready_next(seat, next),
-        StopReason::NothingLeft => format!("`{next}` once there is more for it"),
-        StopReason::Holding => format!("`{next}` starts it again to finish what it holds"),
-        StopReason::NoResult => {
+        (StopReason::WorkReady, _) => work_ready_next(seat, next),
+        (StopReason::NothingLeft, _) => format!("`{next}` once there is more for it"),
+        (StopReason::Holding, _) => format!("`{next}` starts it again to finish what it holds"),
+        (StopReason::NoResult, _) => {
             format!("`ris logs {seat}` shows where it was cut off, `{next}` starts it again")
         }
-        StopReason::Error => {
+        (StopReason::Error, _) => {
             format!("`ris logs {seat}` shows the error, `{next}` starts it again")
         }
-        StopReason::Paused => format!("`{next}`"),
+        (StopReason::Paused, _) => format!("`{next}`"),
     };
     format!("nothing starts it again by itself: {then}")
 }
@@ -1626,7 +1672,7 @@ fn seat_lines(s: &Seat, place: &str) -> String {
         (Some(st), Some(next)) => Some(format!(
             "\n{:<10} next: {}",
             "",
-            next_said(&s.seat, st.reason, next)
+            next_said(&s.seat, st, next)
         )),
         _ => None,
     };

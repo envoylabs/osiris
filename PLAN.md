@@ -694,8 +694,12 @@ Functional core, imperative shell; hexagonal between components.
   claimed, or one it finished that has not merged), paused by the
   person, a setup fault, or the agent tool's usage limit with the time
   it resets when the tool supplies one. A usage-limit stop leaves the
-  claim and worktree with their seat. Where a manual restart is needed,
-  `ris summary` gives the command to run after the reset.
+  claim and worktree with their seat. Where the tool gives the reset
+  as a time that names one instant, the stop records it in the log
+  (`run_stopped`'s `resets_at`), and the supervisor starts the same
+  seat again once that time comes, where `[runner] wait_for_work` is
+  on; `ris status` says when. Where it gives none, a manual restart is
+  needed, and `ris summary` gives the command to run after the reset.
 - **The supervisor:** one process for a project, `ris supervise`, is
   the only thing that starts a seat's run (D-238). `ris up` writes to
   the log which seats the person brought up (`seat_up`) and starts the

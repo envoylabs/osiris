@@ -54,6 +54,12 @@ fn run_start(p: &Project, seat: &str) {
 }
 
 fn run_stop(p: &Project, seat: &str) {
+    run_stop_resetting(p, seat, None);
+}
+
+/// Record the stop of `seat`'s run, with the time its usage limit
+/// resets where `resets_at` gives one.
+fn run_stop_resetting(p: &Project, seat: &str, resets_at: Option<u64>) {
     run(
         p,
         &Command::RunStop {
@@ -61,6 +67,7 @@ fn run_stop(p: &Project, seat: &str) {
             actor: Actor::Person,
             status: Some(0),
             usage: None,
+            resets_at,
         },
     )
     .unwrap();
@@ -92,15 +99,17 @@ fn resume(seats: Vec<AgentName>, actor: Actor) -> Command {
 
 /// What the outside answers where a test says nothing of it: every run's
 /// process alive, no checks or merge of a seat's running, no latest run
-/// stopped, the process of every merge in the line alive, and no check
-/// that runs after merges. A test names only the answers it is about,
-/// and takes the rest from here (`..QUIET`).
+/// stopped, the process of every merge in the line alive, no check
+/// that runs after merges, and the look at the start of the epoch. A
+/// test names only the answers it is about, and takes the rest from
+/// here (`..QUIET`).
 const QUIET: Looks<'static> = Looks {
     alive: &|_| true,
     working: &|_| false,
     stopped: &|_, _| None,
     merging: &|_| true,
     after_merge: AfterMerge::NONE,
+    now: 0,
 };
 
 /// The plan with every run's process `alive` or not and every latest
@@ -193,6 +202,162 @@ fn a_seat_brought_up_is_started_until_its_run_starts_or_its_start_fails() {
             .acts
             .is_empty()
     );
+}
+
+/// The plan at `now` for a log that holds rook's run stopped on its
+/// usage limit, every run's process alive, with `wait_for_work` and
+/// whether rook's work runs (`working`) as given.
+fn limit_plan(
+    p: &Project,
+    happened: Happened,
+    now: u64,
+    wait_for_work: bool,
+    working: bool,
+) -> Plan {
+    plan(
+        &p.load().unwrap(),
+        &rook(),
+        wait_for_work,
+        SpotScope::Off,
+        happened,
+        &Looks {
+            stopped: &|_, _| Some(StopReason::UsageLimit),
+            working: &|_| working,
+            now,
+            ..QUIET
+        },
+    )
+}
+
+/// rook's run started and stopped on its usage limit, which resets an
+/// hour after now, as the log's times go: that reset.
+fn stopped_on_limit(p: &Project) -> u64 {
+    let reset = crate::project::now_millis() + 3_600_000;
+    run_start(p, "rook");
+    run_stop_resetting(p, "rook", Some(reset));
+    reset
+}
+
+#[test]
+fn a_seat_stopped_on_its_limit_is_started_again_once_the_limit_resets() {
+    let p = project("limit-reset");
+    let reset = stopped_on_limit(&p);
+    for happened in [Happened::Log, Happened::Time] {
+        // A minute before: nothing yet, a look again at the reset, and
+        // the supervisor does not end.
+        let before = limit_plan(&p, happened, reset - 60_000, true, false);
+        assert!(before.acts.is_empty(), "{happened:?}");
+        assert_eq!(
+            before.look_again,
+            Some(Duration::from_secs(60)),
+            "{happened:?}"
+        );
+        assert!(!before.end, "{happened:?}");
+        // An hour before, the look again is no further off than a
+        // minute, so that time the machine slept is not waited out.
+        assert_eq!(
+            limit_plan(&p, happened, reset - 3_600_000, true, false).look_again,
+            Some(RESET_LOOK),
+            "{happened:?}"
+        );
+        // At the reset, and after it, the seat is started.
+        for now in [reset, reset + 1] {
+            assert_eq!(
+                limit_plan(&p, happened, now, true, false).acts,
+                start(Rule::LimitReset),
+                "{happened:?} at {now}"
+            );
+        }
+    }
+    // Started, it is running and not started again for the same stop.
+    run_start(&p, "rook");
+    assert!(
+        limit_plan(&p, Happened::Log, reset, true, false)
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_limit_s_reset_starts_nothing_without_the_wait_for_work() {
+    let p = project("limit-no-wait");
+    let reset = stopped_on_limit(&p);
+    let plan = limit_plan(&p, Happened::Log, reset, false, false);
+    assert!(plan.acts.is_empty());
+    assert_eq!(plan.look_again, None);
+    assert!(plan.end);
+}
+
+#[test]
+fn a_limit_with_no_reset_recorded_leaves_the_seat_to_the_person() {
+    let p = project("limit-unknown");
+    run_start(&p, "rook");
+    run_stop(&p, "rook");
+    let plan = limit_plan(&p, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert_eq!(plan.look_again, None);
+    assert!(plan.end);
+}
+
+#[test]
+fn a_reset_no_later_than_its_stop_is_read_as_none() {
+    let p = project("limit-past");
+    run_start(&p, "rook");
+    run_stop_resetting(&p, "rook", Some(1));
+    let plan = limit_plan(&p, Happened::Log, u64::MAX, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+    assert_eq!(limit_reset(&p.load().unwrap(), &name("rook"), true), None);
+}
+
+#[test]
+fn a_pause_or_a_failed_start_after_the_limit_ends_its_wait() {
+    let paused = project("limit-paused");
+    let reset = stopped_on_limit(&paused);
+    person(&paused, pause, "rook");
+    person(&paused, resume, "rook");
+    let plan = limit_plan(&paused, Happened::Log, reset, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+
+    let faulted = project("limit-faulted");
+    let reset = stopped_on_limit(&faulted);
+    let what = faulted.text("what", "nowhere to work").unwrap();
+    run(
+        &faulted,
+        &Command::SetupFault {
+            seat: name("rook"),
+            what,
+        },
+    )
+    .unwrap();
+    assert!(
+        limit_plan(&faulted, Happened::Log, reset, true, false)
+            .acts
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_limit_s_reset_starts_nothing_once_its_phase_has_closed() {
+    let p = project("limit-closed");
+    let reset = stopped_on_limit(&p);
+    run(&p, &Command::PhaseClose).unwrap();
+    let plan = limit_plan(&p, Happened::Log, reset, true, false);
+    assert!(plan.acts.is_empty());
+    assert!(plan.end);
+}
+
+#[test]
+fn a_limit_s_reset_starts_no_seat_while_its_work_runs() {
+    let p = project("limit-working");
+    let reset = stopped_on_limit(&p);
+    for happened in [Happened::Log, Happened::Time] {
+        assert!(
+            limit_plan(&p, happened, reset, true, true).acts.is_empty(),
+            "{happened:?}"
+        );
+    }
 }
 
 #[test]

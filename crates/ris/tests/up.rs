@@ -930,21 +930,22 @@ fn status_says_why_each_stopped_seat_stopped() {
         stopped("rook"),
         serde_json::json!({
             "reason": "usage_limit", "words": "usage limit, resets 3:20am (UTC)",
-            "resets": "3:20am (UTC)", "ready": [], "waits_on": [], "last": null
+            "resets": "3:20am (UTC)", "restarts_at": null, "ready": [], "waits_on": [],
+            "last": null
         })
     );
     assert_eq!(
         stopped("heron"),
         serde_json::json!({
             "reason": "nothing_left", "words": "nothing left to claim",
-            "resets": null, "ready": [], "waits_on": [], "last": null
+            "resets": null, "restarts_at": null, "ready": [], "waits_on": [], "last": null
         })
     );
     assert_eq!(
         stopped("wren"),
         serde_json::json!({
             "reason": "no_result", "words": "cut off before its agent tool reported a result",
-            "resets": null, "ready": [], "waits_on": [], "last": null
+            "resets": null, "restarts_at": null, "ready": [], "waits_on": [], "last": null
         })
     );
     // The summary carries the same stops.

@@ -463,8 +463,13 @@ pub enum RunEnd {
     /// one that writes them.
     NoResult,
     /// The tool stopped on its usage limit; `resets` is when the limit
-    /// resets, in the tool's own words, when it said.
-    UsageLimit { resets: Option<String> },
+    /// resets, in the tool's own words, when it said, and `resets_at` the
+    /// same as a time, in milliseconds since the Unix epoch, where the
+    /// tool gave one that names a single instant.
+    UsageLimit {
+        resets: Option<String>,
+        resets_at: Option<u64>,
+    },
     /// The tool reported an error of another kind.
     Error,
     /// The tool finished the run normally.

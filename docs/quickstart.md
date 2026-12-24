@@ -636,10 +636,14 @@ whether anything starts the seat again: a seat that waits for more
 starts again by itself while `ris up`'s supervisor runs; any other
 stopped seat is started again by nothing but the command it names.
 
-If a builder hits a usage limit, check `ris summary` for the restart
-command. When it says to start the seat after the reset, run
-`ris up <seat>` then. The claim and uncommitted edits stay with the
-builder. On restart it reads `ris inbox` and continues from its worktree.
+If a builder hits a usage limit, the claim and uncommitted edits stay
+with the builder. Where its agent tool says when the limit resets as a
+time that names one instant (Claude Code does; a reset given as a
+clock time with no date or no zone does not), the supervisor starts
+the seat again once that time comes, while `[runner] wait_for_work` is
+on, and `ris status` and `ris summary` say when, in UTC. Otherwise
+they say to start it after the reset: run `ris up <seat>` then. On
+restart it reads `ris inbox` and continues from its worktree.
 
 A seat has in hand the items it claimed and the items it finished that
 have not merged. `ris status` shows a seat on a done item as holding

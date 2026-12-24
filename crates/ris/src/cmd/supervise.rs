@@ -288,6 +288,7 @@ fn plan_of(look: &Look) -> Plan {
                 tip: tip.as_ref(),
                 running: ris::status::after_merge_running(p),
             },
+            now: ris::project::now_millis(),
         },
     )
 }

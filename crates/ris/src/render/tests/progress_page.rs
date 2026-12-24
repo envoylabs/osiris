@@ -100,7 +100,7 @@ fn first() -> Value {
                             "merging_seconds": 240},
              "work": []},
             {"seat": "wren", "role": "auditor", "running": false, "claim": null,
-             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "words": "nothing left to claim", "resets": null, "ready": [], "waits_on": [], "last": null},
+             "claim_state": null, "activity": null, "stopped": {"reason": "nothing_left", "words": "nothing left to claim", "resets": null, "restarts_at": null, "ready": [], "waits_on": [], "last": null},
              "attended": false, "next": "ris up wren", "merge_line": null, "work": []}
         ],
         "decisions": [
@@ -195,7 +195,7 @@ fn work_ready() -> Value {
         .chain([json!({
             "seat": "rook", "role": "builder", "running": false, "claim": null,
             "claim_state": null, "activity": null,
-            "stopped": {"reason": "work_ready", "words": "work ready for it: I-6, I-7", "resets": null, "ready": ["I-6", "I-7"], "waits_on": [], "last": null},
+            "stopped": {"reason": "work_ready", "words": "work ready for it: I-6, I-7", "resets": null, "restarts_at": null, "ready": ["I-6", "I-7"], "waits_on": [], "last": null},
             "attended": false, "next": "ris up rook", "merge_line": null, "work": []
         })])
         .collect();
@@ -246,7 +246,7 @@ fn stopped_checking(check: crate::schema::RunningCheck) -> Value {
         ("claim_state", json!("done")),
         (
             "stopped",
-            json!({"reason": "holding", "words": "finished with an item in hand", "resets": null, "ready": [], "waits_on": [], "last": {"text": "→ Bash ris done I-3", "own_words": false}}),
+            json!({"reason": "holding", "words": "finished with an item in hand", "resets": null, "restarts_at": null, "ready": [], "waits_on": [], "last": {"text": "→ Bash ris done I-3", "own_words": false}}),
         ),
     ]
     .into_iter()

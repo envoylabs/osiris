@@ -50,9 +50,11 @@ builder hands it over. The builder's session ends at handover. The last
 merge can still leave checks to run and phase reviews for the auditor.
 
 If a seat stops mid-item, use `ris status` to see what it holds and
-`ris logs <seat>` to read its last run. When a usage limit requires a
-manual restart, run `ris up <seat>` after the limit resets. The seat
-resumes its item in the same worktree.
+`ris logs <seat>` to read its last run. A seat stopped on a usage
+limit is started again by itself once the limit resets, where its tool
+says when as a time that names one instant; `ris status` says when.
+Otherwise run `ris up <seat>` after the limit resets. The seat resumes
+its item in the same worktree.
 
 Closing the lid or losing the network in the middle of step 2 loses
 nothing finished. `ris status` shows at once which seats no longer run,

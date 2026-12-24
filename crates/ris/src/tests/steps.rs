@@ -47,6 +47,7 @@ fn stop(name: &str) -> Command {
         actor: Actor::Person,
         status: Some(0),
         usage: None,
+        resets_at: None,
     }
 }
 

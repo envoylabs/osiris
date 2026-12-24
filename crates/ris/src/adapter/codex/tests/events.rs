@@ -126,7 +126,8 @@ fn a_run_ends_as_its_last_turn_ended() {
     assert_eq!(
         run_end(LIMIT),
         RunEnd::UsageLimit {
-            resets: Some("3:20 PM".to_owned())
+            resets: Some("3:20 PM".to_owned()),
+            resets_at: None,
         }
     );
     assert_eq!(run_end(FINISHED), RunEnd::Finished);
@@ -159,12 +160,16 @@ fn a_failure_is_a_usage_limit_only_when_its_text_names_one() {
             "You've hit your usage limit. Upgrade for more, or try again at Dec 12th, 2026 9:00 AM."
         )),
         RunEnd::UsageLimit {
-            resets: Some("Dec 12th, 2026 9:00 AM".to_owned())
+            resets: Some("Dec 12th, 2026 9:00 AM".to_owned()),
+            resets_at: None,
         }
     );
     assert_eq!(
         run_end(&failed("You’ve hit your usage limit. Try again later.")),
-        RunEnd::UsageLimit { resets: None }
+        RunEnd::UsageLimit {
+            resets: None,
+            resets_at: None,
+        }
     );
     // A limit reported as an error and the turn's failure after it in
     // other words, in either order.
@@ -174,7 +179,8 @@ fn a_failure_is_a_usage_limit_only_when_its_text_names_one() {
         assert_eq!(
             run_end(&run),
             RunEnd::UsageLimit {
-                resets: Some("4 PM".to_owned())
+                resets: Some("4 PM".to_owned()),
+                resets_at: None,
             },
             "{run}"
         );
@@ -189,6 +195,50 @@ fn a_failure_is_a_usage_limit_only_when_its_text_names_one() {
     assert_eq!(
         run_end(&format!("{limit}\n{started}\n{completed}\n")),
         RunEnd::Finished
+    );
+}
+
+/// A reset is a time only where its words name one instant: a date, a
+/// clock time and a zone. 2026-12-12 is day 20 799 after the epoch, so
+/// 09:00 UTC on it is 1 797 066 000 s; 2026-12-01 is day 20 788.
+#[test]
+fn a_reset_is_a_time_only_with_a_date_a_clock_time_and_a_zone() {
+    let nine_utc = Some(1_797_066_000_000);
+    assert_eq!(reset_time("Dec 12th, 2026 9:00 AM UTC"), nine_utc);
+    assert_eq!(reset_time("Dec 12, 2026 9:00 am (UTC)"), nine_utc);
+    assert_eq!(reset_time("dec 12th, 2026 9:00 AM GMT"), nine_utc);
+    assert_eq!(
+        reset_time("Dec 12th, 2026 9:00 AM +01:00"),
+        Some(1_797_062_400_000)
+    );
+    assert_eq!(
+        reset_time("Dec 1st, 2026 12:05 AM UTC"),
+        Some(1_796_083_500_000)
+    );
+    // The forms on record have no zone, and a clock time alone has no
+    // date: neither names an instant.
+    for words in [
+        "Dec 12th, 2026 9:00 AM",
+        "3:20 PM",
+        "3:20 PM UTC",
+        "4 PM",
+        "",
+        "Dec 12th, 2026 9:00 AM Europe/London",
+    ] {
+        assert_eq!(reset_time(words), None, "{words}");
+    }
+    // Read from the run's end, where the words carry a zone.
+    let limit = serde_json::json!({
+        "type": "error",
+        "message": "You’ve hit your usage limit. Try again at Dec 12th, 2026 9:00 AM UTC.",
+    })
+    .to_string();
+    assert_eq!(
+        run_end(&limit),
+        RunEnd::UsageLimit {
+            resets: Some("Dec 12th, 2026 9:00 AM UTC".to_owned()),
+            resets_at: nine_utc,
+        }
     );
 }
 

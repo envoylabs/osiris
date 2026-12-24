@@ -391,12 +391,15 @@ pub enum Command {
         process: Option<Process>,
     },
     /// The seat's agent stopped. `usage` is what the run used, where its
-    /// output reports any.
+    /// output reports any; `resets_at` when its tool's usage limit
+    /// resets, in milliseconds since the Unix epoch, where the run
+    /// stopped on that limit and the tool gave the time.
     RunStop {
         seat: AgentName,
         actor: Actor,
         status: Option<i32>,
         usage: Option<RunUsed>,
+        resets_at: Option<u64>,
     },
     /// A seat reports a fault in its setup (a path it cannot write, a
     /// host it cannot reach, a command it may not run). Not a decision:
@@ -1077,7 +1080,8 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             actor,
             status,
             usage,
-        } => run_stop(state, seat, actor, *status, usage.as_ref()),
+            resets_at,
+        } => run_stop(state, seat, actor, *status, usage.as_ref(), *resets_at),
 
         Command::SetupFault { seat, what } => Ok(vec![
             Effect::new(Structure::SetupFault { seat: seat.clone() }).with("what", what),
@@ -2092,13 +2096,15 @@ fn run_start(
 /// A run's stop, and what it used where its output reports any: the
 /// use as an event of its own beside the stop, naming the run by the
 /// event that started it, with each model's name in its text and the
-/// position of each name left out in its `left_out`.
+/// position of each name left out in its `left_out`. `resets_at` is
+/// kept on the stop as given.
 fn run_stop(
     state: &State,
     seat: &AgentName,
     actor: &Actor,
     status: Option<i32>,
     used: Option<&RunUsed>,
+    resets_at: Option<u64>,
 ) -> Result<Vec<Effect>, Refusal> {
     require_seat_control(actor)?;
     let Some(run) = state.running.get(seat) else {
@@ -2107,6 +2113,7 @@ fn run_stop(
     let stopped = Effect::new(Structure::RunStopped {
         seat: seat.clone(),
         status,
+        resets_at,
     });
     let used = used.map(|used| run_used_effect(seat, *run, used));
     Ok(std::iter::once(stopped).chain(used).collect())

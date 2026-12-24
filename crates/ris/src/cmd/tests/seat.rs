@@ -606,6 +606,82 @@ fn a_run_whose_lock_is_not_owned_is_not_running() {
     );
 }
 
+/// A seat whose run stopped on its usage limit, with the reset recorded
+/// on its stop, is shown in `ris status` with when the supervisor starts
+/// it again, while the supervisor is alive; with none alive, nothing
+/// starts it, the supervisor is said to be due, and its line says so.
+#[test]
+fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
+    use crate::cmd::own;
+    use ris::status::StopReason;
+    use ris_core::command::Command;
+    use ris_core::ids::{Actor, AgentName};
+    let p = own::project("seat-limit");
+    own::open(&p, "limit");
+    let heron = AgentName("heron".to_owned());
+    let runner = p.text("runner", "claude").unwrap();
+    own::run(
+        &p,
+        &Command::RunStart {
+            seat: heron.clone(),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+        },
+    );
+    let started = p.load().unwrap().state.running[&heron];
+    let runs = p.runs_dir();
+    std::fs::create_dir_all(&runs).unwrap();
+    // The run's output as Claude Code ends a run on its limit.
+    let reset_seconds = ris::project::now_millis() / 1000 + 3600;
+    let output = [
+        serde_json::json!({"type": "rate_limit_event", "rate_limit_info":
+            {"status": "rejected", "resetsAt": reset_seconds}}),
+        serde_json::json!({"type": "result", "is_error": true,
+            "result": "You've hit your 5-hour limit · resets 3:20am (UTC)"}),
+    ]
+    .map(|v| v.to_string())
+    .join("\n");
+    std::fs::write(ris::runner::run_file(&runs, "heron", started), output).unwrap();
+    // The stop as the run's process records it, from that output.
+    let reads = ris::adapter::named(Some("claude")).unwrap();
+    let resets_at = super::run_resets(reads, &ris::runner::run_file(&runs, "heron", started));
+    assert_eq!(resets_at, Some(reset_seconds * 1000));
+    own::run(
+        &p,
+        &Command::RunStop {
+            seat: heron.clone(),
+            actor: Actor::Person,
+            status: Some(1),
+            usage: None,
+            resets_at,
+        },
+    );
+    let heron_now = |p: &ris::project::Project| {
+        ris::status::seats(p, &p.load().unwrap())
+            .into_iter()
+            .find(|s| s.seat == "heron")
+            .unwrap()
+    };
+
+    let lock = ris::status::supervisor_lock_file(&p);
+    let held = ris::lock::own(&lock).unwrap().unwrap();
+    let supervised = heron_now(&p).stopped.unwrap();
+    assert_eq!(supervised.reason, StopReason::UsageLimit);
+    assert_eq!(supervised.restarts_at, Some(reset_seconds * 1000));
+
+    ris::lock::let_go(held).unwrap();
+    let alone = heron_now(&p).stopped.unwrap();
+    assert_eq!(alone.reason, StopReason::UsageLimit);
+    assert_eq!(alone.restarts_at, None, "no supervisor starts it");
+    assert!(
+        ris::status::supervisor(&p, &p.load().unwrap()).due,
+        "a seat waits for its limit, which only a supervisor acts on"
+    );
+}
+
 /// The person adds a seat, its lines written after the rest with the
 /// comments kept; a seat is refused one, as is a name the file has and
 /// a role there is none of. A name the log has seen is never given to

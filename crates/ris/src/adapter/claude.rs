@@ -362,7 +362,7 @@ fn rate_limit(info: &Value) -> Option<String> {
 /// whose `type` is `result`. A usage limit is an error result whose
 /// text says the limit was hit, as Claude Code writes it ("You've hit
 /// your 5-hour limit · resets 3:20am (UTC)"); the reset time
-/// is the text after "resets".
+/// is the text after "resets", and as a time [`rejected_reset`].
 pub fn run_end(text: &str) -> RunEnd {
     let Some(result) = json_lines(text).rev().find(|v| v["type"] == "result") else {
         return RunEnd::NoResult;
@@ -379,10 +379,27 @@ pub fn run_end(text: &str) -> RunEnd {
             .map(|from| said[from..].trim().trim_end_matches('.'))
             .filter(|r| !r.is_empty())
             .map(str::to_owned);
-        RunEnd::UsageLimit { resets }
+        RunEnd::UsageLimit {
+            resets,
+            resets_at: rejected_reset(text),
+        }
     } else {
         RunEnd::Error
     }
+}
+
+/// When the limit that stopped a run resets, from its whole output
+/// `text`, in milliseconds since the Unix epoch: the `resetsAt` of the
+/// last `rate_limit_event` whose `status` is `rejected`, which Claude
+/// Code gives in seconds since the epoch (seen in runs:
+/// `"status":"rejected","resetsAt":1794540000`). `None` where no such
+/// line carries one.
+pub fn rejected_reset(text: &str) -> Option<u64> {
+    json_lines(text)
+        .rev()
+        .filter(|v| v["type"] == "rate_limit_event" && v["rate_limit_info"]["status"] == "rejected")
+        .find_map(|v| v["rate_limit_info"]["resetsAt"].as_u64())
+        .and_then(|seconds| seconds.checked_mul(1000))
 }
 
 /// The model a run used, from its output `text`: the `model` of the
