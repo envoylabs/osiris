@@ -184,6 +184,11 @@ fn item_command(kind: CommandKind) -> Option<Command> {
             item,
             commit: CommitHash("def".into()),
         },
+        CommandKind::MergeRebasing => Command::MergeRebasing {
+            item,
+            commit: CommitHash("def".into()),
+            onto: CommitHash("abc".into()),
+        },
         CommandKind::MergeAsked => Command::MergeAsked {
             item,
             seat: agent("heron"),

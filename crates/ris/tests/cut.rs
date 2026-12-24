@@ -82,12 +82,7 @@ enum Statement {
 
 /// The statements that do not yet hold at a point, each with the item
 /// that fixes it. An entry comes off once its statement holds.
-const NOT_YET: &[(Point, Statement, &str)] = &[
-    // The rebase is left unfinished in the worktree, its HEAD the phase's
-    // tip, and `ris done` again reads that HEAD and refuses it as a
-    // commit with no `Item:` trailer.
-    (Point::Rebase, Statement::RunAgain, "I-694"),
-];
+const NOT_YET: &[(Point, Statement, &str)] = &[];
 
 /// The stand-in agent prints who it is and goes on until the test tells
 /// it to stop; then it ends as a run that found nothing to do ends, so

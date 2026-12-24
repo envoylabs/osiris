@@ -1275,6 +1275,11 @@
           "type": "string"
         },
         {
+          "const": "MergeRebasing",
+          "description": "Recording that a merge is about to rebase an item's commit.",
+          "type": "string"
+        },
+        {
           "const": "MergeAsked",
           "description": "Recording that a done item's merge was asked for: its place in\nthe line of merges.",
           "type": "string"
@@ -8317,6 +8322,32 @@
             "event",
             "item",
             "commit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A merge is about to rebase the seat's `commit` onto `onto`, the\ntip of the branch merges land on, in the seat's worktree. Written\nbefore the rebase starts, so a rebase left unfinished by a merge\nthat was cut is told from one the seat started itself.",
+          "properties": {
+            "commit": {
+              "$ref": "#/$defs/CommitHash"
+            },
+            "event": {
+              "const": "merge_rebasing",
+              "type": "string"
+            },
+            "item": {
+              "$ref": "#/$defs/ItemId"
+            },
+            "onto": {
+              "$ref": "#/$defs/CommitHash"
+            }
+          },
+          "required": [
+            "event",
+            "item",
+            "commit",
+            "onto"
           ],
           "type": "object"
         },

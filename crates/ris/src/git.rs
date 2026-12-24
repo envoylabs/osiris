@@ -100,6 +100,43 @@ pub fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
     git_bytes(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
 
+/// A rebase git has left unfinished in a worktree, as git keeps it in
+/// the worktree's own git directory: the branch it is of (`head-name`),
+/// the commit it started from (`orig-head`) and the commit it rebases
+/// onto (`onto`), each as git wrote it, trimmed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RebaseState {
+    pub head_name: String,
+    pub orig_head: String,
+    pub onto: String,
+}
+
+/// The rebase left unfinished in the worktree at `dir`, if there is
+/// one: its state in `rebase-merge` (the backend git rebases with by
+/// default) or in `rebase-apply` (the one it used before).
+/// `crate::cmd::tests::merge` holds that a rebase git stopped at a
+/// conflict is read as the commit it started from and the one it
+/// rebases onto.
+pub fn unfinished_rebase(dir: &Path) -> Option<RebaseState> {
+    ["rebase-merge", "rebase-apply"].iter().find_map(|kind| {
+        let state = git(
+            dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", kind],
+        )
+        .ok()?;
+        let read = |name: &str| {
+            std::fs::read_to_string(Path::new(&state).join(name))
+                .ok()
+                .map(|s| s.trim().to_owned())
+        };
+        Some(RebaseState {
+            head_name: read("head-name")?,
+            orig_head: read("orig-head")?,
+            onto: read("onto")?,
+        })
+    })
+}
+
 /// The records of what git printed with `-z`: each ended by a NUL, the
 /// empty ones left out, and bytes that are not UTF-8 replaced.
 pub fn records(out: &[u8]) -> Vec<String> {

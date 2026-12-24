@@ -553,6 +553,7 @@ enum Structure {                              // an event's structural part
     CheckStarted { item, check, stage },      // of ris done or of a merge; its CheckRan follows
     CheckRan { item, check, passed, evidence },
     MergeChecked { item, commit },            // a merge passed the commit, before the branch moves
+    MergeRebasing { item, commit, onto },     // a merge is about to rebase the seat's commit onto the phase tip
     MessageSent { message, from, to, kind, about },
 }
 ```

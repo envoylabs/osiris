@@ -234,7 +234,9 @@ impl State {
             Structure::RunStopped { seat, .. } => self.run_stopped(seat),
             // A record of what a run used, read from the log by the run it
             // names; nothing in the state depends on it.
-            Structure::RunUsed { .. } | Structure::MergeChecked { .. } => self,
+            Structure::RunUsed { .. }
+            | Structure::MergeChecked { .. }
+            | Structure::MergeRebasing { .. } => self,
             // A refused merge is otherwise read from the log by what
             // tells its seat; the state keeps only that the item's commit
             // is to change (`refused`).

@@ -4,10 +4,20 @@ use ris_core::ids::{CommitHash, ItemId};
 use ris_core::store::StoreError;
 
 use super::{
-    CountedFrom, RebaseOutlook, Seen, full_hash, holds_only_the_commit, landing_tip,
-    merge_left_unrecorded, merged_since, one_commit_beyond, one_commit_from, refuse_rebase,
-    still_at, with_next,
+    CountedFrom, RebaseOutlook, Seen, abort_cut_rebase, cut_by_a_merge, full_hash,
+    holds_only_the_commit, landing_tip, merge_left_unrecorded, merged_since, one_commit_beyond,
+    one_commit_from, refuse_rebase, still_at, with_next,
 };
+use ris::git::{RebaseState, unfinished_rebase};
+
+/// The state of a rebase of the branch `side` from `commit` onto `onto`.
+fn of_side(commit: &str, onto: &str) -> RebaseState {
+    RebaseState {
+        head_name: "refs/heads/side".into(),
+        orig_head: commit.into(),
+        onto: onto.into(),
+    }
+}
 use crate::cmd::own::{self, run};
 use ris_core::command::Command;
 use ris_core::ids::AgentName;
@@ -46,6 +56,124 @@ fn a_merge_left_unrecorded_is_of_a_commit_a_merge_of_the_item_checked_and_no_mer
     assert!(!left(&[checked(item, "abc"), merged(item, "abc")]));
     assert!(!left(&[checked(item, "abc"), merged(other, "abc")]));
     assert!(left(&[checked(item, "abc"), merged(other, "def")]));
+}
+
+fn rebasing(item: ItemId, commit: &str, onto: &str) -> Structure {
+    Structure::MergeRebasing {
+        item,
+        commit: CommitHash(commit.to_owned()),
+        onto: CommitHash(onto.to_owned()),
+    }
+}
+
+#[test]
+fn a_rebase_was_cut_by_a_merge_where_the_items_last_merge_record_is_that_rebase() {
+    let item = ItemId(7);
+    let other = ItemId(8);
+    let found = of_side("abc", "tip");
+    let cut = |log: &[Structure]| {
+        let log: Vec<&Structure> = log.iter().collect();
+        cut_by_a_merge(&log, item, &found)
+    };
+    assert!(cut(&[rebasing(item, "abc", "tip")]));
+    // A record of another item's merge after it changes nothing.
+    assert!(cut(&[rebasing(item, "abc", "tip"), checked(other, "zzz")]));
+
+    // No merge rebased; one rebased another commit, onto another tip,
+    // or as another item's.
+    assert!(!cut(&[]));
+    assert!(!cut(&[rebasing(item, "def", "tip")]));
+    assert!(!cut(&[rebasing(item, "abc", "old")]));
+    assert!(!cut(&[rebasing(other, "abc", "tip")]));
+    // The merge's rebase finished, or the merge was refused (the seat's
+    // own rebase after a conflict follows the refusal) or made.
+    assert!(!cut(&[rebasing(item, "abc", "tip"), checked(item, "new")]));
+    let refused = Structure::MergeRefused {
+        item,
+        reason: ris_core::primitives::MergeReason::Conflict,
+    };
+    assert!(!cut(&[rebasing(item, "abc", "tip"), refused]));
+    assert!(!cut(&[rebasing(item, "abc", "tip"), merged(item, "new")]));
+}
+
+/// A repository on `main` whose branch `side` changes the line `main`
+/// changed after `side` left it, checked out on `side` with its rebase
+/// onto `main` stopped at the conflict: the commit of `side` and of
+/// `main`.
+fn stopped_rebase(p: &ris::project::Project) -> (String, String) {
+    own::git_repo(p);
+    let git = |args: &[&str]| {
+        ris::git::git(&p.work, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+    };
+    std::fs::write(p.root.join("notes.txt"), "base line\n").unwrap();
+    own::commit(p, &["notes.txt"], "base");
+    git(&["checkout", "-q", "-b", "side"]);
+    std::fs::write(p.root.join("notes.txt"), "side line\n").unwrap();
+    let side = own::commit(p, &["notes.txt"], "side\n\nItem: I-1\nAgent: heron");
+    git(&["checkout", "-q", "main"]);
+    std::fs::write(p.root.join("notes.txt"), "main line\n").unwrap();
+    let main = own::commit(p, &["notes.txt"], "main");
+    git(&["checkout", "-q", "side"]);
+    let stopped = own::as_tests(p, &["rebase", "--quiet", "main"]);
+    assert!(stopped.is_err(), "the rebase was to stop at its conflict");
+    (side, main)
+}
+
+#[test]
+fn a_rebase_git_stopped_is_read_as_the_commit_it_started_from_and_the_one_it_rebases_onto() {
+    let p = own::project("merge-unfinished-rebase");
+    own::git_repo(&p);
+    assert_eq!(unfinished_rebase(&p.work), None);
+
+    let p = own::project("merge-unfinished-rebase-stopped");
+    let (side, main) = stopped_rebase(&p);
+    assert_eq!(unfinished_rebase(&p.work), Some(of_side(&side, &main)));
+}
+
+/// `p` with I-1 done by heron and its rebase stopped in the worktree
+/// (`stopped_rebase`): the commit of the seat and of the phase tip.
+fn done_with_a_stopped_rebase(name: &str) -> (ris::project::Project, String, String) {
+    let p = own::project(name);
+    own::open(&p, "a phase");
+    own::add(&p, "a note");
+    let heron = || AgentName("heron".to_owned());
+    run(
+        &p,
+        &Command::Claim {
+            item: ItemId(1),
+            agent: heron(),
+        },
+    );
+    own::finish(&p, ItemId(1), heron());
+    let (side, main) = stopped_rebase(&p);
+    (p, side, main)
+}
+
+#[test]
+fn a_rebase_a_cut_merge_left_is_aborted_and_the_seats_own_is_left_alone() {
+    let item = ItemId(1);
+    let head = |p: &ris::project::Project| ris::git::git(&p.work, &["rev-parse", "HEAD"]).unwrap();
+
+    // The merge recorded the rebase, and no worker of it runs: aborted,
+    // back at the seat's commit on its branch.
+    let (p, side, main) = done_with_a_stopped_rebase("merge-abort-cut-rebase");
+    run(
+        &p,
+        &Command::MergeRebasing {
+            item,
+            commit: CommitHash(side.clone()),
+            onto: CommitHash(main.clone()),
+        },
+    );
+    abort_cut_rebase(&p, item).unwrap();
+    assert_eq!(unfinished_rebase(&p.work), None);
+    assert_eq!(head(&p), side);
+    assert_eq!(crate::cmd::git::current_branch(&p.work).unwrap(), "side");
+
+    // No merge recorded it: the seat's own, left as it is.
+    let (p, side, main) = done_with_a_stopped_rebase("merge-abort-own-rebase");
+    abort_cut_rebase(&p, item).unwrap();
+    assert_eq!(unfinished_rebase(&p.work), Some(of_side(&side, &main)));
 }
 
 #[test]

@@ -528,34 +528,27 @@ pub struct Rebase {
     pub onto: String,
 }
 
-/// The rebase unfinished in the worktree at `dir`, if any, read from the
-/// state git keeps for it in the worktree's own git directory.
+/// The rebase unfinished in the worktree at `dir`, if any
+/// (`crate::git::unfinished_rebase`), with what it is onto named.
 pub fn rebase_in(dir: &Path) -> Option<Rebase> {
-    ["rebase-merge", "rebase-apply"].iter().find_map(|kind| {
-        let state = PathBuf::from(git(
-            dir,
-            &["rev-parse", "--path-format=absolute", "--git-path", kind],
-        )?);
-        let head = std::fs::read_to_string(state.join("head-name")).ok()?;
-        let onto = std::fs::read_to_string(state.join("onto")).ok()?;
-        let onto = onto.trim();
-        let named = git(
-            dir,
-            &[
-                "for-each-ref",
-                "--points-at",
-                onto,
-                "--format=%(refname:short)",
-                "refs/heads",
-            ],
-        )
-        .and_then(|b| b.lines().next().map(str::to_owned));
-        Some(Rebase {
-            branch: head.trim().trim_start_matches("refs/heads/").to_owned(),
-            onto: named
-                .or_else(|| git(dir, &["rev-parse", "--short", onto]))
-                .unwrap_or_else(|| onto.to_owned()),
-        })
+    let state = crate::git::unfinished_rebase(dir)?;
+    let onto = state.onto.as_str();
+    let named = git(
+        dir,
+        &[
+            "for-each-ref",
+            "--points-at",
+            onto,
+            "--format=%(refname:short)",
+            "refs/heads",
+        ],
+    )
+    .and_then(|b| b.lines().next().map(str::to_owned));
+    Some(Rebase {
+        branch: state.head_name.trim_start_matches("refs/heads/").to_owned(),
+        onto: named
+            .or_else(|| git(dir, &["rev-parse", "--short", onto]))
+            .unwrap_or_else(|| onto.to_owned()),
     })
 }
 

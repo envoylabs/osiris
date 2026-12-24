@@ -799,6 +799,17 @@ scan and every check, and before the phase branch moves to it. A later
 no merge recorded at it records the merge and runs no check again; a
 commit with no such event is never recorded as merged that way.
 
+A merge from a seat's worktree whose branch is not already on top of
+the phase branch records a `merge_rebasing` event, naming the item, the
+seat's `commit` and the commit it rebases `onto` (the phase branch's
+tip), once the rebase is found to meet no conflict and before it
+starts. A merge cut while its rebase runs leaves the rebase unfinished
+in the worktree; `ris done` or `ris merge` run again for the item aborts
+that rebase first, where its commits are those of the item's last
+merge record and no worker of the item's merge runs. A rebase that no
+such event names, such as one the seat started after a refused merge,
+is left alone.
+
 A merge from a seat's worktree records a `merge_asked` event, naming
 the item and the `seat` that holds it, once the item is found done and
 the worktree found to hold only its commit, before the wait for its

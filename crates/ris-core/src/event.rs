@@ -190,6 +190,15 @@ pub enum Structure {
         item: ItemId,
         commit: CommitHash,
     },
+    /// A merge is about to rebase the seat's `commit` onto `onto`, the
+    /// tip of the branch merges land on, in the seat's worktree. Written
+    /// before the rebase starts, so a rebase left unfinished by a merge
+    /// that was cut is told from one the seat started itself.
+    MergeRebasing {
+        item: ItemId,
+        commit: CommitHash,
+        onto: CommitHash,
+    },
     ItemMerged {
         item: ItemId,
         commit: CommitHash,

@@ -58,9 +58,9 @@ Closing the lid or losing the network in the middle of step 2 loses
 nothing finished. `ris status` shows at once which seats no longer run,
 and says so where nothing is left to start them again; `ris up` starts
 them again, each with what it had in hand, and a cut hand-over is
-asked for again with `ris done`, except one cut in the rebase before
-its merge, which `ris done` refuses until that rebase is aborted
-(I-694).
+asked for again with `ris done`. A hand-over cut in the rebase before
+its merge leaves that rebase unfinished in the seat's worktree, and
+`ris done` run again aborts it first.
 
 Osiris ships skills for onboarding a project, writing a decision for
 review, reviewing code, simplifying it and reviewing its security.

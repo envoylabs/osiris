@@ -244,6 +244,13 @@ pub enum Command {
         item: ItemId,
         commit: CommitHash,
     },
+    /// Record that a merge is about to rebase `commit` onto `onto` in
+    /// the seat's worktree. A done item only.
+    MergeRebasing {
+        item: ItemId,
+        commit: CommitHash,
+        onto: CommitHash,
+    },
     /// Record that the merge of a done item was asked for by `seat`,
     /// which holds it: the item's place in the line of merges, which
     /// are made one at a time in the order they were asked for. A done
@@ -558,6 +565,7 @@ impl Command {
             Self::PhaseCheckRan { .. } => CommandKind::PhaseCheckRan,
             Self::MergeRefused { .. } => CommandKind::MergeRefused,
             Self::MergeChecked { .. } => CommandKind::MergeChecked,
+            Self::MergeRebasing { .. } => CommandKind::MergeRebasing,
             Self::MergeAsked { .. } => CommandKind::MergeAsked,
             Self::MergeLeft { .. } => CommandKind::MergeLeft,
             Self::SupervisorStarted => CommandKind::SupervisorStarted,
@@ -955,6 +963,15 @@ pub fn apply(state: &State, command: &Command) -> Result<Vec<Effect>, Refusal> {
             Ok(vec![Effect::new(Structure::MergeChecked {
                 item: *item,
                 commit: commit.clone(),
+            })])
+        }
+
+        Command::MergeRebasing { item, commit, onto } => {
+            item_move(state, *item, kind)?;
+            Ok(vec![Effect::new(Structure::MergeRebasing {
+                item: *item,
+                commit: commit.clone(),
+                onto: onto.clone(),
             })])
         }
 

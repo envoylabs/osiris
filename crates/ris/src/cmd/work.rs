@@ -16,15 +16,18 @@ use ris_core::command::Command;
 use ris_core::ids::{Actor, CommitHash, ItemId};
 use ris_core::primitives::{ItemState, StopAt};
 
-use super::merge::{Seen, holds_only_the_commit, worktree_status};
+use super::merge::{Seen, abort_cut_rebase, holds_only_the_commit, worktree_status};
 
 /// `ris done`: hand `item` over at the commit at the head of the seat's
-/// worktree, start its work, and say where it stands. Refused where that
+/// worktree, start its work, and say where it stands. A rebase a merge of
+/// the item left unfinished there is aborted first
+/// (`super::merge::abort_cut_rebase`). Refused where that
 /// commit does not carry the item's `Item:` trailer (with trailers on),
 /// or where the worktree holds more than the commit, since the checks
 /// would run on that too.
 pub(crate) fn hand_over(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
     let seat = super::agent_only(actor)?;
+    abort_cut_rebase(p, item)?;
     let commit = handed_commit(p, item)?;
     p.run(&Command::HandOver {
         item,
@@ -87,7 +90,8 @@ fn handed_said(item: ItemId, commit: &str, started: bool, at_commit: bool) -> Ou
 
 /// `ris merge`: start the merge of a done `item` apart from the command,
 /// or join it where it runs, and say where it stands; a merge that has
-/// landed gives the merge the log records. A seat's request is recorded
+/// landed gives the merge the log records. A rebase a merge of the item
+/// left unfinished is aborted first, as for `ris done`. A seat's request is recorded
 /// as a hand-over, as `ris done`'s is, and is refused while the seat is
 /// paused at its commit.
 pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<Output, CliError> {
@@ -100,6 +104,7 @@ pub(crate) fn request_merge(p: &Project, actor: &Actor, item: ItemId) -> Result<
         }
         refuse_merge(&l, actor, item)?;
     }
+    abort_cut_rebase(p, item)?;
     if let Actor::Agent(seat) = actor {
         p.run(&Command::HandOver {
             item,

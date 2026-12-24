@@ -34,6 +34,8 @@ pub enum CommandKind {
     MergeRefused,
     /// Recording that a merge vetted and checked an item's commit.
     MergeChecked,
+    /// Recording that a merge is about to rebase an item's commit.
+    MergeRebasing,
     /// Recording that a done item's merge was asked for: its place in
     /// the line of merges.
     MergeAsked,
@@ -138,6 +140,7 @@ impl CommandKind {
         Self::PhaseCheckRan,
         Self::MergeRefused,
         Self::MergeChecked,
+        Self::MergeRebasing,
         Self::MergeAsked,
         Self::MergeLeft,
         Self::SupervisorStarted,
@@ -268,6 +271,9 @@ pub const ITEM: &[(ItemStateKind, CommandKind, Move<ItemStateKind>)] = {
         // puts it on the branch; the item is merged by the record of
         // the merge, after.
         (S::Done, C::MergeChecked, Move::Stay),
+        // A merge records the rebase it is about to start, so one it
+        // leaves unfinished is told from the seat's own.
+        (S::Done, C::MergeRebasing, Move::Stay),
         // A merge is asked for before it is made, and waits its turn in
         // the line; asking changes nothing of the item.
         (S::Done, C::MergeAsked, Move::Stay),
