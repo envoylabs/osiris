@@ -362,7 +362,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   starts it again once there is more for its role while the phase it
   stopped in is open, where `[runner] wait_for_work` is on, or once
   what an item it had stopped with waits for comes); `resets`, for `usage_limit`, when the limit resets in the
-  tool's own words, or null; `ready`, for `work_ready`, the ids of
+  tool's own words, or null. For example, a tool can report a clock time
+  without a date or zone. Clients can display this string verbatim.
+  `ready`, for `work_ready`, gives the ids of
   the items it could claim, in id order, and empty for any other
   reason; and `waits_on`, for `waiting`, what the items it had when its
   run stopped, in hand or set aside, wait for, each in a few words

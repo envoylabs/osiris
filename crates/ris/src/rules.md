@@ -71,6 +71,9 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
   it needs next: while it is handed over, the end of your session;
   after a failure, its fix and `ris done` again. A session that starts
   holding one carries it on from there.
+- After an interrupted run, read the held item's brief and inspect
+  `git status` in your worktree before continuing. A previous run may
+  have left edits or already committed the item.
 - The person brings seats down with `ris down`, in one of three forms.
   Plain, you finish, commit and hand over what you hold, it merges, and
   your next claim is refused. With `--at-commit`, you finish, commit and

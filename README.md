@@ -49,6 +49,11 @@ During step 2, `ris status` shows an item's checks and merge after its
 builder hands it over. The builder's session ends at handover. The last
 merge can still leave checks to run and phase reviews for the auditor.
 
+If a seat stops mid-item, use `ris status` to see what it holds and
+`ris logs <seat>` to read its last run. When a usage limit requires a
+manual restart, run `ris up <seat>` after the limit resets. The seat
+resumes its item in the same worktree.
+
 Osiris ships skills for onboarding a project, writing a decision for
 review, reviewing code, simplifying it and reviewing its security.
 `ris skill` lists them, and `ris skill --install` writes them into the skills folder of

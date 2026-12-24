@@ -629,6 +629,11 @@ with an item in hand, paused by the person, a setup fault, the agent
 tool's usage limit (with the time it resets, when the tool says), or
 ended for any other ending, read from how its last run ended.
 
+If a builder hits a usage limit, check `ris summary` for the restart
+command. When it says to start the seat after the reset, run
+`ris up <seat>` then. The claim and uncommitted edits stay with the
+builder. On restart it reads `ris inbox` and continues from its worktree.
+
 A seat has in hand the items it claimed and the items it finished that
 have not merged. `ris status` shows a seat on a done item as holding
 it, `done, not merged`, and the seat's `ris inbox` names the item with
