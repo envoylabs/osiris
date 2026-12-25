@@ -691,6 +691,20 @@ impl Event {
     pub fn text_field(&self, name: &str) -> Option<&Text> {
         self.text.as_ref()?.get(name)
     }
+
+    /// For a `run_stopped`, its seat and when the run ended, in
+    /// milliseconds since the Unix epoch: the event's `ended_at` for a
+    /// stop recorded after the run's process was gone, and otherwise the
+    /// event's own time, which for a stop recorded as the run ended is
+    /// that end. `None` for any other event.
+    pub fn run_ended(&self) -> Option<(&AgentName, u64)> {
+        match &self.structure {
+            Structure::RunStopped { seat, ended_at, .. } => {
+                Some((seat, ended_at.unwrap_or(self.at)))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Hash {

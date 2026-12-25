@@ -1464,13 +1464,7 @@ pub fn stopped_at(l: &Loaded, seat: &AgentName) -> Option<u64> {
     let e = (start.is_none_or(|start| stop > start))
         .then(|| l.event(stop))
         .flatten()?;
-    match e.structure {
-        Structure::RunStopped {
-            ended_at: Some(ended),
-            ..
-        } => Some(ended),
-        _ => Some(e.at),
-    }
+    e.run_ended().map(|(_, ended)| ended)
 }
 
 /// A stopped seat's state in words, for a seat in `role`: what it waits

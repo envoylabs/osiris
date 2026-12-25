@@ -114,6 +114,37 @@ fn a_run_s_stop_writes_unreachable_only_where_it_holds() {
     );
 }
 
+/// A run ends at its stop's `ended_at` where the stop records one, and
+/// otherwise at the stop's own time; an event that is no stop gives none.
+#[test]
+fn a_run_ends_at_its_stops_ended_at_or_else_at_the_stop() {
+    let heron = AgentName("heron".into());
+    let stop = |ended_at| {
+        Event::new(
+            1,
+            Hash::ZERO,
+            AT,
+            Structure::RunStopped {
+                seat: heron.clone(),
+                status: Some(0),
+                resets_at: None,
+                ended_at,
+                held_back_until: None,
+                unreachable: false,
+            },
+            text(&[]),
+            salt(1),
+        )
+    };
+    assert_eq!(stop(None).run_ended(), Some((&heron, AT)));
+    assert_eq!(stop(Some(AT - 5)).run_ended(), Some((&heron, AT - 5)));
+    let not_a_stop = sample_log()
+        .into_iter()
+        .find(|e| !matches!(e.structure, Structure::RunStopped { .. }))
+        .unwrap();
+    assert_eq!(not_a_stop.run_ended(), None);
+}
+
 #[test]
 fn every_kind_this_build_writes_is_known_and_no_other() {
     for e in sample_log() {

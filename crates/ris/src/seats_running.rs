@@ -136,11 +136,9 @@ fn runs(log: &[Event]) -> Vec<(AgentName, Span)> {
             };
             let to = log[o + 1..]
                 .iter()
-                .find_map(|later| match &later.structure {
-                    Structure::RunStopped {
-                        seat: s, ended_at, ..
-                    } if s == seat => Some(ended_at.unwrap_or(later.at)),
-                    Structure::RunStarted { seat: s, .. } if s == seat => Some(later.at),
+                .find_map(|later| match (&later.structure, later.run_ended()) {
+                    (_, Some((s, ended))) if s == seat => Some(ended),
+                    (Structure::RunStarted { seat: s, .. }, _) if s == seat => Some(later.at),
                     _ => None,
                 })
                 .unwrap_or_else(|| end_of(log));

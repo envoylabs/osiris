@@ -109,13 +109,11 @@ fn held(log: &[Event], from: u64, item: ItemId, seat: &AgentName) -> HeldAtLimit
         held_ms,
         until,
     };
-    // The stop, and when the run ended: a stop recorded after its
-    // process was gone says when (`ended_at`).
-    let Some((stop, stopped)) = later().find_map(|e| match &e.structure {
-        Structure::RunStopped {
-            seat: s, ended_at, ..
-        } if s == seat => Some((e.seq, ended_at.unwrap_or(e.at))),
-        _ => None,
+    // The stop, and when the run ended.
+    let Some((stop, stopped)) = later().find_map(|e| {
+        e.run_ended()
+            .filter(|(s, _)| *s == seat)
+            .map(|(_, ended)| (e.seq, ended))
     }) else {
         return row(
             Measure::unknown("its run's stop is not recorded yet"),
