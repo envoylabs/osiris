@@ -274,6 +274,13 @@ impl Decision {
         self.read.as_ref().filter(|read| read.at > case.at)
     }
 
+    /// Whether the raiser is still to attach the case again for the
+    /// failed reading whose finding is `message`: the decision is in the
+    /// person's queue, and that reading is of the case it has now.
+    pub fn awaits_case_for(&self, message: MessageId) -> bool {
+        self.is_queued() && self.reading().is_some_and(|r| r.finding == Some(message))
+    }
+
     /// Whether the decision is in the person's queue: open and
     /// substantive, whatever phase raised it.
     pub fn is_queued(&self) -> bool {
@@ -300,12 +307,16 @@ impl Decision {
 
 /// An auditor's reading of a decision against the points of the
 /// standard that only a reader checks: the event that recorded it, who
-/// read, and the points the decision failed, none where it passed.
+/// read, the points the decision failed, none where it passed, and the
+/// message that carried a failed one's finding to the raiser, where the
+/// event records it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reading {
     pub at: u64,
     pub by: AgentName,
     pub failed: Vec<crate::standard::ReaderPoint>,
+    #[serde(default)]
+    pub finding: Option<MessageId>,
 }
 
 /// What follows from a taken substantive decision: the items that carry

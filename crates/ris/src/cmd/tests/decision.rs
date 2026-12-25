@@ -448,7 +448,7 @@ fn read_typed(
 
 /// `ris decision read` records a reading and says what is left to read;
 /// a failed one sends the raiser a finding that states the points
-/// failed, the auditor's words and what to do next, and the decision is
+/// failed and the auditor's words, and the decision is
 /// read again once its case is replaced.
 #[test]
 fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
@@ -489,8 +489,7 @@ fn a_reading_is_recorded_and_a_failed_one_is_sent_to_the_raiser() {
         Some(
             "D-1, as the person will read it, fails the checklist of `ris skill \
              osiris-decide`:\n- It asks one thing.\nit asks about the merge and about the \
-             review\nnext: attach its case again with `ris decision explain D-1`, opening with \
-             the question and each option restated in plain words; it is read again then"
+             review"
         )
     );
 

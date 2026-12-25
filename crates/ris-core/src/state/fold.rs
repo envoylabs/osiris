@@ -340,11 +340,13 @@ impl State {
                 decision,
                 by,
                 failed,
+                finding,
             } => self.with_decision(seq, *decision, |d| Decision {
                 read: Some(crate::primitives::Reading {
                     at: seq,
                     by: by.clone(),
                     failed: failed.clone(),
+                    finding: *finding,
                 }),
                 ..d.clone()
             })?,

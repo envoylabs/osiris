@@ -1919,22 +1919,24 @@ fn read_decision(
     if d.explained.is_none() {
         return Err(Refusal::NoCaseToRead(decision));
     }
-    let read = |failed: &[ReaderPoint]| {
+    let read = |failed: &[ReaderPoint], finding: Option<MessageId>| {
         Effect::new(Structure::DecisionRead {
             decision,
             by: by.clone(),
             failed: failed.to_vec(),
+            finding,
         })
     };
+    let message = state.next_message_id();
     match verdict {
-        Verdict::Passed => Ok(vec![read(&[])]),
+        Verdict::Passed => Ok(vec![read(&[], None)]),
         Verdict::Failed { points, .. } if points.is_empty() => {
             Err(Refusal::FailedReadingNamesNoPoint(decision))
         }
         Verdict::Failed { points, finding } => Ok(vec![
-            read(points),
+            read(points, Some(message)),
             Effect::new(Structure::MessageSent {
-                message: state.next_message_id(),
+                message,
                 from: Actor::Agent(by.clone()),
                 to: raiser.clone(),
                 kind: MessageKind::Finding,

@@ -1206,6 +1206,27 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
     )
 }
 
+/// What a seat's inbox says under a message that carried an auditor's
+/// failed reading of a decision: the command that attaches its case
+/// again, while the decision is in the person's queue and that reading
+/// is of the case it has now (`Decision::awaits_case_for`); nothing once
+/// the case is attached again or the decision has left the queue, and
+/// nothing under any other message.
+fn case_again_line(l: &Loaded, m: &Message) -> String {
+    l.state
+        .decisions
+        .values()
+        .find(|d| d.awaits_case_for(m.id))
+        .map(|d| {
+            format!(
+                "next: attach its case again with `ris decision explain {}`, opening with the \
+                 question and each option restated in plain words; it is read again then\n",
+                d.id
+            )
+        })
+        .unwrap_or_default()
+}
+
 /// A seat's inbox: the items it has in hand (`State::in_hand`), each
 /// with what it needs next, the decisions the person sent back to it,
 /// each with the person's line, then its current messages, newest first,
@@ -1260,12 +1281,13 @@ fn agent_inbox(
     };
     let line = |m: &&Message| {
         format!(
-            "{} {:?} from {}{}: {}\n",
+            "{} {:?} from {}{}: {}\n{}",
             m.id,
             m.kind,
             m.from,
             about_words(m.about),
-            l.text(m.at, "body")
+            l.text(m.at, "body"),
+            case_again_line(l, m)
         )
     };
     let which = match l.state.open_phase() {

@@ -10063,7 +10063,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "An auditor read an open decision, as worded and with the case it\nthen had, against the points of the standard that only a reader\nchecks. `failed` is the points it fails; with none, it passed.\nThe finding for a failed one is the `MessageSent` written with\nthis. A case attached after it is not read by it.",
+          "description": "An auditor read an open decision, as worded and with the case it\nthen had, against the points of the standard that only a reader\nchecks. `failed` is the points it fails; with none, it passed.\nThe finding for a failed one is the `MessageSent` written with\nthis, whose id is `finding`: absent on a passed reading, and on\nevents written before it existed, which keep their hash. A case\nattached after it is not read by it.",
           "properties": {
             "by": {
               "$ref": "#/$defs/AgentName"
@@ -10080,6 +10080,16 @@
                 "$ref": "#/$defs/ReaderPoint"
               },
               "type": "array"
+            },
+            "finding": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MessageId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

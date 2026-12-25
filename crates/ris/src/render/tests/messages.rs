@@ -8,14 +8,17 @@
 use itertools::Itertools;
 use ris_core::command::{Command, Tag};
 use ris_core::ids::{Actor, ItemId};
-use ris_core::primitives::MessageKind;
+use ris_core::primitives::{DecisionClass, MessageKind};
+use ris_core::standard::ReaderPoint;
 use serde_json::Value;
 
 use super::brief::{BRIEF_MAX, BRIEF_MESSAGES, Rules, brief};
 use super::{Held, MESSAGE_START, Output, inbox, show};
 use crate::project::Loaded;
 use crate::style::Styling;
-use crate::written::{add, after, agent, claim, loaded, open, retire, seat, send, text};
+use crate::written::{
+    add, after, agent, claim, decide, explain, loaded, open, raise, read, retire, seat, send, text,
+};
 
 /// The built-in rules, as the brief names them in a project with no
 /// rules file.
@@ -309,4 +312,45 @@ fn the_schema_states_how_many_messages_a_brief_lists() {
         said.ends_with(&format!("at most {BRIEF_MESSAGES}.")),
         "{said}"
     );
+}
+
+/// What heron's inbox says under wren's finding M-1, a failed reading
+/// of heron's D-1, once `then` has happened after the reading: the
+/// lines after the finding's one line of text.
+fn under_the_finding(then: &[Command]) -> String {
+    let raised = raise(
+        agent("heron"),
+        None,
+        DecisionClass::Substantive,
+        "Does the merge wait for the person?",
+        &["It waits, as it does now", "It goes on"],
+    );
+    let l = loaded(
+        [
+            open("measure the decisions"),
+            raised,
+            explain(1, agent("heron")),
+            read(1, "wren", &[ReaderPoint::OneThing]),
+        ]
+        .into_iter()
+        .chain(then.iter().cloned()),
+    );
+    let text = inbox_of(&l, "heron", false).text;
+    let at = text
+        .find("M-1 Finding from agent wren: ")
+        .unwrap_or_else(|| panic!("the finding in:\n{text}"));
+    text[at..].lines().skip(1).join("\n")
+}
+
+/// The finding of a failed reading asks its raiser to attach the case
+/// again while the decision is in the person's queue and has no case
+/// since the reading, and asks nothing once the case is attached again
+/// or the person has taken the decision, when `explain` is refused.
+#[test]
+fn a_findings_next_line_follows_the_decisions_state() {
+    let next = "next: attach its case again with `ris decision explain D-1`, opening with the \
+                question and each option restated in plain words; it is read again then";
+    assert_eq!(under_the_finding(&[]), next);
+    assert_eq!(under_the_finding(&[explain(1, agent("heron"))]), "");
+    assert_eq!(under_the_finding(&[decide(1, 0, "it waits")]), "");
 }

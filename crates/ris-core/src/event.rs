@@ -568,11 +568,15 @@ pub enum Structure {
     /// then had, against the points of the standard that only a reader
     /// checks. `failed` is the points it fails; with none, it passed.
     /// The finding for a failed one is the `MessageSent` written with
-    /// this. A case attached after it is not read by it.
+    /// this, whose id is `finding`: absent on a passed reading, and on
+    /// events written before it existed, which keep their hash. A case
+    /// attached after it is not read by it.
     DecisionRead {
         decision: DecisionId,
         by: AgentName,
         failed: Vec<ReaderPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finding: Option<MessageId>,
     },
     /// `ris` refused a substantive decision as `by` raised it, for the
     /// points of the standard a program checks that it failed. Nothing

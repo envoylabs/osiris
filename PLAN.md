@@ -553,7 +553,7 @@ enum Structure {                              // an event's structural part
     FollowUpTaken { decision, by }, FollowUpReturned { decision, by },
     FollowedUp { decision, by, items },       // the items that carry it, or none, with why
     DecisionExplained { decision, by, pros, cons },
-    DecisionRead { decision, by, failed },    // an auditor's reading of it with its case; no point failed is a pass
+    DecisionRead { decision, by, failed, finding? },  // an auditor's reading of it with its case; no point failed is a pass; finding is the message a failed one sent
     DecisionRefused { by, points },           // a substantive decision refused as raised, for how it was written
     CheckStarted { item, check, stage },      // of ris done or of a merge; its CheckRan follows
     CheckRan { item, check, passed, evidence },

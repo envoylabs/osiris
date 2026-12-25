@@ -691,12 +691,18 @@ is `plugins and MCP servers: not named in this tool's output`.
   `failed` (the points it fails, from `--fails`; empty where it passed)
   and, where it failed, `finding`, the id of the message sent to the
   decision's raiser, a `finding` about the item the decision is about,
-  whose body gives the points, the text of `--finding` and what to do
-  next. A point is typed with `-` and recorded with `_`:
-  `facts_checked`, `answered_alone`, `options_seen`, `commands_named`,
-  `summary_walks`, `one_thing`. It is written as a `decision_read`
-  event (`decision`, `by`, `failed`), with the `message_sent` beside it
-  where it failed. A reading is of the case the decision had: once a
+  whose body gives the points and the text of `--finding`. A point is
+  typed with `-` and recorded with `_`: `facts_checked`,
+  `answered_alone`, `options_seen`, `commands_named`, `summary_walks`,
+  `one_thing`. It is written as a `decision_read` event (`decision`,
+  `by`, `failed`, and where it failed `finding`, the message's id),
+  with the `message_sent` beside it where it failed. The raiser's
+  `ris inbox` text gives, under that message, the line that says to
+  attach the case again, while the decision is in the person's queue
+  and has no case attached since the reading; once the case is
+  attached again or the decision leaves the queue, no such line. A
+  finding sent before `finding` was recorded keeps that line in its
+  body. A reading is of the case the decision had: once a
   `decision_explained` follows it, the decision is unread again. The
   refusals: `{"read_is_of_a_seats_decision": "D-n"}` (the person raised
   it), `{"read_own_decision": "D-n"}`, `{"no_case_to_read": "D-n"}`,
