@@ -27,6 +27,7 @@ fn a_paused_seat_not_running_says_paused_beside_what_it_holds() {
         stopped: None,
         last_run: None,
         usage: None,
+        usage_unread: None,
         hold_back: BTreeMap::new(),
         hold_back_unmatched: Vec::new(),
         next: None,
@@ -89,6 +90,7 @@ fn a_paused_running_seat_says_paused_on_its_own_line() {
         stopped: None,
         last_run: None,
         usage: None,
+        usage_unread: None,
         hold_back: BTreeMap::new(),
         hold_back_unmatched: Vec::new(),
         next: None,
@@ -551,6 +553,7 @@ fn a_stopped_seat_says_why_beside_it() {
         )),
         last_run: None,
         usage: None,
+        usage_unread: None,
         hold_back: BTreeMap::new(),
         hold_back_unmatched: Vec::new(),
         next: Some("ris up rook".into()),
@@ -986,6 +989,7 @@ fn every_seat_says_its_runner_and_its_model() {
             stopped: None,
             last_run: None,
             usage: None,
+            usage_unread: None,
             hold_back: BTreeMap::new(),
             hold_back_unmatched: Vec::new(),
             next: None,
@@ -1034,6 +1038,7 @@ fn every_seat_says_its_runner_and_its_model() {
             name: "five_hour".into(),
             used: 0.37,
             resets_at: Some(1_798_143_000_000),
+            length_mins: None,
         }],
     };
     let reported = Seat {
@@ -1059,6 +1064,26 @@ fn every_seat_says_its_runner_and_its_model() {
     );
     let quiet = seat("claude", None);
     assert!(!seat_lines(&quiet, "../rook").contains("usage"));
+    // A seat whose tool was asked and gave no report says what it
+    // answered, where the report would be.
+    let unread = Seat {
+        usage_unread: Some("the tool answered with an error: not logged in".into()),
+        ..seat("codex", Some("some-model"))
+    };
+    let lines: Vec<String> = seat_lines(&unread, "../rook")
+        .lines()
+        .map(|l| l.trim().to_owned())
+        .collect();
+    assert_eq!(
+        lines.last().map(String::as_str),
+        Some(
+            "usage could not be read from its tool: the tool answered with an error: not logged in"
+        )
+    );
+    assert_eq!(
+        serde_json::to_value(&unread).unwrap()["usage_unread"],
+        "the tool answered with an error: not logged in"
+    );
     assert_eq!(
         serde_json::to_value(&quiet).unwrap()["usage"],
         serde_json::Value::Null
@@ -1485,6 +1510,7 @@ fn a_seat_with_work_running_names_the_check_beneath_it() {
         stopped: None,
         last_run: None,
         usage: None,
+        usage_unread: None,
         hold_back: BTreeMap::new(),
         hold_back_unmatched: Vec::new(),
         next: None,
@@ -1549,6 +1575,7 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
         stopped: None,
         last_run: None,
         usage: None,
+        usage_unread: None,
         hold_back: BTreeMap::new(),
         hold_back_unmatched: Vec::new(),
         next: None,
@@ -1673,6 +1700,7 @@ fn a_seat_s_checkout_is_its_branch_its_unfinished_rebase_or_a_detached_head() {
         stopped: None,
         last_run: None,
         usage: None,
+        usage_unread: None,
         hold_back: BTreeMap::new(),
         hold_back_unmatched: Vec::new(),
         next: None,

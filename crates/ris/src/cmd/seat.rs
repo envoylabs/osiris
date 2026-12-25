@@ -661,9 +661,12 @@ fn start_once(
     let at = l.state.running[&name];
     ris::process::end_on_stop(&p.root, &name, ris::process::Ends::Run);
     ris::awake::hold_own(&p.config.runner);
+    let program = adapter.program(&p.config.runner);
+    if let Some(asker) = adapter.usage_asker() {
+        ris::usage_ask::follow(&p.root, &name, at, asker, program.clone());
+    }
     let log = ris::runner::run_file(&p.runs_dir(), seat, at);
     let shown_log = shown_run_file(p, seat, at);
-    let program = adapter.program(&p.config.runner);
     let keep_usage = |line: &str| {
         if let Some(windows) = adapter.usage_windows(line) {
             let report = ris::usage_windows::Report {

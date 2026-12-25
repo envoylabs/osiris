@@ -7667,6 +7667,13 @@
           ],
           "description": "How much of each usage window the seat's account had used, as\nits agent tool last reported it in a run, with when that was:\nthe tool's figures at that time, not a reading taken now. Each\nwindow is under the tool's own name for it, and seats may report\ndifferent windows. Null where the seat's tool has reported none."
         },
+        "usage_unread": {
+          "description": "Where the seat's tool is asked for its usage apart from a run\n(`crate::usage_ask`) and its latest asking gave no report: the\ntool's words, or what went wrong in asking. Then `usage` is null\nand nothing holds the seat back. Null otherwise.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "work": {
           "description": "The work of `ris done` or `ris merge` that the seat's commands\nleft running apart from them; empty where none runs.",
           "items": {
@@ -7701,6 +7708,7 @@
         "stopped",
         "last_run",
         "usage",
+        "usage_unread",
         "hold_back",
         "hold_back_unmatched",
         "runner",
@@ -10940,7 +10948,7 @@
       "description": "A seat's latest report of its account's usage windows.",
       "properties": {
         "read_at": {
-          "description": "When the process that followed the seat's run read the report\nfrom the run's output, in milliseconds since the Unix epoch: the\nfigures are the tool's at that time, not a reading taken now.",
+          "description": "When the process that followed the seat's run read the report,\nfrom the run's output or from the tool's answer when asked\n(`crate::usage_ask`), in milliseconds since the Unix epoch: the\nfigures are the tool's at that time, not a reading taken now.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -10962,6 +10970,15 @@
     "UsageWindow": {
       "description": "One usage window of an account, as the agent tool reported it.",
       "properties": {
+        "length_mins": {
+          "description": "How long the window is, in minutes, where the tool says; absent\nwhere it does not (Claude Code's report names its windows by\ntheir length and gives none).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "name": {
           "description": "The window, by the agent tool's own name for it.",
           "type": "string"

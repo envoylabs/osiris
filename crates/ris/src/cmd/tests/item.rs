@@ -54,6 +54,7 @@ fn report_usage(p: &ris::project::Project, used: f64, resets_at: u64) {
                 name: "five_hour".to_owned(),
                 used,
                 resets_at: Some(resets_at),
+                length_mins: None,
             }],
         },
     );

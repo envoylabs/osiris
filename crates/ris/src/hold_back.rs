@@ -254,7 +254,10 @@ pub fn finishes(state: &ris_core::state::State, seat: &ris_core::ids::AgentName)
 
 /// Refused where `actor` is a seat that holds back now ([`now`]): for
 /// the commands by which a seat takes new work. The person, and a seat
-/// that does not hold back, go on.
+/// that does not hold back, go on. For a seat whose tool is asked apart
+/// from a run, the report is first awaited from the asking since the
+/// seat last put an item down (`crate::usage_ask::awaited`); where none
+/// comes within its bound, the seat goes on.
 pub fn takes_new_work(
     p: &crate::project::Project,
     actor: &ris_core::ids::Actor,
@@ -262,6 +265,9 @@ pub fn takes_new_work(
     let ris_core::ids::Actor::Agent(seat) = actor else {
         return Ok(());
     };
+    if crate::usage_ask::awaited(p, &seat.0)? == crate::usage_ask::Awaited::Unanswered {
+        return Ok(());
+    }
     match now(p, &seat.0) {
         Some(held) => Err(crate::project::CliError::HeldBack {
             seat: seat.0.clone(),

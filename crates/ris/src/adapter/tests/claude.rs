@@ -167,6 +167,7 @@ fn an_accounts_usage_windows_are_read_by_the_tools_names_from_a_rate_limit_line(
         name: name.to_owned(),
         used,
         resets_at,
+        length_mins: None,
     };
     // Two seats on one tool, on models whose accounts report different
     // windows: each is read as its line gives it, by name.

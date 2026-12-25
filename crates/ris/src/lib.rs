@@ -63,6 +63,7 @@ pub mod supervise;
 pub mod syntax;
 pub mod tools;
 pub mod ui;
+pub mod usage_ask;
 pub mod usage_windows;
 pub mod wait;
 pub mod wake;

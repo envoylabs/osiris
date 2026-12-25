@@ -117,6 +117,18 @@ const KEPT: &[(&str, &str, &str, &str)] = &[
         "a reading of the clock the code under test is given; nothing waits",
     ),
     (
+        "crates/ris/src/tests/usage_ask.rs",
+        "a_claim_waits_for_the_asking_since_its_mark_and_not_the_note_before",
+        CLOCK,
+        "the shared DEADLINE, given to the wait under test as its deadline",
+    ),
+    (
+        "crates/ris/src/tests/usage_ask.rs",
+        "a_wait_with_no_asking_since_the_mark_ends_at_its_deadline_with_none",
+        CLOCK,
+        "a deadline already passed, given to the wait under test; nothing waits",
+    ),
+    (
         "crates/ris/src/tests/wake.rs",
         "a_deadline_already_passed_is_said_so",
         CLOCK,

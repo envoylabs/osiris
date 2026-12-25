@@ -107,6 +107,11 @@ pub struct Seat {
     /// window is under the tool's own name for it, and seats may report
     /// different windows. Null where the seat's tool has reported none.
     pub usage: Option<crate::usage_windows::Report>,
+    /// Where the seat's tool is asked for its usage apart from a run
+    /// (`crate::usage_ask`) and its latest asking gave no report: the
+    /// tool's words, or what went wrong in asking. Then `usage` is null
+    /// and nothing holds the seat back. Null otherwise.
+    pub usage_unread: Option<String>,
     /// The usage windows at which the seat holds back
     /// (`crate::hold_back`), each by its agent tool's name with the
     /// share as a percentage (`"90%"`); empty where nothing holds it back.
@@ -820,6 +825,7 @@ pub fn seats(p: &Project, l: &Loaded) -> Vec<Seat> {
                 stopped,
                 last_run: last_run_use(l, name),
                 usage,
+                usage_unread: crate::usage_ask::note(&p.root, name).and_then(|n| n.unread),
                 hold_back: cfg.hold_back.clone(),
                 hold_back_unmatched,
                 next,
@@ -1887,7 +1893,15 @@ fn seat_lines(s: &Seat, place: &str) -> String {
     let usage = s
         .usage
         .as_ref()
-        .map(|report| format!("\n{:<10} {}", "", crate::usage_windows::said(report)));
+        .map(|report| format!("\n{:<10} {}", "", crate::usage_windows::said(report)))
+        .or_else(|| {
+            s.usage_unread.as_ref().map(|words| {
+                format!(
+                    "\n{:<10} usage could not be read from its tool: {words}",
+                    ""
+                )
+            })
+        });
     let holds_back = crate::hold_back::thresholds_said(&s.hold_back, s.usage.as_ref())
         .map(|said| format!("\n{:<10} {said}", ""));
     let held = s

@@ -458,16 +458,23 @@ is `plugins and MCP servers: not named in this tool's output`.
   name was left out, `left_out`, true where the output named it and the
   text checks refused the name, and `tokens`, the event's counts for it.
   `usage` is how much of each usage window the seat's account had used,
-  as its agent tool last reported it in a run, or null where its tool
-  has reported none (the `codex` adapter reads none): `read_at`, when
-  the process that followed the run read the report from its output,
-  in milliseconds since the epoch, so that the figures are the tool's
-  at that time and not a reading taken now; and `windows`, by name,
-  each with `name`, the tool's own name for the window (for `claude`,
-  the keys of its `unifiedWindows`, such as `five_hour` and
-  `seven_day`), `used`, the share used as a fraction, which may pass 1,
-  and `resets_at`, when it resets in milliseconds since the epoch, or
-  null where the tool gave no time. Only the latest report is kept, one
+  as its agent tool last reported it, or null where its tool has
+  reported none: for `claude` from a run's output, and for `codex` by
+  asking the tool's app server as a run starts and each time the seat
+  puts an item down. It holds `read_at`, when the process that followed
+  the run read the report, in milliseconds since the epoch, so that the
+  figures are the tool's at that time and not a reading taken now; and
+  `windows`, each with `name`, the tool's own name for the window (for
+  `claude`, the keys of its `unifiedWindows`, such as `five_hour` and
+  `seven_day`, in name order; for `codex`, `primary` and `secondary`),
+  `used`, the share used as a fraction, which may pass 1, `resets_at`,
+  when it resets in milliseconds since the epoch, or null where the
+  tool gave no time, and `length_mins`, how long the window is in
+  minutes, absent where the tool gives no length (`claude` gives none).
+  `usage_unread` is, for a seat whose tool is asked, the tool's words,
+  or what went wrong in asking, where its latest asking gave no report;
+  `usage` is then null and nothing holds the seat back. It is null
+  otherwise. Only the latest report is kept, one
   for each seat, under `.osiris/usage/`, and the log records none; a
   report is a seat's own, and seats on one tool may report different
   windows. `hold_back` is the usage windows at which the seat holds

@@ -2,7 +2,10 @@
 //! seat's agent tool last reported it. The process that follows a run
 //! (`ris seat start`) keeps the latest report of each seat in a file of
 //! its own, the latest alone, and `ris status` reads it; the log records
-//! none of them, since a long run reports a few hundred times.
+//! none of them, since a long run reports a few hundred times. The
+//! report comes from the run's output where the tool writes one there
+//! (`crate::adapter::Adapter::usage_windows`), and otherwise from asking
+//! the tool apart from the run (`crate::usage_ask`).
 //!
 //! A report is a seat's own: ris does not know which seats share an
 //! account, and seats on one tool may report different windows (a
@@ -33,14 +36,20 @@ pub struct Window {
     /// When the window resets, in milliseconds since the Unix epoch;
     /// null where the tool gave no time.
     pub resets_at: Option<u64>,
+    /// How long the window is, in minutes, where the tool says; absent
+    /// where it does not (Claude Code's report names its windows by
+    /// their length and gives none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mins: Option<u64>,
 }
 
 /// A seat's latest report of its account's usage windows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(rename = "UsageReport")]
 pub struct Report {
-    /// When the process that followed the seat's run read the report
-    /// from the run's output, in milliseconds since the Unix epoch: the
+    /// When the process that followed the seat's run read the report,
+    /// from the run's output or from the tool's answer when asked
+    /// (`crate::usage_ask`), in milliseconds since the Unix epoch: the
     /// figures are the tool's at that time, not a reading taken now.
     pub read_at: u64,
     /// The windows, in the order their adapter gives them.
@@ -66,6 +75,13 @@ pub fn keep(root: &Path, seat: &str, report: &Report) {
         .and_then(|bytes| crate::whole::put(&file(root, seat), &bytes));
 }
 
+/// Remove `seat`'s report, so that it has none: for a seat whose tool
+/// was asked and gave no report, whose report before is no longer the
+/// latest the tool would give. A failure is passed over, as by [`keep`].
+pub fn forget(root: &Path, seat: &str) {
+    let _ = std::fs::remove_file(file(root, seat));
+}
+
 /// `seat`'s latest report; `None` where its tool has reported none, or
 /// its file cannot be read as one.
 pub fn latest(root: &Path, seat: &str) -> Option<Report> {
@@ -74,7 +90,8 @@ pub fn latest(root: &Path, seat: &str) -> Option<Report> {
 }
 
 /// A report as `ris status` says it, on one line: when it was read,
-/// then each window by its name with the share used and its reset.
+/// then each window by its name, with its length where the tool gave
+/// one, the share used and its reset.
 pub fn said(report: &Report) -> String {
     let windows = report
         .windows
@@ -84,7 +101,10 @@ pub fn said(report: &Report) -> String {
                 || "no reset given".to_owned(),
                 |at| format!("resets {}", crate::status::clock(at)),
             );
-            format!("{} {:.0}% used, {resets}", w.name, w.used * 100.0)
+            let length = w
+                .length_mins
+                .map_or_else(String::new, |mins| format!(" ({mins}-minute window)"));
+            format!("{}{length} {:.0}% used, {resets}", w.name, w.used * 100.0)
         })
         .collect::<Vec<_>>()
         .join("; ");

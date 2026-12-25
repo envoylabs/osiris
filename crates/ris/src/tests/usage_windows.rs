@@ -13,11 +13,13 @@ fn report() -> Report {
                 name: "five_hour".to_owned(),
                 used: 0.37,
                 resets_at: Some(EIGHT_TEN_PM),
+                length_mins: None,
             },
             Window {
                 name: "seven_day_overage_included".to_owned(),
                 used: 1.01,
                 resets_at: None,
+                length_mins: None,
             },
         ],
     }
@@ -34,6 +36,32 @@ fn a_report_is_said_by_the_tools_names_with_when_it_was_read() {
 }
 
 #[test]
+fn a_window_whose_tool_gave_its_length_is_said_with_it() {
+    let r = Report {
+        read_at: 1_798_138_490_000,
+        windows: vec![Window {
+            name: "primary".to_owned(),
+            used: 0.42,
+            resets_at: Some(EIGHT_TEN_PM),
+            length_mins: Some(300),
+        }],
+    };
+    assert_eq!(
+        said(&r),
+        "usage as its tool said at 2026-12-24 18:54 UTC: \
+         primary (300-minute window) 42% used, resets 2026-12-24 20:10 UTC"
+    );
+}
+
+#[test]
+fn a_window_with_no_length_is_written_without_the_key() {
+    let json = serde_json::to_value(&report().windows[0]).expect("a window is JSON");
+    assert_eq!(json.get("length_mins"), None, "{json}");
+    let back: Window = serde_json::from_value(json).expect("and reads back");
+    assert_eq!(back, report().windows[0]);
+}
+
+#[test]
 fn a_kept_report_is_the_seats_latest_and_replaces_the_one_before() {
     let root = crate::scratch::dir("usage-windows-kept");
     assert_eq!(latest(&root, "heron"), None, "nothing reported yet");
@@ -45,4 +73,16 @@ fn a_kept_report_is_the_seats_latest_and_replaces_the_one_before() {
     keep(&root, "heron", &report());
     assert_eq!(latest(&root, "heron"), Some(report()));
     assert_eq!(latest(&root, "wren"), None, "a report is its seat's own");
+}
+
+#[test]
+fn a_forgotten_report_leaves_the_seat_with_none_and_the_others_theirs() {
+    let root = crate::scratch::dir("usage-windows-forgotten");
+    keep(&root, "heron", &report());
+    keep(&root, "wren", &report());
+    forget(&root, "heron");
+    assert_eq!(latest(&root, "heron"), None);
+    assert_eq!(latest(&root, "wren"), Some(report()));
+    forget(&root, "heron");
+    assert_eq!(latest(&root, "heron"), None, "forgetting none is no fault");
 }

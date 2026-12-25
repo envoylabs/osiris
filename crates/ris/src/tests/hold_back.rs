@@ -13,6 +13,7 @@ fn window(name: &str, used: f64, resets_at: Option<u64>) -> Window {
         name: name.to_owned(),
         used,
         resets_at,
+        length_mins: None,
     }
 }
 

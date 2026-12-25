@@ -394,6 +394,7 @@ fn an_auditor_at_its_threshold_is_refused_its_queue() {
                 name: "seven_day".to_owned(),
                 used: 0.4,
                 resets_at: Some(ris::project::now_millis() + 3_600_000),
+                length_mins: None,
             }],
         },
     );

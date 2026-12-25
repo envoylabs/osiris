@@ -458,6 +458,7 @@ pub fn usage_windows(line: &str) -> Option<Vec<crate::usage_windows::Window>> {
                 name: name.clone(),
                 used: w["utilization"].as_f64()?,
                 resets_at: millis(&w["resetsAt"]),
+                length_mins: None,
             })
         })
         .sorted_by(|a, b| a.name.cmp(&b.name))
