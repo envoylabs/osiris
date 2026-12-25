@@ -442,7 +442,7 @@ impl<'a> Reading<'a> {
             .filter(|act| {
                 self.held.is_none()
                     || !matches!(act, Act::Start(..))
-                    || crate::hold_back::finishes(&l.state, &self.seat.name)
+                    || crate::hold_back::finishes(l, &self.seat.name)
             })
     }
 }

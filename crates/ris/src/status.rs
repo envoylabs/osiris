@@ -1362,7 +1362,7 @@ fn shown_stop(
                 ..st
             },
         };
-        let finishes = crate::hold_back::finishes(&l.state, &AgentName(seat.to_owned()));
+        let finishes = crate::hold_back::finishes(l, &AgentName(seat.to_owned()));
         match crate::hold_back::now(p, seat).filter(|_| !finishes) {
             Some(held) => Stopped {
                 restarts_at: supervised

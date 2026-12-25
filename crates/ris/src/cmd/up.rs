@@ -91,10 +91,11 @@ pub(crate) fn up(
     // the log for what came of it.
     let asked = not_running(p, &l, &seats);
     // A seat that holds back near its usage limit, with no item in hand
-    // that waits for it, is brought up all the same, and the supervisor starts it once the
-    // window resets: it is named, and its start is not watched for.
+    // that waits for it, is brought up all the same, and the supervisor
+    // starts it once the window resets: it is named, and its start is
+    // not watched for.
     let holding = holding_back(&asked, &|seat| ris::hold_back::now(p, seat), &|seat| {
-        ris::hold_back::finishes(&l.state, &AgentName(seat.to_owned()))
+        ris::hold_back::finishes(&l, &AgentName(seat.to_owned()))
     });
     let (from, appended) = bring_up(p, &appended, actor, &asked, finish)?;
     let supervisor = start_supervisor(p)?;

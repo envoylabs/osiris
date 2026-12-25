@@ -195,10 +195,12 @@ fn handed_over() -> Command {
 }
 
 /// A seat that holds back is started for an item that waits for it, and
-/// for no other: one it has claimed, and one it finished whose merge was
-/// refused, but not one handed over with no merge refused since, which
-/// waits for its checks and its merge and needs nothing of the seat. A
-/// seat with nothing in hand is started for nothing.
+/// for no other: one it has claimed, one it finished whose merge was
+/// refused, and one it handed over whose merge left the line of merges,
+/// which only its next hand-over asks for again; but not one handed over
+/// with no failure recorded since, which waits for its checks and its
+/// merge and needs nothing of the seat. A seat with nothing in hand is
+/// started for nothing.
 #[test]
 fn a_held_seat_is_started_for_an_item_that_waits_for_it_and_not_for_one_handed_over() {
     let rook = written::seat("rook");
@@ -207,10 +209,10 @@ fn a_held_seat_is_started_for_an_item_that_waits_for_it_and_not_for_one_handed_o
         written::add("the runner", Tag::Open),
         written::claim(1, "rook"),
     ]);
-    assert!(finishes(&claimed.state, &rook));
-    assert!(!finishes(&claimed.state, &written::seat("kite")));
+    assert!(finishes(&claimed, &rook));
+    assert!(!finishes(&claimed, &written::seat("kite")));
     let waiting = written::after(claimed, [handed_over(), written::done(1, "rook")]);
-    assert!(!finishes(&waiting.state, &rook));
+    assert!(!finishes(&waiting, &rook));
     let refused = written::after(
         waiting,
         [Command::MergeRefused {
@@ -218,7 +220,11 @@ fn a_held_seat_is_started_for_an_item_that_waits_for_it_and_not_for_one_handed_o
             reason: MergeReason::Check,
         }],
     );
-    assert!(finishes(&refused.state, &rook));
+    assert!(finishes(&refused, &rook));
     let again = written::after(refused, [handed_over()]);
-    assert!(!finishes(&again.state, &rook));
+    assert!(!finishes(&again, &rook));
+    let left = written::after(again, [Command::MergeLeft { item: ItemId(1) }]);
+    assert!(finishes(&left, &rook));
+    let asked_again = written::after(left, [handed_over()]);
+    assert!(!finishes(&asked_again, &rook));
 }

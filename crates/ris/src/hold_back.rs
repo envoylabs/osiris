@@ -229,17 +229,22 @@ pub fn at(p: &crate::project::Project, seat: &str, now: u64) -> Option<Held> {
     held(&cfg.hold_back, report.as_ref(), now)
 }
 
-/// Whether a seat that holds back is started all the same, in `state`:
-/// it has an item in hand that waits for it (`State::to_finish`: one it
-/// has claimed, or one it finished whose merge was refused), which it is
-/// started to finish, so that a refused merge or a failed check of that
-/// item is fixed before its window resets. An item handed over with no
-/// merge refused since does not count: ris runs its checks and its merge
-/// with no agent, so a start for it would find the seat nothing to do
-/// but take new work, which the hold refuses it, as it does a seat with
-/// nothing in hand.
-pub fn finishes(state: &ris_core::state::State, seat: &ris_core::ids::AgentName) -> bool {
-    state.to_finish(seat).next().is_some()
+/// Whether a seat that holds back is started all the same, as `l` has
+/// it: it has an item in hand that waits for it, which it is started to
+/// finish before its window resets. Such an item is one of which no
+/// commit stands (`State::commit_stands`: one it has claimed, or one it
+/// finished whose merge was refused), or one it handed over of which a
+/// failure is recorded since (`crate::hand::failure_recorded`: a check
+/// that failed, or its merge taken out of the line of merges), which
+/// only the seat's next hand-over brings back to its checks and its
+/// merge. An item handed over with no failure recorded since does not
+/// count: ris runs its checks and its merge with no agent, so a start
+/// for it would find the seat nothing to do but take new work, which the
+/// hold refuses it, as it does a seat with nothing in hand.
+pub fn finishes(l: &crate::project::Loaded, seat: &ris_core::ids::AgentName) -> bool {
+    l.state
+        .in_hand(seat)
+        .any(|i| !l.state.commit_stands(i) || crate::hand::failure_recorded(&l.log, &l.state, i.id))
 }
 
 /// Refused where `actor` is a seat that holds back now ([`now`]): for
