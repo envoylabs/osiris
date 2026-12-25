@@ -227,19 +227,24 @@ fn answered(
     started: &str,
     bound: Duration,
 ) -> Result<Value, String> {
-    let ended = || Err(format!("{started} ended without answering"));
-    std::iter::repeat_with(|| {
-        lines.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-    })
-    .find_map(|got| match got {
-        Ok(line) => answer_to(id, &line),
-        Err(RecvTimeoutError::Timeout) => Some(Err(format!(
-            "{started} gave no answer within {} seconds",
-            bound.as_secs()
-        ))),
-        Err(RecvTimeoutError::Disconnected) => Some(ended()),
-    })
-    .unwrap_or_else(ended)
+    loop {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => {
+                if let Some(answer) = answer_to(id, &line) {
+                    return answer;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                return Err(format!(
+                    "{started} gave no answer within {} seconds",
+                    bound.as_secs()
+                ));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(format!("{started} ended without answering"));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
