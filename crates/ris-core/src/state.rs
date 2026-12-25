@@ -363,6 +363,22 @@ impl State {
         }
     }
 
+    /// The items `seat` has in hand ([`Self::in_hand`]) that wait for the
+    /// seat, in id order: those of which no commit stands to be read
+    /// ([`Self::commit_stands`]). So an item it has claimed, and one it
+    /// finished whose merge was refused, which it is to put right and
+    /// hand over again: the change of either is only in the seat's
+    /// worktree. An item handed over with no merge refused since is not
+    /// among them: it waits for its checks and its merge, which ris runs
+    /// with no agent, and needs nothing of the seat unless its merge is
+    /// refused.
+    pub fn to_finish<'a>(
+        &'a self,
+        seat: &'a crate::ids::AgentName,
+    ) -> impl Iterator<Item = &'a Item> {
+        self.in_hand(seat).filter(|i| !self.commit_stands(i))
+    }
+
     /// Whether `item` is in `seat`'s review queue: it awaits the seat's
     /// review ([`Item::awaits_review_by`]) and its commit stands to be
     /// read ([`Self::commit_stands`]).

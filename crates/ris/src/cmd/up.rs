@@ -90,8 +90,8 @@ pub(crate) fn up(
     // The supervisor starts each seat brought up; this command watches
     // the log for what came of it.
     let asked = not_running(p, &l, &seats);
-    // A seat that holds back near its usage limit, with no item in hand,
-    // is brought up all the same, and the supervisor starts it once the
+    // A seat that holds back near its usage limit, with no item in hand
+    // that waits for it, is brought up all the same, and the supervisor starts it once the
     // window resets: it is named, and its start is not watched for.
     let holding = holding_back(&asked, &|seat| ris::hold_back::now(p, seat), &|seat| {
         ris::hold_back::finishes(&l.state, &AgentName(seat.to_owned()))
@@ -255,12 +255,12 @@ fn cannot_read(
 }
 
 /// The `seats` that hold back near their usage limit, as `held` says of
-/// each (`ris::hold_back::now`), and have no item in hand to finish, as
-/// `finishes` says (`ris::hold_back::finishes`), each with the line `ris
-/// up` says of it: such a seat is not started now, since it would take
-/// nothing new, and the supervisor starts it once the window resets
-/// (`ris::supervise::Looks::held`). A held seat with an item in hand is
-/// started as any seat, to finish it.
+/// each (`ris::hold_back::now`), and have no item in hand that waits
+/// for them, as `finishes` says (`ris::hold_back::finishes`), each with
+/// the line `ris up` says of it: such a seat is not started now, since
+/// it would take nothing new, and the supervisor starts it once the
+/// window resets (`ris::supervise::Looks::held`). A held seat with such
+/// an item is started as any seat, to finish it.
 fn holding_back(
     seats: &[String],
     held: &dyn Fn(&str) -> Option<ris::hold_back::Held>,

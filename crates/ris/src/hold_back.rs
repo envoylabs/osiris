@@ -243,13 +243,16 @@ pub fn at(p: &crate::project::Project, seat: &str, now: u64) -> Option<Held> {
 }
 
 /// Whether a seat that holds back is started all the same, in `state`:
-/// it has an item in hand (`State::in_hand`, claimed, or finished and not
-/// merged), which it is started to finish, so that a refused merge or a
-/// failed check of that item is fixed before its window resets. A seat
-/// with nothing in hand would be started only to take new work, which
-/// the hold refuses it.
+/// it has an item in hand that waits for it (`State::to_finish`: one it
+/// has claimed, or one it finished whose merge was refused), which it is
+/// started to finish, so that a refused merge or a failed check of that
+/// item is fixed before its window resets. An item handed over with no
+/// merge refused since does not count: ris runs its checks and its merge
+/// with no agent, so a start for it would find the seat nothing to do
+/// but take new work, which the hold refuses it, as it does a seat with
+/// nothing in hand.
 pub fn finishes(state: &ris_core::state::State, seat: &ris_core::ids::AgentName) -> bool {
-    state.in_hand(seat).next().is_some()
+    state.to_finish(seat).next().is_some()
 }
 
 /// Refused where `actor` is a seat that holds back now ([`now`]): for

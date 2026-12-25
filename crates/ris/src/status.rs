@@ -1339,10 +1339,10 @@ pub fn supervisor_line(s: &Supervisor) -> String {
 /// with when the supervisor starts it again by what its stop records
 /// ([`restart_of`]); either way `held_back` in its place while the seat
 /// holds back near its usage limit (`Stopped::held_back`) with no item in
-/// hand, with when the supervisor starts it once the hold ends
-/// ([`held_restart`]): one with an item in hand is started to finish it
-/// as any seat (`crate::hold_back::finishes`), so what that item waits
-/// for is shown.
+/// hand that waits for it, with when the supervisor starts it once the
+/// hold ends ([`held_restart`]): one with such an item is started to
+/// finish it as any seat (`crate::hold_back::finishes`), so what that
+/// item waits for is shown.
 fn shown_stop(
     p: &Project,
     l: &Loaded,
@@ -1380,9 +1380,10 @@ fn shown_stop(
 }
 
 /// When the supervisor starts `seat`, one it starts that holds back
-/// near its usage limit until `until` with no item in hand, again, with
-/// the log as `l` holds it: while the hold lasts it starts the seat only
-/// to finish an item in hand (`crate::supervise::plan`), so a start that
+/// near its usage limit until `until` with no item in hand that waits
+/// for it, again, with the log as `l` holds it: while the hold lasts it
+/// starts the seat only to finish such an item
+/// (`crate::supervise::plan`), so a start that
 /// the seat's latest stop records (`crate::supervise::restart`) comes at
 /// the later of its time and `until`, and the person's bringing the seat
 /// up (`crate::supervise::brought_up`), which no hold ends, at `until`.

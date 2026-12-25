@@ -1,5 +1,10 @@
+use ris_core::command::{Command, Tag};
+use ris_core::ids::{CommitHash, ItemId};
+use ris_core::primitives::MergeReason;
+
 use super::*;
 use crate::usage_windows::Window;
+use crate::written;
 
 /// 2026-12-24 20:10 UTC, in milliseconds since the Unix epoch.
 const EIGHT_TEN_PM: u64 = 1_798_143_000_000;
@@ -178,4 +183,42 @@ fn thresholds_are_said_with_those_that_have_nothing_to_compare_with() {
         thresholds_said(&one, Some(&report(0.1, 0.1))).as_deref(),
         Some("holds back at five_hour at 90%")
     );
+}
+
+/// I-1 handed over by rook at a commit, as `ris done` records it.
+fn handed_over() -> Command {
+    Command::HandOver {
+        item: ItemId(1),
+        by: written::seat("rook"),
+        commit: CommitHash("abc".to_owned()),
+    }
+}
+
+/// A seat that holds back is started for an item that waits for it, and
+/// for no other: one it has claimed, and one it finished whose merge was
+/// refused, but not one handed over with no merge refused since, which
+/// waits for its checks and its merge and needs nothing of the seat. A
+/// seat with nothing in hand is started for nothing.
+#[test]
+fn a_held_seat_is_started_for_an_item_that_waits_for_it_and_not_for_one_handed_over() {
+    let rook = written::seat("rook");
+    let claimed = written::loaded([
+        written::open("limits"),
+        written::add("the runner", Tag::Open),
+        written::claim(1, "rook"),
+    ]);
+    assert!(finishes(&claimed.state, &rook));
+    assert!(!finishes(&claimed.state, &written::seat("kite")));
+    let waiting = written::after(claimed, [handed_over(), written::done(1, "rook")]);
+    assert!(!finishes(&waiting.state, &rook));
+    let refused = written::after(
+        waiting,
+        [Command::MergeRefused {
+            item: ItemId(1),
+            reason: MergeReason::Check,
+        }],
+    );
+    assert!(finishes(&refused.state, &rook));
+    let again = written::after(refused, [handed_over()]);
+    assert!(!finishes(&again.state, &rook));
 }

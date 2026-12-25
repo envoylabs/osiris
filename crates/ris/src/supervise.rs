@@ -76,10 +76,11 @@
 //! configuration says `ris up` starts it (`start`, true unless the seat
 //! is attended). A seat that holds back near its usage limit
 //! ([`Looks::held`]) finishes what it has and takes no new work: while it
-//! has an item in hand (`crate::hold_back::finishes`), any of them starts
-//! it, so that a refused merge or a failed check of that item is fixed;
-//! with nothing in hand, none of them does until its hold ends, and the
-//! supervisor looks again then, with every rule.
+//! has an item in hand that waits for it (`crate::hold_back::finishes`),
+//! any of them starts it, so that a refused merge or a failed check of
+//! that item is fixed; with none, as where its one item is handed over
+//! and waits for its merge, none of them does until its hold ends, and
+//! the supervisor looks again then, with every rule.
 //!
 //! Beside the seats, the supervisor starts a run of the checks that run
 //! after merges (`ris after-merge`, [`Act::RunAfterMerge`]) where one of
@@ -426,7 +427,7 @@ impl<'a> Reading<'a> {
     /// The seat's act after `happened`: the first rule's, or, where the
     /// log moved, what its wait gives ([`Rule::Hand`], then
     /// [`Rule::NewWork`]); while it holds back near its usage limit, a
-    /// start only to finish an item it has in hand
+    /// start only to finish an item in hand that waits for it
     /// (`crate::hold_back::finishes`).
     fn act(&self, l: &Loaded, happened: Happened) -> Option<Act> {
         self.act

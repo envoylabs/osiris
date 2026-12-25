@@ -639,6 +639,42 @@ fn a_seat_that_holds_back_is_started_when_its_finished_item_s_merge_is_refused()
     assert_eq!(plan.acts, hand_start(Wake::Refused));
 }
 
+/// A seat that holds back, whose one item is handed over and waits for
+/// its merge, is not started for new work: the item needs nothing of it,
+/// and its claim of the new work would be refused. Its merge refused, it
+/// is started to put the item right.
+#[test]
+fn a_seat_that_holds_back_with_its_item_in_the_merge_line_is_started_for_no_new_work() {
+    let p = project("held-merge-line");
+    add_item(&p, "the work");
+    run_start(&p, "rook");
+    claim(&p);
+    hand_over(&p);
+    own::finish(&p, ItemId(1), name("rook"));
+    run_stop(&p, "rook");
+    add_item(&p, "new work");
+    let until = 7_200_000;
+    assert_eq!(
+        held_plan(&p, Happened::Log, until, StopReason::NothingLeft, until).acts,
+        start(Rule::NewWork),
+        "not held, its new work starts it"
+    );
+    let during = held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until);
+    assert!(during.acts.is_empty(), "{:?}", during.acts);
+    run(
+        &p,
+        &Command::MergeRefused {
+            item: ItemId(1),
+            reason: ris_core::primitives::MergeReason::Check,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        held_plan(&p, Happened::Log, 0, StopReason::NothingLeft, until).acts,
+        hand_start(Wake::Refused)
+    );
+}
+
 /// A seat that holds back, whose run stopped on its tool's limit with an
 /// item claimed, is started at the limit's reset to finish it, though a
 /// window of its own threshold still holds it back.
