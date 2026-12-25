@@ -143,8 +143,9 @@ pub(crate) fn set(
     let holds = noted(ris::hold_back::thresholds_said(&b.hold_back, report.as_ref()).as_deref());
     let note = noted(b.reads_nothing.as_deref());
     let said = format!(
-        "seat {seat} is {}\n  next: it holds from the seat's next run, which `ris up {seat}` starts{alone}{holds}{note}",
-        b.words()
+        "seat {seat} is {}\n  next: {}{alone}{holds}{note}",
+        b.words(),
+        takes_effect(change, seat)
     );
     Ok(Output::of(
         said,
@@ -159,6 +160,20 @@ pub(crate) fn set(
             hold_back: b.hold_back,
         },
     ))
+}
+
+/// When what `change` sets of `seat` takes effect, as `ris seat set` says
+/// it: a threshold from the seat's next claim, a running seat's too, since
+/// each claim reads the thresholds from the configuration; the rest from
+/// the seat's next run, since it reaches the agent only when a run starts.
+fn takes_effect(change: &ris::config::Change, seat: &str) -> String {
+    let claim = "its thresholds hold at once, from the seat's next claim, while it runs as well";
+    let run = format!("it holds from the seat's next run, which `ris up {seat}` starts");
+    match (change.changes_thresholds(), change.changes_run()) {
+        (true, true) => format!("{claim}; the rest of the change: {run}"),
+        (true, false) => claim.to_owned(),
+        (false, _) => run,
+    }
 }
 
 /// `ris seat allow`: change the project-wide allow lists in

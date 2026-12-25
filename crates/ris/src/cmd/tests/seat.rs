@@ -1003,6 +1003,46 @@ fn the_person_binds_a_seat_to_its_runner_and_model() {
     assert_eq!(read(), was);
 }
 
+/// `ris seat set` says when a change takes effect: a threshold from the
+/// seat's next claim, since each claim reads it from the configuration;
+/// what reaches the agent only when a run starts, from its next run; and
+/// for a change of both, which part holds when.
+#[test]
+fn a_set_says_when_a_threshold_and_the_rest_take_effect() {
+    use crate::cmd::own;
+    let p = own::project("seat-set-when");
+    seat_said(&p, "person", &["add", "finch", "--role", "builder"]).unwrap();
+    let next = |args: &[&str]| {
+        let out = seat_said(&p, "person", args).unwrap();
+        out.lines()
+            .find_map(|l| l.strip_prefix("  next: "))
+            .unwrap_or_else(|| panic!("no next line: {out}"))
+            .to_owned()
+    };
+    let claim = "its thresholds hold at once, from the seat's next claim, while it runs as well";
+    let run = "it holds from the seat's next run, which `ris up finch` starts";
+    assert_eq!(
+        next(&["set", "finch", "--hold-back", "five_hour=90%"]),
+        claim
+    );
+    assert_eq!(
+        next(&["set", "finch", "--clear-hold-back", "five_hour"]),
+        claim
+    );
+    assert_eq!(next(&["set", "finch", "--reasoning", "high"]), run);
+    assert_eq!(
+        next(&[
+            "set",
+            "finch",
+            "--reasoning",
+            "medium",
+            "--hold-back",
+            "weekly=80%"
+        ]),
+        format!("{claim}; the rest of the change: {run}")
+    );
+}
+
 /// What a seat may read and write with is listed for it alone with `ris
 /// seat set`, and for every seat with `ris seat allow`, each changing its
 /// key alone in a file that holds comments. A seat added on a tool that

@@ -1121,14 +1121,26 @@ pub struct Change<'a> {
 impl Change<'_> {
     /// Whether it changes nothing.
     pub fn is_empty(&self) -> bool {
-        self.runner.is_none()
-            && self.model.is_none()
-            && self.reasoning.is_none()
-            && self.person_setup.is_none()
-            && self.read.is_empty()
-            && self.write.is_empty()
-            && self.hold_back.is_empty()
-            && self.clear_hold_back.is_empty()
+        !self.changes_run() && !self.changes_thresholds()
+    }
+
+    /// Whether it changes what reaches the agent only when a run starts:
+    /// the runner, the model, the reasoning level, the person's setup or
+    /// its own read and write lists.
+    pub fn changes_run(&self) -> bool {
+        self.runner.is_some()
+            || self.model.is_some()
+            || self.reasoning.is_some()
+            || self.person_setup.is_some()
+            || !self.read.is_empty()
+            || !self.write.is_empty()
+    }
+
+    /// Whether it changes the seat's thresholds, which are read from the
+    /// configuration at each claim ([`crate::hold_back::at`]), so a
+    /// running seat is held to them from its next claim.
+    pub fn changes_thresholds(&self) -> bool {
+        !self.hold_back.is_empty() || !self.clear_hold_back.is_empty()
     }
 
     /// `now`, a seat's thresholds, with this change made: those cleared
