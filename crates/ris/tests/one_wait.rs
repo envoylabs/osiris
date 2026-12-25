@@ -92,6 +92,12 @@ const KEPT: &[(&str, &str, &str, &str)] = &[
         "a channel's receive, bounded by the shared DEADLINE",
     ),
     (
+        "crates/ris/src/cmd/tests/item.rs",
+        "claim_now",
+        CLOCK,
+        "a deadline already passed, given to the wait under test; nothing waits",
+    ),
+    (
         "crates/ris/src/tests/checks.rs",
         "a_command_stopped_at_its_limit_takes_what_it_started_with_it",
         SLEEP,

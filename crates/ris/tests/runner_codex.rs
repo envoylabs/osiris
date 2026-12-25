@@ -529,16 +529,21 @@ fn up_says_what_holds_a_seat_it_starts_on_the_second_tool() {
 }
 
 /// The stand-in for the tool with an app server: run as `codex
-/// app-server`, it reads the three lines ris writes and prints `answer`;
+/// app-server`, it reads the `initialize` request and answers it, then
+/// reads the two lines ris writes after that answer and prints `answer`;
 /// run as an agent, it ends once ris has noted asking the app server, so
-/// that the run outlasts the asking.
+/// that the run outlasts the asking, and fails at the tests' deadline
+/// where no note comes.
 fn install_app_server(bin: &Path, answer: &str) {
+    let noted = common::until_ready(
+        "[ -f \"$RIS_ROOT/.osiris/usage/$RIS_AGENT.asked.json\" ]",
+        "ris to note asking the app server",
+    );
     common::stand_in(
         &bin.join("codex"),
         &format!(
-            "if [ \"$1\" = app-server ]; then read a; read b; read c; printf '%s\\n' '{answer}'; \
-             exit 0; fi\n\
-             while [ ! -f \"$RIS_ROOT/.osiris/usage/$RIS_AGENT.asked.json\" ]; do sleep 0.05; done\n"
+            "if [ \"$1\" = app-server ]; then read a; printf '%s\\n' '{{\"id\":0,\"result\":{{}}}}'; \
+             read b; read c; printf '%s\\n' '{answer}'; exit 0; fi\n{noted}"
         ),
     );
 }

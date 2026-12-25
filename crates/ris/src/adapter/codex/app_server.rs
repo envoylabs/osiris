@@ -35,6 +35,12 @@
 //!   single-bucket view." In the schema the request requires `id` and
 //!   `method`, and its `params` may be left out.
 //!
+//! The `initialized` notification and the request for the rate limits
+//! are written only once `initialize` is answered ([`conversation`]):
+//! nothing quoted above says that the server reads lines written before
+//! that answer in the order they came, and a request it read first would
+//! be one invoked before initializing.
+//!
 //! # What is not established
 //!
 //! Each needs a run under the person's login: that the request is
@@ -45,8 +51,9 @@
 
 use std::io::{BufRead, Write};
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -62,61 +69,73 @@ const READ_LIMITS: u64 = 1;
 /// they are given.
 const WINDOWS: [&str; 2] = ["primary", "secondary"];
 
+/// One step of a conversation with a server: lines written to it, one to
+/// a line, once the step before is answered, and the id of the request
+/// whose answer ends the step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Step {
+    lines: Vec<String>,
+    awaits: u64,
+}
+
 /// Ask the tool's app server, the program `program` with `app-server`,
 /// for the account's usage windows, within `bound`: the
 /// `UsageAsker` of the adapter.
 pub fn ask(program: &str, bound: Duration) -> Result<Vec<Window>, String> {
-    exchange(program, &["app-server"], &requests(), bound, answer)
+    converse(program, &["app-server"], &conversation(), bound).and_then(|result| limits(&result))
 }
 
-/// The lines written to the app server, in order: the `initialize`
-/// request, the `initialized` notification, and the request for the
-/// rate limits.
-pub fn requests() -> Vec<String> {
+/// The conversation with the app server: the `initialize` request, and
+/// once it is answered, the `initialized` notification and the request
+/// for the rate limits.
+fn conversation() -> [Step; 2] {
+    let line = |v: Value| v.to_string();
     [
-        json!({
-            "method": "initialize",
-            "id": INITIALIZE,
-            "params": {
-                "clientInfo": { "name": "ris", "version": env!("CARGO_PKG_VERSION") }
-            }
-        }),
-        json!({ "method": "initialized" }),
-        json!({ "method": "account/rateLimits/read", "id": READ_LIMITS }),
+        Step {
+            lines: vec![line(json!({
+                "method": "initialize",
+                "id": INITIALIZE,
+                "params": {
+                    "clientInfo": { "name": "ris", "version": env!("CARGO_PKG_VERSION") }
+                }
+            }))],
+            awaits: INITIALIZE,
+        },
+        Step {
+            lines: vec![
+                line(json!({ "method": "initialized" })),
+                line(json!({ "method": "account/rateLimits/read", "id": READ_LIMITS })),
+            ],
+            awaits: READ_LIMITS,
+        },
     ]
-    .iter()
-    .map(Value::to_string)
-    .collect()
 }
 
-/// What one line the app server wrote answers: for the answer to the
-/// request for the rate limits, its windows, or the tool's words where it
-/// gave an error or no window; for an error answering `initialize`, the
-/// tool's words. `None` for any other line: a notification, the answer
-/// to `initialize`, or a line that is not JSON.
-pub fn answer(line: &str) -> Option<Result<Vec<Window>, String>> {
+/// What one line the server wrote answers of the request `id`: its
+/// result, or the tool's words where it answered with an error. `None`
+/// for any other line: a notification, the answer to another request, or
+/// a line that is not JSON.
+fn answer_to(id: u64, line: &str) -> Option<Result<Value, String>> {
     let v = serde_json::from_str::<Value>(line).ok()?;
-    let id = v.get("id")?.as_u64()?;
-    if let Some(error) = v.get("error") {
-        return [INITIALIZE, READ_LIMITS]
-            .contains(&id)
-            .then(|| Err(format!("the tool answered with an error: {error}")));
-    }
-    (id == READ_LIMITS).then(|| {
-        let limits = &v["result"]["rateLimits"];
-        let windows: Vec<Window> = WINDOWS
-            .iter()
-            .filter_map(|name| window(name, &limits[*name]))
-            .collect();
-        if windows.is_empty() {
-            Err(format!(
-                "the tool's answer held no usage window: {}",
-                v["result"]
-            ))
-        } else {
-            Ok(windows)
-        }
+    (v.get("id")?.as_u64()? == id).then(|| match v.get("error") {
+        Some(error) => Err(format!("the tool answered with an error: {error}")),
+        None => Ok(v["result"].clone()),
     })
+}
+
+/// The windows of `result`, the answer to the request for the rate
+/// limits; the tool's words where it gave none.
+fn limits(result: &Value) -> Result<Vec<Window>, String> {
+    let given = &result["rateLimits"];
+    let windows: Vec<Window> = WINDOWS
+        .iter()
+        .filter_map(|name| window(name, &given[*name]))
+        .collect();
+    if windows.is_empty() {
+        Err(format!("the tool's answer held no usage window: {result}"))
+    } else {
+        Ok(windows)
+    }
 }
 
 /// The window `name` as the answer gives it in `w`: its `usedPercent` as
@@ -131,19 +150,20 @@ fn window(name: &str, w: &Value) -> Option<Window> {
     })
 }
 
-/// Start `program` with `args` in a process group of its own, write
-/// `lines` to it, one to a line, and read what it writes until a line
-/// `answered` gives a value, for at most `bound`; then end it with
-/// everything it started. What went wrong where no line answered: the
-/// program could not be started, it ended first, or the bound passed.
-fn exchange<T: Send + 'static>(
+/// Start `program` with `args` in a process group of its own and take it
+/// through `steps`, one after the other, within `bound` for them all;
+/// then end it with everything it started. The result of the last step's
+/// answer, or what went wrong: the program could not be started or
+/// written to, it ended first, a step was answered with an error, or the
+/// bound passed.
+fn converse(
     program: &str,
     args: &[&str],
-    lines: &[String],
+    steps: &[Step],
     bound: Duration,
-    answered: fn(&str) -> Option<Result<T, String>>,
-) -> Result<T, String> {
+) -> Result<Value, String> {
     let started = format!("`{program} {}`", args.join(" "));
+    let deadline = Instant::now() + bound;
     // Mutable by interface: `std::process::Child` gives up its pipes, by
     // `take`, and is killed and waited on, by `kill` and `wait`, through
     // `&mut self`.
@@ -158,40 +178,68 @@ fn exchange<T: Send + 'static>(
     // The input is held open until the program is ended: a server may
     // take the end of its input as the end of the connection.
     let input = child.stdin.take();
-    // Mutable by interface: `std::io::Write` writes through `&mut self`,
-    // here a `&ChildStdin`, which the standard library gives the trait.
-    let written = input.as_ref().map(|mut stdin| {
-        lines
-            .iter()
-            .try_for_each(|line| writeln!(stdin, "{line}").and_then(|()| stdin.flush()))
+    let lines = lines_of(child.stdout.take());
+    let got = steps.iter().try_fold(Value::Null, |_, step| {
+        write_lines(input.as_ref(), &step.lines)
+            .map_err(|e| format!("{started} could not be written to: {e}"))?;
+        answered(&lines, step.awaits, deadline, &started, bound)
     });
+    drop(input);
+    let _ = crate::checks::stop_group(&mut child);
+    got
+}
+
+/// The lines `output` gives, each sent on the receiver as it is read, by
+/// a thread of their own; the receiver is disconnected once it ends.
+fn lines_of(output: Option<std::process::ChildStdout>) -> Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let output = child.stdout.take();
     std::thread::spawn(move || {
-        let found = output.and_then(|out| {
-            std::io::BufReader::new(out)
+        if let Some(out) = output {
+            let _ = std::io::BufReader::new(out)
                 .lines()
                 .map_while(Result::ok)
-                .find_map(|line| answered(&line))
-        });
-        let _ = tx.send(found);
+                .try_for_each(|line| tx.send(line));
+        }
     });
-    let got = match written {
-        Some(Err(e)) => Err(format!("{started} could not be written to: {e}")),
-        _ => match rx.recv_timeout(bound) {
-            Ok(Some(answer)) => answer,
-            Ok(None) => Err(format!("{started} ended without answering")),
-            Err(_) => Err(format!(
-                "{started} gave no answer within {} seconds",
-                bound.as_secs()
-            )),
-        },
+    rx
+}
+
+/// Write `lines` to `input`, one to a line, each flushed as it is written.
+fn write_lines(input: Option<&ChildStdin>, lines: &[String]) -> std::io::Result<()> {
+    let Some(stdin) = input else {
+        return Err(std::io::Error::other("its input is not open"));
     };
-    drop(input);
-    let _ = crate::checks::kill_group(rustix::process::Pid::from_child(&child));
-    let _ = child.kill();
-    let _ = child.wait();
-    got
+    // Mutable by interface: `std::io::Write` writes through `&mut self`,
+    // here a `&ChildStdin`, which the standard library gives the trait.
+    let mut stdin = stdin;
+    lines
+        .iter()
+        .try_for_each(|line| writeln!(stdin, "{line}").and_then(|()| stdin.flush()))
+}
+
+/// The answer to the request `id` among `lines`, read until `deadline`:
+/// its result, or what went wrong, said of the program `started` whose
+/// whole conversation has `bound`.
+fn answered(
+    lines: &Receiver<String>,
+    id: u64,
+    deadline: Instant,
+    started: &str,
+    bound: Duration,
+) -> Result<Value, String> {
+    let ended = || Err(format!("{started} ended without answering"));
+    std::iter::repeat_with(|| {
+        lines.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    })
+    .find_map(|got| match got {
+        Ok(line) => answer_to(id, &line),
+        Err(RecvTimeoutError::Timeout) => Some(Err(format!(
+            "{started} gave no answer within {} seconds",
+            bound.as_secs()
+        ))),
+        Err(RecvTimeoutError::Disconnected) => Some(ended()),
+    })
+    .unwrap_or_else(ended)
 }
 
 #[cfg(test)]

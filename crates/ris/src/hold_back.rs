@@ -257,15 +257,28 @@ pub fn finishes(state: &ris_core::state::State, seat: &ris_core::ids::AgentName)
 /// that does not hold back, go on. For a seat whose tool is asked apart
 /// from a run, the report is first awaited from the asking since the
 /// seat last put an item down (`crate::usage_ask::awaited`); where none
-/// comes within its bound, the seat goes on.
+/// comes within its bound (`crate::usage_ask::WAITED`), the seat goes on.
 pub fn takes_new_work(
     p: &crate::project::Project,
     actor: &ris_core::ids::Actor,
 ) -> Result<(), crate::project::CliError> {
+    takes_new_work_by(
+        p,
+        actor,
+        std::time::Instant::now() + crate::usage_ask::WAITED,
+    )
+}
+
+/// [`takes_new_work`], with the asking awaited until `deadline`.
+pub fn takes_new_work_by(
+    p: &crate::project::Project,
+    actor: &ris_core::ids::Actor,
+    deadline: std::time::Instant,
+) -> Result<(), crate::project::CliError> {
     let ris_core::ids::Actor::Agent(seat) = actor else {
         return Ok(());
     };
-    if crate::usage_ask::awaited(p, &seat.0)? == crate::usage_ask::Awaited::Unanswered {
+    if crate::usage_ask::awaited(p, &seat.0, deadline)? == crate::usage_ask::Awaited::Unanswered {
         return Ok(());
     }
     match now(p, &seat.0) {

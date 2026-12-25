@@ -170,6 +170,170 @@ fn a_seat_at_its_threshold_is_shown_held_back_only_with_nothing_in_hand() {
     assert_eq!(reason(&p), Some(StopReason::HeldBack));
 }
 
+/// A stand-in for asking a tool's usage apart from a run
+/// (`ris::adapter::UsageAsker`): a primary window at 95%, resetting in
+/// an hour, over the 90% threshold of [`finch`].
+fn near_its_limit(
+    _program: &str,
+    _bound: std::time::Duration,
+) -> Result<Vec<ris::usage_windows::Window>, String> {
+    Ok(vec![ris::usage_windows::Window {
+        name: "primary".to_owned(),
+        used: 0.95,
+        resets_at: Some(ris::project::now_millis() + 3_600_000),
+        length_mins: Some(300),
+    }])
+}
+
+/// A seat on `runner` holding back at 90% of its primary window, or with
+/// no threshold where `threshold` is false.
+fn finch(runner: &str, threshold: bool) -> String {
+    let hold = if threshold {
+        "hold_back = { primary = \"90%\" }\n"
+    } else {
+        ""
+    };
+    format!("[agents.finch]\nrole = \"builder\"\nrunner = \"{runner}\"\n{hold}")
+}
+
+/// A project named `name` whose seats are `seats`, with an open phase and
+/// one item.
+fn phase_for(name: &str, seats: &str) -> ris::project::Project {
+    let p = own::seated(&own::project(name), seats);
+    open(&p, "the phase goal");
+    add(&p, "the work");
+    p
+}
+
+/// finch's run started in `p`'s log, as `ris seat start` records it.
+fn start_finch(p: &ris::project::Project) {
+    let runner = p.text("runner", "codex").unwrap();
+    run(
+        p,
+        &Command::RunStart {
+            seat: AgentName("finch".to_owned()),
+            actor: Actor::Person,
+            runner,
+            model: None,
+            reasoning: None,
+            process: None,
+            at_reset: false,
+            held_back_until: None,
+        },
+    );
+}
+
+/// finch's mark in `p`'s log (`ris::usage_ask::mark`), from its run's
+/// start.
+fn finchs_mark(p: &ris::project::Project) -> u64 {
+    let l = p.load().unwrap();
+    let seat = AgentName("finch".to_owned());
+    ris::usage_ask::mark(&l.log, &seat, l.state.running[&seat])
+}
+
+/// finch's tool asked with the log `at` events long, the answer
+/// [`near_its_limit`].
+fn asked_at(p: &ris::project::Project, at: u64) {
+    ris::usage_ask::ask_once(&p.root, "finch", near_its_limit, "codex", at);
+}
+
+/// What a claim by finch finds of the asking it is held to, and whether
+/// it may take new work, given no time to wait: the deadline is now, so
+/// a claim that would wait finds no asking since its mark.
+fn claim_now(
+    p: &ris::project::Project,
+) -> (ris::usage_ask::Awaited, Result<(), ris::project::CliError>) {
+    let now = std::time::Instant::now();
+    (
+        ris::usage_ask::awaited(p, "finch", now).unwrap(),
+        ris::hold_back::takes_new_work_by(p, &own::seat("finch"), now),
+    )
+}
+
+/// A seat whose tool is asked apart from a run, with a threshold and a
+/// live run, is held to the asking since its mark: with only a note from
+/// before the mark it goes through, though the report is over its
+/// threshold, and with a note since the mark over its threshold it is
+/// held back.
+#[test]
+fn a_claim_is_held_to_the_asking_since_its_mark_and_goes_through_where_none_came() {
+    let p = phase_for("item-claim-awaited", &finch("codex", true));
+    start_finch(&p);
+    let mark = finchs_mark(&p);
+    asked_at(&p, mark - 1);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, ris::usage_ask::Awaited::Unanswered);
+    takes.expect("with no asking since its mark the claim goes through");
+
+    asked_at(&p, p.load().unwrap().state.len);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, ris::usage_ask::Awaited::Answered);
+    let refused = takes.expect_err("the answer since its mark is over its threshold");
+    assert!(
+        matches!(&refused, ris::project::CliError::HeldBack { seat, .. } if seat == "finch"),
+        "{refused:?}"
+    );
+}
+
+/// Where the seat's tool is not asked apart from a run, it has no
+/// threshold, or no run of it is alive, the claim waits for no asking:
+/// the report stands as it is, so a seat with a threshold is held back
+/// by the report before its mark. Each case has a note only from before
+/// the mark, so a claim that waited would find none and go through.
+#[test]
+fn a_claim_waits_for_no_asking_where_none_is_made() {
+    let held = |refused: Result<(), ris::project::CliError>, case: &str| {
+        assert!(
+            matches!(refused, Err(ris::project::CliError::HeldBack { .. })),
+            "{case}: {refused:?}"
+        );
+    };
+    let not_asked = ris::usage_ask::Awaited::NotAsked;
+
+    // No threshold.
+    let p = phase_for("item-claim-no-threshold", &finch("codex", false));
+    start_finch(&p);
+    asked_at(&p, finchs_mark(&p) - 1);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "with no threshold");
+    takes.expect("with no threshold nothing holds the seat back");
+
+    // A tool whose run output reports its usage, so it is not asked apart.
+    let p = phase_for("item-claim-not-asked-apart", &finch("claude", true));
+    start_finch(&p);
+    asked_at(&p, finchs_mark(&p) - 1);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "on a tool not asked apart from a run");
+    held(takes, "on a tool not asked apart from a run");
+
+    // No run started.
+    let p = phase_for("item-claim-no-run", &finch("codex", true));
+    asked_at(&p, 0);
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "with no run started");
+    held(takes, "with no run started");
+
+    // A run whose process has gone: its lock is there and nobody holds it.
+    let p = phase_for("item-claim-run-gone", &finch("codex", true));
+    start_finch(&p);
+    asked_at(&p, finchs_mark(&p) - 1);
+    let lock = ris::status::run_lock_file(&p, "finch");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    std::fs::write(&lock, "").unwrap();
+    assert!(!ris::status::run_alive(&p, "finch"), "the run is gone");
+    let (awaited, takes) = claim_now(&p);
+    assert_eq!(awaited, not_asked, "with no run alive");
+    held(takes, "with no run alive");
+
+    // A seat the configuration does not name.
+    let p = phase_for("item-claim-unnamed", "");
+    assert_eq!(
+        claim_now(&p).0,
+        not_asked,
+        "for a seat the configuration does not name"
+    );
+}
+
 /// `ris item add` with `args` after it, as typed.
 fn item_add(args: &[&str]) -> crate::ItemAdd {
     match crate::tests::parsed(&[&["item", "add"][..], args].concat()) {

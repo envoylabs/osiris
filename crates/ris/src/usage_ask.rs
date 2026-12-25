@@ -183,10 +183,11 @@ pub enum Awaited {
     Unanswered,
 }
 
-/// For a claim by `seat` of the project `p`, wait for its tool to have
-/// been asked since the seat's [`mark`], where its tool is asked apart
-/// from a run, it has a threshold, and a run of it is alive.
-pub fn awaited(p: &Project, seat: &str) -> Result<Awaited, CliError> {
+/// For a claim by `seat` of the project `p`, wait until `deadline` for
+/// its tool to have been asked since the seat's [`mark`], where its tool
+/// is asked apart from a run, it has a threshold, and a run of it is
+/// alive. A claim waits until [`WAITED`] from when it is made.
+pub fn awaited(p: &Project, seat: &str, deadline: Instant) -> Result<Awaited, CliError> {
     let Some(cfg) = p.config.agents.get(seat) else {
         return Ok(Awaited::NotAsked);
     };
@@ -203,12 +204,10 @@ pub fn awaited(p: &Project, seat: &str) -> Result<Awaited, CliError> {
         return Ok(Awaited::NotAsked);
     }
     let due = mark(&l.log, &name, started);
-    Ok(
-        match noted_since(&p.root, seat, due, Instant::now() + WAITED)? {
-            Some(_) => Awaited::Answered,
-            None => Awaited::Unanswered,
-        },
-    )
+    Ok(match noted_since(&p.root, seat, due, deadline)? {
+        Some(_) => Awaited::Answered,
+        None => Awaited::Unanswered,
+    })
 }
 
 /// Block until `seat`'s note in the project at `root` was taken with the

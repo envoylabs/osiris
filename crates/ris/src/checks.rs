@@ -117,6 +117,19 @@ pub fn kill_group(pgid: rustix::process::Pid) -> Option<String> {
     )
 }
 
+/// End `child`, which runs in a process group of its own, with everything
+/// it started: KILL to its group ([`kill_group`]), so that a process it
+/// started, which may hold its pipes open, goes too; then to it, and wait
+/// for it, so that it is not left unreaped. What went wrong in killing
+/// the group, as [`kill_group`] gives it.
+// Mutable by interface: `std::process::Child` is killed and waited on, by `kill` and `wait`, through `&mut self`.
+pub fn stop_group(child: &mut std::process::Child) -> Option<String> {
+    let fault = kill_group(rustix::process::Pid::from_child(child));
+    let _ = child.kill();
+    let _ = child.wait();
+    fault
+}
+
 /// What a failed kill of the group `pgid` means. No such group is not a
 /// fault: every process in it has already ended, so nothing is left to
 /// stop. Any other error leaves the group possibly running.
@@ -176,12 +189,9 @@ pub fn run_limited(
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     let Some(status) = status else {
-        // The whole group, so a child the shell started (which holds
-        // the pipes open) goes too.
-        let kill_fault = kill_group(rustix::process::Pid::from_child(&child));
-        let _ = child.kill();
-        let _ = child.wait();
-        return Ok(Limited::TimedOut { kill_fault });
+        return Ok(Limited::TimedOut {
+            kill_fault: stop_group(&mut child),
+        });
     };
     let bytes = [
         out.join().unwrap_or_default(),

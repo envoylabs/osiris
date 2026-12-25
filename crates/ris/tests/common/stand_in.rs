@@ -61,6 +61,21 @@ pub fn stop_file(root: &Path, seat: &str) -> PathBuf {
     root.join(format!(concat!(stop_file_before_seat!(), "{}"), seat))
 }
 
+/// A line of a stand-in's script that waits until the shell test `ready`
+/// (such as `[ -f "$path" ]`) holds, bounded by the tests' deadline
+/// ([`super::DEADLINE`]) as a test's own waits are: when it passes, the
+/// stand-in says on standard error that it waited for `what` and exits
+/// with status 1. `what` holds no double quote.
+pub fn until_ready(ready: &str, what: &str) -> String {
+    let deadline = super::DEADLINE;
+    let tries = deadline.as_millis() / 50;
+    format!(
+        "n=0; until {ready}; do if [ $n -ge {tries} ]; then \
+         echo \"timed out after {deadline:?} waiting for {what}\" >&2; exit 1; fi; \
+         sleep 0.05; n=$((n+1)); done\n"
+    )
+}
+
 /// The committed file every stand-in is a link to.
 const RUNS_ITS_SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stand-in");
 
