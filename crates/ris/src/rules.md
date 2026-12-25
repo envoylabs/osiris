@@ -77,6 +77,16 @@ ris decision follow-ups         # taken decisions waiting for their work; read b
 - After an interrupted run, read the held item's brief and inspect
   `git status` in your worktree before continuing. A previous run may
   have left edits or already committed the item.
+- A brief's `checkpoint:` line gives a branch, `checkpoint/I-7`, on
+  which ris kept the work a run left unfinished when it ended on a
+  usage limit. The commit is ris's and is never merged. Where the brief
+  also has `passed on:`, ris took the item from the seat that held it,
+  and its `to build on it` line gives the command that puts that work
+  in your worktree uncommitted (`git merge --squash checkpoint/I-7`);
+  the item still lands as one commit of yours. A handoff saying that an
+  item of yours was returned to ready while your run was stopped on a
+  usage limit means you no longer hold it: its work is on its
+  checkpoint, and the handoff says what became of your worktree.
 - The person brings seats down with `ris down`, in one of three forms.
   Plain, you finish, commit and hand over what you hold, it merges, and
   your next claim is refused. With `--at-commit`, you finish, commit and

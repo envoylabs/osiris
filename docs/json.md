@@ -792,7 +792,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   where it changes whether the seat holds back, as under how seats
   held back, counted), before
   the `run_stopped` of a run that ended on its tool's usage limit
-  while its seat had an item claimed, `checkpoint_made` (`item`,
+  while its seat had an item claimed, or one it finished whose merge
+  was refused and of which no commit stands handed over since,
+  `checkpoint_made` (`item`,
   `seat`, `commit`, the commit ris made of the seat's unfinished work
   at the tip of the branch `checkpoint/I-n`, and `left_unmerged`, true
   where the worktree held an unfinished rebase or unmerged paths,

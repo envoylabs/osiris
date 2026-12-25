@@ -533,8 +533,12 @@ enum Structure {                              // an event's structural part
     ItemsRetired { items },                   // out of the work for good, with nothing to replace them
     ActionRaised { action, by, blocks, informs }, ActionCheckSet { action },
     ActionDone { action, evidence },
-    RunStarted { seat, by? }, RunStopped { seat, status },
+    RunStarted { seat, by?, holding, process?, at_reset? }, // at_reset: started because its limit's reset had come
+    RunStopped { seat, status, resets_at?, ended_at?, held_back_until?, unreachable? },
     HoldBegan { seat, until }, HoldEnded { seat }, // a seat began, or ended, holding back near its usage limit
+    CheckpointMade { item, seat, commit, left_unmerged }, // ris kept a limit-stopped seat's unfinished work on a branch
+    CheckpointRefused { item, seat },         // no checkpoint was made, with why
+    ItemPassedOn { item, seat, resets_at? },  // ris took the item from a limit-stopped seat; an ItemReady follows
     RunUsed { seat, run, usage },             // what a run used, and its tokens given to the items it worked
     SetupFault { seat },                      // a seat's sandbox or permissions lack something
     ConfigChanged { command },                // a command of the person's changed the configuration
@@ -715,7 +719,10 @@ Functional core, imperative shell; hexagonal between components.
   waits) nothing starts it but `ris up`, which gives it its attempts
   anew. The seat keeps its claim and its worktree throughout, and
   `ris status` says when the next start is.
-  A run that ends on the limit while its seat has an item claimed
+  A run that ends on the limit while its seat has an item in hand of
+  which no commit stands to be read (one it claimed, or one it
+  finished whose merge was refused; `checkpoint::due`, from the log and
+  never from the worktree)
   leaves a checkpoint: the process that ran it (`ris seat start`)
   commits what the seat had committed and its worktree's changed and
   new files to the branch `checkpoint/I-n`, with git and with no
@@ -737,7 +744,22 @@ Functional core, imperative shell; hexagonal between components.
   The log records each hold once, as it begins and as it ends
   (`hold_began`, `hold_ended`, written with the run's start or stop
   that changes it), and `ris metrics` counts them by seat with their
-  length.
+  length. A seat with an item in hand is still started while it holds
+  back, to finish it (`hold_back::finishes`).
+  The windows are the tool's, under the tool's own names, and ris
+  holds no list of them (`crate::usage_windows`). The process that
+  follows a run keeps each seat's latest report, and that one alone,
+  in a file under `.osiris/usage/`; the log records none, since a long
+  run reports hundreds of times. Claude Code writes its windows in the
+  run's output. The OpenAI agent CLI's output gives none, so the same
+  process asks that tool's app server (`codex app-server`, JSON-RPC
+  over stdio; `crate::usage_ask`), outside the seat's sandbox: as the
+  run starts and each time the log has the seat put an item down, on
+  the moves of the log and by no timer. A command by which such a seat
+  takes new work waits, within a bound, for the asking that follows
+  the item it put down. Where the tool gives no report, the one before
+  is removed, nothing holds the seat back, and `ris status` gives the
+  tool's words.
   Where `[runner] pass_on_after` gives a length (`30m`, `2h`; off
   unless set), and the limit resets further off than it or at a time
   not known, the same process then passes the item on
@@ -782,7 +804,23 @@ Functional core, imperative shell; hexagonal between components.
   wait for something that has come since (a finished item's merge
   refused, the decision or the item one set aside waits on taken or
   merged, a message about one or to the seat), or that stopped with an
-  item in hand its run did not start with, once (`crate::hand`). No rule starts
+  item in hand its run did not start with, once (`crate::hand`).
+  *Limit reset* starts again a seat whose latest stop records when its
+  usage limit, or the windows that held it back, reset, once that time
+  has come; and *reach* starts again, after a wait that lengthens, a
+  seat whose latest stop records that its tool could not reach its
+  service. Both hold where `[runner] wait_for_work` is on, the phase
+  open now was open at that stop, and no pause or failed start of the
+  seat is recorded since; until the time comes the supervisor looks
+  again at it, and at least once a minute, and does not end. A start
+  by *limit reset* is recorded on the run (`run_started`'s
+  `at_reset`), so that `ris metrics` counts the starts at a usage
+  limit's reset from the log. *Gone merge* records that a merge whose process
+  is gone left the line of merges, so that those behind it are made;
+  and *check failed* starts an auditor where a check that runs after
+  merges failed on the phase's work. A seat that holds back near its
+  usage limit is started by any rule while it has an item in hand, and
+  by none until its hold ends where it has nothing. No rule starts
   a paused or running seat, and a pause ends a seat's wait and takes
   back its bringing up, so that once resumed it is started again by
   `ris up` and not by the resume. A start that fails before its run is

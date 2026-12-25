@@ -221,6 +221,22 @@ threshold whose window the report does not give that it has nothing to
 be compared with. A value that is not a whole percentage from 0% to
 100% is refused when the configuration is read.
 
+Where the report comes from differs by tool. Claude Code writes its
+windows in a run's output (`five_hour` and `seven_day` among them), and
+ris keeps the latest as the run goes. The OpenAI agent CLI's output
+gives none, so ris asks that tool's app server (`codex app-server`) for
+them, from the process that follows the seat's run and outside the
+seat's sandbox: as the run starts, and each time the seat hands an item
+over, releases it or has it set aside. Its windows are `primary` and
+`secondary`, each with its length. A command by which such a seat takes
+new work waits up to 25 seconds for the answer that follows the item it
+put down, so that it is held to that answer and not to the one before;
+where none comes, the command goes through. Where the tool gives no
+report (an error, or a version with no app server), the report before
+is dropped, nothing holds the seat back, and `ris status` says that its
+usage could not be read, with the tool's words. Only the latest report
+of each seat is kept, under `.osiris/usage/`, and the log holds none.
+
 A seat checks for itself any fact it takes from documentation outside
 the repository, and a seat on Claude Code reads a web page only from a
 host a list names. To let seats read one documentation host, add a read
@@ -671,7 +687,9 @@ with the builder. Where its agent tool says when the limit resets as a
 time that names one instant (Claude Code does; a reset given as a
 clock time with no date or no zone does not), the supervisor starts
 the seat again once that time comes, while `[runner] wait_for_work` is
-on, and `ris status` and `ris summary` say when, in UTC. Otherwise
+on and the phase it stopped in is open, and `ris status` and `ris
+summary` say when, in UTC. A pause, or a start of the seat that failed,
+since the stop leaves it to `ris up`. Otherwise
 they say to start it after the reset: run `ris up <seat>` then. On
 restart it reads `ris inbox` and continues from its worktree.
 
@@ -691,7 +709,9 @@ of the OpenAI CLI that could not reach its service is shown as an
 error, and is started again with `ris up <seat>`.
 
 The edits it had not committed are also kept where another seat can
-reach them. When the run ends on the limit with an item claimed, ris
+reach them. When the run ends on the limit with an item claimed, or
+with one the builder finished whose merge was refused, which it was
+rebasing or putting right, ris
 commits what the builder had committed and its worktree's changed and
 new files to a branch named for the item, `checkpoint/I-n`, and leaves
 the builder's own branch and worktree as they were. `ris status` names
@@ -700,7 +720,9 @@ seat that claims the item after a release (`ris release I-n`), which
 can take the work from it (`git checkout checkpoint/I-n -- .`). The
 commit is ris's and no item's, so it is never merged; the next
 checkpoint of the item replaces it, and the branch is removed when the
-item merges. A checkpoint is not made where its commit would fail the
+item merges. An item handed over with no merge refused since has no
+checkpoint: its commit stands on the builder's branch. A checkpoint is
+not made where its commit would fail the
 scan a merge runs, and `ris status` then says why. Where the limit fell
 in the middle of a rebase, the checkpoint holds the builder's branch as
 it was and says that the unfinished rebase is left in the worktree.
@@ -789,7 +811,9 @@ until one of those comes. The wait ends when the phase closes,
 when the seat is paused, when a start of it fails before its run (a
 setup fault, which `ris status` shows), or with `ris down`, and only
 `ris up` starts the seat again; a run that ends on a usage
-limit, a setup fault or a pause is not followed by a wait. Set
+limit, a setup fault or a pause is not followed by this wait for work
+(what starts a seat again after a usage limit, or after a service it
+could not reach, is said above). Set
 `[runner] wait_for_work = false` for one run per `ris up`. `ris seat
 start` is one run, in the foreground.
 
@@ -963,6 +987,22 @@ the number of seats running at the moment it landed, and `ris` merges a
 handed-over item after its seat's session has ended, so some merges land
 in the row of a lower number, or of 0, than the seats that built them;
 and a seat counts as a writing seat once it has claimed an item.
+
+`ris metrics P-n` gives two more parts. The first is in the terminal
+and the JSON alone, and the window does not draw it; the second the
+window draws too. `usage limits` counts what the agent
+tools' limits came to while the phase was open: the seats started again
+at a limit's reset (`restarts`), the checkpoints made and refused, the
+items passed on, for each item a seat held when its run ended on a
+limit how long it was held and what ended that (`held`), and by seat
+how often and for how long it held back near its limit (`held back`).
+`where time went` gives where the time of the phase's items went
+between adding and merge: the median and the total from adding to the
+first claim, from a claim or a failure to the hand-over, from the
+hand-over to the checks passed, from a merge asked for to its turn and
+over the turn; each check's median by stage; and how much of the
+building time the line of merges was busy. `docs/json.md` says how each
+is counted.
 
 The window is yours alone, and stays until you close it. It needs a `ris`
 built with its `window` feature (section 5 says how); one built
