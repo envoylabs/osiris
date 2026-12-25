@@ -179,16 +179,28 @@ fn fresh_dir() -> Result<PathBuf, String> {
 /// read through one either: where `own` is no regular file (none is
 /// there, or a link is), no index is made, and git starts from an empty
 /// one and reads every file.
+///
+/// The copy is given the modified time of `own`. git takes an entry
+/// whose recorded time is not earlier than its index file's modified
+/// time as possibly stale, and compares the file's content rather than
+/// its size and time; a copy dated when it was made would turn such an
+/// entry trusted, and an edit made in that second that kept the file's
+/// size would be left out of the checkpoint.
 fn start_index(own: &Path, index: &Path) -> std::io::Result<()> {
     use std::io::Write;
-    if !own.symlink_metadata().is_ok_and(|m| m.is_file()) {
+    let Some(written) = own
+        .symlink_metadata()
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+    else {
         return Ok(());
-    }
+    };
     let bytes = std::fs::read(own)?;
     // Mutable by interface: `std::io::Write::write_all` writes through
     // `&mut self`.
     let mut file = std::fs::File::create_new(index)?;
-    file.write_all(&bytes)
+    file.write_all(&bytes)?;
+    file.set_modified(written.modified()?)
 }
 
 /// The tree of the worktree at `dir` as it stands: every file git tracks

@@ -376,6 +376,48 @@ fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_i
     std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
 }
 
+/// Set the modified time of the file at `path` to `at`.
+fn modified_at(path: &Path, at: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(at))
+        .unwrap_or_else(|e| panic!("the modified time of {} is set: {e}", path.display()));
+}
+
+/// A checkpoint holds an edit that keeps the file's size and its
+/// modified time, where the worktree's index was written in that same
+/// second. git takes such an entry as possibly stale, and reads the
+/// file, only while the index's own modified time is not later than
+/// the entry's; the checkpoint's copy of the index keeps it, made
+/// however long after. The test sets every time git compares itself:
+/// the file's and the index's to one second well in the past, and
+/// ctime out of the comparison (`core.trustctime`), since no test can
+/// set a file's ctime.
+#[test]
+fn a_checkpoint_holds_an_edit_made_in_the_second_its_index_was_written() {
+    let dir = repository("racy");
+    ok(&dir, &["config", "core.trustctime", "false"]);
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    write(&dir, "a.txt", "one\n");
+    modified_at(&dir.join("a.txt"), then);
+    commit_all(&dir, "base");
+    write(&dir, "a.txt", "two\n");
+    modified_at(&dir.join("a.txt"), then);
+    let index = PathBuf::from(ok(
+        &dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    modified_at(&index, then);
+
+    let made = make(&dir, ItemId(1), "rook", &Policy::default()).expect("a checkpoint is made");
+    assert_eq!(
+        ok(&dir, &["show", &format!("{}:a.txt", made.commit)]),
+        "two"
+    );
+    std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}
+
 /// A checkpoint writes nothing in the worktree's git directory, which
 /// its seat may write. A symbolic link left there at the name the
 /// temporary index once had, to a file outside the repository, is as it
