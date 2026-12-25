@@ -656,7 +656,8 @@ fn a_seat_stopped_on_its_limit_shows_when_the_supervisor_starts_it_again() {
     std::fs::write(ris::runner::run_file(&runs, "heron", started), output).unwrap();
     // The stop as the run's process records it, from that output.
     let reads = ris::adapter::named(Some("claude")).unwrap();
-    let end = super::run_end(reads, &ris::runner::run_file(&runs, "heron", started));
+    let output = super::run_output(&ris::runner::run_file(&runs, "heron", started));
+    let end = super::run_end(reads, output.as_deref());
     let stop = super::stop(
         heron.clone(),
         &Actor::Person,
