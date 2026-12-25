@@ -353,6 +353,12 @@ fn checks_line(i: &Item) -> String {
     )
 }
 
+/// The line of a brief and of `ris show` that says where the work
+/// another run left unfinished on an item (`c`) is kept.
+fn checkpoint_line(c: &schema::Checkpoint) -> String {
+    format!("  checkpoint: {}\n", crate::checkpoint::said(c))
+}
+
 /// How many of the files a passed-on item's checkpoint changes its brief
 /// names; `ris show` names them all.
 const PASSED_ON_FILES: usize = 8;

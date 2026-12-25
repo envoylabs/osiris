@@ -145,9 +145,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
     let audited = (!i.audited_by.is_empty())
         .then(|| format!("  audited by: {}\n", comma_list(&i.audited_by)));
     let checkpoint = crate::checkpoint::standing(l, i.id);
-    let checkpoint_line = checkpoint
-        .as_ref()
-        .map(|c| format!("  checkpoint: {}\n", crate::checkpoint::said(c)));
+    let checkpoint_line = checkpoint.as_ref().map(super::checkpoint_line);
     let passed_on = crate::pass_on::standing(l, i.id);
     let passed_on_lines = passed_on
         .as_ref()

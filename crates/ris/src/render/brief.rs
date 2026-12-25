@@ -74,9 +74,9 @@ pub fn brief(
     };
     // Work another run left unfinished on the item, to build on.
     let checkpoint = crate::checkpoint::standing(l, item);
-    let checkpoint_line = checkpoint.as_ref().map_or_else(String::new, |c| {
-        format!("  checkpoint: {}\n", crate::checkpoint::said(c))
-    });
+    let checkpoint_line = checkpoint
+        .as_ref()
+        .map_or_else(String::new, super::checkpoint_line);
     // Where that work stood when ris took the item from a seat stopped
     // on a usage limit.
     let passed_on = crate::pass_on::standing(l, item);
