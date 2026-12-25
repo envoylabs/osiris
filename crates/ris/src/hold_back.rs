@@ -136,7 +136,7 @@ pub fn held(
         .filter_map(|w| {
             let threshold = *thresholds.get(&w.name)?;
             let resets_at = w.resets_at.filter(|at| *at > now)?;
-            let used = whole_percent(w.used);
+            let used = crate::usage_windows::whole_percent(w.used);
             (used >= u32::from(threshold.get())).then(|| Holding {
                 window: w.name.clone(),
                 used,
@@ -161,19 +161,6 @@ pub fn unmatched<'a>(
         .filter(|name| !report.is_some_and(|r| r.windows.iter().any(|w| &w.name == *name)))
         .map(String::as_str)
         .collect()
-}
-
-/// A share as a fraction (0.37) as a whole percentage (37), rounded; a
-/// share below nothing is nothing.
-fn whole_percent(share: f64) -> u32 {
-    let percent = (share * 100.0).round();
-    if percent <= 0.0 {
-        0
-    } else {
-        // Shares are fractions near 1, so the percentage is far inside
-        // u32; `as` saturates in any case.
-        percent as u32
-    }
 }
 
 /// Why a seat holds back, in words: each window with its share used, its

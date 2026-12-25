@@ -351,8 +351,8 @@ fn rate_limit(info: &Value) -> Option<String> {
         Some("allowed") => None,
         Some("allowed_warning") => Some(match info["utilization"].as_f64() {
             Some(used) => format!(
-                "! near the usage limit: {:.0}% of the {limit} limit used",
-                used * 100.0
+                "! near the usage limit: {}% of the {limit} limit used",
+                crate::usage_windows::whole_percent(used)
             ),
             None => format!("! near the usage limit: the {limit} limit"),
         }),

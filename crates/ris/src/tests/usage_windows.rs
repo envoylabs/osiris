@@ -54,6 +54,39 @@ fn a_window_whose_tool_gave_its_length_is_said_with_it() {
 }
 
 #[test]
+fn a_share_on_a_half_percent_is_said_with_the_figure_its_hold_gives() {
+    // 0.125 is exact in binary, so its percentage is exactly 12.5: a tie,
+    // which the hold rounds up to 13 and which a formatter rounding a tie
+    // to even would print as 12.
+    let r = Report {
+        read_at: 1_798_138_490_000,
+        windows: vec![Window {
+            name: "five_hour".to_owned(),
+            used: 0.125,
+            resets_at: Some(EIGHT_TEN_PM),
+            length_mins: None,
+        }],
+    };
+    let at_13 = std::iter::once((
+        "five_hour".to_owned(),
+        crate::hold_back::Percent::parse("13%").unwrap(),
+    ))
+    .collect();
+    let hold = crate::hold_back::held(&at_13, Some(&r), r.read_at).expect("13% holds it back");
+    assert_eq!(
+        crate::hold_back::said(&hold),
+        "held back near its usage limit: five_hour 13% used, at its threshold of 13%, \
+         resets 2026-12-24 20:10 UTC"
+    );
+    assert_eq!(
+        said(&r),
+        "usage as its tool said at 2026-12-24 18:54 UTC: \
+         five_hour 13% used, resets 2026-12-24 20:10 UTC"
+    );
+    assert_eq!(whole_percent(-0.2), 0, "a share below nothing is nothing");
+}
+
+#[test]
 fn a_window_with_no_length_is_written_without_the_key() {
     let json = serde_json::to_value(&report().windows[0]).expect("a window is JSON");
     assert_eq!(json.get("length_mins"), None, "{json}");

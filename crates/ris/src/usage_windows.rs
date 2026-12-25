@@ -89,6 +89,22 @@ pub fn latest(root: &Path, seat: &str) -> Option<Report> {
     serde_json::from_str(&text).ok()
 }
 
+/// A share as a fraction (0.37) as a whole percentage (37), rounded
+/// half away from zero (0.125 is 13); a share below nothing is nothing.
+/// Every place that says or compares a share in whole percent goes by
+/// this one, so that a window `ris status` prints and the hold it causes
+/// give the same figure.
+pub fn whole_percent(share: f64) -> u32 {
+    let percent = (share * 100.0).round();
+    if percent <= 0.0 {
+        0
+    } else {
+        // Shares are fractions near 1, so the percentage is far inside
+        // u32; `as` saturates in any case.
+        percent as u32
+    }
+}
+
 /// A report as `ris status` says it, on one line: when it was read,
 /// then each window by its name, with its length where the tool gave
 /// one, the share used and its reset.
@@ -104,7 +120,11 @@ pub fn said(report: &Report) -> String {
             let length = w
                 .length_mins
                 .map_or_else(String::new, |mins| format!(" ({mins}-minute window)"));
-            format!("{}{length} {:.0}% used, {resets}", w.name, w.used * 100.0)
+            format!(
+                "{}{length} {}% used, {resets}",
+                w.name,
+                whole_percent(w.used)
+            )
         })
         .collect::<Vec<_>>()
         .join("; ");
