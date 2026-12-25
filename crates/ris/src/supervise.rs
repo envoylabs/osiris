@@ -596,7 +596,7 @@ fn unreachable_in_a_row(log: &[Event], seat: &AgentName) -> u32 {
 
 /// [`Rule::BroughtUp`]: the person brought the seat up, and its run has
 /// not started since; not while it runs or is paused.
-fn brought_up(l: &Loaded, seat: &AgentName) -> Option<Act> {
+pub fn brought_up(l: &Loaded, seat: &AgentName) -> Option<Act> {
     (l.state.brought_up.contains(seat) && idle(l, seat))
         .then(|| Act::Start(seat.clone(), Rule::BroughtUp))
 }

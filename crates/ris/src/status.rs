@@ -1339,8 +1339,10 @@ pub fn supervisor_line(s: &Supervisor) -> String {
 /// with when the supervisor starts it again by what its stop records
 /// ([`restart_of`]); either way `held_back` in its place while the seat
 /// holds back near its usage limit (`Stopped::held_back`) with no item in
-/// hand: one with an item in hand is started to finish it as any seat
-/// (`crate::hold_back::finishes`), so what that item waits for is shown.
+/// hand, with when the supervisor starts it once the hold ends
+/// ([`held_restart`]): one with an item in hand is started to finish it
+/// as any seat (`crate::hold_back::finishes`), so what that item waits
+/// for is shown.
 fn shown_stop(
     p: &Project,
     l: &Loaded,
@@ -1363,13 +1365,39 @@ fn shown_stop(
         let finishes = crate::hold_back::finishes(&l.state, &AgentName(seat.to_owned()));
         match crate::hold_back::now(p, seat).filter(|_| !finishes) {
             Some(held) => Stopped {
-                restarts_at: restarts_at(),
+                restarts_at: supervised
+                    .then(|| {
+                        let seat = supervised_seat(p, seat)?;
+                        held_restart(l, &seat, p.config.runner.wait_for_work, held.until)
+                    })
+                    .flatten(),
                 ..shown
             }
             .held_back(held),
             None => shown,
         }
     })
+}
+
+/// When the supervisor starts `seat`, one it starts that holds back
+/// near its usage limit until `until` with no item in hand, again, with
+/// the log as `l` holds it: while the hold lasts it starts the seat only
+/// to finish an item in hand (`crate::supervise::plan`), so a start that
+/// the seat's latest stop records (`crate::supervise::restart`) comes at
+/// the later of its time and `until`, and the person's bringing the seat
+/// up (`crate::supervise::brought_up`), which no hold ends, at `until`.
+/// `None` where neither starts it, as for a seat that waits only for
+/// more work, which a hold's end does not bring.
+fn held_restart(
+    l: &Loaded,
+    seat: &crate::supervise::Seat,
+    wait_for_work: bool,
+    until: u64,
+) -> Option<u64> {
+    match crate::supervise::restart(l, &seat.name, wait_for_work) {
+        Some(r) => Some(r.at.max(until)),
+        None => crate::supervise::brought_up(l, &seat.name).map(|_| until),
+    }
 }
 
 /// When the supervisor starts `seat` again by what its latest stop
