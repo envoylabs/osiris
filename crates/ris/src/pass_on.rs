@@ -133,9 +133,9 @@ pub fn handoff(item: ItemId, branch: &str, phase: &str, put_back: &Result<(), St
 /// Where the work on `item` stood when ris last passed it on, in the log
 /// `l`: the seat it was taken from, when, the reset of that seat's limit,
 /// and the note recorded with it. `None` where it was never passed on or
-/// has merged.
+/// is settled: merged, retired or superseded.
 pub fn standing(l: &Loaded, item: ItemId) -> Option<schema::PassedOn> {
-    crate::checkpoint::unmerged(l, item)?;
+    crate::checkpoint::unsettled(l, item)?;
     l.log.iter().rev().find_map(|e| match &e.structure {
         Structure::ItemPassedOn {
             item: i,

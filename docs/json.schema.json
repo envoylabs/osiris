@@ -1289,7 +1289,7 @@
       "type": "object"
     },
     "Checkpoint": {
-      "description": "A checkpoint: the work a seat left unfinished on an item when its run\nended on its agent tool's usage limit, which ris committed to a branch\nnamed for the item. The commit is ris's and no item's: `ris merge`\ndoes not take it. The latest for an item stands until the item\nmerges, when the branch is removed.",
+      "description": "A checkpoint: the work a seat left unfinished on an item when its run\nended on its agent tool's usage limit, which ris committed to a branch\nnamed for the item. The commit is ris's and no item's: `ris merge`\ndoes not take it. The latest for an item stands until the item\nmerges, is retired or is superseded, when the branch is removed.",
       "properties": {
         "branch": {
           "description": "The branch the commit is the tip of.",
@@ -4608,7 +4608,7 @@
       "type": "string"
     },
     "PassedOn": {
-      "description": "An item ris took from a seat whose run ended on its agent tool's\nusage limit and returned to ready, for another seat to build on its\ncheckpoint (`[runner] pass_on_after`): the latest such, until the\nitem merges. A note of where the work stood, made by rule and by no\nagent.",
+      "description": "An item ris took from a seat whose run ended on its agent tool's\nusage limit and returned to ready, for another seat to build on its\ncheckpoint (`[runner] pass_on_after`): the latest such, until the\nitem merges, is retired or is superseded. A note of where the work stood, made by rule and by no\nagent.",
       "properties": {
         "at": {
           "description": "When, in milliseconds since the Unix epoch.",
@@ -9426,7 +9426,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "ris kept the work `seat` left unfinished when its run ended on its\nagent tool's usage limit while it held `item`: `commit`, which ris\nmade and which is no item's commit, at the tip of the branch\nnamed for the item. It holds what the seat had committed and the\nchanged and new files of its worktree; with `left_unmerged`, the\nworktree held an unfinished rebase or unmerged paths, which stay\nthere, and the commit holds only what the seat's branch held. The\nlatest for an item stands, until the item merges.",
+          "description": "ris kept the work `seat` left unfinished when its run ended on its\nagent tool's usage limit while it held `item`: `commit`, which ris\nmade and which is no item's commit, at the tip of the branch\nnamed for the item. It holds what the seat had committed and the\nchanged and new files of its worktree; with `left_unmerged`, the\nworktree held an unfinished rebase or unmerged paths, which stay\nthere, and the commit holds only what the seat's branch held. The\nlatest for an item stands, until the item merges, is retired or is\nsuperseded.",
           "properties": {
             "commit": {
               "$ref": "#/$defs/CommitHash"

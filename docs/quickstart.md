@@ -720,7 +720,7 @@ seat that claims the item after a release (`ris release I-n`), which
 can take the work from it (`git checkout checkpoint/I-n -- .`). The
 commit is ris's and no item's, so it is never merged; the next
 checkpoint of the item replaces it, and the branch is removed when the
-item merges. An item handed over with no merge refused since has no
+item merges, is retired or is superseded. An item handed over with no merge refused since has no
 checkpoint: its commit stands on the builder's branch. A checkpoint is
 not made where its commit would fail the
 scan a merge runs, and `ris status` then says why. Where the limit fell

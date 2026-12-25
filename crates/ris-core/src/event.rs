@@ -380,7 +380,8 @@ pub enum Structure {
     /// changed and new files of its worktree; with `left_unmerged`, the
     /// worktree held an unfinished rebase or unmerged paths, which stay
     /// there, and the commit holds only what the seat's branch held. The
-    /// latest for an item stands, until the item merges.
+    /// latest for an item stands, until the item merges, is retired or is
+    /// superseded.
     CheckpointMade {
         item: ItemId,
         seat: AgentName,

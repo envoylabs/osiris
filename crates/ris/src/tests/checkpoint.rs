@@ -165,6 +165,43 @@ fn the_latest_checkpoint_stands_until_the_item_merges() {
     assert_eq!(standing_for(&merged, &rook), []);
 }
 
+/// Nothing stands for an item retired or superseded, as for one merged:
+/// no checkpoint, no refusal and no passing-on, since no seat will take
+/// its work up.
+#[test]
+fn nothing_stands_for_a_retired_or_a_superseded_item() {
+    let (item, rook) = (ItemId(1), written::seat("rook"));
+    let why = "git could not make its commit";
+    let kept = || {
+        written::after(
+            written::loaded(claimed()),
+            [
+                written::add("its replacement", Tag::Open),
+                made(1, "rook", "aaa", false),
+                not_made(1, "rook", why),
+            ],
+        )
+    };
+    assert!(standing(&kept(), item).is_some());
+    assert_eq!(refused(&kept(), item), Some(why.to_owned()));
+
+    let retired = written::after(
+        kept(),
+        [written::done(1, "rook"), written::retire(1, "not needed")],
+    );
+    let released = Command::Release {
+        item,
+        by: written::agent("rook"),
+    };
+    let superseded = written::after(kept(), [released, written::supersede(1, 2)]);
+    for (settled, l) in [("retired", retired), ("superseded", superseded)] {
+        assert_eq!(standing(&l, item), None, "{settled}");
+        assert_eq!(refused(&l, item), None, "{settled}");
+        assert_eq!(standing_for(&l, &rook), [], "{settled}");
+        assert_eq!(crate::pass_on::standing(&l, item), None, "{settled}");
+    }
+}
+
 /// The brief of an item and `ris show` name its checkpoint's branch and
 /// the seat whose work it holds, in the text and as data.
 #[test]

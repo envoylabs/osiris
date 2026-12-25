@@ -519,6 +519,30 @@ fn retiring_names_each_item_once_in_the_order_given() {
     assert_eq!(out.json["items"], serde_json::json!(["I-1", "I-2"]));
 }
 
+/// In a repository of the test's own, retiring an item and superseding
+/// one each remove the branch of the item's checkpoint, and leave the
+/// branch of an item still in the work.
+#[test]
+fn retiring_and_superseding_remove_the_items_checkpoint_branches() {
+    let p = own::project("item-retire-checkpoint");
+    own::git_repo(&p);
+    std::fs::write(p.root.join("notes.txt"), "base line\n").unwrap();
+    own::commit(&p, &["notes.txt"], "base");
+    open(&p, "settle");
+    ["retired", "superseded", "its replacement"]
+        .into_iter()
+        .for_each(|goal| add(&p, goal));
+    let branches = [1, 2, 3].map(|n| ris::checkpoint::branch(ItemId(n)));
+    branches
+        .iter()
+        .for_each(|b| ris::git::git(&p.root, &["branch", b]).map(drop).unwrap());
+
+    retire(&p, &Actor::Person, &[ItemId(1)], "not needed").unwrap();
+    supersede(&p, &Actor::Person, ItemId(2), ItemId(3)).unwrap();
+    let there = branches.map(|b| ris::git::branch_exists(&p.root, &b));
+    assert_eq!(there, [false, false, true]);
+}
+
 /// In a repository of the test's own, `ris item changed` names the
 /// merged item whose commit last changed a line, and no item for a line
 /// of a commit that is no item's, nor for one whose trailer names an

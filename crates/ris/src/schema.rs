@@ -115,7 +115,7 @@ pub struct Item {
 /// ended on its agent tool's usage limit, which ris committed to a branch
 /// named for the item. The commit is ris's and no item's: `ris merge`
 /// does not take it. The latest for an item stands until the item
-/// merges, when the branch is removed.
+/// merges, is retired or is superseded, when the branch is removed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Checkpoint {
     pub item: ItemId,
@@ -134,7 +134,7 @@ pub struct Checkpoint {
 /// An item ris took from a seat whose run ended on its agent tool's
 /// usage limit and returned to ready, for another seat to build on its
 /// checkpoint (`[runner] pass_on_after`): the latest such, until the
-/// item merges. A note of where the work stood, made by rule and by no
+/// item merges, is retired or is superseded. A note of where the work stood, made by rule and by no
 /// agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct PassedOn {

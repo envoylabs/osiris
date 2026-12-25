@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 
 use ris_core::event::Structure;
 use ris_core::ids::{AgentName, ItemId};
-use ris_core::primitives::ItemState;
 use ris_core::text::Policy;
 
 use crate::exits::Hit;
@@ -264,10 +263,11 @@ pub fn make(dir: &Path, item: ItemId, seat: &str, policy: &Policy) -> Result<Mad
 }
 
 /// Remove the branch of `item`'s checkpoint from the repository at
-/// `root`, where it has one: the item has merged, and its work is on the
-/// branch merges land on. A branch git does not remove is left, and
-/// nothing names it: no checkpoint stands for a merged item
-/// ([`standing`]).
+/// `root`, where it has one: the item is settled, having merged, so that
+/// its work is on the branch merges land on, or been retired or
+/// superseded, so that no seat will take its work up. A branch git does
+/// not remove is left, and nothing names it: no checkpoint stands for a
+/// settled item ([`standing`]).
 pub fn remove(root: &Path, item: ItemId) {
     let name = branch(item);
     if crate::git::branch_exists(root, &name) {
@@ -276,9 +276,9 @@ pub fn remove(root: &Path, item: ItemId) {
 }
 
 /// The checkpoint that stands for `item` in the log `l`: the latest
-/// made, until the item merges.
+/// made, until the item is settled: merged, retired or superseded.
 pub fn standing(l: &Loaded, item: ItemId) -> Option<schema::Checkpoint> {
-    unmerged(l, item)?;
+    unsettled(l, item)?;
     l.log.iter().rev().find_map(|e| match &e.structure {
         Structure::CheckpointMade {
             item: i,
@@ -298,9 +298,9 @@ pub fn standing(l: &Loaded, item: ItemId) -> Option<schema::Checkpoint> {
 
 /// Why the latest attempt at a checkpoint of `item` made none, in the
 /// log `l`: `None` where the latest made one, none was tried, or the
-/// item has merged.
+/// item is settled.
 pub fn refused(l: &Loaded, item: ItemId) -> Option<String> {
-    unmerged(l, item)?;
+    unsettled(l, item)?;
     l.log
         .iter()
         .rev()
@@ -333,10 +333,11 @@ pub fn refused_for(l: &Loaded, seat: &AgentName) -> Vec<schema::CheckpointRefuse
         .collect()
 }
 
-/// `item`, where the log `l` holds it and it has not merged.
-pub(crate) fn unmerged(l: &Loaded, item: ItemId) -> Option<ItemId> {
-    let state = &l.state.items.get(&item)?.state;
-    (!matches!(state, ItemState::Merged { .. })).then_some(item)
+/// `item`, where the log `l` holds it and it is not settled
+/// (`ris_core::primitives::ItemState::is_settled`): it has not merged, and was neither retired
+/// nor superseded, so its work may still be taken up.
+pub(crate) fn unsettled(l: &Loaded, item: ItemId) -> Option<ItemId> {
+    (!l.state.items.get(&item)?.state.is_settled()).then_some(item)
 }
 
 /// A checkpoint in words, as the brief, `ris show` and `ris status` say
