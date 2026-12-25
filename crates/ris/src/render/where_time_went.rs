@@ -6,7 +6,7 @@
 //! `merge_left` and `item_merged`, within the phase's openings. A turn
 //! is read from the line of merges as `crate::merge_line` keeps it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use itertools::Itertools;
 use ris_core::event::{Event, Structure};
@@ -52,33 +52,30 @@ fn turn_end(s: &Structure) -> Option<TurnEnd> {
 }
 
 /// Every turn `log` records as ended, oldest first: a merge at the head
-/// of the line when an event takes it out of the line.
+/// of the line when an event takes it out of the line. Each step holds
+/// how many events were read, the line after them, and the turn the last
+/// of them ended.
 fn turns(log: &[Event]) -> Vec<Turn> {
-    log.iter()
-        .fold(
-            (Line::default(), Vec::new()),
-            |(line, turns): (Line, Vec<Turn>), e| {
-                let head = line.asked.first().cloned();
-                let began = line.turn_since;
-                let after = merge_line::next(line, e.at, &e.structure);
-                let ended = head
-                    .filter(|h| merge_line::place(&after, h.item).is_none())
-                    .zip(turn_end(&e.structure))
-                    .map(|(h, end)| Turn {
-                        item: h.item,
-                        asked: h.at,
-                        began,
-                        ended: e.at,
-                        end,
-                    });
-                let turns = match ended {
-                    Some(turn) => turns.into_iter().chain([turn]).collect(),
-                    None => turns,
-                };
-                (after, turns)
-            },
-        )
-        .1
+    std::iter::successors(Some((0, Line::default(), None)), |(read, line, _)| {
+        log.get(*read).map(|e| {
+            let after = merge_line::next(line.clone(), e.at, &e.structure);
+            let ended = line
+                .asked
+                .first()
+                .filter(|h| merge_line::place(&after, h.item).is_none())
+                .zip(turn_end(&e.structure))
+                .map(|(h, end)| Turn {
+                    item: h.item,
+                    asked: h.at,
+                    began: line.turn_since,
+                    ended: e.at,
+                    end,
+                });
+            (read + 1, after, ended)
+        })
+    })
+    .filter_map(|(_, _, ended)| ended)
+    .collect()
 }
 
 /// Where the time of `items`, the items tagged for a phase whose events
@@ -93,12 +90,14 @@ pub(super) fn where_time_went(
         .iter()
         .filter(|t| items.contains(&t.item))
         .collect();
-    // How many times each item handed over at least once was.
-    let hand_overs: Vec<usize> = items
+    let by_item = by_item(log, items);
+    let of_items: Vec<&[&Event]> = items
         .iter()
-        .map(|i| hand_overs(log, *i).len())
-        .filter(|n| *n > 0)
+        .map(|i| by_item.get(i).map_or(&[][..], Vec::as_slice))
         .collect();
+    let attempts: Vec<Vec<Attempt>> = of_items.iter().map(|of| attempts(of)).collect();
+    // How many times each item handed over at least once was.
+    let hand_overs: Vec<usize> = attempts.iter().map(Vec::len).filter(|n| *n > 0).collect();
     let checks = check_runs(log, items);
     let started_recorded = !checks.is_empty() || !checks_ran(log, items);
     WhereTimeWent {
@@ -106,17 +105,15 @@ pub(super) fn where_time_went(
         items_handed_over: hand_overs.len(),
         items_handed_over_again: hand_overs.iter().filter(|n| **n > 1).count(),
         added_to_claimed: step(
-            items.iter().map(|i| added_to_claimed(log, *i)),
+            of_items.iter().map(|of| added_to_claimed(of)),
             "no item of the phase was claimed",
         ),
         claimed_to_handed_over: step(
-            items.iter().flat_map(|i| claimed_to_handed_over(log, *i)),
+            attempts.iter().flatten().map(claimed_to_handed_over),
             "no item of the phase was handed over",
         ),
         handed_over_to_checks_passed: step(
-            items
-                .iter()
-                .flat_map(|i| handed_over_to_checks_passed(log, *i)),
+            attempts.iter().flatten().map(handed_over_to_checks_passed),
             "no item of the phase was handed over",
         ),
         asked_to_turn: step(
@@ -196,35 +193,36 @@ fn step(taken: impl Iterator<Item = Taken>, none: &str) -> StepTimes {
     }
 }
 
-/// The events of `log` that `is` holds for, in order.
-fn events(log: &[Event], is: impl Fn(&Structure) -> bool) -> Vec<&Event> {
-    log.iter().filter(|e| is(&e.structure)).collect()
+/// The events of `log` the steps read, for each of `items` they record
+/// something of, each item's oldest first: one reading of the log for
+/// every item.
+fn by_item<'a>(log: &'a [Event], items: &BTreeSet<ItemId>) -> HashMap<ItemId, Vec<&'a Event>> {
+    log.iter()
+        .filter_map(|e| {
+            about(&e.structure)
+                .filter(|i| items.contains(i))
+                .map(|i| (i, e))
+        })
+        .into_group_map()
 }
 
-/// `item`'s hand-overs, oldest first.
-fn hand_overs(log: &[Event], item: ItemId) -> Vec<&Event> {
-    events(
-        log,
-        |s| matches!(s, Structure::ItemHandedOver { item: x, .. } if *x == item),
-    )
-}
-
-/// From `item`'s adding to its first claim.
-fn added_to_claimed(log: &[Event], item: ItemId) -> Taken {
-    let added = log
+/// From an item's adding to its first claim, among `of_item`, the events
+/// of the item.
+fn added_to_claimed(of_item: &[&Event]) -> Taken {
+    let added = of_item
         .iter()
-        .find(|e| matches!(&e.structure, Structure::ItemAdded { item: x, .. } if *x == item));
-    let claimed = log
+        .find(|e| matches!(e.structure, Structure::ItemAdded { .. }));
+    let claimed = of_item
         .iter()
-        .find(|e| matches!(&e.structure, Structure::ItemClaimed { item: x, .. } if *x == item));
+        .find(|e| matches!(e.structure, Structure::ItemClaimed { .. }));
     match (added, claimed) {
         (_, None) => Err("not_claimed"),
         (added, Some(c)) => known(elapsed(added.map(|a| a.at), Some(c.at), "")),
     }
 }
 
-/// Each of `item`'s hand-overs, with the events of `item` between it and
-/// the one before it (`before`) and between it and the one after it
+/// One of an item's hand-overs, with the events of the item between it
+/// and the one before it (`before`) and between it and the one after it
 /// (`after`), each oldest first.
 struct Attempt<'a> {
     at: u64,
@@ -232,11 +230,15 @@ struct Attempt<'a> {
     after: Vec<&'a Event>,
 }
 
-/// `item`'s hand-overs as [`Attempt`]s, oldest first.
-fn attempts(log: &[Event], item: ItemId) -> Vec<Attempt<'_>> {
-    let handed = hand_overs(log, item);
-    let of_item = events(log, |s| about(s) == Some(item));
-    let between = |from: u64, to: u64| -> Vec<&Event> {
+/// An item's hand-overs as [`Attempt`]s, oldest first, from `of_item`,
+/// the events of the item.
+fn attempts<'a>(of_item: &[&'a Event]) -> Vec<Attempt<'a>> {
+    let handed: Vec<&Event> = of_item
+        .iter()
+        .filter(|e| matches!(e.structure, Structure::ItemHandedOver { .. }))
+        .copied()
+        .collect();
+    let between = |from: u64, to: u64| -> Vec<&'a Event> {
         of_item
             .iter()
             .filter(|e| e.seq > from && e.seq < to)
@@ -255,10 +257,12 @@ fn attempts(log: &[Event], item: ItemId) -> Vec<Attempt<'_>> {
 }
 
 /// The item an event of a step records something of, for the kinds the
-/// steps read.
+/// steps read: its adding, its hand-overs, and what happens between them.
 fn about(s: &Structure) -> Option<ItemId> {
     match s {
-        Structure::ItemClaimed { item, .. }
+        Structure::ItemAdded { item, .. }
+        | Structure::ItemClaimed { item, .. }
+        | Structure::ItemHandedOver { item, .. }
         | Structure::ItemDone { item, .. }
         | Structure::CheckRan { item, .. }
         | Structure::MergeRefused { item, .. }
@@ -279,44 +283,34 @@ fn gives_back(s: &Structure) -> bool {
     )
 }
 
-/// From what last gave `item` to its seat to build before each of its
-/// hand-overs (its claim, or the failure of the hand-over before) to the
+/// From what last gave an item to its seat to build before the hand-over
+/// `a` (its claim, or the failure of the hand-over before) to the
 /// hand-over.
-fn claimed_to_handed_over(log: &[Event], item: ItemId) -> Vec<Taken> {
-    attempts(log, item)
-        .iter()
-        .map(
-            |a| match a.before.iter().rev().find(|e| gives_back(&e.structure)) {
-                Some(from) => known(elapsed(Some(from.at), Some(a.at), "")),
-                None => Err("no_claim_or_failure_before_it"),
-            },
-        )
-        .collect()
+fn claimed_to_handed_over(a: &Attempt) -> Taken {
+    match a.before.iter().rev().find(|e| gives_back(&e.structure)) {
+        Some(from) => known(elapsed(Some(from.at), Some(a.at), "")),
+        None => Err("no_claim_or_failure_before_it"),
+    }
 }
 
-/// From each of `item`'s hand-overs to its checks passed on the commit
+/// From the hand-over `a` to the item's checks passed on the commit
 /// handed over (`item_done`).
-fn handed_over_to_checks_passed(log: &[Event], item: ItemId) -> Vec<Taken> {
-    attempts(log, item)
+fn handed_over_to_checks_passed(a: &Attempt) -> Taken {
+    let failed = a
+        .after
         .iter()
-        .map(|a| {
-            let failed = a
-                .after
-                .iter()
-                .position(|e| matches!(e.structure, Structure::CheckRan { passed: false, .. }));
-            let done = a
-                .after
-                .iter()
-                .position(|e| matches!(e.structure, Structure::ItemDone { .. }));
-            match (done, failed) {
-                (Some(d), f) if f.is_none_or(|f| d < f) => {
-                    known(elapsed(Some(a.at), Some(a.after[d].at), ""))
-                }
-                (_, Some(_)) => Err("check_failed"),
-                _ => Err("no_item_done"),
-            }
-        })
-        .collect()
+        .position(|e| matches!(e.structure, Structure::CheckRan { passed: false, .. }));
+    let done = a
+        .after
+        .iter()
+        .position(|e| matches!(e.structure, Structure::ItemDone { .. }));
+    match (done, failed) {
+        (Some(d), f) if f.is_none_or(|f| d < f) => {
+            known(elapsed(Some(a.at), Some(a.after[d].at), ""))
+        }
+        (_, Some(_)) => Err("check_failed"),
+        _ => Err("no_item_done"),
+    }
 }
 
 /// One run of a check on an item, from its `check_started` to its
