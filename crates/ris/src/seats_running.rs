@@ -158,13 +158,7 @@ fn waits(log: &[Event]) -> Vec<(AgentName, Span)> {
             let Structure::ItemDone { item, .. } = &e.structure else {
                 return None;
             };
-            let holder = log[..o]
-                .iter()
-                .rev()
-                .find_map(|earlier| match &earlier.structure {
-                    Structure::ItemClaimed { item: i, agent } if i == item => Some(agent),
-                    _ => None,
-                })?;
+            let holder = crate::project::claimer(&log[..o], *item)?;
             let to = log[o + 1..]
                 .iter()
                 .find(|later| ends_wait(&later.structure, *item))

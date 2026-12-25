@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ris_core::event::{Event, Structure};
-use ris_core::ids::{Actor, AgentName, ItemId};
+use ris_core::ids::{Actor, AgentName};
 use serde::{Deserialize, Serialize};
 
 use crate::adapter::UsageAsker;
@@ -93,17 +93,9 @@ fn puts_down(before: &[Event], event: &Structure, seat: &AgentName) -> bool {
             by: Some(Actor::Agent(by)),
             ..
         } => by == seat,
-        Structure::ItemBlocked { item, .. } => claimer(before, *item) == Some(seat),
+        Structure::ItemBlocked { item, .. } => crate::project::claimer(before, *item) == Some(seat),
         _ => false,
     }
-}
-
-/// The seat that last claimed `item` in the events `before`.
-fn claimer(before: &[Event], item: ItemId) -> Option<&AgentName> {
-    before.iter().rev().find_map(|e| match &e.structure {
-        Structure::ItemClaimed { item: i, agent } if *i == item => Some(agent),
-        _ => None,
-    })
 }
 
 /// Ask `seat`'s tool, the program `program`, by `asker`, the log being

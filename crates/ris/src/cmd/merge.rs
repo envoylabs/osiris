@@ -219,7 +219,9 @@ fn land(
         )?;
         unreachable!("the core refuses a merge of an item that is not done");
     }
-    let author = last_claimant(&l, item)
+    // The item's author is the seat that last claimed it.
+    let author = ris::project::claimer(&l.log, item)
+        .map(ToString::to_string)
         .ok_or_else(|| CliError::Other(format!("{item} has no claim in the log")))?;
     let (commit, lines, appended) = if same_dir(&p.work, &p.root) {
         // Width one: the commit is vetted and checked where it stands.
@@ -251,14 +253,6 @@ fn land(
         .chain([ris::render::item_calls::merged(item, &commit)])
         .join("\n");
     Ok(Output::of(text, &schema::Merged { item, commit }))
-}
-
-/// The agent that last claimed `item`, from the log: the item's author.
-fn last_claimant(l: &Loaded, item: ItemId) -> Option<String> {
-    l.log.iter().rev().find_map(|e| match &e.structure {
-        Structure::ItemClaimed { item: i, agent } if *i == item => Some(agent.to_string()),
-        _ => None,
-    })
 }
 
 /// Width one: the commit is already on the phase branch, in the main

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use itertools::Itertools;
 use ris_core::command::{Command, apply, seal};
-use ris_core::event::{Event, Salt};
-use ris_core::ids::{Actor, AgentName, PhaseId};
+use ris_core::event::{Event, Salt, Structure};
+use ris_core::ids::{Actor, AgentName, ItemId, PhaseId};
 use ris_core::primitives::Phase;
 use ris_core::refusal::{Refusal, refused};
 use ris_core::state::State;
@@ -499,7 +499,6 @@ impl Loaded {
 /// whatever asks which events a phase holds, or which phase an event is
 /// in, asks here.
 pub fn phase_spans(log: &[Event]) -> Vec<(PhaseId, std::ops::Range<usize>)> {
-    use ris_core::event::Structure;
     log.iter()
         .enumerate()
         .filter_map(|(o, e)| match &e.structure {
@@ -533,6 +532,15 @@ pub fn during(log: &[Event], phase: PhaseId) -> impl Iterator<Item = &Event> {
         .into_iter()
         .filter(move |(p, _)| *p == phase)
         .flat_map(move |(_, span)| &log[span])
+}
+
+/// The seat that last claimed `item` in the events `before`: the seat
+/// that holds it, or held it last, at that point of the log.
+pub fn claimer(before: &[Event], item: ItemId) -> Option<&AgentName> {
+    before.iter().rev().find_map(|e| match &e.structure {
+        Structure::ItemClaimed { item: i, agent } if *i == item => Some(agent),
+        _ => None,
+    })
 }
 
 /// The phase each event of `log` was written in ([`phase_spans`]), by

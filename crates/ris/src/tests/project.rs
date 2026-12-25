@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::Role;
 use crate::written::agent;
-use crate::written::{add, loaded, open};
+use crate::written::{add, claim, loaded, open, seat};
 use ris_core::command::Tag;
 
 /// A line is added to an exclude file once, after a newline the file
@@ -30,7 +30,6 @@ fn each_event_is_placed_in_the_phase_open_at_it() {
         open("the second"),
         add("in the second", Tag::None),
     ]);
-    use ris_core::event::Structure;
     // The events the commands are about, by what they record: the
     // other events a command writes beside them are not looked at.
     let what = |e: &Event| match &e.structure {
@@ -65,6 +64,41 @@ fn each_event_is_placed_in_the_phase_open_at_it() {
         .map(|(_, span)| l.log[span].iter().filter_map(what).collect())
         .collect();
     assert_eq!(spans, [held(1), held(2)]);
+}
+
+/// The seat that last claimed an item is read at a point of the log: no
+/// seat before its first claim, the first seat until the item is
+/// claimed again, the later seat after, and never the seat that claimed
+/// another item.
+#[test]
+fn the_seat_that_last_claimed_an_item_is_read_at_a_point_of_the_log() {
+    let l = loaded([
+        open("a phase"),
+        add("claimed twice", Tag::Open),
+        add("claimed once", Tag::Open),
+        add("never claimed", Tag::Open),
+        claim(1, "wren"),
+        claim(2, "kite"),
+        Command::Release {
+            item: ItemId(1),
+            by: Actor::Agent(seat("wren")),
+        },
+        claim(1, "heron"),
+    ]);
+    let claims: Vec<usize> = l
+        .log
+        .iter()
+        .positions(|e| matches!(e.structure, Structure::ItemClaimed { .. }))
+        .collect();
+    let [first, _, again] = claims[..] else {
+        panic!("three claims were written, and the log holds {claims:?}");
+    };
+    let at = |end: usize, item| claimer(&l.log[..end], ItemId(item)).cloned();
+    assert_eq!(at(first, 1), None);
+    assert_eq!(at(again, 1), Some(seat("wren")));
+    assert_eq!(at(l.log.len(), 1), Some(seat("heron")));
+    assert_eq!(at(l.log.len(), 2), Some(seat("kite")));
+    assert_eq!(at(l.log.len(), 3), None);
 }
 
 /// Each role's refusal names its own next step: only an auditor is
