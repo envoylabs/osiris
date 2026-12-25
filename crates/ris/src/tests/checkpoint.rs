@@ -220,7 +220,7 @@ fn a_checkpoint_that_left_unmerged_paths_says_what_it_holds() {
          on a usage limit; its worktree had an unfinished rebase or unmerged paths, which are \
          left there and are not in it"
     );
-    let message = message(ItemId(7), "rook", true);
+    let message = message(ItemId(7), "rook", true, None);
     assert!(
         message.contains("they are left there and are not in this commit"),
         "{message}"
@@ -305,7 +305,7 @@ fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_i
     assert_eq!(ok(&dir, &["rev-parse", &format!("{tip}^")]), base);
 
     let said = crate::checks::commit_message(&dir, &tip).expect("the commit has a message");
-    assert_eq!(said.trim(), message(item, "rook", false));
+    assert_eq!(said.trim(), message(item, "rook", false, None));
     assert_eq!(crate::checks::named_item(&said), None);
 
     assert_eq!(ok(&dir, &["status", "--porcelain"]), status);
@@ -314,7 +314,7 @@ fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_i
     assert_eq!(crate::git::current_branch(&dir), Ok("main".to_owned()));
 
     // A later checkpoint replaces it, and follows the head as the first
-    // did, not the first.
+    // did, not the first, which it keeps as its second parent.
     write(&dir, "a.txt", "four\n");
     let later = make(&dir, item, "rook", &Policy::default()).expect("a second is made");
     assert_ne!(later.commit, made.commit);
@@ -326,6 +326,10 @@ fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_i
     assert_eq!(
         ok(&dir, &["rev-parse", &format!("{}^", later.commit)]),
         base
+    );
+    assert_eq!(
+        ok(&dir, &["rev-parse", &format!("{}^2", later.commit)]),
+        made.commit
     );
 
     remove(&dir, item);
@@ -510,4 +514,96 @@ fn a_checkpoint_commits_no_unmerged_path_and_leaves_an_unfinished_rebase_where_i
     assert_eq!(tree_of(&made.commit), tree_of(&tip));
     assert!(!ok(&dir, &["ls-files", "--unmerged"]).is_empty());
     std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}
+
+/// An item passed on from one seat to another, each stopping on its
+/// limit in a worktree of its own: the first seat's worktree is put back
+/// to its head after its checkpoint, as a passing-on does, and the
+/// second makes its checkpoint without taking the first's in. The
+/// branch then names the second, and the first is still reachable from
+/// it, as its second parent, which the second's message names. Where the
+/// second seat merged the first checkpoint in, it is in that seat's
+/// history already, and the third checkpoint has no second parent.
+#[test]
+fn a_later_checkpoint_from_another_seat_keeps_the_earlier_one_reachable() {
+    let first = repository("passed-first");
+    let item = ItemId(1);
+    write(&first, "a.txt", "one\n");
+    let base = commit_all(&first, "base");
+    let second = crate::scratch::dir("checkpoint-passed-second");
+    ok(
+        &first,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "second",
+            &second.to_string_lossy(),
+            &base,
+        ],
+    );
+
+    write(&first, "a.txt", "the first seat's work\n");
+    let earlier = make(&first, item, "rook", &Policy::default()).expect("the first is made");
+    ok(&first, &["reset", "-q", "--hard"]);
+
+    write(&second, "b.txt", "the second seat's work\n");
+    let later = make(&second, item, "wren", &Policy::default()).expect("the second is made");
+    let tip = branch_tip(&first, &branch(item)).expect("the item's branch is there");
+    assert_eq!(tip, later.commit);
+    assert!(crate::git::is_ancestor(&first, &earlier.commit, &tip));
+    assert_eq!(ok(&first, &["rev-parse", &format!("{tip}^")]), base);
+    assert_eq!(
+        ok(&first, &["rev-parse", &format!("{tip}^2")]),
+        earlier.commit
+    );
+    assert_eq!(
+        ok(&first, &["show", &format!("{tip}^2:a.txt")]),
+        "the first seat's work"
+    );
+    let said = crate::checks::commit_message(&first, &tip).expect("the commit has a message");
+    assert_eq!(
+        said.trim(),
+        message(item, "wren", false, Some(&earlier.commit))
+    );
+    assert!(said.contains(crate::git::short(&earlier.commit)));
+    assert_eq!(crate::checks::named_item(&said), None);
+
+    // The second seat takes the standing checkpoint in by a merge, and
+    // its next checkpoint follows a head that holds it already. Its own
+    // file is in the checkpoint, so the worktree's copy goes first.
+    ok(&second, &["clean", "-q", "-f"]);
+    ok(
+        &second,
+        &["merge", "-q", "--no-edit", "--no-ff", &branch(item)],
+    );
+    write(&second, "b.txt", "more of the second seat's work\n");
+    let third = make(&second, item, "wren", &Policy::default()).expect("the third is made");
+    assert!(crate::git::is_ancestor(
+        &first,
+        &later.commit,
+        &third.commit
+    ));
+    assert!(
+        git(
+            &first,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("{}^2", third.commit)
+            ]
+        )
+        .is_err()
+    );
+    let said = crate::checks::commit_message(&first, &third.commit).expect("it has a message");
+    assert_eq!(said.trim(), message(item, "wren", false, None));
+
+    ok(
+        &first,
+        &["worktree", "remove", "--force", &second.to_string_lossy()],
+    );
+    std::fs::remove_dir_all(&first).expect("the test's directory is removed");
+    let _ = std::fs::remove_dir_all(&second);
 }

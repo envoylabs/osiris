@@ -8,7 +8,9 @@
 //! its index stay as they are. It is no item's commit, since its message
 //! carries no `Item:` trailer, so `ris merge` does not take it. The
 //! latest checkpoint of an item stands, and its branch is removed when
-//! the item merges.
+//! the item merges. A later checkpoint keeps the one it replaces among
+//! its parents, so an earlier seat's work stays reachable from the
+//! branch after another seat's checkpoint is made.
 
 use std::path::{Path, PathBuf};
 
@@ -100,9 +102,11 @@ impl NotMade {
 }
 
 /// What a checkpoint's commit says of itself: the item and the seat it
-/// is from, and what it holds. It carries no `Item:` trailer, so it
-/// names no item as a merge reads one (`crate::checks::named_item`).
-pub fn message(item: ItemId, seat: &str, left_unmerged: bool) -> String {
+/// is from, what it holds, and the checkpoint before it that it keeps as
+/// its second parent, `earlier`, where it has one ([`earlier`]). It
+/// carries no `Item:` trailer, so it names no item as a merge reads one
+/// (`crate::checks::named_item`).
+pub fn message(item: ItemId, seat: &str, left_unmerged: bool, earlier: Option<&str>) -> String {
     let holds = if left_unmerged {
         "It holds what the seat's branch held. The seat's worktree had an unfinished \
          rebase or unmerged paths: they are left there and are not in this commit."
@@ -110,12 +114,33 @@ pub fn message(item: ItemId, seat: &str, left_unmerged: bool) -> String {
         "It holds what the seat had committed, and the changed and the new files of \
          its worktree."
     };
+    let kept = earlier.map_or_else(String::new, |c| {
+        format!(
+            "Its second parent is the checkpoint of {item} made before it, {}, which it \
+             keeps: that work is there, and this commit's tree may not hold it.\n",
+            crate::git::short(c)
+        )
+    });
     format!(
         "chore(checkpoint): unfinished work on {item} from {seat}\n\n\
          A checkpoint ris made when the run of seat {seat} ended on a usage limit \
-         while it held {item}.\n{holds}\n\
+         while it held {item}.\n{holds}\n{kept}\
          It is no item's commit, and ris merge does not take it."
     )
+}
+
+/// The checkpoint of `item` that a new one made on `base` keeps as its
+/// second parent: the tip of the item's branch ([`branch`]), where the
+/// branch is there and `base` is not that tip or a commit descended from
+/// it. A seat that merged the earlier checkpoint in has it in its
+/// history already. A seat that squashed it in, or never took it, has
+/// not, and without the parent the earlier work, which a passed-on
+/// item's first seat no longer holds in its worktree (`crate::pass_on`),
+/// would be reachable only from the branch's reflog.
+fn earlier(dir: &Path, item: ItemId, base: &str) -> Option<String> {
+    crate::git::branch_tip(dir, &branch(item))
+        .ok()
+        .filter(|tip| !crate::git::is_ancestor(dir, tip, base))
 }
 
 /// What a checkpoint is made on in the worktree at `dir`: the commit it
@@ -198,9 +223,10 @@ fn worktree_tree(dir: &Path) -> Result<String, String> {
 /// `seat` worked it: a commit of what the worktree holds
 /// ([`stands_on`], [`worktree_tree`]), scanned under `policy` as a merge
 /// scans a commit (`crate::exits::scan_commit`), and then the tip of the
-/// item's branch ([`branch`]), in place of any checkpoint made before.
-/// A commit that fails the scan is at the tip of no branch. The seat's
-/// branch, worktree and index are not written.
+/// item's branch ([`branch`]), in place of any checkpoint made before,
+/// which it keeps as its second parent ([`earlier`]). A commit that
+/// fails the scan is at the tip of no branch. The seat's branch,
+/// worktree and index are not written.
 pub fn make(dir: &Path, item: ItemId, seat: &str, policy: &Policy) -> Result<Made, NotMade> {
     let (base, left_unmerged) = stands_on(dir).map_err(NotMade::Git)?;
     let tree = if left_unmerged {
@@ -209,9 +235,17 @@ pub fn make(dir: &Path, item: ItemId, seat: &str, policy: &Policy) -> Result<Mad
         worktree_tree(dir)
     }
     .map_err(NotMade::Git)?;
-    let message = message(item, seat, left_unmerged);
-    let commit =
-        git(dir, &["commit-tree", &tree, "-p", &base, "-m", &message]).map_err(NotMade::Git)?;
+    let earlier = earlier(dir, item, &base);
+    let message = message(item, seat, left_unmerged, earlier.as_deref());
+    let parents = std::iter::once(base.as_str())
+        .chain(earlier.as_deref())
+        .flat_map(|c| ["-p", c]);
+    let args: Vec<&str> = ["commit-tree", tree.as_str()]
+        .into_iter()
+        .chain(parents)
+        .chain(["-m", message.as_str()])
+        .collect();
+    let commit = git(dir, &args).map_err(NotMade::Git)?;
     let hits = crate::exits::scan_commit(dir, &commit, &message, policy)
         .map_err(|e| NotMade::Git(e.to_string()))?;
     if !hits.is_empty() {
