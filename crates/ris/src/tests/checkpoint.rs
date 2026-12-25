@@ -10,7 +10,8 @@ use ris_core::primitives::MergeReason;
 use ris_core::text::Policy;
 
 use super::{
-    NotMade, branch, due, make, message, refused, refused_for, remove, said, standing, standing_for,
+    NotMade, branch, due, fresh_dir, make, message, refused, refused_for, remove, said, standing,
+    standing_for, start_index,
 };
 use crate::git::{branch_exists, branch_tip, git, head, unfinished_rebase};
 use crate::runner::RunEnd;
@@ -332,6 +333,108 @@ fn a_checkpoint_holds_the_changed_and_the_new_files_and_leaves_the_worktree_as_i
     // With no branch there, removing it again does nothing.
     remove(&dir, item);
     std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}
+
+/// A checkpoint writes nothing in the worktree's git directory, which
+/// its seat may write. A symbolic link left there at the name the
+/// temporary index once had, to a file outside the repository, is as it
+/// was after the checkpoint, and so is the file; the checkpoint is made
+/// all the same and holds the worktree's files.
+#[test]
+fn a_checkpoint_writes_through_no_link_left_in_the_git_directory() {
+    let dir = repository("link");
+    let outside = crate::scratch::dir("checkpoint-link-outside");
+    let target = outside.join("target.txt");
+    write(&outside, "target.txt", "the person's own\n");
+    write(&dir, "a.txt", "one\n");
+    commit_all(&dir, "base");
+    write(&dir, "a.txt", "two\n");
+    let link = PathBuf::from(ok(
+        &dir,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "ris-checkpoint-index",
+        ],
+    ));
+    std::os::unix::fs::symlink(&target, &link).expect("the link is made");
+
+    let made = make(&dir, ItemId(1), "rook", &Policy::default()).expect("a checkpoint is made");
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("the file is read"),
+        "the person's own\n"
+    );
+    assert_eq!(
+        std::fs::read_link(&link).expect("the link is there"),
+        target
+    );
+    assert_eq!(
+        ok(&dir, &["show", &format!("{}:a.txt", made.commit)]),
+        "two"
+    );
+    for made_here in [dir, outside] {
+        std::fs::remove_dir_all(&made_here).expect("the test's directory is removed");
+    }
+}
+
+/// The index a checkpoint starts from is a copy of the worktree's own,
+/// made new. With a link standing where it is to be made, it is refused
+/// and the link's file is as it was. With a link standing where the
+/// worktree's own is, or nothing there, none is made and that is no
+/// error: git then starts from an empty index.
+#[test]
+fn the_index_a_checkpoint_starts_from_is_read_and_written_through_no_link() {
+    let dir = crate::scratch::dir("checkpoint-start-index");
+    write(&dir, "own", "an index\n");
+    write(&dir, "other", "another file\n");
+    let at = |name: &str| dir.join(name);
+
+    assert!(start_index(&at("own"), &at("copy")).is_ok());
+    assert_eq!(
+        std::fs::read_to_string(at("copy")).expect("the copy is read"),
+        "an index\n"
+    );
+
+    std::os::unix::fs::symlink(at("other"), at("link")).expect("the link is made");
+    let refused = start_index(&at("own"), &at("link")).expect_err("a link is not written through");
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        std::fs::read_to_string(at("other")).expect("the file is read"),
+        "another file\n"
+    );
+
+    assert!(start_index(&at("link"), &at("from-a-link")).is_ok());
+    assert!(start_index(&at("absent"), &at("from-nothing")).is_ok());
+    assert!(!at("from-a-link").exists());
+    assert!(!at("from-nothing").exists());
+    std::fs::remove_dir_all(&dir).expect("the test's directory is removed");
+}
+
+/// A directory made for a checkpoint's index is empty, its user's alone,
+/// and not the one made before it.
+#[test]
+fn a_directory_made_for_a_checkpoints_index_is_new_each_time_and_its_users_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let (first, second) = (
+        fresh_dir().expect("one is made"),
+        fresh_dir().expect("another is made"),
+    );
+    assert_ne!(first, second);
+    for dir in [first, second] {
+        let mode = std::fs::metadata(&dir)
+            .expect("the directory is there")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
+        assert_eq!(
+            std::fs::read_dir(&dir)
+                .expect("the directory is read")
+                .count(),
+            0
+        );
+        std::fs::remove_dir(&dir).expect("the directory is removed");
+    }
 }
 
 /// A checkpoint whose commit fails the scan a commit must pass is not

@@ -132,25 +132,65 @@ fn stands_on(dir: &Path) -> Result<(String, bool), String> {
     Ok((crate::git::head(dir)?, !unmerged.is_empty()))
 }
 
+/// A directory made new for one checkpoint's index, under the system's
+/// temporary directory, for its user alone. A checkpoint is made with
+/// the person's rights, outside any seat's sandbox, of a worktree whose
+/// seat could write its git directory: so nothing the checkpoint writes
+/// is at a place a seat could have prepared. The name carries 128 bits
+/// from the operating system's random source, which no seat can know
+/// before the directory is there, and `create` fails where anything
+/// stands at the name, a link included, so the directory is empty and
+/// this call's own.
+fn fresh_dir() -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let half = || getrandom::u64().map_err(|e| e.to_string());
+    let name = format!("ris-checkpoint-{:016x}{:016x}", half()?, half()?);
+    let dir = std::env::temp_dir().join(name);
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Start the index at `index` as a copy of the worktree's own, `own`,
+/// so that git reads only the files that changed. Nothing is written
+/// through a link: the file is made new, which fails where anything
+/// stands at `index`, so a link left there is not followed. Nothing is
+/// read through one either: where `own` is no regular file (none is
+/// there, or a link is), no index is made, and git starts from an empty
+/// one and reads every file.
+fn start_index(own: &Path, index: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    if !own.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    let bytes = std::fs::read(own)?;
+    // Mutable by interface: `std::io::Write::write_all` writes through
+    // `&mut self`.
+    let mut file = std::fs::File::create_new(index)?;
+    file.write_all(&bytes)
+}
+
 /// The tree of the worktree at `dir` as it stands: every file git tracks
 /// there or would pick up, as `git add --all` stages them, in an index
-/// of its own beside the worktree's, which it starts as a copy of so
-/// that git reads only the files that changed. The worktree's own index
-/// is not written. Where there is none to copy, git starts from an
-/// empty one and reads every file.
+/// of its own in a directory made for it ([`fresh_dir`]), started as a
+/// copy of the worktree's ([`start_index`]). The worktree's own index
+/// is not written, and nothing is written in the worktree's git
+/// directory, which its seat may write.
 fn worktree_tree(dir: &Path) -> Result<String, String> {
-    let beside = |name: &str| {
-        git(
-            dir,
-            &["rev-parse", "--path-format=absolute", "--git-path", name],
-        )
-        .map(PathBuf::from)
-    };
-    let (own, index) = (beside("index")?, beside("ris-checkpoint-index")?);
-    let _ = std::fs::copy(&own, &index);
-    let tree = git_with_index(dir, &index, &["add", "--all"])
+    let own = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )
+    .map(PathBuf::from)?;
+    let apart = fresh_dir()?;
+    let index = apart.join("index");
+    let tree = start_index(&own, &index)
+        .map_err(|e| e.to_string())
+        .and_then(|()| git_with_index(dir, &index, &["add", "--all"]))
         .and_then(|_| git_with_index(dir, &index, &["write-tree"]));
-    let _ = std::fs::remove_file(&index);
+    let _ = std::fs::remove_dir_all(&apart);
     tree
 }
 
