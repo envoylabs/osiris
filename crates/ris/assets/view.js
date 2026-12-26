@@ -1,10 +1,11 @@
 // What the views of the window's page share: the making of an element
 // and its placing in another, the line that says when a view's document
 // was built, the parts of the page's address a view keeps, the keys a
-// view takes and steps through its list by, and who the window acts as
-// for a view that asks it to. Each is stated here once, and a view's
-// own script calls it. The progress page, written on its own as well as
-// in the window, carries this script there too.
+// view takes and steps through its list by, who the window acts as for a
+// view that asks it to, and the line that says what the window answered.
+// Each is stated here once, and a view's own script calls it. The
+// progress page, written on its own as well as in the window, carries
+// this script there too.
 
 // A new element of the kind `tag`, of the class `cls` where it is given
 // one, holding the text `text` where there is any. It is put in nothing.
@@ -94,6 +95,17 @@ function actsAs() {
 function who(actor) {
   "use strict";
   return actor.kind === "person" ? "the person" : actor.seat;
+}
+
+// What the window said of the last thing a view asked of it, written in
+// the element `p`: that it has been asked and has not answered while
+// `asking`, or else what it said in the answer `answered` (null where
+// nothing was asked yet) after `prefix`, marked where it refused.
+function drawActed(p, asking, answered, prefix) {
+  "use strict";
+  p.textContent = asking ? "asked the window; waiting for its answer" :
+    (answered ? prefix + answered.said : "");
+  p.classList.toggle("refused", !asking && answered !== null && !answered.ok);
 }
 
 // The entry of `order` a step from `chosen`: the next for the key `n`,

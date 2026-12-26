@@ -428,15 +428,6 @@
     t.answers.forEach(function (command) { add(a, el("div", "answer", command)); });
   };
 
-  // What the window said of the last act asked of it, or that it has
-  // been asked and has not answered.
-  var drawActed = function () {
-    var p = document.getElementById("decisions-acted");
-    p.textContent = asking ? "asked the window; waiting for its answer" :
-      (answered ? answered.said : "");
-    p.classList.toggle("refused", !asking && answered !== null && !answered.ok);
-  };
-
   // A control named `name` in `box`, saying `text`, that does `press`
   // when pressed; none can be pressed while the window is being asked.
   var control = function (box, name, text, press) {
@@ -664,7 +655,7 @@
     document.getElementById("decisions-line").textContent = current.line;
     drawSentBack();
     built(current);
-    drawActed();
+    drawActed(document.getElementById("decisions-acted"), asking, answered, "");
     drawTabs();
     drawFilters();
     var shown = listed();

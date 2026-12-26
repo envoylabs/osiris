@@ -183,11 +183,9 @@
   // place it was asked about, or that it has been asked and has not
   // answered. It stays while the next place is shown: what a spot check
   // found at a place is said with the answer there, and not before.
-  var drawActed = function () {
-    var p = document.getElementById("leap-acted");
-    p.textContent = asking ? "asked the window; waiting for its answer" :
-      (answered ? "at place " + answered.place + ": " + answered.said : "");
-    p.classList.toggle("refused", !asking && answered !== null && !answered.ok);
+  var drawAnswered = function () {
+    drawActed(document.getElementById("leap-acted"), asking, answered,
+      answered ? "at place " + answered.place + ": " : "");
   };
 
   // The controls that answer the place `p`, shown where the window acts
@@ -215,7 +213,7 @@
   var draw = function () {
     document.getElementById("leap-line").textContent = current.line;
     drawBuilt(document.getElementById("leap-built"), current);
-    drawActed();
+    drawAnswered();
     var order = numbers();
     if (order.indexOf(chosen) < 0) { chosen = order.length ? order[0] : null; }
     var at = order.indexOf(chosen);
