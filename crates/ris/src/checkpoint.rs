@@ -180,12 +180,16 @@ fn fresh_dir() -> Result<PathBuf, String> {
 /// there, or a link is), no index is made, and git starts from an empty
 /// one and reads every file.
 ///
-/// The copy is given the modified time of `own`. git takes an entry
-/// whose recorded time is not earlier than its index file's modified
-/// time as possibly stale, and compares the file's content rather than
-/// its size and time; a copy dated when it was made would turn such an
-/// entry trusted, and an edit made in that second that kept the file's
-/// size would be left out of the checkpoint.
+/// The copy is given the modified time of `own`. Without it, an edit
+/// made in the second the worktree's index was last written, which
+/// keeps the file's size, is left out of the checkpoint: the test
+/// `a_checkpoint_holds_an_edit_made_in_the_second_its_index_was_written`
+/// in `crates/ris/src/tests/checkpoint.rs` shows it, failing with the
+/// old content in the checkpoint when the time is not copied (run
+/// against git 2.50.1). That git does so because it compares by
+/// content an entry whose recorded time is not earlier than its index
+/// file's modified time, and by size and time otherwise, is an
+/// account of that behaviour not checked against git's documentation.
 fn start_index(own: &Path, index: &Path) -> std::io::Result<()> {
     use std::io::Write;
     let Some(written) = own

@@ -387,10 +387,11 @@ fn modified_at(path: &Path, at: std::time::SystemTime) {
 
 /// A checkpoint holds an edit that keeps the file's size and its
 /// modified time, where the worktree's index was written in that same
-/// second. git takes such an entry as possibly stale, and reads the
-/// file, only while the index's own modified time is not later than
-/// the entry's; the checkpoint's copy of the index keeps it, made
-/// however long after. The test sets every time git compares itself:
+/// second. git reads such a file only while the index's own modified
+/// time is not later than the entry's (seen with git 2.50.1, where the
+/// test fails when the copy is not given the time; not checked against
+/// git's documentation); the checkpoint's copy of the index keeps that
+/// time, made however long after. The test sets every time git compares itself:
 /// the file's and the index's to one second well in the past, and
 /// ctime out of the comparison (`core.trustctime`), since no test can
 /// set a file's ctime.
