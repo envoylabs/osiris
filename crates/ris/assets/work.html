@@ -18,7 +18,12 @@
      `metrics.html`) with its style, markup and script written in here,
      so what draws one draws the other. This is only
      what holds them: a bar across the top to move between them, and the
-     room below it. */
+     room below it.
+
+     The window serves this page under a content security policy that
+     runs only the script elements carrying the nonce written on each
+     below, and it does what a view asks of it (`act`) as the actor the
+     element `work-acts-as` holds, which a view shows and never sends. */
   :root { --top: 40px; }
   #bar {
     position: fixed;
@@ -108,15 +113,17 @@
 <script id="backlog-data" type="application/json">/*BACKLOG_DATA*/</script>
 <script id="decisions-data" type="application/json">/*DECISIONS_DATA*/</script>
 <script id="metrics-data" type="application/json">/*METRICS_DATA*/</script>
+<script id="work-acts-as" type="application/json">/*ACTS_AS*/</script>
 <script id="work-map-data" type="application/json">/*MAP_DATA*/</script>
-<script>/*D3*/</script>
-<script>/*FOLLOW*/</script>
-<script>/*PROGRESS_SCRIPT*/</script>
-<script>/*MAP_SCRIPT*/</script>
-<script>/*BACKLOG_SCRIPT*/</script>
-<script>/*DECISIONS_SCRIPT*/</script>
-<script>/*METRICS_SCRIPT*/</script>
-<script>
+<script nonce="/*NONCE*/">/*D3*/</script>
+<script nonce="/*NONCE*/">/*FOLLOW*/</script>
+<script nonce="/*NONCE*/">/*ACT*/</script>
+<script nonce="/*NONCE*/">/*PROGRESS_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*MAP_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*BACKLOG_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*DECISIONS_SCRIPT*/</script>
+<script nonce="/*NONCE*/">/*METRICS_SCRIPT*/</script>
+<script nonce="/*NONCE*/">
 (function () {
   "use strict";
   // The views, in the bar's order, and which is shown. The progress,

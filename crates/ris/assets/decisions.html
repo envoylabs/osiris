@@ -106,6 +106,24 @@
   #decisions-detail .option { color: var(--faint); }
   #decisions-detail .option.chosen { color: var(--added); }
   #decisions-detail .rationale { color: var(--text); margin: 6px 0; }
+  /* What the window said of the last thing this view asked it to do:
+     what the command says, or in the colour of a failure, its refusal. */
+  #decisions-head p#decisions-acted { color: var(--added); white-space: pre-wrap; }
+  #decisions-head p#decisions-acted.refused { color: var(--deleted); }
+  #decisions-head p#decisions-acted:empty { display: none; }
+  #decisions-detail .take { margin-top: 10px; color: var(--faint); }
+  #decisions-detail .take button {
+    margin: 2px 1ch 2px 3ch;
+    background: var(--ground);
+    color: var(--modified);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font: inherit;
+    cursor: pointer;
+  }
+  #decisions-detail .take button + button { margin-left: 0; }
+  #decisions-detail .take button:focus-visible { outline: 1px solid var(--modified); }
+  #decisions-detail .take button:disabled { color: var(--faint); cursor: default; }
   #decisions-detail .answers { margin-top: 10px; color: var(--faint); }
   #decisions-detail .answer { color: var(--text); padding-left: 3ch; }
   #decisions-detail .case {
@@ -138,6 +156,7 @@
     <span id="decisions-count"></span>
   </div>
   <p id="decisions-built"></p>
+  <p id="decisions-acted" aria-live="polite"></p>
 </header>
 <main id="decisions-main" aria-label="The decisions">
   <div id="decisions-list" role="listbox" aria-label="The decisions of the list shown"></div>
@@ -151,12 +170,31 @@
   // Everything drawn is read from the latest document given to
   // `showDecisions`; the page keeps only the reader's place: the list
   // shown, the filters set, the decision shown, where the list and the
-  // decision are scrolled to, and the row with the keyboard's focus. It
-  // changes nothing: a decision is taken with `ris decide`.
+  // decision are scrolled to, and the row or the control with the
+  // keyboard's focus. It changes nothing itself. Where the window it is
+  // served in acts, it asks the window to take a decision as one of its
+  // options, as `ris decide` does, once the reader has picked the
+  // option and then said to take it; anywhere else it shows the command.
   var list = document.getElementById("decisions-list");
   var detail = document.getElementById("decisions-detail");
   var where = window.location || { hash: "" };
   var current = null;
+  // Who the window does what this view asks as, which the page that
+  // holds the view is written with; null where nothing acts for the
+  // view (no such page, or no script to ask with), and it asks nothing.
+  // It is shown, and is no part of what is asked: the window knows who
+  // opened it.
+  var actsAsData = document.getElementById("work-acts-as");
+  var actsAs = actsAsData && typeof act === "function"
+    ? JSON.parse(actsAsData.textContent) : null;
+  // The option the reader has picked to take a decision as and not yet
+  // said to take, as { id, option }; whether the window has been asked
+  // to act and has not answered; and its last answer, { ok, said }.
+  var picked = null;
+  var asking = false;
+  var answered = null;
+  // The controls of the decision shown, by name, as last drawn.
+  var controls = {};
   // The two lists, by the name each has in the page's address and on
   // its control: the decisions waiting to be taken, and those taken.
   var LISTS = ["waiting", "taken"];
@@ -400,12 +438,78 @@
     add(c, el("div", "", "why " + d.recommended + ": " + e.why));
   };
 
-  // How a decision waiting to be taken, `t`, is answered: the commands
-  // the document gives for it, since the page takes none itself.
+  // How a decision waiting to be taken, `t`, is answered in a terminal:
+  // the commands the document gives for it.
   var answers = function (box, t) {
     var a = add(box, el("div", "answers"));
     add(a, el("div", "", "to answer it, in a terminal:"));
     t.answers.forEach(function (command) { add(a, el("div", "answer", command)); });
+  };
+
+  // What the window said of the last act asked of it, or that it has
+  // been asked and has not answered.
+  var drawActed = function () {
+    var p = document.getElementById("decisions-acted");
+    p.textContent = asking ? "asked the window; waiting for its answer" :
+      (answered ? answered.said : "");
+    p.classList.toggle("refused", !asking && answered !== null && !answered.ok);
+  };
+
+  // A control named `name` in `box`, saying `text`, that does `press`
+  // when pressed; none can be pressed while the window is being asked.
+  var control = function (box, name, text, press) {
+    var b = add(box, el("button", "", text));
+    b.type = "button";
+    b.tabIndex = 0;
+    b.setAttribute("data-control", name);
+    b.disabled = asking;
+    b.addEventListener("click", function () { if (!asking) { press(); } });
+    controls[name] = b;
+    return b;
+  };
+
+  // Ask the window to take the decision `id` as its option `option`,
+  // and show its answer. The decision leaves the waiting list when the
+  // document that follows says it was taken, not before.
+  var take = function (id, option) {
+    asking = true;
+    picked = null;
+    answered = null;
+    draw();
+    act({ act: "decide", decision: id, option: option }, function (answer) {
+      asking = false;
+      answered = answer;
+      draw();
+    });
+  };
+
+  // How a decision waiting to be taken, `t`, is taken here, where the
+  // window acts: a control for each option; and once one is picked,
+  // that option in full with a control that takes the decision as it
+  // and one that leaves it. The window is asked nothing before the
+  // reader has pressed twice, since a decision taken is not taken back.
+  var taking = function (box, t) {
+    if (actsAs === null) { return; }
+    var d = t.decision;
+    var a = add(box, el("div", "take"));
+    add(a, el("div", "", "to take it here, as " + who(actsAs) + ":"));
+    if (picked !== null && (picked.id !== d.id || picked.option >= d.options.length)) {
+      picked = null;
+    }
+    if (picked === null) {
+      d.options.forEach(function (text, n) {
+        control(a, "option-" + n, "option " + n, function () {
+          picked = { id: d.id, option: n };
+          draw();
+          controls.confirm.focus({ preventScroll: true });
+        });
+      });
+      return;
+    }
+    var option = picked.option;
+    add(a, el("div", "answer", "take " + d.id + " as option " + option + ": " + d.options[option]));
+    control(a, "confirm", "take it", function () { take(d.id, option); });
+    control(a, "cancel", "leave it", function () { picked = null; draw(); });
   };
 
   // The decision shown, in full, in the same form in either list: one
@@ -415,7 +519,13 @@
     var t = null;
     entries(which).forEach(function (x) { if (x.decision.id === chosen) { t = x; } });
     var top = detail.scrollTop;
+    // The control with the keyboard's focus, to give it back to the one
+    // of the same name drawn in its place.
+    var on = Object.keys(controls).filter(function (name) {
+      return controls[name] === document.activeElement;
+    });
     detail.textContent = "";
+    controls = {};
     if (t === null) { drawnDetail = null; return; }
     var d = t.decision;
     var waits = which === "waiting";
@@ -429,9 +539,15 @@
       add(detail, el("div", "rationale", d.rationale));
     }
     theCase(detail, d, t.explanation);
-    if (waits) { answers(detail, t); }
+    if (waits) {
+      taking(detail, t);
+      answers(detail, t);
+    }
     // The same decision drawn again keeps where it was read to.
     detail.scrollTop = drawnDetail === d.id ? top : 0;
+    if (drawnDetail === d.id && on.length && controls[on[0]]) {
+      controls[on[0]].focus({ preventScroll: true });
+    }
     drawnDetail = d.id;
   };
 
@@ -495,6 +611,7 @@
     document.getElementById("decisions-line").textContent = current.line;
     drawSentBack();
     built(current);
+    drawActed();
     drawTabs();
     drawFilters();
     var shown = listed();

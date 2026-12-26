@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use itertools::Itertools;
-use ris_core::ids::{ItemId, PhaseId};
+use ris_core::ids::{Actor, ItemId, PhaseId};
 use ris_core::primitives::RiskLevel;
 use serde_json::{Value, json};
 
@@ -314,12 +314,27 @@ fn first_map() -> Value {
     value(&map("1a2b3c4d5e6f", 251, AT, &["src/a.rs", "src/b.rs"]))
 }
 
+/// The nonce the tests' page is written with.
+const NONCE: &str = "9f8e7d6c5b4a3210";
+
+/// How a script element of the tests' page that is run opens.
+fn run_tag() -> String {
+    format!("<script nonce=\"{NONCE}\">")
+}
+
+/// The showing the tests' page is written for: the person's window.
+const SHOWING: Showing = Showing {
+    nonce: NONCE,
+    acts_as: &Actor::Person,
+};
+
 /// The page's own scripts, in the order they run: the progress view's,
 /// the map's, the backlog's, the decisions', the metrics' and the
 /// shell's, which are its last six script elements.
 fn scripts(html: &str) -> Vec<&str> {
+    let tag = run_tag();
     let last: Vec<&str> = html
-        .rsplit("<script>")
+        .rsplit(tag.as_str())
         .take(6)
         .map(|s| &s[..s.find("</script>").expect("a closed script")])
         .collect();
@@ -339,9 +354,10 @@ impl Docs {
         }
     }
 
-    /// The page with these documents written in, as `compose` writes it.
+    /// The page with these documents written in, as `compose` writes it
+    /// for the person's window.
     fn page(&self, view: View) -> String {
-        compose(self, view)
+        compose(self, view, &SHOWING)
     }
 }
 
@@ -360,9 +376,28 @@ fn open_on(progress: &Value, map: &Value, address: &str, view: View) -> Page {
 
 /// As `open_on`, with `docs` as the views' first documents.
 fn open_all(docs: &Docs, address: &str, view: View) -> Page {
+    open_as(docs, address, view, Some(&Actor::Person))
+}
+
+/// The acting script's stand-in: it keeps what each view asks the
+/// window to do, with what the view does with the answer, for the test
+/// to answer as the window would (`answer`).
+const ACT: &str = "var __acts = [];\n\
+                   function act(asked, done) { __acts.push({ asked: asked, done: done }); }\n";
+
+/// As `open_all`, in a window that acts as `acts_as`; with none, as the
+/// page is where nothing acts for it, with no script to ask with.
+fn open_as(docs: &Docs, address: &str, view: View, acts_as: Option<&Actor>) -> Page {
     let html = docs.page(view);
     let page = Page::run(&html, "work-map-data", MAP_HELPERS, "")
         .unwrap_or_else(|e| panic!("the stand-in: {e}"));
+    if let Some(actor) = acts_as {
+        page.act(ACT);
+        page.act(&format!(
+            "document.getElementById('work-acts-as').textContent = {};",
+            Value::String(serde_json::to_string(actor).unwrap())
+        ));
+    }
     page.act("var __mapState = __state;");
     page.act(PROGRESS_HELPERS);
     page.act("var __progressState = __state;");
@@ -1821,6 +1856,9 @@ fn the_decisions_view_opens_on_the_waiting_list_where_a_decision_waits() {
             "+ lasts",
             "- long",
             "why 1: It lasts.",
+            "to take it here, as the person:",
+            "option 0",
+            "option 1",
             "to answer it, in a terminal:",
             "ris decide D-5 --choose <option number> --reason \"...\"",
             "ris decide D-5 --other \"your own answer\" --reason \"...\""
@@ -2005,6 +2043,238 @@ fn a_later_document_is_drawn_with_the_list_and_the_decision_shown_kept() {
         (&s["list"], &s["picked"]),
         (&json!(["taken"]), &json!("D-3"))
     );
+}
+
+/// What the view shows of acting: the window's answer, and the controls
+/// of the decision shown.
+fn acting(page: &Page) -> Value {
+    read(page, "__decisionsActing()")
+}
+
+/// What the view has asked the window to do, in order, each as the
+/// text the page's script would send.
+fn asked(page: &Page) -> Vec<String> {
+    let all = read(
+        page,
+        "JSON.stringify(__acts.map(function (a) { return JSON.stringify(a.asked); }))",
+    );
+    all.as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The window answers the view's request `n` with `answer`.
+fn answer(page: &Page, n: usize, answer: &Value) {
+    page.act(&format!("__acts[{n}].done({answer});"));
+}
+
+/// A press of the control `name` of the decision shown.
+fn press(page: &Page, name: &str) {
+    page.act(&format!("__fire(__decisionsControl('{name}'), 'click');"));
+}
+
+/// A decision is taken in the window by picking an option and then
+/// saying to take it: nothing is asked of the window before the second
+/// press, the first shows the option in full, and it can be left. What
+/// is asked is an act the window's process takes (`crate::act::asked`),
+/// and it says the decision and the option and not who acts.
+#[test]
+fn a_decision_is_taken_by_an_option_picked_and_then_confirmed() {
+    let page = on_waiting(&at("decisions"));
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(s["disabled"], json!([]));
+    assert_eq!(s["acted"], "");
+
+    // Picking an option asks nothing: it shows the option, with the
+    // focus on the control that takes it.
+    press(&page, "option-1");
+    assert_eq!(asked(&page), [""; 0]);
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(["confirm", "cancel"]));
+    assert_eq!(s["focused"], "confirm");
+    let lines = shown(&decisions_state(&page));
+    assert!(
+        lines.contains(&"take D-5 as option 1: that way".to_owned()),
+        "{lines:?}"
+    );
+
+    // Left, it is as it was, and nothing was asked.
+    press(&page, "cancel");
+    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(asked(&page), [""; 0]);
+
+    // Picked and confirmed, the window is asked once, for that decision
+    // as that option.
+    press(&page, "option-0");
+    press(&page, "confirm");
+    let sent = asked(&page);
+    assert_eq!(sent, [r#"{"act":"decide","decision":"D-5","option":0}"#]);
+    assert_eq!(
+        crate::act::asked(&sent[0]),
+        Ok(crate::act::Asked::Decide {
+            decision: ris_core::ids::DecisionId(5),
+            option: 0
+        })
+    );
+}
+
+/// While the window has not answered, no control can be pressed, so a
+/// decision is not asked for twice; its answer is shown as the command
+/// would say it, and the decision leaves the list when the document
+/// that follows says it was taken.
+#[test]
+fn the_window_s_answer_is_shown_and_nothing_is_asked_while_it_is_awaited() {
+    let page = on_waiting(&at("decisions"));
+    press(&page, "option-0");
+    press(&page, "confirm");
+    let s = acting(&page);
+    assert_eq!(s["acted"], "asked the window; waiting for its answer");
+    assert_eq!(s["refused"], false);
+    assert_eq!(s["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(s["disabled"], json!(["option-0", "option-1"]));
+    // A press of one that cannot be pressed picks nothing and asks
+    // nothing.
+    press(&page, "option-1");
+    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(asked(&page).len(), 1);
+
+    answer(
+        &page,
+        0,
+        &json!({"ok": true, "said": "D-5 taken: option 0\n  ready again: I-8"}),
+    );
+    let s = acting(&page);
+    assert_eq!(s["acted"], "D-5 taken: option 0\n  ready again: I-8");
+    assert_eq!(s["refused"], false);
+    assert_eq!(s["disabled"], json!([]));
+    // The page takes the decision off no list itself.
+    assert_eq!(decisions_state(&page)["picked"], "D-5");
+    let first = decisions_with_waiting();
+    hand(
+        &page,
+        "decisions",
+        &set(&first, "/waiting", json!([first["waiting"][1]])),
+    );
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (1)", "taken (3)"]));
+    assert_eq!(s["picked"], "D-6");
+    assert_eq!(
+        acting(&page)["acted"],
+        "D-5 taken: option 0\n  ready again: I-8"
+    );
+}
+
+/// A refusal is shown as one, in the command's words, and the decision
+/// stays to be taken.
+#[test]
+fn a_refusal_is_shown_as_the_command_words_it() {
+    let page = on_waiting(&at("decisions"));
+    press(&page, "option-1");
+    press(&page, "confirm");
+    let refusal = "refused: D-5 is not open";
+    answer(&page, 0, &json!({"ok": false, "said": refusal}));
+    let s = acting(&page);
+    assert_eq!(s["acted"], refusal);
+    assert_eq!(s["refused"], true);
+    assert_eq!(s["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(s["disabled"], json!([]));
+    // Asking again clears what was said of the last.
+    press(&page, "option-1");
+    press(&page, "confirm");
+    assert_eq!(acting(&page)["refused"], false);
+    assert_eq!(asked(&page).len(), 2);
+}
+
+/// An option picked is the pick of the decision it was picked for: on
+/// another decision the options are offered again, and a later document
+/// drawn while one is picked keeps the pick and the focus.
+#[test]
+fn a_pick_is_kept_across_a_later_document_and_not_across_decisions() {
+    let page = on_waiting(&at("decisions"));
+    press(&page, "option-1");
+    let first = decisions_with_waiting();
+    hand(
+        &page,
+        "decisions",
+        &set(
+            &first,
+            "/waiting",
+            json!([
+                first["waiting"][0],
+                first["waiting"][1],
+                waiting("D-7", Value::Null, 58)
+            ]),
+        ),
+    );
+    let s = acting(&page);
+    assert_eq!(s["controls"], json!(["confirm", "cancel"]));
+    assert_eq!(s["focused"], "confirm");
+    page.act("__fire(__decisionsRow('D-6'), 'click');");
+    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    page.act("__fire(__decisionsRow('D-5'), 'click');");
+    assert_eq!(acting(&page)["controls"], json!(["option-0", "option-1"]));
+    assert_eq!(asked(&page), [""; 0]);
+}
+
+/// The view says who the window acts as, as the page was written, and
+/// where nothing acts for the page it offers no control: the commands
+/// are how the decision is answered. A decision taken is offered none.
+#[test]
+fn the_view_says_who_it_acts_as_and_offers_no_control_where_nothing_acts() {
+    let docs = Docs {
+        decisions: decisions_with_waiting(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    let html = docs.page(View::Decisions);
+    assert_eq!(
+        html.matches(
+            "<script id=\"work-acts-as\" type=\"application/json\">{\"kind\":\"person\"}</script>"
+        )
+        .count(),
+        1
+    );
+    let page = open_as(&docs, &at("decisions"), View::Decisions, None);
+    assert_eq!(acting(&page)["controls"], json!([]));
+    let lines = shown(&decisions_state(&page));
+    assert!(
+        lines.contains(&"to answer it, in a terminal:".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("to take it here")),
+        "{lines:?}"
+    );
+
+    let page = on_waiting(&format!("{}&list=taken", at("decisions")));
+    assert_eq!(acting(&page)["controls"], json!([]));
+}
+
+/// Every script element of the page that is run carries the nonce the
+/// page was written for, which is what the window's policy lets run:
+/// the library, the two scripts that ask the window, the five views'
+/// and the shell's. The elements that hold data carry none and are not
+/// run, and no text of a document is where a nonce is written.
+#[test]
+fn each_script_that_is_run_carries_the_nonce_and_no_document_does() {
+    let marked = "/*NONCE*/ <script nonce=\"/*NONCE*/\">";
+    let html = Docs {
+        backlog: backlog(marked),
+        ..Docs::of(&progress(marked), &first_map())
+    }
+    .page(View::Progress);
+    assert_eq!(html.matches(run_tag().as_str()).count(), 9);
+    assert_eq!(html.matches("<script").count(), 9 + 6);
+    assert_eq!(
+        html.matches("<script id=").count(),
+        6,
+        "each of the others holds data"
+    );
+    assert_eq!(html.matches("type=\"application/json\">").count(), 6);
+    assert_eq!(html.matches(NONCE).count(), 9);
+    assert!(html.contains(crate::act::SCRIPT));
 }
 
 fn metrics_state(page: &Page) -> Value {

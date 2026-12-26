@@ -38,7 +38,7 @@ pub use progress::{GOAL_START, PROGRESS_EVENTS, progress, progress_page};
 pub use report::{Tally, report, report_data, tally};
 pub use show::show;
 pub use summary::{phase_state, summary};
-pub use work::{Firsts, work_page};
+pub use work::{Firsts, Showing, work_page};
 
 use std::collections::BTreeMap;
 

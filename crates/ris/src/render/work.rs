@@ -18,6 +18,7 @@
 //! reads its first document from an element that only its own page
 //! need hold.
 
+use ris_core::ids::Actor;
 use serde_json::Value;
 
 use super::{document, in_script};
@@ -103,13 +104,27 @@ pub struct Firsts<'a> {
     pub metrics: &'a schema::MetricsView,
 }
 
+/// What the window that serves the page gives it for one showing.
+pub struct Showing<'a> {
+    /// The nonce each of the page's script elements carries, which is
+    /// what the window's content security policy lets run
+    /// (`ris_window::policy`): letters and digits.
+    pub nonce: &'a str,
+    /// Who the window does what the page asks as (`crate::act`): the
+    /// actor of the command that opened it. The page shows it and
+    /// sends it nowhere.
+    pub acts_as: &'a Actor,
+}
+
 /// The page, self-contained, with `firsts` as the first document of
-/// each view, opening on `view` where its address names none. In the
-/// window each view then asks for its own later documents
-/// (`crate::follow`), at `crate::progress::ASKS`,
-/// `crate::map_live::ASKS`, `crate::backlog::ASKS`,
-/// `crate::decisions::ASKS` and `crate::metrics_view::ASKS`.
-pub fn work_page(firsts: &Firsts, view: View) -> String {
+/// each view, opening on `view` where its address names none, as the
+/// window serves it for `showing`. In the window each view then asks for
+/// its own later documents (`crate::follow`), at
+/// `crate::progress::ASKS`, `crate::map_live::ASKS`,
+/// `crate::backlog::ASKS`, `crate::decisions::ASKS` and
+/// `crate::metrics_view::ASKS`, and may ask the window to act
+/// (`crate::act`).
+pub fn work_page(firsts: &Firsts, view: View, showing: &Showing) -> String {
     compose(
         &Docs {
             progress: document(firsts.progress),
@@ -119,6 +134,7 @@ pub fn work_page(firsts: &Firsts, view: View) -> String {
             metrics: document(firsts.metrics),
         },
         view,
+        showing,
     )
 }
 
@@ -131,9 +147,12 @@ pub(super) struct Docs {
     pub metrics: Value,
 }
 
-/// The page with the five documents written in, each in a script
-/// element (`super::in_script`).
-pub(super) fn compose(docs: &Docs, view: View) -> String {
+/// The page with the five documents and who the window acts as written
+/// in, each in a script element that holds data (`super::in_script`),
+/// and the nonce written on each script element that is run. The nonce
+/// is written where the shell has its place and nowhere else, so no
+/// text of a document carries it.
+pub(super) fn compose(docs: &Docs, view: View, showing: &Showing) -> String {
     let progress_page = parts(super::progress::PAGE);
     let map_page = parts(crate::map::PAGE);
     let backlog_page = parts(BACKLOG_PAGE);
@@ -149,6 +168,9 @@ pub(super) fn compose(docs: &Docs, view: View) -> String {
             ("/*METRICS_STYLE*/", metrics_page.style),
             ("/*STATES_STYLE*/", super::state_style::STATES),
             ("/*VIEW*/", view.as_str()),
+            ("/*NONCE*/", showing.nonce),
+            ("/*ACTS_AS*/", &in_script(&document(showing.acts_as))),
+            ("/*ACT*/", crate::act::SCRIPT),
             ("<!--PROGRESS_BODY-->", progress_page.body),
             ("<!--MAP_BODY-->", map_page.body),
             ("<!--BACKLOG_BODY-->", backlog_page.body),

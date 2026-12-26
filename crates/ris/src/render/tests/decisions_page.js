@@ -27,6 +27,38 @@ function __decisionsFilter(name, value) {
 // The control of the list `name`: `waiting` or `taken`.
 function __decisionsTab(name) { return document.getElementById("decisions-show-" + name); }
 
+// The controls of the decision shown, in order: each takes the decision
+// or is a step to taking it.
+function __decisionsControls() {
+  return __decisionsDetail().all().filter(function (e) {
+    return e.getAttribute("data-control") !== null && e.getAttribute("data-control") !== undefined;
+  });
+}
+
+// The control named `name` of the decision shown.
+function __decisionsControl(name) {
+  return __decisionsControls().filter(function (e) {
+    return e.getAttribute("data-control") === name;
+  })[0];
+}
+
+// What the view says the window answered, and whether as a refusal; the
+// controls of the decision shown, by name, those that cannot be pressed
+// and the one with the focus.
+function __decisionsActing() {
+  var acted = document.getElementById("decisions-acted");
+  var controls = __decisionsControls();
+  var name = function (e) { return e.getAttribute("data-control"); };
+  var focused = controls.filter(function (e) { return e === document.activeElement; });
+  return JSON.stringify({
+    acted: acted.textContent,
+    refused: acted.classList.contains("refused"),
+    controls: controls.map(name),
+    disabled: controls.filter(function (e) { return e.disabled; }).map(name),
+    focused: focused.length ? name(focused[0]) : null
+  });
+}
+
 // What a reader of the view sees, as JSON: the line at the top, what
 // the control of each list says and which of the lists it marks as
 // shown, whether the filters are hidden, the

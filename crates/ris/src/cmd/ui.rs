@@ -5,7 +5,10 @@
 //! window for its own document on a timer (`ris::follow`), and the
 //! window answers with the latest, which a follower keeps current
 //! (`ris::progress`, `ris::map_live`, and `ris::log_follower` for
-//! `ris::backlog`, `ris::decisions` and `ris::metrics_view`).
+//! `ris::backlog`, `ris::decisions` and `ris::metrics_view`). A view
+//! may also ask the window to do one of a fixed set of acts
+//! (`ris::act`), which the window's process does as the actor who
+//! opened it ([`act`]).
 //!
 //! The command starts the window as a process of its own, `ris` run
 //! again to hold it (`ris::ui`), waits until it is shown and gives the
@@ -49,7 +52,53 @@ pub(crate) fn start(p: &Project, actor: &Actor, view: View) -> Result<(), String
 pub(crate) fn hold(p: &Project, actor: &Actor, view: View) -> Result<Output, CliError> {
     ris::ui::may_start(actor, false, cfg!(feature = "window")).map_err(CliError::Other)?;
     // Why there is no window, where what started this reads it.
-    hold_window(p, view).inspect_err(|why| say(why.to_string().lines().next().unwrap_or("")))
+    hold_window(p, actor, view).inspect_err(|why| say(why.to_string().lines().next().unwrap_or("")))
+}
+
+/// Do what a page of the window asked in `asked`, in the project at
+/// `root`, as `actor`: the actor of the command that opened the window,
+/// read once then and never taken from a page. The answer is what the
+/// command that does the same says, or its refusal, as JSON
+/// (`ris::act::answer`). Each act is done by its command's own function,
+/// on the project opened for it, so the window does nothing the command
+/// line cannot and refuses what the command refuses, the actor included.
+/// Only a window calls it, so a ris built without one has it for its
+/// tests alone.
+#[cfg(any(feature = "window", test))]
+pub(crate) fn act(root: &std::path::Path, actor: &Actor, asked: &str) -> String {
+    ris::act::answer(
+        done(root, actor, asked)
+            .map(|said| said.text)
+            .map_err(|refusal| refusal.to_string()),
+    )
+}
+
+/// What the command that `asked` asks for gives, run as `actor` in the
+/// project at `root`.
+#[cfg(any(feature = "window", test))]
+fn done(root: &std::path::Path, actor: &Actor, asked: &str) -> Result<Output, CliError> {
+    let asked = ris::act::asked(asked).map_err(CliError::Other)?;
+    let p = Project::open(root)?;
+    match asked {
+        ris::act::Asked::Decide { decision, option } => {
+            super::decision::decide(&p, actor, decision, Some(option), None, "")
+        }
+    }
+}
+
+/// A nonce for one showing of the window's page: 128 bits from the
+/// operating system's random source, which nothing that writes the
+/// page's text can know, as letters and digits.
+#[cfg(feature = "window")]
+fn nonce() -> Result<String, CliError> {
+    let half = || {
+        getrandom::u64().map_err(|e| {
+            CliError::Other(format!(
+                "the operating system gave no random number for the page's nonce: {e}"
+            ))
+        })
+    };
+    Ok(format!("{:016x}{:016x}", half()?, half()?))
 }
 
 /// A line of output. A reader that has gone is not this command's
@@ -64,9 +113,10 @@ pub(super) fn say(line: &str) {
 
 /// Take the project's one window, open it on the work as it stands with
 /// a follower keeping each view's document current on a thread of its
-/// own, and stay until the window is closed.
+/// own, and stay until the window is closed. What a page asks the
+/// window to do is done as `actor` ([`act`]).
 #[cfg(feature = "window")]
-fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
+fn hold_window(p: &Project, actor: &Actor, view: View) -> Result<Output, CliError> {
     // Held until this process ends, however it ends.
     let Some(_lock) = ris::ui::take(&ris::ui::lock_file(p))? else {
         return Err(CliError::Other(ris::ui::ALREADY_OPEN.to_owned()));
@@ -97,6 +147,7 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
         follow_log(ris::decisions::follower(Project::open(&p.root)?));
     let (first_metrics, latest_metrics) =
         follow_log(ris::metrics_view::follower(Project::open(&p.root)?));
+    let nonce = nonce()?;
     let page = ris::render::work_page(
         &ris::render::Firsts {
             progress: &first,
@@ -106,11 +157,16 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
             metrics: &first_metrics,
         },
         view,
+        &ris::render::Showing {
+            nonce: &nonce,
+            acts_as: actor,
+        },
     );
-    let Err(why) = ris_window::show_live(
-        "ris",
+    let (root, actor) = (p.root.clone(), actor.clone());
+    let served = ris_window::Served {
         page,
-        vec![
+        nonce,
+        live: vec![
             ris_window::Live::new(&format!("/{}", ris::progress::ASKS), move || latest.get()),
             ris_window::Live::new(&format!("/{}", ris::map_live::ASKS), move || {
                 latest_map.get()
@@ -125,8 +181,12 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
                 latest_metrics.get()
             }),
         ],
-        || say(ris::map::SHOWN),
-    );
+        acts: vec![ris_window::Act::new(
+            &format!("/{}", ris::act::ASKS),
+            move |asked| act(&root, &actor, asked),
+        )],
+    };
+    let Err(why) = ris_window::show_live("ris", served, || say(ris::map::SHOWN));
     Err(CliError::Other(why))
 }
 
@@ -150,7 +210,7 @@ where
 
 /// `may_start` has refused a ris built without a window before this.
 #[cfg(not(feature = "window"))]
-fn hold_window(_: &Project, _: View) -> Result<Output, CliError> {
+fn hold_window(_: &Project, _: &Actor, _: View) -> Result<Output, CliError> {
     unreachable!("a ris built without a window is refused one before it holds one")
 }
 

@@ -19,6 +19,31 @@
 //! data through the web view, was not taken: what sends is the web view
 //! itself, which no test can hold without a window.
 //!
+//! A page that changes may also ask the program to do something: beside
+//! its documents, [`show_live`] serves a set of paths, each an [`Act`],
+//! and a request by `POST` for one, carrying what is asked in the header
+//! [`ASKED`], is answered with what the caller's function gives for it.
+//! Nothing else a page sends reaches the program. What is asked is in a
+//! header and not in the request's body because the library hands a
+//! body over on macOS and, as this crate builds it, not on Linux: wry
+//! 0.57.3, `src/webkitgtk/web_context.rs`, sets `body = Vec::new();`
+//! under `#[cfg(not(feature = "linux-body"))]`, and its `README.md`
+//! says of that feature "Enables body support of custom protocol
+//! request on Linux. Requires WebKit2GTK v2.40 or above." The method and
+//! the headers reach the handler on both: the same file copies
+//! `request.http_headers()` and `request.http_method()` into the
+//! request, and `src/wkwebview/class/url_scheme_handler.rs` does the
+//! same from `HTTPMethod` and `allHTTPHeaderFields` (all read
+//! 2026-12-26, in the library's source).
+//!
+//! Such a page is served with a content security policy ([`policy`]):
+//! the web view runs only the script elements that carry the nonce the
+//! caller made for this one showing of the page, so text a page puts
+//! into its markup is never run as code, and with it never asks for an
+//! act. No test opens a window, so what is tested is that the policy is
+//! sent and what it says; that the web view keeps to it is the web
+//! view's.
+//!
 //! The web view is the system's: WebKit on macOS, which is part of the
 //! system, and WebKitGTK on Linux, where building this crate needs the
 //! package `libwebkit2gtk-4.1-dev`.
@@ -32,8 +57,8 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
 use tao::window::WindowBuilder;
 use wry::WebViewBuilder;
-use wry::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use wry::http::{Request, Response, StatusCode};
+use wry::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName};
+use wry::http::{Method, Request, Response, StatusCode};
 
 /// The scheme the page is served under.
 pub const SCHEME: &str = "ris";
@@ -41,8 +66,44 @@ pub const SCHEME: &str = "ris";
 /// Where the web view finds the page.
 pub const URL: &str = "ris://localhost/";
 
+/// The header in which a request for an [`Act`] carries what is asked.
+pub const ASKED: &str = "ris-asked";
+
 /// What the web view is answered with.
 type Answer = Response<Cow<'static, [u8]>>;
+
+/// An answer with `status`, each of `headers` and `body`.
+fn answer(status: StatusCode, headers: &[(HeaderName, &str)], body: Vec<u8>) -> Answer {
+    headers
+        .iter()
+        .fold(
+            Response::builder().status(status),
+            |builder, (name, value)| builder.header(name, *value),
+        )
+        .body(Cow::Owned(body))
+        .expect("a status and headers of visible text make a response")
+}
+
+/// An answer in words, for a request that is given nothing else.
+fn refusal(status: StatusCode, why: &str) -> Answer {
+    answer(
+        status,
+        &[(CONTENT_TYPE, "text/plain; charset=utf-8")],
+        why.as_bytes().to_vec(),
+    )
+}
+
+/// An answer that is JSON, never to be kept by the web view.
+fn json(text: String) -> Answer {
+    answer(
+        StatusCode::OK,
+        &[
+            (CONTENT_TYPE, "application/json; charset=utf-8"),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        text.into_bytes(),
+    )
+}
 
 /// One document a page shown by [`show_live`] finds beside itself, as
 /// it is at each request: the path it is served at, and the function
@@ -73,47 +134,127 @@ impl Live {
     }
 }
 
+/// One thing a page shown by [`show_live`] may ask the program to do:
+/// the path it is asked for at, and the function that does it.
+pub struct Act {
+    path: String,
+    act: Box<dyn Fn(&str) -> String + Send + Sync>,
+}
+
+impl Act {
+    /// An act asked for at `path`, which begins with `/` as a request's
+    /// path does. `act` is given what the request asks, the text of its
+    /// header [`ASKED`], and gives the answer, which is sent as JSON.
+    ///
+    /// The function is the whole of what a page can have done: it reads
+    /// what is asked as the caller's own fixed set of acts and refuses
+    /// anything else in its answer.
+    pub fn new(path: &str, act: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
+        Self {
+            path: path.to_owned(),
+            act: Box::new(act),
+        }
+    }
+
+    /// The path the act is asked for at.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+/// What [`show_live`] serves: the page, the nonce its script elements
+/// carry, the documents it follows and the acts it may ask for.
+pub struct Served {
+    /// The page, self-contained.
+    pub page: String,
+    /// The nonce of this showing of the page, letters and digits that
+    /// nothing but the page's own script elements carries: made new for
+    /// each showing, from a source nothing that writes the page's text
+    /// can know.
+    pub nonce: String,
+    pub live: Vec<Live>,
+    pub acts: Vec<Act>,
+}
+
+/// The content security policy a page served with `nonce` is held by.
+/// Only a script element that carries the nonce is run: not one put
+/// into the page's markup later, not a handler written as an attribute,
+/// and no text made into code (`eval`), since nothing allows them. The
+/// page asks for nothing but what is served under its own scheme, loads
+/// nothing from anywhere, and sends no form. Its styles are its own,
+/// written in the page and set by its scripts.
+pub fn policy(nonce: &str) -> String {
+    format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; \
+         connect-src 'self' {SCHEME}:; base-uri 'none'; form-action 'none'"
+    )
+}
+
 /// The answer to one request from the web view: the page for the root
 /// path, and nothing for any other, since the page is self-contained.
 pub fn respond<T>(page: &str, request: &Request<T>) -> Answer {
-    let (status, kind, body) = if request.uri().path() == "/" {
-        (
+    if request.uri().path() == "/" {
+        answer(
             StatusCode::OK,
-            "text/html; charset=utf-8",
+            &[(CONTENT_TYPE, "text/html; charset=utf-8")],
             page.as_bytes().to_vec(),
         )
     } else {
-        (
-            StatusCode::NOT_FOUND,
-            "text/plain; charset=utf-8",
-            b"not found".to_vec(),
-        )
-    };
-    Response::builder()
-        .status(status)
-        .header(CONTENT_TYPE, kind)
-        .body(Cow::Owned(body))
-        .expect("a status and one fixed header make a response")
+        refusal(StatusCode::NOT_FOUND, "not found")
+    }
+}
+
+/// The answer to a request at the path of `act`: what its function
+/// gives for what the request asks, where the request is a `POST` that
+/// carries it in the header [`ASKED`]; and a refusal for any other, for
+/// which the function is not called. A request a page makes by naming
+/// an address alone (a link, an image, a document it follows) is a
+/// `GET` with no such header, so none of those is an act.
+fn acted<T>(act: &Act, request: &Request<T>) -> Answer {
+    if request.method() != Method::POST {
+        return refusal(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "an act is asked for by POST",
+        );
+    }
+    match request.headers().get(ASKED).map(|asked| asked.to_str()) {
+        Some(Ok(asked)) => json((act.act)(asked)),
+        _ => refusal(
+            StatusCode::BAD_REQUEST,
+            &format!("an act is asked for in the request's {ASKED} header, as visible text"),
+        ),
+    }
 }
 
 /// The answer to one request from the web view of a page that changes:
-/// for the path of one of `live`, what that document's function gives
-/// at that moment, as JSON and never to be kept by the web view; for
-/// anything else, what [`respond`] answers. A document's function is
-/// called once for each request for its path and for no other. The
-/// page's own path is always the page's, and of two documents at one
-/// path the first answers.
-pub fn respond_live<T>(page: &str, live: &[Live], request: &Request<T>) -> Answer {
+/// for the page's own path, the page, held by the [`policy`] of its
+/// nonce; for the path of one of `served.acts`, what that act answers
+/// (a `POST` that says what is asked; anything else is refused); for
+/// the path of one of `served.live`, what that document's function
+/// gives at that moment, as JSON and never to be kept by the web view;
+/// for anything else, what [`respond`] answers. A function is called
+/// once for each request for its path and for no other. The page's own
+/// path is always the page's, a path that is an act's is never a
+/// document's, and of two at one path the first answers.
+pub fn respond_live<T>(served: &Served, request: &Request<T>) -> Answer {
     let path = request.uri().path();
-    let Some(asked) = live.iter().find(|l| path != "/" && l.path == path) else {
-        return respond(page, request);
-    };
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(CONTENT_TYPE, "application/json; charset=utf-8")
-        .header(CACHE_CONTROL, "no-store")
-        .body(Cow::Owned((asked.data)().into_bytes()))
-        .expect("a status and two fixed headers make a response")
+    if path == "/" {
+        return answer(
+            StatusCode::OK,
+            &[
+                (CONTENT_TYPE, "text/html; charset=utf-8"),
+                (CONTENT_SECURITY_POLICY, &policy(&served.nonce)),
+            ],
+            served.page.as_bytes().to_vec(),
+        );
+    }
+    if let Some(act) = served.acts.iter().find(|a| a.path == path) {
+        return acted(act, request);
+    }
+    match served.live.iter().find(|l| l.path == path) {
+        Some(asked) => json((asked.data)()),
+        None => respond(&served.page, request),
+    }
 }
 
 /// Open a window titled `title` showing `page`, and stay until it is
@@ -128,20 +269,12 @@ pub fn show(title: &str, page: String, shown: impl FnOnce()) -> Result<Infallibl
 }
 
 /// As [`show`], for a page that changes while it is open: the page is
-/// also answered at the path of each of `live` with what that document
-/// is at that moment, each time it asks.
-pub fn show_live(
-    title: &str,
-    page: String,
-    live: Vec<Live>,
-    shown: impl FnOnce(),
-) -> Result<Infallible, String> {
-    let page: Arc<str> = page.into();
-    open(
-        title,
-        move |request| respond_live(&page, &live, request),
-        shown,
-    )
+/// held by the policy of its nonce, is also answered at the path of
+/// each of its documents with what that document is at that moment,
+/// each time it asks, and has each of its acts done when it asks for it
+/// ([`respond_live`]).
+pub fn show_live(title: &str, served: Served, shown: impl FnOnce()) -> Result<Infallible, String> {
+    open(title, move |request| respond_live(&served, request), shown)
 }
 
 /// Open the window and its web view, with `answer` answering every

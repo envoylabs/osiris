@@ -146,14 +146,14 @@ pub(crate) fn with(
 /// The page's parts: its markup up to the element with the id
 /// `data_id` that holds the document, which it includes, the document
 /// as the page embeds it, and the script that draws it (the page's last
-/// script element).
+/// script element, whatever its tag carries).
 pub(crate) fn parts<'a>(html: &'a str, data_id: &str) -> (&'a str, &'a str, &'a str) {
     let open = format!("<script id=\"{data_id}\" type=\"application/json\">");
     let data_at = html.find(&open).expect("the data element");
     let data = &html[data_at + open.len()..];
     let data = &data[..data.find("</script>").unwrap()];
-    let script_at = html.rfind("<script>").expect("the page's script") + "<script>".len();
-    let script = &html[script_at..];
+    let script = &html[html.rfind("<script").expect("the page's script")..];
+    let script = &script[script.find('>').expect("the script's tag is closed") + 1..];
     let script = &script[..script.find("</script>").unwrap()];
     (&html[..data_at + open.len()], data, script)
 }
