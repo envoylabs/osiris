@@ -14,6 +14,18 @@ pub(crate) fn seat(name: &str) -> Actor {
     Actor::Agent(AgentName(name.to_owned()))
 }
 
+/// What `ris --json show <id>` gives of `id` in `p`, read by the person.
+pub(crate) fn shown(p: &Project, id: &str) -> serde_json::Value {
+    ris::render::show(
+        &p.load().unwrap(),
+        id,
+        &Actor::Person,
+        ris::style::Styling::PLAIN,
+    )
+    .unwrap()
+    .json
+}
+
 /// The error of a command the test expects to be refused.
 pub(crate) fn error(result: Result<Output, CliError>) -> CliError {
     match result {

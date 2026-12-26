@@ -120,7 +120,8 @@ fn listed(p: &Project) -> (Vec<String>, Vec<String>) {
 /// A decision taken in the window by an option with a reason, or by an
 /// answer of the person's own with one, is taken as `ris decide --choose
 /// --reason` or `--other --reason` takes it, as the person, with the
-/// words the command says; and the next document of the Decisions view
+/// words the command says, recording the reason and the person's own
+/// answer as the command records them; and the next document of the Decisions view
 /// lists it as taken and not as waiting.
 #[test]
 fn the_window_takes_an_answer_with_a_reason_as_the_command_does() {
@@ -170,6 +171,14 @@ fn the_window_takes_an_answer_with_a_reason_as_the_command_does() {
         );
         let taken_by_command = &by_command.load().unwrap().state.decisions[&DecisionId(1)];
         assert_eq!(d.state, taken_by_command.state, "{name}");
+        // The reason and an answer of the person's own are in the taking
+        // event's text, which the state does not hold: the record `ris
+        // show` gives holds them, and is the command's.
+        let record = own::shown(&p, "D-1");
+        assert_eq!(record["rationale"], "it lasts", "{name}: {record}");
+        assert_eq!(record["options"], json!(["first", "second"]), "{name}");
+        assert_eq!(record["other"], json!(other), "{name}: {record}");
+        assert_eq!(record, own::shown(&by_command, "D-1"), "{name}");
         assert_eq!(listed(&p), (vec![], vec!["D-1".to_owned()]), "{name}");
         for p in [by_command, p] {
             std::fs::remove_dir_all(&p.root).unwrap();

@@ -11,7 +11,7 @@ use ris_core::ids::{Actor, AgentName, DecisionId, ItemId};
 use ris_core::primitives::DecisionClass;
 
 use super::points;
-use crate::cmd::own::{self, add, open, run};
+use crate::cmd::own::{self, add, open, run, shown};
 
 /// heron raises a substantive decision about no item, with options
 /// `first` and `second`, recommending the first.
@@ -37,13 +37,6 @@ fn raise_about(p: &Project, about: Option<ItemId>, question: &str) {
             rationale: p.text("rationale", "").unwrap(),
         },
     );
-}
-
-/// The decision `id` as `ris --json show` gives it.
-fn shown(p: &Project, id: &str) -> serde_json::Value {
-    ris::render::show(&p.load().unwrap(), id, &Actor::Person, Styling::PLAIN)
-        .unwrap()
-        .json
 }
 
 /// The walk of the queue by `actor` with `typed` as stdin's lines: what
