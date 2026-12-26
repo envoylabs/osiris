@@ -115,14 +115,6 @@
   // The rows a reader can focus, by phase id, as last drawn.
   var rows = {};
 
-  var el = function (tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) { e.className = cls; }
-    if (text !== undefined) { e.textContent = text; }
-    return e;
-  };
-  var add = function (parent, child) { parent.appendChild(child); return child; };
-
   // When the document was built, as every view says it (`drawBuilt`).
   var built = function (doc) {
     drawBuilt(document.getElementById("metrics-built"), doc);

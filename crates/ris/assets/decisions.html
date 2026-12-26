@@ -238,13 +238,6 @@
   // again only when the document changes them.
   var drawnChoices = {};
 
-  var el = function (tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) { e.className = cls; }
-    if (text !== undefined) { e.textContent = text; }
-    return e;
-  };
-  var add = function (parent, child) { parent.appendChild(child); return child; };
   var pad = function (n) { return (n < 10 ? "0" : "") + n; };
   // A time in the log, as the reader's clock shows it; the log says 0
   // for a time it does not know.

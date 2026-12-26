@@ -102,10 +102,12 @@ const METRICS_PAGE: &str = include_str!("../../assets/metrics.html");
 /// in the map page's style, which the shell holds beside it.
 const LEAP_PAGE: &str = include_str!("../../assets/leap.html");
 
-/// What the views' scripts share (`view.js`): the line that says when a
-/// document was built, the parts of the page's address a view keeps,
-/// and the keys a view takes and steps through its list by.
-const SHARED: &str = include_str!("../../assets/view.js");
+/// What the views' scripts share (`view.js`): the making and placing of
+/// an element, the line that says when a document was built, the parts
+/// of the page's address a view keeps, and the keys a view takes and
+/// steps through its list by. The progress page written on its own
+/// carries it too (`super::progress`).
+pub(super) const SHARED: &str = include_str!("../../assets/view.js");
 
 /// The first document of each view of the page.
 pub struct Firsts<'a> {

@@ -160,14 +160,6 @@
   // The part of the page's address that names the place shown.
   var ADDRESSED = "leap_place";
 
-  var el = function (tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) { e.className = cls; }
-    if (text !== undefined) { e.textContent = text; }
-    return e;
-  };
-  var add = function (parent, child) { parent.appendChild(child); return child; };
-
   // The places of the leap shown, each by its number, in their order.
   var numbers = function () {
     return current.leap ? current.leap.places.map(function (p) { return String(p.place); }) : [];

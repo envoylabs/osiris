@@ -113,6 +113,7 @@
 <main id="page" aria-label="The progress of the work"></main>
 <script id="progress-data" type="application/json">/*DATA*/</script>
 <script>/*FOLLOW*/</script>
+<script>/*SHARED*/</script>
 <script>
 (function () {
   "use strict";
@@ -129,13 +130,6 @@
   // The tree's rows a reader can focus, by item id, as last drawn.
   var focusable = {};
 
-  var el = function (tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) { e.className = cls; }
-    if (text !== undefined) { e.textContent = text; }
-    return e;
-  };
-  var add = function (parent, child) { parent.appendChild(child); return child; };
   var section = function (id, heading) {
     var s = el("section");
     s.setAttribute("id", id);
@@ -273,9 +267,6 @@
     });
     return Boolean(opened[key]);
   };
-
-  // Who sent or did something: the seat, or the person.
-  var who = function (actor) { return actor.kind === "person" ? "the person" : actor.seat; };
 
   // A decision about an item, as a row that opens on its options, and
   // once taken on its answer and rationale.

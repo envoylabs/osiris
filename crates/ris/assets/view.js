@@ -1,8 +1,27 @@
-// What the views of the window's page share: the line that says when a
-// view's document was built, the parts of the page's address a view
-// keeps, the keys a view takes and steps through its list by, and who
-// the window acts as for a view that asks it to. Each is stated here
-// once, and a view's own script calls it.
+// What the views of the window's page share: the making of an element
+// and its placing in another, the line that says when a view's document
+// was built, the parts of the page's address a view keeps, the keys a
+// view takes and steps through its list by, and who the window acts as
+// for a view that asks it to. Each is stated here once, and a view's
+// own script calls it. The progress page, written on its own as well as
+// in the window, carries this script there too.
+
+// A new element of the kind `tag`, of the class `cls` where it is given
+// one, holding the text `text` where there is any. It is put in nothing.
+function el(tag, cls, text) {
+  "use strict";
+  var e = document.createElement(tag);
+  if (cls) { e.className = cls; }
+  if (text !== undefined) { e.textContent = text; }
+  return e;
+}
+
+// `child`, put last in `parent`.
+function add(parent, child) {
+  "use strict";
+  parent.appendChild(child);
+  return child;
+}
 
 // When the document `doc` was built, by the reader's clock, written in
 // the element `p`: marked when the document is older than a following

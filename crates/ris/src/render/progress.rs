@@ -87,8 +87,9 @@ pub fn progress(
 }
 
 /// The progress page's template: the script that asks the window for
-/// each later document goes in at `/*FOLLOW*/`, the colours of the
-/// states at `/*STATES*/`, and the first document at `/*DATA*/`.
+/// each later document goes in at `/*FOLLOW*/`, what the views share
+/// (`super::work::SHARED`) at `/*SHARED*/`, the colours of the states
+/// at `/*STATES*/`, and the first document at `/*DATA*/`.
 pub(super) const PAGE: &str = include_str!("../../assets/progress.html");
 
 /// The progress page, self-contained, with `doc` as its first document.
@@ -99,13 +100,14 @@ pub fn progress_page(doc: &schema::Progress) -> String {
     embed(&super::document(doc))
 }
 
-/// The page with the states' colours, the following script and `doc`
-/// written in: the document last, so no text in it is taken for
+/// The page with the states' colours, the following script, what the
+/// views share and `doc` written in: the document last, so no text in it is taken for
 /// another's place; the document whole, in a script element
 /// (`super::in_script`).
 fn embed(doc: &serde_json::Value) -> String {
     PAGE.replacen("/*STATES*/", super::state_style::STATES, 1)
         .replacen("/*FOLLOW*/", crate::follow::SCRIPT, 1)
+        .replacen("/*SHARED*/", super::work::SHARED, 1)
         .replacen("/*DATA*/", &super::in_script(doc), 1)
 }
 

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::page_stand_in::{Page, parts, set, with};
 use crate::progress::STALE_AFTER;
+use crate::render::work::SHARED;
 use crate::written::{at_checks, running_test};
 
 /// The progress page's helpers for the stand-in.
@@ -21,11 +22,22 @@ const HELPERS: &str = include_str!("progress_page.js");
 const DATA: &str = "progress-data";
 
 /// The page with `doc` as its first document, its script replaced by
-/// `change` of it.
+/// `change` of it. The stand-in runs only the page's last script, so
+/// what the views share, which the page carries in a script of its own
+/// (`the_page_carries_what_the_views_share`), is loaded before it.
 fn run_with(doc: &Value, change: &dyn Fn(&str) -> String) -> Result<Page, String> {
     let html = embed(doc);
     let (_, _, script) = parts(&html, DATA);
-    Page::run(&html, DATA, HELPERS, &change(script))
+    Page::run(&html, DATA, &format!("{SHARED}{HELPERS}"), &change(script))
+}
+
+/// The page written on its own carries what the views share, once, in a
+/// script element of its own.
+#[test]
+fn the_page_carries_what_the_views_share() {
+    let html = embed(&first());
+    assert_eq!(html.matches(SHARED).count(), 1);
+    assert!(html.contains(&format!("<script>{SHARED}</script>")));
 }
 
 /// The page with `doc` as its first document.
@@ -865,7 +877,7 @@ fn the_page_hands_its_one_function_to_the_following_script() {
                 function follow(asks, draw, every) {\n\
                   __followed = { asks: asks, draw: draw, every: every };\n\
                 }\n";
-    let page = Page::run(&html, DATA, &format!("{HELPERS}{stub}"), script)
+    let page = Page::run(&html, DATA, &format!("{SHARED}{HELPERS}{stub}"), script)
         .unwrap_or_else(|e| panic!("the script threw: {e}"));
     assert_eq!(
         page.eval("String(__followed.draw === window.showProgress)")
