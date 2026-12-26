@@ -58,7 +58,17 @@ pub fn of_survey(
 ) -> LeapDrawn {
     let changes: Vec<_> = drawn
         .iter()
-        .map(|place| blamed(p, l, &survey.tip, place))
+        .map(|place| {
+            crate::blame::last_changed(
+                l,
+                &p.work,
+                Some(&survey.tip),
+                &place.path,
+                place.start..=place.end,
+            )
+            .ok()
+            .flatten()
+        })
         .collect();
     LeapDrawn {
         phase,
@@ -66,23 +76,6 @@ pub fn of_survey(
         commit: survey.tip.clone(),
         places: places(l, survey, drawn, &changes),
     }
-}
-
-/// The commit at `tip` that last changed one of the lines of `place`,
-/// and the merged item whose work it is; `None` where git blames none.
-fn blamed(p: &Project, l: &Loaded, tip: &str, place: &Place) -> Option<(String, Option<ItemId>)> {
-    let lines = format!("{},{}", place.start, place.end);
-    let blame = crate::git::git(
-        &p.work,
-        &["blame", "--porcelain", "-L", &lines, tip, "--", &place.path],
-    )
-    .ok()?;
-    let commit = latest_blamed(&blame)?;
-    let named = crate::checks::commit_message(&p.work, commit)
-        .ok()
-        .and_then(|message| crate::checks::named_item(&message));
-    let item = crate::checks::item_of_commit(l, commit, named);
-    Some((commit.to_owned(), item))
 }
 
 /// The colours of the code of `places`, by path, as the map's document
@@ -286,41 +279,6 @@ fn answers(l: &Loaded) -> impl Iterator<Item = (u64, PhaseId, usize, Said)> + '_
         }
         _ => None,
     })
-}
-
-/// The commit `git blame --porcelain` output names with the latest
-/// committer time: the last to change any of the lines blamed. `None`
-/// where it names none, or only lines not committed yet, which blame
-/// gives as a commit of zeros.
-pub fn latest_blamed(blame: &str) -> Option<&str> {
-    let lines: Vec<&str> = blame.lines().collect();
-    // The time is in the group of the commit's first line blamed, which
-    // its header opens.
-    lines
-        .iter()
-        .enumerate()
-        .filter_map(|(at, line)| {
-            let time = line
-                .strip_prefix("committer-time ")?
-                .trim()
-                .parse::<u64>()
-                .ok()?;
-            let commit = lines[..at].iter().rev().find_map(|l| blame_header(l))?;
-            Some((commit, time))
-        })
-        .filter(|(c, _)| !c.bytes().all(|b| b == b'0'))
-        .max_by_key(|(_, time)| *time)
-        .map(|(c, _)| c)
-}
-
-/// The commit a line of `git blame --porcelain` opens a group with, or
-/// `None` for any other line. A line of the file itself follows a tab,
-/// and is never a header.
-fn blame_header(line: &str) -> Option<&str> {
-    (!line.starts_with('\t'))
-        .then(|| line.split_whitespace().next())
-        .flatten()
-        .filter(|w| matches!(w.len(), 40 | 64) && w.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// How many leaps the person drew in `phase`, the places they drew, the

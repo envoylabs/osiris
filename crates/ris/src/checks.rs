@@ -246,6 +246,14 @@ pub fn named_item(message: &str) -> Option<ItemId> {
     }
 }
 
+/// The item `commit`'s message in `dir` names ([`named_item`]), or
+/// `None` where git gives no message.
+pub fn item_named_at(dir: &Path, commit: &str) -> Option<ItemId> {
+    commit_message(dir, commit)
+        .ok()
+        .and_then(|message| named_item(&message))
+}
+
 /// The item whose work `commit` is: the item the log records as merged
 /// at it, or else the item its message names (`named`, by
 /// [`named_item`]), where that item is merged. A message naming an item
