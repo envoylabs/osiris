@@ -1126,6 +1126,7 @@ fn checkpoint_outcome(
         Ok(made) => Some(Checkpointed::Made {
             commit: CommitHash(made.commit),
             left_unmerged: made.left_unmerged,
+            keeps: made.keeps.map(CommitHash),
         }),
         Err(not) => [not.why(), not.plain().to_owned()]
             .iter()

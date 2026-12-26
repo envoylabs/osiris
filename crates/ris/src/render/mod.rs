@@ -375,9 +375,15 @@ enum Note {
 /// it on (`passed`): from which seat and when, the reset of its limit,
 /// the check runs recorded for it until then, the files its checkpoint
 /// changes, the last of the seat's own words, and how to build on the
-/// checkpoint. For `Note::Brief`, at most [`PASSED_ON_FILES`] files and
+/// checkpoint that stands for it (`checkpoint`). For `Note::Brief`, at most [`PASSED_ON_FILES`] files and
 /// the start of the words, with where to read the rest.
-fn passed_on_lines(passed: &schema::PassedOn, i: &Item, note: Note) -> String {
+fn passed_on_lines(
+    passed: &schema::PassedOn,
+    checkpoint: Option<&schema::Checkpoint>,
+    i: &Item,
+    note: Note,
+) -> String {
+    let keeps = checkpoint.and_then(|c| c.keeps.as_ref());
     let in_full = format!(" (in full: ris show {})", i.id);
     let files = match &passed.files {
         None => "not recorded".to_owned(),
@@ -409,7 +415,10 @@ fn passed_on_lines(passed: &schema::PassedOn, i: &Item, note: Note) -> String {
         crate::status::clock(passed.at),
         crate::pass_on::reset_said(passed),
         crate::pass_on::checks_said(passed, &i.check_runs),
-        crate::pass_on::build_on(&crate::checkpoint::branch(i.id)),
+        crate::pass_on::build_on(
+            &crate::checkpoint::branch(i.id),
+            keeps.map(|k| k.0.as_str())
+        ),
     )
 }
 

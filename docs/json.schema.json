@@ -1301,6 +1301,17 @@
         "item": {
           "$ref": "#/$defs/ItemId"
         },
+        "keeps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommitHash"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The checkpoint of the item made before this one, where the commit\nkeeps it as its second parent: the commit's own tree holds that\none's work only where the seat had taken it in. Left out where it\nkeeps none."
+        },
         "left_unmerged": {
           "description": "The seat's worktree held an unfinished rebase or unmerged paths,\nwhich stay there: the commit holds what the seat's branch held\nand nothing of the worktree. False where it holds the worktree's\nchanged and new files.",
           "type": "boolean"
@@ -9426,7 +9437,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "ris kept the work `seat` left unfinished when its run ended on its\nagent tool's usage limit while it held `item`: `commit`, which ris\nmade and which is no item's commit, at the tip of the branch\nnamed for the item. It holds what the seat had committed and the\nchanged and new files of its worktree; with `left_unmerged`, the\nworktree held an unfinished rebase or unmerged paths, which stay\nthere, and the commit holds only what the seat's branch held. The\nlatest for an item stands, until the item merges, is retired or is\nsuperseded.",
+          "description": "ris kept the work `seat` left unfinished when its run ended on its\nagent tool's usage limit while it held `item`: `commit`, which ris\nmade and which is no item's commit, at the tip of the branch\nnamed for the item. It holds what the seat had committed and the\nchanged and new files of its worktree; with `left_unmerged`, the\nworktree held an unfinished rebase or unmerged paths, which stay\nthere, and the commit holds only what the seat's branch held. The\nlatest for an item stands, until the item merges, is retired or is\nsuperseded. `keeps` is the checkpoint of the item made before it,\nwhere `commit` has that one as its second parent: the commit's own\ntree holds that one's work only where `seat` had taken it in. It\nis left out where the commit keeps none, as an event written\nbefore the key existed has none.",
           "properties": {
             "commit": {
               "$ref": "#/$defs/CommitHash"
@@ -9437,6 +9448,16 @@
             },
             "item": {
               "$ref": "#/$defs/ItemId"
+            },
+            "keeps": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CommitHash"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "left_unmerged": {
               "type": "boolean"

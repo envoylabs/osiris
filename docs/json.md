@@ -286,7 +286,7 @@ is `plugins and MCP servers: not named in this tool's output`.
   `messages_left_out`, how many older ones it left out. It carries
   `checkpoint`, the checkpoint that stands for the item, as `ris
   status` gives one (`item`, `branch`, `seat`, `commit`,
-  `left_unmerged`), or null where none does; `ris show I-n` carries
+  `left_unmerged`, `keeps`), or null where none does; `ris show I-n` carries
   the same under `checkpoint`, left out where none does. It carries
   `passed_on`, where ris last passed the item on from a seat stopped
   on a usage limit and it has not merged since: `from`, the seat; `at`,
@@ -432,7 +432,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   `commit` and `left_unmerged` (true where the seat's worktree held an
   unfinished rebase or unmerged paths, which stay there, so that the
   commit holds what the seat's branch held and nothing of the
-  worktree); `checkpoints_refused`, the items it has in hand of which
+  worktree), and `keeps`, the commit of the checkpoint of the item made
+  before it, where this one has that one as its second parent, so that
+  its own tree holds that one's work only where the seat had taken it
+  in, left out where it keeps none; `checkpoints_refused`, the items it has in hand of which
   the latest attempt at a checkpoint made none, each with `item` and
   `why`, empty where there is none; `runner`, the name of the runner adapter the seat's next run
   uses (`claude` or `codex`); `model`, the
@@ -804,7 +807,9 @@ is `plugins and MCP servers: not named in this tool's output`.
   `seat`, `commit`, the commit ris made of the seat's unfinished work
   at the tip of the branch `checkpoint/I-n`, and `left_unmerged`, true
   where the worktree held an unfinished rebase or unmerged paths,
-  which the commit leaves there) or `checkpoint_refused` (`item`,
+  which the commit leaves there, and `keeps`, the commit of the
+  checkpoint of the item made before it, where `commit` has that one as
+  its second parent, left out where it keeps none) or `checkpoint_refused` (`item`,
   `seat`, and in its text `why` none was made); after those, where
   `[runner] pass_on_after` gives a length that the limit's reset is
   further off than, or the reset is not known, and every item the seat

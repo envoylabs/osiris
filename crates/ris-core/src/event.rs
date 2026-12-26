@@ -381,12 +381,18 @@ pub enum Structure {
     /// worktree held an unfinished rebase or unmerged paths, which stay
     /// there, and the commit holds only what the seat's branch held. The
     /// latest for an item stands, until the item merges, is retired or is
-    /// superseded.
+    /// superseded. `keeps` is the checkpoint of the item made before it,
+    /// where `commit` has that one as its second parent: the commit's own
+    /// tree holds that one's work only where `seat` had taken it in. It
+    /// is left out where the commit keeps none, as an event written
+    /// before the key existed has none.
     CheckpointMade {
         item: ItemId,
         seat: AgentName,
         commit: CommitHash,
         left_unmerged: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keeps: Option<CommitHash>,
     },
     /// ris made no checkpoint of the work `seat` left unfinished on
     /// `item` when its run ended on a usage limit: the text part carries

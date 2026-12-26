@@ -9,7 +9,7 @@ use ris_core::ids::{Actor, CheckId, CommitHash, EvidenceId, Hash, ItemId};
 use ris_core::primitives::ItemState;
 use ris_core::text::Policy;
 
-use super::{due, files, handoff, put_back, standing};
+use super::{due, files, handoff, put_back, standing, takes_in};
 use crate::config::PassOnAfter;
 use crate::git::{current_branch, git, head};
 use crate::runner::RunEnd;
@@ -52,9 +52,16 @@ fn checkpoint(outcome: Checkpointed) -> Command {
 
 /// A checkpoint of rook's work on I-1, holding its worktree whole or not.
 fn made(left_unmerged: bool) -> Command {
+    made_keeping(left_unmerged, None)
+}
+
+/// A checkpoint of rook's work on I-1 that keeps the checkpoint `keeps`,
+/// made before it, as its second parent.
+fn made_keeping(left_unmerged: bool, keeps: Option<&str>) -> Command {
     checkpoint(Checkpointed::Made {
         commit: CommitHash("0123456789abcdef".to_owned()),
         left_unmerged,
+        keeps: keeps.map(|k| CommitHash(k.to_owned())),
     })
 }
 
@@ -262,6 +269,55 @@ fn the_brief_of_a_passed_on_item_gives_the_note_of_where_it_stood() {
         .expect("the item is shown");
     assert!(!shown.text.contains("passed on"), "{}", shown.text);
     assert!(shown.json.get("passed_on").is_none(), "{}", shown.json);
+}
+
+/// Where the checkpoint of a passed-on item keeps the one made before
+/// it, the brief and `ris show` say after the squash that it leaves that
+/// one's work out, with the command that takes it in as well. The
+/// commands are those `takes_in` gives.
+#[test]
+fn the_brief_of_a_passed_on_item_gives_the_command_for_a_kept_checkpoint() {
+    let keeps = "fedcba9876543210";
+    let l = written::after(
+        written::loaded(running()),
+        [
+            made_keeping(false, Some(keeps)),
+            passed(None, None, None),
+            written::claim(1, "kite"),
+        ],
+    );
+    let line = "\n    to build on it: `git merge --squash checkpoint/I-1` puts its work in your \
+                worktree uncommitted; the item still lands as one commit of yours; that squash \
+                leaves out the work of the earlier checkpoint it keeps where the branch's tip \
+                does not hold it, and `git merge --squash --autostash fedcba987654`, run after \
+                it, puts that work there too\n";
+    let (text, _) = crate::render::brief::brief(
+        &l,
+        ItemId(1),
+        &written::agent("kite"),
+        "builder",
+        &crate::render::brief::Rules {
+            path: None,
+            content: "",
+        },
+    );
+    assert!(format!("{text}\n").contains(line), "{text}");
+    let shown = crate::render::show(&l, "I-1", &Actor::Person, crate::style::Styling::PLAIN)
+        .expect("the item is shown");
+    assert!(format!("{}\n", shown.text).contains(line), "{}", shown.text);
+
+    let words = |command: &[&str]| command.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        takes_in("checkpoint/I-1", Some(keeps)),
+        [
+            words(&["merge", "--squash", "checkpoint/I-1"]),
+            words(&["merge", "--squash", "--autostash", "fedcba987654"]),
+        ]
+    );
+    assert_eq!(
+        takes_in("checkpoint/I-1", None),
+        [words(&["merge", "--squash", "checkpoint/I-1"])]
+    );
 }
 
 /// The brief names at most so many files, with where to read the rest.

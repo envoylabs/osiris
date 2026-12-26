@@ -29,6 +29,18 @@ fn limit() -> RunEnd {
 /// The record of a checkpoint of I-<item> made at `commit` of `seat`'s
 /// work, as whoever starts the seats records it.
 fn made(item: u32, seat: &str, commit: &str, left_unmerged: bool) -> Command {
+    made_keeping(item, seat, commit, left_unmerged, None)
+}
+
+/// The record of a checkpoint as [`made`] gives it, which keeps the
+/// checkpoint `keeps`, made before it, as its second parent.
+fn made_keeping(
+    item: u32,
+    seat: &str,
+    commit: &str,
+    left_unmerged: bool,
+    keeps: Option<&str>,
+) -> Command {
     Command::Checkpoint {
         item: ItemId(item),
         seat: written::seat(seat),
@@ -36,6 +48,7 @@ fn made(item: u32, seat: &str, commit: &str, left_unmerged: bool) -> Command {
         outcome: Checkpointed::Made {
             commit: CommitHash(commit.to_owned()),
             left_unmerged,
+            keeps: keeps.map(|k| CommitHash(k.to_owned())),
         },
     }
 }
@@ -129,6 +142,7 @@ fn the_latest_checkpoint_stands_until_the_item_merges() {
         seat: rook.clone(),
         commit: CommitHash(commit.to_owned()),
         left_unmerged,
+        keeps: None,
     };
     let none = written::loaded(claimed());
     assert_eq!(standing(&none, item), None);
@@ -253,6 +267,65 @@ fn the_brief_and_show_name_the_branch_and_the_seat_it_came_from() {
     assert!(shown.json.get("checkpoint").is_none(), "{}", shown.json);
 }
 
+/// A checkpoint that keeps the one made before it stands with that
+/// commit, and the brief and `ris show` say so after what it holds: that
+/// it is the second parent, and that the checkpoint holds its work only
+/// where its seat had taken it in. One that keeps none says nothing of
+/// it, in the text or as data.
+#[test]
+fn a_checkpoint_that_keeps_an_earlier_one_says_which() {
+    let l = written::after(
+        written::loaded(claimed()),
+        [
+            made(1, "rook", "aaaaaaaaaaaaaaaa", false),
+            made_keeping(
+                1,
+                "wren",
+                "0123456789abcdef",
+                false,
+                Some("fedcba9876543210"),
+            ),
+        ],
+    );
+    let stands = standing(&l, ItemId(1)).expect("the later one stands");
+    assert_eq!(
+        stands.keeps,
+        Some(CommitHash("fedcba9876543210".to_owned()))
+    );
+    assert_eq!(
+        said(&stands),
+        "branch checkpoint/I-1 (0123456789ab) holds the work wren left unfinished when its run \
+         ended on a usage limit: what it had committed, and the changed and new files of its \
+         worktree; it keeps the checkpoint made before it, fedcba987654, as its second parent, \
+         and holds that one's work only where wren had taken it in"
+    );
+    let shown = crate::render::show(&l, "I-1", &Actor::Person, crate::style::Styling::PLAIN)
+        .expect("the item is shown");
+    assert!(
+        shown
+            .text
+            .contains(&format!("  checkpoint: {}\n", said(&stands))),
+        "{}",
+        shown.text
+    );
+    assert_eq!(shown.json["checkpoint"]["keeps"], "fedcba9876543210");
+
+    let alone = written::after(
+        written::loaded(claimed()),
+        [made(1, "rook", "0123456789abcdef", false)],
+    );
+    let stands = standing(&alone, ItemId(1)).expect("it stands");
+    assert_eq!(stands.keeps, None);
+    assert!(!said(&stands).contains("keeps"), "{}", said(&stands));
+    let shown = crate::render::show(&alone, "I-1", &Actor::Person, crate::style::Styling::PLAIN)
+        .expect("the item is shown");
+    assert!(
+        shown.json["checkpoint"].get("keeps").is_none(),
+        "{}",
+        shown.json
+    );
+}
+
 /// A checkpoint that left an unfinished rebase where it was says what
 /// it holds and what it left.
 #[test]
@@ -263,6 +336,7 @@ fn a_checkpoint_that_left_unmerged_paths_says_what_it_holds() {
         seat: written::seat("rook"),
         commit: CommitHash("0123456789abcdef".to_owned()),
         left_unmerged: true,
+        keeps: None,
     };
     assert_eq!(
         said(&c),
@@ -623,28 +697,19 @@ fn a_later_checkpoint_from_another_seat_keeps_the_earlier_one_reachable() {
     let item = ItemId(1);
     write(&first, "a.txt", "one\n");
     let base = commit_all(&first, "base");
-    let second = crate::scratch::dir("checkpoint-passed-second");
-    ok(
-        &first,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "second",
-            &second.to_string_lossy(),
-            &base,
-        ],
-    );
+    let second = worktree(&first, "passed-second", &base);
 
     write(&first, "a.txt", "the first seat's work\n");
     let earlier = make(&first, item, "rook", &Policy::default()).expect("the first is made");
     ok(&first, &["reset", "-q", "--hard"]);
 
+    assert_eq!(earlier.keeps, None);
+
     write(&second, "b.txt", "the second seat's work\n");
     let later = make(&second, item, "wren", &Policy::default()).expect("the second is made");
     let tip = branch_tip(&first, &branch(item)).expect("the item's branch is there");
     assert_eq!(tip, later.commit);
+    assert_eq!(later.keeps.as_ref(), Some(&earlier.commit));
     assert!(crate::git::is_ancestor(&first, &earlier.commit, &tip));
     assert_eq!(ok(&first, &["rev-parse", &format!("{tip}^")]), base);
     assert_eq!(
@@ -673,6 +738,7 @@ fn a_later_checkpoint_from_another_seat_keeps_the_earlier_one_reachable() {
     );
     write(&second, "b.txt", "more of the second seat's work\n");
     let third = make(&second, item, "wren", &Policy::default()).expect("the third is made");
+    assert_eq!(third.keeps, None);
     assert!(crate::git::is_ancestor(
         &first,
         &later.commit,
@@ -693,10 +759,114 @@ fn a_later_checkpoint_from_another_seat_keeps_the_earlier_one_reachable() {
     let said = crate::checks::commit_message(&first, &third.commit).expect("it has a message");
     assert_eq!(said.trim(), message(item, "wren", false, None));
 
+    removed(&first, &[&second]);
+}
+
+/// A worktree of the repository `of`, as another seat's, on a branch of
+/// its own named `name` that starts at `base`.
+fn worktree(of: &Path, name: &str, base: &str) -> PathBuf {
+    let dir = crate::scratch::dir(&format!("checkpoint-{name}"));
     ok(
-        &first,
-        &["worktree", "remove", "--force", &second.to_string_lossy()],
+        of,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            name,
+            &dir.to_string_lossy(),
+            base,
+        ],
     );
-    std::fs::remove_dir_all(&first).expect("the test's directory is removed");
-    let _ = std::fs::remove_dir_all(&second);
+    dir
+}
+
+/// Remove the repository `of` with its `worktrees`.
+fn removed(of: &Path, worktrees: &[&Path]) {
+    for dir in worktrees {
+        ok(
+            of,
+            &["worktree", "remove", "--force", &dir.to_string_lossy()],
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    std::fs::remove_dir_all(of).expect("the test's directory is removed");
+}
+
+/// What `file` holds in `dir`, or `None` where it is not there.
+fn held(dir: &Path, file: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(file)).ok()
+}
+
+/// The commands a passed-on item's brief gives leave the work of both
+/// seats in the worktree of the seat that follows them, where the
+/// standing checkpoint keeps an earlier one it does not hold. The first
+/// seat's work is a commit and a file of its worktree, and its worktree
+/// is put back after its checkpoint, as a passing-on does; the second
+/// seat makes its checkpoint without taking the first's in. A third
+/// seat's squash of the branch then brings in the second's work alone,
+/// which is why the brief gives a second command, and that command
+/// brings in the first's. A fourth checkpoint, made by that third seat,
+/// holds all of it and keeps the second: the same two commands, followed
+/// by a fourth seat, still leave all of it in the worktree, so the
+/// second command does no harm where the tip holds the kept work. No
+/// command leaves anything in git's stash, which the worktrees share.
+#[test]
+fn the_briefs_commands_put_the_work_of_a_kept_checkpoint_in_the_worktree_too() {
+    let first = repository("kept-first");
+    let item = ItemId(1);
+    write(&first, "base.txt", "base\n");
+    let base = commit_all(&first, "base");
+    let [second, third, fourth] =
+        ["kept-second", "kept-third", "kept-fourth"].map(|name| worktree(&first, name, &base));
+    let follow = |dir: &Path, command: &[String]| {
+        let args: Vec<&str> = command.iter().map(String::as_str).collect();
+        ok(dir, &args);
+    };
+    let (a, b, c) = (
+        "the first seat's work\n",
+        "the second seat's work\n",
+        "the third seat's work\n",
+    );
+
+    write(&first, "committed.txt", "the first seat's commit\n");
+    commit_all(&first, "work");
+    write(&first, "a.txt", a);
+    let earlier = make(&first, item, "rook", &Policy::default()).expect("the first is made");
+    crate::pass_on::put_back(&first, &base).expect("the first seat's worktree is put back");
+
+    write(&second, "b.txt", b);
+    let later = make(&second, item, "wren", &Policy::default()).expect("the second is made");
+    assert_eq!(later.keeps.as_ref(), Some(&earlier.commit));
+    crate::pass_on::put_back(&second, &base).expect("the second seat's worktree is put back");
+
+    let commands = crate::pass_on::takes_in(&branch(item), later.keeps.as_deref());
+    let [squash, kept] = commands.as_slice() else {
+        panic!("two commands take in a checkpoint that keeps another: {commands:?}");
+    };
+    follow(&third, squash);
+    assert_eq!(held(&third, "b.txt").as_deref(), Some(b));
+    assert_eq!(held(&third, "a.txt"), None);
+    assert_eq!(held(&third, "committed.txt"), None);
+    follow(&third, kept);
+    assert_eq!(held(&third, "b.txt").as_deref(), Some(b));
+    assert_eq!(held(&third, "a.txt").as_deref(), Some(a));
+    assert_eq!(
+        held(&third, "committed.txt").as_deref(),
+        Some("the first seat's commit\n")
+    );
+    assert_eq!(head(&third).expect("the worktree has a head"), base);
+
+    write(&third, "c.txt", c);
+    let whole = make(&third, item, "kite", &Policy::default()).expect("the third is made");
+    assert_eq!(whole.keeps.as_ref(), Some(&later.commit));
+    for command in crate::pass_on::takes_in(&branch(item), whole.keeps.as_deref()) {
+        follow(&fourth, &command);
+    }
+    for (file, text) in [("a.txt", a), ("b.txt", b), ("c.txt", c)] {
+        assert_eq!(held(&fourth, file).as_deref(), Some(text), "{file}");
+    }
+    assert_eq!(ok(&first, &["stash", "list"]), "");
+
+    removed(&first, &[&second, &third, &fourth]);
 }

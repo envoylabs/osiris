@@ -81,7 +81,7 @@ pub fn brief(
     // on a usage limit.
     let passed_on = crate::pass_on::standing(l, item);
     let passed_on_lines = passed_on.as_ref().map_or_else(String::new, |p| {
-        super::passed_on_lines(p, i, super::Note::Brief)
+        super::passed_on_lines(p, checkpoint.as_ref(), i, super::Note::Brief)
     });
     let head = format!(
         "{rules_line}project: {} {phase_goal}\n         you are {role}\n\

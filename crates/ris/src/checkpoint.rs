@@ -45,12 +45,15 @@ pub fn due(end: &RunEnd, l: &Loaded, seat: &AgentName) -> Vec<ItemId> {
     l.state.to_finish(seat).map(|i| i.id).collect()
 }
 
-/// A checkpoint as made: its commit, and whether the worktree held an
-/// unfinished rebase or unmerged paths, which it leaves there.
+/// A checkpoint as made: its commit, whether the worktree held an
+/// unfinished rebase or unmerged paths, which it leaves there, and the
+/// checkpoint made before it that it keeps as its second parent
+/// ([`earlier`]), where it keeps one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
     pub commit: String,
     pub left_unmerged: bool,
+    pub keeps: Option<String>,
 }
 
 /// Why no checkpoint was made.
@@ -275,6 +278,7 @@ pub fn make(dir: &Path, item: ItemId, seat: &str, policy: &Policy) -> Result<Mad
     Ok(Made {
         commit,
         left_unmerged,
+        keeps: earlier,
     })
 }
 
@@ -301,12 +305,14 @@ pub fn standing(l: &Loaded, item: ItemId) -> Option<schema::Checkpoint> {
             seat,
             commit,
             left_unmerged,
+            keeps,
         } if *i == item => Some(schema::Checkpoint {
             item,
             branch: branch(item),
             seat: seat.clone(),
             commit: commit.clone(),
             left_unmerged: *left_unmerged,
+            keeps: keeps.clone(),
         }),
         _ => None,
     })
@@ -357,8 +363,23 @@ pub(crate) fn unsettled(l: &Loaded, item: ItemId) -> Option<ItemId> {
 }
 
 /// A checkpoint in words, as the brief, `ris show` and `ris status` say
-/// it: its branch, whose work it is and what it holds.
+/// it: its branch, whose work it is and what it holds, and the
+/// checkpoint made before it that it keeps, where it keeps one, whose
+/// work its own tree may not hold.
 pub fn said(c: &schema::Checkpoint) -> String {
+    let keeps = c.keeps.as_ref().map_or_else(String::new, |k| {
+        format!(
+            "; it keeps the checkpoint made before it, {}, as its second parent, and holds that \
+             one's work only where {} had taken it in",
+            crate::git::short(&k.0),
+            c.seat
+        )
+    });
+    format!("{}{keeps}", holds_said(c))
+}
+
+/// What a checkpoint's own commit holds, in words.
+fn holds_said(c: &schema::Checkpoint) -> String {
     let short = crate::git::short(&c.commit.0);
     if c.left_unmerged {
         format!(

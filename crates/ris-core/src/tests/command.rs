@@ -1872,8 +1872,9 @@ fn a_run_is_started_and_stopped_by_the_person_once_at_a_time() {
 
 /// What became of a seat's unfinished work is recorded by whoever
 /// starts the seats, about an item the log holds: a checkpoint by its
-/// commit and whether it left unmerged paths, or that none was made,
-/// with why in the event's text. Neither changes an item.
+/// commit, whether it left unmerged paths and the earlier checkpoint it
+/// keeps, or that none was made, with why in the event's text. Neither
+/// changes an item.
 #[test]
 fn a_checkpoint_is_recorded_by_the_person_about_an_item_the_log_holds() {
     use crate::command::Checkpointed;
@@ -1887,6 +1888,7 @@ fn a_checkpoint_is_recorded_by_the_person_about_an_item_the_log_holds() {
     let made = || Checkpointed::Made {
         commit: CommitHash("abc".into()),
         left_unmerged: true,
+        keeps: Some(CommitHash("def".into())),
     };
     assert_eq!(
         h.answer(&checkpoint(1, Actor::Agent(agent("rook")), made())),
@@ -1904,6 +1906,7 @@ fn a_checkpoint_is_recorded_by_the_person_about_an_item_the_log_holds() {
             seat: agent("rook"),
             commit: CommitHash("abc".into()),
             left_unmerged: true,
+            keeps: Some(CommitHash("def".into())),
         }
     );
     let refused = kept.must(checkpoint(

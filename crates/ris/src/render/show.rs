@@ -149,7 +149,7 @@ fn show_item(l: &Loaded, i: &Item, reader: &Actor, styling: Styling) -> Output {
     let passed_on = crate::pass_on::standing(l, i.id);
     let passed_on_lines = passed_on
         .as_ref()
-        .map(|p| super::passed_on_lines(p, i, super::Note::Whole));
+        .map(|p| super::passed_on_lines(p, checkpoint.as_ref(), i, super::Note::Whole));
     let decisions: Vec<&Decision> = l
         .state
         .decisions

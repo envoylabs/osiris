@@ -1701,6 +1701,7 @@ fn a_seat_s_status_line_says_where_it_works_and_what_it_holds() {
             seat: AgentName("rook".into()),
             commit: ris_core::ids::CommitHash("0123456789abcdef".into()),
             left_unmerged: false,
+            keeps: None,
         }],
         checkpoints_refused: vec![crate::schema::CheckpointRefused {
             item: ris_core::ids::ItemId(2),

@@ -75,10 +75,12 @@ pub enum ModelName {
 pub enum Checkpointed {
     /// ris made `commit` of it; `left_unmerged` where the worktree held
     /// an unfinished rebase or unmerged paths, which the commit leaves
-    /// there.
+    /// there; `keeps` is the checkpoint of the item made before it,
+    /// where the commit has that one as its second parent.
     Made {
         commit: CommitHash,
         left_unmerged: bool,
+        keeps: Option<CommitHash>,
     },
     /// ris made none, and `why`.
     Refused { why: Text },
@@ -2277,11 +2279,13 @@ fn checkpoint_effect(item: ItemId, seat: &AgentName, outcome: &Checkpointed) -> 
         Checkpointed::Made {
             commit,
             left_unmerged,
+            keeps,
         } => Effect::new(Structure::CheckpointMade {
             item,
             seat: seat.clone(),
             commit: commit.clone(),
             left_unmerged: *left_unmerged,
+            keeps: keeps.clone(),
         }),
         Checkpointed::Refused { why } => Effect::new(Structure::CheckpointRefused {
             item,

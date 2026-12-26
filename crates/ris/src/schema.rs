@@ -129,6 +129,12 @@ pub struct Checkpoint {
     /// and nothing of the worktree. False where it holds the worktree's
     /// changed and new files.
     pub left_unmerged: bool,
+    /// The checkpoint of the item made before this one, where the commit
+    /// keeps it as its second parent: the commit's own tree holds that
+    /// one's work only where the seat had taken it in. Left out where it
+    /// keeps none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keeps: Option<CommitHash>,
 }
 
 /// An item ris took from a seat whose run ended on its agent tool's

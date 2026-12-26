@@ -700,6 +700,7 @@ fn limits_phase() -> Loaded {
         seat: AgentName(seat.into()),
         commit: CommitHash("c0ffee".into()),
         left_unmerged: false,
+        keeps: None,
     };
     loaded(vec![
         Structure::PhaseOpened { phase: PhaseId(1) },

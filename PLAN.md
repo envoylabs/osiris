@@ -536,7 +536,7 @@ enum Structure {                              // an event's structural part
     RunStarted { seat, by?, holding, process?, at_reset? }, // at_reset: started because its limit's reset had come
     RunStopped { seat, status, resets_at?, ended_at?, held_back_until?, unreachable? },
     HoldBegan { seat, until }, HoldEnded { seat }, // a seat began, or ended, holding back near its usage limit
-    CheckpointMade { item, seat, commit, left_unmerged }, // ris kept a limit-stopped seat's unfinished work on a branch
+    CheckpointMade { item, seat, commit, left_unmerged, keeps }, // ris kept a limit-stopped seat's unfinished work on a branch
     CheckpointRefused { item, seat },         // no checkpoint was made, with why
     ItemPassedOn { item, seat, resets_at? },  // ris took the item from a limit-stopped seat; an ItemReady follows
     RunUsed { seat, run, usage },             // what a run used, and its tokens given to the items it worked
@@ -767,7 +767,12 @@ Functional core, imperative shell; hexagonal between components.
   checkpoint changes and the last of the seat's own words, and the
   item returns to ready for any seat of its role to claim, its brief
   naming the checkpoint and giving that note with the item's check
-  runs. The seat's worktree is put back on the phase branch, and a
+  runs. A checkpoint made while an earlier one stands that its seat's
+  branch does not descend from keeps that one as its second parent and
+  records it (`checkpoint_made`'s `keeps`); a squash of the branch
+  takes the tree at its tip, which holds the kept one's work only where
+  the seat had taken it in, so the brief gives beside the squash the
+  command that takes the kept one in as well. The seat's worktree is put back on the phase branch, and a
   handoff tells it so at its next start. Only where nothing is lost:
   every item the seat holds is claimed and its checkpoint at this stop
   holds the whole worktree, and phase branches are on.
