@@ -858,6 +858,10 @@ pub struct SpotReading {
     pub pick: u64,
     /// The auditor seat that drew it.
     pub seat: AgentName,
+    /// Whether the spot check has finished reading: a spot-check review
+    /// is recorded for the pick's phase after the pick. Where it has
+    /// not, `found` is what it has found so far.
+    pub finished: bool,
     /// Empty where it found nothing there.
     pub found: Vec<FoundItem>,
 }

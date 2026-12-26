@@ -122,8 +122,20 @@ fn a_leap_orients_the_person_and_takes_what_is_wrong_as_an_item() {
     let found = answer(&p, &person, leap, at(&spotted), None, "it reads badly").unwrap();
     assert_eq!(
         found.text,
-        format!("added I-3 to backlog\nspot check {number} by wren found:\n  I-2 name it plainly")
+        format!(
+            "added I-3 to backlog\nspot check {number} by wren has not finished reading, \
+             and has found so far:\n  I-2 name it plainly"
+        )
     );
+    // Once the spot check's review is recorded, it has finished reading,
+    // and a place it found nothing at is said to be so.
+    crate::cmd::audit::review(
+        &p,
+        &seat("wren"),
+        ris_core::primitives::ReviewKind::SpotCheck,
+        &[],
+    )
+    .unwrap();
     let nothing = answer(&p, &person, leap, at(other), Some(ItemId(1)), "it is wrong").unwrap();
     assert_eq!(
         nothing.text,

@@ -10,6 +10,7 @@ use crate::schema::{LastChange, LeapPlace, LeapTotals, SpotReading};
 use crate::spot::{Place, Survey};
 use ris_core::event::Structure;
 use ris_core::ids::{ItemId, PhaseId};
+use ris_core::primitives::ReviewKind;
 
 /// The places of a leap, each with what ris holds about it. `changes`
 /// holds, for each place in turn, the commit that last changed one of
@@ -69,8 +70,10 @@ fn last_change(l: &Loaded, commit: &str, item: Option<ItemId>) -> LastChange {
 }
 
 /// Each spot check, of any phase, that drew the function at `place`,
-/// with the items its findings there added. A pick whose places are
-/// unreadable (their text removed) is left out.
+/// with the items its findings there added and whether it has finished
+/// reading: a spot-check review recorded for the pick's phase after the
+/// pick (`ris audit --review spot-check`) is what records that. A pick
+/// whose places are unreadable (their text removed) is left out.
 pub fn spot_reads(l: &Loaded, place: &Place) -> Vec<SpotReading> {
     let same = |p: &Place| p.path == place.path && p.function == place.function;
     l.state
@@ -83,13 +86,18 @@ pub fn spot_reads(l: &Loaded, place: &Place) -> Vec<SpotReading> {
                 .iter()
                 .position(same)?
                 + 1;
-            let Some(Structure::SpotPicked { by, .. }) = l.event(*pick).map(|e| &e.structure)
+            let Some(Structure::SpotPicked { by, phase, .. }) =
+                l.event(*pick).map(|e| &e.structure)
             else {
                 return None;
             };
             Some(SpotReading {
                 pick: *pick,
                 seat: by.clone(),
+                finished: l
+                    .state
+                    .kind_review(*phase, ReviewKind::SpotCheck)
+                    .is_some_and(|r| r.at > *pick),
                 found: found_at(l, *pick, at),
             })
         })

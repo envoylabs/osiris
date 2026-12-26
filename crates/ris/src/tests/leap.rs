@@ -95,6 +95,43 @@ fn a_spot_reading_is_a_pick_that_drew_the_function_with_its_findings() {
     assert!(spot_reads(&l, &place("src/main.rs", "a", 1, 1)).is_empty());
 }
 
+/// A spot check has finished reading only once a spot-check review is
+/// recorded for its phase after its pick: with none, or with one only
+/// before the pick, it has not, whatever it has found.
+#[test]
+fn a_spot_reading_is_finished_only_by_a_review_after_its_pick() {
+    let drawn = serde_json::to_string(&[place("src/lib.rs", "a", 1, 1)]).unwrap();
+    let pick = |previous: Option<u64>| Command::SpotPick {
+        by: seat("wren"),
+        phase: PhaseId(1),
+        previous,
+        tip: CommitHash("c1".to_owned()),
+        places: text(&drawn),
+        count: 1,
+    };
+    let review = Command::RecordReview {
+        by: seat("wren"),
+        kind: ris_core::primitives::ReviewKind::SpotCheck,
+        tip: Some(CommitHash("c1".to_owned())),
+        raised: Vec::new(),
+    };
+    let finished = |l: &Loaded| {
+        spot_reads(l, &place("src/lib.rs", "a", 1, 1))
+            .iter()
+            .map(|r| (r.pick, r.finished))
+            .collect::<Vec<_>>()
+    };
+    let picked = after(
+        loaded_with(crate::config::SpotScope::Codebase, [open("the work")]),
+        [pick(None)],
+    );
+    assert_eq!(finished(&picked), [(2, false)]);
+    let reviewed = after(picked, [review]);
+    assert_eq!(finished(&reviewed), [(2, true)]);
+    let picked_again = after(reviewed, [pick(Some(2))]);
+    assert_eq!(finished(&picked_again), [(2, true), (4, false)]);
+}
+
 /// A phase's leaps count their draws, the places drawn and the items
 /// the answers added; another phase's are not counted.
 #[test]

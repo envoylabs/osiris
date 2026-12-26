@@ -116,17 +116,21 @@ pub fn answered(a: &LeapAnswered) -> String {
     std::iter::once(head).chain(readings).join("\n")
 }
 
+/// What one spot check found at the place. One that has not finished
+/// reading is said to have found nothing yet, never nothing.
 fn reading(r: &SpotReading) -> String {
-    if r.found.is_empty() {
-        format!("spot check {} by {} found nothing here", r.pick, r.seat)
-    } else {
-        let found = r
-            .found
-            .iter()
-            .map(|f| format!("\n  {} {}", f.item, f.goal))
-            .join("");
-        format!("spot check {} by {} found:{found}", r.pick, r.seat)
-    }
+    let found = r
+        .found
+        .iter()
+        .map(|f| format!("\n  {} {}", f.item, f.goal))
+        .join("");
+    let said = match (r.finished, r.found.is_empty()) {
+        (true, true) => "found nothing here".to_owned(),
+        (true, false) => format!("found:{found}"),
+        (false, true) => "has not finished reading, and has found nothing here yet".to_owned(),
+        (false, false) => format!("has not finished reading, and has found so far:{found}"),
+    };
+    format!("spot check {} by {} {said}", r.pick, r.seat)
 }
 
 #[cfg(test)]

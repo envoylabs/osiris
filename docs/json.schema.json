@@ -8676,6 +8676,10 @@
     "SpotReading": {
       "description": "A spot check that drew a place, and what its findings there added.",
       "properties": {
+        "finished": {
+          "description": "Whether the spot check has finished reading: a spot-check review\nis recorded for the pick's phase after the pick. Where it has\nnot, `found` is what it has found so far.",
+          "type": "boolean"
+        },
         "found": {
           "description": "Empty where it found nothing there.",
           "items": {
@@ -8696,6 +8700,7 @@
       "required": [
         "pick",
         "seat",
+        "finished",
         "found"
       ],
       "type": "object"

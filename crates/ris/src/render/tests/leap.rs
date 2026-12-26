@@ -103,25 +103,53 @@ fn an_answer_says_where_its_item_went_then_what_spot_checks_found() {
         answered(&answer(None, Vec::new())),
         "added I-9 to backlog\nno spot check has drawn this place"
     );
-    let readings = vec![
-        SpotReading {
-            pick: 12,
-            seat: AgentName("wren".to_owned()),
-            found: vec![FoundItem {
-                item: ItemId(8),
-                goal: "name it plainly".to_owned(),
-            }],
-        },
-        SpotReading {
-            pick: 30,
-            seat: AgentName("wren".to_owned()),
-            found: Vec::new(),
-        },
-    ];
+    let readings = vec![spot_reading(12, true, true), spot_reading(30, true, false)];
     assert_eq!(
         answered(&answer(Some(ItemId(7)), readings)),
         "added I-9 to P-2, about I-7\n\
          spot check 12 by wren found:\n  I-8 name it plainly\n\
          spot check 30 by wren found nothing here"
     );
+}
+
+/// A spot check that has not finished reading is never said to have
+/// found nothing: it has found nothing yet, or what it has so far.
+#[test]
+fn an_unfinished_spot_check_has_found_nothing_yet() {
+    let answer = LeapAnswered {
+        goal: "wrong".to_owned(),
+        draw: 40,
+        place: 1,
+        item: ItemId(9),
+        about: None,
+        phase: None,
+        spot: vec![
+            spot_reading(12, false, true),
+            spot_reading(30, false, false),
+        ],
+    };
+    assert_eq!(
+        answered(&answer),
+        "added I-9 to backlog\n\
+         spot check 12 by wren has not finished reading, and has found so far:\n  \
+         I-8 name it plainly\n\
+         spot check 30 by wren has not finished reading, and has found nothing here yet"
+    );
+}
+
+/// A reading by wren of pick `pick`, finished or not, that found I-8
+/// or nothing.
+fn spot_reading(pick: u64, finished: bool, found: bool) -> SpotReading {
+    SpotReading {
+        pick,
+        seat: AgentName("wren".to_owned()),
+        finished,
+        found: found
+            .then(|| FoundItem {
+                item: ItemId(8),
+                goal: "name it plainly".to_owned(),
+            })
+            .into_iter()
+            .collect(),
+    }
 }
