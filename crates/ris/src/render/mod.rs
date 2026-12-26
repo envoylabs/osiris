@@ -1035,10 +1035,17 @@ fn ready_in(l: &Loaded, scope: Scope, styling: Styling) -> (String, schema::Read
 /// stands for any: by an option or in their own words. Two lines, with
 /// no newline after the second.
 fn answer_lines(id: &str) -> String {
-    format!(
-        "answer:  ris decide {id} --choose <option number> --reason \"...\"\n     \
-         or  ris decide {id} --other \"your own answer\" --reason \"...\""
-    )
+    let [choose, other] = answer_commands(id);
+    format!("answer:  {choose}\n     or  {other}")
+}
+
+/// The commands that answer the decision `id`: the one that takes one
+/// of its options, then the one that gives an answer outside them.
+fn answer_commands(id: &str) -> [String; 2] {
+    [
+        format!("ris decide {id} --choose <option number> --reason \"...\""),
+        format!("ris decide {id} --other \"your own answer\" --reason \"...\""),
+    ]
 }
 
 /// What the person's inbox ends with: how to act, and what the ids mean.

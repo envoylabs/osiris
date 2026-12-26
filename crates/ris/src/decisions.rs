@@ -1,5 +1,6 @@
 //! The program's side of the window's Decisions view (`ris ui`): the
-//! latest document of the decisions taken (`crate::render::decisions`),
+//! latest document of the decisions waiting to be taken and of those
+//! taken (`crate::render::decisions`),
 //! kept current as the log moves by a follower of a document built from
 //! the log alone ([`crate::log_follower`]).
 
@@ -19,7 +20,8 @@ followed!(schema::Decisions);
 /// and a line that says none could be read.
 fn unread(built_at: u64) -> schema::Decisions {
     schema::Decisions {
-        line: "the decisions taken could not be read".to_owned(),
+        line: "the decisions could not be read".to_owned(),
+        waiting: Vec::new(),
         decisions: Vec::new(),
         sent_back: Vec::new(),
         phases: Vec::new(),

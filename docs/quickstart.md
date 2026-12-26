@@ -936,24 +936,37 @@ keeps the items you opened, where you scrolled to and the row the
 keyboard is on. With no phase open, the items tagged for the next one
 are listed here as well as under Progress.
 
-The fourth view, Decisions, is for reading back over what was decided
-and why: every decision taken, in every phase, the newest first, under
-a heading for the phase that was open when each was taken, with a line
-at the top counting them. Three filters above the list narrow it
+The fourth view, Decisions, has two lists: the decisions waiting for
+you to take, the oldest first, and, for reading back over what was
+decided and why, every decision taken, in every phase, the newest
+first. A line at the top counts each list. Each list is under a
+heading for the phase that was open when a decision was raised (those
+waiting) or taken. The view opens on the waiting list when a decision
+waits, and otherwise on the decisions taken; a control above the lists
+shows either, with how many each has, and `l` goes to the other list
+and back to the decision you left there. Three filters narrow the
+decisions taken
 together: the kind (mechanical, substantive or both), the phase (one
 phase, the decisions taken with no phase open, or all) and who took it
 (you, one seat, or anyone); beside them, how many are listed out of how
 many there are. Press `f` to reach the filters, and Tab between them.
-Beside the list it shows one in full:
+Beside the list it shows one in full, in the same form in either list:
 whether it was mechanical or substantive, the item it is about, the
-question, the options with the one chosen marked (or the answer given
-outside them), who took it and when, the rationale, and the case
-attached with `ris decision explain`, as `ris eli5` gives it. A text
+question, who raised it, the options with the recommended one marked,
+and the case
+attached with `ris decision explain`, as `ris eli5` gives it. A
+decision taken has the option chosen marked (or the answer given
+outside them), who took it and when, and the rationale. A decision
+waiting has when it was raised and the commands that answer it (`ris
+decide D-n --choose`, `ris decide D-n --other`): the window changes
+nothing, and a decision is taken in a terminal, after which it moves
+to the decisions taken. A text
 removed from the log reads `[text removed]`. Click a decision in the
 list, or press `n` and `p` for the next and the previous one listed
 (the bar names the keys while the view is shown); when a filter leaves
 out the decision shown, the first listed is shown. The page's address
-keeps the filters and the decision shown, so the page opens as you left
+keeps the filters and the decision shown, and with it the list, so the
+page opens as you left
 it, and a redraw keeps them and where you scrolled to. There is no
 search: the list is read through.
 

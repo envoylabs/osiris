@@ -1984,14 +1984,19 @@ pub struct BacklogItem {
     pub bring_in: Option<String>,
 }
 
-/// The decisions taken, for the window's Decisions view to draw: every
-/// decision taken, in every phase. Built from the log alone.
+/// The decisions, for the window's Decisions view to draw: those
+/// waiting to be taken and every decision taken, in every phase. Built
+/// from the log alone.
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 pub struct Decisions {
-    /// What the view says at its top: how many decisions have been
-    /// taken, and how many of them were substantive and how many
-    /// mechanical.
+    /// What the view says at its top: how many decisions wait to be
+    /// taken, how many have been taken, and how many of those were
+    /// substantive and how many mechanical.
     pub line: String,
+    /// The decisions waiting to be taken, which are the person's queue:
+    /// the open substantive decisions of every phase, in the order
+    /// raised.
+    pub waiting: Vec<WaitingDecision>,
     /// Every decision taken, the newest first.
     pub decisions: Vec<TakenDecision>,
     /// The decisions the person sent back to their raisers as unclear
@@ -2064,6 +2069,24 @@ pub struct TakenDecision {
     pub decision: Decision,
     /// Null when no explanation is recorded.
     pub explanation: Option<Explanation>,
+}
+
+/// A decision waiting to be taken, with its case: what `ris eli5 --json`
+/// gives for it, when it was raised and the commands that answer it.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct WaitingDecision {
+    /// When it was raised, in milliseconds since the Unix epoch; 0 when
+    /// unknown.
+    pub raised_at: u64,
+    /// The phase that was open when it was raised; null when none was.
+    pub phase: Option<PhaseId>,
+    pub decision: Decision,
+    /// Null when no explanation is recorded.
+    pub explanation: Option<Explanation>,
+    /// The commands that answer it, as `ris eli5` prints them: the one
+    /// that takes one of its options, then the one that gives an answer
+    /// outside them.
+    pub answers: Vec<String>,
 }
 
 /// A run of one of an item's checks that failed.

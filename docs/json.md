@@ -1556,18 +1556,27 @@ moves and otherwise every 30 seconds.
 
 `crates/ris/src/render/tests/backlog_doc.rs` pins these keys.
 
-## The decisions taken
+## The decisions
 
-The Decisions view of the page `ris ui` opens reads back over the
-decisions taken, in every phase. No command prints the document. It is
-in the schema as `page.decisions`. It is built from the log alone, by
-the code `ris eli5` prints a decision with, again whenever the log's
-head moves and otherwise every 30 seconds. An open decision is not in
-it.
+The Decisions view of the page `ris ui` opens shows the decisions
+waiting to be taken and reads back over those taken, in every phase.
+No command prints the document. It is in the schema as
+`page.decisions`. It is built from the log alone, by the code `ris
+eli5` prints a decision with, again whenever the log's head moves and
+otherwise every 30 seconds.
 
-- `line` is what the view says at its top: how many decisions have
-  been taken, and how many of them were substantive and how many
-  mechanical.
+- `line` is what the view says at its top, a count of each list: how
+  many decisions wait to be taken, how many have been taken, and how
+  many of those were substantive and how many mechanical.
+- `waiting` lists the decisions waiting to be taken, which are the
+  person's queue: the open substantive decisions of every phase, in the
+  order raised. Each has `raised_at`, when it was raised, in
+  milliseconds since the Unix epoch (0 when unknown), `phase`, the
+  phase that was open when it was raised (null when none was),
+  `decision` and `explanation` as `ris eli5 --json` gives them, and
+  `answers`, the commands that answer it as `ris eli5` prints them: the
+  one that takes one of its options, then the one that gives an answer
+  outside them. A decision taken leaves this list for `decisions`.
 - `decisions` lists every decision taken, the newest first: `taken_at`,
   when it was taken, in milliseconds since the Unix epoch (0 when
   unknown), `phase`, the phase that was open when it was taken (null

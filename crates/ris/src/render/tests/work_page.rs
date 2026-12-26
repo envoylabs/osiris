@@ -197,6 +197,7 @@ fn decisions() -> Value {
     let phase = |id: &str, goal: &str, state: &str| json!({"id": id, "goal": goal, "state": state, "branch": null});
     json!({
         "line": "3 decision(s) taken, the newest first: 2 substantive, 1 mechanical",
+        "waiting": [],
         "decisions": [d3, d2, d1],
         "sent_back": [sent_back()],
         "phases": [
@@ -1696,6 +1697,314 @@ fn a_changed_address_draws_the_decision_and_filters_it_names() {
     assert_eq!(s["filters"], json!({"kind": "", "phase": "", "by": ""}));
     assert_eq!(listed_ids(&s), ["D-3", "D-2", "D-1"]);
     assert_eq!(s["picked"], "D-2");
+}
+
+/// A decision waiting to be taken, as the document carries it: raised
+/// by heron at `AT` plus `minutes`, in the open phase P-2, with no case
+/// and its second option recommended.
+fn waiting(id: &str, about: Value, minutes: u64) -> Value {
+    json!({
+        "raised_at": AT + minutes * 60_000,
+        "phase": "P-2",
+        "decision": {
+            "id": id, "class": "substantive", "by": {"kind": "agent", "seat": "heron"},
+            "about": about, "question": format!("Which way for {id}?"),
+            "options": ["this way", "that way"], "recommended": 1,
+            "state": "open", "explained": false
+        },
+        "explanation": null,
+        "answers": [
+            format!("ris decide {id} --choose <option number> --reason \"...\""),
+            format!("ris decide {id} --other \"your own answer\" --reason \"...\"")
+        ]
+    })
+}
+
+/// The decisions of most tests with two more waiting to be taken, the
+/// oldest first: D-5, about I-8, with a case, and D-6, with none.
+fn decisions_with_waiting() -> Value {
+    let d5 = set(
+        &waiting("D-5", json!("I-8"), 50),
+        "/decision/explained",
+        json!(true),
+    );
+    let d5 = set(
+        &d5,
+        "/explanation",
+        json!({
+            "by": {"kind": "agent", "seat": "heron"},
+            "summary": "Which way the next work goes.",
+            "options": [
+                {"option": 0, "text": "this way", "pros": ["short"], "cons": []},
+                {"option": 1, "text": "that way", "pros": ["lasts"], "cons": ["long"]}
+            ],
+            "why": "It lasts."
+        }),
+    );
+    let with = set(
+        &decisions(),
+        "/waiting",
+        json!([d5, waiting("D-6", Value::Null, 55)]),
+    );
+    set(
+        &with,
+        "/line",
+        json!(
+            "2 decision(s) waiting to be taken, the oldest first; \
+             3 decision(s) taken, the newest first: 2 substantive, 1 mechanical"
+        ),
+    )
+}
+
+/// The page opened at `address`, with decisions waiting to be taken
+/// beside those taken.
+fn on_waiting(address: &str) -> Page {
+    let docs = Docs {
+        decisions: decisions_with_waiting(),
+        ..Docs::of(&progress("show the work"), &first_map())
+    };
+    open_all(&docs, address, View::Progress)
+}
+
+/// Whether the keyboard's focus is on the first filter.
+fn on_the_filters(page: &Page) -> Value {
+    read(
+        page,
+        "JSON.stringify(document.activeElement === __decisionsBox('kind'))",
+    )
+}
+
+/// The view has two lists and a line that counts each. It opens on the
+/// decisions waiting where one waits, each shown in the form a decision
+/// taken is: who raised it and when, the recommendation marked, the
+/// case attached and the commands that answer it.
+#[test]
+fn the_decisions_view_opens_on_the_waiting_list_where_a_decision_waits() {
+    let doc = decisions_with_waiting();
+    crate::page_schema::validate_page("decisions", &doc);
+    let page = on_waiting(&at("decisions"));
+    let s = decisions_state(&page);
+    assert_eq!(s["line"], doc["line"]);
+    assert_eq!(s["tabs"], json!(["waiting (2)", "taken (3)"]));
+    assert_eq!(s["list"], json!(["waiting"]));
+    // The filters narrow the decisions taken, and are shown with them.
+    assert_eq!(s["filters_hidden"], true);
+    assert_eq!(s["headings"], json!(["P-2  show the work"]));
+    assert_eq!(
+        s["rows"],
+        json!([
+            "D-5  substantive  I-8  Which way for D-5?",
+            "D-6  substantive  Which way for D-6?"
+        ])
+    );
+    assert_eq!(s["picked"], "D-5");
+    let lines: Vec<&str> = s["shown"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t.as_str())
+        .collect();
+    // When it was raised is shown by the reader's own clock.
+    assert!(lines[2].starts_with("raised by heron, "), "{s}");
+    assert_eq!(
+        [&lines[..2], &lines[3..]].concat(),
+        [
+            "D-5  substantive  about I-8",
+            "Which way for D-5?",
+            "  0: this way",
+            "  1: that way  (recommended)",
+            "the case, explained by heron:",
+            "Which way the next work goes.",
+            "0: this way",
+            "+ short",
+            "1: that way",
+            "+ lasts",
+            "- long",
+            "why 1: It lasts.",
+            "to answer it, in a terminal:",
+            "ris decide D-5 --choose <option number> --reason \"...\"",
+            "ris decide D-5 --other \"your own answer\" --reason \"...\""
+        ]
+    );
+
+    // With none waiting it opens on the decisions taken, and the address
+    // can ask for either list.
+    let page = on_decisions(&at("decisions"));
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (0)", "taken (3)"]));
+    assert_eq!(s["list"], json!(["taken"]));
+    assert_eq!(s["filters_hidden"], false);
+    let page = on_waiting(&format!("{}&list=taken", at("decisions")));
+    assert_eq!(decisions_state(&page)["list"], json!(["taken"]));
+    let page = on_waiting(&format!("{}&decision=D-2", at("decisions")));
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-2"))
+    );
+}
+
+/// The control and a key move between the lists, each coming back to
+/// the decision last shown in it; the keys and a click that move through
+/// the decisions taken move through those waiting.
+#[test]
+fn the_control_and_the_keys_move_between_the_lists_and_through_each() {
+    let page = on_waiting(&at("decisions"));
+    let place = |page: &Page| {
+        let s = decisions_state(page);
+        (
+            s["list"][0].clone(),
+            s["picked"].clone(),
+            work(page)["address"].clone(),
+        )
+    };
+    let with = |list: &str, d: &str| {
+        (
+            json!(list),
+            json!(d),
+            json!(format!("{}&decision={d}", at("decisions"))),
+        )
+    };
+    page.act("__key('n');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // The last stays the last.
+    page.act("__key('n');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // `f` reaches the filters, which the waiting list does not show.
+    page.act("__key('f');");
+    assert_eq!(on_the_filters(&page), false);
+
+    // The key to the other list, and through it.
+    page.act("__key('l');");
+    assert_eq!(place(&page), with("taken", "D-3"));
+    assert_eq!(decisions_state(&page)["filters_hidden"], false);
+    page.act("__key('n');");
+    assert_eq!(place(&page), with("taken", "D-2"));
+    page.act("__key('f');");
+    assert_eq!(on_the_filters(&page), true);
+    page.act("__blur();");
+
+    // Back, by the key and by the control, to where each list was left.
+    page.act("__key('l');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    page.act("__fire(__decisionsTab('taken'), 'click');");
+    assert_eq!(place(&page), with("taken", "D-2"));
+    page.act("__fire(__decisionsTab('waiting'), 'click');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // The control of the list shown changes nothing.
+    page.act("__fire(__decisionsTab('waiting'), 'click');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    // A click, and Enter on a row with the focus.
+    page.act("__fire(__decisionsRow('D-5'), 'click');");
+    assert_eq!(place(&page), with("waiting", "D-5"));
+    page.act("__decisionsRow('D-6').focus(); __key('Enter');");
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    page.act("__key('p');");
+    assert_eq!(place(&page), with("waiting", "D-5"));
+
+    // In another view the key is not this view's.
+    page.act("__tabClick('progress'); __key('l'); __tabClick('decisions');");
+    assert_eq!(place(&page).0, "waiting");
+
+    // Back and Forward show the list that holds the decision the address
+    // names, or the list it names.
+    go(&page, &format!("{}&decision=D-1", at("decisions")));
+    assert_eq!(place(&page), with("taken", "D-1"));
+    go(&page, &format!("{}&decision=D-6", at("decisions")));
+    assert_eq!(place(&page), with("waiting", "D-6"));
+    go(&page, &format!("{}&list=taken", at("decisions")));
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-3"))
+    );
+}
+
+/// A list with no decision in it says so, and the address then names
+/// the list, there being no decision to say which is shown.
+#[test]
+fn a_list_with_no_decision_says_so_and_is_kept_in_the_address() {
+    let page = on_decisions(&at("decisions"));
+    page.act("__key('n'); __key('l');");
+    let s = decisions_state(&page);
+    assert_eq!(s["list"], json!(["waiting"]));
+    assert_eq!(s["empty"], json!(["no decision is waiting to be taken"]));
+    assert_eq!(s["rows"], json!([]));
+    assert_eq!(s["shown"], json!([]));
+    assert_eq!(s["picked"], Value::Null);
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&list=waiting", at("decisions"))
+    );
+
+    page.act("__key('l');");
+    let s = decisions_state(&page);
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-2"))
+    );
+    assert_eq!(
+        work(&page)["address"],
+        format!("{}&decision=D-2", at("decisions"))
+    );
+}
+
+/// A later document is drawn with the list and the decision shown kept,
+/// and where they were scrolled to; a decision taken since is then among
+/// those taken, and the list it left stays the one shown.
+#[test]
+fn a_later_document_is_drawn_with_the_list_and_the_decision_shown_kept() {
+    let page = on_waiting(&at("decisions"));
+    page.act("__key('n');");
+    page.act("__decisionsList().scrollTop = 30; __decisionsDetail().scrollTop = 40;");
+    let first = decisions_with_waiting();
+    let more = set(
+        &first,
+        "/waiting",
+        json!([
+            first["waiting"][0],
+            first["waiting"][1],
+            waiting("D-7", Value::Null, 58)
+        ]),
+    );
+    hand(&page, "decisions", &more);
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (3)", "taken (3)"]));
+    assert_eq!(s["list"], json!(["waiting"]));
+    assert_eq!(s["picked"], "D-6");
+    assert_eq!(s["list_scroll"], 30);
+    assert_eq!(s["detail_scroll"], 40);
+
+    // D-6 is taken: it leaves the waiting list, which stays shown, on
+    // its first decision, and is the newest of those taken.
+    let taken_since = with_first(
+        &set(&first, "/waiting", json!([first["waiting"][0]])),
+        "/decisions",
+        taken("D-6", "substantive", Value::Null, 0, 60),
+    );
+    hand(&page, "decisions", &taken_since);
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (1)", "taken (4)"]));
+    assert_eq!(s["list"], json!(["waiting"]));
+    assert_eq!(
+        s["rows"],
+        json!(["D-5  substantive  I-8  Which way for D-5?"])
+    );
+    assert_eq!(s["picked"], "D-5");
+    page.act("__key('l');");
+    let s = decisions_state(&page);
+    assert_eq!(listed_ids(&s), ["D-6", "D-3", "D-2", "D-1"]);
+    assert_eq!(s["picked"], "D-6");
+
+    // A decision raised while the decisions taken are read does not take
+    // the reader from them.
+    hand(&page, "decisions", &more);
+    let s = decisions_state(&page);
+    assert_eq!(s["tabs"], json!(["waiting (3)", "taken (3)"]));
+    assert_eq!(
+        (&s["list"], &s["picked"]),
+        (&json!(["taken"]), &json!("D-3"))
+    );
 }
 
 fn metrics_state(page: &Page) -> Value {

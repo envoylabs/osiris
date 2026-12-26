@@ -24,7 +24,12 @@ function __decisionsFilter(name, value) {
   __fire(box, "change");
 }
 
-// What a reader of the view sees, as JSON: the line at the top, the
+// The control of the list `name`: `waiting` or `taken`.
+function __decisionsTab(name) { return document.getElementById("decisions-show-" + name); }
+
+// What a reader of the view sees, as JSON: the line at the top, what
+// the control of each list says and which of the lists it marks as
+// shown, whether the filters are hidden, the
 // decisions sent back, a line each, the filters (what each is set to and the values it offers) and the count
 // of what they list, the list's headings and rows, which row is picked
 // and which has the focus, and the decision shown, a line of text for
@@ -42,6 +47,11 @@ function __decisionsState() {
   });
   return JSON.stringify({
     line: document.getElementById("decisions-line").textContent,
+    tabs: ["waiting", "taken"].map(function (name) { return __decisionsTab(name).textContent; }),
+    list: ["waiting", "taken"].filter(function (name) {
+      return __decisionsTab(name).getAttribute("aria-selected") === "true";
+    }),
+    filters_hidden: document.getElementById("decisions-filters").hidden,
     sent_back: document.getElementById("decisions-sent-back").childNodes.map(function (c) {
       return c.textContent;
     }),

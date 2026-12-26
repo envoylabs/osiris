@@ -35,7 +35,8 @@ pub enum View {
     Map,
     /// The items outside the open phase.
     Backlog,
-    /// The decisions taken, to read through.
+    /// The decisions waiting to be taken and those taken, to read
+    /// through.
     Decisions,
     /// What the work cost and how it went, by phase and by item.
     Metrics,

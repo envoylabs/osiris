@@ -1,5 +1,5 @@
 //! The page `ris ui` opens: the progress of the work, the map of the
-//! open phase, the items outside it, the decisions taken and what the
+//! open phase, the items outside it, the decisions and what the
 //! work cost and how it went, as five views of one page, each drawn from
 //! its own document.
 //!

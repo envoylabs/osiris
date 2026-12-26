@@ -44,6 +44,20 @@
     text-shadow: 0 0 8px rgba(0, 229, 255, 0.7);
   }
   #decisions-head p { margin: 0; color: var(--faint); }
+  /* The control that moves between the two lists: the one shown is
+     marked. */
+  #decisions-lists { margin: 4px 0; }
+  #decisions-lists button {
+    background: var(--ground);
+    color: var(--faint);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    font: inherit;
+    cursor: pointer;
+  }
+  #decisions-lists button.on { color: var(--modified); border-color: var(--modified); }
+  #decisions-lists button:focus-visible { outline: 1px solid var(--modified); }
+  #decisions-filters[hidden] { display: none; }
   #decisions-filters { margin: 4px 0; color: var(--faint); }
   #decisions-filters label { margin-left: 1ch; }
   #decisions-filters label:first-child { margin-left: 0; }
@@ -92,6 +106,8 @@
   #decisions-detail .option { color: var(--faint); }
   #decisions-detail .option.chosen { color: var(--added); }
   #decisions-detail .rationale { color: var(--text); margin: 6px 0; }
+  #decisions-detail .answers { margin-top: 10px; color: var(--faint); }
+  #decisions-detail .answer { color: var(--text); padding-left: 3ch; }
   #decisions-detail .case {
     margin-top: 10px;
     padding: 4px 10px;
@@ -107,8 +123,12 @@
 <header id="decisions-head">
   <h1 id="decisions-title">decisions</h1>
   <p id="decisions-line"></p>
+  <div id="decisions-lists" role="tablist" aria-label="The list shown">
+    <button id="decisions-show-waiting" type="button" role="tab" aria-controls="decisions-list" tabindex="0"></button>
+    <button id="decisions-show-taken" type="button" role="tab" aria-controls="decisions-list" tabindex="0"></button>
+  </div>
   <div id="decisions-sent-back" aria-label="Sent back to be written again"></div>
-  <div id="decisions-filters" role="group" aria-label="Narrow the list">
+  <div id="decisions-filters" role="group" aria-label="Narrow the decisions taken">
     <label for="decisions-kind">kind</label>
     <select id="decisions-kind" tabindex="0"></select>
     <label for="decisions-phase">phase</label>
@@ -119,8 +139,8 @@
   </div>
   <p id="decisions-built"></p>
 </header>
-<main id="decisions-main" aria-label="The decisions taken">
-  <div id="decisions-list" role="listbox" aria-label="Decisions, the newest first"></div>
+<main id="decisions-main" aria-label="The decisions">
+  <div id="decisions-list" role="listbox" aria-label="The decisions of the list shown"></div>
   <article id="decisions-detail" aria-live="polite"></article>
 </main>
 <script id="decisions-data" type="application/json">/*DATA*/</script>
@@ -129,17 +149,28 @@
 (function () {
   "use strict";
   // Everything drawn is read from the latest document given to
-  // `showDecisions`; the page keeps only the reader's place: the
-  // filters set, the decision shown, where the list and the decision
-  // are scrolled to, and the row with the keyboard's focus. It changes
-  // nothing.
+  // `showDecisions`; the page keeps only the reader's place: the list
+  // shown, the filters set, the decision shown, where the list and the
+  // decision are scrolled to, and the row with the keyboard's focus. It
+  // changes nothing: a decision is taken with `ris decide`.
   var list = document.getElementById("decisions-list");
   var detail = document.getElementById("decisions-detail");
   var where = window.location || { hash: "" };
   var current = null;
+  // The two lists, by the name each has in the page's address and on
+  // its control: the decisions waiting to be taken, and those taken.
+  var LISTS = ["waiting", "taken"];
+  var tabs = {};
+  LISTS.forEach(function (name) {
+    tabs[name] = document.getElementById("decisions-show-" + name);
+  });
+  // The list shown; none until the first document is here to choose by.
+  var which = null;
   // The decision shown, by id, and the one whose detail is drawn now.
   var chosen = null;
   var drawnDetail = null;
+  // The decision last shown in each list, to come back to.
+  var left = { waiting: null, taken: null };
   // The rows a reader can focus, by decision id, as last drawn.
   var rows = {};
   // The filters, each by the name it has in the page's address, and
@@ -200,18 +231,38 @@
     return part ? decodeURIComponent(part[1]) : "";
   };
   // Keep the decision shown and the filters set in the page's address,
-  // beside the parts the page keeps there for anything else.
+  // beside the parts the page keeps there for anything else. The
+  // decision shown says which list is shown, the one that holds it, so
+  // the address names the list only where it shows no decision.
   var keepInAddress = function () {
-    var ours = ["decision"].concat(FILTERS);
+    var ours = ["list", "decision"].concat(FILTERS);
     var parts = where.hash.replace(/^#/, "").split("&").filter(function (p) {
       return p !== "" && ours.indexOf(p.split("=")[0]) < 0;
     });
-    if (chosen !== null) { parts.push("decision=" + chosen); }
+    if (chosen !== null) { parts.push("decision=" + chosen); } else { parts.push("list=" + which); }
     FILTERS.forEach(function (name) {
       if (filter[name] !== "") { parts.push(name + "=" + encodeURIComponent(filter[name])); }
     });
     var want = parts.length ? "#" + parts.join("&") : "";
     if (where.hash !== want) { where.hash = want; }
+  };
+
+  // Every decision of the list `name`, in the document's order.
+  var entries = function (name) {
+    return name === "waiting" ? (current.waiting || []) : current.decisions;
+  };
+  // The list to show where the reader has chosen none: the one the
+  // page's address names; or the one that holds the decision the
+  // address names; or the waiting list where a decision waits to be
+  // taken, and the taken list where none does.
+  var listToShow = function () {
+    var named = addressed("list");
+    if (LISTS.indexOf(named) >= 0) { return named; }
+    var holding = LISTS.filter(function (name) {
+      return entries(name).some(function (x) { return x.decision.id === chosen; });
+    });
+    if (holding.length) { return holding[0]; }
+    return entries("waiting").length ? "waiting" : "taken";
   };
 
   // What each filter reads of a decision taken, `t`.
@@ -225,8 +276,10 @@
     phase: phaseOf,
     by: takerOf
   };
-  // The decisions the filters let through, in the document's order.
+  // The decisions of the list shown, in the document's order: every one
+  // waiting, or of those taken the ones the filters let through.
   var listed = function () {
+    if (which !== "taken") { return entries(which); }
     return current.decisions.filter(function (t) {
       return FILTERS.every(function (name) {
         return filter[name] === "" || read[name](t) === filter[name];
@@ -261,6 +314,19 @@
     });
     return all;
   };
+  // The control that moves between the lists: each list's name and how
+  // many decisions it has, the one shown marked. The filters narrow the
+  // decisions taken, and are shown with that list alone.
+  var drawTabs = function () {
+    LISTS.forEach(function (name) {
+      var on = name === which;
+      tabs[name].textContent = name + " (" + entries(name).length + ")";
+      tabs[name].setAttribute("aria-selected", on ? "true" : "false");
+      tabs[name].classList.toggle("on", on);
+    });
+    document.getElementById("decisions-filters").hidden = which !== "taken";
+  };
+
   // Each filter's choices, drawn again where the document changed them,
   // and the one set shown as set.
   var drawFilters = function () {
@@ -334,21 +400,36 @@
     add(c, el("div", "", "why " + d.recommended + ": " + e.why));
   };
 
-  // The decision shown, in full.
+  // How a decision waiting to be taken, `t`, is answered: the commands
+  // the document gives for it, since the page takes none itself.
+  var answers = function (box, t) {
+    var a = add(box, el("div", "answers"));
+    add(a, el("div", "", "to answer it, in a terminal:"));
+    t.answers.forEach(function (command) { add(a, el("div", "answer", command)); });
+  };
+
+  // The decision shown, in full, in the same form in either list: one
+  // taken says who took it, when and why, and one waiting says when it
+  // was raised and how it is answered.
   var drawDetail = function () {
     var t = null;
-    current.decisions.forEach(function (x) { if (x.decision.id === chosen) { t = x; } });
+    entries(which).forEach(function (x) { if (x.decision.id === chosen) { t = x; } });
     var top = detail.scrollTop;
     detail.textContent = "";
     if (t === null) { drawnDetail = null; return; }
     var d = t.decision;
+    var waits = which === "waiting";
     add(detail, el("h2", "", d.id + "  " + d.class + (d.about ? "  about " + d.about : "")));
     add(detail, el("div", "question", d.question));
-    add(detail, el("div", "quiet", "raised by " + who(d.by)));
+    add(detail, el("div", "quiet",
+      "raised by " + who(d.by) + (waits ? ", " + when(t.raised_at) : "")));
     options(add(detail, el("div", "options")), d);
-    add(detail, el("div", "quiet", "taken by " + who(d.taken_by) + ", " + when(t.taken_at)));
-    add(detail, el("div", "rationale", d.rationale));
+    if (!waits) {
+      add(detail, el("div", "quiet", "taken by " + who(d.taken_by) + ", " + when(t.taken_at)));
+      add(detail, el("div", "rationale", d.rationale));
+    }
     theCase(detail, d, t.explanation);
+    if (waits) { answers(detail, t); }
     // The same decision drawn again keeps where it was read to.
     detail.scrollTop = drawnDetail === d.id ? top : 0;
     drawnDetail = d.id;
@@ -368,13 +449,17 @@
     return el("div", "heading", head ? id + "  " + head.goal : id);
   };
 
-  // The decisions listed, under a heading for each phase as they come,
-  // the newest first; or, where the filters let none through, a line
-  // that says so.
+  // The decisions listed, under a heading for each phase as they come
+  // (the phase open when each was taken, or for one waiting, raised);
+  // or, where none waits or the filters let none through, a line that
+  // says so.
   var drawList = function (shown) {
     list.textContent = "";
     rows = {};
-    if (shown.length === 0 && current.decisions.length > 0) {
+    if (which === "waiting" && shown.length === 0) {
+      add(list, el("div", "quiet", "no decision is waiting to be taken"));
+    }
+    if (which === "taken" && shown.length === 0 && current.decisions.length > 0) {
       add(list, el("div", "quiet", "no decision taken matches the filters"));
     }
     var under = null;
@@ -410,6 +495,7 @@
     document.getElementById("decisions-line").textContent = current.line;
     drawSentBack();
     built(current);
+    drawTabs();
     drawFilters();
     var shown = listed();
     var ids = shown.map(function (t) { return t.decision.id; });
@@ -435,20 +521,37 @@
     if (rows[id].scrollIntoView) { rows[id].scrollIntoView({ block: "nearest" }); }
   };
 
+  // Show the list `name`, on the decision last shown in it, and keep it
+  // in the page's address.
+  var show = function (name) {
+    if (which === name) { return; }
+    left[which] = chosen;
+    which = name;
+    chosen = left[name];
+    draw();
+    keepInAddress();
+  };
+  LISTS.forEach(function (name) {
+    tabs[name].addEventListener("click", function () { show(name); });
+  });
+
   // The decision and the filters the page's address names, read into
-  // the reader's place; a filter it does not name is not set.
+  // the reader's place, and the list it has the page show
+  // (`listToShow`) once a document is here; a filter it does not name
+  // is not set.
   var readAddress = function () {
     chosen = addressed("decision") || null;
     FILTERS.forEach(function (name) { filter[name] = addressed(name); });
+    which = current === null ? null : listToShow();
   };
   // The address changed from outside the view (Back, Forward, or the
   // reader editing it): what it names is drawn. A change the view made
   // itself names what is drawn already, and draws nothing.
   window.addEventListener("hashchange", function () {
     if (current === null) { return; }
-    var was = JSON.stringify([chosen, filter]);
+    var was = JSON.stringify([which, chosen, filter]);
     readAddress();
-    var named = JSON.stringify([chosen, filter]);
+    var named = JSON.stringify([which, chosen, filter]);
     if (named !== was) { draw(); }
   });
 
@@ -468,18 +571,25 @@
   var here = function () {
     return document.body.getAttribute("data-shown") === "decisions";
   };
-  // `n` shows the next decision in the list as narrowed and `p` the
-  // previous one, and `f` takes the focus to the first filter, from
+  // `n` shows the next decision in the list shown, as narrowed, and `p`
+  // the previous one; `l` shows the other list; and `f`, with the
+  // decisions taken shown, takes the focus to the first filter, from
   // which Tab reaches the others; each wherever the focus is but in a
   // field that takes text or a filter. A key with a modifier, or one
   // taken already, is left as it is.
   window.addEventListener("keydown", function (event) {
     var key = event.key;
-    if (!/^[npf]$/.test(key) || event.defaultPrevented || !here() || current === null) { return; }
+    if (!/^[nplf]$/.test(key) || event.defaultPrevented || !here() || current === null) { return; }
     if (event.altKey || event.ctrlKey || event.metaKey) { return; }
     var t = event.target;
     if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { return; }
+    if (key === "l") {
+      event.preventDefault();
+      show(which === "waiting" ? "taken" : "waiting");
+      return;
+    }
     if (key === "f") {
+      if (which !== "taken") { return; }
       event.preventDefault();
       boxes.kind.focus();
       return;
@@ -495,6 +605,7 @@
   // every later one.
   window.showDecisions = function (doc) {
     current = doc;
+    if (which === null) { which = listToShow(); }
     draw();
   };
 

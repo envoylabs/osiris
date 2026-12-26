@@ -2006,7 +2006,7 @@
       "type": "object"
     },
     "Decisions": {
-      "description": "The decisions taken, for the window's Decisions view to draw: every\ndecision taken, in every phase. Built from the log alone.",
+      "description": "The decisions, for the window's Decisions view to draw: those\nwaiting to be taken and every decision taken, in every phase. Built\nfrom the log alone.",
       "properties": {
         "built_at": {
           "description": "When the document was built, in milliseconds since the Unix\nepoch, as the log's times are.",
@@ -2022,7 +2022,7 @@
           "type": "array"
         },
         "line": {
-          "description": "What the view says at its top: how many decisions have been\ntaken, and how many of them were substantive and how many\nmechanical.",
+          "description": "What the view says at its top: how many decisions wait to be\ntaken, how many have been taken, and how many of those were\nsubstantive and how many mechanical.",
           "type": "string"
         },
         "look_error": {
@@ -2051,10 +2051,18 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "waiting": {
+          "description": "The decisions waiting to be taken, which are the person's queue:\nthe open substantive decisions of every phase, in the order\nraised.",
+          "items": {
+            "$ref": "#/$defs/WaitingDecision"
+          },
+          "type": "array"
         }
       },
       "required": [
         "line",
+        "waiting",
         "decisions",
         "sent_back",
         "phases",
@@ -11162,6 +11170,57 @@
         "len",
         "head",
         "missing_text"
+      ],
+      "type": "object"
+    },
+    "WaitingDecision": {
+      "description": "A decision waiting to be taken, with its case: what `ris eli5 --json`\ngives for it, when it was raised and the commands that answer it.",
+      "properties": {
+        "answers": {
+          "description": "The commands that answer it, as `ris eli5` prints them: the one\nthat takes one of its options, then the one that gives an answer\noutside them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "explanation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Explanation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when no explanation is recorded."
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhaseId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The phase that was open when it was raised; null when none was."
+        },
+        "raised_at": {
+          "description": "When it was raised, in milliseconds since the Unix epoch; 0 when\nunknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "raised_at",
+        "phase",
+        "decision",
+        "explanation",
+        "answers"
       ],
       "type": "object"
     },

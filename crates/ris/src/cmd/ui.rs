@@ -1,6 +1,6 @@
 //! `ris ui`: one window on the work, left open. The window shows one
 //! page with five views, the progress of the work, the map of the open
-//! phase, the items outside it, the decisions taken and what the work
+//! phase, the items outside it, the decisions and what the work
 //! cost and how it went (`ris::render::work_page`); each view asks the
 //! window for its own document on a timer (`ris::follow`), and the
 //! window answers with the latest, which a follower keeps current
@@ -88,7 +88,7 @@ fn hold_window(p: &Project, view: View) -> Result<Output, CliError> {
         unreachable!("the first look leaves a document, built or not");
     };
     std::thread::spawn(move || ris::progress::follow(map, ris::progress::EVERY, || false));
-    // The items outside the open phase, the decisions taken and the
+    // The items outside the open phase, the decisions and the
     // measurements, each built from the log alone and followed the same
     // way.
     let (first_backlog, latest_backlog) =
