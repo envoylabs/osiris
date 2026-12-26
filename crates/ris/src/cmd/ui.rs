@@ -91,14 +91,11 @@ fn done(root: &std::path::Path, actor: &Actor, asked: &str) -> Result<Output, Cl
 /// page's text can know, as letters and digits.
 #[cfg(feature = "window")]
 fn nonce() -> Result<String, CliError> {
-    let half = || {
-        getrandom::u64().map_err(|e| {
-            CliError::Other(format!(
-                "the operating system gave no random number for the page's nonce: {e}"
-            ))
-        })
-    };
-    Ok(format!("{:016x}{:016x}", half()?, half()?))
+    ris::random::hex128().map_err(|e| {
+        CliError::Other(format!(
+            "the operating system gave no random number for the page's nonce: {e}"
+        ))
+    })
 }
 
 /// A line of output. A reader that has gone is not this command's
