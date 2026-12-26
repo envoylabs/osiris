@@ -1383,22 +1383,25 @@ fn shown_stop(
 /// near its usage limit until `until` with no item in hand that waits
 /// for it, again, with the log as `l` holds it: while the hold lasts it
 /// starts the seat only to finish such an item
-/// (`crate::supervise::plan`), so a start that
-/// the seat's latest stop records (`crate::supervise::restart`) comes at
-/// the later of its time and `until`, and the person's bringing the seat
-/// up (`crate::supervise::brought_up`), which no hold ends, at `until`.
-/// `None` where neither starts it, as for a seat that waits only for
-/// more work, which a hold's end does not bring.
+/// (`crate::supervise::plan`). The look after the hold ends reads the
+/// log, and on such a look the supervisor asks first whether the person
+/// brought the seat up (`crate::supervise::brought_up`), so such a seat
+/// starts at `until` whatever its latest stop records; otherwise a start
+/// that stop records (`crate::supervise::restart`) comes at the later
+/// of its time and `until`. `None` where neither starts it, as for a
+/// seat that waits only for more work, which a hold's end does not
+/// bring.
 fn held_restart(
     l: &Loaded,
     seat: &crate::supervise::Seat,
     wait_for_work: bool,
     until: u64,
 ) -> Option<u64> {
-    match crate::supervise::restart(l, &seat.name, wait_for_work) {
-        Some(r) => Some(r.at.max(until)),
-        None => crate::supervise::brought_up(l, &seat.name).map(|_| until),
-    }
+    crate::supervise::brought_up(l, &seat.name)
+        .map(|_| until)
+        .or_else(|| {
+            crate::supervise::restart(l, &seat.name, wait_for_work).map(|r| r.at.max(until))
+        })
 }
 
 /// When the supervisor starts `seat` again by what its latest stop

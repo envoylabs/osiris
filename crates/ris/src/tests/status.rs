@@ -1380,8 +1380,9 @@ fn a_seat_that_holds_back_is_shown_held_back_with_the_window_and_its_reset() {
 /// supervisor once its hold ends where the person brought it up, though
 /// its last stop is from a phase before the open one and so records
 /// nothing that starts it; a start its stop records waits for the hold
-/// as well; and a seat neither brought up nor with such a stop is not
-/// started by the hold's end.
+/// as well, except where the person brought the seat up, which the
+/// supervisor reads first; and a seat neither brought up nor with such a
+/// stop is not started by the hold's end.
 #[test]
 fn a_held_seat_restarts_when_its_hold_ends_where_the_supervisor_would_start_it() {
     use crate::written::{after, loaded, open, seat, text};
@@ -1411,7 +1412,7 @@ fn a_held_seat_restarts_when_its_hold_ends_where_the_supervisor_would_start_it()
         held_back_until: None,
         unreachable: false,
     };
-    let up = Command::Up {
+    let up = || Command::Up {
         seats: vec![seat("rook")],
         finish: false,
         actor: Actor::Person,
@@ -1432,7 +1433,7 @@ fn a_held_seat_restarts_when_its_hold_ends_where_the_supervisor_would_start_it()
     assert_eq!(held_restart(&earlier, &rook, true, until), None);
     // The person runs `ris up` for it: the supervisor starts it once the
     // hold ends, whether or not it waits for work.
-    let brought_up = after(earlier, [up]);
+    let brought_up = after(earlier, [up()]);
     assert_eq!(held_restart(&brought_up, &rook, true, until), Some(until));
     assert_eq!(held_restart(&brought_up, &rook, false, until), Some(until));
 
@@ -1448,6 +1449,15 @@ fn a_held_seat_restarts_when_its_hold_ends_where_the_supervisor_would_start_it()
     assert_eq!(
         held_restart(&limited, &rook, true, resets - 1_000),
         Some(resets)
+    );
+    // Brought up by the person after that stop: the look after the hold
+    // ends reads the log, where being brought up comes before the
+    // recorded reset, so the seat starts at the hold's end even where
+    // that is before the reset.
+    let limited_up = after(limited, [up()]);
+    assert_eq!(
+        held_restart(&limited_up, &rook, true, resets - 1_000),
+        Some(resets - 1_000)
     );
 }
 
