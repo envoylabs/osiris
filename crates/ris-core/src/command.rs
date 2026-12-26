@@ -2424,7 +2424,7 @@ fn check_leap_phase(state: &State, by: &Actor, phase: PhaseId) -> Result<(), Ref
 /// (`check_leap_phase`), and where `draw` is not a leap of `phase`.
 fn check_leap(state: &State, by: &Actor, phase: PhaseId, draw: u64) -> Result<(), Refusal> {
     check_leap_phase(state, by, phase)?;
-    if !state.leaps.get(&phase).is_some_and(|v| v.contains(&draw)) {
+    if !state.is_leap(phase, draw) {
         return Err(Refusal::NotALeap(draw));
     }
     Ok(())

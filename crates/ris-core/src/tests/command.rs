@@ -2530,6 +2530,9 @@ fn a_leap_and_its_answer_are_the_persons_alone() {
     let h = h.must(leap(Actor::Person));
     let draw = h.log.last().unwrap().seq;
     assert_eq!(h.state.leaps[&PhaseId(1)], vec![draw]);
+    assert!(h.state.is_leap(PhaseId(1), draw));
+    assert!(!h.state.is_leap(PhaseId(2), draw));
+    assert!(!h.state.is_leap(PhaseId(1), draw + 1));
     assert_eq!(
         h.answer(&leap_answer(Actor::Agent(agent("wren")), draw, None)),
         Err(Refusal::LeapIsForThePerson)

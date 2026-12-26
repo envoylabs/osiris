@@ -277,6 +277,11 @@ impl State {
             .collect()
     }
 
+    /// Whether the event `draw` drew a leap of `phase`.
+    pub fn is_leap(&self, phase: crate::ids::PhaseId, draw: u64) -> bool {
+        self.leaps.get(&phase).is_some_and(|v| v.contains(&draw))
+    }
+
     /// The phase that is open, if one is.
     pub fn open_phase(&self) -> Option<&Phase> {
         self.phases

@@ -201,7 +201,7 @@ fn places_of(
     the_persons(actor)?;
     let l = p.load()?;
     let phase = l.state.require_open_phase()?.id;
-    if !l.state.leaps.get(&phase).is_some_and(|v| v.contains(&draw)) {
+    if !l.state.is_leap(phase, draw) {
         return Err(CliError::Refused(Refusal::NotALeap(draw)));
     }
     Ok((phase, ris::spot::recorded(&l, draw)?))
