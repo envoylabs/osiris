@@ -49,11 +49,38 @@ pub fn drawn(leap: &LeapDrawn) -> String {
         .join("\n")
 }
 
-/// A leap drawn and shown in the window: its head line, the command
-/// that answers it, and `window`, the line that says how showing it
-/// went.
-pub fn in_window(leap: &LeapDrawn, window: &str) -> String {
-    [head(leap), answer_line(leap), window.to_owned()].join("\n")
+/// How showing a leap in the window on the work went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Window {
+    /// A window was open already; its Leap view takes the leap in.
+    AlreadyOpen,
+    /// The window was opened on its Leap view.
+    Opened,
+    /// No window opened, and why.
+    NotOpened(String),
+}
+
+/// A leap drawn for the window. Where the window shows it: its head
+/// line, the command that answers it, and the line that says which
+/// window shows it. Where no window opened: the line saying why, and
+/// under it the leap as [`drawn`] prints it, since the draw is recorded
+/// and no command prints an earlier leap again.
+pub fn in_window(leap: &LeapDrawn, window: &Window) -> String {
+    let shown = |line: &str| [head(leap), answer_line(leap), line.to_owned()].join("\n");
+    match window {
+        Window::AlreadyOpen => {
+            shown("the window on the work is already open: its Leap view shows this leap")
+        }
+        Window::Opened => shown(
+            "opened the window on the work on its Leap view, which shows this leap; \
+             it stays until you close it",
+        ),
+        Window::NotOpened(why) => format!(
+            "the window on the work did not open: {}\n{}",
+            why.lines().next().unwrap_or(""),
+            drawn(leap)
+        ),
+    }
 }
 
 /// Where a place is: its number in the leap, its file, lines and

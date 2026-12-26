@@ -53,21 +53,15 @@ pub(crate) fn leap(
 
 /// Show the leap just drawn in the window on the work (`ris ui`), on
 /// its Leap view: open the window there, unless one is open already,
-/// whose Leap view takes the leap in as it follows the log. The line
-/// that says which, or why no window opened.
-fn in_the_window(p: &Project, actor: &Actor) -> String {
+/// whose Leap view takes the leap in as it follows the log. Which of
+/// the two it was, or why no window opened.
+fn in_the_window(p: &Project, actor: &Actor) -> render::leap::Window {
     if ris::ui::held(&ris::ui::lock_file(p)) {
-        return "the window on the work is already open: its Leap view shows this leap".to_owned();
+        return render::leap::Window::AlreadyOpen;
     }
     match super::ui::start(p, actor, ris::ui::View::Leap) {
-        Ok(()) => "opened the window on the work on its Leap view, which shows this leap; \
-                   it stays until you close it"
-            .to_owned(),
-        Err(why) => format!(
-            "the window on the work did not open: {}\n  \
-             next: `ris leap --list` draws a leap and prints it",
-            why.lines().next().unwrap_or("")
-        ),
+        Ok(()) => render::leap::Window::Opened,
+        Err(why) => render::leap::Window::NotOpened(why),
     }
 }
 
