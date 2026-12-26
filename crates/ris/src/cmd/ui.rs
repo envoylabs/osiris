@@ -18,6 +18,7 @@
 
 use ris::project::{CliError, Project};
 use ris::render::Output;
+use ris::render::window::Shown;
 use ris::ui::View;
 use ris_core::ids::Actor;
 
@@ -45,6 +46,20 @@ pub(crate) fn start(p: &Project, actor: &Actor, view: View) -> Result<(), String
     ris::ui::holder(&exe, view)
         .start(None)
         .map_err(|why| format!("the window did not open: {why}"))
+}
+
+/// Show a command's result on `view` of the window on the work: open the
+/// window there, unless one is open already, whose view takes the result
+/// in as it follows the log. Which of the two it was, or why no window
+/// opened; `ris::render::window::line` says it in the view's words.
+pub(crate) fn show_on(p: &Project, actor: &Actor, view: View) -> Shown {
+    if ris::ui::held(&ris::ui::lock_file(p)) {
+        return Shown::AlreadyOpen;
+    }
+    match start(p, actor, view) {
+        Ok(()) => Shown::Opened,
+        Err(why) => Shown::NotOpened(why),
+    }
 }
 
 /// `ris ui --hold`: be the process that holds the window, on `view`,

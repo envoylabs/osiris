@@ -46,23 +46,11 @@ pub(crate) fn leap(
     let data = drawn(p, actor, count)?;
     let text = match form {
         Form::Printed => render::leap::drawn(&data),
-        Form::Window => render::leap::in_window(&data, &in_the_window(p, actor)),
+        Form::Window => {
+            render::leap::in_window(&data, &super::ui::show_on(p, actor, ris::ui::View::Leap))
+        }
     };
     Ok(Output::of(text, &schema::Leap::Drawn(data)))
-}
-
-/// Show the leap just drawn in the window on the work (`ris ui`), on
-/// its Leap view: open the window there, unless one is open already,
-/// whose Leap view takes the leap in as it follows the log. Which of
-/// the two it was, or why no window opened.
-fn in_the_window(p: &Project, actor: &Actor) -> render::leap::Window {
-    if ris::ui::held(&ris::ui::lock_file(p)) {
-        return render::leap::Window::AlreadyOpen;
-    }
-    match super::ui::start(p, actor, ris::ui::View::Leap) {
-        Ok(()) => render::leap::Window::Opened,
-        Err(why) => render::leap::Window::NotOpened(why),
-    }
 }
 
 /// Draw `count` places, or the spot check's count where none is given,

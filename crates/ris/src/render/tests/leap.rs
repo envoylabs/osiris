@@ -178,13 +178,13 @@ fn one_place() -> LeapDrawn {
 #[test]
 fn a_leap_shown_in_the_window_prints_its_head_and_how_the_window_went() {
     assert_eq!(
-        in_window(&one_place(), &Window::AlreadyOpen),
+        in_window(&one_place(), &Shown::AlreadyOpen),
         "leap 40 of P-2 at c1: 1 place(s)\n\
          \x20 say what is wrong at one: ris leap --answer \"what is wrong\" --draw 40 --place N [--about I-n]\n\
          the window on the work is already open: its Leap view shows this leap"
     );
     assert_eq!(
-        in_window(&one_place(), &Window::Opened),
+        in_window(&one_place(), &Shown::Opened),
         "leap 40 of P-2 at c1: 1 place(s)\n\
          \x20 say what is wrong at one: ris leap --answer \"what is wrong\" --draw 40 --place N [--about I-n]\n\
          opened the window on the work on its Leap view, which shows this leap; \
@@ -200,7 +200,7 @@ fn a_leap_whose_window_did_not_open_is_printed_under_why() {
     let leap = one_place();
     let text = in_window(
         &leap,
-        &Window::NotOpened("no display\nmore of why".to_owned()),
+        &Shown::NotOpened("no display\nmore of why".to_owned()),
     );
     assert_eq!(
         text,

@@ -30,6 +30,7 @@ mod show;
 mod state_style;
 mod summary;
 pub mod tools;
+pub mod window;
 mod work;
 
 pub use backlog::backlog;

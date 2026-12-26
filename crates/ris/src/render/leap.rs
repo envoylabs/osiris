@@ -7,9 +7,11 @@ use std::collections::BTreeMap;
 use crate::colour::LineColours;
 use crate::map::level_word;
 use crate::progress::STALE_AFTER;
+use crate::render::window::{self, Shown, Words};
 use crate::schema::{
     LastChange, LeapAnswered, LeapDrawn, LeapPlace, LeapShown, LeapView, SpotReading,
 };
+use crate::ui::View;
 use itertools::Itertools;
 use ris_core::ids::PhaseId;
 
@@ -49,37 +51,22 @@ pub fn drawn(leap: &LeapDrawn) -> String {
         .join("\n")
 }
 
-/// How showing a leap in the window on the work went.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Window {
-    /// A window was open already; its Leap view takes the leap in.
-    AlreadyOpen,
-    /// The window was opened on its Leap view.
-    Opened,
-    /// No window opened, and why.
-    NotOpened(String),
-}
-
 /// A leap drawn for the window. Where the window shows it: its head
 /// line, the command that answers it, and the line that says which
 /// window shows it. Where no window opened: the line saying why, and
 /// under it the leap as [`drawn`] prints it, since the draw is recorded
 /// and no command prints an earlier leap again.
-pub fn in_window(leap: &LeapDrawn, window: &Window) -> String {
-    let shown = |line: &str| [head(leap), answer_line(leap), line.to_owned()].join("\n");
-    match window {
-        Window::AlreadyOpen => {
-            shown("the window on the work is already open: its Leap view shows this leap")
-        }
-        Window::Opened => shown(
-            "opened the window on the work on its Leap view, which shows this leap; \
-             it stays until you close it",
-        ),
-        Window::NotOpened(why) => format!(
-            "the window on the work did not open: {}\n{}",
-            why.lines().next().unwrap_or(""),
-            drawn(leap)
-        ),
+pub fn in_window(leap: &LeapDrawn, shown: &Shown) -> String {
+    let printed = drawn(leap);
+    let words = Words {
+        open: "shows this leap",
+        opened: "shows this leap",
+        not_opened: &printed,
+    };
+    let said = window::line(View::Leap, &words, shown);
+    match shown {
+        Shown::NotOpened(_) => said,
+        Shown::AlreadyOpen | Shown::Opened => [head(leap), answer_line(leap), said].join("\n"),
     }
 }
 
