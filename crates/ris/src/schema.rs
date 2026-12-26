@@ -390,6 +390,12 @@ pub enum Inbox {
         /// it as unclear, in the order raised, each to be written again
         /// with `ris decision rewrite`.
         sent_back: Vec<Decision>,
+        /// The decisions whose case the seat is to attach again for an
+        /// auditor's failed reading, in the order of `messages`: those
+        /// in the person's queue whose reading is of the case they have
+        /// now. Left out where there is none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        case_again: Vec<CaseAgain>,
         /// Every message sent to the seat, oldest first.
         messages: Vec<Message>,
         /// The ids of the current messages, newest first: those about
@@ -412,6 +418,18 @@ pub struct HeldNext {
     /// after its commit where the seat's branch has none, or its fix
     /// where its hand-over failed; while it is handed over, the end of
     /// the session.
+    pub next: String,
+}
+
+/// A decision whose case its raiser is to attach again, for the failed
+/// reading whose finding is `finding`.
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct CaseAgain {
+    pub decision: DecisionId,
+    /// The message that carried the reading's finding.
+    pub finding: MessageId,
+    /// In words, ending in the command that attaches the case again,
+    /// as the text gives it under the finding.
     pub next: String,
 }
 

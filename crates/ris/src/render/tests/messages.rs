@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::brief::{BRIEF_MAX, BRIEF_MESSAGES, Rules, brief};
 use super::{Held, MESSAGE_START, Output, inbox, show};
+use crate::page_schema::validate_data;
 use crate::project::Loaded;
 use crate::style::Styling;
 use crate::written::{
@@ -314,10 +315,9 @@ fn the_schema_states_how_many_messages_a_brief_lists() {
     );
 }
 
-/// What heron's inbox says under wren's finding M-1, a failed reading
-/// of heron's D-1, once `then` has happened after the reading: the
-/// lines after the finding's one line of text.
-fn under_the_finding(then: &[Command]) -> String {
+/// heron's inbox where wren's finding M-1 carried a failed reading of
+/// heron's D-1, once `then` has happened after the reading.
+fn inbox_after_the_reading(then: &[Command]) -> Output {
     let raised = raise(
         agent("heron"),
         None,
@@ -335,7 +335,14 @@ fn under_the_finding(then: &[Command]) -> String {
         .into_iter()
         .chain(then.iter().cloned()),
     );
-    let text = inbox_of(&l, "heron", false).text;
+    inbox_of(&l, "heron", false)
+}
+
+/// What heron's inbox says under wren's finding M-1, a failed reading
+/// of heron's D-1, once `then` has happened after the reading: the
+/// lines after the finding's one line of text.
+fn under_the_finding(then: &[Command]) -> String {
+    let text = inbox_after_the_reading(then).text;
     let at = text
         .find("M-1 Finding from agent wren: ")
         .unwrap_or_else(|| panic!("the finding in:\n{text}"));
@@ -353,4 +360,29 @@ fn a_findings_next_line_follows_the_decisions_state() {
     assert_eq!(under_the_finding(&[]), next);
     assert_eq!(under_the_finding(&[explain(1, agent("heron"))]), "");
     assert_eq!(under_the_finding(&[decide(1, 0, "it waits")]), "");
+}
+
+/// The JSON of the inbox gives the same step as the text, under
+/// `case_again`, in the same three states: the decision, the finding's
+/// message and the words, while the case is to be attached again; the
+/// key left out once it is attached again or the decision is taken.
+#[test]
+fn the_inbox_json_gives_a_findings_next_step_as_the_text_does() {
+    let waiting = inbox_after_the_reading(&[]).json;
+    validate_data("inbox", &waiting);
+    assert_eq!(
+        waiting["case_again"],
+        serde_json::json!([{
+            "decision": "D-1",
+            "finding": "M-1",
+            "next": "attach its case again with `ris decision explain D-1`, opening with the \
+                     question and each option restated in plain words; it is read again then",
+        }]),
+        "{waiting}"
+    );
+    for then in [explain(1, agent("heron")), decide(1, 0, "it waits")] {
+        let v = inbox_after_the_reading(&[then]).json;
+        validate_data("inbox", &v);
+        assert!(v.get("case_again").is_none(), "{v}");
+    }
 }

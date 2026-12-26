@@ -1101,6 +1101,28 @@
       ],
       "type": "object"
     },
+    "CaseAgain": {
+      "description": "A decision whose case its raiser is to attach again, for the failed\nreading whose finding is `finding`.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/DecisionId"
+        },
+        "finding": {
+          "$ref": "#/$defs/MessageId",
+          "description": "The message that carried the reading's finding."
+        },
+        "next": {
+          "description": "In words, ending in the command that attaches the case again,\nas the text gives it under the finding.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision",
+        "finding",
+        "next"
+      ],
+      "type": "object"
+    },
     "Category": {
       "description": "What the scan found.",
       "oneOf": [
@@ -2870,6 +2892,13 @@
         },
         {
           "properties": {
+            "case_again": {
+              "description": "The decisions whose case the seat is to attach again for an\nauditor's failed reading, in the order of `messages`: those\nin the person's queue whose reading is of the case they have\nnow. Left out where there is none.",
+              "items": {
+                "$ref": "#/$defs/CaseAgain"
+              },
+              "type": "array"
+            },
             "checks": {
               "items": {
                 "type": "string"

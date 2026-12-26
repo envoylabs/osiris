@@ -1215,24 +1215,34 @@ fn sent_back_lines(l: &Loaded, d: &Decision) -> String {
     )
 }
 
-/// What a seat's inbox says under a message that carried an auditor's
-/// failed reading of a decision: the command that attaches its case
-/// again, while the decision is in the person's queue and that reading
-/// is of the case it has now (`Decision::awaits_case_for`); nothing once
-/// the case is attached again or the decision has left the queue, and
-/// nothing under any other message.
-fn case_again_line(l: &Loaded, m: &Message) -> String {
+/// Where `m` carried an auditor's failed reading of a decision, and the
+/// decision is in the person's queue with that reading of the case it
+/// has now (`Decision::awaits_case_for`): the decision, with what its
+/// raiser does next, the command that attaches its case again. None
+/// once the case is attached again or the decision has left the queue,
+/// and none for any other message. The text and the JSON of a seat's
+/// inbox both give what this gives.
+fn case_again(l: &Loaded, m: &Message) -> Option<schema::CaseAgain> {
     l.state
         .decisions
         .values()
         .find(|d| d.awaits_case_for(m.id))
-        .map(|d| {
-            format!(
-                "next: attach its case again with `ris decision explain {}`, opening with the \
-                 question and each option restated in plain words; it is read again then\n",
+        .map(|d| schema::CaseAgain {
+            decision: d.id,
+            finding: m.id,
+            next: format!(
+                "attach its case again with `ris decision explain {}`, opening with the \
+                 question and each option restated in plain words; it is read again then",
                 d.id
-            )
+            ),
         })
+}
+
+/// What a seat's inbox text says under `m`: the next line of
+/// [`case_again`], where it gives one.
+fn case_again_line(l: &Loaded, m: &Message) -> String {
+    case_again(l, m)
+        .map(|c| format!("next: {}\n", c.next))
         .unwrap_or_default()
 }
 
@@ -1337,6 +1347,7 @@ fn agent_inbox(
                 })
                 .collect(),
             sent_back: sent_back.iter().map(|d| decision_json(l, d)).collect(),
+            case_again: messages.iter().filter_map(|m| case_again(l, m)).collect(),
             messages: messages.iter().map(|m| message_json(l, m)).collect(),
             current: current.iter().map(|m| m.id).collect(),
             earlier: earlier.len(),
