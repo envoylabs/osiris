@@ -888,6 +888,68 @@ fn a_checkpoint_of_a_worktree_that_holds_the_standing_one_keeps_nothing() {
     removed(&first, &[&second, &third, &fourth]);
 }
 
+/// A checkpoint that leaves the worktree's files out keeps the standing
+/// one as its second parent, though it is given as held: its tree is the
+/// tree of the commit it follows, and the work the seat took in is in
+/// the worktree, uncommitted, and not in that tree. The second seat
+/// commits a change of its own, takes the first seat's checkpoint in,
+/// and merges a commit that changes the same file as its own, which
+/// stops at the conflict; git merges only with an index that is its
+/// head's, so the seat empties the index first, and the work taken in
+/// stays in the worktree's files.
+#[test]
+fn a_checkpoint_that_leaves_the_files_out_keeps_the_one_its_worktree_holds() {
+    let first = repository("left-out-first");
+    let item = ItemId(1);
+    write(&first, "base.txt", "base\n");
+    let base = commit_all(&first, "base");
+    let second = worktree(&first, "left-out-second", &base);
+    let a = "the first seat's work\n";
+
+    write(&first, "a.txt", a);
+    let earlier = make(&first, item, "rook", None, &Policy::default()).expect("the first is made");
+    crate::pass_on::put_back(&first, &base).expect("the first seat's worktree is put back");
+    write(&first, "base.txt", "as the line of merges has it\n");
+    let moved = commit_all(&first, "the line of merges moves");
+
+    write(&second, "base.txt", "as the second seat has it\n");
+    let own = commit_all(&second, "the second seat's commit");
+    assert_eq!(take_in(&second, &earlier.commit), Ok(Took::Whole));
+    ok(&second, &["reset", "-q"]);
+    assert!(git(&second, &["merge", &moved]).is_err());
+    assert_eq!(unmerged(&second), Ok(true));
+    assert_eq!(held(&second, "a.txt").as_deref(), Some(a));
+
+    let later = make(
+        &second,
+        item,
+        "wren",
+        Some(&earlier.commit),
+        &Policy::default(),
+    )
+    .expect("the second is made");
+    assert!(later.left_unmerged);
+    assert_eq!(later.keeps.as_ref(), Some(&earlier.commit));
+    let parent = |n: u8| ok(&first, &["rev-parse", &format!("{}^{n}", later.commit)]);
+    assert_eq!(parent(1), own);
+    assert_eq!(parent(2), earlier.commit);
+    // The first seat's work is in the kept checkpoint and not in the
+    // new one's own tree.
+    let in_tree = |commit: &str| git(&first, &["show", &format!("{commit}:a.txt")]);
+    assert!(in_tree(&format!("{}^1", later.commit)).is_err());
+    assert_eq!(
+        ok(&first, &["ls-tree", "--name-only", &later.commit]),
+        "base.txt"
+    );
+    assert_eq!(in_tree(&earlier.commit).as_deref(), Ok(a.trim_end()));
+    assert_eq!(
+        branch_tip(&first, &branch(item)).as_ref(),
+        Ok(&later.commit)
+    );
+
+    removed(&first, &[&second]);
+}
+
 /// Where two seats wrote one file apart, taking in the checkpoint of
 /// each leaves the file with git's conflict markers and names it
 /// ([`Took::Conflicts`]), and so does taking in a checkpoint whose work
@@ -1013,4 +1075,19 @@ fn the_log_says_which_checkpoints_a_worktree_holds_and_which_it_has_to_take_in()
     assert_eq!(to_take(&both, item, &wren), Some(vec![]));
     assert_eq!(super::held(&both, item, &wren), Some("bbb".to_owned()));
     assert_eq!(super::held(&both, item, &kite), None);
+
+    // wren's checkpoint leaves its worktree's files out, so it keeps the
+    // one wren held, and the seat after wren has both to take in.
+    let left = written::after(
+        both,
+        [
+            made_keeping(1, "wren", "ccc", true, Some("bbb")),
+            passed_on_from("wren"),
+            written::claim(1, "rook"),
+        ],
+    );
+    assert_eq!(
+        to_take(&left, item, &rook),
+        Some(vec!["ccc".to_owned(), "bbb".to_owned()])
+    );
 }

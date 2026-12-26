@@ -135,17 +135,27 @@ pub fn message(item: ItemId, seat: &str, left_unmerged: bool, earlier: Option<&s
 /// The checkpoint of `item` that a new one made on `base` keeps as its
 /// second parent: the tip of the item's branch ([`branch`]), where the
 /// branch is there, `base` is not that tip or a commit descended from
-/// it, and the tip is not `holds`, the checkpoint whose work the log
-/// says the worktree holds ([`held`]). A seat that merged the earlier
-/// checkpoint in has it in its history already, and the tree of a seat
-/// whose worktree holds its work has that work. Any other seat has
-/// neither, and without the parent the earlier work, which a passed-on
-/// item's first seat no longer holds in its worktree (`crate::pass_on`),
-/// would be reachable only from the branch's reflog.
-fn earlier(dir: &Path, item: ItemId, base: &str, holds: Option<&str>) -> Option<String> {
+/// it, and the tip is not `in_tree`, the checkpoint whose work the new
+/// one's tree holds ([`in_tree`]). A seat that merged the earlier
+/// checkpoint in has it in its history already, and a checkpoint whose
+/// tree is that of a worktree holding the earlier work has that work.
+/// Any other has neither, and without the parent the earlier work, which
+/// a passed-on item's first seat no longer holds in its worktree
+/// (`crate::pass_on`), would be reachable only from the branch's reflog.
+fn earlier(dir: &Path, item: ItemId, base: &str, in_tree: Option<&str>) -> Option<String> {
     crate::git::branch_tip(dir, &branch(item))
         .ok()
-        .filter(|tip| holds != Some(tip.as_str()) && !crate::git::is_ancestor(dir, tip, base))
+        .filter(|tip| in_tree != Some(tip.as_str()) && !crate::git::is_ancestor(dir, tip, base))
+}
+
+/// The checkpoint whose work the tree of a new checkpoint holds: `holds`,
+/// the one the log says the worktree holds ([`held`]), where the new
+/// checkpoint's tree is the worktree's. A checkpoint that leaves the
+/// worktree's files out (`left_unmerged`, [`stands_on`]) has the tree of
+/// the commit it follows, and that work, which the worktree holds
+/// uncommitted, is not in it.
+fn in_tree(holds: Option<&str>, left_unmerged: bool) -> Option<&str> {
+    holds.filter(|_| !left_unmerged)
 }
 
 /// The commits of `item`'s checkpoints whose work the worktree of `seat`
@@ -197,8 +207,9 @@ pub fn to_take(l: &Loaded, item: ItemId, seat: &AgentName) -> Option<Vec<String>
 
 /// The checkpoint that stands for `item` ([`standing`]), where the log
 /// `l` says the worktree of `seat` holds all its work, with nothing of
-/// it left to take in ([`to_take`]). A checkpoint made of that worktree
-/// then holds that work in its tree, and keeps nothing ([`earlier`]).
+/// it left to take in ([`to_take`]). A checkpoint made of that worktree's
+/// files then holds that work in its tree, and keeps nothing; one that
+/// leaves the files out keeps it ([`in_tree`], [`earlier`]).
 pub fn held(l: &Loaded, item: ItemId, seat: &AgentName) -> Option<String> {
     to_take(l, item, seat)
         .filter(Vec::is_empty)
@@ -355,7 +366,8 @@ fn worktree_tree(dir: &Path) -> Result<String, String> {
 /// item's branch ([`branch`]), in place of any checkpoint made before,
 /// which it keeps as its second parent ([`earlier`]) unless that one is
 /// `holds`, the checkpoint whose work the log says the worktree holds
-/// ([`held`]). A commit that fails the scan is at the tip of no branch.
+/// ([`held`]), and the new one's tree is the worktree's ([`in_tree`]).
+/// A commit that fails the scan is at the tip of no branch.
 /// The seat's branch, worktree and index are not written.
 pub fn make(
     dir: &Path,
@@ -371,7 +383,7 @@ pub fn make(
         worktree_tree(dir)
     }
     .map_err(NotMade::Git)?;
-    let earlier = earlier(dir, item, &base, holds);
+    let earlier = earlier(dir, item, &base, in_tree(holds, left_unmerged));
     let message = message(item, seat, left_unmerged, earlier.as_deref());
     let parents = std::iter::once(base.as_str())
         .chain(earlier.as_deref())
