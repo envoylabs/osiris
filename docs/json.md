@@ -383,7 +383,10 @@ is `plugins and MCP servers: not named in this tool's output`.
   `seat` and `found`, the `item` and `goal` its findings there added.
   `ris leap --nothing-wrong` returns `draw`, `place` and `spot`, and
   adds no item; the log records it as `leap_nothing_wrong`, with
-  `phase`, `draw` and `place`.
+  `phase`, `draw` and `place`. The draw itself is recorded as
+  `leap_drawn`, with `phase`, `tip` (the commit drawn at) and `count`,
+  and an answer as `leap_finding`, with `phase`, `draw`, `place`,
+  `item` and `about`, after the event that adds its item.
 - `ris status`: `follow_ups`, how many taken decisions wait for a
   follow-up, as the phase state counts them; `reviews`, the auditor's
   three reviews of the open phase as `phase_state` gives them in `ris
@@ -1728,3 +1731,50 @@ cent, or to two significant digits for a spend under a cent, written
 in digits however small, so a measured spend never reads as none. It keeps the number the document
 has in the cell's title.
 `crates/ris/src/render/tests/metrics.rs` pins these keys.
+
+## What a page asks the window to do
+
+The pages of the window `ris ui` opens read the documents above, and
+two of its views also change the log: the Decisions view takes a
+decision waiting, and the Leap view answers a place of the latest
+leap. A page asks the window's own process for one of a fixed set of
+acts, each a command of `ris`, which the process does with that
+command's own function. No command prints what is asked or answered,
+and neither is in the schema; `crates/ris/src/act.rs` states both.
+
+What is asked is one JSON object, with its `act` saying which:
+
+- `{"act": "decide", "decision": "D-4", "option": 1, "reason": "…"}`
+  takes the decision as that option, as `ris decide D-4 --choose 1
+  --reason "…"` does.
+- `{"act": "decide_other", "decision": "D-4", "other": "…", "reason":
+  "…"}` takes it by an answer outside its options, as `ris decide D-4
+  --other "…" --reason "…"` does. In both, `reason` may be left out,
+  and the decision is then taken as the command takes it with none.
+- `{"act": "leap_answer", "draw": 412, "place": 3, "about": "I-7",
+  "wrong": "…"}` says what is wrong at that place of that leap, as
+  `ris leap --answer "…" --draw 412 --place 3 --about I-7` does;
+  `about` is null where no item is given.
+- `{"act": "leap_nothing_wrong", "draw": 412, "place": 3}` says that
+  nothing is wrong there, as `ris leap --nothing-wrong --draw 412
+  --place 3` does.
+
+Anything else is refused: an act that is not one of these, a key an
+act does not have, a value of another type. Who acts is no key of what
+is asked. The process acts as the actor of the command that opened the
+window, which `ris ui` refuses to any but the person, and each act
+passes the check its command makes of the actor. The page shows that
+actor, which it is written with, and never sends it.
+
+The page sends the object by `POST` to the path `act` under its own
+address, as text in the request's `ris-asked` header. A request to
+that path by another method, or without the header, is refused. The
+answer is `{"ok": true, "said": "…"}`, where `said` is what the command
+prints, or `{"ok": false, "said": "…"}`, where it is the command's
+refusal; this is not the envelope a command's `--json` gives. An act
+changes no document itself: the documents follow the log, and the next
+one a view reads carries what the act recorded.
+
+`crates/ris/src/tests/act.rs` pins the decision acts and the refusals,
+`crates/ris/src/cmd/tests/leap.rs` the leap's acts, and
+`crates/ris-window/src/tests/lib.rs` the request.

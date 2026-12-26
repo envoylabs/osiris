@@ -2,8 +2,8 @@
 
 **Status:** draft, 2026-11-03; amended 2026-11-05, 2026-11-11,
 2026-11-12, 2026-11-13, 2026-11-16, 2026-11-17, 2026-11-22,
-2026-12-02, 2026-12-15, 2026-12-18, 2026-12-19, 2026-12-20, 2026-12-22
-and 2026-12-24.
+2026-12-02, 2026-12-15, 2026-12-18, 2026-12-19, 2026-12-20, 2026-12-22,
+2026-12-24 and 2026-12-26.
 This document is the design. What is built and what is left is in the
 harness's own log (`ris ready`, `ris report`), not here.
 
@@ -949,9 +949,9 @@ Functional core, imperative shell; hexagonal between components.
   and built again only when a merge moves the phase's branch or a risk
   judgement is recorded; a third, the items outside the open phase
   with the command that brings each in, built from the log alone by the
-  summary's own tree; a fourth, every decision taken with its case,
-  to read through, built from the log alone by the code `ris eli5`
-  prints one with; and a fifth, what each phase's work cost and how it
+  summary's own tree; a fourth, the decisions waiting for the person
+  and every decision taken, each with its case, built from the log
+  alone by the code `ris eli5` prints one with; and a fifth, what each phase's work cost and how it
   went, by phase and by item, built from the log alone by the code
   `ris metrics` prints with. Beside the map is a sixth, the person's
   latest leap in the open phase (`ris leap`), one place at a time with
@@ -961,7 +961,26 @@ Functional core, imperative shell; hexagonal between components.
   or a spot check draws places. The person answers the place shown
   there, with a line of what is wrong or that nothing is, and the
   window's process records it by the functions of `ris leap --answer`
-  and `ris leap --nothing-wrong`. `ris ui` starts the window as a process of its
+  and `ris leap --nothing-wrong`. A decision waiting is taken in the
+  Decisions view the same way, by one of its options or an answer
+  outside them, with a reason, by the function of `ris decide`. These
+  are the whole of what a page can change (D-219): a fixed set of acts
+  (`crates/ris/src/act.rs`), each a command of `ris` done by the
+  command's own function and answered with what the command says or
+  its refusal. A page asks for one by a request to the window's own
+  process, under the scheme it reads its documents from, so no port is
+  opened for it; the request says what is asked and never who asks,
+  since the process acts as the actor of the command that opened the
+  window, which is the person or the window is refused. So that no
+  text from the log runs as code in a page that can act, the page is
+  served with a content security policy that runs only the script
+  elements carrying a nonce drawn from the operating system's random
+  source for each showing (D-371), and a test reads every page's
+  source and fails on anything that makes code or markup of text. No
+  test opens a window, so what is tested is that the policy is sent
+  and what it says; that the system's web view keeps to it is not. The
+  window of `ris map`, which serves no act, has no such policy.
+  `ris ui` starts the window as a process of its
   own and gives the prompt back; the window stays until it is closed,
   across `ris up` and `ris down` and from one phase to the next, since
   what it shows is followed from the store. The window's process takes

@@ -461,8 +461,9 @@ enum Cmd {
     /// draws it), Leap (the places of your latest `ris leap`, each with
     /// its code and what ris holds about it), Backlog (the items
     /// outside the open phase, and the
-    /// command that brings one in), Decisions (every decision taken,
-    /// to read through with its case) and Metrics (what each phase's
+    /// command that brings one in), Decisions (the decisions waiting for
+    /// you, each taken there by a key, and every decision taken, to read
+    /// through with its case) and Metrics (what each phase's
     /// work cost and how it went, as `ris metrics` gives it). It stays across `ris up` and
     /// `ris down` and from one phase to the next, and a project has one.
     /// The person's, in a ris built with the `window` feature. It has no
